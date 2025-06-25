@@ -1,3 +1,5 @@
+//go:build !cgo || no_cgo
+
 package sqlite
 
 import (
@@ -7,7 +9,7 @@ import (
 	"fmt"
 	"time"
 	
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/structpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -23,7 +25,8 @@ type Provider struct {
 
 // NewProvider creates a new SQLite storage provider
 func NewProvider(path string) (storage.Storage, error) {
-	db, err := sql.Open("sqlite3", path)
+	// modernc.org/sqlite uses standard connection string
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open SQLite database: %w", err)
 	}

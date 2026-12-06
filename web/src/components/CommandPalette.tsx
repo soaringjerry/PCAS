@@ -1,8 +1,8 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
 import { Activity, BookOpen, FolderPlus, House, Lightbulb, ListPlus, PenLine, Settings } from 'lucide-react'
 import { newId } from '../domain/ids'
-import { allThings, findThing, thingProjectId, thingTitle } from '../domain/things'
+import { allThings, findThing, isOpenTask, thingProjectId, thingTitle } from '../domain/things'
 import { useStore } from '../store/context'
 import { useMemorySearch } from '../store/memories'
 import { useToast } from '../store/toast'
@@ -27,7 +27,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
   const current = findThing(state, match?.params.id ?? '')
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
+  const listRef = useRef<HTMLDivElement | null>(null)
   const q = query.trim()
+  const qLower = q.toLowerCase()
   // The snapshot holds only the latest memories; an older one is found by asking for it.
   const found = useMemorySearch(q, 3)
 
@@ -40,12 +42,32 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
     const nav: Entry[] = [
       { key: 'home', group: '前往', icon: <House size={16} />, label: '大厅', text: '大厅 首页 home', run: go('/') },
-      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '资料库', text: '资料库 记忆 来源 训练 眼下 期限 交接', run: go('/library') },
-      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 活动 花费 费用 调用 后台 恢复 记忆权重 observe', run: go('/observe') },
-      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 AI', run: go('/settings') },
+      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '资料库', text: '资料库 记忆 来源 训练 眼下 期限 交接 library', run: go('/library') },
+      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 按日活动 活动 花费 费用 调用 后台 恢复 记忆权重 observe', run: go('/observe') },
+      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 模型 提醒 AI settings', run: go('/settings') },
     ]
 
-    if (!q) return nav
+    const observeSubNav: Entry[] = [
+      { key: 'obs-usage', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 花费与调用', text: '花费 费用 趋势 调用 用量 token usage cost', run: go('/observe?tab=usage') },
+      { key: 'obs-bg', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 后台与恢复', text: '后台 恢复 队列 失败 延后 限额 background', run: go('/observe?tab=background') },
+      { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 记忆与权限', text: '记忆权重 活跃度 权限 模型可见 memory access', run: go('/observe?tab=memory') },
+    ]
+
+    if (!q) {
+      const recent = allThings(state)
+        .filter((t) => (t.kind === 'project' ? t.item.status === 'active' : t.kind === 'task' ? isOpenTask(t.item) : t.item.status === 'active' || t.item.status === 'awakened'))
+        .sort((a, b) => b.item.updatedAt.localeCompare(a.item.updatedAt))
+        .slice(0, 5)
+        .map((t) => ({
+          key: `recent:${t.id}`,
+          group: '最近进行中',
+          icon: <KindLabel kind={t.kind} bare />,
+          label: thingTitle(t),
+          text: '',
+          run: go(`/t/${t.id}`),
+        }))
+      return [...nav, ...recent]
+    }
 
     const projectId = current ? (current.kind === 'project' ? current.id : thingProjectId(current)) : undefined
     const create: Entry[] = [
@@ -98,16 +120,21 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       },
     ]
     const things = allThings(state)
-      .filter((t) => thingTitle(t).includes(q))
+      .filter((t) => thingTitle(t).toLowerCase().includes(qLower))
       .slice(0, 6)
       .map((t) => ({ key: t.id, group: '事情', icon: <KindLabel kind={t.kind} bare />, label: thingTitle(t), text: '', run: go(`/t/${t.id}`) }))
     const memories = found
       .map((m) => ({ key: m.id, group: '记忆', label: m.text, text: '', run: go(`/library?m=${m.id}`) }))
-    const commands = nav.filter((c) => c.text.toLowerCase().includes(q.toLowerCase()))
+    const commands = [...nav, ...observeSubNav].filter((c) => c.text.toLowerCase().includes(qLower))
     return [...things, ...commands, ...create, ...memories]
-  }, [q, state, found, current, dispatch, navigate, onClose, toast])
+  }, [q, qLower, state, found, current, dispatch, navigate, onClose, toast])
 
   const selected = Math.min(active, entries.length - 1)
+
+  useEffect(() => {
+    const activeEl = listRef.current?.querySelector<HTMLElement>('.palette-item.on')
+    activeEl?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
 
   return (
     <>
@@ -141,7 +168,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
             }}
           />
         </div>
-        <div className="palette-list" role="listbox">
+        <div ref={listRef} className="palette-list" role="listbox">
           {entries.map((entry, i) => (
             <div key={entry.key}>
               {(i === 0 || entries[i - 1].group !== entry.group) && <div className="palette-group">{entry.group}</div>}

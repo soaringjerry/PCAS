@@ -1,15 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, FileText, RotateCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, FileText, RotateCw } from 'lucide-react'
 import { formatShortWhen } from '../../domain/time'
 import { formatCost, formatDurationMs, formatTokens, functionLabel, shiftCivilDate, type UsageCall, type UsageCallRef } from '../../domain/observe'
 import { useStore } from '../../store/context'
 import { useUsageCallById, useUsageCalls, useUsageSummary } from '../../store/observe'
+import { Chip } from '../controls'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../ui'
 import { DailyCostChart, ExecutionTimingSheet, PurposeBreakdownChart, type DailyCostPoint, type PurposeAggregate } from './ObserveCharts'
 
 type RangeDays = '7' | '14' | '30'
+
+const REF_INLINE_LIMIT = 3
+const REF_EXPAND_INITIAL = 12
+const REF_EXPAND_STEP = 30
 
 function buildDateRange(from: string, to: string): string[] {
   if (!from || !to || from > to) return []
@@ -20,6 +25,19 @@ function buildDateRange(from: string, to: string): string[] {
     cur = shiftCivilDate(cur, 1)
   }
   return out
+}
+
+function summarizeRefs(refs: UsageCallRef[]): string {
+  let sources = 0
+  let memories = 0
+  for (const r of refs) {
+    if (r.kind === 'source') sources++
+    else memories++
+  }
+  const parts: string[] = []
+  if (memories > 0) parts.push(`${memories} 条记忆`)
+  if (sources > 0) parts.push(`${sources} 条原文`)
+  return parts.join(' · ')
 }
 
 function UsageCallCard({
@@ -35,6 +53,14 @@ function UsageCallCard({
   cardRef?: React.Ref<HTMLDivElement>
   onOpenSource: (id: string, version: number) => void
 }) {
+  const defaultOpen = focused || call.refs.length <= REF_INLINE_LIMIT
+  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const [visibleCount, setVisibleCount] = useState(REF_EXPAND_INITIAL)
+  const refsOpen = manualOpen ?? defaultOpen
+
+  const shownRefs = refsOpen ? call.refs.slice(0, Math.max(REF_INLINE_LIMIT, visibleCount)) : []
+  const remainingRefs = call.refs.length - shownRefs.length
+
   return (
     <div ref={cardRef} className={`item${focused ? ' obs-call-highlight' : ''}`}>
       <div className="grow stack-sm" style={{ gap: 4 }}>
@@ -66,14 +92,46 @@ function UsageCallCard({
         </div>
 
         {call.refs.length > 0 && (
-          <div className="obs-refs">
-            {call.refs.map((ref) => (
-              <CallRefRow
-                key={`${ref.kind}:${ref.id}:${ref.version}`}
-                refItem={ref}
-                onOpenSource={onOpenSource}
-              />
-            ))}
+          <div className="obs-refs-block">
+            {call.refs.length > REF_INLINE_LIMIT && (
+              <button
+                type="button"
+                className="obs-refs-toggle"
+                aria-expanded={refsOpen}
+                onClick={() => setManualOpen(!refsOpen)}
+              >
+                {refsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>
+                  引用了 {call.refs.length} 条依据（{summarizeRefs(call.refs)}）
+                </span>
+                <span className="obs-refs-action">{refsOpen ? '收起' : '展开查看'}</span>
+              </button>
+            )}
+            {refsOpen && (
+              <div className="obs-refs">
+                {shownRefs.map((ref) => (
+                  <CallRefRow
+                    key={`${ref.kind}:${ref.id}:${ref.version}`}
+                    refItem={ref}
+                    onOpenSource={onOpenSource}
+                  />
+                ))}
+                {remainingRefs > 0 && (
+                  <div className="obs-refs-more row">
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setVisibleCount((n) => n + REF_EXPAND_STEP)}
+                    >
+                      再显示 {Math.min(REF_EXPAND_STEP, remainingRefs)} 条（还剩 {remainingRefs} 条）
+                    </button>
+                    <button type="button" className="link-btn muted" onClick={() => setManualOpen(false)}>
+                      收起依据
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
       </div>
@@ -93,6 +151,7 @@ export function ObserveUsageTab({
   const { state } = useStore()
   const tz = state.settings.timezone ?? 'UTC'
   const [range, setRange] = useState<RangeDays>('14')
+  const [purposeFilter, setPurposeFilter] = useState<string>('all')
   const [sourceRef, setSourceRef] = useState<{ id: string; version: number } | null>(null)
   const focusedRef = useRef<HTMLDivElement | null>(null)
 
@@ -215,11 +274,18 @@ export function ObserveUsageTab({
   }, [summary.data, summary.from, summary.to])
 
   const displayCalls = useMemo(() => {
-    if (locatedCall && !inLoadedPage) {
-      return [locatedCall, ...calls.items]
-    }
-    return calls.items
-  }, [calls.items, inLoadedPage, locatedCall])
+    const base = locatedCall && !inLoadedPage ? [locatedCall, ...calls.items] : calls.items
+    if (purposeFilter === 'all') return base
+    return base.filter((c) => c.purpose === purposeFilter || c.id === highlightedCallId)
+  }, [calls.items, highlightedCallId, inLoadedPage, locatedCall, purposeFilter])
+
+  const callPurposeCounts = useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const c of calls.items) counts.set(c.purpose, (counts.get(c.purpose) ?? 0) + 1)
+    return [...counts.entries()].sort((a, b) => b[1] - a[1])
+  }, [calls.items])
+
+  const refreshing = summary.phase === 'loading' || calls.phase === 'loading'
 
   return (
     <div className="stack">
@@ -237,14 +303,15 @@ export function ObserveUsageTab({
         <Button
           size="sm"
           variant="quiet"
-          icon={<RotateCw size={13} />}
+          disabled={refreshing}
+          icon={<RotateCw size={13} className={refreshing ? 'obs-spin' : undefined} />}
           onClick={() => {
             summary.reload()
             calls.reload()
             if (needDirectLookup) lookedUp.reload()
           }}
         >
-          刷新
+          {refreshing ? '刷新中…' : '刷新'}
         </Button>
       </div>
 
@@ -330,8 +397,24 @@ export function ObserveUsageTab({
 
       <Sheet
         title={<h3>模型调用与引用依据</h3>}
-        aside={<span className="tiny muted">引用版本号为调用当时记录，预览为当前文本</span>}
+        aside={<span className="tiny muted">超过 3 条依据默认折叠，点击展开查看</span>}
       >
+        {callPurposeCounts.length > 1 && (
+          <div className="obs-sheet-filters" role="group" aria-label="按功能筛选调用">
+            <Chip on={purposeFilter === 'all'} onToggle={() => setPurposeFilter('all')}>
+              全部（{calls.items.length + (locatedCall && !inLoadedPage ? 1 : 0)}）
+            </Chip>
+            {callPurposeCounts.map(([purpose, count]) => (
+              <Chip
+                key={purpose}
+                on={purposeFilter === purpose}
+                onToggle={() => setPurposeFilter(purposeFilter === purpose ? 'all' : purpose)}
+              >
+                {functionLabel(purpose)}（{count}）
+              </Chip>
+            ))}
+          </div>
+        )}
         {calls.phase === 'failed' && (
           <div className="sheet-pad">
             <div className="obs-problem" role="alert">

@@ -718,3 +718,115 @@ test('memory and access tab debounces server-side memory search, paginates, and 
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
   expect(m.errors).toEqual([])
 })
+
+test('UX polish: long call references fold by default, activity date bar stays single-line, function rows drill down, and command palette searches case-insensitively', async ({ page }) => {
+  const manyRefs = Array.from({ length: 18 }, (_, i) => ({
+    id: `mem-ref-${i + 1}`,
+    version: 1,
+    kind: 'claim' as const,
+    text: `交接依据条目 ${i + 1}`,
+    deleted: false,
+  }))
+  const manyDoneJobs = Array.from({ length: 25 }, (_, i) => ({
+    id: `job-done-${i + 1}`,
+    title: `已完成作业 ${i + 1}`,
+    trigger: 'event' as const,
+    status: 'done' as const,
+    detail: `批次 ${i + 1}`,
+    createdAt: at,
+  }))
+  const state = baseState({
+    projects: [
+      {
+        id: 'proj-eae',
+        name: 'EAE1022',
+        status: 'active',
+        goal: '课程作业',
+        notes: '',
+        sources: [],
+        history: [],
+        createdAt: at,
+        updatedAt: at,
+      },
+    ],
+    jobs: [
+      { id: 'job-fail-1', title: '解析附件 A', trigger: 'event', status: 'failed', detail: 'A', recovery: '重试', createdAt: at },
+      { id: 'job-fail-2', title: '解析附件 B', trigger: 'event', status: 'failed', detail: 'B', recovery: '重试', createdAt: at },
+      ...manyDoneJobs,
+    ],
+  })
+  const m = await setupObserveMock(page, state)
+
+  await page.route((url) => url.pathname === '/v1/workspace/usage/calls', (route) =>
+    route.fulfill({
+      json: {
+        items: [
+          {
+            id: 'usage-handover-heavy',
+            at: '2026-11-26T01:10:00Z',
+            purpose: 'handover',
+            agentId: 'chatgpt',
+            model: 'gpt-6.1-sol',
+            inputTokens: 60000,
+            outputTokens: 900,
+            cost: 0.0007,
+            turnId: null,
+            runId: null,
+            jobId: null,
+            refs: manyRefs,
+            tier: '',
+            inputEstimated: false,
+            outputEstimated: false,
+            costEstimated: false,
+            durationMs: 4200,
+          },
+        ],
+        next: '',
+      },
+    }),
+  )
+
+  // 1. Desktop activity date bar stays on one horizontal row and function summary drills down into activity list.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/observe?date=' + dayOne)
+  const prevBox = await page.getByRole('button', { name: '前一天' }).boundingBox()
+  const dateBox = await page.getByLabel('选择观察日期').boundingBox()
+  const nextBox = await page.getByRole('button', { name: '后一天' }).boundingBox()
+  expect(prevBox && dateBox && nextBox).toBeTruthy()
+  expect(Math.abs(prevBox!.y - dateBox!.y)).toBeLessThan(8)
+  expect(Math.abs(nextBox!.y - dateBox!.y)).toBeLessThan(8)
+
+  await page.getByRole('button', { name: /秘书.*8 次|秘书.*1 次调用/ }).click()
+  await expect(page.getByRole('button', { name: '功能：秘书 ×' })).toBeVisible()
+  await page.getByRole('button', { name: '功能：秘书 ×' }).click()
+
+  // 2. Heavy call refs (> 3) collapse by default and expand in bounded batches.
+  await page.goto('/observe?tab=usage')
+  await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /引用了 18 条依据/ }).click()
+  await expect(page.getByText('交接依据条目 1', { exact: true })).toBeVisible()
+  await expect(page.getByText('交接依据条目 12', { exact: true })).toBeVisible()
+  await expect(page.getByText('交接依据条目 15', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /再显示 6 条/ }).click()
+  await expect(page.getByText('交接依据条目 18', { exact: true })).toBeVisible()
+
+  // 3. Background tab paginates completed jobs and supports batch retry.
+  await page.goto('/observe?tab=background')
+  await page.getByRole('button', { name: '已完成 25 项，点开看' }).click()
+  await expect(page.getByText('已完成作业 20', { exact: true })).toBeVisible()
+  await expect(page.getByText('已完成作业 25', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: /再看 5 项/ }).click()
+  await expect(page.getByText('已完成作业 25', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: '全部重试（2）' }).click()
+  await expect.poll(() => m.commands.filter((c) => c.type === 'retryJob').length).toBe(2)
+
+  // 4. Command palette shows recent active things when empty and searches case-insensitively.
+  await page.keyboard.press('Control+k')
+  const palette = page.getByRole('dialog', { name: '搜索' })
+  await expect(palette.getByText('最近进行中')).toBeVisible()
+  await expect(palette.getByRole('option', { name: 'EAE1022' })).toBeVisible()
+  await palette.getByRole('textbox', { name: '搜索' }).fill('eae')
+  await expect(palette.getByRole('option', { name: 'EAE1022' })).toBeVisible()
+  expect(m.errors).toEqual([])
+})

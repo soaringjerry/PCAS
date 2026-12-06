@@ -379,3 +379,49 @@ test('on a phone the studio does not scroll sideways, with evidence and a compar
   await expect(doc.locator('.diff-block.change')).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0)
 })
+
+test('next steps convert to project tasks in one click, and rich markdown notes render tables cleanly', async ({ page }) => {
+  const snapshot = workspace()
+  snapshot.tasks.push({
+    id: 'report-task',
+    title: '调研报告',
+    notes: '# 调研结论\n\n| 项 | 结果 |\n|---|---|\n| 纸张 | 157克铜版纸 |\n| 预算 | 一万二 |',
+    status: 'todo',
+    projectId: 'project',
+    due: new Date(Date.now() + 2 * 24 * HOUR).toISOString(),
+    dependsOn: [],
+    checklist: [{ id: 'c1', text: '核对报价', done: true }, { id: 'c2', text: '确认交期', done: false }],
+    triggers: [],
+    sources: [],
+    history: [],
+    createdAt: ago(HOUR),
+    updatedAt: ago(HOUR),
+  })
+  const backend = await mockBackend(page, { snapshot })
+
+  // Desktop 2-column project workspace + 1-click 下一步 -> 转为待办
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/t/project')
+  const railBox = (await page.locator('.thing-rail').boundingBox())!
+  const statusBox = (await status(page).boundingBox())!
+  expect(railBox.x).toBeGreaterThan(statusBox.x + statusBox.width - 10)
+
+  await part(page, '下一步').getByRole('button', { name: '转为待办' }).first().click()
+  await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'addTask', projectId: 'project', title: '周五前确认纸张' })
+
+  // Task page: rich markdown renders styled table + 1-click rail controls work immediately
+  await page.goto('/t/report-task')
+  await expect(page.locator('.thing-notes-rich table.md-table')).toBeVisible()
+  await expect(page.locator('.thing-notes-rich table.md-table td').filter({ hasText: '157克铜版纸' })).toBeVisible()
+  await page.getByRole('button', { name: '编辑原文' }).click()
+  await expect(page.getByRole('textbox', { name: '说明', exact: true })).toBeVisible()
+
+  // Instant task stage & priority controls in right rail
+  await page.locator('.thing-rail').getByRole('button', { name: '进行中' }).click()
+  await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'setTaskStatus', id: 'report-task', status: 'doing' })
+  await page.locator('.thing-rail').getByRole('button', { name: '标为尽快处理' }).click()
+  await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'updateTask', id: 'report-task', patch: { urgent: true } })
+  await page.locator('.thing-rail').getByRole('button', { name: '+1 天' }).click()
+  await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'deferTask', id: 'report-task', days: 1 })
+  expect(backend.errors).toEqual([])
+})

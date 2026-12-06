@@ -1,0 +1,540 @@
+/* Phase 5: Multimodal Inputs, Phone Companion / Geofences, Calendar Conflict Radar,
+   and Multi-Model Pool & Auto-Router Hub. Built on PCAS tokens.css (light + dark). */
+
+.p5-page {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 28px 24px 72px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.p5-hero {
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.p5-hero-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.p5-hero-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--label);
+  letter-spacing: -0.02em;
+}
+
+.p5-hero-sub {
+  margin: 6px 0 0;
+  font-size: 13.5px;
+  color: var(--label-2);
+  line-height: 1.5;
+  max-width: 720px;
+}
+
+.p5-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.p5-kpi {
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.12s ease;
+}
+
+.p5-kpi:hover {
+  border-color: var(--blue);
+  transform: translateY(-1px);
+}
+
+.p5-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  color: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+
+.p5-kpi-val.blue { color: var(--blue); }
+.p5-kpi-val.purple { color: var(--purple); }
+.p5-kpi-val.green { color: var(--green); }
+.p5-kpi-val.orange { color: var(--orange); }
+
+.p5-kpi-label {
+  font-size: 12px;
+  color: var(--label-2);
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+/* Tab bar */
+.p5-tabs {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--fill);
+  padding: 4px;
+  border-radius: var(--r);
+  width: fit-content;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.p5-tabs::-webkit-scrollbar { display: none; }
+
+.p5-tab {
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  padding: 8px 14px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.p5-tab:hover { color: var(--label); }
+
+.p5-tab.active {
+  background: var(--elevated);
+  color: var(--label);
+  box-shadow: var(--shadow-xs);
+  font-weight: 600;
+}
+
+.p5-tab-badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.p5-tab-badge.warn {
+  background: var(--orange-soft);
+  color: var(--orange);
+  font-weight: 600;
+}
+
+/* Layout grids */
+.p5-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: start;
+}
+
+.p5-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.p5-grid-4 {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.p5-card {
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.p5-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.p5-card-title {
+  margin: 0;
+  font-size: 15.5px;
+  font-weight: 650;
+  color: var(--label);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.p5-icon-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.p5-icon-badge.blue { background: var(--blue-soft); color: var(--blue); }
+.p5-icon-badge.purple { background: var(--purple-soft); color: var(--purple); }
+.p5-icon-badge.green { background: var(--green-soft); color: var(--green); }
+.p5-icon-badge.orange { background: var(--orange-soft); color: var(--orange); }
+.p5-icon-badge.red { background: var(--red-soft); color: var(--red); }
+
+.p5-muted {
+  font-size: 13px;
+  color: var(--label-2);
+  line-height: 1.5;
+  margin: 0;
+}
+
+.p5-tiny {
+  font-size: 12px;
+  color: var(--label-3);
+  line-height: 1.45;
+  margin: 0;
+}
+
+/* Channel matrix cards */
+.p5-channel-card {
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.p5-pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.p5-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+}
+
+.p5-pill.blue { background: var(--blue-soft); color: var(--blue); }
+.p5-pill.purple { background: var(--purple-soft); color: var(--purple); }
+.p5-pill.green { background: var(--green-soft); color: var(--green); }
+.p5-pill.orange { background: var(--orange-soft); color: var(--orange); }
+.p5-pill.red { background: var(--red-soft); color: var(--red); }
+
+/* Forms inside Phase 5 cards */
+.p5-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p5-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.p5-row-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.p5-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--label-2);
+  min-width: 0;
+}
+
+.p5-field input,
+.p5-field textarea,
+.p5-field select {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--sep-strong);
+  border-radius: 9px;
+  background: var(--bg);
+  color: var(--label);
+  font-family: inherit;
+  font-size: 13.5px;
+  padding: 8px 10px;
+}
+
+.p5-field textarea {
+  min-height: 86px;
+  resize: vertical;
+  line-height: 1.45;
+}
+
+.p5-field input:focus,
+.p5-field textarea:focus,
+.p5-field select:focus {
+  outline: none;
+  border-color: var(--blue);
+  box-shadow: var(--focus);
+}
+
+/* Proposal / result callout */
+.p5-callout {
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-left: 3px solid var(--blue);
+  border-radius: var(--r);
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p5-callout.green { border-left-color: var(--green); }
+.p5-callout.orange { border-left-color: var(--orange); }
+.p5-callout.purple { border-left-color: var(--purple); }
+
+.p5-code {
+  font-family: var(--mono);
+  font-size: 12px;
+  background: var(--fill);
+  border-radius: 7px;
+  padding: 6px 9px;
+  overflow-wrap: anywhere;
+  color: var(--label);
+}
+
+/* List items (connectors, geofences, signals, calendar events, models) */
+.p5-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p5-item {
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 13px 15px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.p5-item-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 220px;
+}
+
+.p5-item-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--label);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+/* Conflict card */
+.p5-conflict {
+  background: var(--orange-soft);
+  border: 1px solid color-mix(in srgb, var(--orange) 28%, transparent);
+  border-radius: var(--r);
+  padding: 12px 14px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.p5-conflict-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--orange);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Routing preview cards */
+.p5-route-card {
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p5-route-role {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--label-2);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.p5-route-model {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--label);
+  overflow-wrap: anywhere;
+}
+
+.p5-route-reason {
+  font-size: 12px;
+  color: var(--label-2);
+  line-height: 1.45;
+}
+
+/* Home proactive suggestion banner (shared with HallPage) */
+.hall-proactive-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.hall-proactive-card {
+  background: var(--elevated);
+  border: 1px solid color-mix(in srgb, var(--purple) 26%, var(--sep));
+  border-left: 3.5px solid var(--purple);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-card);
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hall-proactive-card.arrival {
+  border-color: color-mix(in srgb, var(--blue) 26%, var(--sep));
+  border-left-color: var(--blue);
+}
+
+.hall-proactive-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.hall-proactive-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--label);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.hall-proactive-reason {
+  font-size: 12.5px;
+  color: var(--label-2);
+  line-height: 1.45;
+}
+
+.hall-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orange);
+  background: var(--orange-soft);
+  border: 1px solid color-mix(in srgb, var(--orange) 25%, transparent);
+  border-radius: var(--r);
+  padding: 8px 12px;
+  text-decoration: none;
+  margin-bottom: 10px;
+}
+
+.hall-conflict-pill:hover {
+  filter: brightness(0.97);
+}
+
+@media (max-width: 960px) {
+  .p5-kpi-grid,
+  .p5-grid-4 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .p5-grid-2,
+  .p5-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 600px) {
+  .p5-page {
+    padding: 18px 14px 56px;
+    gap: 14px;
+  }
+  .p5-hero {
+    padding: 16px;
+  }
+  .p5-card,
+  .p5-channel-card {
+    padding: 15px;
+  }
+  .p5-row-2 {
+    grid-template-columns: 1fr;
+  }
+}

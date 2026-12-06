@@ -1,7 +1,27 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { Check, ChevronLeft, Copy, Ellipsis, FileText, Lightbulb, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react'
-import { Popover } from '../components/controls'
+import {
+  ArrowRight,
+  BookOpen,
+  CalendarClock,
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronUp,
+  Clock,
+  Copy,
+  Ellipsis,
+  FileText,
+  Flame,
+  Folder,
+  Lightbulb,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react'
+import { DateTimePicker, Popover, Select } from '../components/controls'
 import { DocVersions } from '../components/DocVersions'
 import { ConfirmModal } from '../components/Overlay'
 import { PlanTimeline } from '../components/PlanTimeline'
@@ -17,7 +37,7 @@ import { ongoingLine, urgentLine, type LineItem } from '../domain/lines'
 import { effortText } from '../domain/studio'
 import { findThing, isOpenTask, thingProjectId, thingTitle, type Thing } from '../domain/things'
 import { clockTime, dayOffset, formatAgo, formatShortWhen } from '../domain/time'
-import type { Doc, Run, Task } from '../domain/types'
+import type { Doc, ProjectStatus, Run, Task, TaskStatus } from '../domain/types'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
@@ -25,11 +45,22 @@ import { api } from '../store/api'
 import { NotFound } from './NotFound'
 import '../styles/thing.css'
 
-// A thing page keeps three kinds of buttons (docs/design/principles.md): the
-// done circle, undo / change, and a confirmation before anything leaves or
-// costs money. The title and notes are edited in place and say whether they
-// saved; each fact under the title starts the sentence that changes it, said
-// to the secretary at the bottom.
+// A thing page keeps the title, notes and facts at the top, its working
+// sections down the main column, instant property controls & files in a right
+// workspace rail on desktop, and the secretary pinned at the bottom.
+
+/* ---------- Helpers ---------- */
+
+/** True when notes contain rich Markdown structure or long multi-paragraph text that reads far better rendered. */
+function isRichNotes(text: string): boolean {
+  const t = text.trim()
+  if (!t) return false
+  if (/^\s*#{1,4}\s+/m.test(t)) return true
+  if (/^\s*\|?(\s*:?-{2,}:?\s*\|)+/m.test(t)) return true
+  if (/```/.test(t)) return true
+  if (t.length > 360 || t.split('\n').length > 8) return true
+  return false
+}
 
 /* ---------- Header ---------- */
 
@@ -207,10 +238,22 @@ function Header({ thing }: { thing: Thing }) {
   const [notesBox, putNotes] = useFollowSaved(notes, note.state)
   const navigate = useNavigate()
   const [deleting, setDeleting] = useState(false)
+  const [editingRich, setEditingRich] = useState(false)
+  const [richExpanded, setRichExpanded] = useState(false)
   const busy = title.state === 'saving' || note.state === 'saving'
   const done = title.state === 'saved' || note.state === 'saved'
   /** What each box held when the caret went in, to tell an edit from a visit. */
   const entered = useRef({ title: saved, notes })
+
+  const showRichPreview = isRichNotes(notes) && !editingRich && note.state !== 'failed'
+
+  // Auto-focus notes textarea when switching from rich preview into edit mode.
+  useEffect(() => {
+    if (editingRich && notesBox.current) {
+      notesBox.current.focus()
+      entered.current.notes = notesBox.current.value
+    }
+  }, [editingRich, notesBox])
 
   // Pressing "/" anywhere outside inputs jumps straight to this thing's bottom secretary.
   useEffect(() => {
@@ -225,22 +268,6 @@ function Header({ thing }: { thing: Thing }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [draft, prefill, thing.id])
 
-  const quickActions =
-    thing.kind === 'project'
-      ? [
-          { label: '梳理下一步', fill: '结合目前进展，帮我梳理这个项目的下一步行动。' },
-          { label: '拆出子待办', fill: '把下一步拆成几件具体的待办放进项目里。' },
-          { label: '查相关记忆', fill: '关于这个项目，系统里目前记住了哪些关键背景和约束？' },
-        ]
-      : thing.kind === 'task'
-        ? [
-            { label: '拆成几步', fill: '把这件事拆成几个可执行的小步骤。' },
-            { label: '找相关背景', fill: '查一下之前关于这件事说过什么背景或要求。' },
-          ]
-        : [
-            { label: '评估可行性', fill: '结合我现在的精力与项目，帮我评估这个想法值不值得现在推进。' },
-            { label: '转成执行计划', fill: '如果现在开始做这个想法，第一步应该做什么？' },
-          ]
   /** A title cannot be empty: leaving it blank puts the saved one back. */
   const commitTitle = () => {
     const text = titleBox.current?.value.trim()
@@ -257,7 +284,11 @@ function Header({ thing }: { thing: Thing }) {
   const leaveNotes = () => {
     const text = notesBox.current?.value
     if (text === undefined) return
-    if (text !== entered.current.notes) return void note.commit(text)
+    if (text !== entered.current.notes) {
+      entered.current.notes = text
+      void note.commit(text)
+      return
+    }
     if (note.state !== 'failed') putNotes(notes)
   }
 
@@ -270,7 +301,7 @@ function Header({ thing }: { thing: Thing }) {
         </Link>
         <div className="row" style={{ gap: 8 }}>
           <SaveMark state={busy ? 'saving' : done ? 'saved' : 'idle'} />
-          <span className="thing-kind-badge">
+          <span className={`thing-kind-badge kind-${thing.kind}`}>
             {thing.kind === 'project' ? '项目' : thing.kind === 'idea' ? '想法' : '待办'}
           </span>
         </div>
@@ -325,17 +356,67 @@ function Header({ thing }: { thing: Thing }) {
         />
       )}
       <InfoLine thing={thing} />
-      <textarea
-        ref={notesBox}
-        key={`notes-${thing.id}`}
-        className={`notes editable${note.state === 'failed' ? ' unsaved-field' : ''}`}
-        defaultValue={notes}
-        placeholder={thing.kind === 'project' ? '这个项目想做成什么（点这里直接写）' : '加点说明（点这里直接写）'}
-        aria-label="说明"
-        title="点一下直接改，离开就保存"
-        onFocus={(e) => (entered.current.notes = e.target.value)}
-        onBlur={leaveNotes}
-      />
+      {showRichPreview ? (
+        <div className={`thing-notes-rich${richExpanded ? ' expanded' : ''}`}>
+          <div className="thing-notes-rich-body">
+            <Markdown text={notes} />
+          </div>
+          <div className="thing-notes-rich-bar">
+            <button type="button" className="thing-notes-toggle" onClick={() => setRichExpanded((v) => !v)}>
+              {richExpanded ? (
+                <>
+                  <ChevronUp size={13} aria-hidden />
+                  收起说明
+                </>
+              ) : (
+                <>
+                  <ChevronDown size={13} aria-hidden />
+                  展开全部说明
+                </>
+              )}
+            </button>
+            <button type="button" className="thing-notes-edit-btn" onClick={() => setEditingRich(true)}>
+              <Pencil size={12} aria-hidden />
+              编辑原文
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <textarea
+            ref={notesBox}
+            key={`notes-${thing.id}`}
+            className={`notes editable${note.state === 'failed' ? ' unsaved-field' : ''}`}
+            defaultValue={notes}
+            placeholder={thing.kind === 'project' ? '这个项目想做成什么（点这里直接写）' : '加点说明（点这里直接写）'}
+            aria-label="说明"
+            title="点一下直接改，离开就保存"
+            onFocus={(e) => (entered.current.notes = e.target.value)}
+            onBlur={leaveNotes}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && editingRich) {
+                e.currentTarget.blur()
+                setEditingRich(false)
+              }
+            }}
+          />
+          {editingRich && (
+            <div className="thing-notes-done-bar">
+              <button
+                type="button"
+                className="thing-notes-edit-btn"
+                onClick={() => {
+                  leaveNotes()
+                  setEditingRich(false)
+                }}
+              >
+                <Check size={12} aria-hidden />
+                完成编辑并预览
+              </button>
+            </div>
+          )}
+        </>
+      )}
       {note.state === 'failed' && (
         <Unsaved
           what="说明"
@@ -346,26 +427,364 @@ function Header({ thing }: { thing: Thing }) {
           }}
         />
       )}
-      <div className="thing-quick-bar" role="group" aria-label="快捷交办">
-        <span className="thing-quick-hint">
-          <Sparkles size={12} aria-hidden="true" />
-          让秘书帮忙
-        </span>
-        {quickActions.map((act) => (
-          <button
-            key={act.label}
-            type="button"
-            className="thing-quick-btn"
-            onClick={() => prefill(thing.id, act.fill)}
-          >
-            {act.label}
-          </button>
-        ))}
-        <span className="thing-kbd-tip">
-          按 <kbd>/</kbd> 直接说话
-        </span>
-      </div>
     </header>
+  )
+}
+
+/* ---------- Right Workspace Rail: Instant Controls & Assets ---------- */
+
+const TASK_STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
+  { value: 'todo', label: '待办' },
+  { value: 'doing', label: '进行中' },
+  { value: 'waiting', label: '在等' },
+  { value: 'done', label: '已完成' },
+  { value: 'cancelled', label: '已取消' },
+]
+
+const PROJECT_STATUS_OPTIONS: { value: ProjectStatus; label: string }[] = [
+  { value: 'active', label: '进行中' },
+  { value: 'paused', label: '暂停' },
+  { value: 'done', label: '已完成' },
+]
+
+function TaskControls({ task }: { task: Task }) {
+  const { state, dispatchUndoable } = useStore()
+  const open = isOpenTask(task)
+  const checkTotal = task.checklist.length
+  const checkDone = task.checklist.filter((c) => c.done).length
+  const checkPct = checkTotal > 0 ? Math.round((checkDone / checkTotal) * 100) : 0
+
+  const projectOptions = [
+    { value: '', label: '未归入项目' },
+    ...state.projects.map((p) => ({ value: p.id, label: p.name })),
+  ]
+
+  return (
+    <div className="rail-card" aria-label="快捷控制">
+      <div className="rail-card-title">快捷控制</div>
+
+      <div className="rail-field">
+        <span className="rail-label">推进阶段</span>
+        <div className="rail-pills" role="group" aria-label="切换任务阶段">
+          {TASK_STATUS_OPTIONS.map((opt) => {
+            const on = task.status === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                className={`rail-pill${on ? ` on tone-${opt.value}` : ''}`}
+                aria-pressed={on}
+                onClick={() => {
+                  if (on) return
+                  void dispatchUndoable(
+                    { type: 'setTaskStatus', id: task.id, status: opt.value },
+                    `已改为「${opt.label}」`,
+                  )
+                }}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      {open && (
+        <div className="rail-field">
+          <span className="rail-label">紧急程度</span>
+          <button
+            type="button"
+            className={`rail-toggle${task.urgent ? ' on' : ''}`}
+            aria-pressed={Boolean(task.urgent)}
+            onClick={() =>
+              void dispatchUndoable(
+                {
+                  type: 'updateTask',
+                  id: task.id,
+                  patch: { urgent: !task.urgent },
+                  summary: task.urgent ? '取消了尽快标记' : '标为尽快处理',
+                },
+                task.urgent ? '已取消尽快' : '已标为尽快',
+              )
+            }
+          >
+            <Flame size={14} aria-hidden />
+            {task.urgent ? '已标尽快（点击取消）' : '标为尽快处理'}
+          </button>
+        </div>
+      )}
+
+      <div className="rail-field">
+        <span className="rail-label">到期时间</span>
+        <div className="rail-due-row">
+          <DateTimePicker
+            label="设定到期时间"
+            variant="field"
+            placeholder="设定日期与时间"
+            value={task.due}
+            onChange={(due) =>
+              void dispatchUndoable(
+                {
+                  type: 'updateTask',
+                  id: task.id,
+                  patch: { due: due ?? undefined },
+                  summary: due ? '修改了截止时间' : '清除了截止时间',
+                },
+                due ? '已更新到期时间' : '已清除到期时间',
+              )
+            }
+          />
+        </div>
+        {open && task.due && (
+          <div className="rail-defer-row">
+            <span className="rail-defer-hint">
+              <Clock size={12} aria-hidden />
+              快速顺延
+            </span>
+            {[
+              { days: 1, label: '+1 天' },
+              { days: 3, label: '+3 天' },
+              { days: 7, label: '+1 周' },
+            ].map((d) => (
+              <button
+                key={d.days}
+                type="button"
+                className="rail-micro-btn"
+                onClick={() => void dispatchUndoable({ type: 'deferTask', id: task.id, days: d.days }, `已顺延 ${d.days} 天`)}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {state.projects.length > 0 && (
+        <div className="rail-field">
+          <span className="rail-label">归属项目</span>
+          <Select
+            label="归属位置"
+            variant="field"
+            icon={<Folder size={13} />}
+            value={task.projectId ?? ''}
+            options={projectOptions}
+            onChange={(projectId) =>
+              void dispatchUndoable(
+                { type: 'moveThing', id: task.id, projectId: projectId || undefined },
+                projectId ? '已移入项目' : '已移出项目',
+              )
+            }
+          />
+        </div>
+      )}
+
+      {checkTotal > 0 && (
+        <div className="rail-field">
+          <div className="rail-progress-head">
+            <span className="rail-label">子任务进度</span>
+            <span className="rail-progress-num">
+              {checkDone}/{checkTotal} · {checkPct}%
+            </span>
+          </div>
+          <div className="rail-progress-track" role="progressbar" aria-valuenow={checkPct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="rail-progress-fill" style={{ width: `${checkPct}%` }} />
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ProjectControls({ projectId }: { projectId: string }) {
+  const { state, dispatchUndoable } = useStore()
+  const project = state.projects.find((p) => p.id === projectId)
+  if (!project) return null
+
+  const projectTasks = state.tasks.filter((t) => t.projectId === projectId && t.status !== 'cancelled')
+  const openCount = projectTasks.filter((t) => isOpenTask(t)).length
+  const doneCount = projectTasks.filter((t) => t.status === 'done').length
+  const totalCount = openCount + doneCount
+  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
+  const docCount = state.docs.filter((d) => d.thingId === projectId).length
+  const ideaCount = state.ideas.filter((i) => i.projectId === projectId && i.status !== 'dropped').length
+
+  return (
+    <div className="rail-card" aria-label="项目控制台">
+      <div className="rail-card-title">项目控制台</div>
+
+      <div className="rail-field">
+        <span className="rail-label">推进阶段</span>
+        <div className="rail-pills" role="group" aria-label="切换项目阶段">
+          {PROJECT_STATUS_OPTIONS.map((opt) => {
+            const on = project.status === opt.value
+            return (
+              <button
+                key={opt.value}
+                type="button"
+                className={`rail-pill${on ? ` on tone-${opt.value}` : ''}`}
+                aria-pressed={on}
+                onClick={() => {
+                  if (on) return
+                  void dispatchUndoable(
+                    { type: 'updateProject', id: project.id, patch: { status: opt.value } },
+                    `已改为「${opt.label}」`,
+                  )
+                }}
+              >
+                {opt.label}
+              </button>
+            )
+          })}
+        </div>
+      </div>
+
+      <div className="rail-kpi-grid">
+        <div className="rail-kpi">
+          <span className="rail-kpi-val">{openCount}</span>
+          <span className="rail-kpi-lbl">待办</span>
+        </div>
+        <div className="rail-kpi">
+          <span className="rail-kpi-val">{doneCount}</span>
+          <span className="rail-kpi-lbl">已完成</span>
+        </div>
+        <div className="rail-kpi">
+          <span className="rail-kpi-val">{docCount}</span>
+          <span className="rail-kpi-lbl">文档</span>
+        </div>
+        <div className="rail-kpi">
+          <span className="rail-kpi-val">{ideaCount}</span>
+          <span className="rail-kpi-lbl">想法</span>
+        </div>
+      </div>
+
+      {totalCount > 0 && (
+        <div className="rail-field">
+          <div className="rail-progress-head">
+            <span className="rail-label">任务完成率</span>
+            <span className="rail-progress-num">{pct}%</span>
+          </div>
+          <div className="rail-progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+            <div className="rail-progress-fill" style={{ width: `${pct}%` }} />
+          </div>
+        </div>
+      )}
+
+      <Link className="rail-link-btn" to={`/library?q=${encodeURIComponent(project.name)}`}>
+        <BookOpen size={14} aria-hidden />
+        <span>在资料库查相关记忆</span>
+        <ArrowRight size={13} aria-hidden />
+      </Link>
+    </div>
+  )
+}
+
+function IdeaControls({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
+  const { state, dispatchUndoable } = useStore()
+  const idea = thing.item
+  const canAct = idea.status === 'active' || idea.status === 'awakened' || idea.status === 'shelved'
+  const projectOptions = [
+    { value: '', label: '未归入项目' },
+    ...state.projects.map((p) => ({ value: p.id, label: p.name })),
+  ]
+
+  return (
+    <div className="rail-card" aria-label="快捷控制">
+      <div className="rail-card-title">想法推进</div>
+      {canAct && (
+        <div className="rail-idea-actions">
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void dispatchUndoable({ type: 'ideaPromote', id: idea.id }, '已转为待办')}
+          >
+            转为待办
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void dispatchUndoable({ type: 'ideaSnooze', id: idea.id, days: 7 }, '好，延后一周')}
+          >
+            延后 7 天
+          </button>
+          <button
+            type="button"
+            className="btn btn-quiet btn-sm"
+            onClick={() => void dispatchUndoable({ type: 'ideaDrop', id: idea.id }, '已标为不做')}
+          >
+            不再推进
+          </button>
+        </div>
+      )}
+      {state.projects.length > 0 && (
+        <div className="rail-field">
+          <span className="rail-label">归属项目</span>
+          <Select
+            label="归属位置"
+            variant="field"
+            icon={<Folder size={13} />}
+            value={idea.projectId ?? ''}
+            options={projectOptions}
+            onChange={(projectId) =>
+              void dispatchUndoable(
+                { type: 'moveThing', id: idea.id, projectId: projectId || undefined },
+                projectId ? '已移入项目' : '已移出项目',
+              )
+            }
+          />
+        </div>
+      )}
+    </div>
+  )
+}
+
+function ThingRail({ thing }: { thing: Thing }) {
+  const { prefill } = useShell()
+  const quickActions =
+    thing.kind === 'project'
+      ? [
+          { label: '梳理下一步行动', fill: '结合目前进展，帮我梳理这个项目的下一步行动。' },
+          { label: '拆出具体子待办', fill: '把下一步拆成几件具体的待办放进项目里。' },
+          { label: '查相关记忆与约束', fill: '关于这个项目，系统里目前记住了哪些关键背景和约束？' },
+        ]
+      : thing.kind === 'task'
+        ? [
+            { label: '拆成可执行步骤', fill: '把这件事拆成几个可执行的小步骤。' },
+            { label: '找相关背景记忆', fill: '查一下之前关于这件事说过什么背景或要求。' },
+            { label: '起草一份方案草稿', fill: '结合已知背景，帮我起草这件事的执行方案或草稿。' },
+          ]
+        : [
+            { label: '评估可行性与优先级', fill: '结合我现在的精力与项目，帮我评估这个想法值不值得现在推进。' },
+            { label: '规划第一步怎么做', fill: '如果现在开始做这个想法，第一步应该做什么？' },
+          ]
+
+  return (
+    <aside className="thing-rail">
+      {thing.kind === 'task' && <TaskControls task={thing.item} />}
+      {thing.kind === 'project' && <ProjectControls projectId={thing.id} />}
+      {thing.kind === 'idea' && <IdeaControls thing={thing} />}
+
+      <div className="rail-card" role="group" aria-label="快捷交办">
+        <div className="rail-card-head">
+          <span className="rail-card-title">
+            <Sparkles size={13} aria-hidden />
+            让秘书帮忙
+          </span>
+          <span className="thing-kbd-tip">
+            按 <kbd>/</kbd> 对话
+          </span>
+        </div>
+        <div className="rail-ai-list">
+          {quickActions.map((act) => (
+            <button key={act.label} type="button" className="rail-ai-btn" onClick={() => prefill(thing.id, act.fill)}>
+              <span>{act.label}</span>
+              <ArrowRight size={13} aria-hidden />
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {thing.kind === 'project' && <StudioFiles itemId={thing.id} />}
+    </aside>
   )
 }
 
@@ -437,13 +856,23 @@ function Checklist({ task }: { task: Task }) {
   const { dispatch, dispatchUndoable } = useStore()
   const [text, setText] = useState('')
   const done = task.checklist.filter((c) => c.done).length
+  const total = task.checklist.length
+  const pct = total > 0 ? Math.round((done / total) * 100) : 0
 
   return (
     <section className="section">
-      <div className="section-label">
-        子任务{task.checklist.length > 0 && <span className="faint"> · {done}/{task.checklist.length}</span>}
+      <div className="section-head-bar">
+        <div className="section-label">
+          子任务{total > 0 && <span className="faint"> · {done}/{total}</span>}
+        </div>
+        {total > 0 && <span className="section-pct">{pct}%</span>}
       </div>
       <div className="group">
+        {total > 0 && (
+          <div className="checklist-meter" aria-hidden="true">
+            <div style={{ width: `${pct}%` }} />
+          </div>
+        )}
         {task.checklist.map((c) => (
           <div key={c.id} className="check-row">
             <button
@@ -452,7 +881,7 @@ function Checklist({ task }: { task: Task }) {
               aria-label={c.done ? '标为未完成' : '完成'}
               onClick={() => dispatch({ type: 'toggleCheck', taskId: task.id, itemId: c.id })}
             >
-              {c.done && <Check size={12} strokeWidth={3} />}
+              <Check size={12} strokeWidth={3} className="check-glyph" />
             </button>
             <span className={`text${c.done ? ' done' : ''}`}>{c.text}</span>
             <button
@@ -477,7 +906,12 @@ function Checklist({ task }: { task: Task }) {
           <span className="plus">
             <Plus size={16} />
           </span>
-          <input className="add" value={text} onChange={(e) => setText(e.target.value)} placeholder="加一步" aria-label="加一步" />
+          <input className="add" value={text} onChange={(e) => setText(e.target.value)} placeholder="加一步…" aria-label="加一步" />
+          {text.trim() && (
+            <button type="submit" className="btn btn-sm btn-primary">
+              添加
+            </button>
+          )}
         </form>
       </div>
     </section>
@@ -486,45 +920,88 @@ function Checklist({ task }: { task: Task }) {
 
 /** One thing inside a project: the done circle, and the rest opens it. */
 function ItemRow({ item }: { item: LineItem }) {
-  const { dispatchUndoable } = useStore()
+  const { state, dispatchUndoable } = useStore()
   const { thing } = item
+  const timezone = state.settings.timezone ?? 'UTC'
+  const task = thing.kind === 'task' ? thing.item : undefined
+  const overdue = item.tone === 'late'
+  const checkTotal = task?.checklist.length ?? 0
+  const checkDone = task ? task.checklist.filter((c) => c.done).length : 0
+
   return (
     <div className="lrow item-row">
-      {thing.kind === 'task' ? (
+      {task ? (
         <button
           type="button"
-          className={`circle${thing.item.status === 'doing' ? ' doing' : ''}${thing.item.status === 'waiting' ? ' waiting' : ''}`}
-          aria-label={`做完了：${thing.item.title}`}
+          className={`circle${task.status === 'doing' ? ' doing' : ''}${task.status === 'waiting' ? ' waiting' : ''}`}
+          aria-label={`做完了：${task.title}`}
           onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: thing.id, status: 'done' }, '做完了')}
-        />
+        >
+          <Check size={11} strokeWidth={3} className="check-glyph" />
+        </button>
       ) : (
         <span className="glyph-idea" aria-hidden>
           <Lightbulb size={17} />
         </span>
       )}
       <Link to={`/t/${thing.id}`} className="body">
-        <span className="title">{thingTitle(thing)}</span>
-        <span className={`reason ${item.tone}`}>{item.reason}</span>
+        <span className="item-row-top">
+          <span className="title">{thingTitle(thing)}</span>
+          {task && (
+            <span className="item-row-badges">
+              {task.urgent && (
+                <span className="item-badge urgent">
+                  <Flame size={10} aria-hidden />
+                  尽快
+                </span>
+              )}
+              {task.status === 'doing' && <span className="item-badge doing">进行中</span>}
+              {task.status === 'waiting' && <span className="item-badge waiting">{task.waitingFor ? `等 ${task.waitingFor}` : '等待中'}</span>}
+              {task.due && (
+                <span className={`item-badge${overdue ? ' late' : ''}`}>
+                  <CalendarClock size={10} aria-hidden />
+                  {formatShortWhen(task.due, timezone)}
+                </span>
+              )}
+              {checkTotal > 0 && (
+                <span className="item-badge">
+                  {checkDone}/{checkTotal}
+                </span>
+              )}
+            </span>
+          )}
+        </span>
+        {item.reason && <span className={`reason ${item.tone}`}>{item.reason}</span>}
       </Link>
     </div>
   )
 }
 
 function ProjectItems({ projectId }: { projectId: string }) {
-  const { state, dispatch } = useStore()
+  const { state, dispatch, dispatchUndoable } = useStore()
   const [text, setText] = useState('')
   const [showParked, setShowParked] = useState(false)
+  const [showDone, setShowDone] = useState(false)
   const mine = (i: { thing: Thing }) => thingProjectId(i.thing) === projectId
   const urgent = urgentLine(state).filter(mine)
   const { active, parked } = ongoingLine(state)
   const items = [...urgent, ...active.filter(mine)]
   const shelved = parked.filter(mine)
-  const done = state.tasks.filter((t) => t.projectId === projectId && t.status === 'done').length
+  const doneTasks = state.tasks
+    .filter((t) => t.projectId === projectId && t.status === 'done')
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   return (
     <section className="section">
-      <div className="section-label">
-        里面的事{done > 0 && <span className="faint"> · 已完成 {done} 件</span>}
+      <div className="section-head-bar">
+        <div className="section-label">
+          里面的事{items.length > 0 && <span className="faint"> · {items.length} 件进行中</span>}
+        </div>
+        {doneTasks.length > 0 && (
+          <button type="button" className="section-toggle-btn" aria-expanded={showDone} onClick={() => setShowDone((v) => !v)}>
+            {showDone ? '收起已完成' : `已完成 ${doneTasks.length} 件`}
+          </button>
+        )}
       </div>
       <div className="group">
         {items.map((i) => (
@@ -538,6 +1015,22 @@ function ProjectItems({ projectId }: { projectId: string }) {
             {showParked && shelved.map((i) => <ItemRow key={i.thing.id} item={i} />)}
           </>
         )}
+        {showDone &&
+          doneTasks.map((t) => (
+            <div key={t.id} className="lrow item-row item-row-done">
+              <button
+                type="button"
+                className="circle on"
+                aria-label={`改回未完成：${t.title}`}
+                onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: t.id, status: 'todo' }, '已改回未完成')}
+              >
+                <Check size={11} strokeWidth={3} />
+              </button>
+              <Link to={`/t/${t.id}`} className="body">
+                <span className="title">{t.title}</span>
+              </Link>
+            </div>
+          ))}
         <form
           className="check-row"
           onSubmit={async (e) => {
@@ -550,7 +1043,12 @@ function ProjectItems({ projectId }: { projectId: string }) {
           <span className="plus">
             <Plus size={16} />
           </span>
-          <input className="add" value={text} onChange={(e) => setText(e.target.value)} placeholder="加一件事" aria-label="加一件事" />
+          <input className="add" value={text} onChange={(e) => setText(e.target.value)} placeholder="加一件事…" aria-label="加一件事" />
+          {text.trim() && (
+            <button type="submit" className="btn btn-sm btn-primary">
+              添加
+            </button>
+          )}
         </form>
       </div>
     </section>
@@ -699,7 +1197,9 @@ function Docs({ thing }: { thing: Thing }) {
 
   return (
     <section className="section">
-      <div className="section-label">文档</div>
+      <div className="section-label">
+        文档<span className="faint"> · {docs.length} 份</span>
+      </div>
       <div className="group docs">
         {docs.map((d) => (
           <DocRow key={d.id === askedDoc ? `${d.id}@${askedVersion}` : d.id} doc={d} fresh={d.id === fresh} asked={d.id === askedDoc ? askedVersion : undefined} />
@@ -841,7 +1341,7 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
   const agent = state.agents.find((a) => a.id === run.agentId)
   // Which model did it is a detail; it stays in the tooltip.
   const who = (
-    <span className="act-who" title={agent?.name}>
+    <span className="act-who who-deputy" title={agent?.name}>
       副手
     </span>
   )
@@ -992,13 +1492,20 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
 
 const actorText: Record<string, string> = { user: '你', secretary: '秘书', assistant: '副手', system: '系统', ai: '副手', import: '导入' }
 
+function actorTone(by?: string): string {
+  if (by === 'secretary') return 'who-secretary'
+  if (by === 'assistant' || by === 'ai') return 'who-deputy'
+  if (by === 'system' || by === 'import') return 'who-system'
+  return 'who-user'
+}
+
 function RetainedWriting({ id }: { id: string }) {
   const [writing, setWriting] = useState<{ field: string; text: string; reason: string }[] | null>(null)
   const [error, setError] = useState('')
   return (
     <li className="act-row retained">
       <div className="act-line">
-        <span className="act-who">旧版</span>
+        <span className="act-who who-system">旧版</span>
         <span className="act-text">旧版文字的来源无法分开，已保留供你检查。副手不会使用这些文字。</span>
         {!writing && (
           <button
@@ -1049,7 +1556,9 @@ function Activity({ thing }: { thing: Thing }) {
 
   return (
     <section className="section">
-      <div className="section-label">动态</div>
+      <div className="section-label">
+        动态{entries.length > 0 && <span className="faint"> · {entries.length} 条</span>}
+      </div>
       {entries.length === 0 && !retained ? (
         <div className="activity-card empty">
           <p className="act-empty">对秘书说一句，结果会出现在这里</p>
@@ -1063,7 +1572,7 @@ function Activity({ thing }: { thing: Thing }) {
               ) : (
                 <li key={e.key} className="act-row">
                   <div className="act-line">
-                    <span className="act-who">{actorText[e.by ?? 'user'] ?? '你'}</span>
+                    <span className={`act-who ${actorTone(e.by)}`}>{actorText[e.by ?? 'user'] ?? '你'}</span>
                     <span className="act-text">{e.summary}</span>
                     <span className="act-when">{formatAgo(e.at, state.settings.timezone ?? 'UTC')}</span>
                   </div>
@@ -1092,16 +1601,16 @@ export function ThingPage() {
   if (!thing) return <NotFound />
 
   return (
-    <div className="doc-page" key={thing.id}>
+    <div className="doc-page thing-page" key={thing.id}>
       <Header thing={thing} />
       {thing.kind === 'project' && <StatusBlock projectId={thing.id} />}
       {thing.kind === 'project' && <PlanTimeline projectId={thing.id} />}
       {thing.kind === 'idea' && <IdeaBanner thing={thing} />}
       {thing.kind === 'task' && <Checklist task={thing.item} />}
       {thing.kind === 'project' && <ProjectItems projectId={thing.id} />}
-      {thing.kind === 'project' && <StudioFiles itemId={thing.id} />}
       <Docs thing={thing} />
       <Activity thing={thing} />
+      <ThingRail thing={thing} />
       <Secretary thingId={thing.id} variant="latest" />
     </div>
   )

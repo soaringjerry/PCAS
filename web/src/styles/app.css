@@ -652,7 +652,7 @@ kbd {
 /* ================= Thing page ================= */
 
 .doc-page {
-  max-width: 920px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 24px 36px 0;
   min-height: 100%;
@@ -960,6 +960,86 @@ kbd {
 .md .task-li {
   list-style: none;
   margin-left: -20px;
+}
+
+.md h4 {
+  margin: 12px 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.md code.mono {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--fill);
+  font-family: var(--mono);
+  font-size: 0.88em;
+  overflow-wrap: anywhere;
+}
+
+.md-code {
+  margin: 10px 0;
+  padding: 12px 14px;
+  overflow-x: auto;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.md-quote {
+  margin: 8px 0;
+  padding: 6px 12px;
+  border-left: 3px solid var(--blue);
+  border-radius: 0 var(--r-sm) var(--r-sm) 0;
+  background: var(--fill);
+  color: var(--label-2);
+}
+
+.md-hr {
+  margin: 14px 0;
+  border: 0;
+  border-top: 1px solid var(--sep);
+}
+
+.md-table-wrap {
+  margin: 10px 0;
+  overflow-x: auto;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+}
+
+.md-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.md-table th,
+.md-table td {
+  padding: 8px 11px;
+  border-bottom: 1px solid var(--sep);
+  text-align: left;
+  vertical-align: top;
+}
+
+.md-table thead th {
+  background: var(--fill);
+  color: var(--label-2);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.md-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.md-table tbody tr:hover {
+  background: color-mix(in srgb, var(--fill) 60%, transparent);
 }
 
 /* ================= Shared primitives ================= */

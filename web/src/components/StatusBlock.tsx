@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
+import { Check, Plus } from 'lucide-react'
 import { findThing, thingTitle } from '../domain/things'
 import { isWritten, type Evidence, type Handover, type Sentence } from '../domain/studio'
 import { formatAgo, formatShortDate } from '../domain/time'
@@ -101,13 +102,48 @@ function EvidenceRow({ projectId, evidence }: { projectId: string; evidence: Evi
   )
 }
 
-function SentenceRow({ projectId, sentence }: { projectId: string; sentence: Sentence }) {
+function SentenceRow({ projectId, sentence, actionable }: { projectId: string; sentence: Sentence; actionable?: boolean }) {
+  const { state, dispatchUndoable } = useStore()
   const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const cleanTitle = sentence.text.replace(/[。；;]+$/, '').trim()
+  const alreadyAdded =
+    actionable &&
+    state.tasks.some((t) => t.projectId === projectId && t.status !== 'cancelled' && t.title.replace(/[。；;]+$/, '').trim() === cleanTitle)
+
   return (
     <li className={open ? 'open' : undefined}>
-      <button type="button" className="status-sentence" aria-expanded={open} title="点开看依据" onClick={() => setOpen((v) => !v)}>
-        {sentence.text}
-      </button>
+      <div className="status-sentence-row">
+        <button type="button" className="status-sentence" aria-expanded={open} title="点开看依据" onClick={() => setOpen((v) => !v)}>
+          {sentence.text}
+        </button>
+        {actionable && (
+          <button
+            type="button"
+            className={`status-to-task${alreadyAdded ? ' added' : ''}`}
+            disabled={busy || alreadyAdded}
+            title={alreadyAdded ? '已在项目待办中' : '一键加入项目待办'}
+            onClick={async () => {
+              if (!cleanTitle || busy || alreadyAdded) return
+              setBusy(true)
+              await dispatchUndoable({ type: 'addTask', title: cleanTitle, projectId }, '已加入项目待办')
+              setBusy(false)
+            }}
+          >
+            {alreadyAdded ? (
+              <>
+                <Check size={12} strokeWidth={2.5} aria-hidden />
+                已加待办
+              </>
+            ) : (
+              <>
+                <Plus size={12} strokeWidth={2.5} aria-hidden />
+                转为待办
+              </>
+            )}
+          </button>
+        )}
+      </div>
       {open && (
         <ul className="status-evidence" aria-label="依据">
           {sentence.evidence.map((e, i) => (
@@ -134,7 +170,7 @@ function Parts({ projectId, handover }: { projectId: string; handover: Handover 
           {handover[key].length > 0 ? (
             <ul className="status-sentences">
               {handover[key].map((s, i) => (
-                <SentenceRow key={i} projectId={projectId} sentence={s} />
+                <SentenceRow key={i} projectId={projectId} sentence={s} actionable={key === 'nextSteps'} />
               ))}
             </ul>
           ) : (

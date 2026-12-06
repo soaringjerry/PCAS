@@ -8,6 +8,9 @@ ALTER TABLE claim_revisions
     ADD COLUMN memory_layer text NOT NULL DEFAULT 'semantic'
         CHECK (memory_layer IN ('semantic','episodic','reference'));
 
+-- Create index before backfilling rows so PostgreSQL has no pending trigger events on claim_revisions.
+CREATE INDEX claim_revisions_owner_layer_idx ON claim_revisions (owner_id, memory_layer);
+
 -- Non-destructive initial classification of existing structured claims.
 UPDATE claim_revisions
 SET memory_layer = CASE
@@ -15,8 +18,6 @@ SET memory_layer = CASE
     WHEN category IN ('event', 'progress') OR durable = false OR (category = 'unknown' AND nature IN ('intention', 'plan')) THEN 'episodic'
     ELSE 'semantic'
 END;
-
-CREATE INDEX claim_revisions_owner_layer_idx ON claim_revisions (owner_id, memory_layer);
 
 -- Place geolocation metadata attached to canonical place entities (used by P5 GPS arrival & proximity).
 CREATE TABLE entity_places (

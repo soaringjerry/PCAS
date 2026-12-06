@@ -652,9 +652,9 @@ kbd {
 /* ================= Thing page ================= */
 
 .doc-page {
-  max-width: 760px;
+  max-width: 920px;
   margin: 0 auto;
-  padding: 28px 40px 0;
+  padding: 24px 36px 0;
   min-height: 100%;
   display: flex;
   flex-direction: column;
@@ -662,7 +662,7 @@ kbd {
 
 @media (max-width: 860px) {
   .doc-page {
-    padding: 4px 16px 0;
+    padding: 12px 14px 0;
   }
 }
 
@@ -965,18 +965,18 @@ kbd {
 /* ================= Shared primitives ================= */
 
 .page {
-  max-width: 960px;
+  max-width: 1080px;
   margin: 0 auto;
-  padding: 32px 36px 64px;
+  padding: 28px 32px 64px;
 }
 
 .page-narrow {
-  max-width: 880px;
+  max-width: 1040px;
 }
 
 @media (max-width: 860px) {
   .page {
-    padding: 14px 16px 48px;
+    padding: 14px 14px 48px;
   }
 }
 
@@ -2877,28 +2877,21 @@ a.btn:hover {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
-  border: 0;
-  border-radius: var(--r);
-  background: var(--bg-2);
+  padding: 16px 18px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
   color: inherit;
   text-align: left;
   cursor: pointer;
-  transition: box-shadow 140ms, transform 140ms;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 
 .source-card:hover {
-  box-shadow: 0 0 0 1px var(--sep), var(--shadow);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .source-card {
-    background: var(--elevated);
-  }
-}
-
-:root[data-theme="dark"] .source-card {
-  background: var(--elevated);
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--sep));
+  box-shadow: var(--shadow);
+  transform: translateY(-1px);
 }
 
 .source-card-head {
@@ -2909,7 +2902,39 @@ a.btn:hover {
 
 .source-card-head .stamp {
   flex: none;
-  background: var(--bg);
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+}
+
+.source-card-head .stamp.kind-said {
+  border-color: transparent;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.source-card-head .stamp.kind-note,
+.source-card-head .stamp.kind-capture {
+  border-color: transparent;
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.source-card-head .stamp.kind-telegram {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--chart-5) 14%, transparent);
+  color: var(--chart-5);
+}
+
+.source-card-head .stamp.kind-import {
+  border-color: transparent;
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.source-card-head .stamp.kind-file {
+  border-color: transparent;
+  background: var(--orange-soft);
+  color: var(--orange);
 }
 
 .source-name {
@@ -2960,8 +2985,9 @@ a.btn:hover {
 .source-text {
   margin: 0;
   padding: 14px 16px;
+  border: 1px solid var(--sep);
   border-radius: 12px;
-  background: var(--bg-2);
+  background: var(--elevated-2);
   color: var(--label);
   font-family: var(--sans);
   font-size: 14px;
@@ -3026,18 +3052,9 @@ a.btn:hover {
   flex-direction: column;
   gap: 10px;
   padding: 14px 16px;
+  border: 1px solid var(--sep);
   border-radius: 12px;
-  background: var(--bg-2);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .recall-result {
-    background: var(--elevated);
-  }
-}
-
-:root[data-theme="dark"] .recall-result {
-  background: var(--elevated);
+  background: var(--elevated-2);
 }
 
 .recall-summary {
@@ -3357,11 +3374,30 @@ button.mention.on svg {
   font-size: 12px;
 }
 
+/* Unified elevated search & facet control card in Library */
+.mem-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 16px 0 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.mem-controls .toolbar {
+  margin-bottom: 0;
+}
+
 /* People and places to narrow the list by. */
 .mem-facets {
   display: grid;
   gap: 8px;
-  margin: 0 0 14px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--sep);
 }
 
 .mem-facet {

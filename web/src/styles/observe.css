@@ -1,6 +1,10 @@
 /* Observation panel: elevated telemetry tiles, rich interactive SVG charts,
    activity stream, background health, tidy review, and memory governance. */
 
+.observe {
+  max-width: 1120px;
+}
+
 .observe .page-head {
   margin-bottom: 16px;
 }

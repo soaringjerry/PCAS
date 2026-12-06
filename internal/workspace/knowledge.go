@@ -40,19 +40,19 @@ type PlaceGeo struct {
 }
 
 type KnowledgeTreeEntry struct {
-	Key         string               `json:"key"`
-	Kind        string               `json:"kind"` // self, project, person, area, topic, place
-	Name        string               `json:"name"`
-	Path        string               `json:"path"`
-	EntityID    string               `json:"entityId,omitempty"`
-	ProjectID   string               `json:"projectId,omitempty"`
-	Count       int                  `json:"count"`
-	OpenTasks   int                  `json:"openTasks,omitempty"`
-	DocCount    int                  `json:"docCount,omitempty"`
-	Aliases     []string             `json:"aliases,omitempty"`
-	Geo         *PlaceGeo            `json:"geo,omitempty"`
-	LatestAt    string               `json:"latestAt,omitempty"`
-	Children    []KnowledgeTreeEntry `json:"children,omitempty"`
+	Key       string               `json:"key"`
+	Kind      string               `json:"kind"` // self, project, person, area, topic, place
+	Name      string               `json:"name"`
+	Path      string               `json:"path"`
+	EntityID  string               `json:"entityId,omitempty"`
+	ProjectID string               `json:"projectId,omitempty"`
+	Count     int                  `json:"count"`
+	OpenTasks int                  `json:"openTasks,omitempty"`
+	DocCount  int                  `json:"docCount,omitempty"`
+	Aliases   []string             `json:"aliases,omitempty"`
+	Geo       *PlaceGeo            `json:"geo,omitempty"`
+	LatestAt  string               `json:"latestAt,omitempty"`
+	Children  []KnowledgeTreeEntry `json:"children,omitempty"`
 }
 
 type KnowledgeTree struct {

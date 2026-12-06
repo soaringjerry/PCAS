@@ -307,7 +307,37 @@ async function setupObserveMock(page: Page, state = baseState()) {
   )
 
   await on('/v1/workspace/usage/calls', (route) => {
-    const before = new URL(route.request().url()).searchParams.get('before')
+    const url = new URL(route.request().url())
+    const runId = url.searchParams.get('runId')
+    if (runId === 'run-trace-1') {
+      return route.fulfill({
+        json: {
+          items: [
+            {
+              id: 'usage-run-1',
+              at: '2026-11-26T01:30:00Z',
+              purpose: 'deputy',
+              agentId: 'chatgpt',
+              model: 'gpt-6.1-sol',
+              inputTokens: 3200,
+              outputTokens: 640,
+              cost: 0.0048,
+              turnId: null,
+              runId: 'run-trace-1',
+              jobId: null,
+              refs: [{ id: 'src-orig-1', version: 1, kind: 'source', text: '周五前把周报发给组长', deleted: false }],
+              tier: 'standard',
+              inputEstimated: false,
+              outputEstimated: false,
+              costEstimated: false,
+              durationMs: 2100,
+            },
+          ],
+          next: '',
+        },
+      })
+    }
+    const before = url.searchParams.get('before')
     if (before) {
       return route.fulfill({
         json: {
@@ -440,6 +470,75 @@ async function setupObserveMock(page: Page, state = baseState()) {
       },
     }),
   )
+
+  await on('/v1/workspace/input-coverage', (route) =>
+    route.fulfill({
+      json: {
+        sourcesTotal: 128,
+        attachmentsTotal: 4,
+        redactedAttachments: 1,
+        sourceJobsQueued: 0,
+        sourceJobsFailed: 1,
+        connectors: [
+          { connector: 'desk', total: 120, attachments: 2, redacted: 0, latestAt: at },
+          { connector: 'archive', total: 8, attachments: 2, redacted: 1, latestAt: at },
+        ],
+        importBatches: [
+          { id: 'batch-1', name: 'chatgpt-export.zip', state: 'done', total: 100, stored: 98, leftOut: 2, errorCode: '', updatedAt: at },
+        ],
+        gaps: [
+          { sourceId: 'src-orig-1', version: 1, title: '扫描合同.pdf', connector: 'archive', reason: 'attachment_redacted', errorCode: '', at },
+        ],
+      },
+    }),
+  )
+
+  await on('/v1/workspace/tidy-decisions', (route) => {
+    const decision = new URL(route.request().url()).searchParams.get('decision') ?? ''
+    const allItems = [
+      {
+        id: 'claim-flight:1:past',
+        at,
+        claimId: 'mem-recent',
+        claimVersion: 2,
+        class: 'past',
+        decision: 'drop',
+        entryTitle: '乘航班离开日本',
+        title: '',
+        reason: '四个月前的一次性行程，已过去',
+        itemId: null,
+        actionId: 'act-tidy-drop-1',
+        undone: false,
+        undoable: true,
+        claimText: '打算四个月前乘航班离开日本',
+      },
+      {
+        id: 'claim-keep:1:habit',
+        at,
+        claimId: 'mem-recent',
+        claimVersion: 2,
+        class: 'habit',
+        decision: 'keep',
+        entryTitle: '每日运动',
+        title: '',
+        reason: '长期习惯，暂保留',
+        itemId: null,
+        actionId: null,
+        undone: false,
+        undoable: false,
+        claimText: '每天尽量运动半小时',
+      },
+    ]
+    const items = decision ? allItems.filter((x) => x.decision === decision) : allItems
+    return route.fulfill({
+      json: {
+        counts: { total: 2, drop: 1, keep: 1, task: 0, idea: 0, undone: 0 },
+        total: items.length,
+        hasMore: false,
+        items,
+      },
+    })
+  })
 
   await on('/v1/workspace/memories', (route) => {
     const url = new URL(route.request().url())
@@ -828,5 +927,59 @@ test('UX polish: long call references fold by default, activity date bar stays s
   await expect(palette.getByRole('option', { name: 'EAE1022' })).toBeVisible()
   await palette.getByRole('textbox', { name: '搜索' }).fill('eae')
   await expect(palette.getByRole('option', { name: 'EAE1022' })).toBeVisible()
+  expect(m.errors).toEqual([])
+})
+
+test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing from deputy run to model calls', async ({ page }) => {
+  const state = baseState({
+    tasks: [
+      makeTask({
+        creation: { by: 'background_tidy', actionId: 'act-auto-task-1', memoryIds: ['mem-recent'] },
+      }),
+    ],
+    runs: [
+      {
+        id: 'run-trace-1',
+        thingId: 'task-1',
+        agentId: 'api',
+        kind: 'plan',
+        prompt: '拆成三个可执行步骤',
+        status: 'done',
+        output: '1. 收集进度\n2. 整理重点\n3. 发给组长',
+        contextMemoryIds: ['mem-recent'],
+        createdAt: at,
+        finishedAt: at,
+      },
+    ],
+  })
+  const m = await setupObserveMock(page, state)
+
+  // 1. Tidy review tab lists date_tidy decisions across days, filters cleanly, undoes via actionId, and lists auto-created items.
+  await page.goto('/observe?tab=tidy')
+  await expect(page.getByText('乘航班离开日本', { exact: true })).toBeVisible()
+  await expect(page.getByText('四个月前的一次性行程，已过去')).toBeVisible()
+  await page.getByRole('button', { name: '放回去' }).click()
+  await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'undoAction', id: 'act-tidy-drop-1' })
+
+  await page.getByRole('button', { name: /系统自动建项（1）/ }).click()
+  await expect(page.getByRole('link', { name: '准备周五周报' })).toBeVisible()
+  await page.getByRole('button', { name: '撤销创建' }).click()
+  await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'undoAction', id: 'act-auto-task-1' })
+
+  // 2. Background tab shows input coverage summary, import batch leftOut gap, and opens gap source in SourceSheet.
+  await page.goto('/observe?tab=background')
+  await expect(page.getByText('输入覆盖度与缺口')).toBeVisible()
+  await expect(page.getByText('chatgpt-export.zip')).toBeVisible()
+  await expect(page.getByText('未导入 2 条')).toBeVisible()
+  await page.getByRole('button', { name: /覆盖缺口明细/ }).click()
+  await expect(page.getByText('原始附件已移除（保留文字）')).toBeVisible()
+
+  // 3. ThingPage deputy result traces directly back to its model call, cost, and cited source in Observe Usage tab.
+  await page.goto('/t/task-1')
+  await page.getByRole('link', { name: '看调用' }).click()
+  await expect(page).toHaveURL(/\/observe\?tab=usage&run=run-trace-1/)
+  await expect(page.locator('.obs-trace-banner')).toContainText('已定位副手任务 run-trac：1 次调用 · 合计花费 ¥0.0048')
+  await expect(page.getByText('周五前把周报发给组长')).toBeVisible()
+
   expect(m.errors).toEqual([])
 })

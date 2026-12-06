@@ -18,8 +18,20 @@ type usageCallByIDReader interface {
 	UsageCallByID(context.Context, memory.Scope, string) (json.RawMessage, error)
 }
 
+type usageCallsByRunReader interface {
+	UsageCallsByRun(context.Context, memory.Scope, string) (json.RawMessage, error)
+}
+
 type dayActivityReader interface {
 	DayActivity(context.Context, memory.Scope, string, int, int) (json.RawMessage, error)
+}
+
+type tidyDecisionsReader interface {
+	TidyDecisions(context.Context, memory.Scope, string, int, int) (json.RawMessage, error)
+}
+
+type inputCoverageReader interface {
+	InputCoverage(context.Context, memory.Scope) (json.RawMessage, error)
 }
 
 func (s *Server) usageRoutes(mux *http.ServeMux) {
@@ -74,6 +86,51 @@ func (s *Server) usageRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, http.StatusOK, out)
 	}))
+	mux.HandleFunc("GET /v1/workspace/tidy-decisions", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		reader, ok := s.options.Workspace.(tidyDecisionsReader)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		limit, offset := 40, 0
+		for name, target := range map[string]*int{"limit": &limit, "offset": &offset} {
+			if raw := r.URL.Query().Get(name); raw != "" {
+				value, err := strconv.Atoi(raw)
+				if err != nil || value < 0 {
+					s.fail(w, memory.ErrInvalid)
+					return
+				}
+				*target = value
+			}
+		}
+		out, err := reader.TidyDecisions(r.Context(), scope, r.URL.Query().Get("decision"), limit, offset)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+	mux.HandleFunc("GET /v1/workspace/input-coverage", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		reader, ok := s.options.Workspace.(inputCoverageReader)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		out, err := reader.InputCoverage(r.Context(), scope)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
 }
 
 func (s *Server) usageReader(w http.ResponseWriter, scope memory.Scope) (usageReader, bool) {
@@ -102,6 +159,24 @@ func (s *Server) usageSummary(w http.ResponseWriter, r *http.Request, scope memo
 }
 
 func (s *Server) usageCalls(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	if runID := r.URL.Query().Get("runId"); runID != "" {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		byRun, ok := s.options.Workspace.(usageCallsByRunReader)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		out, err := byRun.UsageCallsByRun(r.Context(), scope, runID)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
 	reader, ok := s.usageReader(w, scope)
 	if !ok {
 		return

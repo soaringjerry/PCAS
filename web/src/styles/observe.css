@@ -288,7 +288,8 @@
 }
 
 .obs-bar-hit:hover .obs-bar-rect,
-.obs-bar-hit:focus-visible .obs-bar-rect {
+.obs-bar-hit:focus-visible .obs-bar-rect,
+.obs-bar-hit.active .obs-bar-rect {
   fill: var(--blue-hover);
 }
 
@@ -441,6 +442,36 @@
 .obs-stage-budget .progress {
   flex: 1;
   max-width: 220px;
+}
+
+/* ---------- Input coverage grid ---------- */
+
+.obs-cov-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(156px, 1fr));
+  gap: 8px;
+}
+
+.obs-cov-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+}
+
+.obs-cov-name {
+  color: var(--label-2);
+  font-size: 12px;
+}
+
+.obs-cov-num {
+  color: var(--label);
+  font-size: 15px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 /* ---------- Memory activity picker ---------- */

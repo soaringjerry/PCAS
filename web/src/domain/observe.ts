@@ -206,6 +206,80 @@ export interface BackgroundHealth {
   overflow: BackgroundOverflow[]
 }
 
+export type TidyDecisionKind = 'drop' | 'keep' | 'task' | 'idea'
+export type TidyDateClass = 'past' | 'unclear' | 'habit'
+
+export interface TidyDecisionItem {
+  id: string
+  at: string
+  claimId: string
+  claimVersion: number
+  class: TidyDateClass
+  decision: TidyDecisionKind
+  entryTitle: string
+  title: string
+  reason: string
+  itemId: string | null
+  actionId: string | null
+  undone: boolean
+  undoable: boolean
+  claimText: string
+}
+
+export interface TidyDecisionsPage {
+  counts: {
+    total: number
+    drop: number
+    keep: number
+    task: number
+    idea: number
+    undone: number
+  }
+  total: number
+  hasMore: boolean
+  items: TidyDecisionItem[]
+}
+
+export interface InputConnectorCoverage {
+  connector: string
+  total: number
+  attachments: number
+  redacted: number
+  latestAt: string
+}
+
+export interface InputImportBatch {
+  id: string
+  name: string
+  state: 'importing' | 'paused' | 'done' | 'failed'
+  total: number
+  stored: number
+  leftOut: number
+  errorCode: string
+  updatedAt: string
+}
+
+export interface InputCoverageGap {
+  sourceId: string
+  version: number
+  title: string
+  connector: string
+  reason: 'attachment_redacted' | 'job_failed' | 'job_blocked' | string
+  errorCode: string
+  at: string
+}
+
+export interface InputCoverage {
+  sourcesTotal: number
+  attachmentsTotal: number
+  redactedAttachments: number
+  sourceJobsQueued: number
+  sourceJobsFailed: number
+  connectors: InputConnectorCoverage[]
+  importBatches: InputImportBatch[]
+  gaps: InputCoverageGap[]
+}
+
 export const activityKindOrder: ActivityEventKind[] = ['action', 'call', 'run', 'stage', 'decision', 'undo', 'usage']
 
 export const activityKindLabel: Record<ActivityEventKind, string> = {
@@ -374,4 +448,48 @@ export function canOfferUndo(e: ActivityEvent): boolean {
   if (e.evidence.undoneAt || e.evidence.expiredAt || e.evidence.undoOf) return false
   const ageMs = Date.now() - Date.parse(e.at)
   return Number.isFinite(ageMs) && ageMs < 30 * 24 * 60 * 60 * 1000
+}
+
+export const tidyClassLabel: Record<string, string> = {
+  past: '已过日期',
+  unclear: '日期未说清',
+  habit: '无钟点固定安排',
+}
+
+export const tidyDecisionLabel: Record<TidyDecisionKind, { text: string; tone: Tone }> = {
+  drop: { text: '已移出', tone: 'info' },
+  keep: { text: '留着观察', tone: 'neutral' },
+  task: { text: '建成待办', tone: 'success' },
+  idea: { text: '建成想法', tone: 'accent' },
+}
+
+const connectorLabels: Record<string, string> = {
+  'archive-records': '历史聊天导入',
+  archive: '导入归档包',
+  desk: '秘书对话',
+  actions: '操作回执',
+  capture: '随手记',
+  'memory-input': '手动补充资料',
+  telegram: 'Telegram 消息',
+  'attachment-text': '附件提取文字',
+  corrections: '记忆纠正',
+  'file-import': '文件导入',
+}
+
+export function connectorLabel(connector: string): string {
+  return connectorLabels[connector] ?? (connector || '其他来源')
+}
+
+export function coverageGapLabel(reason: string, errorCode?: string): string {
+  if (reason === 'attachment_redacted') return '原始附件已移除（保留文字）'
+  if (reason === 'job_blocked') return errorCode ? `后台处理受阻：${reasonLabel(errorCode)}` : '后台处理受阻'
+  if (reason === 'job_failed') return errorCode ? `处理失败：${reasonLabel(errorCode)}` : '处理失败'
+  return reasonLabel(reason)
+}
+
+export const importBatchStateLabel: Record<string, { text: string; tone: Tone }> = {
+  importing: { text: '导入中', tone: 'accent' },
+  paused: { text: '已暂停', tone: 'warning' },
+  done: { text: '已完成', tone: 'success' },
+  failed: { text: '失败', tone: 'danger' },
 }

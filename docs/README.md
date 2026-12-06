@@ -161,6 +161,7 @@ The groups below contain historical material and link-compatibility files, not a
 - [第 3.6 阶段上线记录（2026-10-08）](evaluations/2026-10-08-phase3_6-rollout.md)
 - [Phase 3.9 review corrections: release record (2026-10-11)](evaluations/2026-10-11-foundation-review-release.md)
 - [Day activity query: first live readings (2026-10-11)](evaluations/2026-10-11-activity-baseline.md)
+- [Phase 4 Observation Panel rollout and acceptance (2026-12-06)](evaluations/2026-12-06-phase4-rollout.md)
 
 </details>
 

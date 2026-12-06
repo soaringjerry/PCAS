@@ -1,0 +1,729 @@
+package statestore
+
+import (
+	"context"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+)
+
+var _ workspace.KnowledgeRepoReader = (*State)(nil)
+
+func validKnowledgeKey(key string) bool {
+	if validLibraryKey(key) {
+		return true
+	}
+	if strings.HasPrefix(key, "place:") {
+		return memory.ID(strings.TrimPrefix(key, "place:")).Valid()
+	}
+	return false
+}
+
+func (s *State) ReadKnowledgeTree(ctx context.Context, scope memory.Scope) (workspace.KnowledgeTree, error) {
+	out := workspace.KnowledgeTree{
+		Me:       []workspace.KnowledgeTreeEntry{},
+		Projects: []workspace.KnowledgeTreeEntry{},
+		People:   []workspace.KnowledgeTreeEntry{},
+		Areas:    []workspace.KnowledgeTreeEntry{},
+		Places:   []workspace.KnowledgeTreeEntry{},
+		Topics:   []workspace.KnowledgeTreeEntry{},
+	}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.knowledgeTreeTx(ctx, tx, scope)
+		return err
+	})
+	return out, err
+}
+
+func (s *State) knowledgeTreeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.KnowledgeTree, error) {
+	out := workspace.KnowledgeTree{
+		Me:       []workspace.KnowledgeTreeEntry{},
+		Projects: []workspace.KnowledgeTreeEntry{},
+		People:   []workspace.KnowledgeTreeEntry{},
+		Areas:    []workspace.KnowledgeTreeEntry{},
+		Places:   []workspace.KnowledgeTreeEntry{},
+		Topics:   []workspace.KnowledgeTreeEntry{},
+	}
+	owner := string(scope.OwnerID)
+
+	// 1. Aggregate layer & global stats in one fast query over current active claims.
+	if err := tx.QueryRow(ctx, `
+WITH active_claims AS (
+  SELECT r.id, c.memory_layer
+  FROM memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+)
+SELECT
+  (SELECT count(*) FROM active_claims),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'semantic'),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'episodic'),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'reference'),
+  (SELECT count(*) FROM sources s JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active'),
+  (SELECT count(*) FROM memory_signals WHERE owner_id = $1),
+  (SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state <> 'dismissed')`, owner).Scan(
+		&out.Stats.TotalMemories,
+		&out.Stats.SemanticCount,
+		&out.Stats.EpisodicCount,
+		&out.Stats.ReferenceCount,
+		&out.Stats.SourceCount,
+		&out.Stats.SignalCount,
+		&out.Stats.PatternCount,
+	); err != nil {
+		return out, err
+	}
+
+	// Deadlines & requirements counts.
+	dl, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
+	if err != nil {
+		return out, err
+	}
+	out.Stats.DeadlineCount = len(dl.Items)
+
+	reqs, err := s.AssistantRequirementsTx(ctx, tx, scope)
+	if err != nil {
+		return out, err
+	}
+	out.Stats.RequirementCount = len(reqs.Items)
+
+	// 2. Work item stats per project for direct studio linkage.
+	type projMeta struct {
+		openTasks int
+		docCount  int
+	}
+	projStats := map[string]projMeta{}
+	projByName := map[string]string{}
+	pRows, err := tx.Query(ctx, `
+SELECT w.id::text, lower(trim(w.title)),
+  (SELECT count(*) FROM work_items t WHERE t.owner_id = w.owner_id AND t.kind = 'task' AND t.project_id = w.id AND t.status IN ('todo','doing','waiting')),
+  (SELECT count(*) FROM work_documents d WHERE d.owner_id = w.owner_id AND d.thing_id = w.id)
+FROM work_items w
+WHERE w.owner_id = $1 AND w.kind = 'project'`, owner)
+	if err != nil {
+		return out, err
+	}
+	for pRows.Next() {
+		var id, lowName string
+		var openTasks, docCount int
+		if err := pRows.Scan(&id, &lowName, &openTasks, &docCount); err != nil {
+			pRows.Close()
+			return out, err
+		}
+		projStats[id] = projMeta{openTasks: openTasks, docCount: docCount}
+		if lowName != "" {
+			projByName[lowName] = id
+		}
+	}
+	if err := pRows.Err(); err != nil {
+		pRows.Close()
+		return out, err
+	}
+	pRows.Close()
+
+	// 3. Aliases per entity.
+	aliasMap := map[string][]string{}
+	aRows, err := tx.Query(ctx, `
+SELECT a.entity_id::text, a.alias
+FROM aliases a
+JOIN memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
+WHERE a.owner_id = $1 AND r.state = 'active'
+ORDER BY a.alias`, owner)
+	if err != nil {
+		return out, err
+	}
+	for aRows.Next() {
+		var eid, alias string
+		if err := aRows.Scan(&eid, &alias); err != nil {
+			aRows.Close()
+			return out, err
+		}
+		if len(aliasMap[eid]) < 6 {
+			aliasMap[eid] = append(aliasMap[eid], alias)
+		}
+	}
+	if err := aRows.Err(); err != nil {
+		aRows.Close()
+		return out, err
+	}
+	aRows.Close()
+
+	// 4. Groups from status_current_members (self, project, person, area, topic) + latest timestamp & linked work_item_id.
+	gRows, err := tx.Query(ctx, `
+SELECT m.key, m.kind, m.name, coalesce(m.entity_id::text, ''), count(*),
+  max(coalesce(rv.expressed_at, r.updated_at)),
+  coalesce(ev.disambiguation->>'work_item_id', '')
+FROM status_current_members m
+JOIN memory_records r ON (r.owner_id, r.id) = (m.owner_id, m.claim_id)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (m.owner_id, m.claim_id, m.claim_version)
+LEFT JOIN memory_records er ON m.entity_id IS NOT NULL AND (er.owner_id, er.id) = (m.owner_id, m.entity_id)
+LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE m.owner_id = $1
+GROUP BY m.key, m.kind, m.name, m.entity_id, ev.disambiguation->>'work_item_id'
+ORDER BY count(*) DESC, m.name`, owner)
+	if err != nil {
+		return out, err
+	}
+	topicsByKey := map[string]workspace.KnowledgeTreeEntry{}
+	areasByKey := map[string]int{}
+	for gRows.Next() {
+		var e workspace.KnowledgeTreeEntry
+		var latest *time.Time
+		var workItemID string
+		if err := gRows.Scan(&e.Key, &e.Kind, &e.Name, &e.EntityID, &e.Count, &latest, &workItemID); err != nil {
+			gRows.Close()
+			return out, err
+		}
+		if latest != nil {
+			e.LatestAt = latest.UTC().Format(time.RFC3339)
+		}
+		if e.EntityID != "" {
+			if al := aliasMap[e.EntityID]; len(al) > 0 {
+				e.Aliases = al
+			}
+		}
+		switch e.Kind {
+		case "self":
+			slug := strings.TrimPrefix(e.Key, "self:")
+			e.Path = "me/" + slug + ".md"
+			out.Me = append(out.Me, e)
+		case "project":
+			e.Path = "projects/" + e.Name + ".md"
+			if workItemID == "" {
+				workItemID = projByName[strings.ToLower(strings.TrimSpace(e.Name))]
+			}
+			if workItemID != "" {
+				e.ProjectID = workItemID
+				if pm, ok := projStats[workItemID]; ok {
+					e.OpenTasks = pm.openTasks
+					e.DocCount = pm.docCount
+				}
+			}
+			out.Projects = append(out.Projects, e)
+		case "person":
+			e.Path = "people/" + e.Name + ".md"
+			out.People = append(out.People, e)
+		case "area":
+			e.Path = "areas/" + e.Name + "/README.md"
+			e.Children = []workspace.KnowledgeTreeEntry{}
+			areasByKey[e.Key] = len(out.Areas)
+			out.Areas = append(out.Areas, e)
+		case "topic":
+			e.Path = "topics/" + e.Name + ".md"
+			topicsByKey[e.Key] = e
+			out.Topics = append(out.Topics, e)
+		}
+	}
+	if err := gRows.Err(); err != nil {
+		gRows.Close()
+		return out, err
+	}
+	gRows.Close()
+
+	// Sort me/ consistently: rule -> identity -> taste -> goal.
+	meOrder := map[string]int{"self:rule": 0, "self:identity": 1, "self:taste": 2, "self:goal": 3}
+	sort.Slice(out.Me, func(i, j int) bool {
+		return meOrder[out.Me[i].Key] < meOrder[out.Me[j].Key]
+	})
+
+	// 5. Nest topics under their primary co-occurring area so 300+ topics collapse cleanly into areas/.
+	if len(out.Areas) > 0 && len(out.Topics) > 0 {
+		tRows, err := tx.Query(ctx, `
+SELECT t.key, a.key, count(*)
+FROM status_current_members t
+JOIN status_current_members a ON (a.owner_id, a.claim_id) = (t.owner_id, t.claim_id)
+WHERE t.owner_id = $1 AND t.kind = 'topic' AND a.kind = 'area'
+GROUP BY t.key, a.key
+ORDER BY t.key, count(*) DESC, a.key`, owner)
+		if err != nil {
+			return out, err
+		}
+		assigned := map[string]bool{}
+		for tRows.Next() {
+			var tKey, aKey string
+			var shared int
+			if err := tRows.Scan(&tKey, &aKey, &shared); err != nil {
+				tRows.Close()
+				return out, err
+			}
+			if assigned[tKey] {
+				continue
+			}
+			idx, ok := areasByKey[aKey]
+			te, tok := topicsByKey[tKey]
+			if !ok || !tok {
+				continue
+			}
+			assigned[tKey] = true
+			te.Path = "areas/" + out.Areas[idx].Name + "/" + te.Name + ".md"
+			out.Areas[idx].Children = append(out.Areas[idx].Children, te)
+		}
+		if err := tRows.Err(); err != nil {
+			tRows.Close()
+			return out, err
+		}
+		tRows.Close()
+		for idx := range out.Areas {
+			sort.Slice(out.Areas[idx].Children, func(i, j int) bool {
+				if out.Areas[idx].Children[i].Count != out.Areas[idx].Children[j].Count {
+					return out.Areas[idx].Children[i].Count > out.Areas[idx].Children[j].Count
+				}
+				return out.Areas[idx].Children[i].Name < out.Areas[idx].Children[j].Name
+			})
+		}
+	}
+
+	// 6. Places from claim_mentions (role='place') joined with entity_places geo metadata.
+	plRows, err := tx.Query(ctx, `
+SELECT er.id::text, ev.name, count(DISTINCT r.id), max(coalesce(rv.expressed_at, r.updated_at)),
+  ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
+FROM claim_mentions cm
+JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id)
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
+WHERE cm.owner_id = $1 AND cm.role = 'place' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = '' AND er.state = 'active'
+  AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+GROUP BY er.id, ev.name, ep.geo_lat, ep.geo_lng, ep.geo_radius_m, ep.address
+ORDER BY count(DISTINCT r.id) DESC, ev.name`, owner)
+	if err != nil {
+		return out, err
+	}
+	for plRows.Next() {
+		var eid, name, addr string
+		var cnt int
+		var latest *time.Time
+		var lat, lng *float64
+		var rad *int
+		if err := plRows.Scan(&eid, &name, &cnt, &latest, &lat, &lng, &rad, &addr); err != nil {
+			plRows.Close()
+			return out, err
+		}
+		entry := workspace.KnowledgeTreeEntry{
+			Key:      "place:" + eid,
+			Kind:     "place",
+			Name:     name,
+			Path:     "places/" + name + ".md",
+			EntityID: eid,
+			Count:    cnt,
+		}
+		if latest != nil {
+			entry.LatestAt = latest.UTC().Format(time.RFC3339)
+		}
+		if al := aliasMap[eid]; len(al) > 0 {
+			entry.Aliases = al
+		}
+		if lat != nil || addr != "" {
+			entry.Geo = &workspace.PlaceGeo{Lat: lat, Lng: lng, RadiusM: rad, Address: addr}
+		}
+		out.Places = append(out.Places, entry)
+	}
+	if err := plRows.Err(); err != nil {
+		plRows.Close()
+		return out, err
+	}
+	plRows.Close()
+
+	out.Stats.ProjectCount = len(out.Projects)
+	out.Stats.PeopleCount = len(out.People)
+	out.Stats.AreaCount = len(out.Areas)
+	out.Stats.TopicCount = len(out.Topics)
+	out.Stats.PlaceCount = len(out.Places)
+	out.Stats.EntityCount = out.Stats.ProjectCount + out.Stats.PeopleCount + out.Stats.AreaCount + out.Stats.TopicCount + out.Stats.PlaceCount
+	return out, nil
+}
+
+func (s *State) ReadKnowledgeNode(ctx context.Context, scope memory.Scope, key string, limit int) (workspace.KnowledgeNodeDossier, error) {
+	out := workspace.KnowledgeNodeDossier{
+		CategoryBreakdown: []workspace.KnowledgeCategoryCount{},
+		MonthlyActivity:   []workspace.KnowledgeMonthCount{},
+		RelatedNodes:      []workspace.KnowledgeRelationEdge{},
+		Deadlines:         []workspace.LibraryDeadline{},
+		Memories:          []workspace.KnowledgeMemoryItem{},
+	}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	if !validKnowledgeKey(key) {
+		return out, memory.ErrInvalid
+	}
+	if limit <= 0 || limit > 100 {
+		limit = 40
+	}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		out, err = s.knowledgeNodeTx(ctx, tx, scope, key, limit)
+		return err
+	})
+	return out, err
+}
+
+func (s *State) knowledgeNodeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, key string, limit int) (workspace.KnowledgeNodeDossier, error) {
+	out := workspace.KnowledgeNodeDossier{
+		CategoryBreakdown: []workspace.KnowledgeCategoryCount{},
+		MonthlyActivity:   []workspace.KnowledgeMonthCount{},
+		RelatedNodes:      []workspace.KnowledgeRelationEdge{},
+		Deadlines:         []workspace.LibraryDeadline{},
+		Memories:          []workspace.KnowledgeMemoryItem{},
+	}
+	owner := string(scope.OwnerID)
+	isPlace := strings.HasPrefix(key, "place:")
+	placeEntityID := strings.TrimPrefix(key, "place:")
+
+	// 1. Collect all claim IDs belonging to this node plus metadata (layer, category, month, earliest/latest).
+	var claimIDs []string
+	layerByID := map[string]string{}
+	catCounts := map[string]int{}
+	monthCounts := map[string]int{}
+	var earliest, latest *time.Time
+
+	var query string
+	var arg string
+	if isPlace {
+		query = `
+SELECT DISTINCT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
+FROM claim_mentions cm
+JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+WHERE cm.owner_id = $1 AND cm.role = 'place' AND cm.entity_id = $2::uuid
+  AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+  AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+ORDER BY r.updated_at DESC, r.id::text`
+		arg = placeEntityID
+	} else {
+		query = `
+SELECT m.claim_id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
+FROM status_current_members m
+JOIN memory_records r ON (r.owner_id, r.id) = (m.owner_id, m.claim_id)
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (m.owner_id, m.claim_id, m.claim_version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (m.owner_id, m.claim_id, m.claim_version)
+WHERE m.owner_id = $1 AND m.key = $2
+ORDER BY r.updated_at DESC, m.claim_id::text`
+		arg = key
+	}
+
+	rows, err := tx.Query(ctx, query, owner, arg)
+	if err != nil {
+		return out, err
+	}
+	seen := map[string]bool{}
+	for rows.Next() {
+		var id, layer, cat string
+		var ts, upd time.Time
+		if err := rows.Scan(&id, &layer, &cat, &ts, &upd); err != nil {
+			rows.Close()
+			return out, err
+		}
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		claimIDs = append(claimIDs, id)
+		layerByID[id] = layer
+		switch layer {
+		case "episodic":
+			out.LayerBreakdown.Episodic++
+		case "reference":
+			out.LayerBreakdown.Reference++
+		default:
+			out.LayerBreakdown.Semantic++
+		}
+		if cat == "" {
+			cat = "unknown"
+		}
+		catCounts[cat]++
+		monthKey := ts.UTC().Format("2006-01")
+		monthCounts[monthKey]++
+		tCopy := ts.UTC()
+		if earliest == nil || tCopy.Before(*earliest) {
+			earliest = &tCopy
+		}
+		if latest == nil || tCopy.After(*latest) {
+			latest = &tCopy
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+
+	// 2. Resolve node header metadata.
+	out.Node = workspace.KnowledgeTreeEntry{Key: key, Count: len(claimIDs)}
+	if strings.HasPrefix(key, "self:") {
+		out.Node.Kind = "self"
+		slug := strings.TrimPrefix(key, "self:")
+		out.Node.Path = "me/" + slug + ".md"
+		var selfName string
+		_ = tx.QueryRow(ctx, `SELECT name FROM status_current_members WHERE owner_id = $1 AND key = $2 LIMIT 1`, owner, key).Scan(&selfName)
+		if selfName == "" {
+			selfName = slug
+		}
+		out.Node.Name = selfName
+	} else {
+		eid := strings.TrimPrefix(strings.TrimPrefix(key, "entity:"), "place:")
+		out.Node.EntityID = eid
+		var etype, ename, workItemID string
+		var lat, lng *float64
+		var rad *int
+		var addr string
+		err := tx.QueryRow(ctx, `
+SELECT ev.entity_type, ev.name, coalesce(ev.disambiguation->>'work_item_id', ''),
+  ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
+WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&etype, &ename, &workItemID, &lat, &lng, &rad, &addr)
+		if err == pgx.ErrNoRows {
+			return out, memory.ErrNotFound
+		}
+		if err != nil {
+			return out, err
+		}
+		if isPlace {
+			out.Node.Kind = "place"
+			out.Node.Path = "places/" + ename + ".md"
+		} else {
+			out.Node.Kind = etype
+			switch etype {
+			case "project":
+				out.Node.Path = "projects/" + ename + ".md"
+			case "person":
+				out.Node.Path = "people/" + ename + ".md"
+			case "area":
+				out.Node.Path = "areas/" + ename + "/README.md"
+			default:
+				out.Node.Path = "topics/" + ename + ".md"
+			}
+		}
+		out.Node.Name = ename
+		if workItemID == "" && etype == "project" {
+			_ = tx.QueryRow(ctx, `SELECT id::text FROM work_items WHERE owner_id = $1 AND kind = 'project' AND lower(trim(title)) = lower(trim($2)) LIMIT 1`, owner, ename).Scan(&workItemID)
+		}
+		out.Node.ProjectID = workItemID
+		if lat != nil || addr != "" {
+			out.Node.Geo = &workspace.PlaceGeo{Lat: lat, Lng: lng, RadiusM: rad, Address: addr}
+		}
+		// Aliases.
+		alRows, err := tx.Query(ctx, `
+SELECT a.alias FROM aliases a
+JOIN memory_records er ON (er.owner_id, er.id, er.version) = (a.owner_id, a.entity_id, a.entity_version)
+WHERE a.owner_id = $1 AND a.entity_id = $2::uuid ORDER BY a.alias LIMIT 8`, owner, eid)
+		if err == nil {
+			for alRows.Next() {
+				var a string
+				if alRows.Scan(&a) == nil {
+					out.Node.Aliases = append(out.Node.Aliases, a)
+				}
+			}
+			alRows.Close()
+		}
+	}
+
+	if earliest != nil {
+		out.EarliestAt = earliest.Format(time.RFC3339)
+	}
+	if latest != nil {
+		out.LatestAt = latest.Format(time.RFC3339)
+		out.Node.LatestAt = out.LatestAt
+	}
+
+	for cat, c := range catCounts {
+		out.CategoryBreakdown = append(out.CategoryBreakdown, workspace.KnowledgeCategoryCount{Category: cat, Count: c})
+	}
+	sort.Slice(out.CategoryBreakdown, func(i, j int) bool {
+		if out.CategoryBreakdown[i].Count != out.CategoryBreakdown[j].Count {
+			return out.CategoryBreakdown[i].Count > out.CategoryBreakdown[j].Count
+		}
+		return out.CategoryBreakdown[i].Category < out.CategoryBreakdown[j].Category
+	})
+
+	for m, c := range monthCounts {
+		out.MonthlyActivity = append(out.MonthlyActivity, workspace.KnowledgeMonthCount{Month: m, Count: c})
+	}
+	sort.Slice(out.MonthlyActivity, func(i, j int) bool {
+		return out.MonthlyActivity[i].Month < out.MonthlyActivity[j].Month
+	})
+	if len(out.MonthlyActivity) > 12 {
+		out.MonthlyActivity = out.MonthlyActivity[len(out.MonthlyActivity)-12:]
+	}
+
+	out.TotalMemories = len(claimIDs)
+	if len(claimIDs) == 0 {
+		return out, nil
+	}
+
+	// 3. Graph neighbors: co-occurring entities/groups on the same claim IDs.
+	relRows, err := tx.Query(ctx, `
+WITH base AS (SELECT unnest($2::uuid[]) AS claim_id)
+SELECT key, kind, name, shared FROM (
+  SELECT m.key, m.kind, m.name, count(DISTINCT m.claim_id) AS shared
+  FROM base b
+  JOIN status_current_members m ON m.owner_id = $1 AND m.claim_id = b.claim_id
+  WHERE m.key <> $3 AND m.kind <> 'self'
+  GROUP BY m.key, m.kind, m.name
+  UNION ALL
+  SELECT 'place:' || er.id::text AS key, 'place' AS kind, ev.name, count(DISTINCT cm.claim_id) AS shared
+  FROM base b
+  JOIN claim_mentions cm ON cm.owner_id = $1 AND cm.claim_id = b.claim_id AND cm.role = 'place'
+  JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+  WHERE ('place:' || er.id::text) <> $3
+  GROUP BY er.id, ev.name
+) edges
+ORDER BY shared DESC, name
+LIMIT 14`, owner, claimIDs, key)
+	if err != nil {
+		return out, err
+	}
+	for relRows.Next() {
+		var edge workspace.KnowledgeRelationEdge
+		if err := relRows.Scan(&edge.Key, &edge.Kind, &edge.Name, &edge.SharedCount); err != nil {
+			relRows.Close()
+			return out, err
+		}
+		out.RelatedNodes = append(out.RelatedNodes, edge)
+	}
+	if err := relRows.Err(); err != nil {
+		relRows.Close()
+		return out, err
+	}
+	relRows.Close()
+
+	// 4. Related deadlines attached to these claims.
+	allDeadlines, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
+	if err != nil {
+		return out, err
+	}
+	for _, d := range allDeadlines.Items {
+		if seen[d.MemoryID] {
+			out.Deadlines = append(out.Deadlines, d)
+		}
+	}
+
+	// 5. Hydrate top memories via canonical ReadMemoriesTx for 100% consistent trust/exposure/mentions.
+	take := limit
+	if len(claimIDs) > take {
+		out.HasMore = true
+	} else {
+		take = len(claimIDs)
+	}
+	var snap time.Time
+	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&snap); err != nil {
+		return out, err
+	}
+	hydrated, err := s.ReadMemoriesTx(ctx, tx, scope, false, memoryread.MemoryReadOptions{
+		IDs:      claimIDs[:take],
+		Snapshot: snap,
+		Limit:    take,
+	})
+	if err != nil {
+		return out, err
+	}
+	for _, m := range hydrated {
+		mentions := make([]string, 0, len(m.Mentions))
+		for _, mn := range m.Mentions {
+			mentions = append(mentions, mn.Name)
+		}
+		layer := layerByID[m.ID]
+		if layer == "" {
+			layer = "semantic"
+		}
+		out.Memories = append(out.Memories, workspace.KnowledgeMemoryItem{
+			ID:          m.ID,
+			Text:        m.Text,
+			Kind:        m.Kind,
+			Category:    m.Category,
+			MemoryLayer: layer,
+			Trust:       m.Trust,
+			Exposure:    m.Exposure,
+			ExpressedAt: m.ExpressedAt,
+			EventFrom:   m.EventFrom,
+			SourceCount: len(m.Sources),
+			Pinned:      m.Pinned,
+			Mentions:    mentions,
+		})
+	}
+	return out, nil
+}
+
+func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (workspace.KnowledgeExportBundle, error) {
+	out := workspace.KnowledgeExportBundle{
+		ExportedAt:   time.Now().UTC().Format(time.RFC3339),
+		NodeMemories: map[string][]workspace.KnowledgeMemoryItem{},
+	}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var err error
+		if out.Handover, err = s.HandoverTx(ctx, tx, scope); err != nil {
+			return err
+		}
+		reqs, err := s.AssistantRequirementsTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		out.Requirements = reqs.Items
+
+		dl, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
+		if err != nil {
+			return err
+		}
+		out.Deadlines = dl.Items
+
+		tree, err := s.knowledgeTreeTx(ctx, tx, scope)
+		if err != nil {
+			return err
+		}
+		out.Tree = tree
+
+		// Populate memories for every exported file (bounded per file for fast zip generation).
+		collect := func(entries []workspace.KnowledgeTreeEntry, capNodes int) error {
+			for i, e := range entries {
+				if capNodes > 0 && i >= capNodes {
+					break
+				}
+				d, err := s.knowledgeNodeTx(ctx, tx, scope, e.Key, 80)
+				if err != nil {
+					return err
+				}
+				out.NodeMemories[e.Key] = d.Memories
+			}
+			return nil
+		}
+		if err := collect(tree.Me, 0); err != nil {
+			return err
+		}
+		if err := collect(tree.Projects, 60); err != nil {
+			return err
+		}
+		if err := collect(tree.People, 60); err != nil {
+			return err
+		}
+		if err := collect(tree.Areas, 40); err != nil {
+			return err
+		}
+		if err := collect(tree.Places, 40); err != nil {
+			return err
+		}
+		return nil
+	})
+	return out, err
+}

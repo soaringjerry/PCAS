@@ -1,0 +1,214 @@
+import { test, expect } from '@playwright/test'
+import type { Memory, State } from '../src/domain/types'
+
+const at = '2026-10-12T08:00:00Z'
+
+const demoMemories: Memory[] = [
+  {
+    id: 'mem-sem-1',
+    recordVersion: 1,
+    kind: 'preference',
+    category: 'rule',
+    trust: 'stated',
+    text: '修改报告时以最小必要改动为主，不直接生成最终提交稿',
+    epistemic: 'sourced',
+    confirmation: 'adopted',
+    acquisition: 'direct',
+    sources: [{ sourceId: 'src-1', version: 1, label: '秘书原话', excerpt: '修改报告以最小改动为主', at }],
+    versions: [{ text: '修改报告时以最小必要改动为主，不直接生成最终提交稿', by: 'user', at }],
+    visibleTo: ['model'],
+    exposure: 0.9,
+    lastUsedAt: at,
+    pinned: true,
+    mentions: [{ entityId: 'e-person-1', name: '林栖', role: 'person' }],
+    groups: [{ entityId: 'e-proj-1', name: '画册工作室', type: 'project' }],
+  },
+  {
+    id: 'mem-epi-1',
+    recordVersion: 1,
+    kind: 'fact',
+    category: 'event',
+    trust: 'stated',
+    text: '在中央图书馆和林栖核对了画册印刷纸样与预算',
+    epistemic: 'sourced',
+    confirmation: 'adopted',
+    acquisition: 'direct',
+    sources: [{ sourceId: 'src-1', version: 1, label: '秘书原话', excerpt: '在中央图书馆核对纸样', at }],
+    versions: [{ text: '在中央图书馆和林栖核对了画册印刷纸样与预算', by: 'user', at }],
+    visibleTo: ['model'],
+    exposure: 0.8,
+    lastUsedAt: at,
+    pinned: false,
+    mentions: [
+      { entityId: 'e-person-1', name: '林栖', role: 'person' },
+      { entityId: 'e-place-1', name: '中央图书馆', role: 'place' },
+    ],
+    groups: [{ entityId: 'e-proj-1', name: '画册工作室', type: 'project' }],
+  },
+]
+
+function workspace(): State {
+  return {
+    version: 1,
+    revision: 1,
+    budgetUsage: 0,
+    settings: { dailyBudget: 10, autoAccept: false, wakeIdeas: false, followUps: false, dailyReviewAt: '09:00', timezone: 'Asia/Shanghai' },
+    tasks: [],
+    ideas: [],
+    projects: [{ id: 'proj-work-1', name: '画册工作室', goal: '按期交付第一批画册', status: 'active', updatedAt: at }],
+    memories: [],
+    memoryTotal: demoMemories.length,
+    candidates: [],
+    docs: [],
+    runs: [],
+    samples: [],
+    sources: [],
+    jobs: [],
+    notices: [],
+    activity: [],
+    excludedMemories: {},
+    agents: [{ id: 'model', name: 'GPT', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }],
+  }
+}
+
+const treeFixture = {
+  stats: {
+    totalMemories: 12,
+    semanticCount: 7,
+    episodicCount: 4,
+    referenceCount: 1,
+    entityCount: 5,
+    projectCount: 1,
+    peopleCount: 1,
+    placeCount: 1,
+    areaCount: 1,
+    topicCount: 1,
+    sourceCount: 30,
+    deadlineCount: 2,
+    requirementCount: 3,
+    signalCount: 4,
+    patternCount: 1,
+  },
+  me: [{ key: 'self:rule', kind: 'self', name: '对助手的要求', path: 'me/rule.md', count: 3 }],
+  projects: [{ key: 'entity:e-proj-1', kind: 'project', name: '画册工作室', path: 'projects/画册工作室.md', entityId: 'e-proj-1', projectId: 'proj-work-1', count: 2, openTasks: 2, docCount: 1 }],
+  people: [{ key: 'entity:e-person-1', kind: 'person', name: '林栖', path: 'people/林栖.md', entityId: 'e-person-1', count: 2, aliases: ['Lin'] }],
+  areas: [
+    {
+      key: 'entity:e-area-1',
+      kind: 'area',
+      name: '设计',
+      path: 'areas/设计/README.md',
+      entityId: 'e-area-1',
+      count: 2,
+      children: [{ key: 'entity:e-topic-1', kind: 'topic', name: '纸张印刷', path: 'areas/设计/纸张印刷.md', entityId: 'e-topic-1', count: 2 }],
+    },
+  ],
+  places: [{ key: 'place:e-place-1', kind: 'place', name: '中央图书馆', path: 'places/中央图书馆.md', entityId: 'e-place-1', count: 1, geo: { lat: -37.81, lng: 144.96, radiusM: 120 } }],
+  topics: [{ key: 'entity:e-topic-1', kind: 'topic', name: '纸张印刷', path: 'topics/纸张印刷.md', entityId: 'e-topic-1', count: 2 }],
+}
+
+const dossiers: Record<string, unknown> = {
+  'entity:e-proj-1': {
+    node: treeFixture.projects[0],
+    earliestAt: '2026-08-01T00:00:00Z',
+    latestAt: at,
+    layerBreakdown: { semantic: 1, episodic: 1, reference: 0 },
+    categoryBreakdown: [{ category: 'rule', count: 1 }, { category: 'event', count: 1 }],
+    monthlyActivity: [{ month: '2026-08', count: 1 }, { month: '2026-10', count: 1 }],
+    relatedNodes: [
+      { key: 'entity:e-person-1', kind: 'person', name: '林栖', sharedCount: 2 },
+      { key: 'place:e-place-1', kind: 'place', name: '中央图书馆', sharedCount: 1 },
+    ],
+    deadlines: [],
+    memories: [
+      { id: 'mem-sem-1', text: demoMemories[0].text, kind: 'preference', category: 'rule', memoryLayer: 'semantic', trust: 'stated', exposure: 0.9, expressedAt: at, sourceCount: 1, pinned: true, mentions: ['林栖'] },
+      { id: 'mem-epi-1', text: demoMemories[1].text, kind: 'fact', category: 'event', memoryLayer: 'episodic', trust: 'stated', exposure: 0.8, expressedAt: at, sourceCount: 1, pinned: false, mentions: ['林栖', '中央图书馆'] },
+    ],
+    totalMemories: 2,
+    hasMore: false,
+  },
+  'entity:e-person-1': {
+    node: treeFixture.people[0],
+    earliestAt: '2026-08-01T00:00:00Z',
+    latestAt: at,
+    layerBreakdown: { semantic: 1, episodic: 1, reference: 0 },
+    categoryBreakdown: [{ category: 'event', count: 1 }],
+    monthlyActivity: [{ month: '2026-10', count: 2 }],
+    relatedNodes: [{ key: 'entity:e-proj-1', kind: 'project', name: '画册工作室', sharedCount: 2 }],
+    deadlines: [],
+    memories: [
+      { id: 'mem-epi-1', text: demoMemories[1].text, kind: 'fact', category: 'event', memoryLayer: 'episodic', trust: 'stated', exposure: 0.8, expressedAt: at, sourceCount: 1, pinned: false, mentions: ['林栖', '中央图书馆'] },
+    ],
+    totalMemories: 1,
+    hasMore: false,
+  },
+}
+
+test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选、记忆抽屉和移动端零溢出', async ({ page }) => {
+  const errors: string[] = []
+  let exported = false
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  await page.route('**/v1/**', (route) => route.fulfill({ status: 500, json: { error: 'unexpected_request' } }))
+  await page.route((url) => url.pathname === '/v1/workspace', (route) => route.fulfill({ json: workspace() }))
+  await page.route((url) => url.pathname === '/v1/desk/turns', (route) => route.fulfill({ json: { conversationId: '', turns: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/handover', (route) => route.fulfill({ json: { body: '', builtAt: '', stale: false } }))
+  await page.route((url) => url.pathname === '/v1/workspace/deadlines', (route) => route.fulfill({ json: { items: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/assistant-requirements', (route) => route.fulfill({ json: { items: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/memory-groups', (route) => route.fulfill({ json: { items: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/memory-facets', (route) => route.fulfill({ json: { groups: [], people: [], places: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/memories', (route) => route.fulfill({ json: { items: demoMemories, next: '', total: demoMemories.length } }))
+  await page.route((url) => /^\/v1\/workspace\/memories\/[^/]+$/.test(url.pathname), (route) => {
+    const id = new URL(route.request().url()).pathname.split('/').at(-1)
+    const found = demoMemories.find((m) => m.id === id)
+    return route.fulfill({ status: found ? 200 : 404, json: found ?? { error: 'not_found' } })
+  })
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/tree', (route) => route.fulfill({ json: treeFixture }))
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/node', (route) => {
+    const key = new URL(route.request().url()).searchParams.get('key') ?? ''
+    const data = dossiers[key]
+    return route.fulfill({ status: data ? 200 : 404, json: data ?? { error: 'not_found' } })
+  })
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/export.zip', (route) => {
+    exported = true
+    return route.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK\x05\x06' + '\x00'.repeat(18)) })
+  })
+
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/library')
+  await page.getByRole('radio', { name: '知识仓库' }).click()
+
+  // Verify visual overview + tree + default project dossier + studio link
+  await expect(page.getByRole('region', { name: '知识仓库概览' })).toBeVisible()
+  await expect(page.locator('.kr-doc-path')).toContainText('pcas-repo / projects/画册工作室.md')
+  await expect(page.getByRole('link', { name: '打开工作室' })).toHaveAttribute('href', '/t/proj-work-1')
+
+  // Verify nested topic inside area folder
+  await page.getByRole('button', { name: '展开 设计 的子主题' }).click()
+  await expect(page.locator('.kr-subtree').getByRole('button', { name: /纸张印刷/ })).toBeVisible()
+
+  // Filter memory cards by layer
+  await expect(page.locator('.kr-mem-card')).toHaveCount(2)
+  await page.getByRole('group', { name: '按记忆层级筛选' }).getByRole('button', { name: /语义状态/ }).click()
+  await expect(page.locator('.kr-mem-card')).toHaveCount(1)
+
+  // Click a neighbor in the interactive SVG graph -> jumps to person dossier
+  await page.locator('.kr-graph-node').filter({ hasText: '林栖' }).click()
+  await expect(page.locator('.kr-doc-path')).toContainText('pcas-repo / people/林栖.md')
+  await expect(page.locator('.kr-aliases')).toContainText('Lin')
+
+  // Clicking a memory card opens MemorySheet side drawer
+  await page.locator('.kr-mem-card').first().click()
+  await expect(page.getByRole('dialog').getByRole('textbox', { name: '内容' })).toHaveValue(demoMemories[1].text)
+  await page.keyboard.press('Escape')
+
+  // Export Markdown repo zip
+  await page.getByRole('button', { name: '导出 Markdown 仓库' }).click()
+  await expect.poll(() => exported).toBe(true)
+
+  // Mobile 390px zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  expect(errors).toEqual([])
+})

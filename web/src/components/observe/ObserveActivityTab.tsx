@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, RotateCw, Undo2, X } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
@@ -47,9 +47,21 @@ export function ObserveActivityTab({
   const { phase, data, problem, more, moreProblem, loadMore, reload } = useDayActivity(date, true)
 
   const [kindFilter, setKindFilter] = useState<ActivityEventKind | 'all'>('all')
+  const [functionFilter, setFunctionFilter] = useState<string | null>(null)
   const [onlyIssues, setOnlyIssues] = useState(false)
   const [traceExecution, setTraceExecution] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
+  const eventsSheetRef = useRef<HTMLDivElement | null>(null)
+
+  const changeDate = (next: string) => {
+    setTraceExecution(null)
+    setFunctionFilter(null)
+    onDateChange(next)
+  }
+
+  const jumpToEvents = () => {
+    eventsSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
 
   const events = useMemo(() => data?.events ?? [], [data])
 
@@ -76,11 +88,12 @@ export function ObserveActivityTab({
   const visibleEvents = useMemo(() => {
     return events.filter((e) => {
       if (traceExecution && e.executionId !== traceExecution && e.rootExecutionId !== traceExecution) return false
+      if (functionFilter && e.function !== functionFilter) return false
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false
       if (onlyIssues && !isEventProblem(e) && !isEventDeferred(e)) return false
       return true
     })
-  }, [events, kindFilter, onlyIssues, traceExecution])
+  }, [events, functionFilter, kindFilter, onlyIssues, traceExecution])
 
   const handleUndo = async (actionId: string) => {
     setUndoingId(actionId)
@@ -100,10 +113,7 @@ export function ObserveActivityTab({
             size="sm"
             aria-label="前一天"
             icon={<ChevronLeft size={14} />}
-            onClick={() => {
-              setTraceExecution(null)
-              onDateChange(shiftCivilDate(date, -1))
-            }}
+            onClick={() => changeDate(shiftCivilDate(date, -1))}
           />
           <input
             type="date"
@@ -112,10 +122,7 @@ export function ObserveActivityTab({
             value={date}
             max={today}
             onChange={(e) => {
-              if (e.target.value) {
-                setTraceExecution(null)
-                onDateChange(e.target.value)
-              }
+              if (e.target.value) changeDate(e.target.value)
             }}
           />
           <Button
@@ -123,28 +130,19 @@ export function ObserveActivityTab({
             aria-label="后一天"
             disabled={date >= today}
             icon={<ChevronRight size={14} />}
-            onClick={() => {
-              setTraceExecution(null)
-              onDateChange(shiftCivilDate(date, 1))
-            }}
+            onClick={() => changeDate(shiftCivilDate(date, 1))}
           />
           <Button
             size="sm"
             variant={date === yesterday ? 'primary' : 'default'}
-            onClick={() => {
-              setTraceExecution(null)
-              onDateChange(yesterday)
-            }}
+            onClick={() => changeDate(yesterday)}
           >
             昨天
           </Button>
           <Button
             size="sm"
             variant={date === today ? 'primary' : 'default'}
-            onClick={() => {
-              setTraceExecution(null)
-              onDateChange(today)
-            }}
+            onClick={() => changeDate(today)}
           >
             今天
           </Button>
@@ -153,8 +151,14 @@ export function ObserveActivityTab({
           <span className="tiny muted">
             {formatCivil(date, tz)} · 时区 {data?.timezone ?? tz}
           </span>
-          <Button size="sm" variant="quiet" icon={<RotateCw size={13} />} onClick={reload}>
-            刷新
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={phase === 'loading'}
+            icon={<RotateCw size={13} className={phase === 'loading' ? 'obs-spin' : undefined} />}
+            onClick={reload}
+          >
+            {phase === 'loading' ? '刷新中…' : '刷新'}
           </Button>
         </div>
       </div>
@@ -202,7 +206,15 @@ export function ObserveActivityTab({
               <span className="v">{formatCost(data.cost.heldReservations)}</span>
               <span className="d">{data.cost.heldReservations > 0 ? '额度保护，非实际账单' : '当前无未结算预占'}</span>
             </div>
-            <div className={`obs-tile${counts.failures > 0 ? ' danger' : counts.deferrals > 0 ? ' warn' : ''}`}>
+            <button
+              type="button"
+              className={`obs-tile obs-tile-btn${counts.failures > 0 ? ' danger' : counts.deferrals > 0 ? ' warn' : ''}${onlyIssues ? ' active' : ''}`}
+              aria-pressed={onlyIssues}
+              onClick={() => {
+                setOnlyIssues((v) => !v)
+                jumpToEvents()
+              }}
+            >
               <span className="k">异常与延后{counts.partial ? '（已加载页）' : ''}</span>
               <span className="v">
                 {counts.failures > 0 ? `${counts.failures} 项异常` : counts.deferrals > 0 ? `${counts.deferrals} 项延后` : '全部正常'}
@@ -211,30 +223,42 @@ export function ObserveActivityTab({
                 失败/未知 {counts.failures} · 延后等待 {counts.deferrals}
                 {counts.overflows > 0 ? ` · 预算裁剪 ${counts.overflows}` : ''}
               </span>
-            </div>
+            </button>
           </div>
 
           {data.cost.byFunction.length > 0 && (
-            <Sheet title={<h3>当日按功能汇总</h3>} aside={<span className="tiny muted">按调用汇总，不随动作数重复计算</span>}>
+            <Sheet title={<h3>当日按功能汇总</h3>} aside={<span className="tiny muted">点某一行可筛选下方明细</span>}>
               <div className="list">
-                {data.cost.byFunction.map((fn) => (
-                  <div key={fn.function} className="item">
-                    <div className="grow">
-                      <div className="item-title">{functionLabel(fn.function)}</div>
-                      <div className="meta">
-                        <span>{fn.invocations} 次调用（返回 {fn.returned}）</span>
-                        <span>输入 {formatTokens(fn.inputTokens)} / 输出 {formatTokens(fn.outputTokens)}</span>
-                        {fn.unknownCost > 0 && <Tag tone="warning">{fn.unknownCost} 次花费未知</Tag>}
+                {data.cost.byFunction.map((fn) => {
+                  const active = functionFilter === fn.function
+                  return (
+                    <button
+                      key={fn.function}
+                      type="button"
+                      className={`item obs-fn-row${active ? ' active' : ''}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setFunctionFilter(active ? null : fn.function)
+                        if (!active) jumpToEvents()
+                      }}
+                    >
+                      <div className="grow">
+                        <div className="item-title">{functionLabel(fn.function)}</div>
+                        <div className="meta">
+                          <span>{fn.invocations} 次调用（返回 {fn.returned}）</span>
+                          <span>输入 {formatTokens(fn.inputTokens)} / 输出 {formatTokens(fn.outputTokens)}</span>
+                          {fn.unknownCost > 0 && <Tag tone="warning">{fn.unknownCost} 次花费未知</Tag>}
+                        </div>
                       </div>
-                    </div>
-                    <span className="obs-event-cost">{formatCost(fn.settled)}</span>
-                  </div>
-                ))}
+                      <span className="obs-event-cost">{formatCost(fn.settled)}</span>
+                    </button>
+                  )
+                })}
               </div>
             </Sheet>
           )}
 
-          <div className="obs-filters" role="group" aria-label="按类型筛选活动">
+          <div ref={eventsSheetRef} className="obs-filters" role="group" aria-label="按类型筛选活动">
             <Chip on={kindFilter === 'all'} onToggle={() => setKindFilter('all')}>
               全部（{data.eventCount}）
             </Chip>
@@ -250,6 +274,11 @@ export function ObserveActivityTab({
             <Chip on={onlyIssues} onToggle={() => setOnlyIssues((v) => !v)}>
               只看异常与延后
             </Chip>
+            {functionFilter && (
+              <Chip on onToggle={() => setFunctionFilter(null)}>
+                功能：{functionLabel(functionFilter)} ×
+              </Chip>
+            )}
           </div>
 
           {traceExecution && (

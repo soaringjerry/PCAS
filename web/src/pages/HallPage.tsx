@@ -518,6 +518,11 @@ function AwayLine() {
           <FeedRow key={f.key} item={f} fresh={new Date(f.at).getTime() > seen} />
         ))}
       </ol>
+      {open && (
+        <div className="hall-away-foot">
+          <Link to="/observe">查看全部活动与模型花费 →</Link>
+        </div>
+      )}
     </section>
   )
 }

@@ -537,3 +537,49 @@ test('手机宽度下「眼下」和筛选不撑破页面', async ({ page }) => 
   expect(await fits(page)).toBe(true)
   expect(mock.errors).toEqual([])
 })
+
+test('长周期固定安排在桌面、平板和手机宽度下都不与标题重叠或裁切', async ({ page }) => {
+  const f = fixture()
+  const longRecurrence = '每周四14:00至17:00的烘焙进阶工作坊与实操配套课程，另加每天三小时专项练习'
+  const deadlines: Deadline[] = [
+    ...f.deadlines,
+    deadline({
+      id: 'd-long-recurring',
+      kind: 'recurring',
+      recurrence: longRecurrence,
+      title: '进阶实操课',
+      timeNote: '课程结束时间为17:00；希望加入，尚未确认获准',
+      memoryId: f.dough.id,
+      dateStatus: 'recurring',
+    }),
+  ]
+  const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: false }, deadlines, memories: f.memories })
+
+  for (const vp of [
+    { width: 1440, height: 900 },
+    { width: 768, height: 1024 },
+    { width: 390, height: 844 },
+  ]) {
+    await page.setViewportSize(vp)
+    await page.goto('/library')
+    const btn = part(page, '期限和固定安排').getByRole('button', { name: /进阶实操课/ })
+    await expect(btn).toBeVisible()
+    const metrics = await btn.evaluate((el) => {
+      const btnRect = el.getBoundingClientRect()
+      const whenEl = el.querySelector('.now-when')!
+      const whatEl = el.querySelector('.now-what')!
+      const whenRect = whenEl.getBoundingClientRect()
+      const whatRect = whatEl.getBoundingClientRect()
+      const xOverlap = Math.min(whenRect.right, whatRect.right) - Math.max(whenRect.left, whatRect.left)
+      const yOverlap = Math.min(whenRect.bottom, whatRect.bottom) - Math.max(whenRect.top, whatRect.top)
+      return {
+        overlap: xOverlap > 1 && yOverlap > 1,
+        whenOverflowsBtn: whenEl.scrollWidth > btnRect.width + 1 || whenRect.right > btnRect.right + 1,
+      }
+    })
+    expect(metrics.overlap, `overlap at ${vp.width}px`).toBe(false)
+    expect(metrics.whenOverflowsBtn, `overflow at ${vp.width}px`).toBe(false)
+    expect(await fits(page)).toBe(true)
+  }
+  expect(mock.errors).toEqual([])
+})

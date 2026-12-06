@@ -983,3 +983,169 @@ test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing
 
   expect(m.errors).toEqual([])
 })
+
+test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy donut filter, organize ring, and theme switcher', async ({ page }) => {
+  const m = await setupObserveMock(page)
+
+  // 1. Activity tab shows 24h stacked bar rhythm chart.
+  await page.goto('/observe?date=' + dayOne)
+  await expect(page.getByRole('img', { name: '24 小时活动分布堆叠柱状图' })).toBeVisible()
+  await expect(page.getByText('24 小时活动节律')).toBeVisible()
+
+  // 2. Usage tab switches DailyCostChart between 花费 / 调用次数 / Token, and renders latency waterfall.
+  await page.goto('/observe?tab=usage')
+  await expect(page.getByRole('img', { name: /每日花费趋势柱状图/ })).toBeVisible()
+  await page.getByRole('radio', { name: '调用次数' }).click()
+  await expect(page.getByRole('img', { name: /每日调用次数趋势柱状图/ })).toBeVisible()
+  await page.getByRole('radio', { name: 'Token' }).click()
+  await expect(page.getByRole('img', { name: /每日 Token 吞吐趋势柱状图/ })).toBeVisible()
+
+  // 3. Tidy tab renders interactive donut chart and clicking a category toggles the filter.
+  await page.goto('/observe?tab=tidy')
+  await expect(page.getByRole('img', { name: /日程收拾判定占比环形图/ })).toBeVisible()
+  await page.getByRole('button', { name: /移出日程/ }).click()
+  await expect(page.getByRole('button', { name: /移出日程/ })).toHaveAttribute('aria-pressed', 'true')
+
+  // 4. Memory tab renders circular progress ring for organization progress.
+  await page.goto('/observe?tab=memory')
+  await expect(page.getByRole('img', { name: '整理进度 84%' })).toBeVisible()
+
+  // 5. Settings page switches appearance theme and persists to data-theme.
+  await page.goto('/settings')
+  await page.getByRole('radio', { name: '深色' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+  await page.getByRole('radio', { name: '浅色' }).click()
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('radio', { name: '跟随系统' }).click()
+  await expect(page.locator('html')).not.toHaveAttribute('data-theme', /.+/)
+
+  // 6. End-to-end call trace visual flowchart shows trigger question, pre-retrieval embedding chain, plan groups, direct citation badge, model reasoning, and workspace writeback.
+  await page.route((url) => url.pathname === '/v1/workspace/usage/calls/usage-sec-1/trace', (route) =>
+    route.fulfill({
+      json: {
+        call: {
+          id: 'usage-sec-1',
+          at: '2026-11-26T01:10:00Z',
+          purpose: 'secretary',
+          agentId: 'api',
+          model: 'gpt-fake',
+          inputTokens: 1200,
+          outputTokens: 240,
+          cost: 0.015,
+          turnId: 'turn-1',
+          runId: null,
+          jobId: null,
+          refs: [
+            { id: 'mem-recent', version: 2, kind: 'claim', text: '喜欢无糖乌龙茶', deleted: false },
+            { id: 'src-chat-1', version: 1, kind: 'source', text: '周五前把周报发给组长', deleted: false },
+          ],
+          tier: 'medium',
+          plan: { groups: ['self:rule', 'entity:ent-1'], depth: 'medium' },
+          inputEstimated: false,
+          outputEstimated: false,
+          costEstimated: false,
+          durationMs: 1450,
+          executionTiming: { kind: 'secretary', tier: 'medium', prepareMs: 320, answerMs: 980, selfcheckMs: 0, writebackMs: 150, modelMs: 1100, totalMs: 1450, otherMs: 0 },
+        },
+        invocation: {
+          id: 'inv-1',
+          executionId: 'exec-sec-1',
+          rootExecutionId: 'exec-sec-1',
+          function: 'secretary',
+          stage: 'answer',
+          provider: 'openai',
+          model: 'gpt-fake',
+          promptName: 'secretary-system',
+          schemaName: 'secretary_reply',
+          outcome: 'returned',
+          errorCode: '',
+          accountingState: 'settled',
+          attempt: 1,
+          attemptLimit: 5,
+          recoveryState: 'active',
+          inputBytes: 12800,
+          coverage: 'legacy_context_builder',
+          gaps: [],
+        },
+        chain: [
+          {
+            id: 'inv-emb',
+            usageId: 'usage-emb-1',
+            function: 'query_embedding',
+            stage: 'query',
+            provider: 'openai',
+            model: 'text-embedding-3-small',
+            promptName: '',
+            outcome: 'returned',
+            errorCode: '',
+            accountingState: 'settled',
+            durationMs: 210,
+            inputTokens: 28,
+            outputTokens: 0,
+            cost: 0.0001,
+            refCount: 0,
+            at: '2026-11-26T01:09:59Z',
+            isCurrent: false,
+          },
+          {
+            id: 'inv-1',
+            usageId: 'usage-sec-1',
+            function: 'secretary',
+            stage: 'answer',
+            provider: 'openai',
+            model: 'gpt-fake',
+            promptName: 'secretary-system',
+            outcome: 'returned',
+            errorCode: '',
+            accountingState: 'settled',
+            durationMs: 1450,
+            inputTokens: 1200,
+            outputTokens: 240,
+            cost: 0.015,
+            refCount: 2,
+            at: '2026-11-26T01:10:00Z',
+            isCurrent: true,
+          },
+        ],
+        planGroups: [
+          { key: 'self:rule', kind: 'self', name: '' },
+          { key: 'entity:ent-1', kind: 'entity', name: '张组长' },
+        ],
+        turn: {
+          id: 'turn-1',
+          thingId: 'task-1',
+          question: '周报什么时候交？',
+          answer: '根据你之前的聊天记录，周五前要把周报发给组长。',
+          createdAt: '2026-11-26T01:10:00Z',
+          dependencyKeys: ['source:src-chat-1:1'],
+        },
+        run: null,
+        actions: [
+          {
+            id: 'act-create-1',
+            source: 'desk',
+            summary: '新增待办「准备周五周报」',
+            changes: 1,
+            createdAt: '2026-11-26T01:10:01Z',
+            undoneAt: null,
+            expiredAt: null,
+            itemIds: ['task-1'],
+          },
+        ],
+      },
+    }),
+  )
+  await page.goto('/observe?tab=usage')
+  await page.getByRole('button', { name: '全过程流程图' }).first().click()
+  const flow = page.getByRole('region', { name: '模型调用全过程流程图' })
+  await expect(flow).toBeVisible()
+  await expect(flow).toContainText('有据可查')
+  await expect(flow).toContainText('「周报什么时候交？」')
+  await expect(flow).toContainText('text-embedding-3-small')
+  await expect(flow).toContainText('对象：张组长')
+  await expect(flow).toContainText('回答直接依赖')
+  await expect(flow).toContainText('提示词：secretary-system')
+  await expect(flow).toContainText('新增待办「准备周五周报」')
+
+  expect(m.errors).toEqual([])
+})

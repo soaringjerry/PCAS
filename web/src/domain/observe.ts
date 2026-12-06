@@ -179,6 +179,94 @@ export interface UsageCallsPage {
   next?: string
 }
 
+export interface UsageTraceInvocation {
+  id: string
+  executionId: string
+  rootExecutionId: string
+  function: string
+  stage: string
+  provider: string
+  model: string
+  promptName: string
+  schemaName: string
+  outcome: string
+  errorCode: string
+  accountingState: string
+  attempt: number
+  attemptLimit: number
+  recoveryState: string
+  unsupportedFallback?: unknown
+  inputBytes?: number
+  coverage?: string
+  gaps: string[]
+}
+
+export interface UsageTraceChainCall {
+  id: string
+  usageId: string | null
+  function: string
+  stage: string
+  provider: string
+  model: string
+  promptName: string
+  outcome: string
+  errorCode: string
+  accountingState: string
+  durationMs: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cost: number | null
+  refCount: number
+  at: string
+  isCurrent: boolean
+}
+
+export interface UsageTracePlanGroup {
+  key: string
+  kind: 'self' | 'entity' | string
+  name: string
+}
+
+export interface UsageTraceTurn {
+  id: string
+  thingId: string | null
+  question: string
+  answer: string
+  createdAt: string
+  dependencyKeys: string[]
+}
+
+export interface UsageTraceRun {
+  id: string
+  thingId: string | null
+  kind: string
+  status: string
+  prompt: string
+  outputPreview: string
+  error: string
+}
+
+export interface UsageTraceAction {
+  id: string
+  source: string
+  summary: string
+  changes: number
+  createdAt: string
+  undoneAt: string | null
+  expiredAt: string | null
+  itemIds: string[]
+}
+
+export interface UsageCallTrace {
+  call: UsageCall
+  invocation: UsageTraceInvocation | null
+  chain: UsageTraceChainCall[]
+  planGroups: UsageTracePlanGroup[]
+  turn: UsageTraceTurn | null
+  run: UsageTraceRun | null
+  actions: UsageTraceAction[]
+}
+
 export interface BackgroundStageHealth {
   stage: string
   hourlyBudget: number
@@ -492,4 +580,36 @@ export const importBatchStateLabel: Record<string, { text: string; tone: Tone }>
   paused: { text: '已暂停', tone: 'warning' },
   done: { text: '已完成', tone: 'success' },
   failed: { text: '失败', tone: 'danger' },
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || Number.isNaN(bytes) || bytes <= 0) return '—'
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${bytes} B`
+}
+
+const selfGroupLabels: Record<string, string> = {
+  'self:identity': '自我身份',
+  'self:taste': '个人偏好',
+  'self:rule': '行为规则',
+  'self:goal': '长期目标',
+}
+
+export function planGroupLabel(group: UsageTracePlanGroup): string {
+  if (group.kind === 'entity') {
+    return group.name ? `对象：${group.name}` : `对象：${group.key.replace(/^entity:/, '').slice(0, 6)}`
+  }
+  return selfGroupLabels[group.key] ?? group.key
+}
+
+const depthLabels: Record<string, string> = {
+  light: '轻度检索',
+  medium: '标准检索',
+  heavy: '深度检索',
+}
+
+export function recallDepthLabel(depth: string | undefined): string {
+  if (!depth) return ''
+  return depthLabels[depth] ?? depth
 }

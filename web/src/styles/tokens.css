@@ -1,5 +1,6 @@
-/* PCAS tokens. Apple-style: content first, system type, hairline separators,
-   blue for actions, purple for anything the assistant does. */
+/* PCAS design tokens: serene unified canvas + elevated card surface language,
+   system typography, razor-sharp hairlines, blue for actions, purple for assistant,
+   and tuned semantic chart colors for both light and dark modes. */
 
 :root {
   --sans:
@@ -7,101 +8,136 @@
     "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "WenQuanYi Zen Hei", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
+  /* Surface hierarchy: calm neutral canvas -> elevated white cards -> subtle nested recesses */
+  --bg-canvas: #f3f5f8;
   --bg: #ffffff;
-  --bg-2: #f5f5f7;
+  --bg-2: #f3f5f8;
   --elevated: #ffffff;
-  --fill: rgb(120 120 128 / 8%);
-  --fill-2: rgb(120 120 128 / 14%);
-  --sep: rgb(60 60 67 / 12%);
-  --sep-strong: rgb(60 60 67 / 22%);
+  --elevated-2: #f8f9fb;
+  --fill: rgb(15 23 42 / 4.5%);
+  --fill-2: rgb(15 23 42 / 8.5%);
+  --sep: rgb(15 23 42 / 8.5%);
+  --sep-strong: rgb(15 23 42 / 15%);
 
-  --label: #1d1d1f;
-  --label-2: #6e6e73;
-  --label-3: #aeaeb2;
+  --label: #16181d;
+  --label-2: #5c6370;
+  --label-3: #8e96a4;
 
   --blue: #0071e3;
-  --blue-hover: #0077ed;
+  --blue-hover: #0066cc;
   --blue-soft: rgb(0 113 227 / 10%);
-  --purple: #8e44d6;
-  --purple-soft: rgb(142 68 214 / 10%);
-  --green: #248a3d;
-  --green-soft: rgb(36 138 61 / 12%);
-  --orange: #c45500;
-  --orange-soft: rgb(255 149 0 / 14%);
-  --red: #d70015;
-  --red-soft: rgb(255 59 48 / 11%);
+  --purple: #7c3aed;
+  --purple-soft: rgb(124 58 237 / 10%);
+  --green: #16803c;
+  --green-soft: rgb(22 128 60 / 11%);
+  --orange: #c2410c;
+  --orange-soft: rgb(234 88 12 / 11%);
+  --red: #dc2626;
+  --red-soft: rgb(220 38 38 / 10%);
   --on-blue: #ffffff;
+
+  /* Harmonized chart palette */
+  --chart-1: #0071e3;
+  --chart-2: #7c3aed;
+  --chart-3: #16a34a;
+  --chart-4: #ea580c;
+  --chart-5: #0891b2;
+  --chart-6: #db2777;
 
   --r-sm: 8px;
   --r: 12px;
   --r-lg: 16px;
   --r-pill: 999px;
 
-  --shadow: 0 1px 3px rgb(0 0 0 / 6%), 0 6px 20px rgb(0 0 0 / 5%);
-  --shadow-lg: 0 20px 60px rgb(0 0 0 / 18%), 0 2px 8px rgb(0 0 0 / 8%);
-  --focus: 0 0 0 3px rgb(0 113 227 / 30%);
+  --shadow-xs: 0 1px 2px rgb(15 23 42 / 5%);
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 4%), 0 2px 10px rgb(15 23 42 / 3.5%);
+  --shadow: 0 2px 6px rgb(15 23 42 / 6%), 0 10px 28px rgb(15 23 42 / 6%);
+  --shadow-lg: 0 22px 60px rgb(15 23 42 / 18%), 0 4px 14px rgb(15 23 42 / 8%);
+  --focus: 0 0 0 3px rgb(0 113 227 / 28%);
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --bg: #1c1c1e;
-    --bg-2: #000000;
-    --elevated: #2c2c2e;
-    --fill: rgb(120 120 128 / 18%);
-    --fill-2: rgb(120 120 128 / 26%);
-    --sep: rgb(84 84 88 / 50%);
-    --sep-strong: rgb(84 84 88 / 75%);
+    --bg-canvas: #0b0d11;
+    --bg: #13161c;
+    --bg-2: #0b0d11;
+    --elevated: #171b22;
+    --elevated-2: #1f242e;
+    --fill: rgb(255 255 255 / 6.5%);
+    --fill-2: rgb(255 255 255 / 11.5%);
+    --sep: rgb(255 255 255 / 9.5%);
+    --sep-strong: rgb(255 255 255 / 17.5%);
 
-    --label: #f5f5f7;
-    --label-2: #98989d;
-    --label-3: #636366;
+    --label: #f3f5f8;
+    --label-2: #9ba3b2;
+    --label-3: #687080;
 
-    --blue: #0a84ff;
-    --blue-hover: #409cff;
-    --blue-soft: rgb(10 132 255 / 18%);
-    --purple: #bf5af2;
-    --purple-soft: rgb(191 90 242 / 18%);
-    --green: #30d158;
-    --green-soft: rgb(48 209 88 / 16%);
-    --orange: #ff9f0a;
-    --orange-soft: rgb(255 159 10 / 16%);
-    --red: #ff453a;
-    --red-soft: rgb(255 69 58 / 16%);
+    --blue: #2f8fff;
+    --blue-hover: #5aa6ff;
+    --blue-soft: rgb(47 143 255 / 16%);
+    --purple: #a78bfa;
+    --purple-soft: rgb(167 139 250 / 16%);
+    --green: #34d399;
+    --green-soft: rgb(52 211 153 / 15%);
+    --orange: #fb923c;
+    --orange-soft: rgb(251 146 60 / 16%);
+    --red: #f87171;
+    --red-soft: rgb(248 113 113 / 16%);
     --on-blue: #ffffff;
 
-    --shadow: 0 1px 3px rgb(0 0 0 / 40%);
-    --shadow-lg: 0 20px 60px rgb(0 0 0 / 60%);
-    --focus: 0 0 0 3px rgb(10 132 255 / 40%);
+    --chart-1: #3b9eff;
+    --chart-2: #a78bfa;
+    --chart-3: #34d399;
+    --chart-4: #fb923c;
+    --chart-5: #22d3ee;
+    --chart-6: #f472b6;
+
+    --shadow-xs: 0 1px 2px rgb(0 0 0 / 32%);
+    --shadow-card: 0 1px 2px rgb(0 0 0 / 34%), 0 4px 14px rgb(0 0 0 / 20%);
+    --shadow: 0 4px 14px rgb(0 0 0 / 42%), 0 14px 36px rgb(0 0 0 / 32%);
+    --shadow-lg: 0 24px 64px rgb(0 0 0 / 64%), 0 4px 16px rgb(0 0 0 / 36%);
+    --focus: 0 0 0 3px rgb(47 143 255 / 38%);
   }
 }
 
 :root[data-theme="dark"] {
-  --bg: #1c1c1e;
-  --bg-2: #000000;
-  --elevated: #2c2c2e;
-  --fill: rgb(120 120 128 / 18%);
-  --fill-2: rgb(120 120 128 / 26%);
-  --sep: rgb(84 84 88 / 50%);
-  --sep-strong: rgb(84 84 88 / 75%);
+  --bg-canvas: #0b0d11;
+  --bg: #13161c;
+  --bg-2: #0b0d11;
+  --elevated: #171b22;
+  --elevated-2: #1f242e;
+  --fill: rgb(255 255 255 / 6.5%);
+  --fill-2: rgb(255 255 255 / 11.5%);
+  --sep: rgb(255 255 255 / 9.5%);
+  --sep-strong: rgb(255 255 255 / 17.5%);
 
-  --label: #f5f5f7;
-  --label-2: #98989d;
-  --label-3: #636366;
+  --label: #f3f5f8;
+  --label-2: #9ba3b2;
+  --label-3: #687080;
 
-  --blue: #0a84ff;
-  --blue-hover: #409cff;
-  --blue-soft: rgb(10 132 255 / 18%);
-  --purple: #bf5af2;
-  --purple-soft: rgb(191 90 242 / 18%);
-  --green: #30d158;
-  --green-soft: rgb(48 209 88 / 16%);
-  --orange: #ff9f0a;
-  --orange-soft: rgb(255 159 10 / 16%);
-  --red: #ff453a;
-  --red-soft: rgb(255 69 58 / 16%);
+  --blue: #2f8fff;
+  --blue-hover: #5aa6ff;
+  --blue-soft: rgb(47 143 255 / 16%);
+  --purple: #a78bfa;
+  --purple-soft: rgb(167 139 250 / 16%);
+  --green: #34d399;
+  --green-soft: rgb(52 211 153 / 15%);
+  --orange: #fb923c;
+  --orange-soft: rgb(251 146 60 / 16%);
+  --red: #f87171;
+  --red-soft: rgb(248 113 113 / 16%);
   --on-blue: #ffffff;
 
-  --shadow: 0 1px 3px rgb(0 0 0 / 40%);
-  --shadow-lg: 0 20px 60px rgb(0 0 0 / 60%);
-  --focus: 0 0 0 3px rgb(10 132 255 / 40%);
+  --chart-1: #3b9eff;
+  --chart-2: #a78bfa;
+  --chart-3: #34d399;
+  --chart-4: #fb923c;
+  --chart-5: #22d3ee;
+  --chart-6: #f472b6;
+
+  --shadow-xs: 0 1px 2px rgb(0 0 0 / 32%);
+  --shadow-card: 0 1px 2px rgb(0 0 0 / 34%), 0 4px 14px rgb(0 0 0 / 20%);
+  --shadow: 0 4px 14px rgb(0 0 0 / 42%), 0 14px 36px rgb(0 0 0 / 32%);
+  --shadow-lg: 0 24px 64px rgb(0 0 0 / 64%), 0 4px 16px rgb(0 0 0 / 36%);
+  --focus: 0 0 0 3px rgb(47 143 255 / 38%);
 }

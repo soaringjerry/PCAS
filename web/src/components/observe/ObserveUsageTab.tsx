@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, ChevronDown, ChevronRight, FileText, RotateCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, FileText, GitCommitHorizontal, RotateCw } from 'lucide-react'
 import { formatShortWhen } from '../../domain/time'
 import { formatCost, formatDurationMs, formatTokens, functionLabel, shiftCivilDate, type UsageCall, type UsageCallRef } from '../../domain/observe'
 import { useStore } from '../../store/context'
@@ -8,6 +8,7 @@ import { useUsageCallById, useUsageCalls, useUsageCallsByRun, useUsageSummary } 
 import { Chip } from '../controls'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../ui'
+import { CallTraceFlow } from './CallTraceFlow'
 import { DailyCostChart, ExecutionTimingSheet, PurposeBreakdownChart, type DailyCostPoint, type PurposeAggregate } from './ObserveCharts'
 
 type RangeDays = '7' | '14' | '30'
@@ -55,6 +56,7 @@ function UsageCallCard({
 }) {
   const defaultOpen = focused || call.refs.length <= REF_INLINE_LIMIT
   const [manualOpen, setManualOpen] = useState<boolean | null>(null)
+  const [flowOpen, setFlowOpen] = useState(false)
   const [visibleCount, setVisibleCount] = useState(REF_EXPAND_INITIAL)
   const refsOpen = manualOpen ?? defaultOpen
 
@@ -63,7 +65,7 @@ function UsageCallCard({
 
   return (
     <div ref={cardRef} className={`item${focused ? ' obs-call-highlight' : ''}`}>
-      <div className="grow stack-sm" style={{ gap: 4 }}>
+      <div className="grow stack-sm" style={{ gap: 6 }}>
         <div className="obs-event-head">
           <div className="obs-event-title">
             <span className="item-title">{functionLabel(call.purpose)}</span>
@@ -75,6 +77,34 @@ function UsageCallCard({
             <span className="obs-event-cost">{formatCost(call.cost)}</span>
             <span className="obs-event-time">{formatShortWhen(call.at, tz)}</span>
           </div>
+        </div>
+
+        {/* Mini pipeline strip: instant at-a-glance flow + 1-click full visual flowchart */}
+        <div className="obs-mini-pipe">
+          <span className={`obs-pipe-chip${call.refs.length > 0 ? ' grounded' : ''}`}>
+            ① {call.refs.length > 0 ? `拉取 ${call.refs.length} 条依据` : '未引用记忆'}
+          </span>
+          <span className="obs-pipe-arrow" aria-hidden="true">→</span>
+          <span className="obs-pipe-chip">
+            ② 推理 {call.durationMs !== null ? formatDurationMs(call.durationMs) : formatTokens(call.inputTokens + call.outputTokens)}
+          </span>
+          {call.executionTiming && (
+            <>
+              <span className="obs-pipe-arrow" aria-hidden="true">→</span>
+              <span className="obs-pipe-chip">
+                ③ {call.executionTiming.selfcheckMs > 0 ? `自查 ${formatDurationMs(call.executionTiming.selfcheckMs)}` : '免自查'}
+              </span>
+            </>
+          )}
+          <button
+            type="button"
+            className={`obs-flow-toggle${flowOpen ? ' active' : ''}`}
+            aria-expanded={flowOpen}
+            onClick={() => setFlowOpen((v) => !v)}
+          >
+            <GitCommitHorizontal size={13} />
+            {flowOpen ? '收起全过程流程图' : '全过程流程图'}
+          </button>
         </div>
 
         <div className="meta" style={{ marginTop: 0 }}>
@@ -91,48 +121,52 @@ function UsageCallCard({
           {call.agentId && <span>渠道：{call.agentId}</span>}
         </div>
 
-        {call.refs.length > 0 && (
-          <div className="obs-refs-block">
-            {call.refs.length > REF_INLINE_LIMIT && (
-              <button
-                type="button"
-                className="obs-refs-toggle"
-                aria-expanded={refsOpen}
-                onClick={() => setManualOpen(!refsOpen)}
-              >
-                {refsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>
-                  引用了 {call.refs.length} 条依据（{summarizeRefs(call.refs)}）
-                </span>
-                <span className="obs-refs-action">{refsOpen ? '收起' : '展开查看'}</span>
-              </button>
-            )}
-            {refsOpen && (
-              <div className="obs-refs">
-                {shownRefs.map((ref) => (
-                  <CallRefRow
-                    key={`${ref.kind}:${ref.id}:${ref.version}`}
-                    refItem={ref}
-                    onOpenSource={onOpenSource}
-                  />
-                ))}
-                {remainingRefs > 0 && (
-                  <div className="obs-refs-more row">
-                    <button
-                      type="button"
-                      className="link-btn"
-                      onClick={() => setVisibleCount((n) => n + REF_EXPAND_STEP)}
-                    >
-                      再显示 {Math.min(REF_EXPAND_STEP, remainingRefs)} 条（还剩 {remainingRefs} 条）
-                    </button>
-                    <button type="button" className="link-btn muted" onClick={() => setManualOpen(false)}>
-                      收起依据
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
+        {flowOpen ? (
+          <CallTraceFlow call={call} onOpenSource={onOpenSource} />
+        ) : (
+          call.refs.length > 0 && (
+            <div className="obs-refs-block">
+              {call.refs.length > REF_INLINE_LIMIT && (
+                <button
+                  type="button"
+                  className="obs-refs-toggle"
+                  aria-expanded={refsOpen}
+                  onClick={() => setManualOpen(!refsOpen)}
+                >
+                  {refsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                  <span>
+                    引用了 {call.refs.length} 条依据（{summarizeRefs(call.refs)}）
+                  </span>
+                  <span className="obs-refs-action">{refsOpen ? '收起' : '展开查看'}</span>
+                </button>
+              )}
+              {refsOpen && (
+                <div className="obs-refs">
+                  {shownRefs.map((ref) => (
+                    <CallRefRow
+                      key={`${ref.kind}:${ref.id}:${ref.version}`}
+                      refItem={ref}
+                      onOpenSource={onOpenSource}
+                    />
+                  ))}
+                  {remainingRefs > 0 && (
+                    <div className="obs-refs-more row">
+                      <button
+                        type="button"
+                        className="link-btn"
+                        onClick={() => setVisibleCount((n) => n + REF_EXPAND_STEP)}
+                      >
+                        再显示 {Math.min(REF_EXPAND_STEP, remainingRefs)} 条（还剩 {remainingRefs} 条）
+                      </button>
+                      <button type="button" className="link-btn muted" onClick={() => setManualOpen(false)}>
+                        收起依据
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          )
         )}
       </div>
     </div>
@@ -432,7 +466,7 @@ export function ObserveUsageTab({
 
       <Sheet
         title={<h3>{highlightedRunId ? '本次副手任务的模型调用与依据' : '模型调用与引用依据'}</h3>}
-        aside={<span className="tiny muted">超过 3 条依据默认折叠，点击展开查看</span>}
+        aside={<span className="tiny muted">点任意记录的「全过程流程图」可回放拉记忆、推理、自查与落地全链路</span>}
       >
         {!highlightedRunId && callPurposeCounts.length > 1 && (
           <div className="obs-sheet-filters" role="group" aria-label="按功能筛选调用">

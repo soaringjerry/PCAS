@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, RotateCw, Undo2, X } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
@@ -32,11 +32,15 @@ import { Button, Empty, Fold, Sheet, Spinner, Tag } from '../ui'
 
 export function ObserveActivityTab({
   date,
+  tracedExecId,
   onDateChange,
+  onTraceExecChange,
   onInspectCall,
 }: {
   date: string
+  tracedExecId: string
   onDateChange: (nextDate: string) => void
+  onTraceExecChange: (execId: string | null) => void
   onInspectCall: (usageId: string) => void
 }) {
   const { state, undo } = useStore()
@@ -49,15 +53,34 @@ export function ObserveActivityTab({
   const [kindFilter, setKindFilter] = useState<ActivityEventKind | 'all'>('all')
   const [functionFilter, setFunctionFilter] = useState<string | null>(null)
   const [onlyIssues, setOnlyIssues] = useState(false)
-  const [traceExecution, setTraceExecution] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const eventsSheetRef = useRef<HTMLDivElement | null>(null)
+  const traceExecution = tracedExecId || null
 
   const changeDate = (next: string) => {
-    setTraceExecution(null)
     setFunctionFilter(null)
     onDateChange(next)
   }
+
+  // Left/right arrow keys step between days when focus is outside form controls.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+      const el = e.target as HTMLElement | null
+      if (!el || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(el.tagName) || el.isContentEditable) return
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault()
+        setFunctionFilter(null)
+        onDateChange(shiftCivilDate(date, -1))
+      } else if (e.key === 'ArrowRight' && date < today) {
+        e.preventDefault()
+        setFunctionFilter(null)
+        onDateChange(shiftCivilDate(date, 1))
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [date, onDateChange, today])
 
   const jumpToEvents = () => {
     eventsSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -287,7 +310,7 @@ export function ObserveActivityTab({
                 <GitBranch size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
                 正在按执行 ID 关联查看：<span className="obs-mono">{traceExecution.slice(0, 8)}</span>（共 {visibleEvents.length} 条记录）
               </span>
-              <Button size="sm" variant="quiet" icon={<X size={13} />} onClick={() => setTraceExecution(null)}>
+              <Button size="sm" variant="quiet" icon={<X size={13} />} onClick={() => onTraceExecChange(null)}>
                 清除关联筛选
               </Button>
             </div>
@@ -311,7 +334,7 @@ export function ObserveActivityTab({
                       const found = findThing(state, id)
                       return found ? thingTitle(found) : undefined
                     }}
-                    onTrace={(execId) => setTraceExecution(execId)}
+                    onTrace={(execId) => onTraceExecChange(execId)}
                     onInspectCall={onInspectCall}
                     onUndo={(id) => void handleUndo(id)}
                   />

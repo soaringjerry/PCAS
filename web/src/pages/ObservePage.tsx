@@ -2,17 +2,19 @@ import { useSearchParams } from 'react-router'
 import { ObserveActivityTab } from '../components/observe/ObserveActivityTab'
 import { ObserveBackgroundTab } from '../components/observe/ObserveBackgroundTab'
 import { ObserveMemoryTab } from '../components/observe/ObserveMemoryTab'
+import { ObserveTidyTab } from '../components/observe/ObserveTidyTab'
 import { ObserveUsageTab } from '../components/observe/ObserveUsageTab'
 import { Seg } from '../components/ui'
 import { civilDate } from '../domain/time'
 import { useStore } from '../store/context'
 import '../styles/observe.css'
 
-type ObserveTab = 'activity' | 'usage' | 'background' | 'memory'
+type ObserveTab = 'activity' | 'usage' | 'tidy' | 'background' | 'memory'
 
 const validTabs: Record<string, ObserveTab> = {
   activity: 'activity',
   usage: 'usage',
+  tidy: 'tidy',
   background: 'background',
   memory: 'memory',
 }
@@ -27,6 +29,8 @@ export function ObservePage() {
   const dateParam = params.get('date')
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : civilDate(0, tz)
   const highlightedCallId = params.get('call') ?? ''
+  const highlightedRunId = params.get('run') ?? ''
+  const tracedExecId = params.get('exec') ?? ''
 
   const failedJobs = state.jobs.filter((j) => j.status === 'failed').length
 
@@ -36,7 +40,11 @@ export function ObservePage() {
         const updated = new URLSearchParams(current)
         if (next === 'activity') updated.delete('tab')
         else updated.set('tab', next)
-        if (next !== 'usage') updated.delete('call')
+        if (next !== 'usage') {
+          updated.delete('call')
+          updated.delete('run')
+        }
+        if (next !== 'activity') updated.delete('exec')
         return updated
       },
       { replace: true },
@@ -49,7 +57,21 @@ export function ObservePage() {
         const updated = new URLSearchParams(current)
         updated.delete('tab')
         updated.delete('call')
+        updated.delete('run')
+        updated.delete('exec')
         updated.set('date', nextDate)
+        return updated
+      },
+      { replace: true },
+    )
+  }
+
+  const setTraceExec = (execId: string | null) => {
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current)
+        if (execId) updated.set('exec', execId)
+        else updated.delete('exec')
         return updated
       },
       { replace: true },
@@ -68,6 +90,7 @@ export function ObservePage() {
       (current) => {
         const updated = new URLSearchParams(current)
         updated.delete('call')
+        updated.delete('run')
         return updated
       },
       { replace: true },
@@ -91,20 +114,31 @@ export function ObservePage() {
           items={[
             { value: 'activity', label: '按日活动' },
             { value: 'usage', label: '花费与调用' },
+            { value: 'tidy', label: '自动收拾' },
             { value: 'background', label: failedJobs > 0 ? `后台与恢复 · ${failedJobs} 项失败` : '后台与恢复' },
             { value: 'memory', label: '记忆与权限' },
           ]}
         />
       </div>
 
-      {tab === 'activity' && <ObserveActivityTab date={date} onDateChange={setDate} onInspectCall={inspectCall} />}
+      {tab === 'activity' && (
+        <ObserveActivityTab
+          date={date}
+          tracedExecId={tracedExecId}
+          onDateChange={setDate}
+          onTraceExecChange={setTraceExec}
+          onInspectCall={inspectCall}
+        />
+      )}
       {tab === 'usage' && (
         <ObserveUsageTab
           highlightedCallId={highlightedCallId}
+          highlightedRunId={highlightedRunId}
           onSelectDate={setDate}
           onClearHighlight={clearHighlight}
         />
       )}
+      {tab === 'tidy' && <ObserveTidyTab />}
       {tab === 'background' && <ObserveBackgroundTab />}
       {tab === 'memory' && <ObserveMemoryTab />}
     </main>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { civilDate } from '../domain/time'
-import type { BackgroundHealth, DayActivity, UsageCall, UsageCallsPage, UsageSummary } from '../domain/observe'
+import type { BackgroundHealth, DayActivity, InputCoverage, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallsPage, UsageSummary } from '../domain/observe'
 import { APIError, api } from './api'
 import { readProblem } from './memories'
 
@@ -256,6 +256,179 @@ export function useBackgroundHealth(enabled: boolean): AsyncData<BackgroundHealt
     if (!enabled) return
     let alive = true
     api<BackgroundHealth>('/v1/workspace/background')
+      .then((data) => {
+        if (alive) setState({ loaded: true, phase: 'ready', data, problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState({ loaded: true, phase: 'failed', data: null, problem: readProblem(e) })
+      })
+    return () => { alive = false }
+  }, [enabled, tick])
+
+  return {
+    phase: state.loaded ? state.phase : 'loading',
+    data: state.data,
+    problem: state.problem,
+    reload,
+  }
+}
+
+export function useUsageCallsByRun(runId: string, enabled: boolean): AsyncData<UsageCall[]> {
+  const [state, setState] = useState<{ key: string; phase: 'loading' | 'ready' | 'failed'; data: UsageCall[] | null; problem: string }>({
+    key: '',
+    phase: 'loading',
+    data: null,
+    problem: '',
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled || !runId) return
+    let alive = true
+    api<UsageCallsPage>(`/v1/workspace/usage/calls?runId=${encodeURIComponent(runId)}`)
+      .then((page) => {
+        if (alive) setState({ key: runId, phase: 'ready', data: page.items ?? [], problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState({ key: runId, phase: 'failed', data: null, problem: readProblem(e) })
+      })
+    return () => { alive = false }
+  }, [enabled, runId, tick])
+
+  const current = state.key === runId ? state : undefined
+  return {
+    phase: current ? current.phase : 'loading',
+    data: current?.data ?? null,
+    problem: current?.problem ?? '',
+    reload,
+  }
+}
+
+export interface TidyDecisionsState {
+  phase: 'loading' | 'ready' | 'failed'
+  counts: TidyDecisionsPage['counts'] | null
+  items: TidyDecisionItem[]
+  total: number
+  hasMore: boolean
+  problem: string
+  more: 'idle' | 'loading' | 'failed'
+  moreProblem: string
+  loadMore: () => void
+  reload: () => void
+}
+
+const TIDY_PAGE_SIZE = 40
+
+export function useTidyDecisions(decision: TidyDecisionKind | 'all', enabled: boolean): TidyDecisionsState {
+  const filter = decision === 'all' ? '' : decision
+  const [state, setState] = useState<{
+    key: string
+    phase: 'loading' | 'ready' | 'failed'
+    counts: TidyDecisionsPage['counts'] | null
+    items: TidyDecisionItem[]
+    total: number
+    hasMore: boolean
+    problem: string
+    more: 'idle' | 'loading' | 'failed'
+    moreProblem: string
+  }>({ key: '', phase: 'loading', counts: null, items: [], total: 0, hasMore: false, problem: '', more: 'idle', moreProblem: '' })
+  const [tick, setTick] = useState(0)
+  const loadingMore = useRef(false)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    const qs = filter ? `?decision=${encodeURIComponent(filter)}&limit=${TIDY_PAGE_SIZE}&offset=0` : `?limit=${TIDY_PAGE_SIZE}&offset=0`
+    api<TidyDecisionsPage>(`/v1/workspace/tidy-decisions${qs}`)
+      .then((page) => {
+        if (alive) {
+          setState({
+            key: filter,
+            phase: 'ready',
+            counts: page.counts,
+            items: page.items ?? [],
+            total: page.total ?? 0,
+            hasMore: Boolean(page.hasMore),
+            problem: '',
+            more: 'idle',
+            moreProblem: '',
+          })
+        }
+      })
+      .catch((e: unknown) => {
+        if (alive) {
+          setState((prev) => ({
+            ...prev,
+            key: filter,
+            phase: 'failed',
+            problem: readProblem(e),
+            more: 'idle',
+            moreProblem: '',
+          }))
+        }
+      })
+    return () => { alive = false }
+  }, [enabled, filter, tick])
+
+  const loadMore = useCallback(() => {
+    if (state.key !== filter || !state.hasMore || loadingMore.current) return
+    loadingMore.current = true
+    const offset = state.items.length
+    setState((prev) => (prev.key === filter ? { ...prev, more: 'loading', moreProblem: '' } : prev))
+    const qs = filter ? `?decision=${encodeURIComponent(filter)}&limit=${TIDY_PAGE_SIZE}&offset=${offset}` : `?limit=${TIDY_PAGE_SIZE}&offset=${offset}`
+    api<TidyDecisionsPage>(`/v1/workspace/tidy-decisions${qs}`)
+      .then((page) => {
+        setState((prev) => {
+          if (prev.key !== filter) return prev
+          const seen = new Set(prev.items.map((x) => x.id))
+          return {
+            ...prev,
+            counts: page.counts,
+            items: [...prev.items, ...(page.items ?? []).filter((x) => !seen.has(x.id))],
+            total: page.total ?? prev.total,
+            hasMore: Boolean(page.hasMore),
+            more: 'idle',
+            moreProblem: '',
+          }
+        })
+      })
+      .catch((e: unknown) => {
+        setState((prev) => (prev.key === filter ? { ...prev, more: 'failed', moreProblem: readProblem(e) } : prev))
+      })
+      .finally(() => { loadingMore.current = false })
+  }, [filter, state.hasMore, state.items.length, state.key])
+
+  const current = state.key === filter ? state : undefined
+  return {
+    phase: current ? current.phase : 'loading',
+    counts: current?.counts ?? null,
+    items: current?.items ?? [],
+    total: current?.total ?? 0,
+    hasMore: current?.hasMore ?? false,
+    problem: current?.problem ?? '',
+    more: current?.more ?? 'idle',
+    moreProblem: current?.moreProblem ?? '',
+    loadMore,
+    reload,
+  }
+}
+
+export function useInputCoverage(enabled: boolean): AsyncData<InputCoverage> {
+  const [state, setState] = useState<{ loaded: boolean; phase: 'loading' | 'ready' | 'failed'; data: InputCoverage | null; problem: string }>({
+    loaded: false,
+    phase: 'loading',
+    data: null,
+    problem: '',
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    api<InputCoverage>('/v1/workspace/input-coverage')
       .then((data) => {
         if (alive) setState({ loaded: true, phase: 'ready', data, problem: '' })
       })

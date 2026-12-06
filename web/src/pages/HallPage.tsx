@@ -459,29 +459,34 @@ function FeedGroup({ item, when, dot }: { item: FeedItem; when: ReactNode; dot: 
         {dot}
       </div>
       {open && (
-        <ul className="hall-feed-items">
-          {item.items!.map((it) => (
-            <li key={it.actionId}>
-              <span className="h-text">
-                {it.text}
-                {it.note && <span className="h-why"> · {it.note}</span>}
-              </span>
-              <button
-                type="button"
-                className="hall-btn quiet hall-undo"
-                disabled={busy === it.actionId}
-                aria-label={`放回去：${it.text}`}
-                onClick={async () => {
-                  setBusy(it.actionId)
-                  if (await undo(it.actionId)) toast.show('放回去了')
-                  else setBusy('')
-                }}
-              >
-                放回去
-              </button>
-            </li>
-          ))}
-        </ul>
+        <>
+          <ul className="hall-feed-items">
+            {item.items!.map((it) => (
+              <li key={it.actionId}>
+                <span className="h-text">
+                  {it.text}
+                  {it.note && <span className="h-why"> · {it.note}</span>}
+                </span>
+                <button
+                  type="button"
+                  className="hall-btn quiet hall-undo"
+                  disabled={busy === it.actionId}
+                  aria-label={`放回去：${it.text}`}
+                  onClick={async () => {
+                    setBusy(it.actionId)
+                    if (await undo(it.actionId)) toast.show('放回去了')
+                    else setBusy('')
+                  }}
+                >
+                  放回去
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="hall-feed-more">
+            <Link to="/observe?tab=tidy">在观察面板查看全部收拾记录 →</Link>
+          </div>
+        </>
       )}
     </li>
   )

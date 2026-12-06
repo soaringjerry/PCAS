@@ -195,6 +195,7 @@ function Unsaved({ what, onRetry, onRevert }: { what: string; onRetry: () => voi
 
 function Header({ thing }: { thing: Thing }) {
   const { state, dispatch } = useStore()
+  const { draft, prefill } = useShell()
   const project = state.projects.find((p) => p.id === thingProjectId(thing))
   const saved = thingTitle(thing)
   const notes = thing.kind === 'project' ? thing.item.goal : thing.kind === 'idea' ? thing.item.body : (thing.item.notes ?? '')
@@ -210,6 +211,36 @@ function Header({ thing }: { thing: Thing }) {
   const done = title.state === 'saved' || note.state === 'saved'
   /** What each box held when the caret went in, to tell an edit from a visit. */
   const entered = useRef({ title: saved, notes })
+
+  // Pressing "/" anywhere outside inputs jumps straight to this thing's bottom secretary.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
+      e.preventDefault()
+      prefill(thing.id, draft(thing.id))
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [draft, prefill, thing.id])
+
+  const quickActions =
+    thing.kind === 'project'
+      ? [
+          { label: '梳理下一步', fill: '结合目前进展，帮我梳理这个项目的下一步行动。' },
+          { label: '拆出子待办', fill: '把下一步拆成几件具体的待办放进项目里。' },
+          { label: '查相关记忆', fill: '关于这个项目，系统里目前记住了哪些关键背景和约束？' },
+        ]
+      : thing.kind === 'task'
+        ? [
+            { label: '拆成几步', fill: '把这件事拆成几个可执行的小步骤。' },
+            { label: '找相关背景', fill: '查一下之前关于这件事说过什么背景或要求。' },
+          ]
+        : [
+            { label: '评估可行性', fill: '结合我现在的精力与项目，帮我评估这个想法值不值得现在推进。' },
+            { label: '转成执行计划', fill: '如果现在开始做这个想法，第一步应该做什么？' },
+          ]
   /** A title cannot be empty: leaving it blank puts the saved one back. */
   const commitTitle = () => {
     const text = titleBox.current?.value.trim()
@@ -231,13 +262,18 @@ function Header({ thing }: { thing: Thing }) {
   }
 
   return (
-    <>
+    <header className="thing-hero">
       <div className="head-row">
         <Link to={project ? `/t/${project.id}` : '/'} className="back">
           <ChevronLeft size={16} />
           {project ? project.name : '大厅'}
         </Link>
-        <SaveMark state={busy ? 'saving' : done ? 'saved' : 'idle'} />
+        <div className="row" style={{ gap: 8 }}>
+          <SaveMark state={busy ? 'saving' : done ? 'saved' : 'idle'} />
+          <span className="thing-kind-badge">
+            {thing.kind === 'project' ? '项目' : thing.kind === 'idea' ? '想法' : '待办'}
+          </span>
+        </div>
       </div>
       <div className="title-row">
         {thing.kind === 'task' && <DoneCircle task={thing.item} />}
@@ -310,7 +346,26 @@ function Header({ thing }: { thing: Thing }) {
           }}
         />
       )}
-    </>
+      <div className="thing-quick-bar" role="group" aria-label="快捷交办">
+        <span className="thing-quick-hint">
+          <Sparkles size={12} aria-hidden="true" />
+          让秘书帮忙
+        </span>
+        {quickActions.map((act) => (
+          <button
+            key={act.label}
+            type="button"
+            className="thing-quick-btn"
+            onClick={() => prefill(thing.id, act.fill)}
+          >
+            {act.label}
+          </button>
+        ))}
+        <span className="thing-kbd-tip">
+          按 <kbd>/</kbd> 直接说话
+        </span>
+      </div>
+    </header>
   )
 }
 
@@ -996,31 +1051,35 @@ function Activity({ thing }: { thing: Thing }) {
     <section className="section">
       <div className="section-label">动态</div>
       {entries.length === 0 && !retained ? (
-        <p className="act-empty">对秘书说一句，结果会出现在这里</p>
+        <div className="activity-card empty">
+          <p className="act-empty">对秘书说一句，结果会出现在这里</p>
+        </div>
       ) : (
-        <ol className="record activity">
-          {entries.slice(0, entries.length - hidden).map((e) =>
-            e.run ? (
-              <RunRow key={e.key === askedRun ? `${e.key}@asked` : e.key} thing={thing} run={e.run} asked={e.key === askedRun} />
-            ) : (
-              <li key={e.key} className="act-row">
-                <div className="act-line">
-                  <span className="act-who">{actorText[e.by ?? 'user'] ?? '你'}</span>
-                  <span className="act-text">{e.summary}</span>
-                  <span className="act-when">{formatAgo(e.at, state.settings.timezone ?? 'UTC')}</span>
-                </div>
+        <div className="activity-card">
+          <ol className="record activity">
+            {entries.slice(0, entries.length - hidden).map((e) =>
+              e.run ? (
+                <RunRow key={e.key === askedRun ? `${e.key}@asked` : e.key} thing={thing} run={e.run} asked={e.key === askedRun} />
+              ) : (
+                <li key={e.key} className="act-row">
+                  <div className="act-line">
+                    <span className="act-who">{actorText[e.by ?? 'user'] ?? '你'}</span>
+                    <span className="act-text">{e.summary}</span>
+                    <span className="act-when">{formatAgo(e.at, state.settings.timezone ?? 'UTC')}</span>
+                  </div>
+                </li>
+              ),
+            )}
+            {hidden > 0 && (
+              <li className="act-row">
+                <button type="button" className="act-more" onClick={() => setAll(true)}>
+                  更早的 {hidden} 条
+                </button>
               </li>
-            ),
-          )}
-          {hidden > 0 && (
-            <li className="act-row">
-              <button type="button" className="act-more" onClick={() => setAll(true)}>
-                更早的 {hidden} 条
-              </button>
-            </li>
-          )}
-          {retained && (all || hidden === 0) && <RetainedWriting id={thing.id} />}
-        </ol>
+            )}
+            {retained && (all || hidden === 0) && <RetainedWriting id={thing.id} />}
+          </ol>
+        </div>
       )}
     </section>
   )

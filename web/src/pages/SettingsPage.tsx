@@ -244,6 +244,20 @@ function Budget() {
   )
 }
 
+const SET_SECTIONS = [
+  { id: 'settings-time', label: '时间和地点' },
+  { id: 'settings-remind', label: '提醒' },
+  { id: 'settings-models', label: '模型和预算' },
+  { id: 'settings-material', label: '资料' },
+  { id: 'settings-data', label: '数据' },
+] as const
+
+function jumpToSetting(id: string) {
+  const section = document.getElementById(id)
+  section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+}
+
 export function SettingsPage() {
   const { state, dispatch } = useStore()
   const toast = useToast()
@@ -276,6 +290,13 @@ export function SettingsPage() {
         />
       </div>
       <Overview notify={notify} />
+      <nav className="set-nav" aria-label="设置分组导航">
+        {SET_SECTIONS.map((sec) => (
+          <button key={sec.id} type="button" className="set-nav-pill" onClick={() => jumpToSetting(sec.id)}>
+            {sec.label}
+          </button>
+        ))}
+      </nav>
 
       <div className="stack">
         <Group id="settings-time" title="时间和地点">

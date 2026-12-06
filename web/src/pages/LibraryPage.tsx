@@ -418,8 +418,22 @@ function MemoryTab() {
   const [typed, setTyped] = useState({ text: q, from: q })
   // Back and forward change the address without going through the input.
   if (typed.from !== q) setTyped({ text: q, from: q })
+  const searchRef = useRef<HTMLInputElement>(null)
   const typing = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(typing.current), [])
+
+  // Pressing "/" outside inputs focuses the memory search box immediately.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
+      const el = e.target as HTMLElement | null
+      if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
+      e.preventDefault()
+      searchRef.current?.focus()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
   const type = (text: string) => {
     setTyped((t) => ({ ...t, text }))
     window.clearTimeout(typing.current)
@@ -522,53 +536,57 @@ function MemoryTab() {
     <>
       {recalling && <RecallSheet query={typed.text} onClose={() => setRecalling(false)} />}
       {!retired && <NowPanel onOpen={(id) => change({ m: id, merged: null })} />}
-      <div className="toolbar">
-        <label className="search">
-          <Search size={15} />
-          <input placeholder="搜记忆里的字…" value={typed.text} onChange={(e) => type(e.target.value)} aria-label="搜索记忆" />
-        </label>
-        <Button icon={<History size={14} />} onClick={() => setRecalling(true)}>
-          深入查找
-        </Button>
-      </div>
-      {retired && (
-        <p className="mem-summary" role="status" aria-label="已被替代或合并的">
-          <span className="ink">已被替代或合并的记忆</span>
-          <span>它们不再用于回答和办事。判断错了的可以恢复。</span>
-          <button type="button" className="link-btn" onClick={() => change({ retired: null, m: null })}>
-            回到现在的记忆
-          </button>
-        </p>
-      )}
-      {!retired && <div className="toolbar">
-        <Seg
-          label="类型"
-          value={nature || 'all'}
-          onChange={(v) => change({ nature: v === 'all' ? null : v })}
-          items={[{ value: 'all', label: '全部' }, ...natures.map((k) => ({ value: k, label: memoryKindLabel[k] }))]}
-        />
-        <Seg
-          label="可信度"
-          value={trust || 'all'}
-          onChange={(v) => change({ trust: v === 'all' ? null : v })}
-          items={[{ value: 'all', label: '都看' }, ...trusts]}
-        />
-      </div>}
-      {!retired && (
-        <div className="mem-facets">
-          {offered.length > FACETS_SHOWN && (
-            <label className="search mem-facet-find">
-              <Search size={14} />
-              <input type="search" placeholder="搜分组的名字：人、项目、主题、领域…" value={named} onChange={(e) => setNamed(e.target.value)} aria-label="搜索分组" />
-            </label>
-          )}
-          {groupRows.map((row) => (
-            <FacetRow key={row.kind} label={row.label} entries={groupEntries(listed.filter((g) => g.kind === row.kind))} active={within} find={find} onPick={pickWithin} />
-          ))}
-          <FacetRow label="地点" entries={facetEntries(places)} active={[entity]} find={find} onPick={pick} />
-          {noneNamed && <p className="mem-facet-none" role="status">没有名字里带「{named.trim()}」的分组。</p>}
+      <div className="mem-controls">
+        <div className="toolbar">
+          <label className="search">
+            <Search size={15} />
+            <input ref={searchRef} placeholder="搜记忆里的字…（按 / 快捷聚焦）" value={typed.text} onChange={(e) => type(e.target.value)} aria-label="搜索记忆" />
+          </label>
+          <Button icon={<History size={14} />} onClick={() => setRecalling(true)}>
+            深入查找
+          </Button>
         </div>
-      )}
+        {retired && (
+          <p className="mem-summary" style={{ margin: 0 }} role="status" aria-label="已被替代或合并的">
+            <span className="ink">已被替代或合并的记忆</span>
+            <span>它们不再用于回答和办事。判断错了的可以恢复。</span>
+            <button type="button" className="link-btn" onClick={() => change({ retired: null, m: null })}>
+              回到现在的记忆
+            </button>
+          </p>
+        )}
+        {!retired && (
+          <div className="toolbar">
+            <Seg
+              label="类型"
+              value={nature || 'all'}
+              onChange={(v) => change({ nature: v === 'all' ? null : v })}
+              items={[{ value: 'all', label: '全部' }, ...natures.map((k) => ({ value: k, label: memoryKindLabel[k] }))]}
+            />
+            <Seg
+              label="可信度"
+              value={trust || 'all'}
+              onChange={(v) => change({ trust: v === 'all' ? null : v })}
+              items={[{ value: 'all', label: '都看' }, ...trusts]}
+            />
+          </div>
+        )}
+        {!retired && (
+          <div className="mem-facets">
+            {offered.length > FACETS_SHOWN && (
+              <label className="search mem-facet-find">
+                <Search size={14} />
+                <input type="search" placeholder="搜分组的名字：人、项目、主题、领域…" value={named} onChange={(e) => setNamed(e.target.value)} aria-label="搜索分组" />
+              </label>
+            )}
+            {groupRows.map((row) => (
+              <FacetRow key={row.kind} label={row.label} entries={groupEntries(listed.filter((g) => g.kind === row.kind))} active={within} find={find} onPick={pickWithin} />
+            ))}
+            <FacetRow label="地点" entries={facetEntries(places)} active={[entity]} find={find} onPick={pick} />
+            {noneNamed && <p className="mem-facet-none" role="status">没有名字里带「{named.trim()}」的分组。</p>}
+          </div>
+        )}
+      </div>
       {!retired && directory.problem && (
         <p className="hint-line" role="alert">
           <CircleAlert size={13} />
@@ -803,7 +821,7 @@ function SourcesTab() {
         {state.sources.map((s) => (
           <button key={s.id} type="button" className="source-card" onClick={() => (s.single ? setSourceId(s.id) : setGroup(s))} aria-label={s.single ? `查看原文：${s.name}` : `查看：${s.name}，共 ${s.itemCount} 条`}>
             <div className="source-card-head">
-              <span className="stamp">{sourceKindMark[s.kind] ?? s.name.slice(0, 1)}</span>
+              <span className={`stamp kind-${s.kind}`}>{sourceKindMark[s.kind] ?? s.name.slice(0, 1)}</span>
               <div className="grow">
                 <div className="source-name">{s.name}</div>
                 <div className="tiny muted">{sourceKindText[s.kind]}</div>

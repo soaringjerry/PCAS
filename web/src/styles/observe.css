@@ -23,9 +23,12 @@
   flex-wrap: wrap;
 }
 
-.obs-date-input {
+.input.obs-date-input {
+  display: inline-block;
+  flex: none;
   width: auto;
-  min-width: 146px;
+  min-width: 140px;
+  max-width: 168px;
   height: 32px;
   padding: 0 10px;
   font-size: 13px;
@@ -64,11 +67,66 @@
 }
 
 .obs-tile .d {
-  overflow: hidden;
   color: var(--label-2);
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.4;
+}
+
+.obs-tile-btn {
+  border: 1px solid transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, transform 120ms ease;
+}
+
+.obs-tile-btn:hover {
+  border-color: var(--sep-strong);
+}
+
+.obs-tile-btn.active {
+  border-color: var(--blue);
+  box-shadow: 0 0 0 1px var(--blue-soft);
+}
+
+.obs-fn-row {
+  width: 100%;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.obs-fn-row:hover {
+  background: var(--fill);
+}
+
+.obs-fn-row.active {
+  background: var(--blue-soft);
+}
+
+.obs-sheet-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--sep);
+}
+
+.obs-done-controls {
+  padding: 10px 16px 14px;
+  border-top: 1px solid var(--sep);
+}
+
+@keyframes obs-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.obs-spin {
+  animation: obs-spin 0.9s linear infinite;
 }
 
 .obs-tile.warn {
@@ -288,11 +346,47 @@
   background: var(--blue-soft);
 }
 
+.obs-refs-block {
+  margin-top: 6px;
+}
+
+.obs-refs-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 5px 10px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.obs-refs-toggle:hover {
+  border-color: var(--sep-strong);
+  background: var(--fill-2);
+  color: var(--label);
+}
+
+.obs-refs-action {
+  color: var(--blue);
+  font-weight: 500;
+}
+
 .obs-refs {
   display: flex;
   flex-direction: column;
   gap: 6px;
   margin-top: 8px;
+}
+
+.obs-refs-more {
+  padding: 4px 2px 2px;
+  gap: 12px;
 }
 
 .obs-ref-card {
@@ -398,6 +492,24 @@
 }
 
 @media (max-width: 760px) {
+  .obs-tabs .seg {
+    display: flex;
+    flex-wrap: nowrap;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .obs-tabs .seg::-webkit-scrollbar {
+    display: none;
+  }
+
+  .obs-tabs .seg button {
+    flex: none;
+    white-space: nowrap;
+  }
+
   .obs-overview {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
@@ -409,7 +521,14 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .obs-bar-rect {
+  .obs-bar-rect,
+  .obs-tile-btn,
+  .obs-fn-row,
+  .obs-refs-toggle {
     transition: none;
+  }
+
+  .obs-spin {
+    animation: none;
   }
 }

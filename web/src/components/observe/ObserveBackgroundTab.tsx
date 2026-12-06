@@ -10,24 +10,39 @@ import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Fold, Progress, Sheet, Spinner, Tag } from '../ui'
 
 const jobRank = { failed: 0, running: 1, waiting: 2, queued: 3, done: 4 } as const
+const DONE_PAGE_SIZE = 20
 
 export function ObserveBackgroundTab() {
   const { state, dispatch } = useStore()
   const tz = state.settings.timezone ?? 'UTC'
   const health = useBackgroundHealth(true)
-  const [showDone, setShowDone] = useState(false)
+  const [doneShown, setDoneShown] = useState(0)
+  const [showIdleStages, setShowIdleStages] = useState(false)
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [retryingAll, setRetryingAll] = useState(false)
 
-  const finishedCount = state.jobs.filter((j) => j.status === 'done').length
-  const failedCount = state.jobs.filter((j) => j.status === 'failed').length
+  const finishedJobs = state.jobs.filter((j) => j.status === 'done')
+  const finishedCount = finishedJobs.length
+  const failedJobs = state.jobs.filter((j) => j.status === 'failed')
+  const failedCount = failedJobs.length
   const runningCount = state.jobs.filter((j) => j.status === 'running' || j.status === 'queued' || j.status === 'waiting').length
-  const jobs = [...state.jobs].filter((j) => showDone || j.status !== 'done').sort((a, b) => jobRank[a.status] - jobRank[b.status])
+  const activeJobs = state.jobs.filter((j) => j.status !== 'done').sort((a, b) => jobRank[a.status] - jobRank[b.status])
+  const visibleDoneJobs = doneShown > 0 ? finishedJobs.slice(0, doneShown) : []
+  const jobs = [...activeJobs, ...visibleDoneJobs]
+  const remainingDone = finishedCount - visibleDoneJobs.length
   const attentionSources = state.sources.filter((s) => s.status === 'failed' || s.status === 'syncing' || s.status === 'unverified')
 
   const totalDeferred = health.data?.stages.reduce((sum, s) => sum + s.deferred, 0) ?? 0
   const totalStageFailures = health.data?.stages.reduce((sum, s) => sum + s.failure, 0) ?? 0
   const totalOverflow = health.data?.overflow.reduce((sum, o) => sum + o.count, 0) ?? 0
+
+  const sortedStages = [...(health.data?.stages ?? [])].sort(
+    (a, b) => (b.failure - a.failure) || (b.deferred - a.deferred) || (b.calls - a.calls) || (b.success - a.success),
+  )
+  const activeStages = sortedStages.filter((s) => s.failure > 0 || s.deferred > 0 || s.calls > 0 || s.success > 0 || s.overflow > 0)
+  const idleStages = sortedStages.filter((s) => s.failure === 0 && s.deferred === 0 && s.calls === 0 && s.success === 0 && s.overflow === 0)
+  const stagesToRender = activeStages.length > 0 ? (showIdleStages ? [...activeStages, ...idleStages] : activeStages) : sortedStages
 
   const handleRetry = async (jobId: string) => {
     setRetryingId(jobId)
@@ -36,12 +51,27 @@ export function ObserveBackgroundTab() {
     health.reload()
   }
 
+  const handleRetryAll = async () => {
+    setRetryingAll(true)
+    for (const j of failedJobs) {
+      await dispatch({ type: 'retryJob', id: j.id })
+    }
+    setRetryingAll(false)
+    health.reload()
+  }
+
   return (
     <div className="stack">
       <div className="obs-toolbar">
         <span className="small muted">最近 1 小时各后台阶段执行情况与队列恢复；延后等待、正常预算裁剪与真实失败分开显示。</span>
-        <Button size="sm" variant="quiet" icon={<RotateCw size={13} />} onClick={health.reload}>
-          刷新健康状态
+        <Button
+          size="sm"
+          variant="quiet"
+          disabled={health.phase === 'loading'}
+          icon={<RotateCw size={13} className={health.phase === 'loading' ? 'obs-spin' : undefined} />}
+          onClick={health.reload}
+        >
+          {health.phase === 'loading' ? '刷新中…' : '刷新健康状态'}
         </Button>
       </div>
 
@@ -66,7 +96,7 @@ export function ObserveBackgroundTab() {
           <span className="v">{totalStageFailures} 次</span>
           <span className="d">
             {totalOverflow > 0
-              ? `另有 ${totalOverflow} 次正常预算裁剪`
+              ? `另有 ${totalOverflow.toLocaleString('zh-CN')} 次正常预算裁剪`
               : state.organize
                 ? `整理进度 ${state.organize.done}/${state.organize.total}`
                 : '按阶段限流运行'}
@@ -83,7 +113,23 @@ export function ObserveBackgroundTab() {
         </div>
       )}
 
-      <Sheet title={<h3>后台在做的事</h3>} aside={<span className="tiny muted">和你的待办分开；失败任务可原地重试</span>}>
+      <Sheet
+        title={<h3>后台在做的事</h3>}
+        aside={
+          failedCount > 1 ? (
+            <Button
+              size="sm"
+              disabled={retryingAll || retryingId !== null}
+              icon={<RotateCw size={13} className={retryingAll ? 'obs-spin' : undefined} />}
+              onClick={() => void handleRetryAll()}
+            >
+              {retryingAll ? '正在全部重试…' : `全部重试（${failedCount}）`}
+            </Button>
+          ) : (
+            <span className="tiny muted">和你的待办分开；失败任务可原地重试</span>
+          )
+        }
+      >
         {jobs.length === 0 ? (
           <Empty>现在没有在做或卡住的后台任务。</Empty>
         ) : (
@@ -120,15 +166,38 @@ export function ObserveBackgroundTab() {
           </div>
         )}
         {finishedCount > 0 && (
-          <button
-            type="button"
-            className="fact add"
-            style={{ margin: '8px 16px 12px' }}
-            aria-expanded={showDone}
-            onClick={() => setShowDone((v) => !v)}
-          >
-            {showDone ? '收起已完成的' : `已完成 ${finishedCount} 项，点开看`}
-          </button>
+          <div className="obs-done-controls row">
+            {doneShown === 0 ? (
+              <button
+                type="button"
+                className="fact add"
+                aria-expanded={false}
+                onClick={() => setDoneShown(DONE_PAGE_SIZE)}
+              >
+                已完成 {finishedCount} 项，点开看
+              </button>
+            ) : (
+              <>
+                {remainingDone > 0 && (
+                  <button
+                    type="button"
+                    className="fact add"
+                    onClick={() => setDoneShown((n) => n + DONE_PAGE_SIZE)}
+                  >
+                    再看 {Math.min(DONE_PAGE_SIZE, remainingDone)} 项（还剩 {remainingDone} 项）
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="fact"
+                  aria-expanded={true}
+                  onClick={() => setDoneShown(0)}
+                >
+                  收起已完成的
+                </button>
+              </>
+            )}
+          </div>
         )}
       </Sheet>
 
@@ -141,9 +210,9 @@ export function ObserveBackgroundTab() {
           </div>
         )}
         {health.data && health.data.stages.length === 0 && <Empty>暂无已登记的受限后台阶段。</Empty>}
-        {health.data && health.data.stages.length > 0 && (
+        {health.data && stagesToRender.length > 0 && (
           <div className="list">
-            {health.data.stages.map((s) => {
+            {stagesToRender.map((s) => {
               const deferredEntries = Object.entries(s.deferredBy ?? {})
               const ratio = s.hourlyBudget > 0 ? Math.min(1, s.calls / s.hourlyBudget) : 0
               return (
@@ -184,15 +253,27 @@ export function ObserveBackgroundTab() {
             })}
           </div>
         )}
+        {activeStages.length > 0 && idleStages.length > 0 && (
+          <div className="obs-done-controls row">
+            <button
+              type="button"
+              className="fact"
+              aria-expanded={showIdleStages}
+              onClick={() => setShowIdleStages((v) => !v)}
+            >
+              {showIdleStages ? '收起空闲阶段' : `其余 ${idleStages.length} 个阶段近 1 小时无调用`}
+            </button>
+          </div>
+        )}
       </Sheet>
 
       {health.data && health.data.overflow.length > 0 && (
         <Sheet>
-          <Fold title="近 1 小时预算与上下文裁剪记录" summary={`${totalOverflow} 次（正常上下文配额保护，非异常）`}>
+          <Fold title="近 1 小时预算与上下文裁剪记录" summary={`${totalOverflow.toLocaleString('zh-CN')} 次（正常上下文配额保护，非异常）`}>
             <ul className="obs-gaps">
               {health.data.overflow.map((o, i) => (
                 <li key={`${o.stage}:${o.reason}:${i}`}>
-                  {functionLabel(o.stage)}：{reasonLabel(o.reason)}（× {o.count}）
+                  {functionLabel(o.stage)}：{reasonLabel(o.reason)}（× {o.count.toLocaleString('zh-CN')}）
                 </li>
               ))}
             </ul>

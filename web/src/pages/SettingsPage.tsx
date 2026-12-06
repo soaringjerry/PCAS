@@ -233,7 +233,12 @@ function Budget() {
         <Stepper label="每日额度" prefix="¥" value={s.dailyBudget} onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))} />
       </div>
       <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
-      <p className="tiny muted">到上限就先停，每天 0 点（{s.timezone ?? 'UTC'}）重新算。ChatGPT 订阅不算在内，它的额度看账户。</p>
+      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+        <p className="tiny muted">到上限就先停，每天 0 点（{s.timezone ?? 'UTC'}）重新算。ChatGPT 订阅不算在内，它的额度看账户。</p>
+        <Link className="tiny" to="/observe?tab=usage">
+          查看花费趋势与调用明细 →
+        </Link>
+      </div>
     </div>
   )
 }

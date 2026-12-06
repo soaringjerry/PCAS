@@ -8,6 +8,7 @@ import { useMemoryCount } from '../../store/memories'
 import { Chip } from '../controls'
 import { MemoryActivitySettings } from '../MemoryActivitySettings'
 import { Empty, SaveMark, Sheet, Switch, Tag, type SaveState } from '../ui'
+import { RingGauge } from './ObserveCharts'
 
 function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void>] {
   const [state, setState] = useState<SaveState>('idle')
@@ -25,11 +26,12 @@ function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void
   ]
 }
 
-function AgentAccessRow({ agent }: { agent: Agent }) {
+function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories: number }) {
   const { dispatch } = useStore()
   const [mark, run] = useSaving()
   const seen = useMemoryCount(agent)
   const update = (patch: Partial<Agent>) => run(() => dispatch({ type: 'updateAgent', id: agent.id, patch }))
+  const coveragePct = totalMemories > 0 ? Math.min(100, Math.round((seen / totalMemories) * 100)) : 0
 
   return (
     <div className="item">
@@ -42,6 +44,17 @@ function AgentAccessRow({ agent }: { agent: Agent }) {
           </div>
           <span className="tiny muted">按当前范围最多可用 {seen} 条记忆</span>
         </div>
+        {totalMemories > 0 && (
+          <div className="obs-agent-cov" aria-label={`${agent.name} 记忆覆盖率 ${coveragePct}%`}>
+            <div className="obs-prop-track" aria-hidden="true">
+              <div
+                className="obs-prop-fill"
+                style={{ width: `${coveragePct}%`, background: agent.enabled ? 'var(--chart-1)' : 'var(--label-3)' }}
+              />
+            </div>
+            <span className="obs-share-pill">{coveragePct}%</span>
+          </div>
+        )}
         <div className="row" style={{ gap: 6 }} role="group" aria-label={`${agent.name} 可读取的记忆类型`}>
           {(Object.keys(memoryKindLabel) as MemoryKind[]).map((kind) => {
             const on = agent.memoryKinds.includes(kind)
@@ -94,10 +107,15 @@ export function ObserveMemoryTab() {
           <span className="v">{pending} 条</span>
           <span className="d">{pending > 0 ? '拿不准的待办、想法或记忆' : '目前没有待确认条目'}</span>
         </div>
-        <div className="obs-tile">
-          <span className="k">整理进度</span>
-          <span className="v">{state.organize ? `${state.organize.done}/${state.organize.total}` : '—'}</span>
-          <span className="d">{state.organize ? `规则 v${state.organize.version}` : '暂无统计'}</span>
+        <div className={`obs-tile${state.organize ? ' obs-tile-ring' : ''}`}>
+          <div className="obs-tile-ring-body">
+            <span className="k">整理进度</span>
+            <span className="v">{state.organize ? `${state.organize.done}/${state.organize.total}` : '—'}</span>
+            <span className="d">{state.organize ? `规则 v${state.organize.version}` : '暂无统计'}</span>
+          </div>
+          {state.organize && state.organize.total > 0 && (
+            <RingGauge value={state.organize.done} max={state.organize.total} size={40} label="整理进度" />
+          )}
         </div>
         <div className="obs-tile">
           <span className="k">按事项排除记忆</span>
@@ -120,7 +138,7 @@ export function ObserveMemoryTab() {
         ) : (
           <div className="list">
             {state.agents.map((agent) => (
-              <AgentAccessRow key={agent.id} agent={agent} />
+              <AgentAccessRow key={agent.id} agent={agent} totalMemories={totalMemories} />
             ))}
           </div>
         )}

@@ -11,6 +11,14 @@ import { Button, Empty, Fold, Progress, Sheet, Spinner, Tag } from '../ui'
 
 const jobRank = { failed: 0, running: 1, waiting: 2, queued: 3, done: 4 } as const
 const DONE_PAGE_SIZE = 20
+const CONNECTOR_COLORS = [
+  'var(--chart-1)',
+  'var(--chart-2)',
+  'var(--chart-3)',
+  'var(--chart-4)',
+  'var(--chart-5)',
+  'var(--chart-6)',
+] as const
 
 export function ObserveBackgroundTab() {
   const { state, dispatch } = useStore()
@@ -234,11 +242,12 @@ export function ObserveBackgroundTab() {
                         {s.overflow > 0 && <Tag tone="neutral">预算裁剪 {s.overflow}</Tag>}
                       </div>
                     </div>
-                    <div className="obs-stage-budget">
+                    <div className={`obs-stage-budget${ratio >= 0.95 ? ' danger' : ratio >= 0.7 ? ' warn' : ''}`}>
                       <span>
                         小时调用 {s.calls} / {s.hourlyBudget}
                       </span>
                       <Progress value={ratio} />
+                      <span className="obs-share-pill">{Math.round(ratio * 100)}%</span>
                     </div>
                     {deferredEntries.length > 0 && (
                       <div className="small muted">
@@ -309,35 +318,80 @@ export function ObserveBackgroundTab() {
                 <Tag tone="danger">来源异常 {coverage.data.sourceJobsFailed} 项</Tag>
               )}
             </div>
-            {(coverage.data.connectors ?? []).length > 0 && (
-              <div className="obs-cov-grid">
-                {(coverage.data.connectors ?? []).map((c) => (
-                  <div key={c.connector} className="obs-cov-cell">
-                    <span className="obs-cov-name">{connectorLabel(c.connector)}</span>
-                    <span className="obs-cov-num">{(c.total ?? 0).toLocaleString('zh-CN')} 条</span>
-                    <span className="tiny muted">
-                      {(c.attachments ?? 0) > 0 ? `附件 ${c.attachments} · ` : ''}
-                      最近 {formatAgo(c.latestAt, tz)}
-                    </span>
+            {(coverage.data.connectors ?? []).length > 0 && (() => {
+              const connectors = coverage.data.connectors ?? []
+              const sumTotal = Math.max(
+                coverage.data.sourcesTotal ?? 0,
+                connectors.reduce((acc, c) => acc + (c.total ?? 0), 0),
+                1,
+              )
+              return (
+                <>
+                  <div className="obs-mix-bar" role="img" aria-label="各渠道输入来源占比">
+                    {connectors.slice(0, 8).map((c, idx) => {
+                      const pct = ((c.total ?? 0) / sumTotal) * 100
+                      if (pct <= 0) return null
+                      return (
+                        <span
+                          key={c.connector}
+                          className="obs-mix-seg"
+                          style={{ width: `${Math.max(2, pct)}%`, background: CONNECTOR_COLORS[idx % CONNECTOR_COLORS.length] }}
+                          title={`${connectorLabel(c.connector)}：${(c.total ?? 0).toLocaleString('zh-CN')} 条（${Math.round(pct)}%）`}
+                        />
+                      )
+                    })}
                   </div>
-                ))}
-              </div>
-            )}
+                  <div className="obs-cov-grid">
+                    {connectors.map((c, idx) => {
+                      const share = Math.round(((c.total ?? 0) / sumTotal) * 100)
+                      const color = CONNECTOR_COLORS[idx % CONNECTOR_COLORS.length]
+                      return (
+                        <div key={c.connector} className="obs-cov-cell">
+                          <div className="obs-cov-head">
+                            <span className="obs-cov-name">
+                              <i className="obs-legend-dot" style={{ background: color }} />
+                              {connectorLabel(c.connector)}
+                            </span>
+                            <span className="obs-share-pill">{share}%</span>
+                          </div>
+                          <span className="obs-cov-num">{(c.total ?? 0).toLocaleString('zh-CN')} 条</span>
+                          <span className="tiny muted">
+                            {(c.attachments ?? 0) > 0 ? `附件 ${c.attachments} · ` : ''}
+                            最近 {formatAgo(c.latestAt, tz)}
+                          </span>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </>
+              )
+            })()}
             {(coverage.data.importBatches ?? []).length > 0 && (
               <div className="stack-sm">
                 <div className="tiny muted">历史导入批次</div>
                 {(coverage.data.importBatches ?? []).map((b) => {
                   const st = importBatchStateLabel[b.state] ?? { text: b.state, tone: 'neutral' as const }
+                  const total = Math.max(b.total ?? 0, (b.stored ?? 0) + (b.leftOut ?? 0), 1)
+                  const storedPct = Math.min(100, Math.round(((b.stored ?? 0) / total) * 100))
+                  const leftOutPct = Math.min(100 - storedPct, Math.round(((b.leftOut ?? 0) / total) * 100))
                   return (
                     <div key={b.id} className="obs-ref-card">
-                      <div className="grow stack-sm" style={{ gap: 2 }}>
+                      <div className="grow stack-sm" style={{ gap: 5 }}>
                         <div className="row" style={{ gap: 6 }}>
                           <span className="item-title">{b.name}</span>
                           <Tag tone={st.tone}>{st.text}</Tag>
                           {(b.leftOut ?? 0) > 0 && <Tag tone="warning">未导入 {b.leftOut} 条</Tag>}
                         </div>
+                        <div className="obs-mix-bar" aria-hidden="true">
+                          {storedPct > 0 && (
+                            <span className="obs-mix-seg" style={{ width: `${storedPct}%`, background: 'var(--chart-3)' }} />
+                          )}
+                          {leftOutPct > 0 && (
+                            <span className="obs-mix-seg" style={{ width: `${Math.max(3, leftOutPct)}%`, background: 'var(--chart-4)' }} />
+                          )}
+                        </div>
                         <div className="tiny muted">
-                          已存 {(b.stored ?? 0).toLocaleString('zh-CN')} / 总计 {(b.total ?? 0).toLocaleString('zh-CN')}
+                          已存 {(b.stored ?? 0).toLocaleString('zh-CN')} / 总计 {(b.total ?? 0).toLocaleString('zh-CN')}（{storedPct}%）
                           {b.errorCode ? ` · ${reasonLabel(b.errorCode)}` : ''}
                         </div>
                       </div>

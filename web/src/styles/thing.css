@@ -520,19 +520,10 @@ button.fact.add:hover {
 .act-detail {
   margin: 8px 0 4px 40px;
   padding: 10px 14px;
+  border: 1px solid var(--sep);
   border-radius: var(--r-sm);
-  background: var(--bg-2);
-  font-size: 14px;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .act-detail {
-    background: var(--elevated);
-  }
-}
-
-:root[data-theme="dark"] .act-detail {
   background: var(--elevated);
+  font-size: 14px;
 }
 
 .act-brief {
@@ -623,26 +614,19 @@ button.fact.add:hover {
 }
 
 .status-parts {
-  border-radius: var(--r);
-  background: var(--bg-2);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .status-parts {
-    background: var(--elevated);
-  }
-}
-
-:root[data-theme="dark"] .status-parts {
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
   background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
 }
 
 .status-part {
   display: grid;
-  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-columns: 72px minmax(0, 1fr);
   align-items: baseline;
-  gap: 4px 8px;
-  padding: 12px 14px;
+  gap: 4px 10px;
+  padding: 14px 16px;
 }
 
 .status-part + .status-part {
@@ -650,9 +634,29 @@ button.fact.add:hover {
 }
 
 .status-part-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   color: var(--label-2);
   font-size: 13px;
   font-weight: 600;
+}
+
+.status-part-label::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+}
+
+.status-part[data-part="blockers"] .status-part-label::before {
+  background: var(--orange);
+}
+
+.status-part[data-part="nextSteps"] .status-part-label::before {
+  background: var(--green);
 }
 
 .status-sentences,

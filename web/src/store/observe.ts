@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { civilDate } from '../domain/time'
-import type { BackgroundHealth, DayActivity, InputCoverage, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallsPage, UsageSummary } from '../domain/observe'
+import type { BackgroundHealth, DayActivity, InputCoverage, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallTrace, UsageCallsPage, UsageSummary } from '../domain/observe'
 import { APIError, api } from './api'
 import { readProblem } from './memories'
 
@@ -297,6 +297,38 @@ export function useUsageCallsByRun(runId: string, enabled: boolean): AsyncData<U
   }, [enabled, runId, tick])
 
   const current = state.key === runId ? state : undefined
+  return {
+    phase: current ? current.phase : 'loading',
+    data: current?.data ?? null,
+    problem: current?.problem ?? '',
+    reload,
+  }
+}
+
+export function useUsageCallTrace(callId: string, enabled: boolean): AsyncData<UsageCallTrace> {
+  const [state, setState] = useState<{ key: string; phase: 'loading' | 'ready' | 'failed'; data: UsageCallTrace | null; problem: string }>({
+    key: '',
+    phase: 'loading',
+    data: null,
+    problem: '',
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled || !callId) return
+    let alive = true
+    api<UsageCallTrace>(`/v1/workspace/usage/calls/${encodeURIComponent(callId)}/trace`)
+      .then((data) => {
+        if (alive) setState({ key: callId, phase: 'ready', data, problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState({ key: callId, phase: 'failed', data: null, problem: readProblem(e) })
+      })
+    return () => { alive = false }
+  }, [callId, enabled, tick])
+
+  const current = state.key === callId ? state : undefined
   return {
     phase: current ? current.phase : 'loading',
     data: current?.data ?? null,

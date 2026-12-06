@@ -1120,6 +1120,7 @@ kbd {
   border-left: 2px solid var(--sep-strong);
   color: var(--label-2);
   font-size: 13px;
+  overflow-wrap: anywhere;
 }
 
 .from {
@@ -3247,7 +3248,7 @@ a.btn:hover {
 /* Stage counts: stored is blue, gone through for memories is the assistant's purple. */
 .imp-meter {
   display: grid;
-  grid-template-columns: 4.3em minmax(0, 1fr) auto;
+  grid-template-columns: minmax(4.3em, auto) minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
   font-size: 12.5px;
@@ -3389,6 +3390,29 @@ button.mention.on svg {
 
 .mem-controls .toolbar {
   margin-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .mem-controls {
+    padding: 12px 14px;
+  }
+
+  .mem-controls .toolbar .seg {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mem-controls .toolbar .seg::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mem-controls .toolbar .seg button {
+    flex: none;
+    white-space: nowrap;
+  }
 }
 
 /* People and places to narrow the list by. */
@@ -3744,18 +3768,20 @@ button.mention.on svg {
 
 .now-dates li button {
   display: grid;
-  grid-template-columns: 13.5em minmax(0, 1fr) auto;
-  align-items: baseline;
-  gap: 4px 12px;
+  grid-template-columns: 15.5em minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 16px;
   width: 100%;
-  padding: 7px 8px;
+  padding: 8px 10px;
   border: 0;
   border-radius: 8px;
   background: none;
   color: var(--label);
   font: inherit;
+  line-height: 1.5;
   text-align: left;
   cursor: pointer;
+  transition: background 120ms ease;
 }
 
 .now-dates li button:hover {
@@ -3763,21 +3789,32 @@ button.mention.on svg {
 }
 
 .now-when {
-  display: inline-flex;
-  align-items: center;
+  display: flex;
+  align-items: flex-start;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
   font-size: 13.5px;
   font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.now-when-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .now-when svg {
   flex: none;
+  margin-top: 3.5px;
   color: var(--label-3);
 }
 
 .now-what {
   min-width: 0;
+  line-height: 1.5;
   overflow-wrap: anywhere;
 }
 
@@ -3789,6 +3826,7 @@ button.mention.on svg {
 
 .now-said {
   display: block;
+  margin-top: 2px;
   color: var(--label-2);
   font-size: 12.5px;
 }
@@ -3809,7 +3847,15 @@ button.mention.on svg {
 .now-kind {
   color: var(--label-3);
   font-size: 12.5px;
+  line-height: 1.65;
   white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .now-dates li button {
+    grid-template-columns: 12.5em minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
 }
 
 @media (max-width: 600px) {
@@ -3819,6 +3865,7 @@ button.mention.on svg {
 
   .now-dates li button {
     grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
   }
 
   .now-what {

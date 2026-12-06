@@ -77,7 +77,9 @@ function DateGroup({ group, label, items, onOpen }: { group: DeadlineGroup; labe
             <button type="button" onClick={() => onOpen(d.memoryId)}>
               <span className="now-when">
                 {groupIcon[group]}
-                {group === 'recurring' ? d.recurrence || '周期没说清' : group === 'unclear' || !d.at ? '日期没说清' : formatDateTime(d.at, timeZone)}
+                <span className="now-when-text">
+                  {group === 'recurring' ? d.recurrence || '周期没说清' : group === 'unclear' || !d.at ? '日期没说清' : formatDateTime(d.at, timeZone)}
+                </span>
               </span>
               <span className="now-what">
                 {d.title}

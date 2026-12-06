@@ -12,11 +12,13 @@ import {
   FolderKanban,
   Lightbulb,
   ListChecks,
+  MapPin,
   Plus,
   Repeat,
   Sparkles,
   X,
 } from 'lucide-react'
+import '../styles/inputs.css'
 import { SideSheet } from '../components/Overlay'
 import { TimezoneHint } from '../components/TimezoneHint'
 import { Secretary } from '../components/Secretary'
@@ -937,12 +939,75 @@ function useStacked(): boolean {
   return stacked
 }
 
+interface HallSuggestion {
+  id: string
+  kind: string
+  title: string
+  reason: string
+  projectId?: string
+  taskId?: string
+}
+
+function ProactiveStrip() {
+  const [items, setItems] = useState<HallSuggestion[]>([])
+  useEffect(() => {
+    let alive = true
+    api<{ items?: HallSuggestion[] }>('/v1/workspace/suggestions?status=active')
+      .then((res) => {
+        if (alive && Array.isArray(res?.items)) setItems(res.items.slice(0, 2))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+  if (items.length === 0) return null
+  return (
+    <section className="hall-proactive-strip" aria-label="主动场景建议">
+      {items.map((sug) => (
+        <div key={sug.id} className={`hall-proactive-card${sug.kind === 'arrival' ? ' arrival' : ''}`}>
+          <div className="hall-proactive-body">
+            <div className="hall-proactive-title">
+              {sug.kind === 'arrival' ? <MapPin size={15} /> : <Sparkles size={15} />}
+              {sug.title}
+            </div>
+            {sug.reason && <div className="hall-proactive-reason">{sug.reason}</div>}
+          </div>
+          <div className="p5-row">
+            {sug.projectId && (
+              <Link className="hall-btn solid" to={`/t/${sug.projectId}`}>
+                打开工作室
+              </Link>
+            )}
+            {!sug.projectId && sug.taskId && (
+              <Link className="hall-btn solid" to={`/t/${sug.taskId}`}>
+                打开任务
+              </Link>
+            )}
+            <button
+              type="button"
+              className="hall-btn quiet"
+              onClick={() => {
+                setItems((prev) => prev.filter((x) => x.id !== sug.id))
+                void api(`/v1/workspace/suggestions/${sug.id}/dismiss`, {}).catch(() => {})
+              }}
+            >
+              知道了
+            </button>
+          </div>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 export function HallPage() {
   const stacked = useStacked()
   const { state } = useStore()
   const schedule = useSchedule()
   const inProgress = useInProgress()
   const full = todayColumn(state, schedule.value)
+  const conflicts = schedule.value?.conflicts ?? []
 
   const openTodoCount = inProgress.value
     ? inProgress.value.items.filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)).length + inProgress.value.remaining
@@ -954,6 +1019,7 @@ export function HallPage() {
   return (
     <div className="hall">
       <TimezoneHint />
+      <ProactiveStrip />
       <Desk
         compact={stacked}
         full={full}
@@ -964,6 +1030,13 @@ export function HallPage() {
       {/* Balanced 5:7 editorial Bento layout: Left = Today + To-dos (action rail), Right = Projects + Ideas (portfolio rail). */}
       <div className="hall-below">
         <div className="hall-left">
+          {conflicts.length > 0 && (
+            <Link to="/inputs?tab=calendar" className="hall-conflict-pill">
+              <BellRing size={14} />
+              <span>日历冲突提醒：{conflicts[0].summary}{conflicts.length > 1 ? `（共 ${conflicts.length} 处）` : ''}</span>
+              <ArrowUpRight size={13} />
+            </Link>
+          )}
           <TodayWall compact={stacked} schedule={schedule} full={full} />
           <ProgressWall read={inProgress} />
         </div>

@@ -55,6 +55,7 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.usageRoutes(mux)
 	s.connectorRoutes(mux)
 	s.notifyRoutes(mux)
+	s.phase5Routes(mux)
 	return mux
 }
 

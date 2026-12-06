@@ -1,6 +1,7 @@
 import { Navigate, Route, Routes } from 'react-router'
 import { Shell } from './components/Shell'
 import { HallPage } from './pages/HallPage'
+import { InputsPage } from './pages/InputsPage'
 import { FormerAbout, LibraryPage } from './pages/LibraryPage'
 import { NotFound } from './pages/NotFound'
 import { ObservePage } from './pages/ObservePage'
@@ -17,6 +18,7 @@ export function App() {
         <Route index element={<HallPage />} />
         <Route path="t/:id" element={<ThingPage />} />
         <Route path="library" element={<LibraryPage />} />
+        <Route path="inputs" element={<InputsPage />} />
         {/* The former page of its own; its links land on the same memories in the library. */}
         <Route path="about" element={<FormerAbout />} />
         <Route path="observe" element={<ObservePage />} />

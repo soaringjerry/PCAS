@@ -39,6 +39,12 @@ type Provider struct {
 	CostMode             string  `json:"cost_mode,omitempty"` // free must be explicitly configured
 	Transcription        bool    `json:"transcription,omitempty"`
 	AudioPerMinute       float64 `json:"audio_cny_per_minute,omitempty"`
+	Tier                 string  `json:"tier,omitempty"` // fast, balanced, reasoning, local
+	Local                bool    `json:"local,omitempty"`
+	Uncensored           bool    `json:"uncensored,omitempty"`
+	Vision               bool    `json:"vision,omitempty"`
+	Search               bool    `json:"search,omitempty"`
+	Disabled             bool    `json:"disabled,omitempty"`
 }
 type Configuration struct {
 	Providers     []Provider `json:"providers"`
@@ -175,10 +181,16 @@ func (r *Registry) Available(id string) bool {
 }
 
 func (r *Registry) providerAvailable(p Provider) bool {
+	if p.Disabled {
+		return false
+	}
 	if p.Protocol == "siwc" {
 		return r.ChatGPT != nil && r.ChatGPT.Available()
 	}
 	if p.managed {
+		if p.Local {
+			return true
+		}
 		return p.apiKey != ""
 	}
 	return (p.Protocol == "codex" && r.Codex != nil) || (p.Protocol != "codex" && (p.KeyEnv == "" || os.Getenv(p.KeyEnv) != ""))
@@ -190,8 +202,15 @@ func (r *Registry) ExtractionID() string {
 	if r == nil {
 		return ""
 	}
-	if settings, err := r.readSettings(); err == nil && settings.Text != nil && settings.Text.Default {
-		return "openai-api"
+	if settings, err := r.readSettings(); err == nil {
+		if settings.Routing != nil && settings.Routing.AutoEnabled {
+			if dec := r.SelectProvider(SelectionRequest{Role: "background"}); dec.ProviderID != "" {
+				return dec.ProviderID
+			}
+		}
+		if settings.Text != nil && settings.Text.Default {
+			return "openai-api"
+		}
 	}
 	p, exists := r.Get(r.Config.Extraction)
 	subscriptionDefault := r.Config.Extraction == "" || r.Config.Extraction == "chatgpt" && (!exists || p.Protocol == "codex")

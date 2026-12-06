@@ -105,18 +105,49 @@ func FailureCode(contextErr, err error) (code string, failed bool) {
 }
 
 // CheckConfiguration checks a connection: a name, a known kind, a sync
-// interval from 15 seconds to a day, a plain web address for a poll and
-// none otherwise, and a token named in an environment variable of PCAS.
+// interval from 15 seconds to a day, a plain web address for HTTP/ICS/Yufolo poll
+// connectors, host/username for IMAP, and a token named in a PCAS_CONNECTOR_ env var.
 func CheckConfiguration(in ConfigureRequest) error {
-	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 200 || in.Kind != "webhook" && in.Kind != "poll" && in.Kind != "folder" || in.IntervalSeconds < 15 || in.IntervalSeconds > 86400 {
+	if strings.TrimSpace(in.Name) == "" || len(in.Name) > 200 || in.IntervalSeconds < 15 || in.IntervalSeconds > 86400 {
 		return memory.ErrInvalid
 	}
-	if in.Kind == "poll" {
-		u, err := url.Parse(in.URL)
-		if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" || u.User != nil || u.Fragment != "" || len(in.URL) > 4096 {
+	switch in.Kind {
+	case "webhook", "im", "phone":
+		if in.URL != "" || in.TokenEnv != "" {
 			return memory.ErrInvalid
 		}
-	} else if in.URL != "" || in.TokenEnv != "" {
+	case "folder":
+		if in.URL != "" || in.TokenEnv != "" {
+			return memory.ErrInvalid
+		}
+	case "poll", "calendar_ics":
+		raw := in.URL
+		if in.Kind == "calendar_ics" && strings.HasPrefix(strings.ToLower(raw), "webcal://") {
+			raw = "https://" + raw[len("webcal://"):]
+		}
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Fragment != "" || len(in.URL) > 4096 {
+			return memory.ErrInvalid
+		}
+	case "yufolo":
+		if in.URL != "" {
+			u, err := url.Parse(in.URL)
+			if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil || u.Fragment != "" || len(in.URL) > 4096 {
+				return memory.ErrInvalid
+			}
+		} else if in.TokenEnv != "" {
+			return memory.ErrInvalid
+		}
+	case "email_imap":
+		host, _ := in.Config["host"].(string)
+		username, _ := in.Config["username"].(string)
+		if strings.TrimSpace(host) == "" || strings.TrimSpace(username) == "" || strings.TrimSpace(in.TokenEnv) == "" {
+			return memory.ErrInvalid
+		}
+		if in.URL != "" {
+			return memory.ErrInvalid
+		}
+	default:
 		return memory.ErrInvalid
 	}
 	if in.TokenEnv != "" && (!strings.HasPrefix(in.TokenEnv, "PCAS_CONNECTOR_") || strings.ContainsAny(in.TokenEnv, " \n\r=\x00")) {

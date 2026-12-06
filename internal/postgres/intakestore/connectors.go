@@ -16,11 +16,11 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 )
 
-const connectionColumns = `id::text,name,kind,url,token_env,interval_seconds,enabled,version,status,last_sync,next_sync,imported,error_code,gaps`
+const connectionColumns = `id::text,name,kind,url,token_env,interval_seconds,enabled,version,status,last_sync,next_sync,imported,error_code,gaps,config`
 
 func scanConnection(row pgx.Row) (connectors.Connection, error) {
 	var c connectors.Connection
-	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.URL, &c.TokenEnv, &c.IntervalSeconds, &c.Enabled, &c.Version, &c.Status, &c.LastSync, &c.NextSync, &c.Imported, &c.Error, &c.Gaps)
+	err := row.Scan(&c.ID, &c.Name, &c.Kind, &c.URL, &c.TokenEnv, &c.IntervalSeconds, &c.Enabled, &c.Version, &c.Status, &c.LastSync, &c.NextSync, &c.Imported, &c.Error, &c.Gaps, &c.Config)
 	if c.Kind == "folder" {
 		c.Folder = string(c.ID)
 	}
@@ -59,7 +59,7 @@ func (s *Intake) ConfigureConnection(ctx context.Context, scope memory.Scope, in
 		if in.ExpectedVersion != 0 {
 			return out, memory.ErrInvalid
 		}
-		if in.Kind == "webhook" {
+		if in.Kind == "webhook" || in.Kind == "im" || in.Kind == "phone" || (in.Kind == "yufolo" && in.URL == "") {
 			b := make([]byte, 32)
 			if _, err := rand.Read(b); err != nil {
 				return out, err
@@ -71,17 +71,21 @@ func (s *Intake) ConfigureConnection(ctx context.Context, scope memory.Scope, in
 	} else if !in.ID.Valid() || in.ExpectedVersion < 1 {
 		return out, memory.ErrInvalid
 	}
+	cfg := in.Config
+	if cfg == nil {
+		cfg = map[string]any{}
+	}
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
 			return err
 		}
 		if in.ExpectedVersion == 0 {
-			_, err := tx.Exec(ctx, `INSERT INTO connector_configs(owner_id,id,name,kind,url,token_env,token_hash,interval_seconds,enabled) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, string(scope.OwnerID), string(in.ID), in.Name, in.Kind, in.URL, in.TokenEnv, hash, in.IntervalSeconds, in.Enabled)
+			_, err := tx.Exec(ctx, `INSERT INTO connector_configs(owner_id,id,name,kind,url,token_env,token_hash,interval_seconds,enabled,config) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, string(scope.OwnerID), string(in.ID), in.Name, in.Kind, in.URL, in.TokenEnv, hash, in.IntervalSeconds, in.Enabled, kernel.JSON(cfg))
 			if err != nil {
 				return err
 			}
 		} else {
-			tag, err := tx.Exec(ctx, `UPDATE connector_configs SET name=$3,url=$4,token_env=$5,interval_seconds=$6,enabled=$7,version=version+1,lease_token=NULL,lease_until=NULL,next_sync=now(),status='idle' WHERE owner_id=$1 AND id=$2 AND version=$8 AND kind=$9`, string(scope.OwnerID), string(in.ID), in.Name, in.URL, in.TokenEnv, in.IntervalSeconds, in.Enabled, in.ExpectedVersion, in.Kind)
+			tag, err := tx.Exec(ctx, `UPDATE connector_configs SET name=$3,url=$4,token_env=$5,interval_seconds=$6,enabled=$7,config=$10,version=version+1,lease_token=NULL,lease_until=NULL,next_sync=now(),status='idle' WHERE owner_id=$1 AND id=$2 AND version=$8 AND kind=$9`, string(scope.OwnerID), string(in.ID), in.Name, in.URL, in.TokenEnv, in.IntervalSeconds, in.Enabled, in.ExpectedVersion, in.Kind, kernel.JSON(cfg))
 			if err != nil {
 				return err
 			}
@@ -102,7 +106,7 @@ func (s *Intake) SyncConnection(ctx context.Context, scope memory.Scope, id memo
 	if !id.Valid() {
 		return memory.ErrInvalid
 	}
-	tag, err := s.Pool.Exec(ctx, `UPDATE connector_configs SET next_sync=now(),status='queued' WHERE owner_id=$1 AND id=$2 AND version=$3 AND enabled AND kind IN ('poll','folder')`, string(scope.OwnerID), string(id), version)
+	tag, err := s.Pool.Exec(ctx, `UPDATE connector_configs SET next_sync=now(),status='queued' WHERE owner_id=$1 AND id=$2 AND version=$3 AND enabled AND (kind IN ('poll','folder','email_imap','calendar_ics') OR (kind='yufolo' AND url<>''))`, string(scope.OwnerID), string(id), version)
 	if err == nil && tag.RowsAffected() != 1 {
 		return memory.ErrConflict
 	}
@@ -114,7 +118,7 @@ func (s *Intake) AuthenticateConnection(ctx context.Context, id memory.ID, token
 		return scope, memory.ErrForbidden
 	}
 	var hash []byte
-	err := s.Pool.QueryRow(ctx, "SELECT owner_id::text,token_hash FROM connector_configs WHERE id=$1 AND enabled AND kind='webhook'", string(id)).Scan(&scope.OwnerID, &hash)
+	err := s.Pool.QueryRow(ctx, "SELECT owner_id::text,token_hash FROM connector_configs WHERE id=$1 AND enabled AND token_hash IS NOT NULL AND kind IN ('webhook','im','phone','yufolo')", string(id)).Scan(&scope.OwnerID, &hash)
 	h := sha256.Sum256([]byte(token))
 	if err != nil || subtle.ConstantTimeCompare(hash, h[:]) != 1 {
 		return memory.Scope{}, memory.ErrForbidden

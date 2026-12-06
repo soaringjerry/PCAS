@@ -29,31 +29,33 @@ type Batch struct {
 	Gaps       []string `json:"gaps,omitempty"`
 }
 type Connection struct {
-	ID              memory.ID  `json:"id"`
-	Name            string     `json:"name"`
-	Kind            string     `json:"kind"`
-	URL             string     `json:"url,omitempty"`
-	TokenEnv        string     `json:"token_env,omitempty"`
-	IntervalSeconds int        `json:"interval_seconds"`
-	Enabled         bool       `json:"enabled"`
-	Version         int        `json:"version"`
-	Status          string     `json:"status"`
-	LastSync        *time.Time `json:"last_sync,omitempty"`
-	NextSync        time.Time  `json:"next_sync"`
-	Imported        int        `json:"imported"`
-	Error           string     `json:"error,omitempty"`
-	Gaps            []string   `json:"gaps"`
-	Folder          string     `json:"folder,omitempty"`
+	ID              memory.ID      `json:"id"`
+	Name            string         `json:"name"`
+	Kind            string         `json:"kind"`
+	URL             string         `json:"url,omitempty"`
+	TokenEnv        string         `json:"token_env,omitempty"`
+	IntervalSeconds int            `json:"interval_seconds"`
+	Enabled         bool           `json:"enabled"`
+	Version         int            `json:"version"`
+	Status          string         `json:"status"`
+	LastSync        *time.Time     `json:"last_sync,omitempty"`
+	NextSync        time.Time      `json:"next_sync"`
+	Imported        int            `json:"imported"`
+	Error           string         `json:"error,omitempty"`
+	Gaps            []string       `json:"gaps"`
+	Folder          string         `json:"folder,omitempty"`
+	Config          map[string]any `json:"config,omitempty"`
 }
 type ConfigureRequest struct {
-	ID              memory.ID `json:"id,omitempty"`
-	ExpectedVersion int       `json:"expected_version"`
-	Name            string    `json:"name"`
-	Kind            string    `json:"kind"`
-	URL             string    `json:"url,omitempty"`
-	TokenEnv        string    `json:"token_env,omitempty"`
-	IntervalSeconds int       `json:"interval_seconds"`
-	Enabled         bool      `json:"enabled"`
+	ID              memory.ID      `json:"id,omitempty"`
+	ExpectedVersion int            `json:"expected_version"`
+	Name            string         `json:"name"`
+	Kind            string         `json:"kind"`
+	URL             string         `json:"url,omitempty"`
+	TokenEnv        string         `json:"token_env,omitempty"`
+	IntervalSeconds int            `json:"interval_seconds"`
+	Enabled         bool           `json:"enabled"`
+	Config          map[string]any `json:"config,omitempty"`
 }
 type Configured struct {
 	Connection   Connection `json:"connection"`

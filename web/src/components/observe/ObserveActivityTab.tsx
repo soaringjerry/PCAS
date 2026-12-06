@@ -29,6 +29,7 @@ import { useDayActivity } from '../../store/observe'
 import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
 import { Button, Empty, Fold, Sheet, Spinner, Tag } from '../ui'
+import { ActivityMixBar, HourlyActivityChart } from './ObserveCharts'
 
 export function ObserveActivityTab({
   date,
@@ -249,6 +250,14 @@ export function ObserveActivityTab({
             </button>
           </div>
 
+          {data.events.length > 0 && (
+            <HourlyActivityChart
+              events={data.events}
+              timezone={data.timezone || tz}
+              omittedEvents={data.omittedEvents}
+            />
+          )}
+
           {data.cost.byFunction.length > 0 && (
             <Sheet title={<h3>当日按功能汇总</h3>} aside={<span className="tiny muted">点某一行可筛选下方明细</span>}>
               <div className="list">
@@ -280,6 +289,8 @@ export function ObserveActivityTab({
               </div>
             </Sheet>
           )}
+
+          <ActivityMixBar kinds={data.kinds} total={data.eventCount} />
 
           <div ref={eventsSheetRef} className="obs-filters" role="group" aria-label="按类型筛选活动">
             <Chip on={kindFilter === 'all'} onToggle={() => setKindFilter('all')}>

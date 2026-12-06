@@ -8,7 +8,8 @@ import { spentToday } from '../domain/lines'
 import { clockTime } from '../domain/time'
 import type { Agent, MemoryKind } from '../domain/types'
 import { Clock } from 'lucide-react'
-import { Button, Progress, SaveMark, Sheet, Switch, Tag, type SaveState } from '../components/ui'
+import { Button, Progress, SaveMark, Seg, Sheet, Switch, Tag, type SaveState } from '../components/ui'
+import { applyTheme, readTheme, type ThemeMode } from '../domain/theme'
 import { Select, Stepper } from '../components/controls'
 import { useToast } from '../store/toast'
 import { useStore } from '../store/context'
@@ -248,15 +249,31 @@ export function SettingsPage() {
   const toast = useToast()
   const s = state.settings
   const [notify, setNotify] = useState<NotifySummary | null>(null)
+  const [theme, setTheme] = useState<ThemeMode>(() => readTheme())
   const [cityMark, saveCity] = useSaving()
   const [reviewMark, saveReview] = useSaving()
   const waiting = state.candidates.filter((c) => c.state === 'pending').length
   const set = (patch: Partial<typeof s>) => dispatch({ type: 'updateSettings', patch })
 
+  const changeTheme = (next: ThemeMode) => {
+    setTheme(next)
+    applyTheme(next)
+  }
+
   return (
     <main className="page page-narrow settings">
       <div className="page-head">
         <h1>设置</h1>
+        <Seg<ThemeMode>
+          label="外观主题"
+          value={theme}
+          onChange={changeTheme}
+          items={[
+            { value: 'system', label: '跟随系统' },
+            { value: 'light', label: '浅色' },
+            { value: 'dark', label: '深色' },
+          ]}
+        />
       </div>
       <Overview notify={notify} />
 

@@ -216,6 +216,128 @@ func TestPhase4ObserveClosureEndpoints(t *testing.T) {
 		t.Fatalf("expected ErrInvalid for bad runId, got %v", err)
 	}
 
+	// 4. Seed a multi-step secretary execution (embedding + answer + turn + dependencies + entity plan + action)
+	// and verify UsageCallTrace returns the full end-to-end flowchart read model.
+	turnID := memory.NewID()
+	rootExecID := memory.NewID()
+	embUsageID := memory.NewID()
+	ansUsageID := memory.NewID()
+	entID := b3Entity(t, s, scope, "person", "Alice Chen")
+	depJSON, _ := json.Marshal([]memory.Ref{{Kind: memory.SourceKind, ID: srcNormal.ID, Version: srcNormal.Version}})
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO desk_turns (owner_id,id,agent_id,question,answer,dependencies,created_at,conversation_id,request_id,request_hash,response)
+		VALUES ($1,$2,'api','When is the weekly report due?','Friday before 5pm based on your note.',$3::jsonb,$4,$5,$6,'\x01','{}'::jsonb)`,
+		string(scope.OwnerID), string(turnID), string(depJSON), time.Now().UTC(), string(memory.NewID()), string(rootExecID)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO action_log (owner_id,id,source,turn_id,summary,changes,created_at)
+		VALUES ($1,$2,'desk',$3,'Created task Weekly report','[{"table":"work_items","id":"task-weekly"}]'::jsonb,$4)`,
+		string(scope.OwnerID), string(memory.NewID()), string(turnID), time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	planRaw, _ := json.Marshal(map[string]any{"groups": []string{"self:rule", "entity:" + string(entID)}, "depth": "medium"})
+	embDur := int64(240)
+	ansDur := int64(1350)
+	for _, u := range []modelcall.Usage{
+		{
+			OwnerID:      scope.OwnerID,
+			ID:           embUsageID,
+			At:           time.Now().UTC().Add(-2 * time.Second),
+			Purpose:      "query_embedding",
+			AgentID:      "openai",
+			Model:        "text-embedding-3-small",
+			InputTokens:  32,
+			OutputTokens: 0,
+			Cost:         0.0001,
+			DurationMS:   &embDur,
+		},
+		{
+			OwnerID:      scope.OwnerID,
+			ID:           ansUsageID,
+			At:           time.Now().UTC(),
+			Purpose:      "secretary",
+			AgentID:      "openai",
+			Model:        "gpt-fake",
+			InputTokens:  1500,
+			OutputTokens: 220,
+			Cost:         0.009,
+			TurnID:       string(turnID),
+			Tier:         "medium",
+			Plan:         planRaw,
+			MemoryRefs:   []memory.Ref{{Kind: memory.SourceKind, ID: srcNormal.ID, Version: srcNormal.Version}},
+			DurationMS:   &ansDur,
+		},
+	} {
+		if err := s.RecordUsage(ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now().UTC()
+	hash64 := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO model_calls
+		(owner_id,id,execution_id,root_execution_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,input_manifest,outcome,usage_id,accounting_state,created_at,started_at,finished_at)
+		VALUES ($1,$2,$3,$3,1,5,'query_embedding','query','openai','text-embedding-3-small','{"version":1,"memoryRefs":[]}'::jsonb,'returned',$4,'settled',$5,$5,$6)`,
+		string(scope.OwnerID), string(memory.NewID()), string(rootExecID), string(embUsageID), now.Add(-2*time.Second), now.Add(-1500*time.Millisecond)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO model_calls
+		(owner_id,id,execution_id,root_execution_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,prompt_name,instruction_hash,schema_name,schema_hash,input_manifest,outcome,usage_id,accounting_state,created_at,started_at,finished_at)
+		VALUES ($1,$2,$3,$3,1,5,'secretary','answer','openai','gpt-fake','secretary-system',$4,'secretary_reply',$4,'{"version":1,"memoryRefs":[],"inputBytes":12400,"coverage":"legacy_context_builder","gaps":["attachment_redacted"]}'::jsonb,'returned',$5,'settled',$6,$6,$7)`,
+		string(scope.OwnerID), string(memory.NewID()), string(rootExecID), hash64, string(ansUsageID), now.Add(-1400*time.Millisecond), now); err != nil {
+		t.Fatal(err)
+	}
+
+	rawTrace, err := s.UsageCallTrace(ctx, scope, string(ansUsageID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trace struct {
+		Invocation *struct {
+			PromptName string   `json:"promptName"`
+			SchemaName string   `json:"schemaName"`
+			InputBytes int64    `json:"inputBytes"`
+			Gaps       []string `json:"gaps"`
+		} `json:"invocation"`
+		Chain []struct {
+			Function  string `json:"function"`
+			IsCurrent bool   `json:"isCurrent"`
+		} `json:"chain"`
+		PlanGroups []struct {
+			Key  string `json:"key"`
+			Kind string `json:"kind"`
+			Name string `json:"name"`
+		} `json:"planGroups"`
+		Turn *struct {
+			Question       string   `json:"question"`
+			Answer         string   `json:"answer"`
+			DependencyKeys []string `json:"dependencyKeys"`
+		} `json:"turn"`
+		Actions []struct {
+			Summary string   `json:"summary"`
+			ItemIDs []string `json:"itemIds"`
+		} `json:"actions"`
+	}
+	if err := json.Unmarshal(rawTrace, &trace); err != nil {
+		t.Fatal(err)
+	}
+	if trace.Invocation == nil || trace.Invocation.PromptName != "secretary-system" || trace.Invocation.InputBytes != 12400 || len(trace.Invocation.Gaps) != 1 {
+		t.Fatalf("unexpected trace invocation: %+v", trace.Invocation)
+	}
+	if len(trace.Chain) != 2 || trace.Chain[0].Function != "query_embedding" || !trace.Chain[1].IsCurrent {
+		t.Fatalf("expected 2-step chain ending on secretary answer, got %+v", trace.Chain)
+	}
+	if len(trace.PlanGroups) != 2 || trace.PlanGroups[1].Name != "Alice Chen" {
+		t.Fatalf("expected resolved entity name Alice Chen in planGroups, got %+v", trace.PlanGroups)
+	}
+	if trace.Turn == nil || trace.Turn.Question == "" || len(trace.Turn.DependencyKeys) != 1 {
+		t.Fatalf("expected turn question and 1 dependencyKey, got %+v", trace.Turn)
+	}
+	if len(trace.Actions) != 1 || trace.Actions[0].Summary != "Created task Weekly report" {
+		t.Fatalf("expected 1 action in trace, got %+v", trace.Actions)
+	}
+	if _, err := s.UsageCallTrace(ctx, owner(), string(ansUsageID)); !errors.Is(err, memory.ErrNotFound) {
+		t.Fatalf("expected ErrNotFound for another owner, got %v", err)
+	}
+
 	// Ensure Store implements the HTTP workspace interface expectations cleanly.
 	var _ *Store = s
 	_ = workspace.Settings{}

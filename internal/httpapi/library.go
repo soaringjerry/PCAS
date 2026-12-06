@@ -75,4 +75,43 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 		}
 		return reader.ListGroupMemories(r.Context(), scope, r.PathValue("key"), q)
 	}))
+	if kr, ok := s.options.Workspace.(workspace.KnowledgeRepoReader); ok {
+		mux.HandleFunc("GET /v1/workspace/knowledge/tree", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+			return kr.ReadKnowledgeTree(r.Context(), scope)
+		}))
+		mux.HandleFunc("GET /v1/workspace/knowledge/node", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+			key := r.URL.Query().Get("key")
+			if key == "" {
+				return nil, memory.ErrInvalid
+			}
+			limit := 40
+			if raw := r.URL.Query().Get("limit"); raw != "" {
+				n, err := strconv.Atoi(raw)
+				if err != nil || n < 1 || n > 100 {
+					return nil, memory.ErrInvalid
+				}
+				limit = n
+			}
+			return kr.ReadKnowledgeNode(r.Context(), scope, key, limit)
+		}))
+		mux.HandleFunc("GET /v1/workspace/knowledge/export.zip", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+			if !scope.IsOwner {
+				s.fail(w, memory.ErrForbidden)
+				return
+			}
+			bundle, err := kr.ReadKnowledgeExport(r.Context(), scope)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			archive, err := workspace.ExportKnowledgeZip(bundle)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			w.Header().Set("Content-Type", "application/zip")
+			w.Header().Set("Content-Disposition", `attachment; filename="pcas-knowledge-repo.zip"`)
+			_, _ = w.Write(archive)
+		}))
+	}
 }

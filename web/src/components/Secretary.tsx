@@ -408,7 +408,7 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
             value={text}
             onChange={(e) => setDraft(key, e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              if (e.key === 'Enter' && (!e.shiftKey || e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault()
                 void submit()
               } else if (e.key === 'Escape' && lines.some((l) => l.kind === 'turn')) {

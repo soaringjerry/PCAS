@@ -119,6 +119,7 @@
   display: flex;
   align-items: flex-start;
   border-radius: var(--r-sm);
+  transition: background 120ms ease;
 }
 
 .hall-task.past {
@@ -527,6 +528,12 @@
   scrollbar-width: thin;
 }
 
+.hall-away-foot {
+  padding: 8px 16px 10px;
+  border-top: 1px solid var(--sep);
+  font-size: 12.5px;
+}
+
 .hall-feed-list {
   margin: 0;
   padding: 0;
@@ -604,10 +611,12 @@
   border-radius: var(--r);
   background: var(--bg);
   color: inherit;
+  transition: border-color 140ms ease, background 140ms ease;
 }
 
 .hall-card:hover {
   border-color: var(--sep-strong);
+  background: var(--elevated);
   text-decoration: none;
 }
 
@@ -755,6 +764,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  .hall-task,
+  .hall-card {
+    transition: none;
+  }
+
   .hall-flow.moving {
     overflow-y: auto;
     -webkit-mask-image: none;

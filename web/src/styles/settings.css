@@ -30,7 +30,38 @@
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 12px;
-  margin-bottom: 28px;
+  margin-bottom: 16px;
+}
+
+.set-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-bottom: 24px;
+}
+
+.set-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.set-nav-pill:hover {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .set-tile {

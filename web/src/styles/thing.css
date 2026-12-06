@@ -2,6 +2,77 @@
    what it holds, its documents, and one activity list (动态). Changes are said
    to the secretary pinned at the bottom (docs/design/principles.md). */
 
+/* Elevated workspace hero card matching the home command deck */
+.thing-hero {
+  padding: 20px 24px 18px;
+  border: 1px solid var(--sep);
+  border-radius: 20px;
+  background:
+    radial-gradient(60% 100% at 50% -20%, color-mix(in srgb, var(--blue) 5%, transparent), transparent 72%),
+    var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.thing-kind-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.thing-quick-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px solid var(--sep);
+}
+
+.thing-quick-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 2px;
+  color: var(--label-3);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.thing-quick-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.thing-quick-btn:hover {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.thing-kbd-tip {
+  margin-left: auto;
+  color: var(--label-3);
+  font-size: 12px;
+}
+
 .title-row {
   display: flex;
   align-items: flex-start;
@@ -27,7 +98,7 @@
   justify-content: space-between;
   gap: 12px;
   min-height: 22px;
-  margin-bottom: 16px;
+  margin-bottom: 10px;
 }
 
 .head-row .back {
@@ -378,11 +449,23 @@ button.fact.add:hover {
 }
 
 .docs-empty {
-  margin-top: 20px;
+  margin-top: 18px;
 }
 
 .docs-empty .doc-new {
-  padding-left: 4px;
+  width: auto;
+  padding: 8px 14px;
+  border: 1px dashed var(--sep-strong);
+  border-radius: var(--r);
+  background: var(--elevated);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.docs-empty .doc-new:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
 }
 
 .menu-item.danger {
@@ -402,6 +485,18 @@ button.fact.add:hover {
 
 /* ---------- 动态 ---------- */
 
+.activity-card {
+  padding: 4px 14px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.activity-card.empty {
+  padding: 14px 16px;
+}
+
 .record.activity {
   gap: 0;
   margin: 0;
@@ -410,7 +505,7 @@ button.fact.add:hover {
 }
 
 .activity > li {
-  padding: 9px 4px;
+  padding: 10px 4px;
 }
 
 .activity > li + li {
@@ -544,6 +639,15 @@ button.fact.add:hover {
 }
 
 @media (max-width: 600px) {
+  .thing-hero {
+    padding: 14px 14px 12px;
+    border-radius: var(--r-lg);
+  }
+
+  .thing-kbd-tip {
+    display: none;
+  }
+
   .act-line {
     gap: 8px;
   }

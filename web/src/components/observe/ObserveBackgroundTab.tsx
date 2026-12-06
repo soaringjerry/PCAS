@@ -2,10 +2,10 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, RotateCw } from 'lucide-react'
 import { jobStatusLabel, sourceStatusLabel, triggerLabel } from '../../domain/labels'
-import { functionLabel, reasonLabel } from '../../domain/observe'
+import { connectorLabel, coverageGapLabel, functionLabel, importBatchStateLabel, reasonLabel } from '../../domain/observe'
 import { formatAgo, formatWhen } from '../../domain/time'
 import { useStore } from '../../store/context'
-import { useBackgroundHealth } from '../../store/observe'
+import { useBackgroundHealth, useInputCoverage } from '../../store/observe'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Fold, Progress, Sheet, Spinner, Tag } from '../ui'
 
@@ -16,6 +16,7 @@ export function ObserveBackgroundTab() {
   const { state, dispatch } = useStore()
   const tz = state.settings.timezone ?? 'UTC'
   const health = useBackgroundHealth(true)
+  const coverage = useInputCoverage(true)
   const [doneShown, setDoneShown] = useState(0)
   const [showIdleStages, setShowIdleStages] = useState(false)
   const [sourceId, setSourceId] = useState<string | null>(null)
@@ -67,9 +68,12 @@ export function ObserveBackgroundTab() {
         <Button
           size="sm"
           variant="quiet"
-          disabled={health.phase === 'loading'}
-          icon={<RotateCw size={13} className={health.phase === 'loading' ? 'obs-spin' : undefined} />}
-          onClick={health.reload}
+          disabled={health.phase === 'loading' || coverage.phase === 'loading'}
+          icon={<RotateCw size={13} className={health.phase === 'loading' || coverage.phase === 'loading' ? 'obs-spin' : undefined} />}
+          onClick={() => {
+            health.reload()
+            coverage.reload()
+          }}
         >
           {health.phase === 'loading' ? '刷新中…' : '刷新健康状态'}
         </Button>
@@ -278,6 +282,94 @@ export function ObserveBackgroundTab() {
               ))}
             </ul>
           </Fold>
+        </Sheet>
+      )}
+
+      {coverage.data && typeof coverage.data.sourcesTotal === 'number' && (
+        <Sheet
+          title={<h3>输入覆盖度与缺口</h3>}
+          aside={
+            <Link className="obs-link-pill" to="/library?tab=sources">
+              全部来源（{(coverage.data.sourcesTotal ?? 0).toLocaleString('zh-CN')}）
+              <ArrowUpRight size={12} />
+            </Link>
+          }
+        >
+          <div className="sheet-pad stack-sm">
+            <div className="meta" style={{ marginTop: 0 }}>
+              <span>有效来源：{(coverage.data.sourcesTotal ?? 0).toLocaleString('zh-CN')} 条</span>
+              <span>含附件：{(coverage.data.attachmentsTotal ?? 0).toLocaleString('zh-CN')} 个</span>
+              {(coverage.data.redactedAttachments ?? 0) > 0 && (
+                <Tag tone="warning">已移除原附件 {coverage.data.redactedAttachments} 个</Tag>
+              )}
+              {(coverage.data.sourceJobsQueued ?? 0) > 0 && (
+                <Tag tone="info">待处理来源任务 {coverage.data.sourceJobsQueued} 项</Tag>
+              )}
+              {(coverage.data.sourceJobsFailed ?? 0) > 0 && (
+                <Tag tone="danger">来源异常 {coverage.data.sourceJobsFailed} 项</Tag>
+              )}
+            </div>
+            {(coverage.data.connectors ?? []).length > 0 && (
+              <div className="obs-cov-grid">
+                {(coverage.data.connectors ?? []).map((c) => (
+                  <div key={c.connector} className="obs-cov-cell">
+                    <span className="obs-cov-name">{connectorLabel(c.connector)}</span>
+                    <span className="obs-cov-num">{(c.total ?? 0).toLocaleString('zh-CN')} 条</span>
+                    <span className="tiny muted">
+                      {(c.attachments ?? 0) > 0 ? `附件 ${c.attachments} · ` : ''}
+                      最近 {formatAgo(c.latestAt, tz)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+            {(coverage.data.importBatches ?? []).length > 0 && (
+              <div className="stack-sm">
+                <div className="tiny muted">历史导入批次</div>
+                {(coverage.data.importBatches ?? []).map((b) => {
+                  const st = importBatchStateLabel[b.state] ?? { text: b.state, tone: 'neutral' as const }
+                  return (
+                    <div key={b.id} className="obs-ref-card">
+                      <div className="grow stack-sm" style={{ gap: 2 }}>
+                        <div className="row" style={{ gap: 6 }}>
+                          <span className="item-title">{b.name}</span>
+                          <Tag tone={st.tone}>{st.text}</Tag>
+                          {(b.leftOut ?? 0) > 0 && <Tag tone="warning">未导入 {b.leftOut} 条</Tag>}
+                        </div>
+                        <div className="tiny muted">
+                          已存 {(b.stored ?? 0).toLocaleString('zh-CN')} / 总计 {(b.total ?? 0).toLocaleString('zh-CN')}
+                          {b.errorCode ? ` · ${reasonLabel(b.errorCode)}` : ''}
+                        </div>
+                      </div>
+                      <span className="obs-event-time">{formatAgo(b.updatedAt, tz)}</span>
+                    </div>
+                  )
+                })}
+              </div>
+            )}
+            {(coverage.data.gaps ?? []).length > 0 && (
+              <Fold title="覆盖缺口明细" summary={`${(coverage.data.gaps ?? []).length} 条可查看原文`}>
+                <div className="stack-sm" style={{ marginTop: 8 }}>
+                  {(coverage.data.gaps ?? []).map((g, i) => (
+                    <div key={`${g.sourceId}:${g.reason}:${i}`} className="obs-ref-card">
+                      <div className="grow stack-sm" style={{ gap: 2 }}>
+                        <div className="row" style={{ gap: 6 }}>
+                          <Tag tone={g.reason === 'attachment_redacted' ? 'warning' : 'danger'}>
+                            {coverageGapLabel(g.reason, g.errorCode)}
+                          </Tag>
+                          <span className="tiny muted">{connectorLabel(g.connector)}</span>
+                        </div>
+                        <div className="obs-ref-text">{g.title || g.sourceId.slice(0, 8)}</div>
+                      </div>
+                      <Button size="sm" variant="quiet" onClick={() => setSourceId(g.sourceId)}>
+                        查看原文
+                      </Button>
+                    </div>
+                  ))}
+                </div>
+              </Fold>
+            )}
+          </div>
         </Sheet>
       )}
 

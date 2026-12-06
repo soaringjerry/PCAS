@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { formatCost, formatDurationMs, formatTokens, functionLabel, type UsageDay, type UsageTiming } from '../../domain/observe'
 import { Empty, Sheet } from '../ui'
 
@@ -30,6 +31,7 @@ export function DailyCostChart({
   points: DailyCostPoint[]
   onSelectDate: (date: string) => void
 }) {
+  const [hoveredDate, setHoveredDate] = useState<string | null>(null)
   if (points.length === 0) {
     return (
       <Sheet title={<h3>每日花费趋势</h3>}>
@@ -38,6 +40,7 @@ export function DailyCostChart({
     )
   }
 
+  const activePoint = hoveredDate ? points.find((p) => p.date === hoveredDate) ?? null : null
   const maxCost = Math.max(...points.map((p) => p.cost), 0)
   const ceiling = maxCost > 0 ? maxCost : 1
   const width = Math.max(460, points.length * 36 + 56)
@@ -55,10 +58,16 @@ export function DailyCostChart({
   return (
     <Sheet
       title={<h3>每日花费趋势</h3>}
-      aside={<span className="tiny muted">点某一天柱子可直达当日活动</span>}
+      aside={
+        <span className="tiny muted">
+          {activePoint
+            ? `${activePoint.date} · ${formatCost(activePoint.cost)} · ${activePoint.calls} 次调用（输入 ${formatTokens(activePoint.inputTokens)} / 输出 ${formatTokens(activePoint.outputTokens)}）`
+            : '点某一天柱子可直达当日活动'}
+        </span>
+      }
       pad
     >
-      <div className="obs-chart-wrap">
+      <div className="obs-chart-wrap" onMouseLeave={() => setHoveredDate(null)}>
         <svg
           className="obs-chart-svg"
           viewBox={`0 0 ${width} ${height}`}
@@ -83,13 +92,17 @@ export function DailyCostChart({
             const y = padTop + plotH - barH
             const shortDate = pt.date.slice(5)
             const showTick = i % labelStep === 0 || i === points.length - 1
+            const active = hoveredDate === pt.date
             return (
               <g
                 key={pt.date}
-                className="obs-bar-hit"
+                className={`obs-bar-hit${active ? ' active' : ''}`}
                 role="button"
                 tabIndex={0}
                 aria-label={`${pt.date}：${formatCost(pt.cost)}，${pt.calls} 次调用`}
+                onMouseEnter={() => setHoveredDate(pt.date)}
+                onFocus={() => setHoveredDate(pt.date)}
+                onBlur={() => setHoveredDate((cur) => (cur === pt.date ? null : cur))}
                 onClick={() => onSelectDate(pt.date)}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {

@@ -277,6 +277,60 @@ func (s *Usage) UsageCallByID(ctx context.Context, scope memory.Scope, id string
 	return json.Marshal(call)
 }
 
+// UsageCallsByRun returns all usage calls recorded for one deputy run owned by
+// scope, with resolved reference previews, so item results trace directly to
+// their model calls and sources.
+func (s *Usage) UsageCallsByRun(ctx context.Context, scope memory.Scope, runID string) (json.RawMessage, error) {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return nil, err
+	}
+	if !memory.ID(runID).Valid() {
+		return nil, memory.ErrInvalid
+	}
+	items := []usageCall{}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,u.output_tokens,u.cost,
+ u.turn_id::text,u.run_id::text,u.job_id::text,u.memory_refs,u.tier,u.plan,u.input_estimated,u.output_estimated,u.cost_estimated,(to_jsonb(u)->>'duration_ms')::bigint,
+ CASE WHEN e.id IS NOT NULL THEN jsonb_build_object('kind',e.kind,'tier',e.tier,'prepareMs',e.prepare_ms,'answerMs',e.answer_ms,'selfcheckMs',e.selfcheck_ms,'writebackMs',e.writeback_ms,'modelMs',e.model_ms,'totalMs',e.total_ms,'otherMs',e.other_ms) END
+ FROM model_usage u LEFT JOIN execution_timings e ON e.owner_id=u.owner_id AND e.id=coalesce(u.turn_id,u.run_id)
+ AND e.kind=CASE WHEN u.turn_id IS NOT NULL THEN 'secretary' ELSE 'deputy' END
+ WHERE u.owner_id=$1 AND u.run_id=$2
+ ORDER BY u.at DESC,u.id DESC LIMIT 50`, string(scope.OwnerID), runID)
+		if err != nil {
+			return err
+		}
+		ids := []string{}
+		for rows.Next() {
+			var call usageCall
+			var refs []memory.Ref
+			if err := rows.Scan(&call.ID, &call.At, &call.Purpose, &call.AgentID, &call.Model, &call.InputTokens,
+				&call.OutputTokens, &call.Cost, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming); err != nil {
+				rows.Close()
+				return err
+			}
+			call.Refs = make([]usageCallRef, 0, len(refs))
+			for _, ref := range refs {
+				call.Refs = append(call.Refs, usageCallRef{Ref: ref, Deleted: true})
+				ids = append(ids, string(ref.ID))
+			}
+			items = append(items, call)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		return resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(struct {
+		Items []usageCall `json:"items"`
+		Next  string      `json:"next"`
+	}{Items: items, Next: ""})
+}
+
 // UsageCalls resolves all reference previews with one set query. The logged
 // version stays unchanged, while text comes from the record's current version.
 func (s *Usage) UsageCalls(ctx context.Context, scope memory.Scope, limit int, before string) (json.RawMessage, error) {

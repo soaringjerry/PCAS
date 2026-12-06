@@ -169,6 +169,10 @@ Connector tokens can write only to their connector.
 | `POST /v1/desk/turn`, `GET /v1/desk/turns` | Execute a secretary turn or read conversation history. |
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
+| `GET /v1/workspace/activity/day` | Read one local day of owner activity, cost, reasons, and explicit gaps. |
+| `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID. |
+| `GET /v1/workspace/tidy-decisions` | Read paginated background date-review decisions across days with counts and undo eligibility. |
+| `GET /v1/workspace/background`, `/input-coverage` | Read constrained stage health and active source/import coverage gaps. |
 | `GET /v1/workspace/handover`, `/deadlines`, `/assistant-requirements` | Read current-state information. |
 | `GET /v1/workspace/memory-groups`, `/memory-groups/{key}/memories` | Read memory groups and paginated members. |
 | `GET /v1/workspace/memories`, `/memories/{id}`, `/memory-facets` | Search memory, read one memory, or read filter values. |

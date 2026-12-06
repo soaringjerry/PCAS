@@ -49,7 +49,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
     const observeSubNav: Entry[] = [
       { key: 'obs-usage', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 花费与调用', text: '花费 费用 趋势 调用 用量 token usage cost', run: go('/observe?tab=usage') },
-      { key: 'obs-bg', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 后台与恢复', text: '后台 恢复 队列 失败 延后 限额 background', run: go('/observe?tab=background') },
+      { key: 'obs-tidy', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 自动收拾', text: '收拾 日期复查 自动建项 放回 tidy cleanup', run: go('/observe?tab=tidy') },
+      { key: 'obs-bg', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 后台与恢复', text: '后台 恢复 队列 失败 延后 限额 输入覆盖 background', run: go('/observe?tab=background') },
       { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 记忆与权限', text: '记忆权重 活跃度 权限 模型可见 memory access', run: go('/observe?tab=memory') },
     ]
 

@@ -791,6 +791,11 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
     </span>
   )
   const when = <span className="act-when">{formatAgo(run.finishedAt ?? run.createdAt, state.settings.timezone ?? 'UTC')}</span>
+  const traceCall = run.agentId !== 'manual' && (
+    <Link className="act-btn" to={`/observe?tab=usage&run=${encodeURIComponent(run.id)}`} title="查看这次副手任务的模型调用、花费与引用依据">
+      看调用
+    </Link>
+  )
   const look = run.output && (
     <button type="button" className="act-btn" aria-expanded={shown} onClick={() => setShown((v) => !v)}>
       {shown ? '收起' : '看结果'}
@@ -815,6 +820,7 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
             </button>
           )}
           {look}
+          {traceCall}
           {when}
         </div>
         {used}
@@ -877,6 +883,7 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
               换 {retryAgent.name} 重试
             </button>
           )}
+          {traceCall}
           {when}
         </div>
         {used}
@@ -919,6 +926,7 @@ function RunRow({ thing, run, asked }: { thing: Thing; run: Run; asked: boolean 
           </button>
         )}
         {look}
+        {traceCall}
         {when}
       </div>
       {used}

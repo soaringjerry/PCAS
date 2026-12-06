@@ -4,7 +4,7 @@ import { ArrowUpRight, ChevronDown, ChevronRight, FileText, RotateCw } from 'luc
 import { formatShortWhen } from '../../domain/time'
 import { formatCost, formatDurationMs, formatTokens, functionLabel, shiftCivilDate, type UsageCall, type UsageCallRef } from '../../domain/observe'
 import { useStore } from '../../store/context'
-import { useUsageCallById, useUsageCalls, useUsageSummary } from '../../store/observe'
+import { useUsageCallById, useUsageCalls, useUsageCallsByRun, useUsageSummary } from '../../store/observe'
 import { Chip } from '../controls'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../ui'
@@ -141,10 +141,12 @@ function UsageCallCard({
 
 export function ObserveUsageTab({
   highlightedCallId,
+  highlightedRunId,
   onSelectDate,
   onClearHighlight,
 }: {
   highlightedCallId: string
+  highlightedRunId: string
   onSelectDate: (date: string) => void
   onClearHighlight: () => void
 }) {
@@ -157,6 +159,7 @@ export function ObserveUsageTab({
 
   const summary = useUsageSummary(Number(range), tz, true)
   const calls = useUsageCalls(true)
+  const runCalls = useUsageCallsByRun(highlightedRunId, Boolean(highlightedRunId))
 
   const inLoadedPage = useMemo(
     () => (highlightedCallId ? calls.items.find((c) => c.id === highlightedCallId) ?? null : null),
@@ -165,12 +168,14 @@ export function ObserveUsageTab({
   const needDirectLookup = Boolean(highlightedCallId) && calls.phase !== 'loading' && !inLoadedPage
   const lookedUp = useUsageCallById(highlightedCallId, needDirectLookup)
   const locatedCall = inLoadedPage ?? (needDirectLookup ? lookedUp.data : null)
+  const locatedRunCalls = useMemo(() => (highlightedRunId ? runCalls.data ?? [] : []), [highlightedRunId, runCalls.data])
+  const locatedRunCost = useMemo(() => locatedRunCalls.reduce((sum, c) => sum + c.cost, 0), [locatedRunCalls])
 
   useEffect(() => {
-    if (locatedCall && focusedRef.current) {
+    if ((locatedCall || locatedRunCalls.length > 0) && focusedRef.current) {
       focusedRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' })
     }
-  }, [locatedCall])
+  }, [locatedCall, locatedRunCalls.length])
 
   const aggregated = useMemo(() => {
     const days = summary.data?.days ?? []
@@ -274,10 +279,13 @@ export function ObserveUsageTab({
   }, [summary.data, summary.from, summary.to])
 
   const displayCalls = useMemo(() => {
+    if (highlightedRunId) {
+      return locatedRunCalls
+    }
     const base = locatedCall && !inLoadedPage ? [locatedCall, ...calls.items] : calls.items
     if (purposeFilter === 'all') return base
     return base.filter((c) => c.purpose === purposeFilter || c.id === highlightedCallId)
-  }, [calls.items, highlightedCallId, inLoadedPage, locatedCall, purposeFilter])
+  }, [calls.items, highlightedCallId, highlightedRunId, inLoadedPage, locatedCall, locatedRunCalls, purposeFilter])
 
   const callPurposeCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -309,6 +317,7 @@ export function ObserveUsageTab({
             summary.reload()
             calls.reload()
             if (needDirectLookup) lookedUp.reload()
+            if (highlightedRunId) runCalls.reload()
           }}
         >
           {refreshing ? '刷新中…' : '刷新'}
@@ -395,11 +404,37 @@ export function ObserveUsageTab({
         </div>
       )}
 
+      {highlightedRunId && (
+        <div className="obs-trace-banner" role="status">
+          <span>
+            {runCalls.phase === 'loading' ? (
+              <>
+                正在调取副手任务调用：<span className="obs-mono">{highlightedRunId.slice(0, 8)}</span>
+              </>
+            ) : runCalls.phase === 'failed' ? (
+              <>读取副手任务调用失败：{runCalls.problem}</>
+            ) : locatedRunCalls.length > 0 ? (
+              <>
+                已定位副手任务 <span className="obs-mono">{highlightedRunId.slice(0, 8)}</span>：{locatedRunCalls.length} 次调用 · 合计花费{' '}
+                <strong>{formatCost(locatedRunCost)}</strong>
+              </>
+            ) : (
+              <>
+                副手任务 <span className="obs-mono">{highlightedRunId.slice(0, 8)}</span> 暂无已记录的模型调用（可能为手动转交或尚未提交模型）。
+              </>
+            )}
+          </span>
+          <Button size="sm" variant="quiet" onClick={onClearHighlight}>
+            返回全部调用
+          </Button>
+        </div>
+      )}
+
       <Sheet
-        title={<h3>模型调用与引用依据</h3>}
+        title={<h3>{highlightedRunId ? '本次副手任务的模型调用与依据' : '模型调用与引用依据'}</h3>}
         aside={<span className="tiny muted">超过 3 条依据默认折叠，点击展开查看</span>}
       >
-        {callPurposeCounts.length > 1 && (
+        {!highlightedRunId && callPurposeCounts.length > 1 && (
           <div className="obs-sheet-filters" role="group" aria-label="按功能筛选调用">
             <Chip on={purposeFilter === 'all'} onToggle={() => setPurposeFilter('all')}>
               全部（{calls.items.length + (locatedCall && !inLoadedPage ? 1 : 0)}）
@@ -435,22 +470,22 @@ export function ObserveUsageTab({
         {calls.phase === 'ready' && displayCalls.length === 0 && <Empty>还没有记录到模型调用。</Empty>}
         {displayCalls.length > 0 && (
           <div className="list">
-            {displayCalls.map((call) => {
-              const focused = highlightedCallId === call.id
+            {displayCalls.map((call, idx) => {
+              const focused = highlightedCallId === call.id || Boolean(highlightedRunId)
               return (
                 <UsageCallCard
                   key={call.id}
                   call={call}
                   tz={tz}
                   focused={focused}
-                  cardRef={focused ? focusedRef : undefined}
+                  cardRef={(highlightedCallId === call.id || (highlightedRunId && idx === 0)) ? focusedRef : undefined}
                   onOpenSource={(id, version) => setSourceRef({ id, version })}
                 />
               )
             })}
           </div>
         )}
-        {calls.hasMore && (
+        {!highlightedRunId && calls.hasMore && (
           <div className="obs-page-footer row">
             <Button size="sm" disabled={calls.more === 'loading'} onClick={calls.loadMore}>
               {calls.more === 'loading' ? '正在加载…' : '再看 50 条'}

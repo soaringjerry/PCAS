@@ -15,6 +15,27 @@ import (
 func decodeLegacyDocument(name string, data []byte) (Batch, error) {
 	out := Batch{Records: []Record{}, Gaps: []string{}}
 	ext := strings.ToLower(filepath.Ext(name))
+	if ext == ".eml" {
+		_, rec, err := ParseEmail(data)
+		if err != nil {
+			return out, err
+		}
+		out.Records = append(out.Records, rec)
+		return finishBatch(out)
+	}
+	if ext == ".ics" {
+		_, b, err := ParseICS(data, "UTC")
+		if err != nil {
+			return out, err
+		}
+		return finishBatch(b)
+	}
+	if b, matched, err := ParseYufoloOrTranscript(name, data); matched {
+		return b, err
+	}
+	if b, matched, err := ParseIMArchive(name, data); matched {
+		return b, err
+	}
 	if ext == ".txt" || ext == ".md" {
 		out.Records = append(out.Records, Record{ID: name, Title: filepath.Base(name), Text: string(data), MediaType: "text/plain"})
 		return finishBatch(out)

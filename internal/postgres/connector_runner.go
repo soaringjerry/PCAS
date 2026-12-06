@@ -31,7 +31,7 @@ func (s *Store) RunConnectors(ctx context.Context, logger *slog.Logger) error {
 }
 func (s *Store) syncNextConnection(ctx context.Context) error {
 	lease := syncLease{Token: memory.NewID()}
-	err := s.Pool.QueryRow(ctx, `WITH candidate AS (SELECT id FROM connector_configs WHERE enabled AND kind IN ('poll','folder') AND next_sync<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_sync FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE connector_configs c SET lease_token=$1,lease_until=now()+interval '2 minutes',status='syncing' FROM candidate n WHERE c.id=n.id RETURNING c.owner_id::text,c.id::text,c.name,c.kind,c.url,c.token_env,c.version,c.cursor,c.etag`, string(lease.Token)).Scan(&lease.Owner, &lease.Connection.ID, &lease.Connection.Name, &lease.Connection.Kind, &lease.Connection.URL, &lease.Connection.TokenEnv, &lease.Connection.Version, &lease.Cursor, &lease.ETag)
+	err := s.Pool.QueryRow(ctx, `WITH candidate AS (SELECT id FROM connector_configs WHERE enabled AND (kind IN ('poll','folder','email_imap','calendar_ics') OR (kind='yufolo' AND url<>'')) AND next_sync<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_sync FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE connector_configs c SET lease_token=$1,lease_until=now()+interval '2 minutes',status='syncing' FROM candidate n WHERE c.id=n.id RETURNING c.owner_id::text,c.id::text,c.name,c.kind,c.url,c.token_env,c.version,c.cursor,c.etag,c.config`, string(lease.Token)).Scan(&lease.Owner, &lease.Connection.ID, &lease.Connection.Name, &lease.Connection.Kind, &lease.Connection.URL, &lease.Connection.TokenEnv, &lease.Connection.Version, &lease.Cursor, &lease.ETag, &lease.Connection.Config)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -105,5 +105,11 @@ func (u syncStore) Fingerprint(ctx context.Context, l connectors.Lease, pathHash
 
 func (u syncStore) IngestArchive(ctx context.Context, scope memory.Scope, name string, data []byte, origin string) error {
 	_, err := u.store.IngestArchive(ctx, scope, name, data, origin)
+	return err
+}
+
+func (u syncStore) UpsertCalendarEvents(ctx context.Context, l connectors.Lease, events []connectors.CalendarEvent) error {
+	scope := memory.Scope{OwnerID: l.Owner, PrincipalID: "connector:" + string(l.Connection.ID), IsOwner: true}
+	_, err := u.store.UpsertCalendarEvents(ctx, scope, string(l.Connection.ID), events)
 	return err
 }

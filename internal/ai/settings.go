@@ -24,8 +24,10 @@ type Connection struct {
 }
 
 type connectionFile struct {
-	Text      *Connection `json:"text,omitempty"`
-	Embedding *Connection `json:"embedding,omitempty"`
+	Text      *Connection    `json:"text,omitempty"`
+	Embedding *Connection    `json:"embedding,omitempty"`
+	Pool      []PoolProvider `json:"pool,omitempty"`
+	Routing   *RoutingPolicy `json:"routing,omitempty"`
 	// RetiredDecision accepts the key of the removed desk-routing interface so
 	// that an existing settings file still loads. It is never used or written.
 	// Remove this field when no deployed settings file contains "decision".
@@ -96,6 +98,42 @@ func (r *Registry) Providers() []Provider {
 		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: c.APIKey, managed: true}
 		if p.Embedding {
 			p.Name = "OpenAI 向量索引"
+		}
+		found := false
+		for i := range out {
+			if out[i].ID == p.ID {
+				out[i] = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, p)
+		}
+	}
+	for _, cp := range settings.Pool {
+		apiKey := cp.APIKey
+		if cp.Local && apiKey == "" {
+			apiKey = "local"
+		}
+		p := Provider{
+			ID:               cp.ID,
+			Name:             cp.Name,
+			Protocol:         cp.Protocol,
+			BaseURL:          cp.BaseURL,
+			Model:            cp.Model,
+			MaxOutput:        4096,
+			InputPerMillion:  cp.InputPrice,
+			OutputPerMillion: cp.OutputPrice,
+			CostMode:         cp.CostMode,
+			Tier:             cp.Tier,
+			Local:            cp.Local,
+			Uncensored:       cp.Uncensored,
+			Vision:           cp.Vision,
+			Search:           cp.Search,
+			Disabled:         !cp.Enabled,
+			apiKey:           apiKey,
+			managed:          true,
 		}
 		found := false
 		for i := range out {

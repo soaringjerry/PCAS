@@ -345,6 +345,11 @@ export function SettingsPage() {
               {state.agents.length === 0 && <p className="set-next">还没有模型。连上下面任意一种，秘书就能开始工作。</p>}
               <ChatGPTConnection />
               <OpenAIConnection />
+              <Setting title="多模型池与智能自动调度" now="自由接入本地 Ollama、DeepSeek、Claude、无审查模型，并按任务场景与预算自动切换。">
+                <Link className="btn btn-primary btn-sm" to="/inputs?tab=models">
+                  打开模型调度中心
+                </Link>
+              </Setting>
             </Sheet>
           </div>
         </Group>
@@ -359,6 +364,11 @@ export function SettingsPage() {
                   </Link>
                 </Setting>
               )}
+              <Setting title="多模态接入与随身感知中心" now="配置邮件 IMAP / .eml 作业建工作室、日历 ICS 冲突检测、Yufolo 转录、IM 桥接与手机地理围栏。">
+                <Link className="btn btn-primary btn-sm" to="/inputs?tab=connectors">
+                  打开接入中心
+                </Link>
+              </Setting>
               <Setting title="每天几点数一次还有多少没确认" now="到点只记一笔数量，不会重新整理资料。" mark={reviewMark}>
                 <Select
                   label="每天汇总时间"

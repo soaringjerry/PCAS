@@ -55,4 +55,88 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, map[string]int64{"queued": count})
 	}))
+
+	// Phase 5: Multi-model pool and automatic model routing APIs.
+	mux.HandleFunc("GET /v1/models/pool", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		writeJSON(w, 200, s.options.Models.PoolStatus())
+	}))
+	mux.HandleFunc("POST /v1/models/pool", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in ai.PoolProvider
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := s.options.Models.SavePoolProvider(in)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("DELETE /v1/models/pool/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		out, err := s.options.Models.DeletePoolProvider(r.PathValue("id"))
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("PUT /v1/models/routing", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in ai.RoutingPolicy
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := s.options.Models.SaveRoutingPolicy(in)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/models/routing/preview", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in ai.SelectionRequest
+		if !decode(w, r, &in) {
+			return
+		}
+		writeJSON(w, 200, s.options.Models.SelectProvider(in))
+	}))
 }

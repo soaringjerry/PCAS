@@ -29,7 +29,7 @@ const (
 )
 
 // folderExtensions are the files a folder connection reads.
-var folderExtensions = map[string]bool{".txt": true, ".md": true, ".json": true, ".jsonl": true, ".zip": true}
+var folderExtensions = map[string]bool{".txt": true, ".md": true, ".json": true, ".jsonl": true, ".zip": true, ".eml": true, ".ics": true, ".srt": true, ".vtt": true}
 
 // Lease is one connection leased for one sync.
 type Lease struct {
@@ -52,12 +52,23 @@ type SyncStore interface {
 }
 
 // Sync reads a leased connection once: a folder from the inbox directory,
-// or a poll over HTTP from its cursor.
+// an ICS calendar subscription, a TLS IMAP mailbox, or an HTTP poll endpoint.
 func Sync(ctx context.Context, store SyncStore, l Lease) error {
-	if l.Connection.Kind == "folder" {
+	switch l.Connection.Kind {
+	case "folder":
 		return syncFolder(ctx, store, l)
+	case "calendar_ics":
+		return syncICS(ctx, store, l)
+	case "email_imap":
+		return syncIMAP(ctx, store, l)
+	case "yufolo":
+		if l.Connection.URL != "" {
+			return syncHTTP(ctx, store, l)
+		}
+		return syncFolder(ctx, store, l)
+	default:
+		return syncHTTP(ctx, store, l)
 	}
-	return syncHTTP(ctx, store, l)
 }
 
 // SyncError is the code of a failed sync that the connection shows.

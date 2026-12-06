@@ -30,7 +30,7 @@ func (s *Schedules) ListSchedule(ctx context.Context, scope memory.Scope, q work
 		if err != nil {
 			return err
 		}
-		_, _, end, err := schedule.Window(q, loc)
+		start, _, end, err := schedule.Window(q, loc)
 		if err != nil {
 			return err
 		}
@@ -66,7 +66,45 @@ func (s *Schedules) ListSchedule(ctx context.Context, scope memory.Scope, q work
 			return err
 		}
 		out, err = schedule.Build(q, settings.Timezone, deadlines, tasks)
-		return err
+		if err != nil {
+			return err
+		}
+		// Overlay external calendar events in the same window and compute exact conflicts.
+		cRows, err := tx.Query(ctx, `
+SELECT id::text, coalesce(connector_id::text,''), external_uid, title, location, description, starts_at, ends_at, all_day, status
+FROM calendar_events
+WHERE owner_id = $1 AND status <> 'cancelled' AND ends_at >= $2 AND starts_at <= $3
+ORDER BY starts_at, title
+LIMIT 200`, string(scope.OwnerID), start.UTC(), end.UTC())
+		if err != nil {
+			return err
+		}
+		calEvents := []workspace.CalendarEventView{}
+		for cRows.Next() {
+			var ev workspace.CalendarEventView
+			var st, en time.Time
+			if err := cRows.Scan(&ev.ID, &ev.ConnectorID, &ev.UID, &ev.Title, &ev.Location, &ev.Description, &st, &en, &ev.AllDay, &ev.Status); err != nil {
+				cRows.Close()
+				return err
+			}
+			ev.StartsAt = st.UTC().Format(time.RFC3339)
+			ev.EndsAt = en.UTC().Format(time.RFC3339)
+			calEvents = append(calEvents, ev)
+		}
+		if err := cRows.Err(); err != nil {
+			cRows.Close()
+			return err
+		}
+		cRows.Close()
+		if len(calEvents) > 0 {
+			out.CalendarEvents = calEvents
+			var timed []workspace.ScheduleEntry
+			for _, day := range out.Days {
+				timed = append(timed, day.Items...)
+			}
+			out.Conflicts = workspace.DetectCalendarConflicts(calEvents, timed)
+		}
+		return nil
 	})
 	return out, err
 }

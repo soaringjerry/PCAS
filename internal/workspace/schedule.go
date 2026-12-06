@@ -13,12 +13,14 @@ type ScheduleReader interface {
 }
 type ScheduleQuery struct{ From, To string }
 type Schedule struct {
-	From     string          `json:"from"`
-	To       string          `json:"to"`
-	Timezone string          `json:"timezone"`
-	Days     []ScheduleDay   `json:"days"`
-	Unclear  []ScheduleEntry `json:"unclear"`
-	Overdue  []ScheduleEntry `json:"overdue"`
+	From           string              `json:"from"`
+	To             string              `json:"to"`
+	Timezone       string              `json:"timezone"`
+	Days           []ScheduleDay       `json:"days"`
+	Unclear        []ScheduleEntry     `json:"unclear"`
+	Overdue        []ScheduleEntry     `json:"overdue"`
+	CalendarEvents []CalendarEventView `json:"calendarEvents,omitempty"`
+	Conflicts      []CalendarConflict  `json:"conflicts,omitempty"`
 }
 type ScheduleDay struct {
 	Date  string          `json:"date"`

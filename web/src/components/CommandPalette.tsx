@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
-import { Activity, BookOpen, FolderPlus, House, Lightbulb, ListPlus, PenLine, Settings } from 'lucide-react'
+import { Activity, BookOpen, FolderPlus, House, Lightbulb, ListPlus, PenLine, Radio, Settings } from 'lucide-react'
 import { newId } from '../domain/ids'
 import { allThings, findThing, isOpenTask, thingProjectId, thingTitle } from '../domain/things'
 import { useStore } from '../store/context'
@@ -42,7 +42,8 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
     const nav: Entry[] = [
       { key: 'home', group: '前往', icon: <House size={16} />, label: '大厅', text: '大厅 首页 home', run: go('/') },
-      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '资料库', text: '资料库 记忆 来源 训练 眼下 期限 交接 library', run: go('/library') },
+      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '资料库', text: '资料库 记忆 知识仓库 来源 训练 眼下 期限 交接 library', run: go('/library') },
+      { key: 'inputs', group: '前往', icon: <Radio size={16} />, label: '多模态接入与智能调度', text: '接入 邮件 日历 冲突 yufolo im 手机 定位 围栏 语音 多模型 路由 inputs', run: go('/inputs') },
       { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 按日活动 活动 花费 费用 调用 后台 恢复 记忆权重 observe', run: go('/observe') },
       { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 模型 提醒 AI settings', run: go('/settings') },
     ]

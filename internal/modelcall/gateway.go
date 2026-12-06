@@ -177,8 +177,22 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			return nil, ErrNotConfigured
 		}
 		providerID := request.ProviderID
-		if providerID == "" {
-			providerID = g.providers.ExtractionID()
+		if providerID == "" || providerID == "auto" {
+			if router, ok := g.providers.(interface {
+				RoutingPolicy() ai.RoutingPolicy
+				SelectProvider(ai.SelectionRequest) ai.SelectionDecision
+			}); ok && (providerID == "auto" || router.RoutingPolicy().AutoEnabled) {
+				role := "background"
+				if request.Function == "secretary" || request.Function == "deputy" {
+					role = request.Function
+				}
+				if dec := router.SelectProvider(ai.SelectionRequest{Role: role, RequireSearch: request.Search}); dec.ProviderID != "" {
+					providerID = dec.ProviderID
+				}
+			}
+			if providerID == "" || providerID == "auto" {
+				providerID = g.providers.ExtractionID()
+			}
 		}
 		provider, ok := g.providers.Get(providerID)
 		if !ok {

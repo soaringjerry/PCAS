@@ -27,6 +27,30 @@ export interface ScheduleEntry {
   source: ScheduleSource
 }
 
+export interface CalendarEventView {
+  id: string
+  uid: string
+  title: string
+  location?: string
+  description?: string
+  startsAt: string
+  endsAt: string
+  allDay: boolean
+  status: string
+}
+
+export interface CalendarConflict {
+  id: string
+  leftTitle: string
+  leftKind: string
+  rightTitle: string
+  rightKind: string
+  overlapStart: string
+  overlapEnd: string
+  overlapMinutes: number
+  summary: string
+}
+
 export interface Schedule {
   from: string
   to: string
@@ -36,6 +60,8 @@ export interface Schedule {
   unclear: ScheduleEntry[]
   /** Deadlines from before `from` that nobody has said were met. */
   overdue: ScheduleEntry[]
+  calendarEvents?: CalendarEventView[]
+  conflicts?: CalendarConflict[]
 }
 
 export interface InProgress {
@@ -62,6 +88,8 @@ export function shapeSchedule(v: unknown): Schedule {
     days: (s.days ?? []).map((d) => ({ date: d.date, items: (d.items ?? []).map((e) => entry({ date: d.date, ...e })) })),
     unclear: (s.unclear ?? []).map(entry),
     overdue: (s.overdue ?? []).map(entry),
+    calendarEvents: s.calendarEvents,
+    conflicts: s.conflicts,
   }
 }
 

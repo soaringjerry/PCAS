@@ -238,43 +238,91 @@ ORDER BY count(*) DESC, m.name`, owner)
 		return meOrder[out.Me[i].Key] < meOrder[out.Me[j].Key]
 	})
 
-	// 5. Nest topics under their primary co-occurring area so 300+ topics collapse cleanly into areas/.
+	// 5. Nest topics under their primary co-occurring area in Go (avoids quadratic SQL self-join on views).
 	if len(out.Areas) > 0 && len(out.Topics) > 0 {
 		tRows, err := tx.Query(ctx, `
-SELECT t.key, a.key, count(*)
-FROM status_current_members t
-JOIN status_current_members a ON (a.owner_id, a.claim_id) = (t.owner_id, t.claim_id)
-WHERE t.owner_id = $1 AND t.kind = 'topic' AND a.kind = 'area'
-GROUP BY t.key, a.key
-ORDER BY t.key, count(*) DESC, a.key`, owner)
+WITH current_claims AS MATERIALIZED (
+  SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id
+  FROM memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+)
+SELECT c.claim_id::text, 'entity:' || ev.entity_id::text, ev.entity_type
+FROM current_claims c
+JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
+JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+WHERE ev.entity_type IN ('topic', 'area')
+UNION
+SELECT c.claim_id::text, 'entity:' || ev.entity_id::text, ev.entity_type
+FROM current_claims c
+JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('topic', 'area')`, owner)
 		if err != nil {
 			return out, err
 		}
-		assigned := map[string]bool{}
+		claimTopics := map[string][]string{}
+		claimAreas := map[string][]string{}
 		for tRows.Next() {
-			var tKey, aKey string
-			var shared int
-			if err := tRows.Scan(&tKey, &aKey, &shared); err != nil {
+			var cid, eKey, eType string
+			if err := tRows.Scan(&cid, &eKey, &eType); err != nil {
 				tRows.Close()
 				return out, err
 			}
-			if assigned[tKey] {
-				continue
+			if eType == "topic" {
+				claimTopics[cid] = append(claimTopics[cid], eKey)
+			} else {
+				claimAreas[cid] = append(claimAreas[cid], eKey)
 			}
-			idx, ok := areasByKey[aKey]
-			te, tok := topicsByKey[tKey]
-			if !ok || !tok {
-				continue
-			}
-			assigned[tKey] = true
-			te.Path = "areas/" + out.Areas[idx].Name + "/" + te.Name + ".md"
-			out.Areas[idx].Children = append(out.Areas[idx].Children, te)
 		}
 		if err := tRows.Err(); err != nil {
 			tRows.Close()
 			return out, err
 		}
 		tRows.Close()
+
+		// Count (topic -> area) co-occurrences in memory.
+		pairCounts := map[string]map[string]int{}
+		for cid, tList := range claimTopics {
+			aList := claimAreas[cid]
+			if len(aList) == 0 {
+				continue
+			}
+			for _, tk := range tList {
+				if pairCounts[tk] == nil {
+					pairCounts[tk] = map[string]int{}
+				}
+				for _, ak := range aList {
+					pairCounts[tk][ak]++
+				}
+			}
+		}
+		for tKey, aCounts := range pairCounts {
+			te, tok := topicsByKey[tKey]
+			if !tok {
+				continue
+			}
+			bestArea := ""
+			bestCnt := 0
+			for ak, cnt := range aCounts {
+				if _, ok := areasByKey[ak]; !ok {
+					continue
+				}
+				if cnt > bestCnt || (cnt == bestCnt && ak < bestArea) {
+					bestCnt = cnt
+					bestArea = ak
+				}
+			}
+			if bestArea != "" {
+				idx := areasByKey[bestArea]
+				te.Path = "areas/" + out.Areas[idx].Name + "/" + te.Name + ".md"
+				out.Areas[idx].Children = append(out.Areas[idx].Children, te)
+			}
+		}
 		for idx := range out.Areas {
 			sort.Slice(out.Areas[idx].Children, func(i, j int) bool {
 				if out.Areas[idx].Children[i].Count != out.Areas[idx].Children[j].Count {
@@ -393,7 +441,8 @@ func (s *State) knowledgeNodeTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 
 	var query string
 	var arg string
-	if isPlace {
+	switch {
+	case isPlace:
 		query = `
 SELECT DISTINCT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
 FROM claim_mentions cm
@@ -406,16 +455,39 @@ WHERE cm.owner_id = $1 AND cm.role = 'place' AND cm.entity_id = $2::uuid
   AND claim_source_is_current(r.owner_id, r.id, r.version, now())
 ORDER BY r.updated_at DESC, r.id::text`
 		arg = placeEntityID
-	} else {
+	case strings.HasPrefix(key, "self:"):
 		query = `
-SELECT m.claim_id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
-FROM status_current_members m
-JOIN memory_records r ON (r.owner_id, r.id) = (m.owner_id, m.claim_id)
-JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (m.owner_id, m.claim_id, m.claim_version)
-JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (m.owner_id, m.claim_id, m.claim_version)
-WHERE m.owner_id = $1 AND m.key = $2
-ORDER BY r.updated_at DESC, m.claim_id::text`
-		arg = key
+SELECT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
+FROM memory_records r
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+  AND c.category = $2
+  AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+ORDER BY r.updated_at DESC, r.id::text`
+		arg = strings.TrimPrefix(key, "self:")
+	default:
+		query = `
+WITH hits AS (
+  SELECT cm.claim_id, cm.claim_version
+  FROM claim_mentions cm
+  WHERE cm.owner_id = $1 AND cm.entity_id = $2::uuid
+  UNION
+  SELECT c.claim_id, c.version AS claim_version
+  FROM claim_revisions c
+  WHERE c.owner_id = $1 AND c.subject_id = $2::uuid
+)
+SELECT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
+FROM hits h
+JOIN memory_records r ON (r.owner_id, r.id, r.version) = ($1, h.claim_id, h.claim_version)
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+WHERE r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+  AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+ORDER BY r.updated_at DESC, r.id::text`
+		arg = strings.TrimPrefix(key, "entity:")
 	}
 
 	rows, err := tx.Query(ctx, query, owner, arg)
@@ -569,22 +641,38 @@ WHERE a.owner_id = $1 AND a.entity_id = $2::uuid ORDER BY a.alias LIMIT 8`, owne
 		return out, nil
 	}
 
-	// 3. Graph neighbors: co-occurring entities/groups on the same claim IDs.
+	// 3. Graph neighbors: co-occurring entities/places on the exact active claim IDs (direct indexed joins).
 	relRows, err := tx.Query(ctx, `
-WITH base AS (SELECT unnest($2::uuid[]) AS claim_id)
+WITH base AS (
+  SELECT r.id AS claim_id, r.version AS claim_version
+  FROM memory_records r
+  WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[]) AND r.state = 'active'
+),
+entity_links AS (
+  SELECT b.claim_id, cm.entity_id, cm.role
+  FROM base b
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, b.claim_id, b.claim_version)
+  UNION
+  SELECT b.claim_id, c.subject_id AS entity_id, '' AS role
+  FROM base b
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = ($1, b.claim_id, b.claim_version)
+  WHERE c.subject_id IS NOT NULL
+)
 SELECT key, kind, name, shared FROM (
-  SELECT m.key, m.kind, m.name, count(DISTINCT m.claim_id) AS shared
-  FROM base b
-  JOIN status_current_members m ON m.owner_id = $1 AND m.claim_id = b.claim_id
-  WHERE m.key <> $3 AND m.kind <> 'self'
-  GROUP BY m.key, m.kind, m.name
+  SELECT 'entity:' || er.id::text AS key, ev.entity_type AS kind, ev.name, count(DISTINCT el.claim_id) AS shared
+  FROM entity_links el
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE ev.entity_type IN ('project', 'topic', 'area', 'person')
+    AND ('entity:' || er.id::text) <> $3
+  GROUP BY er.id, ev.entity_type, ev.name
   UNION ALL
-  SELECT 'place:' || er.id::text AS key, 'place' AS kind, ev.name, count(DISTINCT cm.claim_id) AS shared
-  FROM base b
-  JOIN claim_mentions cm ON cm.owner_id = $1 AND cm.claim_id = b.claim_id AND cm.role = 'place'
-  JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id) AND er.state = 'active'
-  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
-  WHERE ('place:' || er.id::text) <> $3
+  SELECT 'place:' || er.id::text AS key, 'place' AS kind, ev.name, count(DISTINCT el.claim_id) AS shared
+  FROM entity_links el
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE el.role = 'place'
+    AND ('place:' || er.id::text) <> $3
   GROUP BY er.id, ev.name
 ) edges
 ORDER BY shared DESC, name
@@ -694,34 +782,146 @@ func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (wo
 		}
 		out.Tree = tree
 
-		// Populate memories for every exported file (bounded per file for fast zip generation).
-		collect := func(entries []workspace.KnowledgeTreeEntry, capNodes int) error {
+		// Collect target node keys to export (bounded per category).
+		wantKeys := map[string]bool{}
+		addKeys := func(entries []workspace.KnowledgeTreeEntry, capNodes int) {
 			for i, e := range entries {
 				if capNodes > 0 && i >= capNodes {
 					break
 				}
-				d, err := s.knowledgeNodeTx(ctx, tx, scope, e.Key, 80)
-				if err != nil {
-					return err
-				}
-				out.NodeMemories[e.Key] = d.Memories
+				wantKeys[e.Key] = true
 			}
+		}
+		addKeys(tree.Me, 0)
+		addKeys(tree.Projects, 60)
+		addKeys(tree.People, 60)
+		addKeys(tree.Areas, 40)
+		addKeys(tree.Places, 40)
+
+		if len(wantKeys) == 0 {
 			return nil
 		}
-		if err := collect(tree.Me, 0); err != nil {
+
+		// Single pass over active claims + memberships to build key -> top claim IDs without N+1 queries.
+		owner := string(scope.OwnerID)
+		mRows, err := tx.Query(ctx, `
+WITH current_claims AS MATERIALIZED (
+  SELECT r.id AS claim_id, r.version AS claim_version, c.category, c.memory_layer, c.subject_id, r.updated_at
+  FROM memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+),
+pairs AS (
+  SELECT 'self:' || c.category AS key, c.claim_id, c.memory_layer, c.updated_at
+  FROM current_claims c
+  WHERE c.category IN ('identity', 'taste', 'rule', 'goal')
+  UNION
+  SELECT 'entity:' || cm.entity_id::text AS key, c.claim_id, c.memory_layer, c.updated_at
+  FROM current_claims c
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
+  UNION
+  SELECT 'entity:' || c.subject_id::text AS key, c.claim_id, c.memory_layer, c.updated_at
+  FROM current_claims c
+  WHERE c.subject_id IS NOT NULL
+  UNION
+  SELECT 'place:' || cm.entity_id::text AS key, c.claim_id, c.memory_layer, c.updated_at
+  FROM current_claims c
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
+  WHERE cm.role = 'place'
+)
+SELECT key, claim_id::text, memory_layer
+FROM pairs
+ORDER BY updated_at DESC, claim_id::text`, owner)
+		if err != nil {
 			return err
 		}
-		if err := collect(tree.Projects, 60); err != nil {
+		keyClaimIDs := map[string][]string{}
+		keyClaimSeen := map[string]map[string]bool{}
+		layerByID := map[string]string{}
+		uniqueIDs := []string{}
+		uniqueSeen := map[string]bool{}
+		for mRows.Next() {
+			var k, cid, layer string
+			if err := mRows.Scan(&k, &cid, &layer); err != nil {
+				mRows.Close()
+				return err
+			}
+			if !wantKeys[k] || len(keyClaimIDs[k]) >= 80 {
+				continue
+			}
+			if keyClaimSeen[k] == nil {
+				keyClaimSeen[k] = map[string]bool{}
+			}
+			if keyClaimSeen[k][cid] {
+				continue
+			}
+			keyClaimSeen[k][cid] = true
+			keyClaimIDs[k] = append(keyClaimIDs[k], cid)
+			layerByID[cid] = layer
+			if !uniqueSeen[cid] {
+				uniqueSeen[cid] = true
+				uniqueIDs = append(uniqueIDs, cid)
+			}
+		}
+		if err := mRows.Err(); err != nil {
+			mRows.Close()
 			return err
 		}
-		if err := collect(tree.People, 60); err != nil {
+		mRows.Close()
+
+		if len(uniqueIDs) == 0 {
+			return nil
+		}
+
+		// Hydrate all unique exported claims in a single canonical ReadMemoriesTx call.
+		var snap time.Time
+		if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&snap); err != nil {
 			return err
 		}
-		if err := collect(tree.Areas, 40); err != nil {
+		hydrated, err := s.ReadMemoriesTx(ctx, tx, scope, false, memoryread.MemoryReadOptions{
+			IDs:      uniqueIDs,
+			Snapshot: snap,
+			Limit:    len(uniqueIDs),
+		})
+		if err != nil {
 			return err
 		}
-		if err := collect(tree.Places, 40); err != nil {
-			return err
+		byID := make(map[string]workspace.KnowledgeMemoryItem, len(hydrated))
+		for _, m := range hydrated {
+			mentions := make([]string, 0, len(m.Mentions))
+			for _, mn := range m.Mentions {
+				mentions = append(mentions, mn.Name)
+			}
+			layer := layerByID[m.ID]
+			if layer == "" {
+				layer = "semantic"
+			}
+			byID[m.ID] = workspace.KnowledgeMemoryItem{
+				ID:          m.ID,
+				Text:        m.Text,
+				Kind:        m.Kind,
+				Category:    m.Category,
+				MemoryLayer: layer,
+				Trust:       m.Trust,
+				Exposure:    m.Exposure,
+				ExpressedAt: m.ExpressedAt,
+				EventFrom:   m.EventFrom,
+				SourceCount: len(m.Sources),
+				Pinned:      m.Pinned,
+				Mentions:    mentions,
+			}
+		}
+		for k, cids := range keyClaimIDs {
+			items := make([]workspace.KnowledgeMemoryItem, 0, len(cids))
+			for _, cid := range cids {
+				if item, ok := byID[cid]; ok {
+					items = append(items, item)
+				}
+			}
+			out.NodeMemories[k] = items
 		}
 		return nil
 	})

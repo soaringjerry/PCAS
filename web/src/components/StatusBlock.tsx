@@ -129,7 +129,7 @@ function Parts({ projectId, handover }: { projectId: string; handover: Handover 
   return (
     <div className="status-parts">
       {PARTS.map(({ key, label }) => (
-        <div key={key} className="status-part" role="group" aria-label={label}>
+        <div key={key} className="status-part" data-part={key} role="group" aria-label={label}>
           <div className="status-part-label">{label}</div>
           {handover[key].length > 0 ? (
             <ul className="status-sentences">

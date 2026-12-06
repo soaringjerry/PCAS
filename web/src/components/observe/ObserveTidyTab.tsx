@@ -9,6 +9,7 @@ import { useTidyDecisions } from '../../store/observe'
 import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
 import { Button, Empty, Sheet, Spinner, Tag } from '../ui'
+import { TidyDonutChart } from './ObserveCharts'
 
 type TidyFilter = 'all' | TidyDecisionKind | 'auto'
 
@@ -94,6 +95,8 @@ export function ObserveTidyTab() {
           <span className="d">{counts ? `已放回或撤销 ${counts.undone} 条` : ''}</span>
         </div>
       </div>
+
+      <TidyDonutChart counts={counts} activeFilter={filter} onSelectFilter={(next) => setFilter(next)} />
 
       <div className="obs-filters" role="group" aria-label="按收拾结果筛选">
         <Chip on={filter === 'all'} onToggle={() => setFilter('all')}>

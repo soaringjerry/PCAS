@@ -14,11 +14,11 @@
   max-width: 1320px;
   margin: 0 auto;
   padding: 24px 28px;
-  background: var(--bg-2);
+  background: var(--bg-canvas);
 }
 
 .main:has(> .hall) {
-  background: var(--bg-2);
+  background: var(--bg-canvas);
 }
 
 .hall-below {
@@ -41,10 +41,11 @@
   flex-direction: column;
   min-height: 0;
   box-sizing: border-box;
-  padding: 18px 18px 12px;
+  padding: 18px 18px 14px;
   border: 1px solid var(--sep);
   border-radius: var(--r-lg);
   background: var(--elevated);
+  box-shadow: var(--shadow-card);
 }
 
 .hall-head {
@@ -354,6 +355,7 @@
   border: 1px solid var(--sep);
   border-radius: var(--r-lg);
   background: var(--elevated);
+  box-shadow: var(--shadow-card);
 }
 
 .hall-queue-bar {
@@ -486,6 +488,7 @@
   border: 1px solid var(--sep);
   border-radius: var(--r-lg);
   background: var(--elevated);
+  box-shadow: var(--shadow-card);
 }
 
 .hall-away-bar {
@@ -614,14 +617,16 @@
   padding: 14px 16px;
   border: 1px solid var(--sep);
   border-radius: var(--r);
-  background: var(--bg);
+  background: var(--elevated-2);
   color: inherit;
-  transition: border-color 140ms ease, background 140ms ease;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 
 .hall-card:hover {
   border-color: var(--sep-strong);
   background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  transform: translateY(-1px);
   text-decoration: none;
 }
 
@@ -748,12 +753,14 @@
   padding: 10px 12px;
   border: 1px solid var(--sep);
   border-radius: var(--r-sm);
-  background: var(--bg);
+  background: var(--elevated-2);
   color: inherit;
+  transition: border-color 120ms ease, background 120ms ease;
 }
 
 .hall-flow .h-track a:hover {
   border-color: var(--sep-strong);
+  background: var(--elevated);
   text-decoration: none;
 }
 

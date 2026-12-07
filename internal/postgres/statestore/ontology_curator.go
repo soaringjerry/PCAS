@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -19,43 +18,12 @@ import (
 
 var _ workspace.OntologyManager = (*State)(nil)
 
-var (
-	courseCodeRe   = regexp.MustCompile(`(?i)\b([A-Z]{2,5}\s?\d{3,4}[A-Z]?)\b`)
-	genericShortRe = regexp.MustCompile(`(?i)^(a\d+|ass?(ignment)?\s*\d*|lab\s*\d*|quiz\s*\d*|hw\s*\d*|task\s*\d*|week\s*\d+|part\s*\d+|essay\s*\d*|report\s*\d*|assessment\s*\d*|exam\s*\d*|midterm|final|pre|ppt|slides?|notes?|draft)$`)
-)
-
-var genericDeliverableWords = map[string]bool{
-	"作业": true, "报告": true, "论文": true, "期中": true, "期末": true,
-	"考试": true, "展示": true, "演讲": true, "实验": true, "笔记": true,
-	"草稿": true, "汇报": true, "答辩": true, "复习": true, "预习": true,
-	"总结": true, "提纲": true, "大纲": true, "作业1": true, "作业2": true,
-	"作业3": true, "任务1": true, "任务2": true, "第一周": true, "第二周": true,
-}
-
 func isCourseCodeName(name string) bool {
-	trimmed := strings.TrimSpace(name)
-	if len(trimmed) < 5 || len(trimmed) > 12 {
-		return false
-	}
-	loc := courseCodeRe.FindString(trimmed)
-	return strings.EqualFold(strings.ReplaceAll(loc, " ", ""), strings.ReplaceAll(trimmed, " ", ""))
+	return workspace.IsCourseCodeName(name)
 }
 
 func isGenericDeliverableName(name string) bool {
-	trimmed := strings.TrimSpace(name)
-	if trimmed == "" {
-		return false
-	}
-	low := strings.ToLower(trimmed)
-	if genericShortRe.MatchString(low) || genericDeliverableWords[low] {
-		return true
-	}
-	for _, suffix := range []string{"作业", "信息图", "评估", "报告", "论文", "实验", "答辩", "汇报", "选课", "复核"} {
-		if strings.HasSuffix(trimmed, suffix) && len([]rune(trimmed)) <= 10 {
-			return true
-		}
-	}
-	return false
+	return workspace.IsGenericDeliverableName(name)
 }
 
 func roleForEntityType(entityType string) string {
@@ -508,8 +476,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 			if dup.kind == "organization" || keeper.kind == "project" {
 				conf = 0.96
 			}
-			reason := fmt.Sprintf("「%s」同时存在「%s」(%d条) 与「%s」(%d条) 两个同名实体，建议合并至「%s」以消除重复分裂节点",
-				dup.name, zhKind(dup.kind), len(dup.claims), zhKind(keeper.kind), len(keeper.claims), zhKind(keeper.kind))
+			reason := workspace.OntologyMergeReason(dup.name, dup.kind, len(dup.claims), keeper.kind, len(keeper.claims))
 			dedupe := fmt.Sprintf("merge:%s->%s", dup.id, keeper.id)
 			if err := insertProposal(dedupe, "merge", dup.id, keeper.id, workspace.OntologyProposalPayload{}, reason, conf); err != nil {
 				return err
@@ -559,19 +526,11 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 
 		if len(plan.SplitTargets) >= 2 && matchedTotal >= 3 && ratio >= 0.30 {
 			splitHandled[e.id] = true
-			var parts []string
-			for i, t := range plan.SplitTargets {
-				if i >= 4 {
-					break
-				}
-				parts = append(parts, fmt.Sprintf("%s(%d条)", t.TargetName, t.ClaimCount))
-			}
 			conf := 0.86
 			if ratio >= 0.55 {
 				conf = 0.93
 			}
-			reason := fmt.Sprintf("「%s」是泛化作业/子任务标签，其 %d/%d 条记忆按原始对话标题与上下文归属多个课程/项目：%s，建议一键精准拆分归位",
-				e.name, matchedTotal, len(e.claims), strings.Join(parts, "、"))
+			reason := workspace.OntologySplitReason(e.name, matchedTotal, len(e.claims), plan.SplitTargets)
 			dedupe := fmt.Sprintf("split:%s", e.id)
 			if err := insertProposal(dedupe, "split_by_source", e.id, "", plan, reason, conf); err != nil {
 				return err
@@ -580,8 +539,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 			t := plan.SplitTargets[0]
 			splitHandled[e.id] = true
 			conf := 0.92
-			reason := fmt.Sprintf("「%s」属于具体子任务/交付物，按对话上下文 %d/%d 条记忆均指向「%s」，建议作为子项挂载到其名下",
-				e.name, t.ClaimCount, len(e.claims), t.TargetName)
+			reason := workspace.OntologyDeliverableReparentReason(e.name, t.ClaimCount, len(e.claims), t.TargetName)
 			dedupe := fmt.Sprintf("reparent:%s->%s", e.id, t.TargetEntityID)
 			if err := insertProposal(dedupe, "reparent", e.id, t.TargetEntityID, workspace.OntologyProposalPayload{
 				RelationType: "belongs_to",
@@ -657,8 +615,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 					parent := entities[bestProjID]
 					conf := 0.85 + math.Min(0.09, (dom-threshold)*0.3)
 					relType := "belongs_to"
-					reason := fmt.Sprintf("「%s」在 %d/%d 场对话中都聚焦于「%s」，建议建立父子归属关系让图谱成簇更清晰",
-						e.name, bestShared, len(e.convs), parent.name)
+					reason := workspace.OntologyConvReparentReason(e.name, bestShared, len(e.convs), parent.name)
 					dedupe := fmt.Sprintf("reparent:%s->%s", e.id, parent.id)
 					if err := insertProposal(dedupe, "reparent", e.id, parent.id, workspace.OntologyProposalPayload{
 						RelationType: relType,
@@ -702,8 +659,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 					if dom >= 0.85 {
 						conf = 0.94
 					}
-					reason := fmt.Sprintf("工作室/课程「%s」有 %d%% 的记忆归属「%s」领域，建议挂载为其下属主干项目",
-						e.name, int(math.Round(dom*100)), area.name)
+					reason := workspace.OntologyAreaReparentReason(e.name, dom, area.name)
 					dedupe := fmt.Sprintf("reparent:%s->%s", e.id, area.id)
 					if err := insertProposal(dedupe, "reparent", e.id, area.id, workspace.OntologyProposalPayload{
 						RelationType: "belongs_to",
@@ -730,7 +686,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		}
 		hiddenCands++
 		h := true
-		reason := fmt.Sprintf("孤立长尾话题「%s」仅关联 1 条记忆且无其他连线，建议从图谱主视野折叠（原记忆 100%% 保留可搜索）", e.name)
+		reason := workspace.OntologyHideReason(e.name)
 		dedupe := fmt.Sprintf("hide:%s", e.id)
 		if err := insertProposal(dedupe, "hide", e.id, "", workspace.OntologyProposalPayload{Hidden: &h}, reason, 0.78); err != nil {
 			return err
@@ -773,7 +729,7 @@ func buildSplitPlan(
 		// Signal 1: Explicit course code or project name inside source conversation title (+6).
 		if cl.srcTitle != "" {
 			lowTitle := strings.ToLower(cl.srcTitle)
-			for _, match := range courseCodeRe.FindAllString(cl.srcTitle, -1) {
+			for _, match := range workspace.OntologyCourseCodeRe.FindAllString(cl.srcTitle, -1) {
 				code := strings.ToUpper(strings.ReplaceAll(match, " ", ""))
 				if p := projByCode[code]; p != nil && p.id != src.id {
 					scores[p.id] += 6
@@ -792,7 +748,7 @@ func buildSplitPlan(
 		// Signal 2: Explicit course code or project name inside claim text (+5).
 		if cl.text != "" {
 			lowText := strings.ToLower(cl.text)
-			for _, match := range courseCodeRe.FindAllString(cl.text, -1) {
+			for _, match := range workspace.OntologyCourseCodeRe.FindAllString(cl.text, -1) {
 				code := strings.ToUpper(strings.ReplaceAll(match, " ", ""))
 				if p := projByCode[code]; p != nil && p.id != src.id {
 					scores[p.id] += 5
@@ -949,25 +905,6 @@ LIMIT 180`, owner)
 		}
 	}
 	return pending, applied, dismissed, rows.Err()
-}
-
-func zhKind(k string) string {
-	switch k {
-	case "area":
-		return "领域"
-	case "project":
-		return "工作室"
-	case "person":
-		return "人物"
-	case "place":
-		return "地点"
-	case "topic":
-		return "话题"
-	case "organization":
-		return "机构"
-	default:
-		return k
-	}
 }
 
 // -----------------------------------------------------------------------------
@@ -1363,7 +1300,7 @@ WHERE owner_id = $1 AND id = $2::uuid`, owner, proposalID, rawSnap); err != nil 
 	}
 	changes := kernel.JSON([]map[string]any{{"table": "entity_curation_proposals", "id": proposalID, "action": action, "source": srcID, "target": tgtID}})
 	if _, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes) VALUES ($1, $2, 'command', $3, $4)`,
-		owner, string(memory.NewID()), "图谱结构整理："+action, changes); err != nil {
+		owner, string(memory.NewID()), workspace.OntologyActionSummary(action), changes); err != nil {
 		return workspace.OntologyProposal{}, err
 	}
 
@@ -1456,7 +1393,7 @@ func (s *State) MergeEntityGovernance(ctx context.Context, scope memory.Scope, s
 		pid := string(memory.NewID())
 		reason := req.Reason
 		if reason == "" {
-			reason = "手动合并实体（支持一键撤销）"
+			reason = workspace.OntologyManualMergeReason()
 		}
 		dedupe := fmt.Sprintf("manual_merge:%s->%s:%s", sourceEntityID, req.TargetEntityID, pid[:8])
 		if _, err := tx.Exec(ctx, `
@@ -1497,7 +1434,7 @@ func (s *State) RetypeEntity(ctx context.Context, scope memory.Scope, entityID s
 INSERT INTO entity_curation_proposals
   (owner_id, id, dedupe_key, action, source_entity_id, payload, reason, confidence, origin, state, snapshot, applied_at)
 VALUES ($1, $2::uuid, $3, 'retype', $4::uuid, $5::jsonb, $6, 1.0, 'manual', 'applied', $7::jsonb, now())`,
-			owner, pid, dedupe, entityID, rawPayload, "手动更改实体类型为「"+zhKind(req.EntityType)+"」", rawSnap); err != nil {
+			owner, pid, dedupe, entityID, rawPayload, workspace.OntologyManualRetypeReason(req.EntityType), rawSnap); err != nil {
 			return err
 		}
 		out, err = readSingleProposalTx(ctx, tx, owner, pid)
@@ -1566,7 +1503,7 @@ func (s *State) SplitEntityBySource(ctx context.Context, scope memory.Scope, ent
 INSERT INTO entity_curation_proposals
   (owner_id, id, dedupe_key, action, source_entity_id, payload, reason, confidence, origin, state, snapshot, applied_at)
 VALUES ($1, $2::uuid, $3, 'split_by_source', $4::uuid, $5::jsonb, $6, 1.0, 'manual', 'applied', $7::jsonb, now())`,
-			owner, pid, dedupe, entityID, rawPayload, "按对话来源拆分记忆至对应课程/项目", rawSnap); err != nil {
+			owner, pid, dedupe, entityID, rawPayload, workspace.OntologyManualSplitReason(), rawSnap); err != nil {
 			return err
 		}
 		out, err = readSingleProposalTx(ctx, tx, owner, pid)

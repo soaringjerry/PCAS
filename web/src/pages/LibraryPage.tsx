@@ -2,6 +2,7 @@ import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { ImportSheet } from '../components/ImportSheet'
 import { KnowledgeRepoView, type KnowledgeTreeEntry } from '../components/KnowledgeRepoView'
+import { GlobalKnowledgeGraph } from '../components/GlobalKnowledgeGraph'
 import { api, downloadExport } from '../store/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
@@ -19,7 +20,7 @@ import { useStore } from '../store/context'
 import { type MemoryList, useMemory, useMemoryFacets, useMemoryGroups, useMemoryList, useMergedInto, useRequirements, useWholeGroups } from '../store/memories'
 import { useToast } from '../store/toast'
 
-type Tab = 'memory' | 'repo' | 'sources' | 'training'
+type Tab = 'graph' | 'repo' | 'memory' | 'sources' | 'training'
 
 const actor = { user: '你', ai: 'AI', import: '导入', system: '系统' } as const
 
@@ -963,8 +964,18 @@ export function LibraryPage() {
       return next
     }, { replace: true })
 
-  const openRepoMemoryId = tab === 'repo' ? params.get('m') : null
+  const openRepoMemoryId = tab === 'repo' || tab === 'graph' ? params.get('m') : null
   const openedRepoMemory = useMemory(openRepoMemoryId)
+
+  const openGraphNode = (key: string) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('tab', 'graph')
+      if (key) next.set('node', key)
+      else next.delete('node')
+      next.delete('m')
+      return next
+    }, { replace: true })
 
   const openRepoNode = (key: string) =>
     setParams((current) => {
@@ -983,11 +994,11 @@ export function LibraryPage() {
   }
 
   return (
-    <main className="page page-narrow">
+    <main className={tab === 'graph' ? 'page page-graph-wide' : 'page page-narrow'}>
       <div className="page-head">
         <div>
           <h1>资料库</h1>
-          <p>系统记住的东西、虚拟知识仓库、资料的来处，和攒下的训练数据。都归你，可以看、改、删、导出。</p>
+          <p>全景知识图谱、虚拟知识仓库、结构化记忆、资料来源与训练数据——都归你，可直观探索、改、删、导出。</p>
         </div>
       </div>
       {pending > 0 && (
@@ -1009,13 +1020,63 @@ export function LibraryPage() {
           value={tab}
           onChange={(v) => setParams(v === 'memory' ? {} : { tab: v })}
           items={[
-            { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
+            { value: 'graph', label: '知识图谱' },
             { value: 'repo', label: '知识仓库' },
+            { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
             { value: 'sources', label: failed ? `来源 · ${failed} 项出错` : '来源' },
             { value: 'training', label: '训练数据', count: state.samples.length },
           ]}
         />
       </div>
+      {tab === 'graph' && (
+        <>
+          <GlobalKnowledgeGraph
+            selectedKey={params.get('node') ?? ''}
+            onSelectKey={openGraphNode}
+            onOpenRepoNode={openRepoNode}
+            onOpenMemory={(id) =>
+              setParams((current) => {
+                const next = new URLSearchParams(current)
+                next.set('tab', 'graph')
+                next.set('m', id)
+                return next
+              })
+            }
+            onFilterInList={filterRepoNodeInList}
+          />
+          {openRepoMemoryId && openedRepoMemory.memory && (
+            <MemorySheet
+              key={openedRepoMemory.memory.id}
+              memory={openedRepoMemory.memory}
+              entity=""
+              group=""
+              onClose={() =>
+                setParams((current) => {
+                  const next = new URLSearchParams(current)
+                  next.delete('m')
+                  return next
+                })
+              }
+              onPick={(mention) => setParams({ entity: mention.entityId })}
+              onPickGroup={(g) => setParams({ group: g.entityId })}
+              onDeleted={() =>
+                setParams((current) => {
+                  const next = new URLSearchParams(current)
+                  next.delete('m')
+                  return next
+                })
+              }
+              onOpen={(id) =>
+                setParams((current) => {
+                  const next = new URLSearchParams(current)
+                  next.set('m', id)
+                  return next
+                })
+              }
+            />
+          )}
+        </>
+      )}
       {tab === 'memory' && <MemoryTab />}
       {tab === 'repo' && (
         <>

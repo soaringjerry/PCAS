@@ -140,6 +140,13 @@ WHERE p.owner_id = $1 AND p.state = 'pending'
 			return err
 		}
 
+		// Also re-generate pending auto_audit proposals cleanly on explicit refresh so improved heuristics replace stale pending ones.
+		if refresh {
+			if _, err := tx.Exec(ctx, `DELETE FROM entity_curation_proposals WHERE owner_id = $1 AND state = 'pending' AND origin = 'auto_audit'`, owner); err != nil {
+				return err
+			}
+		}
+
 		if refresh || existingProposalCount == 0 {
 			if err := discoverAndStoreProposalsTx(ctx, tx, owner, entities, claims, convEntities, existingRels); err != nil {
 				return err
@@ -453,13 +460,29 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 			continue
 		}
 		sort.Slice(group, func(i, j int) bool {
+			ci, cj := len(group[i].claims), len(group[j].claims)
+			// Real linked Studios always win; visible graph entities always beat raw 'organization';
+			// otherwise if one side has >= 5x more claims, keep the dominant canonical entity!
+			if group[i].hasWorkItem != group[j].hasWorkItem {
+				return group[i].hasWorkItem
+			}
+			orgI, orgJ := group[i].kind == "organization", group[j].kind == "organization"
+			if orgI != orgJ {
+				return !orgI
+			}
+			if ci >= cj*5 && ci >= 5 {
+				return true
+			}
+			if cj >= ci*5 && cj >= 5 {
+				return false
+			}
 			pi := kindMergePriority(group[i].kind, group[i].hasWorkItem)
 			pj := kindMergePriority(group[j].kind, group[j].hasWorkItem)
 			if pi != pj {
 				return pi > pj
 			}
-			if len(group[i].claims) != len(group[j].claims) {
-				return len(group[i].claims) > len(group[j].claims)
+			if ci != cj {
+				return ci > cj
 			}
 			return group[i].id < group[j].id
 		})

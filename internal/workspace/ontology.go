@@ -124,7 +124,7 @@ var ontologyGenericWords = map[string]bool{
 	"作业3": true, "任务1": true, "任务2": true, "第一周": true, "第二周": true,
 }
 
-var ontologyGenericSuffixes = []string{"作业", "信息图", "评估", "报告", "论文", "实验", "答辩", "汇报", "选课", "复核"}
+var ontologyGenericSuffixes = []string{"作业", "信息图", "评估", "报告", "论文", "实验", "答辩", "汇报", "复核"}
 
 func IsCourseCodeName(name string) bool {
 	trimmed := strings.TrimSpace(name)

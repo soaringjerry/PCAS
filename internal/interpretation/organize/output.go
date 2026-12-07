@@ -13,10 +13,12 @@ var Areas = []string{"学业", "工作", "创业", "技术", "健康", "财务",
 
 // Memory is one statement of a batch. N is local to the batch.
 type Memory struct {
-	N           int        `json:"n"`
-	Text        string     `json:"text"`
-	ExpressedAt *time.Time `json:"expressedAt"`
-	Ref         memory.Ref `json:"-"`
+	N               int        `json:"n"`
+	Text            string     `json:"text"`
+	ExpressedAt     *time.Time `json:"expressedAt"`
+	SourceTitle     string     `json:"sourceTitle,omitempty"`
+	ContextEntities []string   `json:"contextEntities,omitempty"`
+	Ref             memory.Ref `json:"-"`
 }
 
 // Group is a project, a topic, or an area that statements belong to.
@@ -24,6 +26,7 @@ type Group struct {
 	Type        string    `json:"type"`
 	Name        string    `json:"name"`
 	Description string    `json:"desc"`
+	Parent      string    `json:"parent,omitempty"`
 	ID          memory.ID `json:"-"`
 }
 
@@ -139,6 +142,8 @@ func ParseOutput(text string, size int) (map[int]Item, []Group) {
 		_ = json.Unmarshal(fields["type"], &group.Type)
 		_ = json.Unmarshal(fields["name"], &group.Name)
 		_ = json.Unmarshal(fields["desc"], &group.Description)
+		_ = json.Unmarshal(fields["parent"], &group.Parent)
+		group.Parent = strings.TrimSpace(group.Parent)
 		groups = append(groups, group)
 	}
 	return items, groups

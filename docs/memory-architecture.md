@@ -183,3 +183,26 @@ Examine real model output when a change affects context, prompts, or output form
 
 The [Whitepaper](whitepaper.md#11-product-acceptance) gives product scenarios.
 Reports apply only to their recorded scope.
+
+## 11 Knowledge Graph, Virtual Repository, and Ontology Governance
+
+The memory core projects directly into a read-only virtual Markdown repository (`/v1/workspace/knowledge/tree`, `/node`, `/export.zip`) and a full-canvas interactive Global Knowledge Graph (`/v1/workspace/knowledge/graph`) without duplicating canonical records.
+
+### Memory Layers and Multimodal Runway
+Migration `065_knowledge_graph_p5_ready.sql` classifies each claim revision into `memory_layer` (`semantic`, `episodic`, or `reference`) and adds `entity_places` (geofence coordinates), `memory_signals` (zero-LLM sensor/location/activity events), and `memory_patterns` (statistical habit candidates).
+
+### Explicit Hierarchy and Multi-Signal Graph Edges
+Migration `067_ontology_hierarchy_and_curation.sql` adds `entity_relations` (`belongs_to`, `part_of`, `related_to`, `works_on`, `located_in`, `teaches`) and `entity_curation_proposals`.
+`ReadKnowledgeGraph` builds edges across three distinct tiers:
+1. **`hierarchy`**: Explicit parent-child ontology links from `entity_relations` (always preserved in the graph backbone and mirrored as nested children in `/tree` and `/node`).
+2. **`claim`**: Direct single-claim entity co-occurrence.
+3. **`conversation`**: Specificity-weighted co-occurrence across the same `source_contexts.conversation_key`, rescuing people, places, and sub-tasks mentioned in sibling turns of the same conversation from appearing as false orphans.
+
+### Source-Context Organization and Reversible Curation
+- During background `organize`, each claim batch is enriched with its `sourceTitle` (`source_versions.title`) and sibling `contextEntities` from the same conversation thread, while [organize.txt](../internal/prompts/organize.txt) forbids declaring bare generic deliverable labels (such as `A1`, `Assignment 1`, `Lab 1`, `作业`, `报告`) as top-level projects and wires optional `parent` declarations into `entity_relations`.
+- The 0-LLM Ontology Curator ([ontology_curator.go](../internal/postgres/statestore/ontology_curator.go), `/v1/workspace/knowledge/audit`) audits entity health and proposes reversible governance actions:
+  - `split_by_source`: splits mixed generic deliverable tags (e.g. `A1` spanning multiple courses) back into each claim's true parent course/project using conversation titles, claim text, and sibling entities.
+  - `merge`: resolves cross-type exact duplicates (e.g. a project/tool erroneously also extracted as a `person`), migrating `claim_revisions.subject_id`, `claim_mentions` (with normalized role), and `aliases` via `entity_merges`.
+  - `reparent`: establishes parent-child links (`belongs_to`) for single-course deliverables, sub-projects, course staff, and project-to-area ownership.
+  - `retype` and `hide`: corrects misclassified entity types or folds isolated 1-claim clutter out of the graph without deleting any underlying memory.
+- Every applied curation proposal stores a complete JSON rollback snapshot and logs to `action_log`, supporting 1-click Undo (`/v1/workspace/knowledge/proposals/{id}/undo`).

@@ -3,20 +3,25 @@ import { Link } from 'react-router'
 import {
   ArrowUpRight,
   Download,
+  EyeOff,
   FolderGit2,
+  GitBranch,
   ListFilter,
   Maximize2,
   Minimize2,
   Minus,
   Plus,
   RotateCcw,
+  Scissors,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react'
 import { api } from '../store/api'
 import { Button, Spinner, Tag } from './ui'
 import type { KnowledgeTreeEntry } from './KnowledgeRepoView'
+import { OntologyCuratorModal } from './OntologyCuratorModal'
 import '../styles/graph.css'
 
 export interface KnowledgeGraphNode {
@@ -29,12 +34,18 @@ export interface KnowledgeGraphNode {
   projectId?: string
   openTasks?: number
   latestAt?: string
+  parentKey?: string
+  parentName?: string
+  childrenCount?: number
+  hidden?: boolean
 }
 
 export interface KnowledgeGraphEdge {
   source: string
   target: string
   weight: number
+  kind?: 'hierarchy' | 'claim' | 'conversation'
+  relationType?: string
 }
 
 export interface KnowledgeGraphData {
@@ -57,10 +68,17 @@ export interface KnowledgeGraphData {
   totalEdges: number
   maxWeight: number
   truncated: boolean
+  hiddenCount?: number
+  orphanCount?: number
+  hierarchyEdgeCount?: number
+  pendingProposalCount?: number
 }
 
 interface NodeDossier {
   node: KnowledgeTreeEntry
+  parent?: { key: string; kind: string; name: string; sharedCount: number }
+  children?: { key: string; kind: string; name: string; sharedCount: number }[]
+  hidden?: boolean
   earliestAt?: string
   latestAt?: string
   layerBreakdown: { semantic: number; episodic: number; reference: number }
@@ -135,13 +153,28 @@ function computeBackboneEdges(nodes: KnowledgeGraphNode[], edges: KnowledgeGraph
   const out: KnowledgeGraphEdge[] = []
   const deg = new Map<string, number>()
 
+  // Pass 0: Always preserve explicit parent-child hierarchy edges as the structural skeleton!
+  for (const e of sorted) {
+    if (e.kind !== 'hierarchy') continue
+    const k = `${e.source}|${e.target}`
+    if (picked.has(k)) continue
+    picked.add(k)
+    out.push(e)
+    const ra = find(e.source)
+    const rb = find(e.target)
+    if (ra !== rb) parent.set(ra, rb)
+    deg.set(e.source, (deg.get(e.source) ?? 0) + 1)
+    deg.set(e.target, (deg.get(e.target) ?? 0) + 1)
+  }
+
   // Pass 1: Maximum Spanning Forest keeps every connected cluster intact without hairball loops.
   for (const e of sorted) {
+    const k = `${e.source}|${e.target}`
+    if (picked.has(k)) continue
     const ra = find(e.source)
     const rb = find(e.target)
     if (ra !== rb) {
       parent.set(ra, rb)
-      const k = `${e.source}|${e.target}`
       picked.add(k)
       out.push(e)
       deg.set(e.source, (deg.get(e.source) ?? 0) + 1)
@@ -277,7 +310,7 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       }
     }
 
-    // 2. Backbone spring attraction along meaningful co-occurrence arcs
+    // 2. Backbone spring attraction (tighter satellite orbit for explicit hierarchy edges!)
     for (const e of layoutEdges) {
       const si = indexByKey.get(e.source)
       const ti = indexByKey.get(e.target)
@@ -288,8 +321,10 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       const dy = b.y - a.y
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01
       const wNorm = Math.log1p(e.weight) / Math.log1p(maxWeight)
-      const ideal = 164 - wNorm * 46
-      const force = (dist - ideal) * (0.015 + wNorm * 0.022)
+      const isHierarchy = e.kind === 'hierarchy'
+      const ideal = isHierarchy ? 104 : 164 - wNorm * 46
+      const strength = isHierarchy ? 0.036 : 0.015 + wNorm * 0.022
+      const force = (dist - ideal) * strength
       const fx = (dx / dist) * force
       const fy = (dy / dist) * force
       vx[si] += fx
@@ -384,10 +419,14 @@ export function GlobalKnowledgeGraph({
 }) {
   const [limit, setLimit] = useState<50 | 90 | 150>(50)
   const [data, setData] = useState<KnowledgeGraphData | null>(null)
+  const [reloadTick, setReloadTick] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [kindFilter, setKindFilter] = useState<string>('all')
   const [showAllEdges, setShowAllEdges] = useState(false)
+  const [hideOrphans, setHideOrphans] = useState(false)
+  const [collapseChildren, setCollapseChildren] = useState(false)
+  const [curatorOpen, setCuratorOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [hoveredKey, setHoveredKey] = useState<string>('')
   const [fullscreen, setFullscreen] = useState(false)
@@ -395,10 +434,15 @@ export function GlobalKnowledgeGraph({
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragOverrides, setDragOverrides] = useState<Record<string, { x: number; y: number }>>({})
 
-  // Selected node dossier
+  // Selected node dossier & inline governance editor
   const [dossier, setDossier] = useState<NodeDossier | null>(null)
   const [dossierLoading, setDossierLoading] = useState(false)
   const [layerFilter, setLayerFilter] = useState<'all' | 'semantic' | 'episodic' | 'reference'>('all')
+  const [editOpen, setEditOpen] = useState(false)
+  const [govBusy, setGovBusy] = useState(false)
+  const [govMsg, setGovMsg] = useState('')
+  const [parentTargetId, setParentTargetId] = useState('')
+  const [mergeTargetId, setMergeTargetId] = useState('')
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
@@ -430,7 +474,7 @@ export function GlobalKnowledgeGraph({
     return () => {
       alive = false
     }
-  }, [limit])
+  }, [limit, reloadTick])
 
   useEffect(() => {
     if (!selectedKey) return
@@ -447,7 +491,7 @@ export function GlobalKnowledgeGraph({
     return () => {
       alive = false
     }
-  }, [selectedKey])
+  }, [selectedKey, reloadTick])
 
   // Escape exits fullscreen cleanly.
   useEffect(() => {
@@ -478,8 +522,13 @@ export function GlobalKnowledgeGraph({
   }, [positioned])
 
   const visibleNodes = useMemo(() => {
-    return positioned.filter((n) => kindFilter === 'all' || n.kind === kindFilter)
-  }, [positioned, kindFilter])
+    return positioned.filter((n) => {
+      if (kindFilter !== 'all' && n.kind !== kindFilter) return false
+      if (hideOrphans && n.degree === 0 && !n.parentKey && !(n.childrenCount && n.childrenCount > 0)) return false
+      if (collapseChildren && n.parentKey && nodeByKey.has(n.parentKey) && n.key !== selectedKey) return false
+      return true
+    })
+  }, [positioned, kindFilter, hideOrphans, collapseChildren, nodeByKey, selectedKey])
 
   const visibleKeySet = useMemo(() => new Set(visibleNodes.map((n) => n.key)), [visibleNodes])
 
@@ -730,6 +779,34 @@ export function GlobalKnowledgeGraph({
     ? Math.max(1, activeDossier.layerBreakdown.semantic + activeDossier.layerBreakdown.episodic + activeDossier.layerBreakdown.reference)
     : 1
 
+  const refreshGraph = () => setReloadTick((v) => v + 1)
+
+  const runEntityAction = async (fn: () => Promise<void>, successText: string, clearSelection = false) => {
+    setGovBusy(true)
+    setGovMsg('')
+    try {
+      await fn()
+      setGovMsg(successText)
+      if (clearSelection) {
+        onSelectKey('')
+        setDossier(null)
+        setEditOpen(false)
+      }
+      refreshGraph()
+    } catch (e) {
+      setGovMsg(`操作未完成：${(e as Error).message}`)
+    } finally {
+      setGovBusy(false)
+    }
+  }
+
+  const otherGraphEntities = useMemo(() => {
+    if (!data || !activeDossier?.node.entityId) return []
+    return data.nodes
+      .filter((n) => n.entityId && n.entityId !== activeDossier.node.entityId)
+      .sort((a, b) => b.count - a.count)
+  }, [data, activeDossier])
+
   return (
     <div className={`gkg-shell${fullscreen ? ' fullscreen' : ''}`}>
       {/* Top Interactive Glass Toolbar */}
@@ -813,6 +890,36 @@ export function GlobalKnowledgeGraph({
           >
             {showAllEdges ? '全部连线' : '主干脉络'}
           </button>
+          {(data?.hierarchyEdgeCount ?? 0) > 0 && (
+            <button
+              type="button"
+              className={`gkg-pill${collapseChildren ? ' active' : ''}`}
+              title="折叠已归属上级的子节点，仅看顶层主干结构"
+              onClick={() => setCollapseChildren((v) => !v)}
+            >
+              <GitBranch size={12} /> {collapseChildren ? '展开子项' : '层级聚合'}
+            </button>
+          )}
+          {(data?.orphanCount ?? 0) > 0 && (
+            <button
+              type="button"
+              className={`gkg-pill${hideOrphans ? ' active' : ''}`}
+              title="隐藏当前无连线的孤立长尾节点"
+              onClick={() => setHideOrphans((v) => !v)}
+            >
+              <EyeOff size={12} /> {hideOrphans ? '显示孤立' : `隐藏孤立 (${data?.orphanCount})`}
+            </button>
+          )}
+          <button
+            type="button"
+            className="gkg-pill gkg-curator-btn"
+            onClick={() => setCuratorOpen(true)}
+          >
+            <Sparkles size={13} /> 智能整理
+            {(data?.pendingProposalCount ?? 0) > 0 && (
+              <span className="gkg-badge">{data?.pendingProposalCount}</span>
+            )}
+          </button>
           <a className="btn btn-sm" href="/v1/workspace/knowledge/export.zip" download="pcas-knowledge-repo.zip">
             <Download size={13} /> 导出仓库
           </a>
@@ -832,6 +939,11 @@ export function GlobalKnowledgeGraph({
             <span>
               <strong>{visibleEdges.length}</strong> 条{showAllEdges ? '全部' : '主干'}连线
             </span>
+            {(data.hierarchyEdgeCount ?? 0) > 0 && (
+              <span>
+                层级 <strong>{data.hierarchyEdgeCount}</strong>
+              </span>
+            )}
             <span>
               语义 <strong>{data.stats.semanticCount}</strong> · 情节 <strong>{data.stats.episodicCount}</strong>
             </span>
@@ -843,7 +955,9 @@ export function GlobalKnowledgeGraph({
             <span className="gkg-dot" style={{ background: (KIND_META[hoveredNode.kind] ?? KIND_META.topic).color }} />
             <strong>{hoveredNode.name}</strong>
             <span className="muted">
-              {(KIND_META[hoveredNode.kind] ?? KIND_META.topic).label} · {hoveredNode.count} 条记忆 · {hoveredNode.degree} 条关联
+              {(KIND_META[hoveredNode.kind] ?? KIND_META.topic).label}
+              {hoveredNode.parentName ? ` · 属于 ${hoveredNode.parentName}` : ''}
+              {` · ${hoveredNode.count} 条记忆 · ${hoveredNode.degree} 条关联`}
             </span>
           </div>
         )}
@@ -877,24 +991,35 @@ export function GlobalKnowledgeGraph({
             onPointerUp={onPointerUp}
           >
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-              {/* Curved Co-occurrence Constellation Arcs */}
+              {/* Curved Multi-Signal Constellation Arcs (Hierarchy / Claim / Conversation) */}
               {visibleEdges.map((edge) => {
                 const a = nodeByKey.get(edge.source)
                 const b = nodeByKey.get(edge.target)
                 if (!a || !b) return null
                 const isLit = focusKey !== '' && (edge.source === focusKey || edge.target === focusKey)
                 const isDim = focusKey !== '' && !isLit
+                const isHierarchy = edge.kind === 'hierarchy'
+                const isConversation = edge.kind === 'conversation'
                 const wRatio = Math.log1p(edge.weight) / Math.log1p(Math.max(1, data?.maxWeight ?? 1))
-                const strokeWidth = (0.75 + wRatio * 1.9) / Math.sqrt(Math.max(0.65, zoom))
-                const opacity = isLit ? 0.82 : showAllEdges ? 0.1 + wRatio * 0.22 : 0.16 + wRatio * 0.26
+                const strokeWidth = (isHierarchy ? 1.55 : 0.75 + wRatio * 1.8) / Math.sqrt(Math.max(0.65, zoom))
+                const opacity = isLit
+                  ? 0.86
+                  : isHierarchy
+                    ? 0.44
+                    : showAllEdges
+                      ? 0.1 + wRatio * 0.22
+                      : isConversation
+                        ? 0.16 + wRatio * 0.18
+                        : 0.18 + wRatio * 0.24
                 const d = curvedEdgePath(a.x, a.y, b.x, b.y, hashSeed(`${edge.source}|${edge.target}`))
                 return (
                   <path
                     key={`${edge.source}-${edge.target}`}
                     d={d}
                     fill="none"
-                    className={`gkg-edge${isLit ? ' lit' : isDim ? ' dim' : ''}`}
+                    className={`gkg-edge${isHierarchy ? ' hierarchy' : isConversation ? ' conversation' : ''}${isLit ? ' lit' : isDim ? ' dim' : ''}`}
                     strokeWidth={strokeWidth}
+                    strokeDasharray={isConversation ? '3 4' : undefined}
                     opacity={opacity}
                   />
                 )
@@ -917,7 +1042,7 @@ export function GlobalKnowledgeGraph({
                     onMouseEnter={() => setHoveredKey(n.key)}
                     onMouseLeave={() => setHoveredKey('')}
                   >
-                    <title>{`${n.name}（${meta.label} · ${n.count} 条记忆 · ${n.degree} 条关联）`}</title>
+                    <title>{`${n.name}（${meta.label}${n.parentName ? ' · 属于 ' + n.parentName : ''} · ${n.count} 条记忆 · ${n.degree} 条关联）`}</title>
                     {(isSelected || isHovered || n.r >= 10.5) && (
                       <circle
                         r={n.r + (isSelected ? 6.5 : isHovered ? 5.5 : 4.2)}
@@ -934,6 +1059,14 @@ export function GlobalKnowledgeGraph({
                     />
                     {n.projectId && (
                       <circle cx={n.r * 0.78} cy={-n.r * 0.78} r={2.7} fill="#22c55e" stroke="var(--elevated)" strokeWidth={1.1} />
+                    )}
+                    {collapseChildren && (n.childrenCount ?? 0) > 0 && (
+                      <g transform={`translate(${n.r + 3}, ${-n.r + 2})`}>
+                        <circle r={7} fill="var(--label)" stroke="var(--elevated)" strokeWidth={1.2} />
+                        <text textAnchor="middle" dominantBaseline="central" fontSize={8.5} fontWeight={700} fill="var(--bg)">
+                          +{n.childrenCount}
+                        </text>
+                      </g>
                     )}
                     {labelSpec && (
                       <text
@@ -1033,7 +1166,202 @@ export function GlobalKnowledgeGraph({
                     <Button size="sm" onClick={() => onFilterInList(activeDossier.node)}>
                       <ListFilter size={13} /> 记忆列表
                     </Button>
+                    {activeDossier.node.entityId && (
+                      <Button size="sm" onClick={() => { setEditOpen((v) => !v); setGovMsg('') }}>
+                        <SlidersHorizontal size={13} /> {editOpen ? '收起整理' : '整理此节点'}
+                      </Button>
+                    )}
                   </div>
+
+                  {/* Explicit Hierarchy Breadcrumb (Parent & Children) */}
+                  {(activeDossier.parent || (activeDossier.children && activeDossier.children.length > 0)) && (
+                    <div className="gkg-hier-box">
+                      {activeDossier.parent && (
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                          <span className="small muted">所属上级：</span>
+                          <button type="button" className="gkg-neighbor-btn" onClick={() => flyToNode(activeDossier.parent!.key)}>
+                            <span className="gkg-dot" style={{ background: (KIND_META[activeDossier.parent.kind] ?? KIND_META.topic).color }} />
+                            {activeDossier.parent.name}
+                          </button>
+                          {activeDossier.node.entityId && (
+                            <button
+                              type="button"
+                              className="gkg-mini-clear"
+                              title="解除上级归属"
+                              disabled={govBusy}
+                              onClick={() =>
+                                void runEntityAction(async () => {
+                                  await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/reparent`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ parentEntityId: '' }),
+                                  })
+                                }, '已解除上级归属')
+                              }
+                            >
+                              解除
+                            </button>
+                          )}
+                        </div>
+                      )}
+                      {activeDossier.children && activeDossier.children.length > 0 && (
+                        <div>
+                          <div className="small muted" style={{ marginBottom: 5 }}>
+                            下属子节点（{activeDossier.children.length}）：
+                          </div>
+                          <div className="gkg-neighbors">
+                            {activeDossier.children.map((ch) => (
+                              <button key={ch.key} type="button" className="gkg-neighbor-btn" onClick={() => flyToNode(ch.key)}>
+                                <span className="gkg-dot" style={{ background: (KIND_META[ch.kind] ?? KIND_META.topic).color }} />
+                                {ch.name}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Inline Direct Entity Governance Editor */}
+                  {editOpen && activeDossier.node.entityId && (
+                    <div className="gkg-gov-box">
+                      {govMsg && <div className="gkg-gov-msg">{govMsg}</div>}
+                      <div className="gkg-gov-row">
+                        <label className="small muted" htmlFor="gkg-reparent-sel">归属到上级节点</label>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <select
+                            id="gkg-reparent-sel"
+                            className="gkg-select"
+                            value={parentTargetId}
+                            onChange={(e) => setParentTargetId(e.target.value)}
+                          >
+                            <option value="">选择上级（课程 / 工作室 / 领域）…</option>
+                            {otherGraphEntities.map((n) => (
+                              <option key={n.entityId} value={n.entityId}>
+                                [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name} ({n.count})
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={!parentTargetId || govBusy}
+                            onClick={() =>
+                              void runEntityAction(async () => {
+                                await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/reparent`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ parentEntityId: parentTargetId, relationType: 'belongs_to' }),
+                                })
+                                setParentTargetId('')
+                              }, '已建立父子层级归属')
+                            }
+                          >
+                            挂载
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="gkg-gov-row">
+                        <label className="small muted" htmlFor="gkg-merge-sel">合并到另一个实体（可跨类型，支持撤销）</label>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <select
+                            id="gkg-merge-sel"
+                            className="gkg-select"
+                            value={mergeTargetId}
+                            onChange={(e) => setMergeTargetId(e.target.value)}
+                          >
+                            <option value="">选择保留的目标实体…</option>
+                            {otherGraphEntities.map((n) => (
+                              <option key={n.entityId} value={n.entityId}>
+                                [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name} ({n.count})
+                              </option>
+                            ))}
+                          </select>
+                          <Button
+                            size="sm"
+                            disabled={!mergeTargetId || govBusy}
+                            onClick={() =>
+                              void runEntityAction(
+                                async () => {
+                                  await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/merge`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ targetEntityId: mergeTargetId }),
+                                  })
+                                  setMergeTargetId('')
+                                },
+                                '已合并实体（可在智能整理台随时撤销）',
+                                true,
+                              )
+                            }
+                          >
+                            合并
+                          </Button>
+                        </div>
+                      </div>
+
+                      <div className="gkg-gov-row">
+                        <span className="small muted">更改实体类型</span>
+                        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                          {(['area', 'project', 'person', 'place', 'topic'] as const).map((k) => (
+                            <button
+                              key={k}
+                              type="button"
+                              disabled={govBusy || activeDossier.node.kind === k}
+                              className={`gkg-pill${activeDossier.node.kind === k ? ' active' : ''}`}
+                              style={{ padding: '3px 8px', fontSize: 11.5 }}
+                              onClick={() =>
+                                void runEntityAction(async () => {
+                                  await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/retype`, {
+                                    method: 'POST',
+                                    body: JSON.stringify({ entityType: k }),
+                                  })
+                                }, `已将类型修改为「${KIND_META[k].label}」`)
+                              }
+                            >
+                              {KIND_META[k].label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', paddingTop: 2 }}>
+                        <Button
+                          size="sm"
+                          disabled={govBusy}
+                          onClick={() =>
+                            void runEntityAction(
+                              async () => {
+                                await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/split-by-source`, {
+                                  method: 'POST',
+                                })
+                              },
+                              '已按原始对话来源拆分归位至对应课程/项目',
+                              true,
+                            )
+                          }
+                        >
+                          <Scissors size={12} /> 按对话拆回对应课程
+                        </Button>
+                        <Button
+                          size="sm"
+                          disabled={govBusy}
+                          onClick={() =>
+                            void runEntityAction(
+                              async () => {
+                                await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/visibility`, {
+                                  method: 'POST',
+                                  body: JSON.stringify({ hidden: true }),
+                                })
+                              },
+                              '已从图谱折叠隐藏（原记忆 100% 保留）',
+                              true,
+                            )
+                          }
+                        >
+                          <EyeOff size={12} /> 从图谱隐藏
+                        </Button>
+                      </div>
+                    </div>
+                  )}
 
                   {/* Layer Breakdown Bar */}
                   <div>
@@ -1128,6 +1456,12 @@ export function GlobalKnowledgeGraph({
           </aside>
         )}
       </div>
+
+      <OntologyCuratorModal
+        open={curatorOpen}
+        onClose={() => setCuratorOpen(false)}
+        onMutated={refreshGraph}
+      />
     </div>
   )
 }

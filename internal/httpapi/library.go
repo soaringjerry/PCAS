@@ -125,4 +125,5 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 			_, _ = w.Write(archive)
 		}))
 	}
+	s.ontologyRoutes(mux)
 }

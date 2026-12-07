@@ -139,7 +139,7 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
 
   for (let step = 0; step < iterations; step++) {
     const cool = 1 - step / (iterations + 20)
-    // 1. Repulsion + collision avoidance
+    // 1. Repulsion + generous collision avoidance so labels breathe at 100% zoom
     for (let i = 0; i < positioned.length; i++) {
       const a = positioned[i]
       for (let j = i + 1; j < positioned.length; j++) {
@@ -148,10 +148,10 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
         let dy = b.y - a.y
         const distSq = dx * dx + dy * dy + 0.01
         const dist = Math.sqrt(distSq)
-        const minGap = a.r + b.r + 34
-        let repulse = 4400 / distSq
+        const minGap = a.r + b.r + 50
+        let repulse = 6800 / distSq
         if (dist < minGap) {
-          repulse += (minGap - dist) * 0.42
+          repulse += (minGap - dist) * 0.52
         }
         dx /= dist
         dy /= dist
@@ -173,8 +173,8 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       const dy = b.y - a.y
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01
       const wNorm = Math.log1p(e.weight) / Math.log1p(maxWeight)
-      const ideal = 128 - wNorm * 52
-      const force = (dist - ideal) * (0.018 + wNorm * 0.032)
+      const ideal = 148 - wNorm * 48
+      const force = (dist - ideal) * (0.016 + wNorm * 0.028)
       const fx = (dx / dist) * force
       const fy = (dy / dist) * force
       vx[si] += fx
@@ -183,12 +183,12 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       vy[ti] -= fy
     }
 
-    // 3. Gentle center gravity + slight aspect ratio pull for wide screens
+    // 3. Gentle center gravity favoring wide 16:9 horizontal spread
     for (let i = 0; i < positioned.length; i++) {
       const n = positioned[i]
-      const pull = n.kind === 'area' ? 0.014 : n.kind === 'project' ? 0.01 : 0.0075
-      vx[i] += (cx - n.x) * pull
-      vy[i] += (cy - n.y) * pull * 1.18
+      const pull = n.kind === 'area' ? 0.012 : n.kind === 'project' ? 0.0085 : 0.006
+      vx[i] += (cx - n.x) * pull * 0.72
+      vy[i] += (cy - n.y) * pull * 1.25
       vx[i] *= 0.82
       vy[i] *= 0.82
       const maxStep = 28 * cool + 2
@@ -200,6 +200,33 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       n.x += vx[i]
       n.y += vy[i]
     }
+  }
+
+  // 4. Auto-fit constellation cleanly inside the 1200x720 viewport with generous padding
+  let minX = Infinity
+  let maxX = -Infinity
+  let minY = Infinity
+  let maxY = -Infinity
+  for (const n of positioned) {
+    if (n.x - n.r < minX) minX = n.x - n.r
+    if (n.x + n.r > maxX) maxX = n.x + n.r
+    if (n.y - n.r < minY) minY = n.y - n.r
+    if (n.y + n.r > maxY) maxY = n.y + n.r
+  }
+  const spanX = Math.max(1, maxX - minX)
+  const spanY = Math.max(1, maxY - minY)
+  const padX = 95
+  const padTop = 76
+  const padBottom = 68
+  const availW = 1200 - padX * 2
+  const availH = 720 - padTop - padBottom
+  const fit = Math.min(1.08, availW / spanX, availH / spanY)
+  const midX = (minX + maxX) / 2
+  const midY = (minY + maxY) / 2
+  const targetMidY = padTop + availH / 2
+  for (const n of positioned) {
+    n.x = 600 + (n.x - midX) * fit
+    n.y = targetMidY + (n.y - midY) * fit
   }
 
   return positioned

@@ -103,7 +103,7 @@ export function Shell() {
               <span className="label">搜索</span>
               <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
-            <NavLink to="/library" className={tab} aria-label="资料库">
+            <NavLink to="/library?tab=graph" className={tab} aria-label="资料库">
               <BookOpen size={16} />
               <span className="label">资料库</span>
             </NavLink>

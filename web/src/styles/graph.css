@@ -1,0 +1,541 @@
+/* Full-canvas Interactive Global Knowledge Graph (Library Main View) */
+
+.page.page-graph-wide {
+  max-width: 1420px;
+}
+
+.gkg-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gkg-shell.fullscreen {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: var(--bg-canvas);
+  padding: 14px 18px;
+  gap: 10px;
+}
+
+.gkg-toolbar {
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 12px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.gkg-toolbar-left,
+.gkg-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.gkg-search-wrap {
+  position: relative;
+  min-width: 240px;
+  flex: 1 1 240px;
+  max-width: 320px;
+}
+
+.gkg-search-icon {
+  position: absolute;
+  left: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--label-3);
+  pointer-events: none;
+}
+
+.gkg-search {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label);
+  font-size: 13px;
+  padding: 7px 12px 7px 32px;
+}
+
+.gkg-search:focus {
+  outline: none;
+  border-color: var(--blue);
+  background: var(--bg);
+  box-shadow: var(--focus);
+}
+
+.gkg-search-hits {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 30;
+  background: var(--elevated);
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r);
+  box-shadow: var(--shadow);
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+
+.gkg-search-hit {
+  border: 0;
+  background: transparent;
+  color: var(--label);
+  font-size: 13px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.gkg-search-hit:hover {
+  background: var(--fill);
+}
+
+.gkg-filter-pills {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.gkg-pill {
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font-size: 12px;
+  font-weight: 500;
+  padding: 5px 10px;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.gkg-pill:hover {
+  color: var(--label);
+  border-color: var(--sep-strong);
+}
+
+.gkg-pill.active {
+  background: var(--label);
+  color: var(--bg);
+  border-color: var(--label);
+}
+
+.gkg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.gkg-density {
+  display: inline-flex;
+  align-items: center;
+  background: var(--fill);
+  padding: 2px;
+  border-radius: 9px;
+}
+
+.gkg-density button {
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.gkg-density button.active {
+  background: var(--elevated);
+  color: var(--label);
+  box-shadow: var(--shadow-xs);
+  font-weight: 600;
+}
+
+/* Main full-width interactive graph stage */
+.gkg-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(540px, calc(100vh - 255px), 780px);
+  background-color: var(--elevated);
+  background-image: radial-gradient(color-mix(in srgb, var(--label-3) 26%, transparent) 1px, transparent 1px);
+  background-size: 24px 24px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+  user-select: none;
+  touch-action: none;
+}
+
+.gkg-shell.fullscreen .gkg-stage {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.gkg-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  cursor: grab;
+}
+
+.gkg-svg.panning {
+  cursor: grabbing;
+}
+
+.gkg-edge {
+  stroke: color-mix(in srgb, var(--label-3) 36%, transparent);
+  stroke-linecap: round;
+  transition: opacity 0.16s ease, stroke 0.16s ease;
+}
+
+.gkg-edge.lit {
+  stroke: var(--blue);
+  opacity: 0.85 !important;
+}
+
+.gkg-edge.dim {
+  opacity: 0.08 !important;
+}
+
+.gkg-node {
+  cursor: pointer;
+  transition: opacity 0.16s ease;
+}
+
+.gkg-node.dim {
+  opacity: 0.14;
+}
+
+.gkg-node-circle {
+  transition: transform 0.14s ease, filter 0.14s ease;
+}
+
+.gkg-node:hover .gkg-node-circle,
+.gkg-node.selected .gkg-node-circle {
+  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--blue) 45%, transparent));
+}
+
+.gkg-node-label {
+  font-family: var(--sans);
+  fill: var(--label);
+  font-weight: 550;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--elevated);
+  stroke-width: 3.5px;
+  stroke-linejoin: round;
+}
+
+.gkg-node-count {
+  font-family: var(--sans);
+  fill: #ffffff;
+  font-weight: 700;
+  pointer-events: none;
+  text-anchor: middle;
+  dominant-baseline: central;
+}
+
+/* Floating glass HUD overlays inside the graph stage */
+.gkg-hud-stats {
+  position: absolute;
+  left: 14px;
+  top: 14px;
+  z-index: 10;
+  background: color-mix(in srgb, var(--elevated) 86%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 8px 12px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  color: var(--label-2);
+  pointer-events: auto;
+  flex-wrap: wrap;
+  max-width: calc(100% - 140px);
+}
+
+.gkg-hud-stats strong {
+  color: var(--label);
+  font-variant-numeric: tabular-nums;
+}
+
+.gkg-hud-controls {
+  position: absolute;
+  left: 14px;
+  bottom: 14px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: color-mix(in srgb, var(--elevated) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 5px;
+  box-shadow: var(--shadow-xs);
+}
+
+.gkg-ctrl-btn {
+  border: 0;
+  background: transparent;
+  color: var(--label-2);
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.gkg-ctrl-btn:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.gkg-zoom-pct {
+  font-size: 11.5px;
+  color: var(--label-2);
+  min-width: 38px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.gkg-hint {
+  position: absolute;
+  right: 14px;
+  bottom: 14px;
+  z-index: 8;
+  font-size: 11.5px;
+  color: var(--label-3);
+  background: color-mix(in srgb, var(--elevated) 82%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  padding: 5px 11px;
+  pointer-events: none;
+}
+
+/* Slide-over Inspector Drawer inside the Graph Stage */
+.gkg-drawer {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  bottom: 12px;
+  width: 380px;
+  max-width: calc(100% - 24px);
+  z-index: 20;
+  background: color-mix(in srgb, var(--elevated) 96%, transparent);
+  backdrop-filter: blur(16px);
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.gkg-drawer-head {
+  padding: 15px 16px 12px;
+  border-bottom: 1px solid var(--sep);
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.gkg-drawer-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--label);
+  line-height: 1.25;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.gkg-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gkg-mini-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  height: 44px;
+  padding: 6px 8px 4px;
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-radius: 10px;
+}
+
+.gkg-mini-bar-col {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  height: 100%;
+  justify-content: flex-end;
+}
+
+.gkg-mini-bar {
+  width: 100%;
+  max-width: 16px;
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(180deg, var(--blue), var(--purple));
+  min-height: 3px;
+}
+
+.gkg-layer-bar {
+  display: flex;
+  height: 8px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+  background: var(--fill);
+  gap: 2px;
+}
+
+.gkg-layer-seg.sem { background: var(--blue); }
+.gkg-layer-seg.epi { background: var(--purple); }
+.gkg-layer-seg.ref { background: var(--chart-5); }
+
+.gkg-neighbors {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.gkg-neighbor-btn {
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+  color: var(--label);
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: var(--r-pill);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.gkg-neighbor-btn:hover {
+  border-color: var(--blue);
+  color: var(--blue);
+}
+
+.gkg-mem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.gkg-mem-card {
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+  border-radius: 10px;
+  padding: 10px 12px;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: var(--label);
+  transition: border-color 0.14s ease;
+}
+
+.gkg-mem-card:hover {
+  border-color: var(--blue);
+}
+
+.gkg-mem-text {
+  font-size: 13px;
+  line-height: 1.48;
+  color: var(--label);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.gkg-mem-meta {
+  font-size: 11.5px;
+  color: var(--label-3);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.gkg-empty {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  color: var(--label-2);
+  padding: 24px;
+  text-align: center;
+}
+
+@media (max-width: 760px) {
+  .gkg-stage {
+    height: 520px;
+  }
+  .gkg-hint {
+    display: none;
+  }
+  .gkg-drawer {
+    left: 8px;
+    right: 8px;
+    bottom: 8px;
+    top: auto;
+    width: auto;
+    max-width: none;
+    height: 62%;
+  }
+  .gkg-hud-stats {
+    max-width: calc(100% - 28px);
+    font-size: 11.5px;
+    gap: 8px;
+  }
+}

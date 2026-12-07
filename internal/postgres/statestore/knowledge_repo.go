@@ -386,6 +386,59 @@ ORDER BY count(DISTINCT r.id) DESC, ev.name`, owner)
 	}
 	plRows.Close()
 
+	// 6b. Explicit parent-child hierarchy from entity_relations nests child projects/topics under their parent.
+	relRowsTree, err := tx.Query(ctx, `
+SELECT from_entity_id::text, to_entity_id::text
+FROM entity_relations
+WHERE owner_id = $1 AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')`, owner)
+	if err != nil {
+		return out, err
+	}
+	parentByChildID := map[string]string{}
+	for relRowsTree.Next() {
+		var fromID, toID string
+		if err := relRowsTree.Scan(&fromID, &toID); err != nil {
+			relRowsTree.Close()
+			return out, err
+		}
+		if _, exists := parentByChildID[fromID]; !exists {
+			parentByChildID[fromID] = toID
+		}
+	}
+	if err := relRowsTree.Err(); err != nil {
+		relRowsTree.Close()
+		return out, err
+	}
+	relRowsTree.Close()
+	if len(parentByChildID) > 0 {
+		projIdxByID := map[string]int{}
+		for i := range out.Projects {
+			if out.Projects[i].EntityID != "" {
+				projIdxByID[out.Projects[i].EntityID] = i
+			}
+		}
+		var topProjects []workspace.KnowledgeTreeEntry
+		nestedChildIDs := map[string]bool{}
+		for _, p := range out.Projects {
+			if pid, ok := parentByChildID[p.EntityID]; ok {
+				if pi, hasParent := projIdxByID[pid]; hasParent && pid != p.EntityID {
+					child := p
+					child.Path = "projects/" + out.Projects[pi].Name + "/" + child.Name + ".md"
+					out.Projects[pi].Children = append(out.Projects[pi].Children, child)
+					nestedChildIDs[p.EntityID] = true
+				}
+			}
+		}
+		if len(nestedChildIDs) > 0 {
+			for _, p := range out.Projects {
+				if !nestedChildIDs[p.EntityID] {
+					topProjects = append(topProjects, p)
+				}
+			}
+			out.Projects = topProjects
+		}
+	}
+
 	out.Stats.ProjectCount = len(out.Projects)
 	out.Stats.PeopleCount = len(out.People)
 	out.Stats.AreaCount = len(out.Areas)
@@ -694,6 +747,64 @@ LIMIT 14`, owner, claimIDs, key)
 	}
 	relRows.Close()
 
+	// 3b. Explicit parent, children, and hidden flag from entity_relations + disambiguation.
+	if out.Node.EntityID != "" {
+		var hiddenStr string
+		_ = tx.QueryRow(ctx, `
+SELECT coalesce(ev.disambiguation->>'hidden_in_graph', 'false')
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, out.Node.EntityID).Scan(&hiddenStr)
+		out.Hidden = hiddenStr == "true"
+
+		var pID, pKind, pName string
+		if err := tx.QueryRow(ctx, `
+SELECT er.id::text, ev.entity_type, ev.name
+FROM entity_relations rel
+JOIN memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.to_entity_id) AND er.state = 'active'
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE rel.owner_id = $1 AND rel.from_entity_id = $2::uuid AND rel.undone_at IS NULL
+  AND rel.relation_type IN ('belongs_to', 'part_of')
+ORDER BY rel.updated_at DESC
+LIMIT 1`, owner, out.Node.EntityID).Scan(&pID, &pKind, &pName); err == nil {
+			pKey := "entity:" + pID
+			if pKind == "place" {
+				pKey = "place:" + pID
+			}
+			out.Parent = &workspace.KnowledgeRelationEdge{Key: pKey, Kind: pKind, Name: pName, SharedCount: 1}
+		}
+
+		cRows, err := tx.Query(ctx, `
+SELECT er.id::text, ev.entity_type, ev.name
+FROM entity_relations rel
+JOIN memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.from_entity_id) AND er.state = 'active'
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE rel.owner_id = $1 AND rel.to_entity_id = $2::uuid AND rel.undone_at IS NULL
+  AND rel.relation_type IN ('belongs_to', 'part_of')
+ORDER BY ev.name
+LIMIT 24`, owner, out.Node.EntityID)
+		if err != nil {
+			return out, err
+		}
+		for cRows.Next() {
+			var cID, cKind, cName string
+			if err := cRows.Scan(&cID, &cKind, &cName); err != nil {
+				cRows.Close()
+				return out, err
+			}
+			cKey := "entity:" + cID
+			if cKind == "place" {
+				cKey = "place:" + cID
+			}
+			out.Children = append(out.Children, workspace.KnowledgeRelationEdge{Key: cKey, Kind: cKind, Name: cName, SharedCount: 1})
+		}
+		if err := cRows.Err(); err != nil {
+			cRows.Close()
+			return out, err
+		}
+		cRows.Close()
+	}
+
 	// 4. Related deadlines attached to these claims.
 	allDeadlines, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
 	if err != nil {
@@ -830,6 +941,37 @@ WHERE w.owner_id = $1 AND w.kind = 'project'`, owner)
 		}
 		pRows.Close()
 
+		// Pending governance proposal count for the toolbar badge.
+		_ = tx.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1 AND state = 'pending'`, owner).Scan(&out.PendingProposalCount)
+
+		// Active explicit ontology relations (belongs_to / part_of / related_to / works_on / located_in / teaches).
+		type rawRel struct {
+			fromID  string
+			toID    string
+			relType string
+		}
+		var explicitRels []rawRel
+		rRows, err := tx.Query(ctx, `
+SELECT from_entity_id::text, to_entity_id::text, relation_type
+FROM entity_relations
+WHERE owner_id = $1 AND undone_at IS NULL`, owner)
+		if err != nil {
+			return err
+		}
+		for rRows.Next() {
+			var rr rawRel
+			if err := rRows.Scan(&rr.fromID, &rr.toID, &rr.relType); err != nil {
+				rRows.Close()
+				return err
+			}
+			explicitRels = append(explicitRels, rr)
+		}
+		if err := rRows.Err(); err != nil {
+			rRows.Close()
+			return err
+		}
+		rRows.Close()
+
 		rows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, coalesce(rv.expressed_at, r.updated_at) AS ts
@@ -840,9 +982,18 @@ WITH current_claims AS MATERIALIZED (
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
     AND claim_source_is_current(r.owner_id, r.id, r.version, now())
 ),
+claim_conv AS MATERIALIZED (
+  SELECT DISTINCT ON (c.claim_id) c.claim_id, coalesce(sc.conversation_key, '') AS conv_key
+  FROM current_claims c
+  JOIN evidence e ON (e.owner_id, e.target_id, e.target_version) = ($1, c.claim_id, c.claim_version)
+  JOIN source_contexts sc ON (sc.owner_id, sc.source_id, sc.source_version) = ($1, e.source_id, e.source_version)
+  WHERE sc.conversation_key <> ''
+  ORDER BY c.claim_id, e.id
+),
 links AS (
   SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
-    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id, c.ts
+    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id,
+    coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
   JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
@@ -850,20 +1001,24 @@ links AS (
   WHERE ev.entity_type IN ('project', 'area', 'person', 'topic')
   UNION
   SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
-    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id, c.ts
+    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id,
+    coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
   JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('project', 'area', 'person', 'topic')
   UNION
   SELECT c.claim_id, 'place:' || er.id::text AS key, 'place' AS kind, er.id::text AS entity_id,
-    ev.name, '' AS work_item_id, c.ts
+    ev.name, '' AS work_item_id,
+    coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version) AND cm.role = 'place'
   JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
 )
-SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`, owner)
+SELECT l.claim_id::text, l.key, l.kind, l.entity_id, l.name, l.work_item_id, l.hidden, l.ts, coalesce(cc.conv_key, '')
+FROM links l
+LEFT JOIN claim_conv cc ON cc.claim_id = l.claim_id`, owner)
 		if err != nil {
 			return err
 		}
@@ -872,17 +1027,26 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 			node     workspace.KnowledgeGraphNode
 			latest   time.Time
 			claimSet map[string]bool
+			convSet  map[string]bool
 		}
 		nodesByKey := map[string]*nodeAcc{}
+		keyByEntityID := map[string]string{}
 		claimNodes := map[string][]string{}
 		claimSeen := map[string]map[string]bool{}
+		convNodes := map[string]map[string]bool{}
+		hiddenKeys := map[string]bool{}
 
 		for rows.Next() {
-			var cid, key, kind, eid, name, workItemID string
+			var cid, key, kind, eid, name, workItemID, convKey string
+			var hidden bool
 			var ts time.Time
-			if err := rows.Scan(&cid, &key, &kind, &eid, &name, &workItemID, &ts); err != nil {
+			if err := rows.Scan(&cid, &key, &kind, &eid, &name, &workItemID, &hidden, &ts, &convKey); err != nil {
 				rows.Close()
 				return err
+			}
+			if hidden {
+				hiddenKeys[key] = true
+				continue
 			}
 			acc := nodesByKey[key]
 			if acc == nil {
@@ -901,8 +1065,11 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 						n.OpenTasks = pi.openTasks
 					}
 				}
-				acc = &nodeAcc{node: n, latest: ts, claimSet: map[string]bool{}}
+				acc = &nodeAcc{node: n, latest: ts, claimSet: map[string]bool{}, convSet: map[string]bool{}}
 				nodesByKey[key] = acc
+				if _, exists := keyByEntityID[eid]; !exists || kind != "place" {
+					keyByEntityID[eid] = key
+				}
 			}
 			if ts.After(acc.latest) {
 				acc.latest = ts
@@ -918,12 +1085,48 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 				claimSeen[cid][key] = true
 				claimNodes[cid] = append(claimNodes[cid], key)
 			}
+			if convKey != "" {
+				acc.convSet[convKey] = true
+				if convNodes[convKey] == nil {
+					convNodes[convKey] = map[string]bool{}
+				}
+				convNodes[convKey][key] = true
+			}
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
 			return err
 		}
 		rows.Close()
+
+		out.HiddenCount = len(hiddenKeys)
+
+		// Apply explicit ontology hierarchy metadata (ParentKey / ParentName / ChildrenCount) across all active nodes.
+		type edgeKey struct{ a, b string }
+		hierarchyPairs := map[edgeKey]string{}
+		for _, rr := range explicitRels {
+			fk, fok := keyByEntityID[rr.fromID]
+			tk, tok := keyByEntityID[rr.toID]
+			if !fok || !tok || fk == tk {
+				continue
+			}
+			a, b := fk, tk
+			if a > b {
+				a, b = b, a
+			}
+			if _, exists := hierarchyPairs[edgeKey{a, b}]; !exists {
+				hierarchyPairs[edgeKey{a, b}] = rr.relType
+			}
+			if rr.relType == "belongs_to" || rr.relType == "part_of" {
+				child := nodesByKey[fk]
+				parent := nodesByKey[tk]
+				if child.node.ParentKey == "" {
+					child.node.ParentKey = parent.node.Key
+					child.node.ParentName = parent.node.Name
+					parent.node.ChildrenCount++
+				}
+			}
+		}
 
 		byKind := map[string][]*nodeAcc{}
 		for _, acc := range nodesByKey {
@@ -980,10 +1183,18 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 				selected[acc.node.Key] = acc
 			}
 		}
+		// Ensure parents of selected children are included so hierarchy arcs never dangle.
+		for _, acc := range selected {
+			if acc.node.ParentKey != "" && selected[acc.node.ParentKey] == nil {
+				if p := nodesByKey[acc.node.ParentKey]; p != nil {
+					selected[p.node.Key] = p
+				}
+			}
+		}
 		out.Truncated = len(nodesByKey) > len(selected)
 
-		type edgeKey struct{ a, b string }
-		edgeCounts := map[edgeKey]int{}
+		// Tier 2: Direct claim-level co-occurrence.
+		claimEdgeCounts := map[edgeKey]int{}
 		for _, keys := range claimNodes {
 			var filtered []string
 			for _, k := range keys {
@@ -1000,29 +1211,187 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 					if a > b {
 						a, b = b, a
 					}
-					edgeCounts[edgeKey{a, b}]++
+					claimEdgeCounts[edgeKey{a, b}]++
 				}
 			}
 		}
 
-		allEdges := make([]workspace.KnowledgeGraphEdge, 0, len(edgeCounts))
-		for ek, w := range edgeCounts {
-			allEdges = append(allEdges, workspace.KnowledgeGraphEdge{Source: ek.a, Target: ek.b, Weight: w})
+		// Tier 3: Conversation-level (source_contexts.conversation_key) co-occurrence.
+		// Connects entities discussed in the same conversation thread, eliminating false orphans.
+		convEdgeCounts := map[edgeKey]int{}
+		totalConvs := max(1, len(convNodes))
+		for _, keySet := range convNodes {
+			var filtered []string
+			for k := range keySet {
+				if selected[k] != nil {
+					filtered = append(filtered, k)
+				}
+			}
+			if len(filtered) < 2 || len(filtered) > 40 {
+				continue
+			}
+			for i := 0; i < len(filtered); i++ {
+				for j := i + 1; j < len(filtered); j++ {
+					a, b := filtered[i], filtered[j]
+					if a > b {
+						a, b = b, a
+					}
+					ka, kb := selected[a].node.Kind, selected[b].node.Kind
+					if ka == "area" && kb == "area" {
+						continue
+					}
+					convEdgeCounts[edgeKey{a, b}]++
+				}
+			}
 		}
-		sort.Slice(allEdges, func(i, j int) bool {
-			if allEdges[i].Weight != allEdges[j].Weight {
-				return allEdges[i].Weight > allEdges[j].Weight
+
+		// Assemble final 3-tier edges:
+		//  1) Explicit hierarchy edges (always kept)
+		//  2) Direct claim co-occurrence edges
+		//  3) High-specificity conversation edges + single-best orphan rescue edges
+		var hierarchyEdges []workspace.KnowledgeGraphEdge
+		var coEdges []workspace.KnowledgeGraphEdge
+		covered := map[edgeKey]bool{}
+		claimDegree := map[string]int{}
+
+		for ek, relType := range hierarchyPairs {
+			if selected[ek.a] == nil || selected[ek.b] == nil {
+				continue
 			}
-			if allEdges[i].Source != allEdges[j].Source {
-				return allEdges[i].Source < allEdges[j].Source
+			covered[ek] = true
+			w := max(3, claimEdgeCounts[ek]+convEdgeCounts[ek])
+			// Keep parent -> child direction consistent for rendering when belongs_to/part_of.
+			src, dst := ek.a, ek.b
+			if selected[ek.a].node.ParentKey == ek.b {
+				src, dst = ek.b, ek.a
+			} else if selected[ek.b].node.ParentKey == ek.a {
+				src, dst = ek.a, ek.b
 			}
-			return allEdges[i].Target < allEdges[j].Target
+			hierarchyEdges = append(hierarchyEdges, workspace.KnowledgeGraphEdge{
+				Source:       src,
+				Target:       dst,
+				Weight:       w,
+				Kind:         "hierarchy",
+				RelationType: relType,
+			})
+			claimDegree[src]++
+			claimDegree[dst]++
+		}
+
+		for ek, w := range claimEdgeCounts {
+			if covered[ek] {
+				continue
+			}
+			covered[ek] = true
+			coEdges = append(coEdges, workspace.KnowledgeGraphEdge{
+				Source: ek.a,
+				Target: ek.b,
+				Weight: w,
+				Kind:   "claim",
+			})
+			claimDegree[ek.a]++
+			claimDegree[ek.b]++
+		}
+
+		// Add strong conversation-level edges (>= 2 shared conversations, non-ubiquitous)
+		// plus rescue otherwise 0-degree nodes with their strongest conversation anchor!
+		type rescueCand struct {
+			partner string
+			score   float64
+			convs   int
+		}
+		bestRescue := map[string]rescueCand{}
+		for ek, sharedConvs := range convEdgeCounts {
+			if covered[ek] {
+				continue
+			}
+			accA, accB := selected[ek.a], selected[ek.b]
+			aConvs := max(1, len(accA.convSet))
+			bConvs := max(1, len(accB.convSet))
+			// Specificity score prefers specific courses/projects over broad global areas.
+			aRatio := float64(aConvs) / float64(totalConvs)
+			bRatio := float64(bConvs) / float64(totalConvs)
+			if sharedConvs >= 2 && aRatio < 0.35 && bRatio < 0.35 {
+				covered[ek] = true
+				coEdges = append(coEdges, workspace.KnowledgeGraphEdge{
+					Source: ek.a,
+					Target: ek.b,
+					Weight: sharedConvs,
+					Kind:   "conversation",
+				})
+				claimDegree[ek.a]++
+				claimDegree[ek.b]++
+				continue
+			}
+			// Track best anchor for orphan rescue (prefer specific courses/projects over generic labels or broad areas).
+			anchorBoost := func(kind, name string) float64 {
+				base := 1.0
+				switch kind {
+				case "project":
+					base = 2.6
+				case "area":
+					base = 1.3
+				case "person":
+					base = 1.2
+				}
+				if kind == "project" && isGenericDeliverableName(name) {
+					base *= 0.35
+				}
+				return base
+			}
+			scoreForA := float64(sharedConvs) * anchorBoost(accB.node.Kind, accB.node.Name) / (1.0 + float64(bConvs)*0.35)
+			if prev, ok := bestRescue[ek.a]; !ok || scoreForA > prev.score || (scoreForA == prev.score && ek.b < prev.partner) {
+				bestRescue[ek.a] = rescueCand{partner: ek.b, score: scoreForA, convs: sharedConvs}
+			}
+			scoreForB := float64(sharedConvs) * anchorBoost(accA.node.Kind, accA.node.Name) / (1.0 + float64(aConvs)*0.35)
+			if prev, ok := bestRescue[ek.b]; !ok || scoreForB > prev.score || (scoreForB == prev.score && ek.a < prev.partner) {
+				bestRescue[ek.b] = rescueCand{partner: ek.a, score: scoreForB, convs: sharedConvs}
+			}
+		}
+
+		for k := range selected {
+			if claimDegree[k] > 0 {
+				continue
+			}
+			if rc, ok := bestRescue[k]; ok && rc.convs >= 1 {
+				a, b := k, rc.partner
+				if a > b {
+					a, b = b, a
+				}
+				ek := edgeKey{a, b}
+				if !covered[ek] {
+					covered[ek] = true
+					coEdges = append(coEdges, workspace.KnowledgeGraphEdge{
+						Source: a,
+						Target: b,
+						Weight: rc.convs,
+						Kind:   "conversation",
+					})
+					claimDegree[a]++
+					claimDegree[b]++
+				}
+			}
+		}
+
+		sort.Slice(coEdges, func(i, j int) bool {
+			if coEdges[i].Weight != coEdges[j].Weight {
+				return coEdges[i].Weight > coEdges[j].Weight
+			}
+			if coEdges[i].Kind != coEdges[j].Kind {
+				return coEdges[i].Kind < coEdges[j].Kind
+			}
+			if coEdges[i].Source != coEdges[j].Source {
+				return coEdges[i].Source < coEdges[j].Source
+			}
+			return coEdges[i].Target < coEdges[j].Target
 		})
-		out.TotalEdges = len(allEdges)
+		out.HierarchyEdgeCount = len(hierarchyEdges)
+		out.TotalEdges = len(hierarchyEdges) + len(coEdges)
 		edgeCap := maxNodes * 3
-		if len(allEdges) > edgeCap {
-			allEdges = allEdges[:edgeCap]
+		if len(coEdges) > edgeCap {
+			coEdges = coEdges[:edgeCap]
 		}
+		allEdges := append(hierarchyEdges, coEdges...)
 		for _, e := range allEdges {
 			if e.Weight > out.MaxWeight {
 				out.MaxWeight = e.Weight
@@ -1034,6 +1403,9 @@ SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`,
 
 		nodes := make([]workspace.KnowledgeGraphNode, 0, len(selected))
 		for _, acc := range selected {
+			if acc.node.Degree == 0 {
+				out.OrphanCount++
+			}
 			nodes = append(nodes, acc.node)
 		}
 		sort.Slice(nodes, func(i, j int) bool {

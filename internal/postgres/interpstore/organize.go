@@ -278,6 +278,11 @@ func (a organizeSession) NextBatch(ctx context.Context, j worker.Job, version in
 		if len(batch.Memories) == 0 {
 			return kernel.Acknowledge(ctx, tx, j)
 		}
+		// Enrich each claim with its source conversation title and sibling course/project entities
+		// so organize can accurately disambiguate shorthand references (e.g. "A1", "作业", "报告").
+		if err := enrichOrganizeContextTx(ctx, tx, j.OwnerID, batch.Memories); err != nil {
+			return err
+		}
 		if err := a.store.organizeCompareHourlyTx(ctx, tx, "organize_hourly_limit"); err != nil {
 			return err
 		}
@@ -446,6 +451,11 @@ func resolveOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, it
 				return nil, err
 			}
 		}
+		if g.Parent != "" {
+			if err := linkOrganizeParentTx(ctx, tx, owner, id, g.Parent); err != nil {
+				return nil, err
+			}
+		}
 	}
 	for n, item := range items {
 		if !eligible[n] {
@@ -463,4 +473,123 @@ func resolveOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, it
 		}
 	}
 	return out, nil
+}
+
+func enrichOrganizeContextTx(ctx context.Context, tx pgx.Tx, owner memory.ID, memories []OrganizeMemory) error {
+	if len(memories) == 0 {
+		return nil
+	}
+	claimIDs := make([]string, 0, len(memories))
+	idxByClaim := make(map[string]int, len(memories))
+	for i, m := range memories {
+		id := string(m.Ref.ID)
+		claimIDs = append(claimIDs, id)
+		idxByClaim[id] = i
+	}
+	rows, err := tx.Query(ctx, `
+SELECT DISTINCT ON (e.target_id) e.target_id::text, coalesce(sv.title, ''), coalesce(sc.conversation_key, '')
+FROM evidence e
+LEFT JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (e.owner_id, e.source_id, e.source_version)
+LEFT JOIN source_contexts sc ON (sc.owner_id, sc.source_id, sc.source_version) = (e.owner_id, e.source_id, e.source_version)
+WHERE e.owner_id = $1 AND e.target_id = ANY($2::uuid[])
+ORDER BY e.target_id, (coalesce(sc.conversation_key, '') = ''), e.id`, string(owner), claimIDs)
+	if err != nil {
+		return err
+	}
+	convByClaim := map[string]string{}
+	convKeys := []string{}
+	seenConv := map[string]bool{}
+	for rows.Next() {
+		var cid, title, ckey string
+		if err := rows.Scan(&cid, &title, &ckey); err != nil {
+			rows.Close()
+			return err
+		}
+		if idx, ok := idxByClaim[cid]; ok && strings.TrimSpace(title) != "" {
+			memories[idx].SourceTitle = strings.TrimSpace(title)
+		}
+		if ckey != "" {
+			convByClaim[cid] = ckey
+			if !seenConv[ckey] {
+				seenConv[ckey] = true
+				convKeys = append(convKeys, ckey)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+
+	if len(convKeys) == 0 {
+		return nil
+	}
+	sibRows, err := tx.Query(ctx, `
+SELECT sc.conversation_key, ev.name, count(DISTINCT e.target_id) AS cnt
+FROM source_contexts sc
+JOIN evidence e ON (e.owner_id, e.source_id, e.source_version) = (sc.owner_id, sc.source_id, sc.source_version)
+JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (e.owner_id, e.target_id, e.target_version)
+JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id) AND er.state = 'active'
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE sc.owner_id = $1 AND sc.conversation_key = ANY($2::text[])
+  AND ev.entity_type IN ('project', 'area')
+GROUP BY sc.conversation_key, ev.entity_type, ev.name
+ORDER BY sc.conversation_key, (ev.entity_type <> 'project'), count(DISTINCT e.target_id) DESC, ev.name`, string(owner), convKeys)
+	if err != nil {
+		return err
+	}
+	sibByConv := map[string][]string{}
+	for sibRows.Next() {
+		var ckey, name string
+		var cnt int
+		if err := sibRows.Scan(&ckey, &name, &cnt); err != nil {
+			sibRows.Close()
+			return err
+		}
+		if len(sibByConv[ckey]) < 4 {
+			sibByConv[ckey] = append(sibByConv[ckey], name)
+		}
+	}
+	if err := sibRows.Err(); err != nil {
+		sibRows.Close()
+		return err
+	}
+	sibRows.Close()
+
+	for i, m := range memories {
+		if ckey := convByClaim[string(m.Ref.ID)]; ckey != "" {
+			if sibs := sibByConv[ckey]; len(sibs) > 0 {
+				memories[i].ContextEntities = sibs
+			}
+		}
+	}
+	return nil
+}
+
+func linkOrganizeParentTx(ctx context.Context, tx pgx.Tx, owner, childID memory.ID, parentName string) error {
+	parentName = strings.TrimSpace(parentName)
+	if parentName == "" || childID == "" {
+		return nil
+	}
+	var parentID memory.ID
+	for _, kind := range []string{"project", "area", "topic"} {
+		id, err := FindOrganizeGroupTx(ctx, tx, owner, kind, parentName)
+		if err != nil {
+			return err
+		}
+		if id != "" && id != childID {
+			parentID = id
+			break
+		}
+	}
+	if parentID == "" {
+		return nil
+	}
+	_, err := tx.Exec(ctx, `
+INSERT INTO entity_relations (owner_id, from_entity_id, to_entity_id, relation_type, origin, evidence_note, undone_at, updated_at)
+VALUES ($1, $2::uuid, $3::uuid, 'belongs_to', 'organize', 'organize_declared_parent', NULL, now())
+ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type)
+DO UPDATE SET undone_at = NULL, updated_at = now()`, string(owner), string(childID), string(parentID))
+	return err
 }

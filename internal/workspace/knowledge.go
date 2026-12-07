@@ -106,6 +106,9 @@ type KnowledgeMemoryItem struct {
 
 type KnowledgeNodeDossier struct {
 	Node              KnowledgeTreeEntry       `json:"node"`
+	Parent            *KnowledgeRelationEdge   `json:"parent,omitempty"`
+	Children          []KnowledgeRelationEdge  `json:"children,omitempty"`
+	Hidden            bool                     `json:"hidden,omitempty"`
 	EarliestAt        string                   `json:"earliestAt,omitempty"`
 	LatestAt          string                   `json:"latestAt,omitempty"`
 	LayerBreakdown    KnowledgeLayerBreakdown  `json:"layerBreakdown"`
@@ -120,33 +123,46 @@ type KnowledgeNodeDossier struct {
 
 // KnowledgeGraphNode is one entity node in the global interactive knowledge graph.
 type KnowledgeGraphNode struct {
-	Key       string `json:"key"`
-	Kind      string `json:"kind"` // project, area, person, place, topic
-	Name      string `json:"name"`
-	Count     int    `json:"count"`
-	Degree    int    `json:"degree"`
-	EntityID  string `json:"entityId,omitempty"`
-	ProjectID string `json:"projectId,omitempty"`
-	OpenTasks int    `json:"openTasks,omitempty"`
-	LatestAt  string `json:"latestAt,omitempty"`
+	Key           string `json:"key"`
+	Kind          string `json:"kind"` // project, area, person, place, topic
+	Name          string `json:"name"`
+	Count         int    `json:"count"`
+	Degree        int    `json:"degree"`
+	EntityID      string `json:"entityId,omitempty"`
+	ProjectID     string `json:"projectId,omitempty"`
+	OpenTasks     int    `json:"openTasks,omitempty"`
+	LatestAt      string `json:"latestAt,omitempty"`
+	ParentKey     string `json:"parentKey,omitempty"`
+	ParentName    string `json:"parentName,omitempty"`
+	ChildrenCount int    `json:"childrenCount,omitempty"`
+	Hidden        bool   `json:"hidden,omitempty"`
 }
 
-// KnowledgeGraphEdge is an undirected co-occurrence link between two entities sharing active memories.
+// KnowledgeGraphEdge is a semantic link between two entities:
+//   - "hierarchy": explicit belongs_to / part_of parent-child relationship
+//   - "claim": direct single-claim co-occurrence
+//   - "conversation": shared conversation thread (source_contexts.conversation_key) association
 type KnowledgeGraphEdge struct {
-	Source string `json:"source"`
-	Target string `json:"target"`
-	Weight int    `json:"weight"`
+	Source       string `json:"source"`
+	Target       string `json:"target"`
+	Weight       int    `json:"weight"`
+	Kind         string `json:"kind,omitempty"`         // hierarchy, claim, conversation
+	RelationType string `json:"relationType,omitempty"` // belongs_to, part_of, etc.
 }
 
 // KnowledgeGraph is the full-canvas network projection for the Library main view.
 type KnowledgeGraph struct {
-	Stats      KnowledgeStats       `json:"stats"`
-	Nodes      []KnowledgeGraphNode `json:"nodes"`
-	Edges      []KnowledgeGraphEdge `json:"edges"`
-	TotalNodes int                  `json:"totalNodes"`
-	TotalEdges int                  `json:"totalEdges"`
-	MaxWeight  int                  `json:"maxWeight"`
-	Truncated  bool                 `json:"truncated"`
+	Stats                KnowledgeStats       `json:"stats"`
+	Nodes                []KnowledgeGraphNode `json:"nodes"`
+	Edges                []KnowledgeGraphEdge `json:"edges"`
+	TotalNodes           int                  `json:"totalNodes"`
+	TotalEdges           int                  `json:"totalEdges"`
+	MaxWeight            int                  `json:"maxWeight"`
+	Truncated            bool                 `json:"truncated"`
+	HiddenCount          int                  `json:"hiddenCount,omitempty"`
+	OrphanCount          int                  `json:"orphanCount,omitempty"`
+	HierarchyEdgeCount   int                  `json:"hierarchyEdgeCount,omitempty"`
+	PendingProposalCount int                  `json:"pendingProposalCount,omitempty"`
 }
 
 // KnowledgeExportBundle carries raw owner data for domain-level Markdown repository zip export.

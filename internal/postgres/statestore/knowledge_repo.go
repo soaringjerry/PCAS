@@ -751,6 +751,303 @@ LIMIT 14`, owner, claimIDs, key)
 	return out, nil
 }
 
+// ReadKnowledgeGraph projects the full multi-entity co-occurrence network in one
+// fast read-only scan for the full-canvas interactive Library Knowledge Graph.
+func (s *State) ReadKnowledgeGraph(ctx context.Context, scope memory.Scope, maxNodes int) (workspace.KnowledgeGraph, error) {
+	out := workspace.KnowledgeGraph{
+		Nodes: []workspace.KnowledgeGraphNode{},
+		Edges: []workspace.KnowledgeGraphEdge{},
+	}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	if maxNodes <= 0 {
+		maxNodes = 95
+	}
+	if maxNodes < 20 {
+		maxNodes = 20
+	}
+	if maxNodes > 180 {
+		maxNodes = 180
+	}
+	owner := string(scope.OwnerID)
+
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		if err := tx.QueryRow(ctx, `
+WITH active_claims AS (
+  SELECT r.id, c.memory_layer
+  FROM memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+)
+SELECT
+  (SELECT count(*) FROM active_claims),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'semantic'),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'episodic'),
+  (SELECT count(*) FROM active_claims WHERE memory_layer = 'reference'),
+  (SELECT count(*) FROM sources s JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active')`, owner).Scan(
+			&out.Stats.TotalMemories,
+			&out.Stats.SemanticCount,
+			&out.Stats.EpisodicCount,
+			&out.Stats.ReferenceCount,
+			&out.Stats.SourceCount,
+		); err != nil {
+			return err
+		}
+
+		type projInfo struct {
+			id        string
+			openTasks int
+		}
+		projByID := map[string]int{}
+		projByName := map[string]projInfo{}
+		pRows, err := tx.Query(ctx, `
+SELECT w.id::text, lower(trim(w.title)),
+  (SELECT count(*) FROM work_items t WHERE t.owner_id = w.owner_id AND t.kind = 'task' AND t.project_id = w.id AND t.status IN ('todo','doing','waiting'))
+FROM work_items w
+WHERE w.owner_id = $1 AND w.kind = 'project'`, owner)
+		if err != nil {
+			return err
+		}
+		for pRows.Next() {
+			var id, lowName string
+			var openTasks int
+			if err := pRows.Scan(&id, &lowName, &openTasks); err != nil {
+				pRows.Close()
+				return err
+			}
+			projByID[id] = openTasks
+			if lowName != "" {
+				projByName[lowName] = projInfo{id: id, openTasks: openTasks}
+			}
+		}
+		if err := pRows.Err(); err != nil {
+			pRows.Close()
+			return err
+		}
+		pRows.Close()
+
+		rows, err := tx.Query(ctx, `
+WITH current_claims AS MATERIALIZED (
+  SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, coalesce(rv.expressed_at, r.updated_at) AS ts
+  FROM memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+),
+links AS (
+  SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
+    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id, c.ts
+  FROM current_claims c
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE ev.entity_type IN ('project', 'area', 'person', 'topic')
+  UNION
+  SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
+    ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id, c.ts
+  FROM current_claims c
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('project', 'area', 'person', 'topic')
+  UNION
+  SELECT c.claim_id, 'place:' || er.id::text AS key, 'place' AS kind, er.id::text AS entity_id,
+    ev.name, '' AS work_item_id, c.ts
+  FROM current_claims c
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version) AND cm.role = 'place'
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+)
+SELECT claim_id::text, key, kind, entity_id, name, work_item_id, ts FROM links`, owner)
+		if err != nil {
+			return err
+		}
+
+		type nodeAcc struct {
+			node     workspace.KnowledgeGraphNode
+			latest   time.Time
+			claimSet map[string]bool
+		}
+		nodesByKey := map[string]*nodeAcc{}
+		claimNodes := map[string][]string{}
+		claimSeen := map[string]map[string]bool{}
+
+		for rows.Next() {
+			var cid, key, kind, eid, name, workItemID string
+			var ts time.Time
+			if err := rows.Scan(&cid, &key, &kind, &eid, &name, &workItemID, &ts); err != nil {
+				rows.Close()
+				return err
+			}
+			acc := nodesByKey[key]
+			if acc == nil {
+				n := workspace.KnowledgeGraphNode{
+					Key:      key,
+					Kind:     kind,
+					Name:     name,
+					EntityID: eid,
+				}
+				if kind == "project" {
+					if workItemID != "" {
+						n.ProjectID = workItemID
+						n.OpenTasks = projByID[workItemID]
+					} else if pi, ok := projByName[strings.ToLower(strings.TrimSpace(name))]; ok {
+						n.ProjectID = pi.id
+						n.OpenTasks = pi.openTasks
+					}
+				}
+				acc = &nodeAcc{node: n, latest: ts, claimSet: map[string]bool{}}
+				nodesByKey[key] = acc
+			}
+			if ts.After(acc.latest) {
+				acc.latest = ts
+			}
+			if !acc.claimSet[cid] {
+				acc.claimSet[cid] = true
+				acc.node.Count++
+			}
+			if claimSeen[cid] == nil {
+				claimSeen[cid] = map[string]bool{}
+			}
+			if !claimSeen[cid][key] {
+				claimSeen[cid][key] = true
+				claimNodes[cid] = append(claimNodes[cid], key)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		rows.Close()
+
+		byKind := map[string][]*nodeAcc{}
+		for _, acc := range nodesByKey {
+			acc.node.LatestAt = acc.latest.UTC().Format(time.RFC3339)
+			byKind[acc.node.Kind] = append(byKind[acc.node.Kind], acc)
+		}
+		for k := range byKind {
+			sort.Slice(byKind[k], func(i, j int) bool {
+				if byKind[k][i].node.Count != byKind[k][j].node.Count {
+					return byKind[k][i].node.Count > byKind[k][j].node.Count
+				}
+				return byKind[k][i].node.Name < byKind[k][j].node.Name
+			})
+		}
+
+		out.Stats.ProjectCount = len(byKind["project"])
+		out.Stats.AreaCount = len(byKind["area"])
+		out.Stats.PeopleCount = len(byKind["person"])
+		out.Stats.PlaceCount = len(byKind["place"])
+		out.Stats.TopicCount = len(byKind["topic"])
+		out.Stats.EntityCount = len(nodesByKey)
+		out.TotalNodes = len(nodesByKey)
+
+		selected := map[string]*nodeAcc{}
+		takeFrom := func(kind string, quota int) {
+			list := byKind[kind]
+			for i := 0; i < len(list) && i < quota && len(selected) < maxNodes; i++ {
+				selected[list[i].node.Key] = list[i]
+			}
+		}
+		takeFrom("area", max(8, maxNodes/6))
+		takeFrom("project", max(18, maxNodes/3))
+		takeFrom("person", max(14, maxNodes/5))
+		takeFrom("place", max(10, maxNodes/7))
+		takeFrom("topic", maxNodes-len(selected))
+
+		if len(selected) < maxNodes && len(selected) < len(nodesByKey) {
+			var rest []*nodeAcc
+			for k, acc := range nodesByKey {
+				if selected[k] == nil {
+					rest = append(rest, acc)
+				}
+			}
+			sort.Slice(rest, func(i, j int) bool {
+				if rest[i].node.Count != rest[j].node.Count {
+					return rest[i].node.Count > rest[j].node.Count
+				}
+				return rest[i].node.Name < rest[j].node.Name
+			})
+			for _, acc := range rest {
+				if len(selected) >= maxNodes {
+					break
+				}
+				selected[acc.node.Key] = acc
+			}
+		}
+		out.Truncated = len(nodesByKey) > len(selected)
+
+		type edgeKey struct{ a, b string }
+		edgeCounts := map[edgeKey]int{}
+		for _, keys := range claimNodes {
+			var filtered []string
+			for _, k := range keys {
+				if selected[k] != nil {
+					filtered = append(filtered, k)
+				}
+			}
+			if len(filtered) < 2 {
+				continue
+			}
+			for i := 0; i < len(filtered); i++ {
+				for j := i + 1; j < len(filtered); j++ {
+					a, b := filtered[i], filtered[j]
+					if a > b {
+						a, b = b, a
+					}
+					edgeCounts[edgeKey{a, b}]++
+				}
+			}
+		}
+
+		allEdges := make([]workspace.KnowledgeGraphEdge, 0, len(edgeCounts))
+		for ek, w := range edgeCounts {
+			allEdges = append(allEdges, workspace.KnowledgeGraphEdge{Source: ek.a, Target: ek.b, Weight: w})
+		}
+		sort.Slice(allEdges, func(i, j int) bool {
+			if allEdges[i].Weight != allEdges[j].Weight {
+				return allEdges[i].Weight > allEdges[j].Weight
+			}
+			if allEdges[i].Source != allEdges[j].Source {
+				return allEdges[i].Source < allEdges[j].Source
+			}
+			return allEdges[i].Target < allEdges[j].Target
+		})
+		out.TotalEdges = len(allEdges)
+		edgeCap := maxNodes * 3
+		if len(allEdges) > edgeCap {
+			allEdges = allEdges[:edgeCap]
+		}
+		for _, e := range allEdges {
+			if e.Weight > out.MaxWeight {
+				out.MaxWeight = e.Weight
+			}
+			selected[e.Source].node.Degree++
+			selected[e.Target].node.Degree++
+		}
+		out.Edges = allEdges
+
+		nodes := make([]workspace.KnowledgeGraphNode, 0, len(selected))
+		for _, acc := range selected {
+			nodes = append(nodes, acc.node)
+		}
+		sort.Slice(nodes, func(i, j int) bool {
+			if nodes[i].Count != nodes[j].Count {
+				return nodes[i].Count > nodes[j].Count
+			}
+			return nodes[i].Name < nodes[j].Name
+		})
+		out.Nodes = nodes
+		return nil
+	})
+	return out, err
+}
+
 func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (workspace.KnowledgeExportBundle, error) {
 	out := workspace.KnowledgeExportBundle{
 		ExportedAt:   time.Now().UTC().Format(time.RFC3339),

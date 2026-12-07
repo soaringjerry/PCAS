@@ -79,6 +79,17 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 		mux.HandleFunc("GET /v1/workspace/knowledge/tree", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
 			return kr.ReadKnowledgeTree(r.Context(), scope)
 		}))
+		mux.HandleFunc("GET /v1/workspace/knowledge/graph", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+			limit := 95
+			if raw := r.URL.Query().Get("limit"); raw != "" {
+				n, err := strconv.Atoi(raw)
+				if err != nil || n < 20 || n > 180 {
+					return nil, memory.ErrInvalid
+				}
+				limit = n
+			}
+			return kr.ReadKnowledgeGraph(r.Context(), scope, limit)
+		}))
 		mux.HandleFunc("GET /v1/workspace/knowledge/node", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
 			key := r.URL.Query().Get("key")
 			if key == "" {

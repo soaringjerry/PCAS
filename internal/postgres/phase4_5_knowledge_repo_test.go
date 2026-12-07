@@ -193,4 +193,16 @@ func TestPhase45KnowledgeRepoTreeNodeAndExport(t *testing.T) {
 			t.Fatalf("missing %s in zip; got %s", want, strings.Join(got, ", "))
 		}
 	}
+
+	// Verify ReadKnowledgeGraph returns the full co-occurrence constellation across projects, people, areas, places, topics.
+	graph, err := s.ReadKnowledgeGraph(ctx, scope, 95)
+	if err != nil {
+		t.Fatalf("ReadKnowledgeGraph: %v", err)
+	}
+	if len(graph.Nodes) < 4 || len(graph.Edges) < 3 {
+		t.Fatalf("expected >=4 graph nodes and >=3 co-occurrence edges, got nodes=%d edges=%d", len(graph.Nodes), len(graph.Edges))
+	}
+	if graph.Stats.TotalMemories < 2 || graph.MaxWeight < 1 {
+		t.Fatalf("unexpected graph stats: %+v maxWeight=%d", graph.Stats, graph.MaxWeight)
+	}
 }

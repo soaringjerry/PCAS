@@ -11,6 +11,7 @@ import (
 type KnowledgeRepoReader interface {
 	ReadKnowledgeTree(context.Context, memory.Scope) (KnowledgeTree, error)
 	ReadKnowledgeNode(context.Context, memory.Scope, string, int) (KnowledgeNodeDossier, error)
+	ReadKnowledgeGraph(context.Context, memory.Scope, int) (KnowledgeGraph, error)
 	ReadKnowledgeExport(context.Context, memory.Scope) (KnowledgeExportBundle, error)
 }
 
@@ -115,6 +116,37 @@ type KnowledgeNodeDossier struct {
 	Memories          []KnowledgeMemoryItem    `json:"memories"`
 	TotalMemories     int                      `json:"totalMemories"`
 	HasMore           bool                     `json:"hasMore"`
+}
+
+// KnowledgeGraphNode is one entity node in the global interactive knowledge graph.
+type KnowledgeGraphNode struct {
+	Key       string `json:"key"`
+	Kind      string `json:"kind"` // project, area, person, place, topic
+	Name      string `json:"name"`
+	Count     int    `json:"count"`
+	Degree    int    `json:"degree"`
+	EntityID  string `json:"entityId,omitempty"`
+	ProjectID string `json:"projectId,omitempty"`
+	OpenTasks int    `json:"openTasks,omitempty"`
+	LatestAt  string `json:"latestAt,omitempty"`
+}
+
+// KnowledgeGraphEdge is an undirected co-occurrence link between two entities sharing active memories.
+type KnowledgeGraphEdge struct {
+	Source string `json:"source"`
+	Target string `json:"target"`
+	Weight int    `json:"weight"`
+}
+
+// KnowledgeGraph is the full-canvas network projection for the Library main view.
+type KnowledgeGraph struct {
+	Stats      KnowledgeStats       `json:"stats"`
+	Nodes      []KnowledgeGraphNode `json:"nodes"`
+	Edges      []KnowledgeGraphEdge `json:"edges"`
+	TotalNodes int                  `json:"totalNodes"`
+	TotalEdges int                  `json:"totalEdges"`
+	MaxWeight  int                  `json:"maxWeight"`
+	Truncated  bool                 `json:"truncated"`
 }
 
 // KnowledgeExportBundle carries raw owner data for domain-level Markdown repository zip export.

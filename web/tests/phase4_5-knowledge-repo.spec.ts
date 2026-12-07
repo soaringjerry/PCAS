@@ -164,6 +164,28 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
     return route.fulfill({ status: found ? 200 : 404, json: found ?? { error: 'not_found' } })
   })
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/tree', (route) => route.fulfill({ json: treeFixture }))
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/graph', (route) =>
+    route.fulfill({
+      json: {
+        stats: treeFixture.stats,
+        nodes: [
+          { key: 'entity:e-proj-1', kind: 'project', name: '画册工作室', count: 2, degree: 2, entityId: 'e-proj-1', projectId: 'proj-work-1', openTasks: 2 },
+          { key: 'entity:e-person-1', kind: 'person', name: '林栖', count: 1, degree: 2, entityId: 'e-person-1' },
+          { key: 'entity:e-area-1', kind: 'area', name: '设计', count: 1, degree: 1, entityId: 'e-area-1' },
+          { key: 'place:e-place-1', kind: 'place', name: '中央图书馆', count: 1, degree: 1, entityId: 'e-place-1' },
+        ],
+        edges: [
+          { source: 'entity:e-proj-1', target: 'entity:e-person-1', weight: 2 },
+          { source: 'entity:e-proj-1', target: 'entity:e-area-1', weight: 1 },
+          { source: 'entity:e-person-1', target: 'place:e-place-1', weight: 1 },
+        ],
+        totalNodes: 4,
+        totalEdges: 3,
+        maxWeight: 2,
+        truncated: false,
+      },
+    }),
+  )
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/node', (route) => {
     const key = new URL(route.request().url()).searchParams.get('key') ?? ''
     const data = dossiers[key]
@@ -175,7 +197,30 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
   })
 
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.goto('/library')
+
+  // 1. Clicking top-nav 资料库 opens the Big Global Knowledge Graph (/library?tab=graph) as the main view!
+  await page.goto('/library?tab=graph')
+  await expect(page.getByRole('img', { name: '全景交互知识图谱' })).toBeVisible()
+  await expect(page.locator('.gkg-node')).toHaveCount(4)
+
+  // Search node & fly-to -> opens slide-over dossier drawer with studio link & memories
+  await page.getByLabel('搜索图谱节点').fill('画册')
+  await page.locator('.gkg-search-hit').first().click()
+  await expect(page.getByRole('complementary', { name: '节点知识档案' })).toBeVisible()
+  await expect(page.locator('.gkg-drawer').getByRole('link', { name: /打开工作室/ })).toHaveAttribute('href', '/t/proj-work-1')
+
+  // Fullscreen toggle works cleanly
+  await page.getByRole('button', { name: '沉浸全屏' }).click()
+  await expect(page.locator('.gkg-shell.fullscreen')).toBeVisible()
+  await page.getByRole('button', { name: '退出全屏' }).click()
+
+  // Mobile 390px zero horizontal overflow on graph main view
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+
+  // 2. Switch to Knowledge Repo view on desktop and verify all tree & dossier flows
+  await page.setViewportSize({ width: 1440, height: 900 })
   await page.getByRole('radio', { name: '知识仓库' }).click()
 
   // Verify visual overview + tree + default project dossier + studio link

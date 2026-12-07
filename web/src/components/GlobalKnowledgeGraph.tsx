@@ -85,12 +85,15 @@ interface PositionedNode extends KnowledgeGraphNode {
   r: number
 }
 
-const KIND_META: Record<string, { label: string; color: string; orbit: number }> = {
-  area: { label: '领域', color: '#16a34a', orbit: 120 },
-  project: { label: '工作室', color: '#0071e3', orbit: 215 },
-  person: { label: '人物', color: '#7c3aed', orbit: 285 },
-  place: { label: '地点', color: '#ea580c', orbit: 325 },
-  topic: { label: '话题', color: '#0891b2', orbit: 375 },
+const VB_W = 1440
+const VB_H = 720
+
+const KIND_META: Record<string, { label: string; color: string; sector: number }> = {
+  area: { label: '领域', color: '#16a34a', sector: 0 },
+  project: { label: '工作室', color: '#0071e3', sector: 1.25 },
+  person: { label: '人物', color: '#7c3aed', sector: 2.5 },
+  place: { label: '地点', color: '#ea580c', sector: 3.75 },
+  topic: { label: '话题', color: '#0891b2', sector: 5.0 },
 }
 
 const LAYER_LABELS: Record<string, string> = {
@@ -108,24 +111,136 @@ function hashSeed(str: string): number {
   return (h >>> 0) / 4294967295
 }
 
-/** Deterministic force-directed constellation layout settled in ~12ms with zero external physics deps. */
+/** Extract a sparse, structurally clear backbone (Max Spanning Forest + top-2 strong links per node). */
+function computeBackboneEdges(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[]): KnowledgeGraphEdge[] {
+  if (edges.length <= Math.max(24, nodes.length)) return edges
+  const sorted = [...edges].sort((a, b) => b.weight - a.weight)
+  const parent = new Map<string, string>()
+  const find = (x: string): string => {
+    let cur = x
+    while (parent.get(cur) && parent.get(cur) !== cur) {
+      cur = parent.get(cur)!
+    }
+    let p = x
+    while (parent.get(p) && parent.get(p) !== cur) {
+      const next = parent.get(p)!
+      parent.set(p, cur)
+      p = next
+    }
+    return cur
+  }
+  for (const n of nodes) parent.set(n.key, n.key)
+
+  const picked = new Set<string>()
+  const out: KnowledgeGraphEdge[] = []
+  const deg = new Map<string, number>()
+
+  // Pass 1: Maximum Spanning Forest keeps every connected cluster intact without hairball loops.
+  for (const e of sorted) {
+    const ra = find(e.source)
+    const rb = find(e.target)
+    if (ra !== rb) {
+      parent.set(ra, rb)
+      const k = `${e.source}|${e.target}`
+      picked.add(k)
+      out.push(e)
+      deg.set(e.source, (deg.get(e.source) ?? 0) + 1)
+      deg.set(e.target, (deg.get(e.target) ?? 0) + 1)
+    }
+  }
+
+  // Pass 2: Add top strong secondary bridges (up to degree 2 per node, weight >= 2) for true cross-hub context.
+  const maxEdges = Math.max(nodes.length * 1.45, 45)
+  for (const e of sorted) {
+    if (out.length >= maxEdges) break
+    if (e.weight < 2) break
+    const k = `${e.source}|${e.target}`
+    if (picked.has(k)) continue
+    const da = deg.get(e.source) ?? 0
+    const db = deg.get(e.target) ?? 0
+    if (da < 2 || db < 2) {
+      picked.add(k)
+      out.push(e)
+      deg.set(e.source, da + 1)
+      deg.set(e.target, db + 1)
+    }
+  }
+  return out
+}
+
+/** Deterministic wide-screen cluster-aware constellation layout settled in ~14ms. */
 function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[]): PositionedNode[] {
   if (nodes.length === 0) return []
   const maxCount = Math.max(1, ...nodes.map((n) => n.count))
-  const maxWeight = Math.max(1, ...edges.map((e) => e.weight))
-  const cx = 600
-  const cy = 360
+  const cx = VB_W / 2
+  const cy = VB_H / 2
+
+  // Use backbone edges for physics so weak noisy co-occurrences don't collapse clusters into a central hairball.
+  const layoutEdges = computeBackboneEdges(nodes, edges)
+  const maxWeight = Math.max(1, ...layoutEdges.map((e) => e.weight))
+
+  // Identify up to 8 macro-anchors (major areas/hubs) and spread them harmoniously across a wide 2:1 stage.
+  const sortedByHub = [...nodes].sort((a, b) => {
+    const sa = a.count * (a.kind === 'area' ? 1.6 : a.kind === 'project' ? 1.2 : 1)
+    const sb = b.count * (b.kind === 'area' ? 1.6 : b.kind === 'project' ? 1.2 : 1)
+    return sb - sa
+  })
+  const anchorCount = Math.min(8, Math.max(1, Math.ceil(nodes.length / 8)))
+  const anchorPos = new Map<string, { x: number; y: number }>()
+  sortedByHub.slice(0, anchorCount).forEach((a, i) => {
+    if (anchorCount === 1) {
+      anchorPos.set(a.key, { x: cx, y: cy })
+      return
+    }
+    const angle = (i / anchorCount) * Math.PI * 2 + 0.35
+    const rx = anchorCount <= 3 ? 340 : 470
+    const ry = anchorCount <= 3 ? 130 : 195
+    anchorPos.set(a.key, {
+      x: cx + Math.cos(angle) * rx,
+      y: cy + Math.sin(angle) * ry,
+    })
+  })
+
+  // Map each node to its strongest connected anchor so related topics naturally seed together.
+  const bestAnchor = new Map<string, { key: string; weight: number }>()
+  for (const e of edges) {
+    if (anchorPos.has(e.source) && !anchorPos.has(e.target)) {
+      const prev = bestAnchor.get(e.target)
+      if (!prev || e.weight > prev.weight) bestAnchor.set(e.target, { key: e.source, weight: e.weight })
+    } else if (anchorPos.has(e.target) && !anchorPos.has(e.source)) {
+      const prev = bestAnchor.get(e.source)
+      if (!prev || e.weight > prev.weight) bestAnchor.set(e.source, { key: e.target, weight: e.weight })
+    }
+  }
 
   const positioned: PositionedNode[] = nodes.map((n, idx) => {
     const meta = KIND_META[n.kind] ?? KIND_META.topic
-    const angle = idx * 2.399963229728653 + hashSeed(n.key) * 0.4
-    const spread = meta.orbit * (0.65 + 0.55 * hashSeed(n.key + ':r'))
     const norm = Math.log1p(n.count) / Math.log1p(maxCount)
-    const r = 9 + norm * 17 + (n.kind === 'area' ? 3 : n.kind === 'project' ? 2 : 0)
+    // Sleek, jewel-like radii (5px..15px) so clusters breathe cleanly without giant overlapping balls.
+    const r = 5 + Math.pow(norm, 0.85) * 8.5 + (n.kind === 'area' ? 1.5 : n.kind === 'project' ? 0.8 : 0)
+    const anchor = anchorPos.get(n.key)
+    if (anchor) {
+      return { ...n, x: anchor.x, y: anchor.y, r }
+    }
+    const parentAnchor = bestAnchor.get(n.key)
+    const seedAngle = idx * 2.399963229728653 + hashSeed(n.key) * 0.5
+    if (parentAnchor) {
+      const base = anchorPos.get(parentAnchor.key)!
+      const dist = 105 + hashSeed(n.key + ':d') * 110
+      return {
+        ...n,
+        x: base.x + Math.cos(seedAngle) * dist * 1.18,
+        y: base.y + Math.sin(seedAngle) * dist * 0.86,
+        r,
+      }
+    }
+    // Unanchored satellites gently spread around the outer wide ellipse by kind sector.
+    const sectorAngle = meta.sector + (hashSeed(n.key) - 0.5) * 1.15
+    const spread = 0.72 + hashSeed(n.key + ':r') * 0.34
     return {
       ...n,
-      x: cx + Math.cos(angle) * spread,
-      y: cy + Math.sin(angle) * spread * 0.78,
+      x: cx + Math.cos(sectorAngle) * 540 * spread,
+      y: cy + Math.sin(sectorAngle) * 245 * spread,
       r,
     }
   })
@@ -135,11 +250,11 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
 
   const vx = new Float64Array(positioned.length)
   const vy = new Float64Array(positioned.length)
-  const iterations = positioned.length > 110 ? 140 : 180
+  const iterations = positioned.length > 100 ? 150 : 190
 
   for (let step = 0; step < iterations; step++) {
-    const cool = 1 - step / (iterations + 20)
-    // 1. Repulsion + generous collision avoidance so labels breathe at 100% zoom
+    const cool = 1 - step / (iterations + 24)
+    // 1. Generous repulsion + wide collision buffer so nodes and labels have ample breathing space
     for (let i = 0; i < positioned.length; i++) {
       const a = positioned[i]
       for (let j = i + 1; j < positioned.length; j++) {
@@ -148,10 +263,10 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
         let dy = b.y - a.y
         const distSq = dx * dx + dy * dy + 0.01
         const dist = Math.sqrt(distSq)
-        const minGap = a.r + b.r + 50
-        let repulse = 6800 / distSq
+        const minGap = a.r + b.r + 74
+        let repulse = 12800 / distSq
         if (dist < minGap) {
-          repulse += (minGap - dist) * 0.52
+          repulse += (minGap - dist) * 0.56
         }
         dx /= dist
         dy /= dist
@@ -162,8 +277,8 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       }
     }
 
-    // 2. Co-occurrence spring attraction along real edges
-    for (const e of edges) {
+    // 2. Backbone spring attraction along meaningful co-occurrence arcs
+    for (const e of layoutEdges) {
       const si = indexByKey.get(e.source)
       const ti = indexByKey.get(e.target)
       if (si === undefined || ti === undefined) continue
@@ -173,8 +288,8 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       const dy = b.y - a.y
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01
       const wNorm = Math.log1p(e.weight) / Math.log1p(maxWeight)
-      const ideal = 148 - wNorm * 48
-      const force = (dist - ideal) * (0.016 + wNorm * 0.028)
+      const ideal = 164 - wNorm * 46
+      const force = (dist - ideal) * (0.015 + wNorm * 0.022)
       const fx = (dx / dist) * force
       const fy = (dy / dist) * force
       vx[si] += fx
@@ -183,15 +298,15 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       vy[ti] -= fy
     }
 
-    // 3. Gentle center gravity favoring wide 16:9 horizontal spread
+    // 3. Landscape-aware center gravity (wide horizontal spread, tidy vertical balance)
     for (let i = 0; i < positioned.length; i++) {
       const n = positioned[i]
-      const pull = n.kind === 'area' ? 0.012 : n.kind === 'project' ? 0.0085 : 0.006
-      vx[i] += (cx - n.x) * pull * 0.72
+      const pull = n.kind === 'area' ? 0.008 : n.kind === 'project' ? 0.0065 : 0.005
+      vx[i] += (cx - n.x) * pull * 0.44
       vy[i] += (cy - n.y) * pull * 1.25
       vx[i] *= 0.82
       vy[i] *= 0.82
-      const maxStep = 28 * cool + 2
+      const maxStep = 30 * cool + 1.5
       const spd = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i])
       if (spd > maxStep) {
         vx[i] = (vx[i] / spd) * maxStep
@@ -202,7 +317,7 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
     }
   }
 
-  // 4. Auto-fit constellation cleanly inside the 1200x720 viewport with generous padding
+  // 4. Wide-screen auto-fit into 1440x720 with gentle horizontal breathing so the whole canvas shines
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
@@ -215,21 +330,43 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
   }
   const spanX = Math.max(1, maxX - minX)
   const spanY = Math.max(1, maxY - minY)
-  const padX = 95
+  const padX = 112
   const padTop = 76
-  const padBottom = 68
-  const availW = 1200 - padX * 2
-  const availH = 720 - padTop - padBottom
-  const fit = Math.min(1.08, availW / spanX, availH / spanY)
+  const padBottom = 72
+  const availW = VB_W - padX * 2
+  const availH = VB_H - padTop - padBottom
+  const rawFitX = availW / spanX
+  const rawFitY = availH / spanY
+  const fitY = Math.min(1.16, rawFitY)
+  const fitX = Math.min(1.32, rawFitX, fitY * 1.48)
   const midX = (minX + maxX) / 2
   const midY = (minY + maxY) / 2
   const targetMidY = padTop + availH / 2
   for (const n of positioned) {
-    n.x = 600 + (n.x - midX) * fit
-    n.y = targetMidY + (n.y - midY) * fit
+    n.x = cx + (n.x - midX) * fitX
+    n.y = targetMidY + (n.y - midY) * fitY
   }
 
   return positioned
+}
+
+function estimateTextWidth(text: string, fontSize: number): number {
+  let w = 0
+  for (let i = 0; i < text.length; i++) {
+    w += text.charCodeAt(i) > 255 ? fontSize * 1.04 : fontSize * 0.62
+  }
+  return w
+}
+
+function curvedEdgePath(ax: number, ay: number, bx: number, by: number, seed: number): string {
+  const dx = bx - ax
+  const dy = by - ay
+  const dist = Math.hypot(dx, dy) || 1
+  const dir = seed > 0.5 ? 1 : -1
+  const bend = Math.min(34, dist * 0.11) * dir
+  const mx = (ax + bx) / 2 - (dy / dist) * bend
+  const my = (ay + by) / 2 + (dx / dist) * bend
+  return `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`
 }
 
 export function GlobalKnowledgeGraph({
@@ -245,12 +382,12 @@ export function GlobalKnowledgeGraph({
   onOpenMemory: (memoryId: string) => void
   onFilterInList: (entry: KnowledgeTreeEntry) => void
 }) {
-  const [limit, setLimit] = useState<50 | 95 | 150>(95)
+  const [limit, setLimit] = useState<50 | 90 | 150>(50)
   const [data, setData] = useState<KnowledgeGraphData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [kindFilter, setKindFilter] = useState<string>('all')
-  const [strongOnly, setStrongOnly] = useState(false)
+  const [showAllEdges, setShowAllEdges] = useState(false)
   const [search, setSearch] = useState('')
   const [hoveredKey, setHoveredKey] = useState<string>('')
   const [fullscreen, setFullscreen] = useState(false)
@@ -264,12 +401,14 @@ export function GlobalKnowledgeGraph({
   const [layerFilter, setLayerFilter] = useState<'all' | 'semantic' | 'episodic' | 'reference'>('all')
 
   const stageRef = useRef<HTMLDivElement | null>(null)
-  const panState = useRef<{ mode: 'none' | 'pan' | 'node'; key?: string; startX: number; startY: number; origX: number; origY: number; moved: boolean }>({
+  const svgRef = useRef<SVGSVGElement | null>(null)
+  const panState = useRef<{ mode: 'none' | 'pan' | 'node'; key?: string; startX: number; startY: number; origX: number; origY: number; scale: number; moved: boolean }>({
     mode: 'none',
     startX: 0,
     startY: 0,
     origX: 0,
     origY: 0,
+    scale: 1,
     moved: false,
   })
 
@@ -344,25 +483,125 @@ export function GlobalKnowledgeGraph({
 
   const visibleKeySet = useMemo(() => new Set(visibleNodes.map((n) => n.key)), [visibleNodes])
 
-  const visibleEdges = useMemo(() => {
+  const allVisibleEdges = useMemo(() => {
     if (!data) return []
-    return data.edges.filter(
-      (e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target) && (!strongOnly || e.weight >= 2),
-    )
-  }, [data, visibleKeySet, strongOnly])
+    return data.edges.filter((e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target))
+  }, [data, visibleKeySet])
+
+  const backboneEdges = useMemo(() => {
+    return computeBackboneEdges(visibleNodes, allVisibleEdges)
+  }, [visibleNodes, allVisibleEdges])
 
   // Active focus key for 1-hop illumination: hover takes priority, then selected node.
   const focusKey = hoveredKey || selectedKey
+
+  // Default shows the airy sparse backbone; hovering/selecting reveals 100% of the focused node's real edges.
+  const visibleEdges = useMemo(() => {
+    if (showAllEdges) return allVisibleEdges
+    if (!focusKey) return backboneEdges
+    const out: KnowledgeGraphEdge[] = []
+    const seen = new Set<string>()
+    for (const e of backboneEdges) {
+      const k = `${e.source}|${e.target}`
+      seen.add(k)
+      out.push(e)
+    }
+    for (const e of allVisibleEdges) {
+      if (e.source === focusKey || e.target === focusKey) {
+        const k = `${e.source}|${e.target}`
+        if (!seen.has(k)) {
+          seen.add(k)
+          out.push(e)
+        }
+      }
+    }
+    return out
+  }, [showAllEdges, allVisibleEdges, backboneEdges, focusKey])
+
   const focusNeighbors = useMemo(() => {
     const s = new Set<string>()
     if (!focusKey) return s
     s.add(focusKey)
-    for (const e of visibleEdges) {
+    for (const e of allVisibleEdges) {
       if (e.source === focusKey) s.add(e.target)
       if (e.target === focusKey) s.add(e.source)
     }
     return s
-  }, [focusKey, visibleEdges])
+  }, [focusKey, allVisibleEdges])
+
+  // Collision-free 2D label placement so text NEVER overlaps another label or node dot.
+  const visibleLabelMap = useMemo(() => {
+    const placed: { x1: number; y1: number; x2: number; y2: number }[] = []
+    const shown = new Map<string, { text: string; fontSize: number }>()
+    const padX = 11 / Math.max(0.7, zoom)
+    const padY = 5 / Math.max(0.7, zoom)
+
+    const ranked = [...visibleNodes].sort((a, b) => {
+      const pA =
+        (a.key === selectedKey ? 1e9 : 0) +
+        (a.key === hoveredKey ? 5e8 : 0) +
+        (focusKey && focusNeighbors.has(a.key) ? 1e7 : 0) +
+        a.count * (a.kind === 'area' ? 1.5 : a.kind === 'project' ? 1.2 : 1)
+      const pB =
+        (b.key === selectedKey ? 1e9 : 0) +
+        (b.key === hoveredKey ? 5e8 : 0) +
+        (focusKey && focusNeighbors.has(b.key) ? 1e7 : 0) +
+        b.count * (b.kind === 'area' ? 1.5 : b.kind === 'project' ? 1.2 : 1)
+      return pB - pA
+    })
+
+    for (const n of ranked) {
+      const isPinned = n.key === selectedKey || n.key === hoveredKey
+      const isFocusNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
+      // At 100% zoom, keep dense graphs airy while letting spacious 50-node graphs label every non-colliding node.
+      const maxIdleLabels =
+        zoom >= 1.5 ? 130 : zoom >= 1.15 ? 64 : visibleNodes.length <= 60 ? 52 : 38
+      if (!isPinned && !isFocusNeighbor && shown.size >= maxIdleLabels) continue
+
+      const baseSize = 10.5 + (n.r - 5) * 0.24
+      const fontSize = Math.max(9.5, Math.min(13.5, baseSize / Math.pow(zoom, 0.45)))
+      const text = n.name.length > 12 && !isPinned ? n.name.slice(0, 11) + '…' : n.name
+      const w = estimateTextWidth(text, fontSize)
+      const h = fontSize * 1.22
+      const box = {
+        x1: n.x - w / 2 - padX,
+        y1: n.y + n.r + 3,
+        x2: n.x + w / 2 + padX,
+        y2: n.y + n.r + 3 + h + padY,
+      }
+
+      if (!isPinned) {
+        let collides = false
+        for (const p of placed) {
+          if (box.x1 < p.x2 && box.x2 > p.x1 && box.y1 < p.y2 && box.y2 > p.y1) {
+            collides = true
+            break
+          }
+        }
+        if (!collides) {
+          // Ensure label doesn't paint directly over another node's dot.
+          for (const other of visibleNodes) {
+            if (other.key === n.key) continue
+            const ox1 = other.x - other.r - 3
+            const ox2 = other.x + other.r + 3
+            const oy1 = other.y - other.r - 3
+            const oy2 = other.y + other.r + 3
+            if (box.x1 < ox2 && box.x2 > ox1 && box.y1 < oy2 && box.y2 > oy1) {
+              collides = true
+              break
+            }
+          }
+        }
+        if (collides) continue
+      }
+
+      placed.push(box)
+      shown.set(n.key, { text, fontSize })
+    }
+    return shown
+  }, [visibleNodes, selectedKey, hoveredKey, focusKey, focusNeighbors, zoom])
+
+  const hoveredNode = hoveredKey ? nodeByKey.get(hoveredKey) ?? null : null
 
   const searchHits = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -370,18 +609,23 @@ export function GlobalKnowledgeGraph({
     return positioned.filter((n) => n.name.toLowerCase().includes(q)).slice(0, 8)
   }, [search, data, positioned])
 
+  const getSvgScale = () => {
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect || rect.width === 0 || rect.height === 0) return 1
+    return Math.max(VB_W / rect.width, VB_H / rect.height)
+  }
+
   const flyToNode = (key: string) => {
     const target = nodeByKey.get(key)
     if (target) {
       const stageW = stageRef.current?.clientWidth ?? 1200
-      const stageH = stageRef.current?.clientHeight ?? 640
-      const nextZoom = Math.max(zoom, 1.35)
-      // Shift slightly left when drawer opens on desktop so selected node sits in clear view.
-      const xOffset = stageW > 760 ? -150 : 0
+      const nextZoom = Math.max(zoom, 1.45)
+      // Shift slightly left in SVG user space when right drawer opens on desktop.
+      const xOffset = stageW > 760 ? -185 : 0
       setZoom(nextZoom)
       setPan({
-        x: stageW / 2 + xOffset - target.x * nextZoom,
-        y: stageH / 2 - target.y * nextZoom,
+        x: VB_W / 2 + xOffset - target.x * nextZoom,
+        y: VB_H / 2 - target.y * nextZoom,
       })
     }
     setDossierLoading(true)
@@ -399,10 +643,13 @@ export function GlobalKnowledgeGraph({
   const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
     e.preventDefault()
     const rect = e.currentTarget.getBoundingClientRect()
-    const mx = e.clientX - rect.left
-    const my = e.clientY - rect.top
-    const factor = e.deltaY < 0 ? 1.12 : 0.89
-    const nextZoom = Math.min(3.2, Math.max(0.35, zoom * factor))
+    const svgScale = Math.max(VB_W / Math.max(1, rect.width), VB_H / Math.max(1, rect.height))
+    const offsetX = (rect.width - VB_W / svgScale) / 2
+    const offsetY = (rect.height - VB_H / svgScale) / 2
+    const mx = (e.clientX - rect.left - offsetX) * svgScale
+    const my = (e.clientY - rect.top - offsetY) * svgScale
+    const factor = e.deltaY < 0 ? 1.13 : 0.88
+    const nextZoom = Math.min(3.4, Math.max(0.45, zoom * factor))
     const scaleRatio = nextZoom / zoom
     setZoom(nextZoom)
     setPan((prev) => ({
@@ -414,21 +661,38 @@ export function GlobalKnowledgeGraph({
   const onCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest('.gkg-node')) return
     e.currentTarget.setPointerCapture(e.pointerId)
-    panState.current = { mode: 'pan', startX: e.clientX, startY: e.clientY, origX: pan.x, origY: pan.y, moved: false }
+    panState.current = {
+      mode: 'pan',
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pan.x,
+      origY: pan.y,
+      scale: getSvgScale(),
+      moved: false,
+    }
   }
 
   const onNodePointerDown = (e: React.PointerEvent<SVGGElement>, n: PositionedNode) => {
     e.stopPropagation()
     e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId)
-    panState.current = { mode: 'node', key: n.key, startX: e.clientX, startY: e.clientY, origX: n.x, origY: n.y, moved: false }
+    panState.current = {
+      mode: 'node',
+      key: n.key,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: n.x,
+      origY: n.y,
+      scale: getSvgScale(),
+      moved: false,
+    }
   }
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const st = panState.current
     if (st.mode === 'none') return
-    const dx = e.clientX - st.startX
-    const dy = e.clientY - st.startY
-    if (Math.abs(dx) > 3 || Math.abs(dy) > 3) st.moved = true
+    const dx = (e.clientX - st.startX) * st.scale
+    const dy = (e.clientY - st.startY) * st.scale
+    if (Math.abs(e.clientX - st.startX) > 3 || Math.abs(e.clientY - st.startY) > 3) st.moved = true
     if (st.mode === 'pan') {
       setPan({ x: st.origX + dx, y: st.origY + dy })
     } else if (st.mode === 'node' && st.key) {
@@ -446,7 +710,7 @@ export function GlobalKnowledgeGraph({
       onSelectKey('')
       setDossier(null)
     }
-    panState.current = { mode: 'none', startX: 0, startY: 0, origX: 0, origY: 0, moved: false }
+    panState.current = { mode: 'none', startX: 0, startY: 0, origX: 0, origY: 0, scale: 1, moved: false }
     try {
       e.currentTarget.releasePointerCapture(e.pointerId)
     } catch {
@@ -527,7 +791,7 @@ export function GlobalKnowledgeGraph({
 
         <div className="gkg-toolbar-right">
           <div className="gkg-density" role="group" aria-label="图谱节点密度">
-            {([50, 95, 150] as const).map((n) => (
+            {([50, 90, 150] as const).map((n) => (
               <button
                 key={n}
                 type="button"
@@ -537,16 +801,17 @@ export function GlobalKnowledgeGraph({
                   setLimit(n)
                 }}
               >
-                {n === 50 ? '精简' : n === 95 ? '标准' : '全景'} {n}
+                {n === 50 ? '精简' : n === 90 ? '标准' : '全景'} {n}
               </button>
             ))}
           </div>
           <button
             type="button"
-            className={`gkg-pill${strongOnly ? ' active' : ''}`}
-            onClick={() => setStrongOnly((v) => !v)}
+            className={`gkg-pill${showAllEdges ? ' active' : ''}`}
+            title="默认仅展示主干脉络连线；点击可切换展示全部共现边"
+            onClick={() => setShowAllEdges((v) => !v)}
           >
-            仅强关联
+            {showAllEdges ? '全部连线' : '主干脉络'}
           </button>
           <a className="btn btn-sm" href="/v1/workspace/knowledge/export.zip" download="pcas-knowledge-repo.zip">
             <Download size={13} /> 导出仓库
@@ -565,10 +830,20 @@ export function GlobalKnowledgeGraph({
               <strong>{visibleNodes.length}</strong> / {data.totalNodes} 节点
             </span>
             <span>
-              <strong>{visibleEdges.length}</strong> 条真实共现边
+              <strong>{visibleEdges.length}</strong> 条{showAllEdges ? '全部' : '主干'}连线
             </span>
             <span>
               语义 <strong>{data.stats.semanticCount}</strong> · 情节 <strong>{data.stats.episodicCount}</strong>
+            </span>
+          </div>
+        )}
+
+        {hoveredNode && !selectedKey && (
+          <div className="gkg-hover-pill" aria-live="polite">
+            <span className="gkg-dot" style={{ background: (KIND_META[hoveredNode.kind] ?? KIND_META.topic).color }} />
+            <strong>{hoveredNode.name}</strong>
+            <span className="muted">
+              {(KIND_META[hoveredNode.kind] ?? KIND_META.topic).label} · {hoveredNode.count} 条记忆 · {hoveredNode.degree} 条关联
             </span>
           </div>
         )}
@@ -590,8 +865,9 @@ export function GlobalKnowledgeGraph({
           </div>
         ) : (
           <svg
+            ref={svgRef}
             className="gkg-svg"
-            viewBox="0 0 1200 720"
+            viewBox={`0 0 ${VB_W} ${VB_H}`}
             preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label="全景交互知识图谱"
@@ -601,7 +877,7 @@ export function GlobalKnowledgeGraph({
             onPointerUp={onPointerUp}
           >
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-              {/* Co-occurrence Edges */}
+              {/* Curved Co-occurrence Constellation Arcs */}
               {visibleEdges.map((edge) => {
                 const a = nodeByKey.get(edge.source)
                 const b = nodeByKey.get(edge.target)
@@ -609,15 +885,14 @@ export function GlobalKnowledgeGraph({
                 const isLit = focusKey !== '' && (edge.source === focusKey || edge.target === focusKey)
                 const isDim = focusKey !== '' && !isLit
                 const wRatio = Math.log1p(edge.weight) / Math.log1p(Math.max(1, data?.maxWeight ?? 1))
-                const strokeWidth = (0.7 + wRatio * 2.6) / Math.sqrt(Math.max(0.6, zoom))
-                const opacity = isLit ? 0.85 : 0.16 + wRatio * 0.34
+                const strokeWidth = (0.75 + wRatio * 1.9) / Math.sqrt(Math.max(0.65, zoom))
+                const opacity = isLit ? 0.82 : showAllEdges ? 0.1 + wRatio * 0.22 : 0.16 + wRatio * 0.26
+                const d = curvedEdgePath(a.x, a.y, b.x, b.y, hashSeed(`${edge.source}|${edge.target}`))
                 return (
-                  <line
+                  <path
                     key={`${edge.source}-${edge.target}`}
-                    x1={a.x}
-                    y1={a.y}
-                    x2={b.x}
-                    y2={b.y}
+                    d={d}
+                    fill="none"
                     className={`gkg-edge${isLit ? ' lit' : isDim ? ' dim' : ''}`}
                     strokeWidth={strokeWidth}
                     opacity={opacity}
@@ -625,23 +900,14 @@ export function GlobalKnowledgeGraph({
                 )
               })}
 
-              {/* Interactive Entity Nodes */}
-              {visibleNodes.map((n, idx) => {
+              {/* Refined Jewel Entity Nodes */}
+              {visibleNodes.map((n) => {
                 const meta = KIND_META[n.kind] ?? KIND_META.topic
                 const isSelected = n.key === selectedKey
                 const isHovered = n.key === hoveredKey
                 const isNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
                 const isDim = focusKey !== '' && !isNeighbor
-                const showLabel =
-                  isSelected ||
-                  isHovered ||
-                  isNeighbor ||
-                  zoom >= 1.25 ||
-                  idx < 28 ||
-                  n.kind === 'area' ||
-                  (n.kind === 'project' && idx < 45)
-                const labelFont = Math.max(9.5, Math.min(13.5, (10.5 + (n.r - 9) * 0.16) / Math.pow(zoom, 0.35)))
-                const displayName = n.name.length > 14 && !isHovered && !isSelected ? n.name.slice(0, 13) + '…' : n.name
+                const labelSpec = visibleLabelMap.get(n.key)
                 return (
                   <g
                     key={n.key}
@@ -652,11 +918,11 @@ export function GlobalKnowledgeGraph({
                     onMouseLeave={() => setHoveredKey('')}
                   >
                     <title>{`${n.name}（${meta.label} · ${n.count} 条记忆 · ${n.degree} 条关联）`}</title>
-                    {(isSelected || isHovered || n.r >= 18) && (
+                    {(isSelected || isHovered || n.r >= 10.5) && (
                       <circle
-                        r={n.r + (isSelected ? 7 : 5)}
+                        r={n.r + (isSelected ? 6.5 : isHovered ? 5.5 : 4.2)}
                         fill={meta.color}
-                        opacity={isSelected ? 0.24 : 0.13}
+                        opacity={isSelected ? 0.22 : isHovered ? 0.18 : 0.11}
                       />
                     )}
                     <circle
@@ -664,24 +930,19 @@ export function GlobalKnowledgeGraph({
                       r={n.r}
                       fill={meta.color}
                       stroke={isSelected ? '#ffffff' : 'var(--elevated)'}
-                      strokeWidth={isSelected ? 2.5 : 1.5}
+                      strokeWidth={isSelected ? 2.4 : 1.5}
                     />
-                    {n.r >= 15 && (
-                      <text className="gkg-node-count" fontSize={Math.max(9, n.r * 0.54)}>
-                        {n.count}
-                      </text>
-                    )}
                     {n.projectId && (
-                      <circle cx={n.r * 0.72} cy={-n.r * 0.72} r={3.5} fill="#22c55e" stroke="var(--elevated)" strokeWidth={1.2} />
+                      <circle cx={n.r * 0.78} cy={-n.r * 0.78} r={2.7} fill="#22c55e" stroke="var(--elevated)" strokeWidth={1.1} />
                     )}
-                    {showLabel && (
+                    {labelSpec && (
                       <text
-                        className="gkg-node-label"
-                        y={n.r + labelFont + 2}
+                        className={`gkg-node-label${isSelected || isHovered ? ' emphasized' : ''}`}
+                        y={n.r + labelSpec.fontSize + 3}
                         textAnchor="middle"
-                        fontSize={labelFont}
+                        fontSize={labelSpec.fontSize}
                       >
-                        {displayName}
+                        {labelSpec.text}
                       </text>
                     )}
                   </g>

@@ -182,10 +182,10 @@
 .gkg-stage {
   position: relative;
   width: 100%;
-  height: clamp(540px, calc(100vh - 255px), 780px);
+  height: clamp(500px, calc(100vh - 275px), 740px);
   background-color: var(--elevated);
-  background-image: radial-gradient(color-mix(in srgb, var(--label-3) 26%, transparent) 1px, transparent 1px);
-  background-size: 24px 24px;
+  background-image: radial-gradient(color-mix(in srgb, var(--label-3) 18%, transparent) 1px, transparent 1px);
+  background-size: 28px 28px;
   border: 1px solid var(--sep);
   border-radius: var(--r-lg);
   box-shadow: var(--shadow-card);
@@ -212,18 +212,18 @@
 }
 
 .gkg-edge {
-  stroke: color-mix(in srgb, var(--label-3) 36%, transparent);
+  stroke: color-mix(in srgb, var(--label-3) 44%, transparent);
   stroke-linecap: round;
   transition: opacity 0.16s ease, stroke 0.16s ease;
 }
 
 .gkg-edge.lit {
   stroke: var(--blue);
-  opacity: 0.85 !important;
+  opacity: 0.84 !important;
 }
 
 .gkg-edge.dim {
-  opacity: 0.08 !important;
+  opacity: 0.05 !important;
 }
 
 .gkg-node {
@@ -232,7 +232,7 @@
 }
 
 .gkg-node.dim {
-  opacity: 0.14;
+  opacity: 0.12;
 }
 
 .gkg-node-circle {
@@ -241,27 +241,23 @@
 
 .gkg-node:hover .gkg-node-circle,
 .gkg-node.selected .gkg-node-circle {
-  filter: drop-shadow(0 0 10px color-mix(in srgb, var(--blue) 45%, transparent));
+  filter: drop-shadow(0 0 8px color-mix(in srgb, var(--blue) 42%, transparent));
 }
 
 .gkg-node-label {
   font-family: var(--sans);
-  fill: var(--label);
-  font-weight: 550;
+  fill: var(--label-2);
+  font-weight: 500;
   pointer-events: none;
   paint-order: stroke;
   stroke: var(--elevated);
-  stroke-width: 3.5px;
+  stroke-width: 4px;
   stroke-linejoin: round;
 }
 
-.gkg-node-count {
-  font-family: var(--sans);
-  fill: #ffffff;
-  font-weight: 700;
-  pointer-events: none;
-  text-anchor: middle;
-  dominant-baseline: central;
+.gkg-node-label.emphasized {
+  fill: var(--label);
+  font-weight: 650;
 }
 
 /* Floating glass HUD overlays inside the graph stage */
@@ -274,7 +270,7 @@
   backdrop-filter: blur(10px);
   border: 1px solid var(--sep);
   border-radius: var(--r);
-  padding: 8px 12px;
+  padding: 7px 12px;
   display: flex;
   align-items: center;
   gap: 12px;
@@ -288,6 +284,29 @@
 .gkg-hud-stats strong {
   color: var(--label);
   font-variant-numeric: tabular-nums;
+}
+
+.gkg-hover-pill {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  z-index: 12;
+  background: color-mix(in srgb, var(--elevated) 92%, transparent);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r-pill);
+  padding: 6px 13px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12.5px;
+  color: var(--label);
+  box-shadow: var(--shadow-xs);
+  pointer-events: none;
+  max-width: min(420px, calc(100% - 28px));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .gkg-hud-controls {

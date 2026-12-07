@@ -118,6 +118,16 @@ These values come from current code paths. Measure capacity and speed through th
 | Kept archive messages | 200,000 | Keep newer entries and report `LeftOut`. | [Archive reader](../internal/connectors/archive_stream.go). |
 | Upload piece | 8 MiB | Reject an oversized piece. | [Upload routes](../internal/httpapi/archive_uploads.go). |
 | Connector record batch | 100 records | Reject an oversized batch. | [Connector write](../internal/postgres/connectors.go). |
+
+## 6 Phase 5 Native Adapters, Companion Signals, and Routing
+
+Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` with native connector kinds (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`), plus `calendar_events` and `proactive_suggestions`.
+
+- **Email (`.eml` + TLS IMAP + Auto-Studio)**: [email.go](../internal/connectors/email.go) and [studio_detect.go](../internal/connectors/studio_detect.go) parse MIME emails, detect school/project assignments with deadlines and estimated effort, and can automatically create a Workspace Studio with materials and suggested start dates via `POST /v1/connectors/email/import`.
+- **Calendar (ICS / `webcal://` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) parses RFC 5545 feeds (`POST /v1/connectors/calendar/import`) and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` and `GET /v1/workspace/schedule`.
+- **Yufolo & IM Archives**: [yufolo_im.go](../internal/connectors/yufolo_im.go) imports Yufolo transcripts (JSON, SRT, VTT), Telegram `result.json`, and WhatsApp `_chat.txt` into canonical versioned sources.
+- **0-LLM Companion Signals & Geofences**: `POST /v1/signals` accepts owner or connector Bearer tokens for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
+- **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and automatic budget-utilization downgrade. All Phase 5 capabilities are managed visually at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)).
 | One record's text | 1 MiB | Reject invalid content. | [Record validation](../internal/connectors/archive.go). |
 | Parsed PDF | 100 pages | Keep the source and report a parsing failure. | [Attachment processing](../internal/postgres/attachments.go). |
 

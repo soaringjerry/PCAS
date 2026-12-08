@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router'
 import { ObserveActivityTab } from '../components/observe/ObserveActivityTab'
 import { ObserveBackgroundTab } from '../components/observe/ObserveBackgroundTab'
 import { ObserveMemoryTab } from '../components/observe/ObserveMemoryTab'
+import { ObserveOrdersTab } from '../components/observe/ObserveOrdersTab'
 import { ObserveTidyTab } from '../components/observe/ObserveTidyTab'
 import { ObserveUsageTab } from '../components/observe/ObserveUsageTab'
 import { Seg } from '../components/ui'
@@ -10,9 +11,10 @@ import { civilDate } from '../domain/time'
 import { useStore } from '../store/context'
 import '../styles/observe.css'
 
-type ObserveTab = 'activity' | 'usage' | 'tidy' | 'background' | 'memory'
+type ObserveTab = 'orders' | 'activity' | 'usage' | 'tidy' | 'background' | 'memory'
 
 const validTabs: Record<string, ObserveTab> = {
+  orders: 'orders',
   activity: 'activity',
   usage: 'usage',
   tidy: 'tidy',
@@ -116,6 +118,7 @@ export function ObservePage() {
           value={tab}
           onChange={setTab}
           items={[
+            { value: 'orders', label: '订单物流' },
             { value: 'activity', label: '按日活动' },
             { value: 'usage', label: '花费与调用' },
             { value: 'tidy', label: '自动收拾' },
@@ -125,6 +128,7 @@ export function ObservePage() {
         />
       </div>
 
+      {tab === 'orders' && <ObserveOrdersTab />}
       {tab === 'activity' && (
         <ObserveActivityTab
           date={date}

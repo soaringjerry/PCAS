@@ -30,6 +30,7 @@ import { Markdown } from '../components/Markdown'
 import { Secretary } from '../components/Secretary'
 import { StatusBlock } from '../components/StatusBlock'
 import { StudioFiles } from '../components/StudioFiles'
+import { TaskDossierCard } from '../components/TaskDossierCard'
 import { parseChecklist } from '../domain/agent'
 import { newId } from '../domain/ids'
 import { projectStatusLabel, taskStatusLabel } from '../domain/labels'
@@ -1603,6 +1604,7 @@ export function ThingPage() {
   return (
     <div className="doc-page thing-page" key={thing.id}>
       <Header thing={thing} />
+      <TaskDossierCard itemId={thing.id} />
       {thing.kind === 'project' && <StatusBlock projectId={thing.id} />}
       {thing.kind === 'project' && <PlanTimeline projectId={thing.id} />}
       {thing.kind === 'idea' && <IdeaBanner thing={thing} />}

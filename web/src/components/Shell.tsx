@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router'
-import { Activity, BookOpen, Radio, Search, Settings } from 'lucide-react'
+import { Activity, BookOpen, Radio, Search, Settings, Users } from 'lucide-react'
+import type { RosterResponse, Situation } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
+import { api as fetchApi } from '../store/api'
 import { useStore } from '../store/context'
 import { ShellContext, type ShellApi } from '../store/shell'
 import type { ToastOptions } from '../store/toast'
 import { CommandPalette } from './CommandPalette'
+import { RolePlaybookSheet } from './RolePlaybookSheet'
+import { SituationSheet } from './SituationSheet'
 
 const KEY = 'pcas.shell'
 
@@ -37,7 +41,46 @@ export function Shell() {
   const agentsRef = useRef<Record<string, string>>(initial.agents)
   const persistTimer = useRef<number | undefined>(undefined)
   const [palette, setPalette] = useState(false)
+  const [playbookRole, setPlaybookRole] = useState<string | null>(null)
+  const [situationOpen, setSituationOpen] = useState(false)
+  const [roster, setRoster] = useState<RosterResponse | null>(null)
+  const [situation, setSituation] = useState<Situation | null>(null)
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
+
+  const refreshRoster = useCallback(async () => {
+    try {
+      const next = await fetchApi<RosterResponse>('/v1/workspace/roles')
+      setRoster(next)
+    } catch {
+      // Optional enrichment; keep UI resilient when offline or unauthenticated.
+    }
+  }, [])
+
+  const refreshSituation = useCallback(async () => {
+    try {
+      const next = await fetchApi<Situation>('/v1/workspace/situation')
+      setSituation(next)
+    } catch {
+      // Optional enrichment.
+    }
+  }, [])
+
+  useEffect(() => {
+    let alive = true
+    fetchApi<RosterResponse>('/v1/workspace/roles')
+      .then((next) => {
+        if (alive) setRoster(next)
+      })
+      .catch(() => {})
+    fetchApi<Situation>('/v1/workspace/situation')
+      .then((next) => {
+        if (alive) setSituation(next)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [state.revision])
 
   const schedulePersist = useCallback(() => {
     window.clearTimeout(persistTimer.current)
@@ -69,6 +112,18 @@ export function Shell() {
   const api = useMemo<ShellApi>(
     () => ({
       openPalette: () => setPalette(true),
+      openPlaybook: (roleKey?: string) => {
+        setPlaybookRole(roleKey || 'secretary')
+        void refreshRoster()
+      },
+      openSituation: () => {
+        setSituationOpen(true)
+        void refreshSituation()
+      },
+      roster,
+      situation,
+      refreshRoster,
+      refreshSituation,
       draft: (id) => draftsRef.current[id] ?? '',
       setDraft: (id, text) => {
         draftsRef.current = { ...draftsRef.current, [id]: text }
@@ -91,7 +146,7 @@ export function Shell() {
         schedulePersist()
       },
     }),
-    [agentsMap, schedulePersist, state.agents],
+    [agentsMap, refreshRoster, refreshSituation, roster, schedulePersist, situation, state.agents],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 
@@ -123,6 +178,10 @@ export function Shell() {
               <span className="label">搜索</span>
               <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
+            <button type="button" className="bar-btn" aria-label="团队与说明书" onClick={() => setPlaybookRole('secretary')}>
+              <Users size={16} />
+              <span className="label">团队</span>
+            </button>
             <NavLink to="/library?tab=graph" className={tab} aria-label="知识库">
               <BookOpen size={16} />
               <span className="label">知识库</span>
@@ -146,6 +205,8 @@ export function Shell() {
         </main>
       </div>
       {palette && <CommandPalette onClose={closePalette} />}
+      {playbookRole !== null && <RolePlaybookSheet key={playbookRole} initialRoleKey={playbookRole} onClose={() => setPlaybookRole(null)} />}
+      {situationOpen && <SituationSheet onClose={() => setSituationOpen(false)} />}
     </ShellContext.Provider>
   )
 }

@@ -587,8 +587,17 @@
 .p5-google-prefs {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 16px;
   flex-wrap: wrap;
+}
+
+.p5-google-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--label-2);
+  white-space: nowrap;
 }
 
 .p5-google-setup {

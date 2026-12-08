@@ -925,16 +925,22 @@ export function InputsPage() {
               )}
 
               <div className="p5-google-prefs">
-                <Switch
-                  checked={gSyncCal}
-                  onChange={(next) => void updateGooglePref({ syncCalendar: next })}
-                  label="同步 Google 日历"
-                />
-                <Switch
-                  checked={gAutoStudio}
-                  onChange={(next) => void updateGooglePref({ autoCreateStudio: next })}
-                  label="作业邮件自动建工作室"
-                />
+                <span className="p5-google-toggle">
+                  <Switch
+                    checked={gSyncCal}
+                    onChange={(next) => void updateGooglePref({ syncCalendar: next })}
+                    label="同步 Google 日历"
+                  />
+                  <span>同步 Google 日历</span>
+                </span>
+                <span className="p5-google-toggle">
+                  <Switch
+                    checked={gAutoStudio}
+                    onChange={(next) => void updateGooglePref({ autoCreateStudio: next })}
+                    label="作业邮件自动建工作室"
+                  />
+                  <span>作业邮件自动建工作室</span>
+                </span>
               </div>
             </div>
 

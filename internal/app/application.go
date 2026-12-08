@@ -106,6 +106,12 @@ func (a *Application) Execute(ctx context.Context, scope memory.Scope, in worksp
 	return a.Store.ExecuteWith(ctx, scope, in, a.recall.Embed)
 }
 
+// AuditOntologyWithAI runs the 0-token structural audit plus one compact
+// production-AI semantic pass through the configured model pool / router.
+func (a *Application) AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (workspace.OntologyAIAuditResult, error) {
+	return workspace.RunOntologyAIAudit(ctx, scope, a.Store.Store, workspace.NewRegistryOntologyModels(a.Models))
+}
+
 // RunAgents runs the deputy's queued work until ctx ends.
 func (a *Application) RunAgents(ctx context.Context, logger *slog.Logger) error {
 	return a.Store.RunAgentJobs(ctx, logger, a.deputy)
@@ -136,4 +142,9 @@ func (w Workspace) DeskTurn(ctx context.Context, scope memory.Scope, request wor
 // Execute executes one workspace command.
 func (w Workspace) Execute(ctx context.Context, scope memory.Scope, in workspace.Command) (workspace.State, error) {
 	return w.application.Execute(ctx, scope, in)
+}
+
+// AuditOntologyWithAI forwards the AI-assisted ontology audit to the application.
+func (w Workspace) AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (workspace.OntologyAIAuditResult, error) {
+	return w.application.AuditOntologyWithAI(ctx, scope)
 }

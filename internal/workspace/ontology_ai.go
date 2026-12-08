@@ -1,0 +1,338 @@
+package workspace
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/prompts"
+)
+
+// OntologyAIAuditor exposes the production-AI-assisted deep ontology audit
+// (1 compact call using the user's configured model pool / router).
+type OntologyAIAuditor interface {
+	AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (OntologyAIAuditResult, error)
+}
+
+type OntologyDigestEntity struct {
+	N             int      `json:"n"`
+	EntityID      string   `json:"-"`
+	Kind          string   `json:"kind"`
+	Name          string   `json:"name"`
+	Count         int      `json:"count"`
+	CurrentParent string   `json:"currentParent,omitempty"`
+	Samples       []string `json:"samples,omitempty"`
+	Titles        []string `json:"titles,omitempty"`
+}
+
+type OntologyDigest struct {
+	Entities []OntologyDigestEntity `json:"entities"`
+}
+
+type OntologyLLMProposalInput struct {
+	Action         string
+	SourceEntityID string
+	TargetEntityID string
+	RelationType   string
+	NewType        string
+	Confidence     float64
+	Reason         string
+}
+
+type OntologyAIAuditResult struct {
+	Report       OntologyAuditReport `json:"report"`
+	Added        int                 `json:"added"`
+	Provider     string              `json:"provider"`
+	Model        string              `json:"model"`
+	InputTokens  int                 `json:"inputTokens"`
+	OutputTokens int                 `json:"outputTokens"`
+	Cost         float64             `json:"cost"`
+	DurationMS   int64               `json:"durationMs"`
+}
+
+type OntologyUsageRecord struct {
+	ProviderID      string
+	Model           string
+	InputTokens     int
+	OutputTokens    int
+	Cost            float64
+	DurationMS      int64
+	InputEstimated  bool
+	OutputEstimated bool
+	CostEstimated   bool
+}
+
+// OntologyDigestStore is the pure storage contract consumed by RunOntologyAIAudit.
+type OntologyDigestStore interface {
+	AuditOntology(ctx context.Context, scope memory.Scope, refresh bool) (OntologyAuditReport, error)
+	ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxEntities int) (OntologyDigest, error)
+	SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope, items []OntologyLLMProposalInput) (int, error)
+	RecordOntologyAIUsage(ctx context.Context, scope memory.Scope, rec OntologyUsageRecord) error
+}
+
+// OntologyModelSelector abstracts provider selection & invocation for domain testability.
+type OntologyModelSelector interface {
+	SelectOntologyProvider() (ai.Provider, bool)
+	GenerateOntology(ctx context.Context, p ai.Provider, system, input string) (ai.Result, error)
+}
+
+type registryOntologyModels struct {
+	reg *ai.Registry
+}
+
+// NewRegistryOntologyModels adapts *ai.Registry (including Phase 5 Multi-Model Router)
+// to OntologyModelSelector.
+func NewRegistryOntologyModels(reg *ai.Registry) OntologyModelSelector {
+	return registryOntologyModels{reg: reg}
+}
+
+func (r registryOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
+	if r.reg == nil {
+		return ai.Provider{}, false
+	}
+	// Prefer the configured Multi-Model Router decision for "organize" (best cost/quality ratio!).
+	decision := r.reg.SelectProvider(ai.SelectionRequest{Role: "organize"})
+	if decision.ProviderID != "" {
+		if p, ok := r.reg.Get(decision.ProviderID); ok && r.reg.Available(p.ID) {
+			return p, true
+		}
+	}
+	// Fall back to the extraction model, then any available text provider.
+	if extID := r.reg.ExtractionID(); extID != "" {
+		if p, ok := r.reg.Get(extID); ok && r.reg.Available(p.ID) {
+			return p, true
+		}
+	}
+	for _, p := range r.reg.Providers() {
+		if r.reg.Available(p.ID) {
+			return p, true
+		}
+	}
+	return ai.Provider{}, false
+}
+
+func (r registryOntologyModels) GenerateOntology(ctx context.Context, p ai.Provider, system, input string) (ai.Result, error) {
+	return r.reg.Generate(ctx, p.ID, system, input)
+}
+
+var ErrOntologyAIUnavailable = errors.New("ontology_ai_provider_unavailable")
+
+// RunOntologyAIAudit runs the 0-token structural audit first, builds a compact
+// token-budgeted digest of top entities + sample memories, submits ONE production
+// AI call through the configured model pool, validates & persists new proposals
+// (origin='llm_curator'), and records exact token usage for /observe.
+func RunOntologyAIAudit(
+	ctx context.Context,
+	scope memory.Scope,
+	store OntologyDigestStore,
+	models OntologyModelSelector,
+) (OntologyAIAuditResult, error) {
+	var out OntologyAIAuditResult
+	if !scope.IsOwner || !scope.OwnerID.Valid() {
+		return out, memory.ErrForbidden
+	}
+	// 1. Run fast 0-token structural scan first so obvious wins are already covered.
+	baseReport, err := store.AuditOntology(ctx, scope, true)
+	if err != nil {
+		return out, err
+	}
+	out.Report = baseReport
+
+	if models == nil {
+		return out, ErrOntologyAIUnavailable
+	}
+	provider, ok := models.SelectOntologyProvider()
+	if !ok {
+		return out, ErrOntologyAIUnavailable
+	}
+
+	// 2. Build compact digest of up to 85 top entities (~3.5K-5.5K tokens).
+	digest, err := store.ReadOntologyDigest(ctx, scope, 85)
+	if err != nil {
+		return out, err
+	}
+	if len(digest.Entities) < 2 {
+		out.Provider = provider.ID
+		out.Model = provider.Model
+		return out, nil
+	}
+	digestBytes, err := json.Marshal(digest)
+	if err != nil {
+		return out, err
+	}
+
+	// 3. Single production AI call with registered prompt.
+	started := time.Now()
+	res, err := models.GenerateOntology(ctx, provider, prompts.Must("ontology-audit").Text(), string(digestBytes))
+	durMS := time.Since(started).Milliseconds()
+	if err != nil {
+		return out, err
+	}
+	_ = store.RecordOntologyAIUsage(ctx, scope, OntologyUsageRecord{
+		ProviderID:      provider.ID,
+		Model:           provider.Model,
+		InputTokens:     res.InputTokens,
+		OutputTokens:    res.OutputTokens,
+		Cost:            res.Cost,
+		DurationMS:      durMS,
+		InputEstimated:  res.InputEstimated,
+		OutputEstimated: res.OutputEstimated,
+		CostEstimated:   res.CostEstimated,
+	})
+
+	// 4. Strictly parse & validate AI proposals against digest indices.
+	parsed := ParseOntologyAIOutput(res.Text, digest.Entities)
+	added := 0
+	if len(parsed) > 0 {
+		added, err = store.SaveLLMOntologyProposals(ctx, scope, parsed)
+		if err != nil {
+			return out, err
+		}
+	}
+
+	// 5. Return refreshed report including newly saved AI proposals.
+	refreshed, err := store.AuditOntology(ctx, scope, false)
+	if err != nil {
+		return out, err
+	}
+	out.Report = refreshed
+	out.Added = added
+	out.Provider = provider.ID
+	out.Model = provider.Model
+	out.InputTokens = res.InputTokens
+	out.OutputTokens = res.OutputTokens
+	out.Cost = res.Cost
+	out.DurationMS = durMS
+	return out, nil
+}
+
+// ParseOntologyAIOutput extracts and strictly validates JSON proposals returned by the LLM.
+func ParseOntologyAIOutput(raw string, entities []OntologyDigestEntity) []OntologyLLMProposalInput {
+	text := strings.TrimSpace(raw)
+	if idx := strings.Index(text, "{"); idx >= 0 {
+		if end := strings.LastIndex(text, "}"); end > idx {
+			text = text[idx : end+1]
+		}
+	}
+	var envelope struct {
+		Proposals []struct {
+			Action       string  `json:"action"`
+			Source       int     `json:"source"`
+			Target       int     `json:"target"`
+			RelationType string  `json:"relationType"`
+			NewType      string  `json:"newType"`
+			Confidence   float64 `json:"confidence"`
+			Reason       string  `json:"reason"`
+		} `json:"proposals"`
+	}
+	if err := json.Unmarshal([]byte(text), &envelope); err != nil {
+		return nil
+	}
+
+	byN := make(map[int]OntologyDigestEntity, len(entities))
+	for _, e := range entities {
+		byN[e.N] = e
+	}
+
+	out := make([]OntologyLLMProposalInput, 0, len(envelope.Proposals))
+	seen := map[string]bool{}
+	for _, item := range envelope.Proposals {
+		if len(out) >= 25 {
+			break
+		}
+		if item.Confidence < 0.80 {
+			continue
+		}
+		if item.Confidence > 0.99 {
+			item.Confidence = 0.99
+		}
+		src, ok := byN[item.Source]
+		if !ok || src.EntityID == "" {
+			continue
+		}
+		reason := strings.TrimSpace(item.Reason)
+		if reason == "" {
+			continue
+		}
+
+		switch item.Action {
+		case "reparent":
+			tgt, ok := byN[item.Target]
+			if !ok || tgt.EntityID == "" || tgt.EntityID == src.EntityID {
+				continue
+			}
+			// Skip if already directly under this exact parent.
+			if strings.EqualFold(strings.TrimSpace(src.CurrentParent), strings.TrimSpace(tgt.Name)) {
+				continue
+			}
+			rel := strings.TrimSpace(item.RelationType)
+			switch rel {
+			case "belongs_to", "part_of", "related_to", "works_on", "located_in", "teaches":
+			default:
+				rel = "belongs_to"
+			}
+			dk := "reparent:" + src.EntityID + "->" + tgt.EntityID
+			if seen[dk] {
+				continue
+			}
+			seen[dk] = true
+			out = append(out, OntologyLLMProposalInput{
+				Action:         "reparent",
+				SourceEntityID: src.EntityID,
+				TargetEntityID: tgt.EntityID,
+				RelationType:   rel,
+				Confidence:     item.Confidence,
+				Reason:         reason,
+			})
+
+		case "merge":
+			tgt, ok := byN[item.Target]
+			if !ok || tgt.EntityID == "" || tgt.EntityID == src.EntityID {
+				continue
+			}
+			if src.Kind == "area" || tgt.Kind == "area" {
+				continue
+			}
+			dk := "merge:" + src.EntityID + "->" + tgt.EntityID
+			if seen[dk] {
+				continue
+			}
+			seen[dk] = true
+			out = append(out, OntologyLLMProposalInput{
+				Action:         "merge",
+				SourceEntityID: src.EntityID,
+				TargetEntityID: tgt.EntityID,
+				Confidence:     item.Confidence,
+				Reason:         reason,
+			})
+
+		case "retype":
+			nt := strings.TrimSpace(item.NewType)
+			switch nt {
+			case "area", "project", "person", "place", "topic":
+			default:
+				continue
+			}
+			if nt == src.Kind {
+				continue
+			}
+			dk := "retype:" + src.EntityID + "->" + nt
+			if seen[dk] {
+				continue
+			}
+			seen[dk] = true
+			out = append(out, OntologyLLMProposalInput{
+				Action:         "retype",
+				SourceEntityID: src.EntityID,
+				NewType:        nt,
+				Confidence:     item.Confidence,
+				Reason:         reason,
+			})
+		}
+	}
+	return out
+}

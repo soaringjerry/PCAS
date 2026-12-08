@@ -1,6 +1,6 @@
 # PCAS Open Issues
 
-Recorded findings, reviewed for document organization on 2026-10-08.
+Recorded findings, reviewed and synced on 2026-12-08 (Phase 5 complete).
 
 This list does not claim a fresh reproduction of each defect.
 An assigned task, passing CI, or implemented hook is not a closure record.
@@ -61,4 +61,4 @@ The [Phase 3.6 rollout](../evaluations/2026-10-08-phase3_6-rollout.md) keeps the
 - Correct the check-mode reply when the memory action is skipped.
 - Do a check of the date-review activity row through the actual live interface.
 
-The requests to change date times and review historic intentions remain additional work; the Phase 4 observation panel and its cross-day date-review console (`/observe?tab=tidy`) are delivered.
+The requests to change date times and review historic intentions remain additional work; the Phase 4 observation panel (`/observe`), Phase 4.5 Knowledge Graph & Memory Ontology Engine (`/library`), and Phase 5 multimodal inputs (`/inputs`, Sign in with Google Gmail/Calendar, Telegram Super-Bot) are delivered and deployed.

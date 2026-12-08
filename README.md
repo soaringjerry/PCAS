@@ -1,11 +1,18 @@
 # PCAS
 
-PCAS is a self-hosted personal AI support team.
-The secretary, deputy, butler, and project workspaces use one memory core.
-The user gives a request. The team finds the necessary information, does permitted work, and shows the result.
+PCAS is an open-source, self-hosted personal AI support team built on one shared PostgreSQL + pgvector memory core.
+The secretary, deputy, project workspaces, knowledge graph, observation panel, multimodal inputs, and Telegram companion share the same versioned memory and action system.
+
+## Key Capabilities (Through Phase 5)
+
+- **Secretary, Deputy & Project Workspaces (`/`)**: Natural-language turns execute reversible workspace actions with undo receipts, project handovers, document versions, effort estimation, and start dates.
+- **Global Knowledge Graph & Memory Ontology Engine (`/library`)**: Interactive wide-screen constellation graph (`hierarchy` / `claim` / `conversation` edges), virtual Markdown repository with Obsidian/GitHub `.zip` export, 0-LLM ontology health audit + single-call production AI semantic audit, and 1-click reversible curation (`split_by_source`, cross-type `merge`, `reparent`, `retype`, `hide`).
+- **Observation Panel (`/observe`)**: Daily activity with drill-down, usage & cost charts, folded call evidence, cross-day tidy review, background stage health with batch retry, and agent memory access controls.
+- **Multimodal Inputs & Multi-Model Auto-Router (`/inputs`)**: Sign in with Google (OAuth 2.0 + PKCE read-only Gmail & optional Google Calendar sync), native IMAP/`.eml` auto-studio preparation, `.ics` calendar + conflict radar, Yufolo/Telegram/WhatsApp archive import, 0-LLM GPS/phone signals & Haversine geofence arrival suggestions, and a budget-aware multi-model pool (Codex, Ollama/local, fast/balanced/reasoning/uncensored tiers).
+- **Telegram Super-Bot**: Native command menu (`/today`, `/inbox`, `/todo`, `/idea`, `/cal`, `/mem`, `/runs`, `/status`, `/new`), live `typing` heartbeats, in-place task completion/deferral buttons, voice transcription, native Location geofence check-in, reply/forward context preservation, and direct `.ics`/`.eml` file drop.
 
 [Documentation](docs/README.md) is the entry point for current specifications and historical records.
-Start with the [Whitepaper](docs/whitepaper.md), [Memory Architecture](docs/memory-architecture.md), and [Project Status](docs/status.md).
+Start with the [Whitepaper](docs/whitepaper.md), [System Architecture](docs/architecture.md), [Memory Architecture](docs/memory-architecture.md), and [Project Status](docs/status.md).
 
 ## Run
 

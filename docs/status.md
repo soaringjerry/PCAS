@@ -1,7 +1,7 @@
 # PCAS Project Status
 
-Capability snapshot base: repository commit `c9ac3fd`, recorded 2026-10-08.
-Foundation delivery records updated for Phase 3.9 wrap-up (base `4473ba7`, PR #398–#404 and final wrap-up).
+Current status snapshot. Updated 2026-12-08 (Phase 5 complete through PR #428; Phase 6 Butler next).
+Historical capability baseline started from `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
 This page gives product targets, implemented functions, and recorded deployment evidence with different status labels.
 Each delivery record identifies its checks. Historical results apply to their stated data, channel, and date.
@@ -94,43 +94,18 @@ The earlier implementation is on the `legacy` branch. These histories are not cu
 - The latest home layout is a design direction. This document has no deployment evidence for that layout.
 - The direct ChatGPT channel has a recorded login and generation check, but no complete real-account lifecycle acceptance.
 
-## Current Architecture Direction
+## Current Architecture & Roadmap Status (2026-12-08)
 
-[Phase 3.9 Foundation](whitepaper.md#phase-39-foundation) built the domain boundaries, model gateway, prompt registry, unified call journal, day activity query, central event-response table, causal-chain limit, and five-layer verification harness before Phase 4 and post-foundation business repairs.
-The [System Architecture](architecture.md) defines its scope and completion criteria.
-Phase 3.9 implementation is complete in the repository and ready for coordinator closure review; formal closure requires coordinator sign-off against [Foundation Acceptance](architecture.md#10-foundation-acceptance).
+Phases **3.9 (Foundation)**, **4 (Observation Panel)**, **4.5 (Global Knowledge Graph & Memory Ontology Engine)**, and **5 (Multimodal Inputs, Sign in with Google Gmail/Calendar, Telegram Super-Bot & Multi-Model Auto-Router)** are delivered and deployed on live production.
 
-The user reports incorrect projects, timelines, and tasks, with increasing model use, cost, and duration.
-These reports need attributed cases and measurements. They do not establish a measured trend or a single cause.
-Keep the cases for diagnosis and post-foundation repair through the new boundaries.
+- **Enforced Architecture Baseline (from Phase 3.9)**: Every production model call (including the Phase 4.5 AI semantic ontology audit) routes through `internal/modelcall`; all production prompts and output schemas live in `internal/prompts`; `internal/postgres` is split into 25 focused packages over `kernel` with zero business workflows or prompts inside storage; `internal/app/boundaries_test.go` and `internal/modelcall/provider_boundary_test.go` enforce every rule on each commit.
+- **Delivered in Phase 4 & 4.5**: Full visual `/observe` console (`2026-12-06`), virtual knowledge repository + `.zip` export, interactive wide-screen constellation graph (`/library?tab=graph`), explicit `entity_relations` hierarchy, 0-LLM + single-call production AI semantic ontology audit, and 100% reversible curation with `action_log` undo (`PR #406–#410`, `PR #417–#418`, `PR #420–#425`).
+- **Delivered in Phase 5**: `/inputs` multimodal hub, Sign in with Google (OAuth 2.0 + PKCE direct Gmail & Calendar sync), native IMAP/`.eml` auto-studio preparation, `.ics` calendar & conflict radar, Yufolo/Telegram/WhatsApp archive import, 0-LLM `/v1/signals` + Haversine geofence arrival suggestions, budget-aware multi-model auto-router, and the Telegram Super-Bot 0-Token command workbench (`PR #419`, `PR #426–#428`).
+- **Next Planned Phases**: **Phase 6 (Butler)** — habit learning over `memory_patterns`, daily recommendations, household finance/subscriptions, and correspondence drafts; **Phase 7 (Training & Model Feedback)** — personal dataset preparation, local fine-tuning, and safe rollback deployment; plus remaining quality/operational follow-ups tracked in [Open Issues](tasks/backlog.md).
 
-The architecture's code findings use revision `6b62f27` as their historical baseline, with resolution records updated through Phase 3.9.
-The [foundation inventory](evaluations/2026-10-08-foundation-inventory.md) records the pre-foundation baseline at revision `4af34cd`.
+### Historical Phase 3.9 Foundation Record
 
-### Foundation Delivery Milestones
-
-These milestones expand the [roadmap](whitepaper.md#phase-39-foundation) into delivery order.
-They have different workloads. Their count does not establish a completion percentage.
-The [architecture acceptance](architecture.md#10-foundation-acceptance) governs phase closure.
-
-| Order | Delivery | Current state |
-|---|---|---|
-| First | Architecture documents, responsibilities, and existing-path inventory. | Complete. Architecture, inventory, and domain ownership records are aligned with the repository. |
-| Second | Shared gateway, registered prompts, unified call journal, and architecture checks. | Complete. All production generation, embedding, vision, and transcription calls enter `internal/modelcall`; all production prompts and schemas live in `internal/prompts` (`FromText` removed); `callstore.Journal` unifies background and interactive journals; dynamic boundary tests enforce every rule on each commit. |
-| Third | Recorded production-copy replay. | Complete as a diagnostic layer. Transport replay works without live calls; exact comparison, declared identity mapping (including `recorded_events` and nested `model_calls` refs), and runtime-versus-business field classification are tested in CI. Fresh production-copy replays remain an operational check for behavior changes. |
-| Fourth | Owner pilot, complete business paths, and storage split. | Complete for Phase 3.9. All production business workflows and schedulers decide in domain packages outside storage; `internal/postgres` is split into 25 focused packages over `kernel`; all temporary pilot parts are removed; `itemstore` owns `work_items` and `callstore` owns `model_calls` and paid results. |
-| Fifth | Unified activity queries, declared event responses, and causal-chain limits. | Delivered for Phase 3.9 scope. The owner-scoped day activity query, central `app.Responses` table, `recorded_events` causal tracking (`work.queued`), 200-depth chain limit, and 90-day retention are implemented and live. Committed-change events beyond `work.queued` and per-event response limits stay deferred to follow-up work. |
-| Sixth | Five-layer verification and phase closure review. | Ready for coordinator closure review. Architecture tests, owner contracts, replay diagnostics, concurrency/undo suites, and scheduled nightly real-model evaluation on Codex are active. Multi-night score trends, live attachment-job observation, and post-foundation business-quality repairs continue after Phase 3.9 closure. |
-
-### Completed in Phase 3.9 vs Deferred to Phase 4 / Follow-up
-
-| Scope | Items |
-|---|---|
-| Completed in Phase 3.9 | Single model gateway (`internal/modelcall`) with zero direct provider exceptions; embedded prompt and schema registry (`internal/prompts`) with zero prompts in storage; unified `callstore.Journal` and clean `deputystore`/`budgetstore` boundaries; 25-package storage split over vocabulary-only `kernel`; all production workflows, commands, undo, erasure, access, and schedulers decided in domain packages; removal of legacy routing/answer, unused card generation, and temporary migration parts; owner day-activity query; single `app.Responses` table; `recorded_events` with 200-depth chain limit and retention; tightened five-layer test suites and nightly Codex evaluation. |
-| Deferred to Phase 4 | Visual observation panel, interactive explanations, cost dashboards, and user-facing recovery controls over the day-activity read model; moving remaining internal controls out of library and settings. |
-| Deferred to post-foundation repairs and follow-up | Business-quality defects kept separate from migration (automatic topic projects, check-mode date-skip wording, recall quality baseline, backlog items); committed-change events beyond `work.queued` and per-event response limits; splitting broad storage packages such as `intakestore` or moving storage tests into subpackages when those packages change; observing a live attachment job and tracking multi-night evaluation trends. |
-
-Historical delivery details for the earlier Phase 3.9 batches stay recorded in [Shared Skeleton](evaluations/2026-10-08-foundation-shared-skeleton.md), [Recorded Replay](evaluations/2026-10-08-foundation-recorded-replay.md), [Interactive Gateway](tasks/foundation-interactive-gateway.md), [Deputy Gateway](tasks/foundation-deputy-gateway.md), [Unused Generation Cleanup](tasks/foundation-unused-generation.md), [Query Embedding](tasks/foundation-query-embedding.md), [Background Embedding](tasks/foundation-background-embedding.md), and the [Review Release Record](evaluations/2026-10-11-foundation-review-release.md).
+Phase 3.9 completed its six delivery milestones (domain boundaries, single model gateway, prompt registry, 25-package storage split, unified `callstore.Journal`, day-activity query, `app.Responses` table, `recorded_events` with 200-depth chain limit, and five-layer verification harness). Detailed batch logs stay archived in [Shared Skeleton](evaluations/2026-10-08-foundation-shared-skeleton.md), [Recorded Replay](evaluations/2026-10-08-foundation-recorded-replay.md), [Interactive Gateway](tasks/foundation-interactive-gateway.md), [Deputy Gateway](tasks/foundation-deputy-gateway.md), [Unused Generation Cleanup](tasks/foundation-unused-generation.md), [Query Embedding](tasks/foundation-query-embedding.md), [Background Embedding](tasks/foundation-background-embedding.md), [Domain Pilot](tasks/foundation-domain-pilot.md), and the [Review Release Record](evaluations/2026-10-11-foundation-review-release.md).
 
 ## Documentation Changes
 

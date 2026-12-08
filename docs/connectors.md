@@ -1,12 +1,12 @@
 # PCAS Input Reference
 
-Implementation reference. Updated 2026-10-08.
+Current implementation reference. Updated 2026-12-08.
 
-Generic inputs include webhooks, HTTP polling, folders, and conversation archives.
+PCAS supports Sign in with Google (OAuth 2.0 + PKCE direct Gmail & Calendar sync), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP, `.eml` auto-studio, `.ics` calendar & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, HTTP polling, folders, and conversation archives.
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
 Duplicate source versions do not create duplicate memory.
 Source storage and asynchronous interpretation have different progress states.
-Native application adapters are additional delivery work; see [Project Status](status.md).
+See [Project Status](status.md) for current delivery status and upcoming Phase 6–7 targets.
 
 ## 1 Webhook Input
 

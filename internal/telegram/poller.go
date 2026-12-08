@@ -44,15 +44,16 @@ type preparedTurn struct {
 }
 
 type poller struct {
-	settings notify.Settings
-	store    store
-	models   transcriber
-	scope    memory.Scope
-	api      botAPI
-	interval time.Duration
-	retry    time.Duration
-	logger   *slog.Logger
-	state    state
+	settings   notify.Settings
+	store      store
+	models     transcriber
+	scope      memory.Scope
+	api        botAPI
+	interval   time.Duration
+	retry      time.Duration
+	logger     *slog.Logger
+	state      state
+	menuSynced bool
 }
 
 // Run is started only by serve. The supervisor cancels in-flight polling and
@@ -148,6 +149,10 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 			return err
 		}
 	}
+	if !p.menuSynced {
+		_ = p.api.setMyCommands(ctx, token, superBotCommands)
+		p.menuSynced = true
+	}
 	var updates []update
 	if err = p.api.call(ctx, token, "getUpdates", map[string]any{"offset": c.TelegramOffset, "timeout": 30, "limit": 100, "allowed_updates": []string{"message", "callback_query"}}, &updates); err != nil {
 		return err
@@ -238,18 +243,20 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		if !authorized(q.Message, c.TelegramChatID) || strconv.FormatInt(q.From.ID, 10) != c.TelegramChatID {
 			return nil
 		}
+		if handled, err := p.handleActionCallback(ctx, c, q); handled {
+			return err
+		}
 		return p.callback(ctx, c, st, q)
 	}
 	m := u.Message
 	if !authorized(m, c.TelegramChatID) {
 		return nil
 	}
-	if strings.TrimSpace(m.Text) == "/new" {
-		c.TelegramConversation = requestID(botChat(c), fmt.Sprintf("new:%d", m.ID))
-		if err := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); err != nil {
-			return err
-		}
-		return p.say(ctx, c, "已开始新对话。")
+	if handled, err := p.handleCommand(ctx, c, m); handled {
+		return err
+	}
+	if m.Location != nil {
+		return p.handleLocation(ctx, c, m)
 	}
 	if err := p.conversation(&c); err != nil {
 		return err
@@ -300,11 +307,20 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 			if p.models == nil {
 				err = memory.ErrUnavailable
 			} else {
+				stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
 				transcript, err = p.models.TranscribeVoice(ctx, p.scope, bytes.NewReader(data), name, float64(f.Duration))
+				stopTyping()
 			}
 			if err == nil {
 				text = strings.TrimSpace(transcript)
 				prefix = "🎤 听到：" + text
+				if capText := strings.TrimSpace(m.Caption); capText != "" {
+					if text != "" {
+						text = text + "\n" + capText
+					} else {
+						text = capText
+					}
+				}
 			} else {
 				if saveErr := p.ingest(ctx, c, m, *f, data, name); saveErr != nil {
 					if errors.Is(saveErr, memory.ErrInvalid) {
@@ -318,10 +334,20 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 				return p.say(ctx, c, "语音转写暂时失败，音频已存进资料，先发文字吧")
 			}
 		} else {
+			if m.Document != nil {
+				lowerName := strings.ToLower(name)
+				lowerMIME := strings.ToLower(f.MIME)
+				if strings.HasSuffix(lowerName, ".ics") || strings.Contains(lowerMIME, "text/calendar") {
+					return p.handleICSDocument(ctx, c, data, name)
+				}
+				if strings.HasSuffix(lowerName, ".eml") || strings.Contains(lowerMIME, "message/rfc822") {
+					return p.handleEMLDocument(ctx, c, data, name)
+				}
+			}
 			saved, err := p.saveAttachment(ctx, c, m, *f, data, name)
 			if err != nil {
 				if errors.Is(err, memory.ErrInvalid) {
-					return p.say(ctx, c, "这种文件格式暂时不支持，请发送 PDF 或图片。")
+					return p.say(ctx, c, "这种文件格式暂时不支持，请发送 PDF、图片、.ics 日历或 .eml 邮件。")
 				}
 				return err
 			}
@@ -329,6 +355,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 			attachments = []memory.Ref{saved.Ref}
 		}
 	}
+	text = enrichMessageContext(m, text)
 	if text == "" && len(attachments) == 0 {
 		return nil
 	}
@@ -368,7 +395,9 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		return p.say(ctx, c, "这句话超过 4000 字，请分成几句发给我。")
 	}
 	st.Pending = &preparedTurn{Request: request, Prefix: prefix}
+	stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
 	out, err := p.store.DeskTurn(ctx, p.scope, request)
+	stopTyping()
 	if errors.Is(err, memory.ErrConflict) {
 		// Another accepted turn may have committed between lookup and execution.
 		// Recover its real result; an uncommitted conflict must remain retryable.
@@ -453,6 +482,10 @@ func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, 
 		case err != nil:
 			return err
 		}
+		if err == nil {
+			// Best-effort clear consumed inline undo button so it cannot be tapped twice.
+			_ = p.api.editReplyMarkup(ctx, c.TelegramToken, c.TelegramChatID, q.Message.ID, nil)
+		}
 		return p.api.answer(ctx, c.TelegramToken, q.ID, text)
 	}
 	if strings.HasPrefix(q.Data, "a:") {
@@ -490,6 +523,7 @@ func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, 
 		if err = p.api.answer(ctx, c.TelegramToken, q.ID, "收到"); err != nil {
 			return err
 		}
+		_ = p.api.editReplyMarkup(ctx, c.TelegramToken, c.TelegramChatID, q.Message.ID, nil)
 		return p.turn(ctx, c, st, "answer:"+turn.ID, binding.ConversationID, turn.Ask.Options[index], "")
 	}
 	return p.api.answer(ctx, c.TelegramToken, q.ID, "这个按钮已失效。")

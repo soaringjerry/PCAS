@@ -1,8 +1,8 @@
 # PCAS Service Reference
 
-Implementation reference for repository commit `c9ac3fd`. Updated 2026-10-08.
+Current implementation reference. Updated 2026-12-08 (through migration `067_ontology_hierarchy_and_curation.sql` and Phase 5 delivery).
 
-The Go service stores memory and workspace state in PostgreSQL.
+The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
 The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 [Project Status](status.md) records delivery and validation limits.
@@ -12,82 +12,27 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Concern | Code |
 |---|---|
 | Memory interfaces and record types | [Memory package](../internal/memory/contracts.go). |
-| Workspace types and commands | [Workspace model](../internal/workspace/model.go). |
-| HTTP authentication and memory routes | [HTTP server](../internal/httpapi/server.go). |
-| Source storage and migrations | [Database](../internal/postgres/database.go) and [migrations](../internal/postgres/migrations/). |
-| Retrieval | [Retrieval](../internal/postgres/retrieval.go) and [query hints](../internal/memory/query_plan.go). |
-| Secretary preparation, model work, and execution | [Desk turn](../internal/postgres/desk_turn.go) and [actions](../internal/postgres/desk_actions.go). |
-| Commands and undo | [Commands](../internal/postgres/commands.go) and [action log](../internal/postgres/actions_log.go). |
+| Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
+| Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
+| HTTP authentication, workspace, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`067`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore`, `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
+| Secretary and deputy domain orchestration | [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/). |
+| Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
-| Migrated background model calls | [Gateway](../internal/modelcall/gateway.go), [storage adapter](../internal/postgres/model_calls.go), and [prompt registry](../internal/prompts/registry.go). |
-| Date closure and review | [Date completion](../internal/postgres/deadline_completion.go) and [date review](../internal/postgres/date_tidy.go). |
-| Project creation and planning | [Topic projects](../internal/postgres/topic_projects.go) and [effort](../internal/postgres/effort.go). |
+| Unified model gateway, prompt registry, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), and [Multi-model router](../internal/ai/router.go). |
+| Date closure, date review, effort, and topic projects | [Date review](../internal/currentstate/datereview/), [Effort](../internal/workspace/effort/), and [Topic projects](../internal/workspace/topicproject/). |
+| Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), and [Telegram Super-Bot](../internal/telegram/commands.go). |
 
-Many business operations stay in the PostgreSQL package.
-An application-service boundary must have explicit interfaces in addition to a package name.
-The public retrieval path and team retrieval path have different inputs and ranking options.
-Query hints currently use deterministic text rules. These rules are not complete natural-language interpretation.
+All production business workflows decide in domain packages outside `internal/postgres`, and all production model calls route through `internal/modelcall` with zero direct provider exceptions (`internal/modelcall/provider_boundary_test.go`).
+`internal/postgres/callstore` owns `model_calls` and paid results; `internal/postgres/itemstore` owns `work_items`; `internal/prompts` holds all embedded production prompts and JSON output schemas.
+The public retrieval path and team retrieval path keep explicit inputs and ranking options.
+Query hints use deterministic text rules alongside semantic vector recall.
 
-The foundation adds a gateway for the background callers. Since 2026-10-12 `internal/modelcall/jobcall` makes their calls; the storage package keeps the paid results.
-The [shared skeleton scope](tasks/foundation-shared-skeleton.md) defines this addition to the earlier implementation snapshot.
-Other provider entry points remain explicit migration exceptions in the [boundary check](../internal/modelcall/provider_boundary_test.go).
-Business workflows remain in PostgreSQL during this batch.
-
-The assigned [interactive extension](tasks/foundation-interactive-gateway.md) adds explicit provider, schema, search, and context-version declarations.
-A caller that validates its own output declares a mode fallback. The secretary, the readers, the self-checks, and the deputy declare it.
-When their provider has no output schema or web search, the gateway submits ordinary generation. The journal row names the missing capabilities in `actual_mode.unsupportedFallback`.
-A request without that declaration fails before budget reservation when a necessary capability is missing.
-Four secretary and reader output schemas now come from the registry with unchanged bytes and field order.
-Secretary, reader, and self-check instructions also use registered assets. Shared instruction components have one copy.
-
-The [interactive storage adapter](../internal/postgres/model_calls_interactive.go) now implements the same gateway ports for admitted requests and deputy leases.
-It keeps separate invocation result keys, complete input binding, original accounting identities, and safe failure classifications.
-The source owner removes those private result bodies in its existing deletion transaction. Billing metadata remains available.
-
-The [accounting continuation](../internal/postgres/model_calls_interactive_recovery.go) uses the existing deputy worker.
-It saves retained responses and settles recorded usage without invoking a provider or applying business actions.
-Interrupted started calls retain unknown outcomes and reservations until their actual usage becomes available.
-
-Deputy self-check now uses the gateway with its existing run and lease.
-Its existing result notice identifies incomplete checks and rejected output. The draft remains available after fallback.
-
-Main deputy generation and revision also use the gateway, released at `f0ee817` on 2026-10-09.
-The main call uses the original run reservation. Reader and review stages keep their separate accounting identities.
-
-Known results survive retryable writes without another provider call. Application checks the current lease and original execution.
-The applied document links to the actual selected invocation, including a saved revision result.
-The [deputy delivery record](tasks/foundation-deputy-gateway.md#release-verification) gives replay, Codex, CI, backup, and live evidence.
-
-Heavy readers and secretary self-check now use the same gateway through `useModelCall`.
-Each selection or page has its own stage identity. Later requested reading cannot reuse an initial reader's result slot.
-
-Secretary self-check fallback returns an existing skipped receipt. Group selection fallback returns an existing notice or receipt.
-Dependency checks use batch reads without changing access or current-version rules.
-
-Secretary generation now uses the gateway. Its existing orchestration function keeps the deadline and retry policy.
-The answer retains sent reference versions while checking current access after a memory correction.
-Readers and self-checks still require their exact input versions.
-A result-write or accounting failure cannot authorize another model call.
-Unknown outcomes retain the reservation and return a visible incomplete-operation receipt.
-
-This extension was released at `022a912` on 2026-10-09.
-Its [acceptance record](tasks/foundation-interactive-gateway.md#final-acceptance) includes complete CI, strict replay, real default Codex, backup, and live cleanup.
-Complete replay equivalence remains incomplete. Other provider entry points still have declared migration exceptions.
-
-Unused card instructions and generation were removed at `6411b4e`.
-The old card queue acknowledgement and current-state helpers retain their behavior.
-The [cleanup delivery record](tasks/foundation-unused-generation.md#release-verification) gives CI and release evidence.
-
-The revised [query embedding path](tasks/foundation-query-embedding.md) requests recall vectors through the gateway entry `CallEmbedding`.
-Each call has one `model_calls` row with its provider, model, input size, outcome, and accounting state.
-The row does not hold the query text or the vector. A lost vector is requested again.
-A query inside a secretary or deputy execution records that execution as its cause.
-
-Image interpretation and transcription use the same recorded entry as embeddings: `CallVision` and `CallTranscription`.
-The image instructions are the registered prompt `vision`.
-A transcription's recorded cost is the audio length at the provider's price for one minute, and its token counts are estimates.
-Telegram voice messages use `voice.Transcriber` in `internal/input/voice`, which records the call for the owner. Before this change that call had no record and no cost.
-No production code outside `internal/modelcall` calls a provider.
+The unified gateway (`internal/modelcall`) records every interactive, background, embedding, vision, transcription, and ontology-audit call in `model_calls` via `callstore.Journal` with explicit provider, schema, search, and context-version declarations.
+Callers that validate their own output declare `ModeFallback`; when a provider lacks output schema or web search, the gateway submits ordinary generation and records the gap in `actual_mode.unsupportedFallback`.
+Interrupted started calls retain unknown outcomes and budget reservations (`held`) until `callstore` accounting continuation settles them without repeating paid model generation.
+No production code outside `internal/modelcall` invokes a model provider directly.
 
 ### Day Activity
 
@@ -190,8 +135,14 @@ Connector tokens can write only to their connector.
 | `POST /v1/memory/recall`, `/expand` | Retrieve references or expand their data and evidence. |
 | `POST /v1/memory/summary`, `/activity` | Request a dependent summary or set activity parameters. |
 | `GET /v1/memory/capabilities` | Read available capabilities and configuration gaps. |
-| `GET`, `POST /v1/connectors` | Read or configure input sources. |
-| `GET /v1/models` | Read model information without credentials. |
+| `GET`, `POST /v1/connectors` | Read or configure native & generic input channels (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`, `webhook`, `poll`, `folder`). |
+| `GET /v1/connectors/google/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../sync`, `DELETE .../connection` | Manage Sign in with Google OAuth 2.0 + PKCE direct Gmail & optional Google Calendar sync. |
+| `POST /v1/connectors/email/import`, `POST /v1/connectors/calendar/import` | Directly import `.eml`/text emails (with assignment Studio detection) or `.ics` calendars into Conflict Radar. |
+| `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
+| `GET /v1/workspace/suggestions`, `POST .../suggestions/{id}/{accept\|dismiss}`, `GET /v1/workspace/calendar` | Manage proactive arrival/assignment suggestions and view external calendar events + schedule conflicts. |
+| `GET /v1/workspace/knowledge/tree`, `.../node`, `.../graph`, `.../export.zip` | Read virtual Markdown knowledge repository, node dossiers, global constellation graph, or Obsidian/GitHub `.zip` archive. |
+| `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
+| `GET /v1/models`, `GET /v1/models/pool`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview` | Inspect models, configure multi-model pool providers/tiers, and configure/preview budget-aware automatic routing. |
 | `/v1/chatgpt/account`, `/login`, `/logout`, `/limits`, `/models` | Manage the Codex channel. |
 | `/v1/chatgpt/direct/account`, `/login`, `/callback`, `/select`, `/logout` | Manage the optional direct channel. |
 | `/v1/notify/config`, `/push-subscriptions`, `/telegram`, `/test`, `/notices/{id}/dismiss` | Manage notification delivery. |

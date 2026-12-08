@@ -1,13 +1,15 @@
 # PCAS System Architecture
 
-Current architecture specification. Updated for Phase 3.9 wrap-up.
+Current architecture specification. Updated 2026-12-08 (Phases 3.9, 4, 4.5, and 5 delivered and enforced in CI).
 
-Phase 3.9 makes business responsibilities explicit and business paths traceable before Phase 4 and post-foundation repairs.
-The [Whitepaper](whitepaper.md#phase-39-foundation) gives its product purpose and sequence.
-The Phase 3.9 foundation implementation is in place and enforced by architecture tests; items deferred to Phase 4 or follow-up work remain explicitly marked in [Section 10](#10-foundation-acceptance) and [Project Status](status.md#completed-in-phase-39-vs-deferred-to-phase-4--follow-up).
+The Phase 3.9 foundation established explicit domain boundaries, a unified model gateway (`internal/modelcall`), an embedded prompt registry (`internal/prompts`), a 25-package PostgreSQL adapter split over `kernel`, and automated boundary tests.
+Phases 4, 4.5, and 5 built directly on these enforced guardrails:
+- **Phase 4 Observation Panel (`/observe`)**: reads unified day activity, cost/call evidence, cross-day tidy decisions, stage health, and input coverage without writing business state through read paths.
+- **Phase 4.5 Knowledge Graph & Memory Ontology Engine (`/library`)**: adds `entity_relations` and reversible `entity_curation_proposals` (`065` & `067`), 0-LLM ontology health auditing (`internal/workspace/ontology.go`), and single-call production AI semantic auditing (`internal/workspace/ontology_ai.go` + `internal/prompts/ontology-audit.txt`) routed strictly through `modelcall.Gateway`.
+- **Phase 5 Multimodal Inputs, Companion & Auto-Router (`/inputs`, Telegram Super-Bot)**: adds Sign in with Google OAuth 2.0 + PKCE (`internal/connectors/google_gmail.go`, `internal/httpapi/google_oauth.go`), native IMAP/`.eml`/`.ics`/Yufolo/IM adapters, 0-LLM `/v1/signals` + geofence arrival suggestions (`066`), budget-aware multi-model routing (`internal/ai/router.go`), and the 0-Token Telegram Super-Bot command workbench (`internal/telegram/commands.go`).
+
 Execution scopes must follow [Executor Rules](../AGENTS.md) and the [Development Workflow](tasks/process.md).
-
-The [shared skeleton scope](tasks/foundation-shared-skeleton.md) started implementation with existing background calls, and the [domain pilot record](tasks/foundation-domain-pilot.md) records the complete domain extraction and storage split.
+The [Whitepaper](whitepaper.md#10-roadmap) gives the product roadmap, and [Project Status](status.md) tracks delivered capabilities versus Phase 6–7 targets.
 
 ## 1 Foundation Scope
 
@@ -558,10 +560,9 @@ Run them in a trusted scheduled environment. Do not expose credentials through C
 Record dataset, revision, model, configuration, scores, resources, failures, and skipped cases for each run.
 Evaluation failures remain visible. They cannot overwrite good baseline results.
 
-## 10 Foundation Acceptance
+## 10 Foundation Acceptance (Completed Baseline)
 
-The coordinator closes Phase 3.9 only after reviewing these conditions and their evidence.
-Passing CI alone does not close the phase.
+The Phase 3.9 foundation conditions below were completed and remain continuously enforced on every commit as Phases 4, 4.5, and 5 build on top of them.
 
 | Condition | Required proof | Phase 3.9 delivery and remaining follow-up |
 |---|---|---|
@@ -570,7 +571,7 @@ Passing CI alone does not close the phase.
 | Data ownership | Each business object has one owner. Cross-domain changes use owner commands and receipts. Home and timeline reads cannot mutate their underlying business data. | Delivered for Phase 3.9. `itemstore` owns `work_items` writes (`TestOnlyTheItemOwnerWritesTheItemsTable`), `callstore` owns `model_calls` and paid results (`TestOnlyCallStoreOwnsModelCallsAndResults`), `budgetstore.SpentSinceTx` owns daily reserved spend, and commands/undo/erasure/access decide in domain packages. |
 | Gateway coverage | All production application model invocations use the gateway. Explicit checks cover adapters, connection tests, and permitted evaluation paths. | Delivered with zero migration exceptions in `internal/modelcall/provider_boundary_test.go`. Background and interactive call journals are unified in `callstore.Journal`. |
 | Prompt identity | Calls resolve registered instructions and templates with hashes. Schema identity and context builder version are available. | Delivered. All production prompts and schemas live in `internal/prompts` via `go:embed`; temporary `prompts.FromText` is removed. |
-| Traceable work | One owner-scoped SQL query answers yesterday's work, costs, and recorded reasons. It handles duplicates, reversals, retries, and missing history. | Delivered in `internal/postgres/activitystore/activity_day.go` ([Service Reference](memory-service.md#day-activity)). Visual observation UI and management controls move to Phase 4. |
+| Traceable work | One owner-scoped SQL query answers yesterday's work, costs, and recorded reasons. It handles duplicates, reversals, retries, and missing history. | Delivered in `internal/postgres/activitystore/activity_day.go` ([Service Reference](memory-service.md#day-activity)), with the full `/observe` UI delivered in Phase 4 (`2026-12-06`). |
 | Visible outcomes | Skips, deferrals, rejected proposals, and authorized fallbacks have recorded reasons and visible returned states. Capability loss cannot silently become success. | Delivered. Deferrals stay out of `model_calls`, unsupported capabilities fail unless `ModeFallback` records `unsupportedFallback`, and self-check fallbacks stay visible. |
 | Event boundaries | Events record occurrences and trigger declared specialists. A central response table uses the existing queue. Event handling does not perform semantic routing. | Delivered. `internal/app/responses.go` drives worker handlers and is checked against this page by `TestArchitecturePageShowsTheRegisteredResponseTable`. |
 | Atomic event delivery | Committed changes, their events, and durable delivery state share a transaction. Rollback leaves no runnable change event. Duplicate delivery reuses operation identities. Recovery keeps pending work. | Delivered for queue events (`063_recorded_events.sql`, `work.queued` trigger inside the queue-write transaction). Dedicated committed-change events beyond `work.queued` stay deferred to follow-up work. |
@@ -581,15 +582,15 @@ Passing CI alone does not close the phase.
 | Local repair | Investigations locate both an incorrect action and a missing expected action. Trace inputs, candidates, scheduling, decisions, validation, and actual writes. Identify the responsible boundary and its affected checks. | Delivered through domain-separated schedulers, receipts, `model_calls`, `recorded_events`, `background_stage_events`, and `DayActivity`. |
 | Completed replacement | Replaced paths are removed. Necessary compatibility has supported callers and a removal condition. No unexplained parallel implementation remains. | Delivered. Legacy routing/answer, unused card generation, duplicate call journals, and all pilot Temporary Parts are removed. Only `ProcessCard` remains for pre-upgrade queue compatibility. |
 | Honest quality status | Known business defects remain open with evidence. Architecture acceptance does not claim that those defects are repaired. | Maintained in [Project Status](status.md#known-boundaries) and [Open Issues](tasks/backlog.md). |
-| Current documents | The whitepaper, architecture, service reference, status, and executor rules agree. Every document is indexed. | Aligned in the Phase 3.9 wrap-up batch. |
+| Current documents | The whitepaper, architecture, service reference, status, and executor rules agree. Every document is indexed. | Aligned through Phase 5 (`2026-12-08`). |
 
 Test the complete relevant paths through the real default model channel on an isolated data copy when changing model inputs or behavior.
 Follow the workflow's release and live-check rules for each authorized code release.
-After coordinator closure of Phase 3.9, use the captured cases to assign post-foundation business repairs and Phase 4 observation work within these boundaries.
+Future Phase 6 (Butler) and Phase 7 (Training) work builds within these same enforced boundaries.
 
 ## 11 Assignment Boundaries
 
-This specification gives the architecture boundaries and acceptance criteria. It does not authorize a database migration.
-Each follow-up or Phase 4 scope identifies its permitted changes, interfaces, recovery guarantees, checks, and obsolete paths to remove.
+This specification gives the enforced architecture boundaries and acceptance criteria. It does not authorize an unreviewed database migration.
+Each new feature or repair scope identifies its permitted changes, interfaces, recovery guarantees, checks, and obsolete paths to remove.
 Only an assigned scope can change an architecture guardrail under [Executor Rules](../AGENTS.md#6-architecture-guardrails).
 The [stop conditions](../AGENTS.md#9-stop-and-ask) apply to all unassigned changes.

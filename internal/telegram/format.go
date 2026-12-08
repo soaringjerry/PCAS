@@ -64,7 +64,7 @@ func format(turn workspace.SecretaryTurn, prefix, timezone string) (string, [][]
 		lines = append(lines, clip(prefix, 1000))
 	}
 	if turn.Reply != "" {
-		lines = append(lines, clip(turn.Reply, 1000))
+		lines = append(lines, clip(turn.Reply, 2600))
 	}
 	for _, r := range turn.Receipts {
 		sign := "✓ "

@@ -1,6 +1,6 @@
 # PCAS Deployment
 
-Current operating instructions. Updated 2026-10-08.
+Current operating instructions. Updated 2026-12-08.
 
 The Compose deployment contains PostgreSQL, migration, API, and worker services.
 The image includes the frontend, Go program, Codex CLI, PDF tools, OCR, and audio tools.
@@ -145,14 +145,14 @@ If refresh is not yet permitted, use the next time reported by the command.
 The existing record includes login and generation, but not complete real-account lifecycle verification.
 The [Historical Account Record](history/chatgpt-plan-auth.md) keeps earlier decisions and test details.
 
-## 5 Notifications and Attachments
+## 5 Notifications, Sign in with Google (Gmail), Telegram Super-Bot & Attachments
 
-Configure reminders in settings.
-For Web Push, configure HTTPS. Obtain the applicable browser permission.
+Configure reminders and channels in settings (`/settings`) and multimodal inputs in `/inputs`:
 
-Configure the Telegram bot. Send it a private message. Then link the chat.
-For Telegram voice input, configure transcription.
-Notification credentials are in `notify.json`; `PCAS_NOTIFY_SETTINGS_FILE` can select a different private path.
+- **Web Push**: Configure HTTPS (`PCAS_PUBLIC_URL`) and grant browser notification permission.
+- **Telegram Super-Bot**: Pair your BotFather token in settings (`/settings`); PCAS automatically registers the native Telegram command menu (`/today`, `/inbox`, `/todo`, `/idea`, `/cal`, `/mem`, `/runs`, `/status`, `/new`, `/help`), supports live `typing` heartbeats, in-place task completion buttons, voice transcription (when an audio provider is configured), native Location geofence check-in, reply/forward context, and `.ics`/`.eml` file drop. Notification credentials are stored at `notify.json` (`0600`); `PCAS_NOTIFY_SETTINGS_FILE` selects a custom private path.
+- **Sign in with Google (Gmail & Optional Google Calendar)**: Set `PCAS_GOOGLE_CLIENT_ID` and `PCAS_GOOGLE_CLIENT_SECRET` in `.env` (or enter them directly in `/inputs` under **Gmail 一键授权接入**). Credentials and OAuth refresh tokens are stored at `0600` in `/var/lib/pcas/google-oauth.json` (`PCAS_GOOGLE_OAUTH_FILE`) inside the persistent volume and are never exposed to the browser. Add `<PCAS_PUBLIC_URL>/v1/connectors/google/callback` as an Authorized Redirect URI in Google Cloud Console.
+- **Multi-Model Pool & Auto-Router**: Manage local Ollama/free, fast, balanced, reasoning, and uncensored providers and budget-utilization auto-downgrade rules visually at `/inputs?tab=models` (persisted in `model-api.json`).
 
 A server send result is not evidence of phone display.
 

@@ -20,7 +20,7 @@ function statusText(file: ProjectFile): string {
 function Viewer({ file, onClose }: { file: ProjectFile; onClose: () => void }) {
   return (
     <SideSheet title={file.name} onClose={onClose}>
-      {opensInPage(file) === 'image' ? <img className="file-view" src={file.openUrl} alt={file.name} /> : <iframe className="file-view frame" src={file.openUrl} title={file.name} />}
+      {opensInPage(file) === 'image' ? <img className="file-view" src={file.openUrl} alt={file.name} /> : <iframe className="file-view frame" src={file.openUrl} title={file.name} sandbox="" />}
     </SideSheet>
   )
 }

@@ -35,6 +35,7 @@ func Summary(entries []SummaryEntry, more, pending bool, root memory.ID, tokens 
 	}
 	var text strings.Builder
 	remaining := tokens * 2
+	budgetClipped := false
 	for _, e := range entries {
 		deps = append(deps, e.Ref)
 		coverage.Gaps = append(coverage.Gaps, e.Gaps...)
@@ -54,7 +55,10 @@ func Summary(entries []SummaryEntry, more, pending bool, root memory.ID, tokens 
 		line := fmt.Sprintf("[%s v%d] %s：%s\n", e.Ref.ID, e.Ref.Version, label, e.Text)
 		runes := []rune(line)
 		if len(runes) > remaining {
-			coverage.Gaps = append(coverage.Gaps, "摘要受上下文预算限制，展开来源可查看全文")
+			if !budgetClipped {
+				coverage.Gaps = append(coverage.Gaps, "摘要受上下文预算限制，展开来源可查看全文")
+				budgetClipped = true
+			}
 			continue
 		}
 		text.WriteString(line)

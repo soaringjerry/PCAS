@@ -69,6 +69,7 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 	readme.WriteString(fmt.Sprintf("| 人物 | %d |\n", b.Tree.Stats.PeopleCount))
 	readme.WriteString(fmt.Sprintf("| 领域 | %d |\n", b.Tree.Stats.AreaCount))
 	readme.WriteString(fmt.Sprintf("| 地点 | %d |\n", b.Tree.Stats.PlaceCount))
+	readme.WriteString(fmt.Sprintf("| 话题 | %d |\n", b.Tree.Stats.TopicCount))
 	readme.WriteString(fmt.Sprintf("| 期限与固定安排 | %d |\n", b.Tree.Stats.DeadlineCount))
 	readme.WriteString(fmt.Sprintf("| 原始资料数 | %d |\n\n", b.Tree.Stats.SourceCount))
 
@@ -78,6 +79,7 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 	readme.WriteString("- `people/` — 人物档案\n")
 	readme.WriteString("- `areas/` — 生活与工作领域\n")
 	readme.WriteString("- `places/` — 地点足迹\n")
+	readme.WriteString("- `topics/` — 专题与话题档案\n")
 	if err := writeZipFile(zw, root+"README.md", readme.String()); err != nil {
 		return nil, err
 	}
@@ -148,29 +150,40 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 		}
 	}
 
-	// 5. Entity folders: projects/, people/, areas/, places/
+	yamlQuote := func(s string) string {
+		s = strings.ReplaceAll(s, `\`, `\\`)
+		s = strings.ReplaceAll(s, `"`, `\"`)
+		s = strings.ReplaceAll(s, "\n", " ")
+		return `"` + s + `"`
+	}
+
+	// 5. Entity folders: projects/, people/, areas/, places/, topics/
 	writeFolder := func(dir string, entries []KnowledgeTreeEntry) error {
-		used := map[string]int{}
+		usedNames := map[string]bool{}
 		for _, e := range entries {
 			base := safeFilename(e.Name, e.EntityID)
-			used[base]++
 			fname := base
-			if used[base] > 1 {
-				fname = fmt.Sprintf("%s-%d", base, used[base])
+			for suffix := 2; usedNames[fname]; suffix++ {
+				fname = fmt.Sprintf("%s-%d", base, suffix)
 			}
+			usedNames[fname] = true
 			var sb strings.Builder
-			sb.WriteString(fmt.Sprintf("---\nkey: %s\nkind: %s\nmemory_count: %d\n", e.Key, e.Kind, e.Count))
+			sb.WriteString(fmt.Sprintf("---\nkey: %s\nkind: %s\nmemory_count: %d\n", yamlQuote(e.Key), yamlQuote(e.Kind), e.Count))
 			if e.EntityID != "" {
-				sb.WriteString(fmt.Sprintf("entity_id: %s\n", e.EntityID))
+				sb.WriteString(fmt.Sprintf("entity_id: %s\n", yamlQuote(e.EntityID)))
 			}
 			if e.ProjectID != "" {
-				sb.WriteString(fmt.Sprintf("work_item_id: %s\n", e.ProjectID))
+				sb.WriteString(fmt.Sprintf("work_item_id: %s\n", yamlQuote(e.ProjectID)))
 			}
 			if len(e.Aliases) > 0 {
-				sb.WriteString(fmt.Sprintf("aliases: [%s]\n", strings.Join(e.Aliases, ", ")))
+				quoted := make([]string, len(e.Aliases))
+				for i, al := range e.Aliases {
+					quoted[i] = yamlQuote(al)
+				}
+				sb.WriteString(fmt.Sprintf("aliases: [%s]\n", strings.Join(quoted, ", ")))
 			}
 			if e.LatestAt != "" {
-				sb.WriteString(fmt.Sprintf("latest_at: %s\n", e.LatestAt))
+				sb.WriteString(fmt.Sprintf("latest_at: %s\n", yamlQuote(e.LatestAt)))
 			}
 			sb.WriteString("---\n\n")
 			sb.WriteString(fmt.Sprintf("# %s\n\n", e.Name))
@@ -200,6 +213,9 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 		return nil, err
 	}
 	if err := writeFolder("places", b.Tree.Places); err != nil {
+		return nil, err
+	}
+	if err := writeFolder("topics", b.Tree.Topics); err != nil {
 		return nil, err
 	}
 

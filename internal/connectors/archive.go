@@ -214,7 +214,9 @@ func finishBatch(b Batch) (Batch, error) {
 		if r.MediaType == "" {
 			r.MediaType = "text/plain"
 		}
-		if r.MediaType != "text/plain" && r.MediaType != "text/markdown" {
+		switch r.MediaType {
+		case "text/plain", "text/markdown", "message/rfc822", "text/calendar":
+		default:
 			return b, fmt.Errorf("unsupported_media")
 		}
 		if r.Title == "" {

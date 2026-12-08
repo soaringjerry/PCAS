@@ -13,14 +13,14 @@ function safeHref(url: string): string | null {
 
 function inline(text: string): ReactNode[] {
   const parts: ReactNode[] = []
-  const re = /(\[[^\]]+\]\([^)]+\)|\*\*[^*]+\*\*|`[^`]+`)/g
+  const re = /(\[[^\]]+\]\((?:[^()\s]+|\([^()\s]*\))+\)|\*\*[^*]+\*\*|(?<!\*)\*[^*\n]+\*(?!\*)|(?<!\w)_[^_\n]+_(?!\w)|`[^`]+`)/g
   let last = 0
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
     if (m.index > last) parts.push(text.slice(last, m.index))
     const token = m[0]
     if (token.startsWith('[')) {
-      const lm = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/)
+      const lm = token.match(/^\[([^\]]+)\]\((.+)\)$/)
       const href = lm ? safeHref(lm[2]) : null
       if (lm && href) {
         parts.push(
@@ -33,6 +33,8 @@ function inline(text: string): ReactNode[] {
       }
     } else if (token.startsWith('**')) {
       parts.push(<strong key={m.index}>{token.slice(2, -2)}</strong>)
+    } else if (token.startsWith('*') || token.startsWith('_')) {
+      parts.push(<em key={m.index}>{token.slice(1, -1)}</em>)
     } else {
       parts.push(
         <code key={m.index} className="mono">
@@ -162,17 +164,19 @@ export function Markdown({ text }: { text: string }) {
       continue
     }
 
-    // Lists (ordered, unordered, task checklists)
+    // Lists (ordered, unordered, task checklists) — keep ordered and unordered blocks separate
     if (/^\s*([-*]|\d+\.)\s+/.test(line)) {
       const ordered = /^\s*\d+\./.test(line)
+      const listMatch = ordered ? /^\s*\d+\.\s+/ : /^\s*[-*]\s+/
       const items: ReactNode[] = []
-      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) {
-        const raw = lines[i].replace(/^\s*([-*]|\d+\.)\s+/, '')
-        const task = raw.match(/^\[([ x])\]\s+(.*)$/)
+      while (i < lines.length && listMatch.test(lines[i])) {
+        const raw = lines[i].replace(listMatch, '')
+        const task = raw.match(/^\[([ xX])\]\s+(.*)$/)
+        const checked = task ? task[1].toLowerCase() === 'x' : false
         items.push(
           task ? (
             <li key={i} className="task-li">
-              <span className={`checkbox-box${task[1] === 'x' ? ' on' : ''}`} role="img" aria-label={task[1] === 'x' ? '已完成' : '未完成'}>
+              <span className={`checkbox-box${checked ? ' on' : ''}`} role="img" aria-label={checked ? '已完成' : '未完成'}>
                 <Check size={11} strokeWidth={3.5} />
               </span>
               {inline(task[2])}

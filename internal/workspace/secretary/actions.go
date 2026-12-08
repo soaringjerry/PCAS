@@ -281,7 +281,13 @@ func Execute(ctx context.Context, w Workspace, a Action, env Env) (workspace.Des
 			if json.Unmarshal(raw, &h) != nil {
 				return Skipped(a.Op, "工作量不是有效小时数"), nil
 			}
-			if _, err = effort.StartDate(item.Due, &h, loc); err != nil {
+			effectiveDue := item.Due
+			if dueChanged {
+				if parsedDue, ok := patch["due"].(string); ok {
+					effectiveDue = parsedDue
+				}
+			}
+			if _, err = effort.StartDate(effectiveDue, &h, loc); err != nil {
 				return Skipped(a.Op, "工作量须为非负小时数，并能计算有效开工日"), nil
 			}
 			patch["estimatedHours"] = h
@@ -338,6 +344,8 @@ func Execute(ctx context.Context, w Workspace, a Action, env Env) (workspace.Des
 		}
 		remind, hasRemind := TextField(a.Set, "remind")
 		if item.Kind == "task" && (dueChanged || hasRemind) {
+			beforeTriggers := asJSON(item.Triggers)
+			beforeOn := item.RemindersOn
 			if dueChanged && !hasRemind {
 				hasExisting := false
 				for _, t := range item.Triggers {
@@ -353,12 +361,14 @@ func Execute(ctx context.Context, w Workspace, a Action, env Env) (workspace.Des
 			if hasRemind {
 				item.RemindersOn = remind != "none"
 			}
-			if !w.Recorded(id) {
-				item.Version++
-				item.UpdatedAt = stamp()
-			}
-			if err = w.NoteChange(ctx, item, "调整提醒"); err != nil {
-				return receipt, err
+			if item.RemindersOn != beforeOn || string(asJSON(item.Triggers)) != string(beforeTriggers) {
+				if !w.Recorded(id) {
+					item.Version++
+					item.UpdatedAt = stamp()
+				}
+				if err = w.NoteChange(ctx, item, "调整提醒"); err != nil {
+					return receipt, err
+				}
 			}
 		}
 		receipt.Text = "已改：" + item.Title

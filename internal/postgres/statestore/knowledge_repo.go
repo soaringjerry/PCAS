@@ -46,6 +46,16 @@ func (s *State) ReadKnowledgeTree(ctx context.Context, scope memory.Scope) (work
 }
 
 func (s *State) knowledgeTreeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.KnowledgeTree, error) {
+	return s.knowledgeTreeWithCachesTx(ctx, tx, scope, nil, nil)
+}
+
+func (s *State) knowledgeTreeWithCachesTx(
+	ctx context.Context,
+	tx pgx.Tx,
+	scope memory.Scope,
+	cachedDeadlines *workspace.DeadlineList,
+	cachedReqs *workspace.AssistantRequirementList,
+) (workspace.KnowledgeTree, error) {
 	out := workspace.KnowledgeTree{
 		Me:       []workspace.KnowledgeTreeEntry{},
 		Projects: []workspace.KnowledgeTreeEntry{},
@@ -56,10 +66,10 @@ func (s *State) knowledgeTreeTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	}
 	owner := string(scope.OwnerID)
 
-	// 1. Aggregate layer & global stats in one fast query over current active claims.
+	// 1. Aggregate layer & global stats in ONE single pass over active claims via FILTER.
 	if err := tx.QueryRow(ctx, `
 WITH active_claims AS (
-  SELECT r.id, c.memory_layer
+  SELECT c.memory_layer
   FROM memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
@@ -68,13 +78,14 @@ WITH active_claims AS (
     AND claim_source_is_current(r.owner_id, r.id, r.version, now())
 )
 SELECT
-  (SELECT count(*) FROM active_claims),
-  (SELECT count(*) FROM active_claims WHERE memory_layer = 'semantic'),
-  (SELECT count(*) FROM active_claims WHERE memory_layer = 'episodic'),
-  (SELECT count(*) FROM active_claims WHERE memory_layer = 'reference'),
+  count(*),
+  count(*) FILTER (WHERE memory_layer = 'semantic'),
+  count(*) FILTER (WHERE memory_layer = 'episodic'),
+  count(*) FILTER (WHERE memory_layer = 'reference'),
   (SELECT count(*) FROM sources s JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active'),
   (SELECT count(*) FROM memory_signals WHERE owner_id = $1),
-  (SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state <> 'dismissed')`, owner).Scan(
+  (SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state <> 'dismissed')
+FROM active_claims`, owner).Scan(
 		&out.Stats.TotalMemories,
 		&out.Stats.SemanticCount,
 		&out.Stats.EpisodicCount,
@@ -86,18 +97,26 @@ SELECT
 		return out, err
 	}
 
-	// Deadlines & requirements counts.
-	dl, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
-	if err != nil {
-		return out, err
+	// Deadlines & requirements counts (reusing caller cache when available).
+	if cachedDeadlines != nil {
+		out.Stats.DeadlineCount = len(cachedDeadlines.Items)
+	} else {
+		dl, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
+		if err != nil {
+			return out, err
+		}
+		out.Stats.DeadlineCount = len(dl.Items)
 	}
-	out.Stats.DeadlineCount = len(dl.Items)
 
-	reqs, err := s.AssistantRequirementsTx(ctx, tx, scope)
-	if err != nil {
-		return out, err
+	if cachedReqs != nil {
+		out.Stats.RequirementCount = len(cachedReqs.Items)
+	} else {
+		reqs, err := s.AssistantRequirementsTx(ctx, tx, scope)
+		if err != nil {
+			return out, err
+		}
+		out.Stats.RequirementCount = len(reqs.Items)
 	}
-	out.Stats.RequirementCount = len(reqs.Items)
 
 	// 2. Work item stats per project for direct studio linkage.
 	type projMeta struct {
@@ -411,35 +430,65 @@ WHERE owner_id = $1 AND undone_at IS NULL AND relation_type IN ('belongs_to', 'p
 	}
 	relRowsTree.Close()
 	if len(parentByChildID) > 0 {
-		projIdxByID := map[string]int{}
+		totalProjectCount := len(out.Projects)
+		byID := make(map[string]*workspace.KnowledgeTreeEntry, len(out.Projects))
+		order := make([]string, 0, len(out.Projects))
+		var noEntity []workspace.KnowledgeTreeEntry
 		for i := range out.Projects {
-			if out.Projects[i].EntityID != "" {
-				projIdxByID[out.Projects[i].EntityID] = i
+			p := out.Projects[i]
+			if p.EntityID == "" {
+				noEntity = append(noEntity, p)
+				continue
+			}
+			cp := p
+			byID[p.EntityID] = &cp
+			order = append(order, p.EntityID)
+		}
+		childrenByParent := map[string][]string{}
+		nestedChildIDs := map[string]bool{}
+		for _, id := range order {
+			if pid, ok := parentByChildID[id]; ok && pid != id && byID[pid] != nil {
+				childrenByParent[pid] = append(childrenByParent[pid], id)
+				nestedChildIDs[id] = true
 			}
 		}
-		var topProjects []workspace.KnowledgeTreeEntry
-		nestedChildIDs := map[string]bool{}
-		for _, p := range out.Projects {
-			if pid, ok := parentByChildID[p.EntityID]; ok {
-				if pi, hasParent := projIdxByID[pid]; hasParent && pid != p.EntityID {
-					child := p
-					child.Path = "projects/" + out.Projects[pi].Name + "/" + child.Name + ".md"
-					out.Projects[pi].Children = append(out.Projects[pi].Children, child)
-					nestedChildIDs[p.EntityID] = true
-				}
+		var buildNode func(id string, prefix string, seen map[string]bool) workspace.KnowledgeTreeEntry
+		buildNode = func(id string, prefix string, seen map[string]bool) workspace.KnowledgeTreeEntry {
+			node := *byID[id]
+			if prefix != "" {
+				node.Path = prefix + "/" + node.Name + ".md"
 			}
+			nextSeen := make(map[string]bool, len(seen)+1)
+			for k, v := range seen {
+				nextSeen[k] = v
+			}
+			nextSeen[id] = true
+			for _, cid := range childrenByParent[id] {
+				if nextSeen[cid] {
+					continue
+				}
+				childPrefix := "projects/" + node.Name
+				if prefix != "" {
+					childPrefix = prefix + "/" + node.Name
+				}
+				node.Children = append(node.Children, buildNode(cid, childPrefix, nextSeen))
+			}
+			return node
 		}
 		if len(nestedChildIDs) > 0 {
-			for _, p := range out.Projects {
-				if !nestedChildIDs[p.EntityID] {
-					topProjects = append(topProjects, p)
+			topProjects := make([]workspace.KnowledgeTreeEntry, 0, len(order)-len(nestedChildIDs)+len(noEntity))
+			for _, id := range order {
+				if !nestedChildIDs[id] {
+					topProjects = append(topProjects, buildNode(id, "", nil))
 				}
 			}
+			topProjects = append(topProjects, noEntity...)
 			out.Projects = topProjects
 		}
+		out.Stats.ProjectCount = totalProjectCount
+	} else {
+		out.Stats.ProjectCount = len(out.Projects)
 	}
-
-	out.Stats.ProjectCount = len(out.Projects)
 	out.Stats.PeopleCount = len(out.People)
 	out.Stats.AreaCount = len(out.Areas)
 	out.Stats.TopicCount = len(out.Topics)
@@ -1183,11 +1232,19 @@ LEFT JOIN claim_conv cc ON cc.claim_id = l.claim_id`, owner)
 				selected[acc.node.Key] = acc
 			}
 		}
-		// Ensure parents of selected children are included so hierarchy arcs never dangle.
-		for _, acc := range selected {
-			if acc.node.ParentKey != "" && selected[acc.node.ParentKey] == nil {
+		// Ensure full ancestor chains of selected children are included deterministically (no map mutation during range).
+		queue := make([]string, 0, len(selected))
+		for k := range selected {
+			queue = append(queue, k)
+		}
+		for len(queue) > 0 {
+			k := queue[0]
+			queue = queue[1:]
+			acc := selected[k]
+			if acc != nil && acc.node.ParentKey != "" && selected[acc.node.ParentKey] == nil {
 				if p := nodesByKey[acc.node.ParentKey]; p != nil {
 					selected[p.node.Key] = p
+					queue = append(queue, p.node.Key)
 				}
 			}
 		}
@@ -1445,7 +1502,7 @@ func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (wo
 		}
 		out.Deadlines = dl.Items
 
-		tree, err := s.knowledgeTreeTx(ctx, tx, scope)
+		tree, err := s.knowledgeTreeWithCachesTx(ctx, tx, scope, &dl, &reqs)
 		if err != nil {
 			return err
 		}
@@ -1466,6 +1523,7 @@ func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (wo
 		addKeys(tree.People, 60)
 		addKeys(tree.Areas, 40)
 		addKeys(tree.Places, 40)
+		addKeys(tree.Topics, 60)
 
 		if len(wantKeys) == 0 {
 			return nil

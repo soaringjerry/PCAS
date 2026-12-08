@@ -166,7 +166,7 @@ func RenderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 			if message.ExpressedAt != nil {
 				at = *message.ExpressedAt
 			}
-			sources[alias] = sourceItem(message.ID, message.Version, message.Text, at)
+			sources[alias] = sourceItem(message.ID, message.Version, HideIdentifiers(message.Text), at)
 			deps = append(deps, message.Ref)
 		}
 		contextbuilder.WriteGaps(&out, group.Label, group.Window.Gaps)

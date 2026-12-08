@@ -176,7 +176,12 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
   const key = thingId ?? 'desk'
   const { applyState, refresh } = useStore()
   const { draft, setDraft, prefill, onPrefill, agentFor } = useShell()
-  const text = draft(key)
+  const [draftState, setDraftState] = useState<{ key: string; text: string }>(() => ({ key, text: draft(key) }))
+  const text = draftState.key === key ? draftState.text : draft(key)
+  const updateText = (next: string) => {
+    setDraftState({ key, text: next })
+    setDraft(key, next)
+  }
   const input = useRef<HTMLTextAreaElement>(null)
   const thread = useRef<HTMLOListElement>(null)
   const [reveal, setReveal] = useState(0)
@@ -249,8 +254,9 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
 
   useEffect(
     () =>
-      onPrefill((target) => {
+      onPrefill((target, prefilled) => {
         if (target !== key) return
+        setDraftState({ key, text: prefilled })
         // Wait for the prefilled draft to render, then put the caret at its end.
         requestAnimationFrame(() => {
           const el = input.current
@@ -304,14 +310,14 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
 
   const submit = async () => {
     if (uploading || (!text.trim() && !attachments.length) || text.trim().length > MAX_LENGTH) return
-    if (!attachments.length) { send(text); setDraft(key, ''); return }
+    if (!attachments.length) { send(text); updateText(''); return }
     setUploading(true); setAttachmentError('')
     try {
       const refs: NonNullable<DeskTurnRequest['attachments']> = []
       // Stable upload IDs preserve originals when an interrupted send is retried.
       for (const selected of attachments) refs.push(await uploadSecretaryAttachment(selected))
       send(text, refs)
-      setDraft(key, '')
+      updateText('')
       setAttachments([])
     } catch (e) {
       setAttachmentError(e instanceof Error ? e.message : '附件没传好，请重试。')
@@ -406,7 +412,7 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
             rows={1}
             disabled={uploading}
             value={text}
-            onChange={(e) => setDraft(key, e.target.value)}
+            onChange={(e) => updateText(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (!e.shiftKey || e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault()

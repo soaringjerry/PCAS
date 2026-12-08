@@ -56,7 +56,7 @@ func (r *Registry) readSettings() (connectionFile, error) {
 		return settings, err
 	}
 	defer f.Close()
-	d := json.NewDecoder(io.LimitReader(f, 64<<10))
+	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
 	err = d.Decode(&settings)
 	settings.RetiredDecision = nil

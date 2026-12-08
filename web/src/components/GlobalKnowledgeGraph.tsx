@@ -476,6 +476,12 @@ export function GlobalKnowledgeGraph({
     }
   }, [limit, reloadTick])
 
+  const [dossierError, setDossierError] = useState<{ key: string; msg: string } | null>(null)
+  const zoomRef = useRef(zoom)
+  useEffect(() => {
+    zoomRef.current = zoom
+  }, [zoom])
+
   useEffect(() => {
     if (!selectedKey) return
     let alive = true
@@ -483,10 +489,13 @@ export function GlobalKnowledgeGraph({
       .then((res) => {
         if (!alive) return
         setDossier(res)
+        setDossierError(null)
         setDossierLoading(false)
       })
-      .catch(() => {
-        if (alive) setDossierLoading(false)
+      .catch((e: Error) => {
+        if (!alive) return
+        setDossierError({ key: selectedKey, msg: e.message || '节点档案加载失败' })
+        setDossierLoading(false)
       })
     return () => {
       alive = false
@@ -521,25 +530,32 @@ export function GlobalKnowledgeGraph({
     return m
   }, [positioned])
 
-  const visibleNodes = useMemo(() => {
-    return positioned.filter((n) => {
+  const baseKeySet = useMemo(() => new Set(baseLayout.map((n) => n.key)), [baseLayout])
+
+  const baseVisibleNodes = useMemo(() => {
+    return baseLayout.filter((n) => {
       if (kindFilter !== 'all' && n.kind !== kindFilter) return false
       if (hideOrphans && n.degree === 0 && !n.parentKey && !(n.childrenCount && n.childrenCount > 0)) return false
-      if (collapseChildren && n.parentKey && nodeByKey.has(n.parentKey) && n.key !== selectedKey) return false
+      if (collapseChildren && n.parentKey && baseKeySet.has(n.parentKey) && n.key !== selectedKey) return false
       return true
     })
-  }, [positioned, kindFilter, hideOrphans, collapseChildren, nodeByKey, selectedKey])
+  }, [baseLayout, kindFilter, hideOrphans, collapseChildren, baseKeySet, selectedKey])
 
-  const visibleKeySet = useMemo(() => new Set(visibleNodes.map((n) => n.key)), [visibleNodes])
+  const visibleKeySet = useMemo(() => new Set(baseVisibleNodes.map((n) => n.key)), [baseVisibleNodes])
+
+  const visibleNodes = useMemo(() => {
+    return positioned.filter((n) => visibleKeySet.has(n.key))
+  }, [positioned, visibleKeySet])
 
   const allVisibleEdges = useMemo(() => {
     if (!data) return []
     return data.edges.filter((e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target))
   }, [data, visibleKeySet])
 
+  // Decoupled from dragOverrides so dragging a node never recomputes Union-Find + full edge sort at 60fps.
   const backboneEdges = useMemo(() => {
-    return computeBackboneEdges(visibleNodes, allVisibleEdges)
-  }, [visibleNodes, allVisibleEdges])
+    return computeBackboneEdges(baseVisibleNodes, allVisibleEdges)
+  }, [baseVisibleNodes, allVisibleEdges])
 
   // Active focus key for 1-hop illumination: hover takes priority, then selected node.
   const focusKey = hoveredKey || selectedKey
@@ -689,23 +705,32 @@ export function GlobalKnowledgeGraph({
     setDragOverrides({})
   }
 
-  const onWheel = (e: React.WheelEvent<SVGSVGElement>) => {
-    e.preventDefault()
-    const rect = e.currentTarget.getBoundingClientRect()
-    const svgScale = Math.max(VB_W / Math.max(1, rect.width), VB_H / Math.max(1, rect.height))
-    const offsetX = (rect.width - VB_W / svgScale) / 2
-    const offsetY = (rect.height - VB_H / svgScale) / 2
-    const mx = (e.clientX - rect.left - offsetX) * svgScale
-    const my = (e.clientY - rect.top - offsetY) * svgScale
-    const factor = e.deltaY < 0 ? 1.13 : 0.88
-    const nextZoom = Math.min(3.4, Math.max(0.45, zoom * factor))
-    const scaleRatio = nextZoom / zoom
-    setZoom(nextZoom)
-    setPan((prev) => ({
-      x: mx - (mx - prev.x) * scaleRatio,
-      y: my - (my - prev.y) * scaleRatio,
-    }))
-  }
+  // Native non-passive wheel listener so zooming never scrolls the surrounding page.
+  useEffect(() => {
+    const svg = svgRef.current
+    if (!svg) return
+    const handleWheel = (e: WheelEvent) => {
+      e.preventDefault()
+      const rect = svg.getBoundingClientRect()
+      const svgScale = Math.max(VB_W / Math.max(1, rect.width), VB_H / Math.max(1, rect.height))
+      const offsetX = (rect.width - VB_W / svgScale) / 2
+      const offsetY = (rect.height - VB_H / svgScale) / 2
+      const mx = (e.clientX - rect.left - offsetX) * svgScale
+      const my = (e.clientY - rect.top - offsetY) * svgScale
+      const curZoom = zoomRef.current
+      const factor = e.deltaY < 0 ? 1.13 : 0.88
+      const nextZoom = Math.min(3.4, Math.max(0.45, curZoom * factor))
+      const scaleRatio = nextZoom / curZoom
+      zoomRef.current = nextZoom
+      setZoom(nextZoom)
+      setPan((prev) => ({
+        x: mx - (mx - prev.x) * scaleRatio,
+        y: my - (my - prev.y) * scaleRatio,
+      }))
+    }
+    svg.addEventListener('wheel', handleWheel, { passive: false })
+    return () => svg.removeEventListener('wheel', handleWheel)
+  }, [loading, error, visibleNodes.length])
 
   const onCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest('.gkg-node')) return
@@ -985,10 +1010,10 @@ export function GlobalKnowledgeGraph({
             preserveAspectRatio="xMidYMid meet"
             role="img"
             aria-label="全景交互知识图谱"
-            onWheel={onWheel}
             onPointerDown={onCanvasPointerDown}
             onPointerMove={onPointerMove}
             onPointerUp={onPointerUp}
+            onPointerCancel={onPointerUp}
           >
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
               {/* Curved Multi-Signal Constellation Arcs (Hierarchy / Claim / Conversation) */}
@@ -1122,6 +1147,8 @@ export function GlobalKnowledgeGraph({
                       {activeDossier.node.name}
                       <Tag tone="info">{(KIND_META[activeDossier.node.kind] ?? KIND_META.topic).label}</Tag>
                     </>
+                  ) : dossierError && dossierError.key === selectedKey ? (
+                    <span>加载失败</span>
                   ) : (
                     <span>正在加载节点档案…</span>
                   )}
@@ -1147,7 +1174,12 @@ export function GlobalKnowledgeGraph({
             </div>
 
             <div className="gkg-drawer-body">
-              {dossierLoading && !activeDossier ? (
+              {dossierError && dossierError.key === selectedKey && !activeDossier ? (
+                <div className="stack-sm" style={{ padding: 16 }}>
+                  <p className="form-error" role="alert">{dossierError.msg}</p>
+                  <Button size="sm" onClick={() => setReloadTick((n) => n + 1)}>重试加载</Button>
+                </div>
+              ) : (dossierLoading || !activeDossier) ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: 28 }}>
                   <Spinner />
                 </div>
@@ -1192,8 +1224,7 @@ export function GlobalKnowledgeGraph({
                               onClick={() =>
                                 void runEntityAction(async () => {
                                   await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/reparent`, {
-                                    method: 'POST',
-                                    body: JSON.stringify({ parentEntityId: '' }),
+                                    parentEntityId: '',
                                   })
                                 }, '已解除上级归属')
                               }
@@ -1248,8 +1279,8 @@ export function GlobalKnowledgeGraph({
                             onClick={() =>
                               void runEntityAction(async () => {
                                 await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/reparent`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ parentEntityId: parentTargetId, relationType: 'belongs_to' }),
+                                  parentEntityId: parentTargetId,
+                                  relationType: 'belongs_to',
                                 })
                                 setParentTargetId('')
                               }, '已建立父子层级归属')
@@ -1283,8 +1314,7 @@ export function GlobalKnowledgeGraph({
                               void runEntityAction(
                                 async () => {
                                   await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/merge`, {
-                                    method: 'POST',
-                                    body: JSON.stringify({ targetEntityId: mergeTargetId }),
+                                    targetEntityId: mergeTargetId,
                                   })
                                   setMergeTargetId('')
                                 },
@@ -1311,8 +1341,7 @@ export function GlobalKnowledgeGraph({
                               onClick={() =>
                                 void runEntityAction(async () => {
                                   await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/retype`, {
-                                    method: 'POST',
-                                    body: JSON.stringify({ entityType: k }),
+                                    entityType: k,
                                   })
                                 }, `已将类型修改为「${KIND_META[k].label}」`)
                               }
@@ -1330,9 +1359,7 @@ export function GlobalKnowledgeGraph({
                           onClick={() =>
                             void runEntityAction(
                               async () => {
-                                await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/split-by-source`, {
-                                  method: 'POST',
-                                })
+                                await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/split-by-source`, undefined, 'POST')
                               },
                               '已按原始对话来源拆分归位至对应课程/项目',
                               true,
@@ -1348,8 +1375,7 @@ export function GlobalKnowledgeGraph({
                             void runEntityAction(
                               async () => {
                                 await api(`/v1/workspace/knowledge/entities/${activeDossier.node.entityId}/visibility`, {
-                                  method: 'POST',
-                                  body: JSON.stringify({ hidden: true }),
+                                  hidden: true,
                                 })
                               },
                               '已从图谱折叠隐藏（原记忆 100% 保留）',

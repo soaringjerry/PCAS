@@ -27,6 +27,15 @@ import (
 // with callers.
 type Journal struct{ Store *Calls }
 
+// BudgetUtilization reports the owner's current daily budget usage ratio (0..1+)
+// so the model gateway can trigger budget-aware auto-downgrade in production.
+func (a Journal) BudgetUtilization(ctx context.Context, ownerID memory.ID) float64 {
+	if a.Store == nil || a.Store.Budgets == nil {
+		return 0
+	}
+	return a.Store.Budgets.BudgetUtilization(ctx, ownerID)
+}
+
 type preparedCall struct {
 	id             memory.ID
 	retryOf        memory.ID

@@ -155,12 +155,22 @@ func contains(values []string, value string) bool {
 // RevisionOutput reads the answer of a revision: its body, or why it is not
 // a revision. A revision must say that its body is complete.
 func RevisionOutput(output string) (body, rejection string) {
+	cleaned := strings.TrimSpace(output)
+	if strings.HasPrefix(cleaned, "```") {
+		if nl := strings.IndexByte(cleaned, '\n'); nl >= 0 {
+			cleaned = cleaned[nl+1:]
+		}
+		if end := strings.LastIndex(cleaned, "```"); end >= 0 {
+			cleaned = cleaned[:end]
+		}
+		cleaned = strings.TrimSpace(cleaned)
+	}
 	var result struct {
 		Body     string `json:"body"`
 		Complete *bool  `json:"complete"`
 	}
 	switch {
-	case json.Unmarshal([]byte(output), &result) != nil:
+	case json.Unmarshal([]byte(cleaned), &result) != nil:
 		return "", "改写输出格式不合格"
 	case strings.TrimSpace(result.Body) == "":
 		return result.Body, "改写正文为空"

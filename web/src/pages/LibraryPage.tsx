@@ -1,6 +1,5 @@
 import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
-import { ImportSheet } from '../components/ImportSheet'
 import { KnowledgeRepoView, type KnowledgeTreeEntry } from '../components/KnowledgeRepoView'
 import { GlobalKnowledgeGraph } from '../components/GlobalKnowledgeGraph'
 import { api, downloadExport } from '../store/api'
@@ -801,7 +800,6 @@ function SourceGroupSheet({ group, onOpen, onClose }: { group: Source; onOpen: (
 }
 
 function SourcesTab() {
-  const [importing, setImporting] = useState(false)
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [group, setGroup] = useState<Source | null>(null)
   const { state } = useStore()
@@ -811,12 +809,11 @@ function SourcesTab() {
     <div className="stack">
       <div className="spread">
         <p className="small muted">资料从哪来。同一个出处的合在一起，点开再逐条看。</p>
-        <Button variant="primary" icon={<Upload size={14} />} onClick={() => setImporting(true)}>
-          导入资料
-        </Button>
+        <Link className="btn btn-primary btn-sm" to="/inputs?tab=import">
+          <Upload size={14} /> 导入资料
+        </Link>
       </div>
       {sourceId && <SourceSheet id={sourceId} onClose={() => setSourceId(null)} />}
-      {importing && <ImportSheet onClose={() => setImporting(false)} />}
       {group && <SourceGroupSheet group={group} onOpen={setSourceId} onClose={() => setGroup(null)} />}
       {state.sources.length === 0 && <p className="hall-empty">还没有资料。跟秘书说话、导入聊天记录或文件之后，会出现在这里。</p>}
       <div className="sources-grid">
@@ -993,13 +990,18 @@ export function LibraryPage() {
     setParams(next)
   }
 
+  const primaryTab: 'graph' | 'repo' | 'memory' = tab === 'graph' ? 'graph' : tab === 'repo' ? 'repo' : 'memory'
+
   return (
     <main className={tab === 'graph' ? 'page page-graph-wide' : 'page page-narrow'}>
       <div className="page-head">
         <div>
-          <h1>资料库</h1>
-          <p>全景知识图谱、虚拟知识仓库、结构化记忆、资料来源与训练数据——都归你，可直观探索、改、删、导出。</p>
+          <h1>知识库</h1>
+          <p>PCAS 记住了什么：全景知识图谱、结构化目录，以及可追溯、可编辑、可导出的记忆与原始来源。</p>
         </div>
+        <Link className="btn btn-quiet btn-sm" to="/inputs?tab=import">
+          <Upload size={13} /> 导入资料
+        </Link>
       </div>
       {pending > 0 && (
         <div className="sheet" style={{ marginBottom: 18 }}>
@@ -1014,19 +1016,29 @@ export function LibraryPage() {
           </div>
         </div>
       )}
-      <div style={{ marginBottom: 18 }}>
+      <div className="spread" style={{ marginBottom: 18, gap: 12, flexWrap: 'wrap' }}>
         <Seg
-          label="资料库"
-          value={tab}
+          label="知识库视图"
+          value={primaryTab}
           onChange={(v) => setParams(v === 'memory' ? {} : { tab: v })}
           items={[
             { value: 'graph', label: '知识图谱' },
-            { value: 'repo', label: '知识仓库' },
-            { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
-            { value: 'sources', label: failed ? `来源 · ${failed} 项出错` : '来源' },
-            { value: 'training', label: '训练数据', count: state.samples.length },
+            { value: 'repo', label: '知识目录' },
+            { value: 'memory', label: '记忆与来源', count: state.memoryTotal ?? state.memories.length },
           ]}
         />
+        {primaryTab === 'memory' && (
+          <Seg
+            label="记忆与来源分区"
+            value={tab}
+            onChange={(v) => setParams(v === 'memory' ? {} : { tab: v })}
+            items={[
+              { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
+              { value: 'sources', label: failed ? `来源 · ${failed} 项出错` : '来源' },
+              { value: 'training', label: '训练数据', count: state.samples.length },
+            ]}
+          />
+        )}
       </div>
       {tab === 'graph' && (
         <>

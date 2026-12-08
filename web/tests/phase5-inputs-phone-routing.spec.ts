@@ -3,7 +3,9 @@ import type { State } from '../src/domain/types'
 
 function emptyState(): State {
   return {
+    version: 1,
     revision: 1,
+    budgetUsage: 0,
     tasks: [],
     ideas: [],
     projects: [],
@@ -11,15 +13,17 @@ function emptyState(): State {
     runs: [],
     candidates: [],
     memories: [],
-    memoriesTotal: 0,
-    actions: [],
+    memoryTotal: 0,
+    sources: [],
+    jobs: [],
+    notices: [],
+    activity: [],
+    excludedMemories: {},
     agents: [
-      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', channel: 'api', protocol: 'codex', enabled: true, available: true, default: true, memoryKinds: ['fact', 'preference', 'goal'], includeInferred: false },
+      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', channel: 'api', protocol: 'codex', enabled: true, available: true, default: true, note: '', inputPrice: 0, outputPrice: 0, maxOutput: 0, memoryKinds: ['fact', 'preference', 'goal'], includeInferred: false },
     ],
-    settings: { dailyBudget: 20, followUps: true, wakeIdeas: true, dailyReviewAt: '21:00', timezone: 'UTC' },
+    settings: { dailyBudget: 20, autoAccept: false, followUps: true, wakeIdeas: true, dailyReviewAt: '21:00', timezone: 'UTC' },
     samples: [],
-    usage: [],
-    desk: [],
   }
 }
 
@@ -164,6 +168,22 @@ async function mountPhase5(page: Page) {
     }
     if (path === '/v1/places/geofences') return route.fulfill({ json: { items: geofences } })
     if (path === '/v1/workspace/calendar') return route.fulfill({ json: calendar })
+    if (path === '/v1/notify/config') {
+      return route.fulfill({ json: { webPush: { publicKey: '', subscriptions: 0 }, telegram: { configured: false, chatId: '' } } })
+    }
+    if (path === '/v1/models') {
+      return route.fulfill({ json: { chatgptEnabled: false, chatgptDirectEnabled: false } })
+    }
+    if (path === '/v1/models/openai') {
+      return route.fulfill({
+        json: {
+          editable: true,
+          text: { base_url: '', model: '', input_cny_per_million: 0, output_cny_per_million: 0, default: false, key_configured: false },
+          embedding: { base_url: '', model: '', input_cny_per_million: 0, output_cny_per_million: 0, default: false, key_configured: false },
+          decision: { key_configured: false, saved: false },
+        },
+      })
+    }
     if (path === '/v1/models/pool' && method === 'GET') return route.fulfill({ json: pool })
     if (path === '/v1/models/routing' && method === 'PUT') {
       const next = route.request().postDataJSON()
@@ -177,7 +197,7 @@ async function mountPhase5(page: Page) {
   })
 }
 
-test('Phase 5 home shows library arrival suggestion & calendar conflict pill, and /inputs covers all 4 tabs cleanly', async ({ page }) => {
+test('Home shows library arrival suggestion & calendar conflict pill; /inputs has 3 clean tabs and /inputs?tab=models redirects to /settings?tab=models', async ({ page }) => {
   await mountPhase5(page)
   await page.setViewportSize({ width: 1440, height: 900 })
 
@@ -186,11 +206,12 @@ test('Phase 5 home shows library arrival suggestion & calendar conflict pill, an
   await expect(page.getByText('已到达「图书馆」')).toBeVisible()
   await expect(page.getByText('日历冲突提醒')).toBeVisible()
 
-  // 2. Navigate to /inputs via top nav.
+  // 2. Navigate to /inputs via top nav — 3 clean tabs (no duplicated model tab!).
   await page.getByRole('link', { name: '接入', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '多模态接入与智能调度' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '接入中心' })).toBeVisible()
+  await expect(page.getByRole('tab')).toHaveCount(3)
 
-  // Verify Sign in with Google Gmail card: save OAuth credentials and enable Google Sign-in button.
+  // Verify Sign in with Google Gmail card under 实时连接: save OAuth credentials and enable Google Sign-in button.
   await expect(page.getByRole('heading', { name: /Gmail 一键授权接入/ })).toBeVisible()
   await expect(page.getByText('同步 Google 日历', { exact: true })).toBeVisible()
   await expect(page.getByText('作业邮件自动建工作室', { exact: true })).toBeVisible()
@@ -201,34 +222,37 @@ test('Phase 5 home shows library arrival suggestion & calendar conflict pill, an
   await page.getByRole('button', { name: '保存 Google 配置' }).click()
   await expect(googleSignInBtn).toBeEnabled()
 
-  // Test School Email -> Auto-Studio creation flow.
+  // 3. Switch to 文件导入 tab and test School Email -> Auto-Studio creation flow.
+  await page.getByRole('tab', { name: /文件导入/ }).click()
   await page.getByPlaceholder(/COMP3121 Assignment 2/).fill('COMP3121 Assignment 2 — due in 7 days')
   await page.getByPlaceholder(/粘贴课程作业/).fill('Due in 7 days, 2000 words report.')
   await page.getByRole('button', { name: '导入并自动准备' }).click()
   await expect(page.getByRole('link', { name: /打开自动建好的工作室/ })).toBeVisible()
 
-  // Switch to Sensors & Geofences tab and simulate Library arrival.
-  await page.getByRole('tab', { name: /随身感知与围栏/ }).click()
+  // 4. Switch to 日历与感知 tab: verify geofence arrival simulation + 0-LLM timeline + Calendar conflict radar.
+  await page.getByRole('tab', { name: /日历与感知/ }).click()
   await expect(page.getByText('图书馆').first()).toBeVisible()
   await page.getByRole('button', { name: '模拟到达' }).click()
   await expect(page.getByText('0-LLM 多模态信号时间轴')).toBeVisible()
-
-  // Switch to Calendar & Conflict Radar tab.
-  await page.getByRole('tab', { name: /日历与冲突雷达/ }).click()
   await expect(page.getByText('《COMP3121 Lecture》与《导师 1-on-1》时间重叠 60 分钟')).toBeVisible()
 
-  // Switch to Multi-Model Pool & Auto Router tab + budget downgrade simulation.
-  await page.getByRole('tab', { name: /多模型池与智能调度/ }).click()
+  // Check zero horizontal overflow on /inputs desktop and mobile 390px.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.waitForTimeout(200)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+
+  // 5. Legacy /inputs?tab=models redirects cleanly to THE single unified /settings?tab=models hub!
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.goto('/inputs?tab=models')
+  await expect(page).toHaveURL(/\/settings\?tab=models/)
   await expect(page.getByText('后台记忆整理自动优先本地/免费模型，零 Token 消耗')).toBeVisible()
   await page.getByLabel('模拟当日预算达 88%（查看自动降级效果）').check()
   await expect(page.getByText(/自动降级至低成本\/本地模型/).first()).toBeVisible()
 
-  // Check zero horizontal overflow on desktop and mobile 390px.
-  const desktopOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  expect(desktopOverflow).toBe(0)
-
+  // Check zero horizontal overflow on /settings?tab=models desktop and mobile 390px.
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(200)
-  const mobileOverflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  expect(mobileOverflow).toBe(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
 })

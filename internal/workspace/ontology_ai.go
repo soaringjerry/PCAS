@@ -55,24 +55,11 @@ type OntologyAIAuditResult struct {
 	DurationMS   int64               `json:"durationMs"`
 }
 
-type OntologyUsageRecord struct {
-	ProviderID      string
-	Model           string
-	InputTokens     int
-	OutputTokens    int
-	Cost            float64
-	DurationMS      int64
-	InputEstimated  bool
-	OutputEstimated bool
-	CostEstimated   bool
-}
-
 // OntologyDigestStore is the pure storage contract consumed by RunOntologyAIAudit.
 type OntologyDigestStore interface {
 	AuditOntology(ctx context.Context, scope memory.Scope, refresh bool) (OntologyAuditReport, error)
 	ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxEntities int) (OntologyDigest, error)
 	SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope, items []OntologyLLMProposalInput) (int, error)
-	RecordOntologyAIUsage(ctx context.Context, scope memory.Scope, rec OntologyUsageRecord) error
 }
 
 // OntologyModelSelector abstracts provider selection & gateway invocation for domain testability.
@@ -96,7 +83,7 @@ func (r gatewayOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
 	if r.reg == nil || r.gateway == nil {
 		return ai.Provider{}, false
 	}
-	decision := r.reg.SelectProvider(ai.SelectionRequest{Role: "organize"})
+	decision := r.reg.SelectProvider(ai.SelectionRequest{Role: "background"})
 	if decision.ProviderID != "" {
 		if p, ok := r.reg.Get(decision.ProviderID); ok && r.reg.Available(p.ID) {
 			return p, true

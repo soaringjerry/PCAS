@@ -1325,3 +1325,81 @@ button.hall-task-body {
 .hall-feed-items .h-why {
   color: var(--label-2);
 }
+
+/* ---------- Proactive suggestions & calendar conflict pill ---------- */
+
+.hall-proactive-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+.hall-proactive-card {
+  background: var(--elevated);
+  border: 1px solid color-mix(in srgb, var(--purple) 26%, var(--sep));
+  border-left: 3.5px solid var(--purple);
+  border-radius: var(--r);
+  box-shadow: var(--shadow-card);
+  padding: 13px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hall-proactive-card.arrival {
+  border-color: color-mix(in srgb, var(--blue) 26%, var(--sep));
+  border-left-color: var(--blue);
+}
+
+.hall-proactive-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 240px;
+}
+
+.hall-proactive-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--label);
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.hall-proactive-reason {
+  font-size: 12.5px;
+  color: var(--label-2);
+  line-height: 1.45;
+}
+
+.hall-proactive-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hall-conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--orange);
+  background: var(--orange-soft);
+  border: 1px solid color-mix(in srgb, var(--orange) 25%, transparent);
+  border-radius: var(--r);
+  padding: 8px 12px;
+  text-decoration: none;
+  margin-bottom: 10px;
+}
+
+.hall-conflict-pill:hover {
+  filter: brightness(0.97);
+}

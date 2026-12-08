@@ -77,3 +77,44 @@ func TestMultiModelPoolAndAutoRouting(t *testing.T) {
 		t.Fatalf("DeletePoolProvider failed: err=%v len=%d", err, len(afterDel.Providers))
 	}
 }
+
+func TestRouterNormalizesRolesValidatesPinsAndBlocksCloudSSRF(t *testing.T) {
+	reg := &Registry{
+		SettingsPath: filepath.Join(t.TempDir(), "model-settings.json"),
+		Config:       Configuration{},
+	}
+
+	// Non-local provider pointing to cloud metadata or loopback must be rejected.
+	if _, err := reg.SavePoolProvider(PoolProvider{
+		ID: "ssrf-meta", Name: "Evil Meta", Protocol: "openai",
+		BaseURL: "http://169.254.169.254/latest/meta-data",
+		APIKey:  "sk-x", Model: "gpt-fake", Tier: "fast", Local: false, Enabled: true,
+	}); err == nil {
+		t.Fatalf("expected non-local cloud metadata BaseURL to be rejected")
+	}
+
+	// Local provider on loopback is explicitly allowed.
+	if _, err := reg.SavePoolProvider(PoolProvider{
+		ID: "local-ollama", Name: "Local Ollama", Protocol: "openai",
+		BaseURL: "http://127.0.0.1:11434/v1",
+		Model:   "qwen2.5:7b", Tier: "local", Local: true, Enabled: true,
+	}); err != nil {
+		t.Fatalf("expected local loopback provider to succeed, got %v", err)
+	}
+
+	// Pinning a nonexistent provider ID must fail validation.
+	if _, err := reg.SaveRoutingPolicy(RoutingPolicy{
+		AutoEnabled:       true,
+		SecretaryProvider: "does-not-exist",
+	}); err == nil {
+		t.Fatalf("expected nonexistent pinned provider to be rejected")
+	}
+
+	// Background stage names ("organize", "ontology", "extraction") normalize to background role.
+	for _, stage := range []string{"organize", "ontology", "extraction"} {
+		dec := reg.SelectProvider(SelectionRequest{Role: stage})
+		if dec.ProviderID != "local-ollama" {
+			t.Fatalf("expected stage %q to normalize to background -> local-ollama, got %+v", stage, dec)
+		}
+	}
+}

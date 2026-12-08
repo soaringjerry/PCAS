@@ -77,7 +77,7 @@ function CodexConnection() {
       </div>}
       {connected && !limits && <p className="small muted">暂时无法读取剩余额度。</p>}
       {login && <div className="device-login" role="status">
-        <p>打开 <a href={login.verificationUrl} target="_blank" rel="noreferrer">官方验证页面 <ExternalLink size={12} /></a>，输入验证码：</p>
+        <p>打开 {/^https:\/\/auth\.openai\.com\b/i.test(login.verificationUrl) ? <a href={login.verificationUrl} target="_blank" rel="noopener noreferrer">官方验证页面 <ExternalLink size={12} /></a> : <span>{login.verificationUrl}</span>}，输入验证码：</p>
         <div className="device-code-row">
           <strong className="device-code">{login.userCode}</strong>
           <Button size="sm" variant="quiet" icon={<Copy size={13} />} onClick={() => void navigator.clipboard?.writeText(login.userCode)}>复制</Button>

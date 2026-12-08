@@ -3,6 +3,8 @@ package ai
 import (
 	"fmt"
 	"math"
+	"net"
+	"net/netip"
 	"net/url"
 	"sort"
 	"strings"
@@ -130,72 +132,74 @@ func providerCostScore(p Provider) float64 {
 
 // PoolStatus returns all text generation providers, routing settings, and per-role routing previews.
 func (r *Registry) PoolStatus() PoolStatus {
-	policy := r.RoutingPolicy()
+	if r == nil {
+		return PoolStatus{Providers: []PoolProviderView{}, Routing: defaultRoutingPolicy()}
+	}
 	settings, _ := r.readSettings()
+	policy := routingPolicyFromSettings(settings)
+	providers := r.providersFromSettings(settings)
+	return r.poolStatusFromSnapshot(settings, policy, providers)
+}
+
+func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy RoutingPolicy, providers []Provider) PoolStatus {
 	managedIDs := map[string]bool{}
 	for _, cp := range settings.Pool {
 		managedIDs[cp.ID] = true
 	}
 
 	views := []PoolProviderView{}
-	if r != nil {
-		for _, p := range r.Providers() {
-			if p.Embedding || p.Transcription {
-				continue
-			}
-			costMode := p.CostMode
-			if costMode == "" {
-				if p.Protocol == "codex" || p.Protocol == "siwc" {
-					costMode = "subscription"
-				} else if p.Local && p.InputPerMillion+p.OutputPerMillion == 0 {
-					costMode = "free"
-				} else {
-					costMode = "paid"
-				}
-			}
-			views = append(views, PoolProviderView{
-				ID:            p.ID,
-				Name:          p.Name,
-				Protocol:      p.Protocol,
-				BaseURL:       p.BaseURL,
-				Model:         p.Model,
-				Tier:          inferProviderTier(p),
-				Local:         p.Local,
-				Uncensored:    p.Uncensored,
-				Vision:        p.Vision || p.Protocol == "codex" || p.Protocol == "openai",
-				Search:        p.Search || p.Protocol == "codex",
-				InputPrice:    p.InputPerMillion,
-				OutputPrice:   p.OutputPerMillion,
-				CostMode:      costMode,
-				Enabled:       !p.Disabled,
-				Available:     r.providerAvailable(p),
-				KeyConfigured: p.Local || p.apiKey != "" || r.providerAvailable(p),
-				Managed:       managedIDs[p.ID],
-			})
+	for _, p := range providers {
+		if p.Embedding || p.Transcription {
+			continue
 		}
+		costMode := p.CostMode
+		if costMode == "" {
+			if p.Protocol == "codex" || p.Protocol == "siwc" {
+				costMode = "subscription"
+			} else if p.Local && p.InputPerMillion+p.OutputPerMillion == 0 {
+				costMode = "free"
+			} else {
+				costMode = "paid"
+			}
+		}
+		views = append(views, PoolProviderView{
+			ID:            p.ID,
+			Name:          p.Name,
+			Protocol:      p.Protocol,
+			BaseURL:       p.BaseURL,
+			Model:         p.Model,
+			Tier:          inferProviderTier(p),
+			Local:         p.Local,
+			Uncensored:    p.Uncensored,
+			Vision:        p.Vision || p.Protocol == "codex" || p.Protocol == "openai" || p.Protocol == "anthropic",
+			Search:        p.Search || p.Protocol == "codex",
+			InputPrice:    p.InputPerMillion,
+			OutputPrice:   p.OutputPerMillion,
+			CostMode:      costMode,
+			Enabled:       !p.Disabled,
+			Available:     r.providerAvailable(p),
+			KeyConfigured: p.Local || p.apiKey != "" || r.providerAvailable(p),
+			Managed:       managedIDs[p.ID],
+		})
 	}
 
 	previews := []SelectionDecision{
-		r.SelectProvider(SelectionRequest{Role: "secretary"}),
-		r.SelectProvider(SelectionRequest{Role: "deputy"}),
-		r.SelectProvider(SelectionRequest{Role: "background"}),
-		r.SelectProvider(SelectionRequest{Role: "private", PreferLocal: true, RequireUncensored: false}),
+		r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "secretary"}),
+		r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "deputy"}),
+		r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "background"}),
+		r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "private", PreferLocal: true, RequireUncensored: false}),
 	}
 	return PoolStatus{
-		Editable:  r != nil && r.SettingsPath != "",
+		Editable:  r.SettingsPath != "",
 		Providers: views,
 		Routing:   policy,
 		Previews:  previews,
 	}
 }
 
-// RoutingPolicy returns the saved routing policy or safe defaults.
-func (r *Registry) RoutingPolicy() RoutingPolicy {
+func routingPolicyFromSettings(settings connectionFile) RoutingPolicy {
 	pol := defaultRoutingPolicy()
-	if r == nil {
-		return pol
-	}
-	if settings, err := r.readSettings(); err == nil && settings.Routing != nil {
+	if settings.Routing != nil {
 		pol = *settings.Routing
 		if pol.BudgetDowngradePct < 0 || pol.BudgetDowngradePct > 100 {
 			pol.BudgetDowngradePct = 80
@@ -204,22 +208,118 @@ func (r *Registry) RoutingPolicy() RoutingPolicy {
 	return pol
 }
 
+func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
+	out := append([]Provider(nil), r.Config.Providers...)
+	for _, entry := range []struct {
+		role       string
+		connection *Connection
+	}{{"text", settings.Text}, {"embedding", settings.Embedding}} {
+		if entry.connection == nil {
+			continue
+		}
+		c := entry.connection
+		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: c.APIKey, managed: true}
+		if p.Embedding {
+			p.Name = "OpenAI 向量索引"
+		}
+		found := false
+		for i := range out {
+			if out[i].ID == p.ID {
+				out[i] = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, p)
+		}
+	}
+	for _, cp := range settings.Pool {
+		apiKey := cp.APIKey
+		if cp.Local && apiKey == "" {
+			apiKey = "local"
+		}
+		p := Provider{
+			ID:               cp.ID,
+			Name:             cp.Name,
+			Protocol:         cp.Protocol,
+			BaseURL:          cp.BaseURL,
+			Model:            cp.Model,
+			MaxOutput:        4096,
+			InputPerMillion:  cp.InputPrice,
+			OutputPerMillion: cp.OutputPrice,
+			Tier:             cp.Tier,
+			Local:            cp.Local,
+			Uncensored:       cp.Uncensored,
+			Vision:           cp.Vision,
+			Search:           cp.Search,
+			CostMode:         cp.CostMode,
+			Disabled:         !cp.Enabled,
+			apiKey:           apiKey,
+			managed:          true,
+		}
+		found := false
+		for i := range out {
+			if out[i].ID == p.ID {
+				out[i] = p
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// RoutingPolicy returns the saved routing policy or safe defaults.
+func (r *Registry) RoutingPolicy() RoutingPolicy {
+	if r == nil {
+		return defaultRoutingPolicy()
+	}
+	settings, err := r.readSettings()
+	if err != nil {
+		return defaultRoutingPolicy()
+	}
+	return routingPolicyFromSettings(settings)
+}
+
 // SelectProvider chooses the optimal available provider for req and explains why.
 func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
-	role := strings.ToLower(strings.TrimSpace(req.Role))
-	if role == "" {
-		role = "secretary"
-	}
+	role := normalizeRoutingRole(req.Role)
 	out := SelectionDecision{Role: role}
 	if r == nil {
 		out.Reason = "模型注册表未初始化"
 		return out
 	}
-	policy := r.RoutingPolicy()
+	settings, _ := r.readSettings()
+	return r.selectFromSnapshot(routingPolicyFromSettings(settings), r.providersFromSettings(settings), req)
+}
+
+func normalizeRoutingRole(raw string) string {
+	role := strings.ToLower(strings.TrimSpace(raw))
+	switch role {
+	case "", "secretary":
+		return "secretary"
+	case "deputy":
+		return "deputy"
+	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview":
+		return "background"
+	case "private":
+		return "private"
+	default:
+		return "secretary"
+	}
+}
+
+func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider, req SelectionRequest) SelectionDecision {
+	role := normalizeRoutingRole(req.Role)
+	out := SelectionDecision{Role: role}
 
 	// Collect all available text-generation candidates.
 	var candidates []Provider
-	for _, p := range r.Providers() {
+	for _, p := range providers {
 		if p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
 			continue
 		}
@@ -227,7 +327,7 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 	}
 	out.CandidatesCount = len(candidates)
 	if len(candidates) == 0 {
-		out.Reason = "当前没有可用的文本模型，请在设置或模型池中连接模型"
+		out.Reason = "当前没有可用的文本模型，请在设置中连接模型"
 		return out
 	}
 
@@ -242,8 +342,8 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 		return out
 	}
 
-	findByID := func(id string) (Provider, bool) {
-		for _, c := range candidates {
+	findByID := func(list []Provider, id string) (Provider, bool) {
+		for _, c := range list {
 			if c.ID == id {
 				return c, true
 			}
@@ -253,30 +353,12 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 
 	// 1. Explicit manual override wins if available.
 	if req.ManualProviderID != "" && req.ManualProviderID != "auto" {
-		if p, ok := findByID(req.ManualProviderID); ok {
+		if p, ok := findByID(candidates, req.ManualProviderID); ok {
 			return pick(p, "按用户手动指定模型执行", false)
 		}
 	}
 
-	// 2. Role-specific pin in RoutingPolicy.
-	var pinned string
-	switch role {
-	case "secretary":
-		pinned = policy.SecretaryProvider
-	case "deputy":
-		pinned = policy.DeputyProvider
-	case "background":
-		pinned = policy.BackgroundProvider
-	case "private":
-		pinned = policy.PrivateProvider
-	}
-	if pinned != "" && pinned != "auto" {
-		if p, ok := findByID(pinned); ok {
-			return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), false)
-		}
-	}
-
-	// 3. Filter by strict capability constraints if matching candidates exist.
+	// 2. Filter by strict capability constraints if matching candidates exist.
 	pool := candidates
 	fallback := false
 	filter := func(fn func(Provider) bool) {
@@ -299,10 +381,12 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 		filter(func(p Provider) bool { return p.Search || p.Protocol == "codex" })
 	}
 	if req.RequireVision {
-		filter(func(p Provider) bool { return p.Vision || p.Protocol == "codex" || p.Protocol == "openai" })
+		filter(func(p Provider) bool {
+			return p.Vision || p.Protocol == "codex" || p.Protocol == "openai" || p.Protocol == "anthropic"
+		})
 	}
 
-	// 4. Budget-aware downgrade when utilization crosses configured threshold.
+	// 3. Budget-aware downgrade when utilization crosses configured threshold.
 	budgetTriggered := policy.BudgetDowngradePct > 0 && req.BudgetUtilization >= float64(policy.BudgetDowngradePct)/100.0
 	if budgetTriggered {
 		sort.SliceStable(pool, func(i, j int) bool {
@@ -313,6 +397,24 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 			return pool[i].ID < pool[j].ID
 		})
 		return pick(pool[0], fmt.Sprintf("当日预算使用已达 %.0f%%（阈值 %d%%），自动降级至低成本/本地模型", req.BudgetUtilization*100, policy.BudgetDowngradePct), fallback)
+	}
+
+	// 4. Role-specific pin in RoutingPolicy (honored when it satisfies active capability filters).
+	var pinned string
+	switch role {
+	case "secretary":
+		pinned = policy.SecretaryProvider
+	case "deputy":
+		pinned = policy.DeputyProvider
+	case "background":
+		pinned = policy.BackgroundProvider
+	case "private":
+		pinned = policy.PrivateProvider
+	}
+	if pinned != "" && pinned != "auto" {
+		if p, ok := findByID(pool, pinned); ok {
+			return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), fallback)
+		}
 	}
 
 	// 5. Score candidates by role preference & cost efficiency.
@@ -458,6 +560,9 @@ func validPoolProvider(p PoolProvider) bool {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
+	if !p.Local && isBlockedCloudEndpoint(u.Hostname()) {
+		return false
+	}
 	if strings.TrimSpace(p.Model) == "" || len(p.Model) > 200 {
 		return false
 	}
@@ -536,7 +641,23 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 	if err := r.writeSettings(settings); err != nil {
 		return PoolStatus{}, err
 	}
-	return r.PoolStatus(), nil
+	return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), r.providersFromSettings(settings)), nil
+}
+
+func isBlockedCloudEndpoint(host string) bool {
+	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
+	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".internal") {
+		return true
+	}
+	if ip := net.ParseIP(h); ip != nil {
+		if addr, ok := netip.AddrFromSlice(ip); ok {
+			addr = addr.Unmap()
+			if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DeletePoolProvider removes a user-added pool provider by ID.
@@ -570,7 +691,7 @@ func (r *Registry) DeletePoolProvider(id string) (PoolStatus, error) {
 	if err := r.writeSettings(settings); err != nil {
 		return PoolStatus{}, err
 	}
-	return r.PoolStatus(), nil
+	return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), r.providersFromSettings(settings)), nil
 }
 
 // SaveRoutingPolicy persists the Phase 5 automatic model routing policy.
@@ -587,10 +708,22 @@ func (r *Registry) SaveRoutingPolicy(pol RoutingPolicy) (PoolStatus, error) {
 	if err != nil {
 		return PoolStatus{}, err
 	}
+	providers := r.providersFromSettings(settings)
+	known := map[string]bool{"": true, "auto": true}
+	for _, p := range providers {
+		if !p.Embedding && !p.Transcription {
+			known[p.ID] = true
+		}
+	}
+	for _, pin := range []string{pol.SecretaryProvider, pol.DeputyProvider, pol.BackgroundProvider, pol.PrivateProvider} {
+		if !known[pin] {
+			return PoolStatus{}, memory.ErrInvalid
+		}
+	}
 	polCopy := pol
 	settings.Routing = &polCopy
 	if err := r.writeSettings(settings); err != nil {
 		return PoolStatus{}, err
 	}
-	return r.PoolStatus(), nil
+	return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), providers), nil
 }

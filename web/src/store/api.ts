@@ -47,11 +47,37 @@ export async function readWorkspace<T>(etag?: string): Promise<{ state: T; etag?
   if (!response.ok) throw new APIError(response.status, messages[value.error] ?? '服务暂时不可用，操作没有确认保存。', typeof value.error === 'string' ? value.error : undefined)
   return { state: value as T, etag: response.headers.get('ETag') ?? undefined }
 }
+export async function apiUpload<T>(path: string, formData: FormData): Promise<T> {
+  const response = await fetch(path, {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: formData,
+  })
+  const value = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    throw new APIError(
+      response.status,
+      messages[value.error] ?? (typeof value.message === 'string' && value.message ? value.message : undefined) ?? '上传或处理失败，请检查文件格式与大小。',
+      typeof value.error === 'string' ? value.error : undefined,
+    )
+  }
+  return value as T
+}
+
+export function triggerBlobDownload(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.style.display = 'none'
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
 export async function downloadExport(training = false, confirmedOnly = false) {
   const response = await fetch(`/v1/workspace/export?training=${training}&confirmedOnly=${confirmedOnly}`, { credentials: 'same-origin' })
-  if (!response.ok) throw new Error('导出失败，请重新登录后重试')
-  const url = URL.createObjectURL(await response.blob())
-  const a = document.createElement('a'); a.href = url
-  a.download = training ? 'pcas-training.jsonl' : 'pcas-export.json'
-  a.click(); URL.revokeObjectURL(url)
+  if (!response.ok) throw new APIError(response.status, response.status === 401 ? messages.unauthorized : '导出失败，请重新登录后重试')
+  triggerBlobDownload(await response.blob(), training ? 'pcas-training.jsonl' : 'pcas-export.json')
 }

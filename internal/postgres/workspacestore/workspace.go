@@ -79,12 +79,24 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	if err != nil {
 		return out, err
 	}
+	var projectHandovers map[string]workspace.ProjectHandover
+	if studioInstalled {
+		var projectIDs []string
+		for _, item := range items {
+			if item.Kind == "project" {
+				projectIDs = append(projectIDs, item.ID)
+			}
+		}
+		if len(projectIDs) > 0 {
+			projectHandovers, err = ProjectHandoversBatchTx(ctx, tx, scope, projectIDs)
+			if err != nil {
+				return out, err
+			}
+		}
+	}
 	for _, item := range items {
 		if studioInstalled && item.Kind == "project" {
-			h, e := ProjectHandoverTx(ctx, tx, scope, item.ID)
-			if e != nil {
-				return out, e
-			}
+			h := projectHandovers[item.ID]
 			item.ProjectHandover = &h
 		}
 		switch item.Kind {

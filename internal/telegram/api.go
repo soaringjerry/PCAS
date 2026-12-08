@@ -260,7 +260,9 @@ func (a botAPI) startTyping(ctx context.Context, token, chatID string) func() {
 	if token == "" || chatID == "" {
 		return func() {}
 	}
-	_ = a.sendChatAction(ctx, token, chatID, "typing")
+	initCtx, initCancel := context.WithTimeout(ctx, 2*time.Second)
+	_ = a.sendChatAction(initCtx, token, chatID, "typing")
+	initCancel()
 	tctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {

@@ -149,6 +149,11 @@ func DistanceMeters(lat1, lng1, lat2, lng2 float64) float64 {
 	dLng := rad(lng2 - lng1)
 	a := math.Sin(dLat/2)*math.Sin(dLat/2) +
 		math.Cos(rad(lat1))*math.Cos(rad(lat2))*math.Sin(dLng/2)*math.Sin(dLng/2)
+	if a > 1.0 {
+		a = 1.0
+	} else if a < 0 {
+		a = 0
+	}
 	c := 2 * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 	return earthRadiusM * c
 }
@@ -237,18 +242,23 @@ func BuildArrivalSuggestion(place GeofenceEntry, openTasks []Item, projects []It
 		return ranked[i].item.ID < ranked[j].item.ID
 	})
 
-	dedupe := fmt.Sprintf("arrival:%s:%s", place.EntityID, now.UTC().Format("2006-01-02"))
+	dedupe := fmt.Sprintf("arrival:%s:%s", place.EntityID, now.Format("2006-01-02"))
 	exp := now.Add(6 * time.Hour).UTC().Format(time.RFC3339)
 
 	if len(ranked) > 0 {
 		best := ranked[0]
 		dueHint := ""
 		if best.due != nil {
-			days := int(math.Ceil(best.due.Sub(now).Hours() / 24.0))
-			if days <= 0 {
-				dueHint = "（今日截止）"
-			} else if days <= 14 {
-				dueHint = fmt.Sprintf("（距截止 %d 天）", days)
+			diffHours := best.due.Sub(now).Hours()
+			if diffHours < 0 {
+				dueHint = "（已逾期）"
+			} else {
+				days := int(math.Ceil(diffHours / 24.0))
+				if days <= 1 {
+					dueHint = "（今日截止）"
+				} else if days <= 14 {
+					dueHint = fmt.Sprintf("（距截止 %d 天）", days)
+				}
 			}
 		}
 		actionVerb := "推进"

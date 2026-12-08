@@ -411,6 +411,14 @@ func openTasksSorted(tasks []workspace.Item, now time.Time) (overdue []workspace
 			if di != "" && dj == "" {
 				return true
 			}
+			if ti, err1 := time.Parse(time.RFC3339, di); err1 == nil {
+				if tj, err2 := time.Parse(time.RFC3339, dj); err2 == nil {
+					if !ti.Equal(tj) {
+						return ti.Before(tj)
+					}
+					return list[i].ID < list[j].ID
+				}
+			}
 			return di < dj
 		})
 	}
@@ -667,7 +675,10 @@ func (p *poller) renderRunsCard(ctx context.Context) (string, [][]button, error)
 		if ai != aj {
 			return ai
 		}
-		return i > j
+		if runs[i].CreatedAt != runs[j].CreatedAt {
+			return runs[i].CreatedAt > runs[j].CreatedAt
+		}
+		return runs[i].ID > runs[j].ID
 	})
 
 	lines = append(lines, "")
@@ -714,11 +725,17 @@ func (p *poller) renderStatusCard(ctx context.Context) (string, [][]button, erro
 	pct := 0
 	if budget > 0 {
 		pct = int((spent / budget) * 100)
+		if pct < 0 {
+			pct = 0
+		}
 		if pct > 100 {
 			pct = 100
 		}
 	}
 	filled := pct / 10
+	if filled < 0 {
+		filled = 0
+	}
 	if filled > 10 {
 		filled = 10
 	}

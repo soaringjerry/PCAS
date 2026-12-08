@@ -42,17 +42,17 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
 
     const nav: Entry[] = [
       { key: 'home', group: '前往', icon: <House size={16} />, label: '大厅', text: '大厅 首页 home', run: go('/') },
-      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '资料库 · 全景知识图谱', text: '资料库 记忆 知识图谱 知识仓库 来源 训练 眼下 期限 交接 library graph', run: go('/library?tab=graph') },
-      { key: 'inputs', group: '前往', icon: <Radio size={16} />, label: '多模态接入与智能调度', text: '接入 邮件 日历 冲突 yufolo im 手机 定位 围栏 语音 多模型 路由 inputs', run: go('/inputs') },
-      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 按日活动 活动 花费 费用 调用 后台 恢复 记忆权重 observe', run: go('/observe') },
-      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 模型 提醒 AI settings', run: go('/settings') },
+      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '知识库 · 全景知识图谱', text: '知识库 资料库 记忆 知识图谱 知识目录 来源 训练 library graph', run: go('/library?tab=graph') },
+      { key: 'inputs', group: '前往', icon: <Radio size={16} />, label: '接入中心 · 实时连接与导入', text: '接入中心 邮件 gmail 日历 冲突 yufolo im 手机 定位 围栏 语音 导入 inputs', run: go('/inputs') },
+      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 按日活动 活动 花费 费用 调用 后台 恢复 访问策略 observe', run: go('/observe') },
+      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置 · 模型与路由', text: '设置 额度 模型 多模型池 路由 提醒 AI settings models', run: go('/settings?tab=models') },
     ]
 
     const observeSubNav: Entry[] = [
       { key: 'obs-usage', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 花费与调用', text: '花费 费用 趋势 调用 用量 token usage cost', run: go('/observe?tab=usage') },
       { key: 'obs-tidy', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 自动收拾', text: '收拾 日期复查 自动建项 放回 tidy cleanup', run: go('/observe?tab=tidy') },
       { key: 'obs-bg', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 后台与恢复', text: '后台 恢复 队列 失败 延后 限额 输入覆盖 background', run: go('/observe?tab=background') },
-      { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 记忆与权限', text: '记忆权重 活跃度 权限 模型可见 memory access', run: go('/observe?tab=memory') },
+      { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 访问与策略', text: '记忆权重 活跃度 权限 模型可见 访问 策略 memory access', run: go('/observe?tab=memory') },
     ]
 
     if (!q) {

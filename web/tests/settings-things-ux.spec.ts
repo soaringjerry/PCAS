@@ -61,6 +61,7 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
   await on('/v1/chatgpt/account', (route) => route.fulfill({ json: { account: null } }))
   await on('/v1/chatgpt/direct/account', (route) => route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } }))
   await on('/v1/models/openai', (route) => route.fulfill({ json: { editable: true, text, embedding: { ...text, model: 'embed-fake', default: false, key_configured: false }, decision: { key_configured: false, saved: false } } }))
+  await on('/v1/models/pool', (route) => route.fulfill({ json: { editable: true, providers: [], routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } }))
   await on('/v1/models/openai/text', (route) => {
     const body = route.request().postDataJSON()
     m.posts.push({ path: '/v1/models/openai/text', method: route.request().method(), body })
@@ -122,7 +123,7 @@ test('settings open with the current state and the everyday groups, and keep key
   // A saved key is reported as configured, never as connected or verified.
   await expect(overview.getByRole('button', { name: /^模型/ })).toContainText('1 个已配置')
   await expect(overview.getByRole('button', { name: /^今天的 API 预算/ })).toContainText('¥3.40 / ¥10')
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['时间和地点', '提醒', '模型和预算', '资料', '数据'])
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['时间和地点', '提醒', '模型和预算', '数据与账号'])
   // What used to be spread across the page: no key, URL, token or price field until a row is opened.
   expect(await page.getByRole('textbox').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual(['所在城市', '每日额度'])
   await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
@@ -283,20 +284,8 @@ test('connecting another app and the ChatGPT rows open in place, as the real-bac
   await expect(page.getByRole('link', { name: '管理 ChatGPT 用量与应用权限' })).toHaveAttribute('href', 'https://chatgpt.com/settings/usage')
   await expect(page.getByRole('heading', { name: 'Codex App Server', exact: true })).toBeVisible()
 
-  await expect(page.getByLabel('接入名称')).toHaveCount(0)
-  const row = page.getByRole('button', { name: /^接入其他应用/ })
-  await row.click()
-  await expect(page.getByRole('heading', { name: '资料接入' })).toBeVisible()
-  await page.getByLabel('接入名称').fill('我的笔记')
-  await page.getByRole('button', { name: '添加接入' }).click()
-  expect(m.posts.at(-1)).toMatchObject({ path: '/v1/connectors', body: { name: '我的笔记', kind: 'webhook', enabled: true, expected_version: 0 } })
-  await expect(page.getByText('Bearer synthetic-token')).toBeVisible()
-  await page.getByRole('button', { name: '已保存，隐藏密钥' }).click()
-  // Closed again, the connection and its state are still on the page.
-  await row.click()
-  await expect(page.getByText('我的笔记', { exact: true })).toBeVisible()
-  await expect(row).toContainText('已有 1 个')
-  await expect(page.locator('input[type="file"]')).toHaveCount(1)
+  // External connectors & file imports live solely in /inputs (no duplicate ConnectorSettings in Settings).
+  await expect(page.getByRole('link', { name: /打开接入中心/ })).toHaveAttribute('href', '/inputs')
   expect(m.errors).toEqual([])
 })
 
@@ -325,7 +314,7 @@ test('pending content is reached from settings, and each button does the one thi
   const m = await mock(page, workspace({ candidates: [candidate({}), candidate({ id: 'unknown', kind: 'unknown', text: '也许把晨会挪到十点' }), candidate({ id: 'mem', kind: 'memory', text: '李四喜欢周三开会', memoryKind: 'preference' })] }))
   await page.goto('/settings')
   await expect(page.getByText('3 条读到了但拿不准')).toBeVisible()
-  await page.getByRole('link', { name: '去资料库处理' }).click()
+  await page.getByRole('link', { name: '去知识库处理' }).click()
   await expect(page).toHaveURL(/\/library\?pending=1$/)
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('heading', { name: '待确认内容' })).toBeVisible()
@@ -394,7 +383,7 @@ test('the library shows the pending count only when there is some, and closing t
   await page.goto('/library')
   await expect(page.getByText(/待确认内容/)).toHaveCount(0)
   await page.goto('/settings')
-  await expect(page.getByRole('link', { name: '去资料库处理' })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: '去知识库处理' })).toHaveCount(0)
 })
 
 /* ---------- 事项 ---------- */

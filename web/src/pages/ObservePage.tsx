@@ -1,3 +1,4 @@
+import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { ObserveActivityTab } from '../components/observe/ObserveActivityTab'
 import { ObserveBackgroundTab } from '../components/observe/ObserveBackgroundTab'
@@ -51,20 +52,23 @@ export function ObservePage() {
     )
   }
 
-  const setDate = (nextDate: string) => {
-    setParams(
-      (current) => {
-        const updated = new URLSearchParams(current)
-        updated.delete('tab')
-        updated.delete('call')
-        updated.delete('run')
-        updated.delete('exec')
-        updated.set('date', nextDate)
-        return updated
-      },
-      { replace: true },
-    )
-  }
+  const setDate = useCallback(
+    (nextDate: string) => {
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current)
+          updated.delete('tab')
+          updated.delete('call')
+          updated.delete('run')
+          updated.delete('exec')
+          updated.set('date', nextDate)
+          return updated
+        },
+        { replace: true },
+      )
+    },
+    [setParams],
+  )
 
   const setTraceExec = (execId: string | null) => {
     setParams(
@@ -116,7 +120,7 @@ export function ObservePage() {
             { value: 'usage', label: '花费与调用' },
             { value: 'tidy', label: '自动收拾' },
             { value: 'background', label: failedJobs > 0 ? `后台与恢复 · ${failedJobs} 项失败` : '后台与恢复' },
-            { value: 'memory', label: '记忆与权限' },
+            { value: 'memory', label: '访问与策略' },
           ]}
         />
       </div>

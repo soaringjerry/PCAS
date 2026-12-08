@@ -358,3 +358,105 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- Unified Models & Routing Hub ---------- */
+
+.hub-pool-panel {
+  padding-top: 6px;
+}
+
+.hub-routing-box {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+}
+
+.hub-switch-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.hub-slider-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--sep);
+}
+
+.hub-slider-row input[type='range'] {
+  width: 100%;
+  accent-color: var(--blue);
+  cursor: pointer;
+}
+
+.hub-role-grid,
+.hub-preview-grid,
+.hub-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.hub-preview-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 12px 13px;
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  min-width: 0;
+}
+
+.hub-pool-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-pool-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 13px;
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+}
+
+.hub-pool-info {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.hub-pool-info code {
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.hub-check-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+@media (max-width: 640px) {
+  .hub-role-grid,
+  .hub-preview-grid,
+  .hub-form-grid {
+    grid-template-columns: 1fr;
+  }
+}

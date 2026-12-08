@@ -411,6 +411,8 @@ func b1Telegram(t *testing.T, s *Store, scope memory.Scope) *b1Bot {
 			result = map[string]any{"message_id": 101, "chat": map[string]any{"id": 123, "type": "private"}}
 		case "answerCallbackQuery":
 			b.answers <- in["text"].(string)
+		case "setMyCommands", "sendChatAction", "editMessageReplyMarkup", "editMessageText":
+			// Non-mutating bot menu, typing indicator, and in-place markup updates.
 		default:
 			t.Error("unexpected fake Telegram call", r.URL.Path)
 		}

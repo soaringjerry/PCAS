@@ -1,12 +1,12 @@
 # PCAS Input Reference
 
-Implementation reference. Updated 2026-10-08.
+Current implementation reference. Updated 2026-12-08.
 
-Generic inputs include webhooks, HTTP polling, folders, and conversation archives.
+PCAS supports Sign in with Google (OAuth 2.0 + PKCE direct Gmail & Calendar sync), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP, `.eml` auto-studio, `.ics` calendar & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, HTTP polling, folders, and conversation archives.
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
 Duplicate source versions do not create duplicate memory.
 Source storage and asynchronous interpretation have different progress states.
-Native application adapters are additional delivery work; see [Project Status](status.md).
+See [Project Status](status.md) for current delivery status and upcoming Phase 6–7 targets.
 
 ## 1 Webhook Input
 
@@ -139,7 +139,14 @@ PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorizati
   - `POST /v1/connectors/google/sync` — automatically refreshes expired access tokens, fetches matching Gmail messages (default `newer_than:30d -category:promotions -category:social`), ingests deduplicated canonical sources (`connector="gmail"`, `external_id="gmail:<id>"`), runs `AnalyzeEmailForStudio` for automatic school/project Studio preparation, and optionally imports 30 days of Google Calendar events.
   - `DELETE /v1/connectors/google/connection` — revokes the Google token and clears stored OAuth tokens without affecting previously imported memories.
 
-## 7 Phase 5 Native Adapters, Companion Signals, and Routing
+## 7 Telegram Super-Bot (0-Token Commands, Inline Workbench & Multimodal Drop)
+
+The private Telegram companion bot ([poller.go](../internal/telegram/poller.go), [commands.go](../internal/telegram/commands.go), [api.go](../internal/telegram/api.go)) automatically registers a native Telegram slash command menu (`setMyCommands`) and sends live `typing` chat-action heartbeats while transcribing or reasoning:
+
+- **0-Token Instant Commands & In-Place Interactive Cards**: `/start`, `/help`, `/today`, `/inbox`, `/todo <title>`, `/idea <text>`, `/cal`, `/mem <query>`, `/runs`, `/status`, and `/new`. Inline buttons (`✓ 完成`, `+1天`, `✓ 采纳建议`, dashboard tabs) edit cards in place (`editMessageText`) without cluttering the chat or spending LLM tokens.
+- **Multimodal Context & Direct File Drop**: Preserves swipe-reply (`reply_to_message`) quotes and forwarded-message (`forward_origin`) provenance into secretary turns; converts native Telegram Location pins directly into 0-LLM geofence check-ins (`RecordSignal`); imports dropped `.ics` calendar files into Conflict Radar and `.eml` files into canonical memory + assignment Studio detection; raises reply capacity to 2,600 UTF-16 units with automatic cleanup of consumed Undo/Option buttons.
+
+## 8 Phase 5 Native Adapters, Companion Signals, and Routing
 
 Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` with native connector kinds (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`), plus `calendar_events` and `proactive_suggestions`.
 
@@ -149,7 +156,7 @@ Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` wi
 - **0-LLM Companion Signals & Geofences**: `POST /v1/signals` accepts owner or connector Bearer tokens for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
 - **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and automatic budget-utilization downgrade. All Phase 5 capabilities are managed visually at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)).
 
-## 8 Derived Summaries and Activity
+## 9 Derived Summaries and Activity
 
 `POST /v1/memory/summary` returns an extractive summary with dependencies, coverage gaps, and cache state.
 The cache depends on the principal, root version, budget, and members.

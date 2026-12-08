@@ -1,6 +1,6 @@
 # PCAS Memory Architecture
 
-Current memory specification. Updated 2026-10-08.
+Current memory specification. Updated 2026-12-08.
 
 The core keeps sources, interprets changes, retrieves information, and supplies current context to the team.
 Product requirements are in the [Whitepaper](whitepaper.md#3-memory-core).
@@ -206,3 +206,4 @@ Migration `067_ontology_hierarchy_and_curation.sql` adds `entity_relations` (`be
   - `reparent`: establishes parent-child links (`belongs_to`) for single-course deliverables, sub-projects, course staff, and project-to-area ownership.
   - `retype` and `hide`: corrects misclassified entity types or folds isolated 1-claim clutter out of the graph without deleting any underlying memory.
 - Every applied curation proposal stores a complete JSON rollback snapshot and logs to `action_log`, supporting 1-click Undo (`/v1/workspace/knowledge/proposals/{id}/undo`).
+- **Production AI Semantic Ontology Audit** ([ontology_ai.go](../internal/workspace/ontology_ai.go), [ontology-audit.txt](../internal/prompts/ontology-audit.txt), `POST /v1/workspace/knowledge/audit/ai`): complements the 0-LLM deterministic structural audit with a single compact gateway-tracked LLM call (~18K input tokens) over the top entity taxonomy to uncover semantic `reparent`, `merge`, `retype`, and `hide` proposals, which enter the same reviewable and 1-click reversible proposal queue.

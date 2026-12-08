@@ -1,35 +1,27 @@
 # PCAS Documentation
 
+Current documentation index. Updated 2026-12-08 (Phase 5 complete).
+
 Start with the current specification for your work.
-Use project status to distinguish a target from an implemented or deployed function.
+Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.
 Historical tasks, research, and evaluations are evidence. They do not assign new work.
 
 ## Current Documents
 
 | Document | Purpose |
 |---|---|
-| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap), and acceptance. |
-| [System Architecture](architecture.md) | Phase 3.9 scope, domain ownership, model calls, prompts, events, activity, five test layers, migration, and acceptance. |
-| [Memory Architecture](memory-architecture.md) | Memory objects, retrieval, current state, correction, and recovery. |
+| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap) (Phases 1–5 delivered; Phases 6–7 planned), and acceptance. |
+| [System Architecture](architecture.md) | Domain ownership, model gateway, prompt registry, events, activity, Knowledge Graph & Phase 5 boundaries, and five test layers. |
+| [Memory Architecture](memory-architecture.md) | Memory objects, retrieval, current state, Knowledge Graph & Ontology Engine, correction, and recovery. |
 | [Interface Principles](design/principles.md) | Daily presentation and observation controls. |
 | [Development Workflow](tasks/process.md) | Direction, execution, checks, merge, release, and history. |
-| [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, freeze rules, and target structure. |
+| [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
-| [Project Status](status.md) | Code support, recorded delivery, targets, and gaps. |
-| [Service Reference](memory-service.md) | HTTP interfaces, code paths, and current processing values. |
-| [Deployment](deployment.md) | Setup, models, account login, backup, and live checks. |
-| [Input Reference](connectors.md) | Record format, archives, polling, folders, and implemented limits. |
+| [Project Status](status.md) | Delivered capabilities through Phase 5, recorded deployments, targets, and known boundaries. |
+| [Service Reference](memory-service.md) | Current HTTP interfaces, 25-package storage/domain boundaries, migrations (`001`–`067`), and processing values. |
+| [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
+| [Input Reference](connectors.md) | Sign in with Google (Gmail/Calendar), Telegram Super-Bot, Phase 5 native adapters, archives, webhooks, and implemented limits. |
 | [Open Issues](tasks/backlog.md) | Recorded unresolved and uncertain findings. |
-| [Foundation Shared Skeleton](tasks/foundation-shared-skeleton.md) | Sol's first implementation scope, migration proposal, guarantees, and baseline checks. |
-| [Foundation Recorded Replay](tasks/foundation-recorded-replay.md) | Sol's production-copy capture, replay, comparison, isolation, and acceptance scope. |
-| [Foundation Interactive Gateway](tasks/foundation-interactive-gateway.md) | Delivered secretary, reader, and self-check migration, release checks, and remaining replay limitations. |
-| [Foundation Deputy Gateway](tasks/foundation-deputy-gateway.md) | Main deputy generation, revision recovery, reservation reuse, and application tracing. |
-| [Foundation Unused Generation Cleanup](tasks/foundation-unused-generation.md) | Unused card generation removal, surviving queue compatibility, checks, and delivery scope. |
-| [Foundation Query Embedding Gateway](tasks/foundation-query-embedding.md) | Revised recall embedding path: one call record, accounting, visible fallback, and no saved query or vector. |
-| [Foundation Background Embedding Gateway](tasks/foundation-background-embedding.md) | Revised background embedding path: one call record for each job, existing job budget rules, and known limits. |
-| [Foundation Domain Pilot](tasks/foundation-domain-pilot.md) | First business path outside the storage package, its structure, the pattern for later paths, and temporary parts. |
-| [Foundation Nightly Evaluation](tasks/foundation-nightly-evaluation.md) | Nightly real-model evaluation on the Codex channel: what runs, the spending limit with its basis, the output, the rehearsal, and the schedule. |
-| [Phase 3.9 Handoff and Review Record](tasks/foundation-sol-handoff.md) | Review findings with evidence, delivery state, remaining provider exceptions, private evidence, and the release rule. |
 | [Historical Records](history/README.md) | Retired designs and interpretation of past records. |
 
 ## Document Authority
@@ -92,6 +84,22 @@ The groups below contain historical material and link-compatibility files, not a
 
 - [ChatGPT Account Instructions Location](chatgpt-plan-auth.md)
 - [Product Requirements Location](prd.md)
+
+</details>
+
+<details>
+<summary>Completed Phase 3.9 foundation specifications</summary>
+
+- [Foundation Shared Skeleton](tasks/foundation-shared-skeleton.md)
+- [Foundation Recorded Replay](tasks/foundation-recorded-replay.md)
+- [Foundation Interactive Gateway](tasks/foundation-interactive-gateway.md)
+- [Foundation Deputy Gateway](tasks/foundation-deputy-gateway.md)
+- [Foundation Unused Generation Cleanup](tasks/foundation-unused-generation.md)
+- [Foundation Query Embedding Gateway](tasks/foundation-query-embedding.md)
+- [Foundation Background Embedding Gateway](tasks/foundation-background-embedding.md)
+- [Foundation Domain Pilot](tasks/foundation-domain-pilot.md)
+- [Foundation Nightly Evaluation](tasks/foundation-nightly-evaluation.md)
+- [Phase 3.9 Handoff and Review Record](tasks/foundation-sol-handoff.md)
 
 </details>
 

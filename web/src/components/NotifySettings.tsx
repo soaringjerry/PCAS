@@ -130,8 +130,8 @@ export function NotifySettings({ id, paused = false, onSummary, children }: {
         <Fold title="Telegram" summary={config ? (telegram ? '已连接' : '未连接') : '正在读取…'} tone={telegram ? 'ok' : undefined}>
           <form className="stack-sm" onSubmit={event => { event.preventDefault(); void saveTelegram() }}>
             <p className="small muted">{telegram
-              ? '提醒会发到你的 bot。也可以直接给 bot 发消息或语音，等于在首页对秘书说话；发 /new 开始新对话。'
-              : '用你自己的 Telegram bot 收提醒：在 Telegram 里找 BotFather 建一个 bot，把它给的 token 贴到这里，保存时会先发一条消息试试。'}</p>
+              ? '提醒与副手结果会发到你的 bot。支持 0-Token 快捷指令（/today 今日简报、/inbox 原地勾待办、/todo、/idea、/cal 日历冲突、/mem 查记忆、/runs 副手进度、/status、/new），以及语音、图片/PDF/.ics/.eml 投递、左滑引用/转发上下文与定位围栏签到。'
+              : '用你自己的 Telegram bot 打造随身秘书：在 Telegram 里找 BotFather 建一个 bot，把 token 贴到这里，保存后会自动注册快捷命令菜单并发送测试消息。'}</p>
             <label className="field"><span className="field-label">{telegram ? '换一个 bot：新的 Bot token' : 'Bot token'}</span>
               <input className="input" type="password" autoComplete="off" value={token} onChange={event => setToken(event.target.value)} aria-label="Telegram bot token" placeholder="BotFather 给的 token" maxLength={256} />
             </label>

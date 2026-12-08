@@ -1,6 +1,6 @@
 # PCAS Product Whitepaper
 
-Current product specification. Updated 2026-10-08.
+Current product specification. Updated 2026-12-08.
 
 PCAS is a personal support team that works at all times. A shared memory core supplies information to each team member.
 The user gives a request. The team finds the necessary information, does the permitted work, and shows the result.
@@ -203,7 +203,7 @@ Daily work must proceed without approval of each memory or processing step.
 The current implementation uses Go, PostgreSQL, pgvector, and file storage.
 Source storage, interpretation, retrieval, actions, and background work have different responsibilities.
 These responsibilities can share a deployment with explicit interfaces.
-The [System Architecture](architecture.md) gives domain responsibilities and the Phase 3.9 completion criteria.
+The [System Architecture](architecture.md) gives the current domain responsibilities, model-gateway rules, and enforced boundaries.
 
 Writes use request identities and version checks.
 The system checks affected dependencies before applying model output.
@@ -233,12 +233,13 @@ flowchart LR
     C --> D[3 / 3.5 / 3.6 Workspaces and actions]
     D --> I[3.9 Foundation]
     I --> E[4 Observation panel]
-    E --> F[5 Inputs, phone, and model selection]
+    E --> K[4.5 Knowledge Graph & Ontology Engine]
+    K --> F[5 Multimodal inputs, Google OAuth, Telegram Super-Bot & Auto-Router]
     F --> G[6 Butler]
     G --> H[7 Training and model feedback]
 ```
 
-### Recorded Phases
+### Recorded Phases (Delivered)
 
 | Phase | Delivery scope | Acceptance target | Recorded state |
 |---|---|---|---|
@@ -250,22 +251,23 @@ flowchart LR
 | 3 Workspaces | First batch: project handovers, document versions, differences, and deputy context. Second batch: files, effort estimates, start dates, and plan timelines. | In ten seconds, identify the project conclusion, blockers, and next action. Revise a selected document version with displayed differences. | Release recorded. The ten-second target is not a measured result here. |
 | 3.5 Automatic work | Create tasks, ideas, and projects from applicable sources. Show timed work and untimed progress. Give receipts and undo. | A meeting request appears on the home page. Imported tasks appear with undo. A substantial request becomes a project with steps. | Release recorded. Automatic project quality has open findings. |
 | 3.6 Secretary cleanup | Show applicable timed entries. Close dates. Review obsolete dates. Convert actionable dates to tasks. Record cleanup with undo. | A canceled class leaves the current view. An obsolete journey stops appearing. Cleanup has a receipt and can be reversed. | Release recorded. Background judgment and check-mode replies have open findings. |
+| 3.9 Foundation | System architecture, 25-package storage split, domain boundaries, unified model gateway (`internal/modelcall`), prompt registry (`internal/prompts`), day activity query, central event-response table, and five test layers. | Locate a result error in its business path. Change that path within its declared boundaries. Recover failed writes. Measure calls, cost, and duration. | Delivered and enforced in CI (`PR #398–#404`, `4473ba7`). |
+| 4 Observation panel | Visual `/observe` panel with daily activity drill-down, cost/call inspection, folded evidence, cross-day tidy review, background stage health with batch retry, input coverage gaps, and memory-activity/agent access controls. | Show yesterday's work, cost, and reasons. Trace a result to its source and model call. | Delivered and verified live (`2026-12-06`, [Phase 4 rollout](evaluations/2026-12-06-phase4-rollout.md)). |
+| 4.5 Knowledge Graph & Memory Ontology Engine | Interactive global constellation graph (`/library?tab=graph`), virtual Markdown repository + `.zip` export (`/library?tab=repo`), explicit `entity_relations` hierarchy, 3-tier edges, 0-LLM ontology audit + single-call production AI semantic audit (`/audit/ai`), and 1-click reversible curation. | Eliminate generic cross-course label pollution (e.g. `A1`), resolve cross-type duplicates, and keep every graph edit 1-click undoable. | Delivered and verified live (`PR #417–#425`, migrations `065` & `067`). |
+| 5 Multimodal inputs, companion & auto-router | `/inputs` hub with Sign in with Google (OAuth 2.0 + PKCE Gmail & optional Google Calendar), IMAP/`.eml` auto-studio, ICS calendar + conflict radar, Yufolo/Telegram/WhatsApp adapters, 0-LLM `/v1/signals` + geofence arrival suggestions, Telegram Super-Bot (0-Token slash workbench, live typing, Location check-in, `.ics`/`.eml` drop), and budget-aware multi-model auto-router. | A school email creates a workspace with materials and a start suggestion. Library arrival produces an applicable study suggestion. | Delivered and verified live (`PR #419`, `PR #426–#428`, migration `066`). Native iOS/Android background GPS app remains a future platform target. |
 
 Phase 2.0 was rolled back. It is not Phase 2 query planning in this roadmap.
 Recorded phase scopes explain delivered work. Current product rules apply to future changes.
-Calendar conflicts belong to Phase 5. Reusable methods and completion judging stay in [Open Issues](tasks/backlog.md).
+Reusable methods and completion judging stay in [Open Issues](tasks/backlog.md).
 
-### Planned Phases
+### Planned Phases (Next)
 
 | Phase | Delivery scope | Acceptance target |
 |---|---|---|
-| 3.9 Foundation | System architecture, domain boundaries, model gateway, prompt registry, activity queries, and removal of obsolete paths. | Locate a result error in its business path. Change that path within its declared boundaries. Recover failed writes. Measure calls, cost, and duration. |
-| 4 Observation panel | Visual activity, cost, model calls, memory management, access, input status, failures, and recovery. | Show yesterday's work, cost, and reasons. Trace a result to its source and model call. |
-| 5 Inputs and model selection | Email, calendar, continuous Yufolo input, and IM trials. Phone voice, notifications, location, and microphone inputs. Automatic model selection. | A school email creates a workspace with materials and a start suggestion. Library arrival produces an applicable study suggestion. |
-| 6 Butler | Habit memory, daily recommendations, budgets, subscriptions, income, expenses, and correspondence drafts. | After two pizza rejections, matching recommendations decrease. The observation panel shows the changed preference. |
+| 6 Butler | Habit memory (`memory_patterns`), daily recommendations, budgets, subscriptions, income, expenses, and correspondence drafts. | After two pizza rejections, matching recommendations decrease. The observation panel shows the changed preference. |
 | 7 Training and model feedback | Prepare datasets. Fine-tune local models. Compare quality and cost. Deploy accepted models with rollback. | A personal model handles intent interpretation with lower cost and no accuracy loss. |
 
-### Phase 3.9 Foundation
+### Phase 3.9 Foundation (Completed Architectural Baseline)
 
 Phase 3.9 makes the existing system understandable and changeable before further product repairs.
 Its scope covers existing production paths, their dependencies, tests, and documents.

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { civilDate } from '../domain/time'
-import type { BackgroundHealth, DayActivity, InputCoverage, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallTrace, UsageCallsPage, UsageSummary } from '../domain/observe'
+import type { BackgroundHealth, DayActivity, InputCoverage, ModelCallPayload, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallTrace, UsageCallsPage, UsageSummary } from '../domain/observe'
 import { APIError, api } from './api'
 import { readProblem } from './memories'
 
@@ -474,6 +474,38 @@ export function useInputCoverage(enabled: boolean): AsyncData<InputCoverage> {
     phase: state.loaded ? state.phase : 'loading',
     data: state.data,
     problem: state.problem,
+    reload,
+  }
+}
+
+export function useModelCallPayload(callId: string | null): AsyncData<ModelCallPayload> {
+  const [state, setState] = useState<{ key: string; phase: 'loading' | 'ready' | 'failed'; data: ModelCallPayload | null; problem: string }>({
+    key: '',
+    phase: 'loading',
+    data: null,
+    problem: '',
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!callId) return
+    let alive = true
+    api<ModelCallPayload>(`/v1/workspace/model-calls/${encodeURIComponent(callId)}/payload`)
+      .then((data) => {
+        if (alive) setState({ key: callId, phase: 'ready', data, problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState({ key: callId, phase: 'failed', data: null, problem: readProblem(e) })
+      })
+    return () => { alive = false }
+  }, [callId, tick])
+
+  const current = callId && state.key === callId ? state : undefined
+  return {
+    phase: current ? current.phase : 'loading',
+    data: current?.data ?? null,
+    problem: current?.problem ?? '',
     reload,
   }
 }

@@ -3,6 +3,9 @@ package postgres
 import (
 	"context"
 	"log/slog"
+	"os"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -31,6 +34,26 @@ const ChainDepthLimit = 200
 // are about 1.2 million rows of about 150 bytes. The jobs themselves are
 // kept, with their root and their depth.
 const EventRetention = 90 * 24 * time.Hour
+
+// DefaultCallPayloadRetention keeps full request/response debug payloads for
+// 30 days by default. Override with PCAS_CALL_PAYLOAD_RETENTION_DAYS (0 keeps
+// payloads indefinitely).
+const DefaultCallPayloadRetention = 30 * 24 * time.Hour
+
+func callPayloadRetention() time.Duration {
+	raw := strings.TrimSpace(os.Getenv("PCAS_CALL_PAYLOAD_RETENTION_DAYS"))
+	if raw == "" {
+		return DefaultCallPayloadRetention
+	}
+	days, err := strconv.Atoi(raw)
+	if err != nil || days < 0 {
+		return DefaultCallPayloadRetention
+	}
+	if days == 0 {
+		return 0
+	}
+	return time.Duration(days) * 24 * time.Hour
+}
 
 var lastEventRetention atomic.Int64
 
@@ -63,6 +86,15 @@ func (s *Store) applyEventLimits(ctx context.Context) error {
 	}
 	if n := tag.RowsAffected(); n > 0 {
 		slog.InfoContext(ctx, "recorded events removed after retention", "count", n)
+	}
+	if s.Calls != nil {
+		if retention := callPayloadRetention(); retention > 0 {
+			if pruned, err := s.Calls.PruneCallPayloads(ctx, retention); err != nil {
+				slog.WarnContext(ctx, "model call payload retention prune failed", "error", err)
+			} else if pruned > 0 {
+				slog.InfoContext(ctx, "model call payloads removed after retention", "count", pruned)
+			}
+		}
 	}
 	return nil
 }

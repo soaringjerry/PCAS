@@ -3,6 +3,7 @@ package modelcall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"strings"
@@ -41,9 +42,10 @@ type DirectRequest struct {
 	// rules do not apply to this call.
 	UsageJob memory.ID
 	// The gateway sets the operation and the input sizes for the journal.
-	Operation string
-	Inputs    int
-	Bytes     int
+	Operation    string
+	Inputs       int
+	Bytes        int
+	InputPreview string
 }
 
 // DirectCall links the journal record to its budget reservation.
@@ -116,9 +118,17 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 // CallEmbedding returns one vector for each text, in order.
 func (g *Gateway) CallEmbedding(ctx context.Context, request DirectRequest, texts []string) ([]memory.Embedding, error) {
 	request.Operation, request.Inputs, request.Bytes = "embedding", len(texts), 0
-	for _, text := range texts {
+	var preview strings.Builder
+	for i, text := range texts {
 		request.Bytes += len(text)
+		if preview.Len() < 64*1024 {
+			if i > 0 {
+				preview.WriteString("\n\n")
+			}
+			fmt.Fprintf(&preview, "[%d] %s", i, text)
+		}
 	}
+	request.InputPreview = preview.String()
 	var vectors []memory.Embedding
 	_, err := g.recorded(ctx, request, request.Provider.Embedding, func() (ai.Result, error) {
 		var usage ai.Result
@@ -150,6 +160,7 @@ func (g *Gateway) CallEmbedding(ctx context.Context, request DirectRequest, text
 // The result carries the text and the usage that the journal recorded.
 func (g *Gateway) CallVision(ctx context.Context, request DirectRequest, image ai.Image) (ai.Result, DirectCall, error) {
 	request.Operation, request.Inputs, request.Bytes = "vision", 1, len(image.Data)
+	request.InputPreview = fmt.Sprintf("[image mediaType=%s bytes=%d]", image.MediaType, len(image.Data))
 	if request.Instructions.Name() == "" {
 		return ai.Result{}, DirectCall{}, memory.ErrInvalid
 	}
@@ -168,6 +179,7 @@ func (g *Gateway) CallVision(ctx context.Context, request DirectRequest, image a
 // Token counts are estimates. A failed call that returned no text costs nothing.
 func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, audio io.Reader, name string, seconds float64) (string, ai.Result, DirectCall, error) {
 	request.Operation, request.Inputs, request.Bytes = "transcription", 1, 0
+	request.InputPreview = fmt.Sprintf("[audio file=%s duration=%.1fs]", name, seconds)
 	if seconds <= 0 || math.IsNaN(seconds) || math.IsInf(seconds, 0) {
 		return "", ai.Result{}, DirectCall{}, memory.ErrInvalid
 	}
@@ -176,6 +188,7 @@ func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, 
 	call, err := g.recorded(ctx, request, request.Provider.Transcription, func() (ai.Result, error) {
 		var callErr error
 		text, usage.DurationMS, callErr = g.direct.TranscribeUsage(ctx, audio, name)
+		usage.Text = text
 		usage.InputTokens, usage.OutputTokens = int(math.Ceil(seconds*50)), len([]rune(text))
 		usage.InputEstimated, usage.OutputEstimated = true, true
 		usage.Cost, usage.CostEstimated = seconds/60*request.Provider.AudioPerMinute, request.Provider.CostMode != "free"

@@ -35,7 +35,10 @@ func (a DirectCalls) Begin(ctx context.Context, r modelcall.DirectRequest) (mode
  INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,causation_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,prompt_name,instruction_hash,input_manifest,required_capabilities,actual_mode,outcome,reservation_id,accounting_state,created_at,started_at,updated_at)
  SELECT $1,$2,$3,$4,$5,1,1,$6,$7,$8,$9,$12,$13,$10,jsonb_build_array($14::text),jsonb_build_object('operation',$14::text),'started',$11,'reserved',t.at,t.at,t.at FROM t`,
 			string(r.OwnerID), string(call.InvocationID), string(r.ExecutionID), string(r.RootExecutionID), kernel.NullString(string(r.CausationID)), r.Function, r.Stage, r.Provider.ID, r.Provider.Model, manifest, reservation, promptName, promptHash, r.Operation)
-		return err
+		if err != nil {
+			return err
+		}
+		return upsertDirectPayloadTx(ctx, tx, r, call.InvocationID)
 	})
 	return call, err
 }
@@ -88,7 +91,14 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		if err == nil && tag.RowsAffected() != 1 {
 			return memory.ErrConflict
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		errDetail := ""
+		if callErr != nil {
+			errDetail = callErr.Error()
+		}
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, call.InvocationID, usage.Text, errDetail, nil)
 	})
 }
 

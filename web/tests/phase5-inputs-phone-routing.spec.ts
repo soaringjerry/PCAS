@@ -84,6 +84,23 @@ async function mountPhase5(page: Page) {
     ],
   }
 
+  let googleStatus = {
+    configured: false,
+    envConfigured: false,
+    clientId: '',
+    secretConfigured: false,
+    connected: false,
+    email: '',
+    scopes: [] as string[],
+    gmailQuery: 'newer_than:30d -category:promotions -category:social',
+    syncCalendar: false,
+    autoCreateStudio: true,
+    lastSyncAt: '',
+    lastSyncImported: 0,
+    lastError: '',
+    redirectUri: 'http://localhost:5173/v1/connectors/google/callback',
+  }
+
   await page.route('**/v1/**', async (route) => {
     const url = new URL(route.request().url())
     const path = url.pathname
@@ -97,6 +114,39 @@ async function mountPhase5(page: Page) {
     if (path.endsWith('/dismiss')) return route.fulfill({ json: { ok: true } })
     if (path === '/v1/connectors' && method === 'GET') {
       return route.fulfill({ json: [{ id: 'conn-1', name: '学校课表 ICS', kind: 'calendar_ics', enabled: true, version: 1, interval_seconds: 600, status: 'idle', imported: 12, gaps: [] }] })
+    }
+    if (path === '/v1/connectors/google/status' && method === 'GET') {
+      return route.fulfill({ json: googleStatus })
+    }
+    if (path === '/v1/connectors/google/config' && method === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      googleStatus = {
+        ...googleStatus,
+        clientId: typeof body.clientId === 'string' && body.clientId ? body.clientId : googleStatus.clientId,
+        secretConfigured: Boolean(body.clientSecret) || googleStatus.secretConfigured,
+        configured: Boolean((body.clientId || googleStatus.clientId) && (body.clientSecret || googleStatus.secretConfigured)),
+        gmailQuery: typeof body.gmailQuery === 'string' && body.gmailQuery ? body.gmailQuery : googleStatus.gmailQuery,
+        syncCalendar: typeof body.syncCalendar === 'boolean' ? body.syncCalendar : googleStatus.syncCalendar,
+        autoCreateStudio: typeof body.autoCreateStudio === 'boolean' ? body.autoCreateStudio : googleStatus.autoCreateStudio,
+      }
+      return route.fulfill({ json: googleStatus })
+    }
+    if (path === '/v1/connectors/google/sync' && method === 'POST') {
+      googleStatus = { ...googleStatus, connected: true, email: 'student@gmail.com', lastSyncAt: '2026-12-08T10:00:00Z', lastSyncImported: 3 }
+      return route.fulfill({
+        json: {
+          fetched: 5,
+          imported: 3,
+          duplicates: 2,
+          studiosCreated: 1,
+          calendarEvents: 4,
+          status: googleStatus,
+        },
+      })
+    }
+    if (path === '/v1/connectors/google/connection' && method === 'DELETE') {
+      googleStatus = { ...googleStatus, connected: false, email: '' }
+      return route.fulfill({ json: googleStatus })
     }
     if (path === '/v1/connectors/email/import' && method === 'POST') {
       return route.fulfill({
@@ -139,6 +189,15 @@ test('Phase 5 home shows library arrival suggestion & calendar conflict pill, an
   // 2. Navigate to /inputs via top nav.
   await page.getByRole('link', { name: '接入', exact: true }).click()
   await expect(page.getByRole('heading', { name: '多模态接入与智能调度' })).toBeVisible()
+
+  // Verify Sign in with Google Gmail card: save OAuth credentials and enable Google Sign-in button.
+  await expect(page.getByRole('heading', { name: /Gmail 一键授权接入/ })).toBeVisible()
+  const googleSignInBtn = page.getByRole('button', { name: /使用 Google 登录并连接 Gmail/ })
+  await expect(googleSignInBtn).toBeDisabled()
+  await page.getByPlaceholder(/apps\.googleusercontent\.com/).fill('123456-demo.apps.googleusercontent.com')
+  await page.getByPlaceholder('GOCSPX-...').fill('GOCSPX-demo-secret')
+  await page.getByRole('button', { name: '保存 Google 配置' }).click()
+  await expect(googleSignInBtn).toBeEnabled()
 
   // Test School Email -> Auto-Studio creation flow.
   await page.getByPlaceholder(/COMP3121 Assignment 2/).fill('COMP3121 Assignment 2 — due in 7 days')

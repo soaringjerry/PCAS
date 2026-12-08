@@ -511,6 +511,139 @@
   filter: brightness(0.97);
 }
 
+/* Sign in with Google · Gmail Direct Connect hero card */
+.p5-google-card {
+  background: var(--elevated);
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--sep));
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-card);
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+
+.p5-google-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.p5-google-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.p5-google-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 8px 16px;
+  border-radius: 999px;
+  border: 1px solid var(--sep-2, var(--sep));
+  background: var(--elevated);
+  color: var(--label);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: transform 0.12s ease, border-color 0.15s ease, background 0.15s ease;
+  white-space: nowrap;
+}
+
+.p5-google-btn.primary {
+  background: #ffffff;
+  color: #1f1f1f;
+  border-color: #dadce0;
+}
+
+:root[data-theme='dark'] .p5-google-btn.primary {
+  background: #131314;
+  color: #e3e3e3;
+  border-color: #5f6368;
+}
+
+.p5-google-btn:hover:not(:disabled) {
+  border-color: var(--blue);
+  transform: translateY(-1px);
+}
+
+.p5-google-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.p5-google-prefs {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.p5-google-setup {
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.p5-google-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p5-ol {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12.5px;
+  color: var(--label-2);
+  line-height: 1.55;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.p5-copy-uri {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  border-radius: 9px;
+  padding: 7px 10px;
+}
+
+.p5-copy-uri code {
+  font-size: 12px;
+  color: var(--blue);
+  word-break: break-all;
+}
+
+@keyframes p5-spin {
+  to { transform: rotate(360deg); }
+}
+
+.spin {
+  animation: p5-spin 0.9s linear infinite;
+}
+
 @media (max-width: 960px) {
   .p5-kpi-grid,
   .p5-grid-4 {
@@ -531,8 +664,13 @@
     padding: 16px;
   }
   .p5-card,
-  .p5-channel-card {
+  .p5-channel-card,
+  .p5-google-card {
     padding: 15px;
+  }
+  .p5-google-btn {
+    width: 100%;
+    white-space: normal;
   }
   .p5-row-2 {
     grid-template-columns: 1fr;

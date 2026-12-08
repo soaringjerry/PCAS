@@ -17,6 +17,10 @@ const messages: Record<string, string> = {
   newer_action: '后面还有改动，请先撤销它',
   changed_since: '这件事之后又改过，没法直接撤销。', work_started: '副手已经开始做了，没法撤销。', already_undone: '已经撤销过了。',
   expired: '超过 30 天或相关资料已删除，无法撤销',
+  google_oauth_not_configured: '请先填写 Google OAuth Client ID 与 Client Secret 并保存，或配置服务端环境变量。',
+  google_not_connected: '尚未连接 Google 账号，请先点击「使用 Google 登录并连接 Gmail」。',
+  google_token_refresh_failed: 'Google 授权令牌已失效，请重新点击「使用 Google 登录」重新授权。',
+  gmail_fetch_failed: '读取 Gmail 邮件失败，请检查网络连接或确认 Google Cloud 已启用 Gmail API。',
 }
 export async function api<T>(path: string, body?: unknown, method?: string): Promise<T> {
   const response = await fetch(path, {

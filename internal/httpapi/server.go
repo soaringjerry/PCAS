@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai/siwc"
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -30,6 +31,9 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s := &Server{sources: sources, retriever: retriever, auth: auth, ready: ready, logger: logger}
 	if len(options) > 0 {
 		s.options = options[0]
+	}
+	if s.options.Google == nil {
+		s.options.Google = connectors.NewGoogleGmailManager("")
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -56,6 +60,7 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.connectorRoutes(mux)
 	s.notifyRoutes(mux)
 	s.phase5Routes(mux)
+	s.googleOAuthRoutes(mux)
 	return mux
 }
 

@@ -38,6 +38,7 @@ export interface ActivityEventEvidence {
   class?: string
   item?: string
   action?: string
+  hasPayload?: boolean
 }
 
 export interface ActivityEvent {
@@ -199,6 +200,7 @@ export interface UsageTraceInvocation {
   inputBytes?: number
   coverage?: string
   gaps: string[]
+  hasPayload?: boolean
 }
 
 export interface UsageTraceChainCall {
@@ -219,6 +221,42 @@ export interface UsageTraceChainCall {
   refCount: number
   at: string
   isCurrent: boolean
+  hasPayload?: boolean
+}
+
+export interface ModelCallPayload {
+  callId: string
+  executionId: string
+  rootExecutionId: string
+  usageId: string | null
+  function: string
+  stage: string
+  provider: string
+  model: string
+  promptName: string
+  instructionHash: string
+  schemaName: string
+  outcome: string
+  errorCode: string
+  accountingState: string
+  attempt: number
+  attemptLimit: number
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+  durationMs: number | null
+  inputTokens: number | null
+  outputTokens: number | null
+  cost: number | null
+  hasPayload: boolean
+  truncated: boolean
+  instructions: string
+  modelInput: string
+  promptJson?: unknown
+  schemaJson?: unknown
+  requestMeta?: Record<string, unknown>
+  rawOutput: string
+  errorDetail: string
 }
 
 export interface UsageTracePlanGroup {

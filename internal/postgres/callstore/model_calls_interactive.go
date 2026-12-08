@@ -576,6 +576,17 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 		}
 	}
 	_, err = tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,finished_at=coalesce(finished_at,clock_timestamp()),updated_at=clock_timestamp(),usage_id=$5,result_receipt=$6,actual_mode=actual_mode||$7::jsonb,accounting_state=CASE WHEN accounting_state='settled' THEN 'settled' WHEN accounting_state='held' AND $3='unknown' AND EXISTS(SELECT 1 FROM model_usage u WHERE u.owner_id=model_calls.owner_id AND u.id=model_calls.usage_id) THEN 'held' ELSE 'pending' END WHERE owner_id=$1 AND id=$2`, string(r.OwnerID), string(paid.InvocationID), outcome, paid.CallErrorCode, usage, kernel.JSON(receipt), kernel.JSON(mode))
+	if err != nil {
+		return err
+	}
+	if accessible {
+		errDetail := paid.ErrorDetail
+		if errDetail == "" {
+			errDetail = paid.CallErrorCode
+		}
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches)
+	}
+	_, err = tx.Exec(persist, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=$2`, string(r.OwnerID), string(paid.InvocationID))
 	return err
 }
 
@@ -619,6 +630,9 @@ func (a Journal) ScrubInputsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
 		return nil
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM background_model_results WHERE owner_id=$1 AND job_id=ANY($2::uuid[])`, string(owner), calls); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=ANY($2::uuid[])`, string(owner), calls); err != nil {
 		return err
 	}
 	_, err = tx.Exec(ctx, `UPDATE model_calls SET result_receipt=CASE WHEN result_receipt IS NULL THEN NULL ELSE jsonb_set(result_receipt - 'searches','{availableForApplication}','false'::jsonb) END,actual_mode=actual_mode||'{"inputDeleted":true}'::jsonb,updated_at=clock_timestamp() WHERE owner_id=$1 AND id=ANY($2::uuid[])`, string(owner), calls)

@@ -46,7 +46,8 @@ const activityDaySQL = `WITH calls AS (
         c.actual_mode->'unsupportedFallback' AS fallback,
         c.actual_mode->>'applicationOutcome' AS app_outcome,c.actual_mode->>'applicationReason' AS app_reason,
         coalesce(u.cost,CASE WHEN c.accounting_state='not_reserved' THEN 0 END) AS cost,coalesce(u.cost_estimated,false) AS cost_estimated,u.input_tokens,u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
-        CASE WHEN c.accounting_state IN ('held','reserved','pending','failed') THEN b.reserved_cost END AS held
+        CASE WHEN c.accounting_state IN ('held','reserved','pending','failed') THEN b.reserved_cost END AS held,
+        EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id) AS has_payload
  FROM model_calls c
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
  LEFT JOIN background_usage b ON (b.owner_id,b.id)=(c.owner_id,c.reservation_id)
@@ -62,7 +63,7 @@ const activityDaySQL = `WITH calls AS (
         jsonb_strip_nulls(jsonb_build_object('provider',provider_id,'model',model,'prompt',prompt_name,'usageId',usage_id,'accounting',accounting_state,'inputTokens',input_tokens,'outputTokens',output_tokens,
           'durationMs',duration_ms,'costEstimated',NULLIF(cost_estimated,false),'heldReservation',held,'retryOf',retry_of_id,'cause',causation_id,'unsupportedFallback',fallback,
           'attempt',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_number END,'attemptLimit',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_limit END,
-          'recoveryState',NULLIF(recovery_state,'active'),'recoveryReason',NULLIF(recovery_reason,''),'applicationOutcome',app_outcome,'applicationReason',NULLIF(app_reason,''))) AS evidence
+          'recoveryState',NULLIF(recovery_state,'active'),'recoveryReason',NULLIF(recovery_reason,''),'applicationOutcome',app_outcome,'applicationReason',NULLIF(app_reason,''),'hasPayload',NULLIF(has_payload,false))) AS evidence
  FROM calls
  UNION ALL
  SELECT at,'usage',id::text,execution_id::text,execution_id::text,purpose,'recorded','','no_call_record',cost,true,

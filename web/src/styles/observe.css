@@ -1181,3 +1181,70 @@
     animation: none;
   }
 }
+
+/* ---------- Model call payload inspector ---------- */
+
+.obs-payload-sheet {
+  width: min(820px, 100vw);
+}
+
+.obs-payload-pill {
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 550;
+}
+
+.obs-subchain-btn {
+  color: var(--label);
+  font: inherit;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.obs-subchain-btn:hover {
+  border-color: color-mix(in srgb, var(--blue) 45%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.obs-payload-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: var(--elevated-2);
+}
+
+.obs-payload-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.obs-code-pre {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 58vh;
+  overflow: auto;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  color: var(--label);
+  font-family: var(--mono);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
+}
+
+.obs-code-mark {
+  padding: 0 2px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--orange) 28%, transparent);
+  color: inherit;
+}

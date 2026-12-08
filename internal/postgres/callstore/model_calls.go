@@ -55,7 +55,10 @@ func insertPreparedCallTx(ctx context.Context, tx pgx.Tx, r modelcall.Request, p
 		r.Instructions.Name(), r.Instructions.Hash(),
 		kernel.NullString(r.Schema.Name()), kernel.NullString(r.Schema.Hash()),
 		p.builderVersion, kernel.JSON(p.manifest), kernel.JSON(r.RequiredCapabilities()), kernel.JSON(p.mode))
-	return err
+	if err != nil {
+		return err
+	}
+	return upsertPreparedPayloadTx(ctx, tx, r, provider, p.id)
 }
 
 func startModePatch(r modelcall.Request) map[string]any {
@@ -363,6 +366,9 @@ func (a Journal) PreparationFailed(ctx context.Context, request modelcall.Reques
 	}
 	var recovery string
 	err := a.Store.Pool.QueryRow(persist, `UPDATE model_calls SET outcome='failed',error_code=$3,finished_at=clock_timestamp(),updated_at=clock_timestamp(),actual_mode=actual_mode||$5::jsonb,recovery_state=CASE WHEN retry_of_id IS NOT NULL AND $4 THEN 'budget_exhausted' ELSE recovery_state END,recovery_reason=CASE WHEN retry_of_id IS NOT NULL AND $4 THEN $3 ELSE recovery_reason END WHERE owner_id=$1 AND id=$2 AND outcome='prepared' RETURNING recovery_state`, string(request.OwnerID), string(id), code, budgetExhausted, kernel.JSON(mode)).Scan(&recovery)
+	if err == nil && cause != nil {
+		_, _ = a.Store.Pool.Exec(persist, `UPDATE model_call_payloads SET error_detail=$3,updated_at=clock_timestamp() WHERE owner_id=$1 AND call_id=$2`, string(request.OwnerID), string(id), cause.Error())
+	}
 	if err == nil && recovery == "budget_exhausted" {
 		return modelcall.ErrRecoveryBudgetExhausted
 	}
@@ -416,7 +422,14 @@ func (a Journal) saveBackgroundTx(persist context.Context, tx pgx.Tx, request mo
 		receipt = map[string]any{"kind": "late_response", "availableForApplication": false}
 	}
 	_, err = tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,finished_at=clock_timestamp(),updated_at=clock_timestamp(),usage_id=$5,result_receipt=$6,actual_mode=actual_mode||jsonb_build_object('usageComplete',$7::boolean),accounting_state=CASE WHEN accounting_state='settled' THEN 'settled' ELSE 'pending' END WHERE owner_id=$1 AND id=$2`, string(request.OwnerID), string(saved.InvocationID), outcome, saved.CallErrorCode, usage, kernel.JSON(receipt), usageComplete)
-	return err
+	if err != nil {
+		return err
+	}
+	errDetail := saved.ErrorDetail
+	if errDetail == "" {
+		errDetail = saved.CallErrorCode
+	}
+	return savePayloadOutcomeTx(persist, tx, request.OwnerID, saved.InvocationID, saved.Output, errDetail, saved.Searches)
 }
 
 func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *modelcall.PaidResult) error {

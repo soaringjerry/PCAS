@@ -22,6 +22,10 @@ type usageCallTraceReader interface {
 	UsageCallTrace(context.Context, memory.Scope, string) (json.RawMessage, error)
 }
 
+type modelCallPayloadReader interface {
+	ModelCallPayload(context.Context, memory.Scope, string) (json.RawMessage, error)
+}
+
 type usageCallsByRunReader interface {
 	UsageCallsByRun(context.Context, memory.Scope, string) (json.RawMessage, error)
 }
@@ -69,6 +73,23 @@ func (s *Server) usageRoutes(mux *http.ServeMux) {
 			return
 		}
 		out, err := reader.UsageCallTrace(r.Context(), scope, r.PathValue("id"))
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
+	}))
+	mux.HandleFunc("GET /v1/workspace/model-calls/{id}/payload", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		reader, ok := s.options.Workspace.(modelCallPayloadReader)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		out, err := reader.ModelCallPayload(r.Context(), scope, r.PathValue("id"))
 		if err != nil {
 			s.fail(w, err)
 			return

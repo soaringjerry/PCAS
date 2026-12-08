@@ -6,6 +6,7 @@ import {
   ArrowUpRight,
   Bot,
   CheckCircle2,
+  Code2,
   Cpu,
   Database,
   FileText,
@@ -34,6 +35,7 @@ import { useStore } from '../../store/context'
 import { useUsageCallTrace } from '../../store/observe'
 import { Chip } from '../controls'
 import { Button, Spinner, Tag } from '../ui'
+import { CallPayloadSheet } from './CallPayloadSheet'
 
 type RefFilter = 'all' | 'direct' | 'claim' | 'source'
 
@@ -94,6 +96,7 @@ export function CallTraceFlow({
   const [refFilter, setRefFilter] = useState<RefFilter>('all')
   const [refLimit, setRefLimit] = useState(REF_BATCH_INITIAL)
   const [showFullAnswer, setShowFullAnswer] = useState(false)
+  const [payloadCallId, setPayloadCallId] = useState<string | null>(null)
 
   const data = trace.data
   const activeCall = data?.call ?? call
@@ -269,11 +272,17 @@ export function CallTraceFlow({
                 {prepSteps.map((step, idx) => (
                   <span key={step.id} className="obs-subchain-item">
                     {idx > 0 && <span className="muted">→</span>}
-                    <span className="obs-subchain-pill">
+                    <button
+                      type="button"
+                      className="obs-subchain-pill obs-subchain-btn"
+                      title="点击查看此阶段完整提示词与请求体"
+                      onClick={() => setPayloadCallId(step.id)}
+                    >
+                      <Code2 size={11} />
                       <strong>{stageLabel(step.function, step.stage)}</strong>
                       <span className="muted">{step.model}</span>
                       {step.durationMs !== null && <span className="obs-mono">{formatDurationMs(step.durationMs)}</span>}
-                    </span>
+                    </button>
                   </span>
                 ))}
               </div>
@@ -424,6 +433,16 @@ export function CallTraceFlow({
                     第 {inv.attempt}/{inv.attemptLimit} 次尝试
                   </Tag>
                 )}
+                {inv?.id && (
+                  <button
+                    type="button"
+                    className={`obs-link-pill${inv.hasPayload ? ' obs-payload-pill' : ''}`}
+                    onClick={() => setPayloadCallId(inv.id)}
+                  >
+                    <Code2 size={12} />
+                    查看完整请求体
+                  </button>
+                )}
               </div>
             </div>
             <div className="meta" style={{ marginTop: 0 }}>
@@ -472,11 +491,18 @@ export function CallTraceFlow({
                     {verifySteps.map((step) => {
                       const st = outcomeBadge(step.outcome)
                       return (
-                        <span key={step.id} className="obs-subchain-pill">
+                        <button
+                          key={step.id}
+                          type="button"
+                          className="obs-subchain-pill obs-subchain-btn"
+                          title="点击查看自查阶段完整提示词与请求体"
+                          onClick={() => setPayloadCallId(step.id)}
+                        >
+                          <Code2 size={11} />
                           <strong>{stageLabel(step.function, step.stage)}</strong>
                           <Tag tone={st.tone}>{st.text}</Tag>
                           {step.durationMs !== null && <span className="obs-mono">{formatDurationMs(step.durationMs)}</span>}
-                        </span>
+                        </button>
                       )
                     })}
                   </div>
@@ -561,6 +587,7 @@ export function CallTraceFlow({
           </div>
         </div>
       </div>
+      {payloadCallId && <CallPayloadSheet callId={payloadCallId} onClose={() => setPayloadCallId(null)} />}
     </div>
   )
 }

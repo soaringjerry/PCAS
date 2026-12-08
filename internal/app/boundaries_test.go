@@ -256,18 +256,24 @@ func TestOnlyTheItemOwnerWritesTheItemsTable(t *testing.T) {
 }
 
 var (
-	modelCallsTable  = regexp.MustCompile(`(?i)\bmodel_calls\b`)
-	paidResultsTable = regexp.MustCompile(`(?i)\bbackground_model_results\b`)
+	modelCallsTable        = regexp.MustCompile(`(?i)\bmodel_calls\b`)
+	modelCallPayloadsTable = regexp.MustCompile(`(?i)\bmodel_call_payloads\b`)
+	paidResultsTable       = regexp.MustCompile(`(?i)\bbackground_model_results\b`)
 )
 
-// callstore owns model_calls and background_model_results. Only the declared
-// read/cleanup consumers may reference those tables in SQL: budgetstore checks
-// recovery eligibility in ReserveModelCostID, activitystore reads model_calls
-// for the owner day-activity query, and kernel discards paid results on ack.
+// callstore owns model_calls, model_call_payloads, and background_model_results.
+// Only the declared read/cleanup consumers may reference those tables in SQL:
+// budgetstore checks recovery eligibility in ReserveModelCostID, activitystore
+// reads model_calls and model_call_payloads for the owner observation queries,
+// and kernel discards paid results on ack.
 func TestOnlyCallStoreOwnsModelCallsAndResults(t *testing.T) {
 	allowedModelCalls := map[string]bool{
 		"callstore":     true,
 		"budgetstore":   true,
+		"activitystore": true,
+	}
+	allowedCallPayloads := map[string]bool{
+		"callstore":     true,
 		"activitystore": true,
 	}
 	allowedPaidResults := map[string]bool{
@@ -293,6 +299,9 @@ func TestOnlyCallStoreOwnsModelCallsAndResults(t *testing.T) {
 				}
 				if !allowedModelCalls[pkg] && modelCallsTable.MatchString(value) {
 					t.Errorf("%s references model_calls outside its declared storage boundaries", set.Position(lit.Pos()))
+				}
+				if !allowedCallPayloads[pkg] && modelCallPayloadsTable.MatchString(value) {
+					t.Errorf("%s references model_call_payloads outside its declared storage boundaries", set.Position(lit.Pos()))
 				}
 				if !allowedPaidResults[pkg] && paidResultsTable.MatchString(value) {
 					t.Errorf("%s references background_model_results outside its declared storage boundaries", set.Position(lit.Pos()))

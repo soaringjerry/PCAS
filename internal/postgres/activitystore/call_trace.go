@@ -62,6 +62,7 @@ type traceInvocation struct {
 	InputBytes          *int64          `json:"inputBytes,omitempty"`
 	Coverage            string          `json:"coverage,omitempty"`
 	Gaps                []string        `json:"gaps"`
+	HasPayload          bool            `json:"hasPayload"`
 }
 
 type traceChainCall struct {
@@ -82,6 +83,7 @@ type traceChainCall struct {
 	RefCount        int       `json:"refCount"`
 	At              time.Time `json:"at"`
 	IsCurrent       bool      `json:"isCurrent"`
+	HasPayload      bool      `json:"hasPayload"`
 }
 
 type tracePlanGroup struct {
@@ -194,12 +196,13 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
  c.attempt_number,c.attempt_limit,c.recovery_state,c.actual_mode->'unsupportedFallback',
  CASE WHEN jsonb_typeof(c.input_manifest->'inputBytes')='number' THEN (c.input_manifest->>'inputBytes')::bigint END,
  c.input_manifest->>'coverage',
- coalesce(ARRAY(SELECT jsonb_array_elements_text(c.input_manifest->'gaps')), '{}'::text[])
+ coalesce(ARRAY(SELECT jsonb_array_elements_text(c.input_manifest->'gaps')), '{}'::text[]),
+ EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id)
  FROM model_calls c WHERE c.owner_id=$1 AND c.usage_id=$2 LIMIT 1`, string(scope.OwnerID), id).Scan(
 			&inv.ID, &inv.ExecutionID, &inv.RootExecutionID, &inv.Function, &inv.Stage,
 			&inv.Provider, &inv.Model, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
 			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.UnsupportedFallback,
-			&inv.InputBytes, &coverage, &gaps,
+			&inv.InputBytes, &coverage, &gaps, &inv.HasPayload,
 		)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -226,7 +229,8 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
  CASE WHEN jsonb_typeof(u.memory_refs)='array' THEN jsonb_array_length(u.memory_refs)
       WHEN jsonb_typeof(c.input_manifest->'memoryRefs')='array' THEN jsonb_array_length(c.input_manifest->'memoryRefs')
       ELSE 0 END,
- c.created_at
+ c.created_at,
+ EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id)
  FROM model_calls c LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
  WHERE c.owner_id=$1 AND c.root_execution_id=$2::uuid
  ORDER BY c.created_at,c.id LIMIT 30`, string(scope.OwnerID), inv.RootExecutionID)
@@ -239,7 +243,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 					&step.ID, &step.UsageID, &step.Function, &step.Stage, &step.Provider, &step.Model,
 					&step.PromptName, &step.Outcome, &step.ErrorCode, &step.AccountingState,
 					&step.DurationMS, &step.InputTokens, &step.OutputTokens, &step.Cost,
-					&step.RefCount, &step.At,
+					&step.RefCount, &step.At, &step.HasPayload,
 				); err != nil {
 					rows.Close()
 					return err

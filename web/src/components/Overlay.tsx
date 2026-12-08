@@ -4,9 +4,10 @@ import { X } from 'lucide-react'
 import { Button } from './ui'
 import { useEscape } from './useEscape'
 
-export function SideSheet({ title, top, onClose, children }: {
+export function SideSheet({ title, top, className, onClose, children }: {
   title: ReactNode
   top?: ReactNode
+  className?: string
   onClose: () => void
   children: ReactNode
 }) {
@@ -16,7 +17,7 @@ export function SideSheet({ title, top, onClose, children }: {
   return createPortal(
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="side-sheet" role="dialog" aria-modal="true" tabIndex={-1} ref={panel}>
+      <aside className={className ? `side-sheet ${className}` : 'side-sheet'} role="dialog" aria-modal="true" tabIndex={-1} ref={panel}>
         <div className="side-sheet-head">
           <div className="grow">
             {top && <div className="row" style={{ marginBottom: 6 }}>{top}</div>}

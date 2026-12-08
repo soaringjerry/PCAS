@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, RotateCw, Undo2, X } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, Code2, GitBranch, RotateCw, Undo2, X } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
 import { civilDate, clockTime, formatCivil } from '../../domain/time'
 import {
@@ -30,6 +30,7 @@ import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
 import { Button, Empty, Fold, Sheet, Spinner, Tag } from '../ui'
 import { ActivityMixBar, HourlyActivityChart } from './ObserveCharts'
+import { CallPayloadSheet } from './CallPayloadSheet'
 
 export function ObserveActivityTab({
   date,
@@ -55,6 +56,7 @@ export function ObserveActivityTab({
   const [functionFilter, setFunctionFilter] = useState<string | null>(null)
   const [onlyIssues, setOnlyIssues] = useState(false)
   const [undoingId, setUndoingId] = useState<string | null>(null)
+  const [payloadCallId, setPayloadCallId] = useState<string | null>(null)
   const eventsSheetRef = useRef<HTMLDivElement | null>(null)
   const traceExecution = tracedExecId || null
 
@@ -347,6 +349,7 @@ export function ObserveActivityTab({
                     }}
                     onTrace={(execId) => onTraceExecChange(execId)}
                     onInspectCall={onInspectCall}
+                    onInspectPayload={(callId) => setPayloadCallId(callId)}
                     onUndo={(id) => void handleUndo(id)}
                   />
                 ))}
@@ -379,6 +382,7 @@ export function ObserveActivityTab({
           )}
         </>
       )}
+      {payloadCallId && <CallPayloadSheet callId={payloadCallId} onClose={() => setPayloadCallId(null)} />}
     </div>
   )
 }
@@ -390,6 +394,7 @@ function ActivityRow({
   resolveThingTitle,
   onTrace,
   onInspectCall,
+  onInspectPayload,
   onUndo,
 }: {
   event: ActivityEvent
@@ -398,6 +403,7 @@ function ActivityRow({
   resolveThingTitle: (id: string) => string | undefined
   onTrace: (execId: string) => void
   onInspectCall: (usageId: string) => void
+  onInspectPayload: (callId: string) => void
   onUndo: (actionId: string) => void
 }) {
   const badge = outcomeBadge(event.outcome)
@@ -469,6 +475,16 @@ function ActivityRow({
         )}
 
         <div className="obs-event-actions">
+          {event.kind === 'call' && (
+            <button
+              type="button"
+              className={`obs-link-pill${ev.hasPayload ? ' obs-payload-pill' : ''}`}
+              onClick={() => onInspectPayload(event.eventId)}
+            >
+              <Code2 size={12} />
+              查看请求体
+            </button>
+          )}
           {event.executionId && (
             <button type="button" className="obs-link-pill" onClick={() => onTrace(event.executionId!)}>
               <GitBranch size={12} />

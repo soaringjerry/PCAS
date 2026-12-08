@@ -1147,5 +1147,63 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
   await expect(flow).toContainText('提示词：secretary-system')
   await expect(flow).toContainText('新增待办「准备周五周报」')
 
+  // Verify full request/prompt payload inspector opens cleanly from CallTraceFlow and Activity tab!
+  await page.route((url) => /^\/v1\/workspace\/model-calls\/[^/]+\/payload$/.test(url.pathname), (route) => {
+    const callId = new URL(route.request().url()).pathname.split('/').at(-2) ?? ''
+    return route.fulfill({
+      json: {
+        callId,
+        executionId: 'exec-sec-1',
+        rootExecutionId: 'exec-sec-1',
+        usageId: 'usage-sec-1',
+        function: 'secretary',
+        stage: 'answer',
+        provider: 'openai',
+        model: 'gpt-fake',
+        promptName: 'secretary-system',
+        instructionHash: 'a'.repeat(64),
+        schemaName: 'secretary_reply',
+        outcome: 'returned',
+        errorCode: '',
+        accountingState: 'settled',
+        attempt: 1,
+        attemptLimit: 5,
+        createdAt: '2026-11-26T01:10:00Z',
+        startedAt: '2026-11-26T01:10:00Z',
+        finishedAt: '2026-11-26T01:10:01Z',
+        durationMs: 1450,
+        inputTokens: 1200,
+        outputTokens: 240,
+        cost: 0.015,
+        hasPayload: true,
+        truncated: false,
+        instructions: 'You are the PCAS front-desk secretary.\nAlways verify dates.',
+        modelInput: JSON.stringify({ question: '周报什么时候交？', context: ['周五前把周报发给张组长'] }),
+        schemaJson: { type: 'object', properties: { reply: { type: 'string' } } },
+        requestMeta: { search: false, refsCount: 2 },
+        rawOutput: JSON.stringify({ reply: '根据你之前的聊天记录，周五前要把周报发给组长。' }),
+        errorDetail: '',
+      },
+    })
+  })
+  await flow.getByRole('button', { name: '查看完整请求体' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('周五前把周报发给张组长')
+  await dialog.getByRole('radio', { name: /System Prompt/ }).click()
+  await expect(dialog).toContainText('You are the PCAS front-desk secretary.')
+  await dialog.getByRole('radio', { name: /原始输出/ }).click()
+  await expect(dialog).toContainText('根据你之前的聊天记录，周五前要把周报发给组长。')
+  await dialog.getByRole('radio', { name: /完整请求 JSON/ }).click()
+  await expect(dialog).toContainText('"secretary_reply"')
+  await dialog.getByRole('button', { name: '关闭' }).click()
+  await expect(dialog).toHaveCount(0)
+
+  // Also verify opening payload directly from Activity tab call row (works for background & failed calls too!).
+  await page.goto('/observe?date=' + dayOne)
+  await page.getByRole('button', { name: '查看请求体' }).first().click()
+  await expect(page.getByRole('dialog')).toContainText('周五前把周报发给张组长')
+  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+
   expect(m.errors).toEqual([])
 })

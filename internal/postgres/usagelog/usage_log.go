@@ -47,25 +47,54 @@ func RecordUsageTx(ctx context.Context, tx pgx.Tx, usage ModelUsage) error {
  ON CONFLICT (owner_id,id) DO NOTHING`, string(usage.OwnerID), string(usage.ID), usage.At,
 		usage.Purpose, kernel.NullString(usage.AgentID), usage.Model, usage.InputTokens, usage.OutputTokens,
 		usage.Cost, kernel.NullString(usage.TurnID), kernel.NullString(usage.RunID), kernel.NullString(usage.JobID), kernel.JSON(refs), usage.Tier, SafeUsePlan(usage.Plan), usage.InputEstimated, usage.OutputEstimated, usage.CostEstimated)
-	if err != nil || tag.RowsAffected() == 0 || usage.DurationMS == nil {
+	if err != nil || tag.RowsAffected() == 0 {
 		return err
 	}
-	// The measurement column (046) is written in its own savepoint: a schema
-	// that predates it (the legacy migration fixtures) keeps the usage row and
-	// just has no measurement.
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return err
-	}
-	if _, err := sp.Exec(ctx, "UPDATE model_usage SET duration_ms=$3 WHERE owner_id=$1 AND id=$2", string(usage.OwnerID), string(usage.ID), *usage.DurationMS); err != nil {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "42703" {
-			return sp.Rollback(ctx)
+	if usage.DurationMS != nil {
+		// The measurement column (046) is written in its own savepoint: a schema
+		// that predates it (the legacy migration fixtures) keeps the usage row and
+		// just has no measurement.
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
 		}
-		_ = sp.Rollback(ctx)
-		return err
+		if _, err := sp.Exec(ctx, "UPDATE model_usage SET duration_ms=$3 WHERE owner_id=$1 AND id=$2", string(usage.OwnerID), string(usage.ID), *usage.DurationMS); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "42703" {
+				if rbErr := sp.Rollback(ctx); rbErr != nil {
+					return rbErr
+				}
+			} else {
+				_ = sp.Rollback(ctx)
+				return err
+			}
+		} else if err := sp.Commit(ctx); err != nil {
+			return err
+		}
 	}
-	return sp.Commit(ctx)
+	if usage.CachedInputTokens > 0 || usage.CacheWriteTokens > 0 || usage.CacheSavings > 0 {
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		cached := max(0, usage.CachedInputTokens)
+		cacheWrite := max(0, usage.CacheWriteTokens)
+		savings := usage.CacheSavings
+		if savings < 0 {
+			savings = 0
+		}
+		if _, err := sp.Exec(ctx, "UPDATE model_usage SET cached_input_tokens=$3,cache_write_tokens=$4,cache_savings=$5 WHERE owner_id=$1 AND id=$2",
+			string(usage.OwnerID), string(usage.ID), cached, cacheWrite, savings); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "42703" {
+				return sp.Rollback(ctx)
+			}
+			_ = sp.Rollback(ctx)
+			return err
+		}
+		return sp.Commit(ctx)
+	}
+	return nil
 }
 
 // UsageSummary groups calls using calendar dates in the owner's stored zone.
@@ -93,6 +122,9 @@ func (s *Usage) UsageSummary(ctx context.Context, scope memory.Scope, from, to s
 		return tx.QueryRow(ctx, `WITH totals AS (
  SELECT (at AT TIME ZONE $2)::date AS day,purpose,count(*) AS calls,
  sum(input_tokens) AS input,sum(output_tokens) AS output,sum(cost) AS cost,
+ sum(coalesce((to_jsonb(model_usage)->>'cached_input_tokens')::bigint,0)) AS cached_input,
+ sum(coalesce((to_jsonb(model_usage)->>'cache_write_tokens')::bigint,0)) AS cache_write,
+ sum(coalesce((to_jsonb(model_usage)->>'cache_savings')::numeric,0)) AS cache_savings,
  count(*) FILTER(WHERE input_estimated OR output_estimated) AS estimated_tokens,
  count(*) FILTER(WHERE cost_estimated) AS estimated_cost,
  count((to_jsonb(model_usage)->>'duration_ms')::bigint) AS measured_calls,
@@ -100,7 +132,7 @@ func (s *Usage) UsageSummary(ctx context.Context, scope memory.Scope, from, to s
  FROM model_usage WHERE owner_id=$1 AND at >= $3 AND at < $4 GROUP BY 1,2
  ), days AS (
  SELECT day,jsonb_agg(jsonb_build_object('purpose',purpose,'calls',calls,
- 'inputTokens',input,'outputTokens',output,'cost',cost,'estimatedTokenCalls',estimated_tokens,'estimatedCostCalls',estimated_cost,
+ 'inputTokens',input,'cachedInputTokens',cached_input,'cacheWriteTokens',cache_write,'cacheSavings',cache_savings,'outputTokens',output,'cost',cost,'estimatedTokenCalls',estimated_tokens,'estimatedCostCalls',estimated_cost,
  'durationMs',jsonb_build_object('measuredCalls',measured_calls,'median',duration_median,'max',duration_max)) ORDER BY purpose) AS purposes
  FROM totals GROUP BY day
  ), timings AS (
@@ -126,6 +158,9 @@ percentile_cont(0.5) WITHIN GROUP(ORDER BY other_ms) AS other_median, max(other_
  range_purposes AS (
  SELECT purpose,count(*) AS calls,
  sum(input_tokens) AS input,sum(output_tokens) AS output,sum(cost) AS cost,
+ sum(coalesce((to_jsonb(model_usage)->>'cached_input_tokens')::bigint,0)) AS cached_input,
+ sum(coalesce((to_jsonb(model_usage)->>'cache_write_tokens')::bigint,0)) AS cache_write,
+ sum(coalesce((to_jsonb(model_usage)->>'cache_savings')::numeric,0)) AS cache_savings,
  count(*) FILTER(WHERE input_estimated OR output_estimated) AS estimated_tokens,
  count(*) FILTER(WHERE cost_estimated) AS estimated_cost,
  count((to_jsonb(model_usage)->>'duration_ms')::bigint) AS measured_calls,
@@ -148,7 +183,7 @@ percentile_cont(0.5) WITHIN GROUP(ORDER BY other_ms) AS other_median, max(other_
  'purposes',coalesce(d.purposes,'[]'::jsonb),'timings',coalesce(t.timings,'[]'::jsonb)) ORDER BY k.day)
  FROM day_keys k LEFT JOIN days d USING(day) LEFT JOIN timing_days t USING(day)),'[]'::jsonb),
  'purposes',coalesce((SELECT jsonb_agg(jsonb_build_object('purpose',purpose,'calls',calls,
- 'inputTokens',input,'outputTokens',output,'cost',cost,'estimatedTokenCalls',estimated_tokens,'estimatedCostCalls',estimated_cost,
+ 'inputTokens',input,'cachedInputTokens',cached_input,'cacheWriteTokens',cache_write,'cacheSavings',cache_savings,'outputTokens',output,'cost',cost,'estimatedTokenCalls',estimated_tokens,'estimatedCostCalls',estimated_cost,
  'durationMs',jsonb_build_object('measuredCalls',measured_calls,'median',duration_median,'max',duration_max)) ORDER BY cost DESC,calls DESC,purpose) FROM range_purposes),'[]'::jsonb),
  'timings',coalesce((SELECT jsonb_agg(jsonb_build_object('kind',kind,'tier',tier,'executions',executions,
  'prepareMs',jsonb_build_object('median',prepare_median,'max',prepare_max),
@@ -198,25 +233,28 @@ type usageCallRef struct {
 }
 
 type usageCall struct {
-	DurationMS      *int64          `json:"durationMs"`
-	ExecutionTiming json.RawMessage `json:"executionTiming,omitempty"`
-	InputEstimated  bool            `json:"inputEstimated"`
-	OutputEstimated bool            `json:"outputEstimated"`
-	CostEstimated   bool            `json:"costEstimated"`
-	Tier            string          `json:"tier"`
-	Plan            json.RawMessage `json:"plan,omitempty"`
-	ID              memory.ID       `json:"id"`
-	At              time.Time       `json:"at"`
-	Purpose         string          `json:"purpose"`
-	AgentID         *string         `json:"agentId"`
-	Model           string          `json:"model"`
-	InputTokens     int             `json:"inputTokens"`
-	OutputTokens    int             `json:"outputTokens"`
-	Cost            float64         `json:"cost"`
-	TurnID          *string         `json:"turnId"`
-	RunID           *string         `json:"runId"`
-	JobID           *string         `json:"jobId"`
-	Refs            []usageCallRef  `json:"refs"`
+	DurationMS        *int64          `json:"durationMs"`
+	ExecutionTiming   json.RawMessage `json:"executionTiming,omitempty"`
+	InputEstimated    bool            `json:"inputEstimated"`
+	OutputEstimated   bool            `json:"outputEstimated"`
+	CostEstimated     bool            `json:"costEstimated"`
+	Tier              string          `json:"tier"`
+	Plan              json.RawMessage `json:"plan,omitempty"`
+	ID                memory.ID       `json:"id"`
+	At                time.Time       `json:"at"`
+	Purpose           string          `json:"purpose"`
+	AgentID           *string         `json:"agentId"`
+	Model             string          `json:"model"`
+	InputTokens       int             `json:"inputTokens"`
+	CachedInputTokens int             `json:"cachedInputTokens"`
+	CacheWriteTokens  int             `json:"cacheWriteTokens"`
+	OutputTokens      int             `json:"outputTokens"`
+	Cost              float64         `json:"cost"`
+	CacheSavings      float64         `json:"cacheSavings"`
+	TurnID            *string         `json:"turnId"`
+	RunID             *string         `json:"runId"`
+	JobID             *string         `json:"jobId"`
+	Refs              []usageCallRef  `json:"refs"`
 }
 
 func ParseUsageCursor(before string) (UsageCursor, error) {
@@ -243,14 +281,17 @@ func (s *Usage) UsageCallByID(ctx context.Context, scope memory.Scope, id string
 	var call usageCall
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var refs []memory.Ref
-		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,u.output_tokens,u.cost,
+		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
+ coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
+ u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
  u.turn_id::text,u.run_id::text,u.job_id::text,u.memory_refs,u.tier,u.plan,u.input_estimated,u.output_estimated,u.cost_estimated,(to_jsonb(u)->>'duration_ms')::bigint,
  CASE WHEN e.id IS NOT NULL THEN jsonb_build_object('kind',e.kind,'tier',e.tier,'prepareMs',e.prepare_ms,'answerMs',e.answer_ms,'selfcheckMs',e.selfcheck_ms,'writebackMs',e.writeback_ms,'modelMs',e.model_ms,'totalMs',e.total_ms,'otherMs',e.other_ms) END
  FROM model_usage u LEFT JOIN execution_timings e ON e.owner_id=u.owner_id AND e.id=coalesce(u.turn_id,u.run_id)
  AND e.kind=CASE WHEN u.turn_id IS NOT NULL THEN 'secretary' ELSE 'deputy' END
  WHERE u.owner_id=$1 AND u.id=$2`, string(scope.OwnerID), id).Scan(
 			&call.ID, &call.At, &call.Purpose, &call.AgentID, &call.Model, &call.InputTokens,
-			&call.OutputTokens, &call.Cost, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming,
+			&call.CachedInputTokens, &call.CacheWriteTokens,
+			&call.OutputTokens, &call.Cost, &call.CacheSavings, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return memory.ErrNotFound
@@ -289,7 +330,9 @@ func (s *Usage) UsageCallsByRun(ctx context.Context, scope memory.Scope, runID s
 	}
 	items := []usageCall{}
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,u.output_tokens,u.cost,
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
+ coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
+ u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
  u.turn_id::text,u.run_id::text,u.job_id::text,u.memory_refs,u.tier,u.plan,u.input_estimated,u.output_estimated,u.cost_estimated,(to_jsonb(u)->>'duration_ms')::bigint,
  CASE WHEN e.id IS NOT NULL THEN jsonb_build_object('kind',e.kind,'tier',e.tier,'prepareMs',e.prepare_ms,'answerMs',e.answer_ms,'selfcheckMs',e.selfcheck_ms,'writebackMs',e.writeback_ms,'modelMs',e.model_ms,'totalMs',e.total_ms,'otherMs',e.other_ms) END
  FROM model_usage u LEFT JOIN execution_timings e ON e.owner_id=u.owner_id AND e.id=coalesce(u.turn_id,u.run_id)
@@ -304,7 +347,8 @@ func (s *Usage) UsageCallsByRun(ctx context.Context, scope memory.Scope, runID s
 			var call usageCall
 			var refs []memory.Ref
 			if err := rows.Scan(&call.ID, &call.At, &call.Purpose, &call.AgentID, &call.Model, &call.InputTokens,
-				&call.OutputTokens, &call.Cost, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming); err != nil {
+				&call.CachedInputTokens, &call.CacheWriteTokens,
+				&call.OutputTokens, &call.Cost, &call.CacheSavings, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming); err != nil {
 				rows.Close()
 				return err
 			}
@@ -353,7 +397,9 @@ func (s *Usage) UsageCalls(ctx context.Context, scope memory.Scope, limit int, b
 	items := []usageCall{}
 	next := ""
 	err = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		rows, err := tx.Query(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,u.output_tokens,u.cost,
+		rows, err := tx.Query(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
+ coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
+ u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
  u.turn_id::text,u.run_id::text,u.job_id::text,u.memory_refs,u.tier,u.plan,u.input_estimated,u.output_estimated,u.cost_estimated,(to_jsonb(u)->>'duration_ms')::bigint,
  CASE WHEN e.id IS NOT NULL THEN jsonb_build_object('kind',e.kind,'tier',e.tier,'prepareMs',e.prepare_ms,'answerMs',e.answer_ms,'selfcheckMs',e.selfcheck_ms,'writebackMs',e.writeback_ms,'modelMs',e.model_ms,'totalMs',e.total_ms,'otherMs',e.other_ms) END
  FROM model_usage u LEFT JOIN execution_timings e ON e.owner_id=u.owner_id AND e.id=coalesce(u.turn_id,u.run_id)
@@ -368,7 +414,8 @@ func (s *Usage) UsageCalls(ctx context.Context, scope memory.Scope, limit int, b
 			var call usageCall
 			var refs []memory.Ref
 			if err := rows.Scan(&call.ID, &call.At, &call.Purpose, &call.AgentID, &call.Model, &call.InputTokens,
-				&call.OutputTokens, &call.Cost, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming); err != nil {
+				&call.CachedInputTokens, &call.CacheWriteTokens,
+				&call.OutputTokens, &call.Cost, &call.CacheSavings, &call.TurnID, &call.RunID, &call.JobID, &refs, &call.Tier, &call.Plan, &call.InputEstimated, &call.OutputEstimated, &call.CostEstimated, &call.DurationMS, &call.ExecutionTiming); err != nil {
 				rows.Close()
 				return err
 			}

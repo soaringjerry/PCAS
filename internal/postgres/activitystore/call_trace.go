@@ -21,25 +21,28 @@ type traceCallRef struct {
 }
 
 type traceUsageCall struct {
-	DurationMS      *int64          `json:"durationMs"`
-	ExecutionTiming json.RawMessage `json:"executionTiming,omitempty"`
-	InputEstimated  bool            `json:"inputEstimated"`
-	OutputEstimated bool            `json:"outputEstimated"`
-	CostEstimated   bool            `json:"costEstimated"`
-	Tier            string          `json:"tier"`
-	Plan            json.RawMessage `json:"plan,omitempty"`
-	ID              memory.ID       `json:"id"`
-	At              time.Time       `json:"at"`
-	Purpose         string          `json:"purpose"`
-	AgentID         *string         `json:"agentId"`
-	Model           string          `json:"model"`
-	InputTokens     int             `json:"inputTokens"`
-	OutputTokens    int             `json:"outputTokens"`
-	Cost            float64         `json:"cost"`
-	TurnID          *string         `json:"turnId"`
-	RunID           *string         `json:"runId"`
-	JobID           *string         `json:"jobId"`
-	Refs            []traceCallRef  `json:"refs"`
+	DurationMS        *int64          `json:"durationMs"`
+	ExecutionTiming   json.RawMessage `json:"executionTiming,omitempty"`
+	InputEstimated    bool            `json:"inputEstimated"`
+	OutputEstimated   bool            `json:"outputEstimated"`
+	CostEstimated     bool            `json:"costEstimated"`
+	Tier              string          `json:"tier"`
+	Plan              json.RawMessage `json:"plan,omitempty"`
+	ID                memory.ID       `json:"id"`
+	At                time.Time       `json:"at"`
+	Purpose           string          `json:"purpose"`
+	AgentID           *string         `json:"agentId"`
+	Model             string          `json:"model"`
+	InputTokens       int             `json:"inputTokens"`
+	CachedInputTokens int             `json:"cachedInputTokens"`
+	CacheWriteTokens  int             `json:"cacheWriteTokens"`
+	OutputTokens      int             `json:"outputTokens"`
+	Cost              float64         `json:"cost"`
+	CacheSavings      float64         `json:"cacheSavings"`
+	TurnID            *string         `json:"turnId"`
+	RunID             *string         `json:"runId"`
+	JobID             *string         `json:"jobId"`
+	Refs              []traceCallRef  `json:"refs"`
 }
 
 type traceInvocation struct {
@@ -66,24 +69,26 @@ type traceInvocation struct {
 }
 
 type traceChainCall struct {
-	ID              string    `json:"id"`
-	UsageID         *string   `json:"usageId"`
-	Function        string    `json:"function"`
-	Stage           string    `json:"stage"`
-	Provider        string    `json:"provider"`
-	Model           string    `json:"model"`
-	PromptName      string    `json:"promptName"`
-	Outcome         string    `json:"outcome"`
-	ErrorCode       string    `json:"errorCode"`
-	AccountingState string    `json:"accountingState"`
-	DurationMS      *int64    `json:"durationMs"`
-	InputTokens     *int      `json:"inputTokens"`
-	OutputTokens    *int      `json:"outputTokens"`
-	Cost            *float64  `json:"cost"`
-	RefCount        int       `json:"refCount"`
-	At              time.Time `json:"at"`
-	IsCurrent       bool      `json:"isCurrent"`
-	HasPayload      bool      `json:"hasPayload"`
+	ID                string    `json:"id"`
+	UsageID           *string   `json:"usageId"`
+	Function          string    `json:"function"`
+	Stage             string    `json:"stage"`
+	Provider          string    `json:"provider"`
+	Model             string    `json:"model"`
+	PromptName        string    `json:"promptName"`
+	Outcome           string    `json:"outcome"`
+	ErrorCode         string    `json:"errorCode"`
+	AccountingState   string    `json:"accountingState"`
+	DurationMS        *int64    `json:"durationMs"`
+	InputTokens       *int      `json:"inputTokens"`
+	CachedInputTokens *int      `json:"cachedInputTokens"`
+	OutputTokens      *int      `json:"outputTokens"`
+	Cost              *float64  `json:"cost"`
+	CacheSavings      *float64  `json:"cacheSavings"`
+	RefCount          int       `json:"refCount"`
+	At                time.Time `json:"at"`
+	IsCurrent         bool      `json:"isCurrent"`
+	HasPayload        bool      `json:"hasPayload"`
 }
 
 type tracePlanGroup struct {
@@ -151,14 +156,17 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var refs []memory.Ref
-		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,u.output_tokens,u.cost,
+		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
+ coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
+ u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
  u.turn_id::text,u.run_id::text,u.job_id::text,u.memory_refs,u.tier,u.plan,u.input_estimated,u.output_estimated,u.cost_estimated,(to_jsonb(u)->>'duration_ms')::bigint,
  CASE WHEN e.id IS NOT NULL THEN jsonb_build_object('kind',e.kind,'tier',e.tier,'prepareMs',e.prepare_ms,'answerMs',e.answer_ms,'selfcheckMs',e.selfcheck_ms,'writebackMs',e.writeback_ms,'modelMs',e.model_ms,'totalMs',e.total_ms,'otherMs',e.other_ms) END
  FROM model_usage u LEFT JOIN execution_timings e ON e.owner_id=u.owner_id AND e.id=coalesce(u.turn_id,u.run_id)
  AND e.kind=CASE WHEN u.turn_id IS NOT NULL THEN 'secretary' ELSE 'deputy' END
  WHERE u.owner_id=$1 AND u.id=$2`, string(scope.OwnerID), id).Scan(
 			&out.Call.ID, &out.Call.At, &out.Call.Purpose, &out.Call.AgentID, &out.Call.Model, &out.Call.InputTokens,
-			&out.Call.OutputTokens, &out.Call.Cost, &out.Call.TurnID, &out.Call.RunID, &out.Call.JobID, &refs, &out.Call.Tier,
+			&out.Call.CachedInputTokens, &out.Call.CacheWriteTokens,
+			&out.Call.OutputTokens, &out.Call.Cost, &out.Call.CacheSavings, &out.Call.TurnID, &out.Call.RunID, &out.Call.JobID, &refs, &out.Call.Tier,
 			&out.Call.Plan, &out.Call.InputEstimated, &out.Call.OutputEstimated, &out.Call.CostEstimated, &out.Call.DurationMS, &out.Call.ExecutionTiming,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -225,7 +233,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 
 			rows, err := tx.Query(ctx, `SELECT c.id::text,c.usage_id::text,c.function_name,c.stage,c.provider_id,c.model,
  coalesce(c.prompt_name,''),c.outcome,c.error_code,c.accounting_state,
- (to_jsonb(u)->>'duration_ms')::bigint,u.input_tokens,u.output_tokens,u.cost,
+ (to_jsonb(u)->>'duration_ms')::bigint,u.input_tokens,(to_jsonb(u)->>'cached_input_tokens')::int,u.output_tokens,u.cost,(to_jsonb(u)->>'cache_savings')::double precision,
  CASE WHEN jsonb_typeof(u.memory_refs)='array' THEN jsonb_array_length(u.memory_refs)
       WHEN jsonb_typeof(c.input_manifest->'memoryRefs')='array' THEN jsonb_array_length(c.input_manifest->'memoryRefs')
       ELSE 0 END,
@@ -242,7 +250,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 				if err := rows.Scan(
 					&step.ID, &step.UsageID, &step.Function, &step.Stage, &step.Provider, &step.Model,
 					&step.PromptName, &step.Outcome, &step.ErrorCode, &step.AccountingState,
-					&step.DurationMS, &step.InputTokens, &step.OutputTokens, &step.Cost,
+					&step.DurationMS, &step.InputTokens, &step.CachedInputTokens, &step.OutputTokens, &step.Cost, &step.CacheSavings,
 					&step.RefCount, &step.At, &step.HasPayload,
 				); err != nil {
 					rows.Close()

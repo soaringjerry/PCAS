@@ -73,7 +73,7 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		default:
 			if usage.InputTokens+usage.OutputTokens > 0 {
 				usageID = call.Reservation
-				record := usagelog.ModelUsage{OwnerID: r.OwnerID, ID: memory.ID(call.Reservation), Purpose: r.Function, AgentID: r.Provider.ID, Model: r.Provider.Model, DurationMS: usage.DurationMS, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, InputEstimated: usage.InputEstimated, OutputEstimated: usage.OutputEstimated, Cost: usage.Cost, CostEstimated: usage.CostEstimated, MemoryRefs: r.Refs}
+				record := usagelog.ModelUsage{OwnerID: r.OwnerID, ID: memory.ID(call.Reservation), Purpose: r.Function, AgentID: r.Provider.ID, Model: r.Provider.Model, DurationMS: usage.DurationMS, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteTokens: usage.CacheWriteTokens, CacheSavings: usage.CacheSavings, OutputTokens: usage.OutputTokens, InputEstimated: usage.InputEstimated, OutputEstimated: usage.OutputEstimated, Cost: usage.Cost, CostEstimated: usage.CostEstimated, MemoryRefs: r.Refs}
 				record.JobID = string(r.UsageJob)
 				if r.Job != nil {
 					record.JobID = string(r.Job.ID)

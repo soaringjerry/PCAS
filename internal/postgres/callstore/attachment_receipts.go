@@ -53,7 +53,7 @@ func (s *Calls) SaveAttachmentReceipt(ctx context.Context, scope memory.Scope, r
 	}
 }
 func (s *Calls) AccountAttachmentReceipt(ctx context.Context, scope memory.Scope, ref memory.Ref, paid *PaidModelResult, purpose string, job *worker.Job) error {
-	usage := usagelog.ModelUsage{OwnerID: scope.OwnerID, ID: memory.ID(paid.Reservation), Purpose: purpose, AgentID: paid.Provider, Model: paid.Model, InputTokens: paid.InputTokens, OutputTokens: paid.OutputTokens, InputEstimated: paid.InputEstimated, OutputEstimated: paid.OutputEstimated, CostEstimated: paid.CostEstimated, Cost: paid.Cost, MemoryRefs: []memory.Ref{ref}}
+	usage := usagelog.ModelUsage{OwnerID: scope.OwnerID, ID: memory.ID(paid.Reservation), Purpose: purpose, AgentID: paid.Provider, Model: paid.Model, InputTokens: paid.InputTokens, CachedInputTokens: paid.CachedInputTokens, CacheWriteTokens: paid.CacheWriteTokens, CacheSavings: paid.CacheSavings, OutputTokens: paid.OutputTokens, InputEstimated: paid.InputEstimated, OutputEstimated: paid.OutputEstimated, CostEstimated: paid.CostEstimated, Cost: paid.Cost, MemoryRefs: []memory.Ref{ref}}
 	if job != nil {
 		usage.JobID = string(job.ID)
 	}

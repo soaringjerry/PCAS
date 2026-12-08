@@ -66,7 +66,7 @@ func (c Caller) Call(ctx, persist context.Context, scope memory.Scope, agent, st
 			return ai.Result{}, outcome.err
 		}
 		paid := outcome.paid
-		return ai.Result{Text: paid.Output, Searches: paid.Searches, DurationMS: paid.DurationMS, InputTokens: paid.InputTokens, OutputTokens: paid.OutputTokens, InputEstimated: paid.InputEstimated, OutputEstimated: paid.OutputEstimated, CostEstimated: paid.CostEstimated, Cost: paid.Cost}, nil
+		return ai.Result{Text: paid.Output, Searches: paid.Searches, DurationMS: paid.DurationMS, InputTokens: paid.InputTokens, CachedInputTokens: paid.CachedInputTokens, CacheWriteTokens: paid.CacheWriteTokens, CacheSavings: paid.CacheSavings, OutputTokens: paid.OutputTokens, InputEstimated: paid.InputEstimated, OutputEstimated: paid.OutputEstimated, CostEstimated: paid.CostEstimated, Cost: paid.Cost}, nil
 	}
 }
 

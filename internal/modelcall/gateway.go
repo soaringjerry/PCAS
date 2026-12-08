@@ -70,26 +70,29 @@ func (r Request) RequiredCapabilities() []string {
 // PaidResult retains the original input and billing identity on every retry.
 // Legacy receipts can lack InvocationID; do not invent historical metadata.
 type PaidResult struct {
-	InvocationID    memory.ID       `json:"invocationId,omitempty"`
-	CallErrorCode   string          `json:"callErrorCode,omitempty"`
-	ErrorDetail     string          `json:"-"`
-	FailureDetails  *FailureDetails `json:"failureDetails,omitempty"`
-	NotApplicable   bool            `json:"notApplicable,omitempty"`
-	ReservedCost    float64         `json:"reservedCost,omitempty"`
-	Searches        []string        `json:"searches,omitempty"`
-	DurationMS      *int64
-	Prompt          json.RawMessage
-	Output          string
-	Reservation     string
-	Provider        string
-	Model           string
-	InputTokens     int
-	OutputTokens    int
-	InputEstimated  bool
-	OutputEstimated bool
-	CostEstimated   bool
-	Cost            float64
-	Refs            []memory.Ref
+	InvocationID      memory.ID       `json:"invocationId,omitempty"`
+	CallErrorCode     string          `json:"callErrorCode,omitempty"`
+	ErrorDetail       string          `json:"-"`
+	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
+	NotApplicable     bool            `json:"notApplicable,omitempty"`
+	ReservedCost      float64         `json:"reservedCost,omitempty"`
+	Searches          []string        `json:"searches,omitempty"`
+	DurationMS        *int64
+	Prompt            json.RawMessage
+	Output            string
+	Reservation       string
+	Provider          string
+	Model             string
+	InputTokens       int
+	CachedInputTokens int
+	CacheWriteTokens  int
+	OutputTokens      int
+	InputEstimated    bool
+	OutputEstimated   bool
+	CostEstimated     bool
+	Cost              float64
+	CacheSavings      float64
+	Refs              []memory.Ref
 }
 
 type Providers interface {
@@ -258,6 +261,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
+		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated
 		saved.Cost = result.Cost
 		if callErr != nil {

@@ -455,6 +455,9 @@ func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *m
 	usage.MemoryRefs = saved.Refs
 	usage.DurationMS = saved.DurationMS
 	usage.InputTokens = saved.InputTokens
+	usage.CachedInputTokens = saved.CachedInputTokens
+	usage.CacheWriteTokens = saved.CacheWriteTokens
+	usage.CacheSavings = saved.CacheSavings
 	usage.OutputTokens = saved.OutputTokens
 	usage.Cost = saved.Cost
 	usage.InputEstimated = saved.InputEstimated

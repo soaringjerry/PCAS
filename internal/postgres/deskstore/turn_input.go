@@ -2,8 +2,12 @@ package deskstore
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
@@ -15,6 +19,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
@@ -204,4 +209,62 @@ func (u *inputUnit) Evidence(ctx context.Context, agent string, thing *string, c
 
 func (u *inputUnit) UseMemories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
 	return u.store.UseMemoriesTx(ctx, u.tx, u.scope, agent, thing, ids)
+}
+
+func (u *inputUnit) ContextAnchor(ctx context.Context, projectID string) (roles.SituationPin, string, string, []string, error) {
+	var pin roles.SituationPin
+	var latestPlace, customName string
+	var rules []string
+	sp, err := u.tx.Begin(ctx)
+	if err != nil {
+		return pin, "", "", nil, err
+	}
+	defer func() { _ = sp.Rollback(ctx) }()
+
+	if err := sp.QueryRow(ctx, `SELECT identity_summary,location_pin,focus_pin FROM owner_situation WHERE owner_id=$1`, u.owner()).
+		Scan(&pin.IdentitySummary, &pin.LocationPin, &pin.FocusPin); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return roles.SituationPin{}, "", "", nil, nil
+		}
+		return pin, "", "", nil, err
+	}
+	var place string
+	if err := sp.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', '')
+ FROM memory_signals s
+ LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
+ LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
+ WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at >= now() - interval '24 hours'
+ ORDER BY s.occurred_at DESC, s.id DESC LIMIT 1`, u.owner()).Scan(&place); err == nil {
+		latestPlace = strings.TrimSpace(place)
+	}
+	keys := []string{"secretary"}
+	if memory.ID(projectID).Valid() {
+		keys = append(keys, "shop:"+projectID)
+	}
+	rows, err := sp.Query(ctx, `SELECT role_key, custom_name, standing_rules FROM role_profiles WHERE owner_id=$1 AND role_key = ANY($2)`, u.owner(), keys)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return pin, latestPlace, "", nil, nil
+		}
+		return pin, latestPlace, "", nil, err
+	}
+	for rows.Next() {
+		var rk, nm string
+		var rRaw []byte
+		if sErr := rows.Scan(&rk, &nm, &rRaw); sErr != nil {
+			rows.Close()
+			return pin, latestPlace, "", nil, sErr
+		}
+		if rk == "secretary" && nm != "" {
+			customName = nm
+		}
+		var rr []string
+		_ = json.Unmarshal(rRaw, &rr)
+		rules = append(rules, rr...)
+	}
+	rows.Close()
+	_ = sp.Commit(ctx)
+	return pin, latestPlace, customName, rules, nil
 }

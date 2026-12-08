@@ -10,6 +10,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 // The workspace part of a turn shows at most these many items and turns.
@@ -380,8 +381,23 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	c.Dependencies = uniqueRefs(c.Dependencies)
 	request := Request{Now: business, Location: loc, Text: req.Text, Attachments: c.AttachmentContext}
+	anchorProjectID := ""
 	if t, ok := c.Aliases["THIS"]; ok {
 		request.This = &t
+		if t.Kind == "project" {
+			anchorProjectID = t.ID
+		} else {
+			anchorProjectID = t.ProjectID
+		}
+	}
+	if anchorProvider, ok := u.(interface {
+		ContextAnchor(context.Context, string) (roles.SituationPin, string, string, []string, error)
+	}); ok {
+		if pin, place, roleName, standingRules, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID); aErr == nil {
+			if block := roles.FormatContextAnchor(pin, place, roleName, standingRules); block != "" {
+				prompt.WriteString(block)
+			}
+		}
 	}
 	prompt.WriteString(RenderRequest(request))
 	return HideIdentifiers(prompt.String()), sent, nil

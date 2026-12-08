@@ -118,16 +118,6 @@ These values come from current code paths. Measure capacity and speed through th
 | Kept archive messages | 200,000 | Keep newer entries and report `LeftOut`. | [Archive reader](../internal/connectors/archive_stream.go). |
 | Upload piece | 8 MiB | Reject an oversized piece. | [Upload routes](../internal/httpapi/archive_uploads.go). |
 | Connector record batch | 100 records | Reject an oversized batch. | [Connector write](../internal/postgres/connectors.go). |
-
-## 6 Phase 5 Native Adapters, Companion Signals, and Routing
-
-Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` with native connector kinds (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`), plus `calendar_events` and `proactive_suggestions`.
-
-- **Email (`.eml` + TLS IMAP + Auto-Studio)**: [email.go](../internal/connectors/email.go) and [studio_detect.go](../internal/connectors/studio_detect.go) parse MIME emails, detect school/project assignments with deadlines and estimated effort, and can automatically create a Workspace Studio with materials and suggested start dates via `POST /v1/connectors/email/import`.
-- **Calendar (ICS / `webcal://` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) parses RFC 5545 feeds (`POST /v1/connectors/calendar/import`) and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` and `GET /v1/workspace/schedule`.
-- **Yufolo & IM Archives**: [yufolo_im.go](../internal/connectors/yufolo_im.go) imports Yufolo transcripts (JSON, SRT, VTT), Telegram `result.json`, and WhatsApp `_chat.txt` into canonical versioned sources.
-- **0-LLM Companion Signals & Geofences**: `POST /v1/signals` accepts owner or connector Bearer tokens for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
-- **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and automatic budget-utilization downgrade. All Phase 5 capabilities are managed visually at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)).
 | One record's text | 1 MiB | Reject invalid content. | [Record validation](../internal/connectors/archive.go). |
 | Parsed PDF | 100 pages | Keep the source and report a parsing failure. | [Attachment processing](../internal/postgres/attachments.go). |
 
@@ -137,7 +127,29 @@ Large-archive selection is bounded. `LeftOut` means incomplete import, not compl
 This reference does not establish a measured capacity rationale for each limit.
 For new or changed limits, record the reason, overflow path, and count in the applicable change.
 
-## 6 Derived Summaries and Activity
+## 6 Sign in with Google (Gmail OAuth 2.0 + PKCE & Calendar)
+
+PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorization Code + PKCE (`S256`)** without app passwords or manual IMAP setup ([google_gmail.go](../internal/connectors/google_gmail.go), [google_oauth.go](../internal/httpapi/google_oauth.go)):
+
+- **Routes**:
+  - `GET /v1/connectors/google/status` — returns non-secret connection status, derived `redirectUri`, Gmail filter query, and sync counters.
+  - `PUT /v1/connectors/google/config` — saves OAuth `clientId` / `clientSecret` and sync preferences into the persistent server-side volume (`google-oauth.json`, `0600` permissions; never returned to the browser). Environment variables `PCAS_GOOGLE_CLIENT_ID` and `PCAS_GOOGLE_CLIENT_SECRET` take precedence when set.
+  - `POST /v1/connectors/google/auth-url` — generates a single-use CSRF `state` and PKCE `S256` challenge, requesting `userinfo.email`, `gmail.readonly`, and optionally `calendar.readonly` with `access_type=offline&prompt=consent`.
+  - `GET /v1/connectors/google/callback` — validates CSRF `state`, exchanges the authorization code + PKCE `code_verifier` for tokens, fetches the Gmail address, and redirects to `/inputs?tab=connectors&google=connected`.
+  - `POST /v1/connectors/google/sync` — automatically refreshes expired access tokens, fetches matching Gmail messages (default `newer_than:30d -category:promotions -category:social`), ingests deduplicated canonical sources (`connector="gmail"`, `external_id="gmail:<id>"`), runs `AnalyzeEmailForStudio` for automatic school/project Studio preparation, and optionally imports 30 days of Google Calendar events.
+  - `DELETE /v1/connectors/google/connection` — revokes the Google token and clears stored OAuth tokens without affecting previously imported memories.
+
+## 7 Phase 5 Native Adapters, Companion Signals, and Routing
+
+Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` with native connector kinds (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`), plus `calendar_events` and `proactive_suggestions`.
+
+- **Email (`.eml` + TLS IMAP + Auto-Studio)**: [email.go](../internal/connectors/email.go) and [studio_detect.go](../internal/connectors/studio_detect.go) parse MIME emails, detect school/project assignments with deadlines and estimated effort, and can automatically create a Workspace Studio with materials and suggested start dates via `POST /v1/connectors/email/import`.
+- **Calendar (ICS / `webcal://` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) parses RFC 5545 feeds (`POST /v1/connectors/calendar/import`) and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` and `GET /v1/workspace/schedule`.
+- **Yufolo & IM Archives**: [yufolo_im.go](../internal/connectors/yufolo_im.go) imports Yufolo transcripts (JSON, SRT, VTT), Telegram `result.json`, and WhatsApp `_chat.txt` into canonical versioned sources.
+- **0-LLM Companion Signals & Geofences**: `POST /v1/signals` accepts owner or connector Bearer tokens for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
+- **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and automatic budget-utilization downgrade. All Phase 5 capabilities are managed visually at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)).
+
+## 8 Derived Summaries and Activity
 
 `POST /v1/memory/summary` returns an extractive summary with dependencies, coverage gaps, and cache state.
 The cache depends on the principal, root version, budget, and members.

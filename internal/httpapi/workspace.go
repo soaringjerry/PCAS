@@ -21,6 +21,7 @@ import (
 type Options struct {
 	Continuity  memory.Continuity
 	Connectors  connectors.API
+	Google      *connectors.GoogleGmailManager
 	Attachments memory.Attachments
 	Writer      memory.Writer
 	Workspace   workspace.API
@@ -28,6 +29,7 @@ type Options struct {
 	Activity    memory.Activity
 	Models      *ai.Registry
 	WebDir      string
+	PublicURL   string
 }
 
 func (s *Server) workspaceRoutes(mux *http.ServeMux) {

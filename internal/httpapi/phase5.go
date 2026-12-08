@@ -400,141 +400,158 @@ func (s *Server) handleEmailImport(w http.ResponseWriter, r *http.Request, scope
 
 	// 3. Optionally auto-create the Workspace/Lab via official workspace.API.Execute (itemstore owner).
 	if autoCreate && proposal.Detected && s.options.Workspace != nil {
-		snap, err := s.options.Workspace.Snapshot(r.Context(), scope)
+		projectID, taskID, sug, err := s.createStudioFromEmailProposal(r.Context(), scope, parsed, string(srcRes.ID), proposal)
 		if err != nil {
 			s.fail(w, err)
 			return
-		}
-		rev := snap.Revision
-		projectID := string(memory.NewID())
-		state, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-			RequestID:        string(memory.NewID()),
-			ExpectedRevision: rev,
-			Type:             "addProject",
-			ID:               projectID,
-			Name:             proposal.ProjectTitle,
-		})
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		rev = state.Revision
-
-		var notesBuf strings.Builder
-		fmt.Fprintf(&notesBuf, "## 邮件来源\n- 主题：%s\n- 发件人：%s\n- 时间：%s\n", parsed.Subject, parsed.From, parsed.Date.Format("2006-01-02 15:04"))
-		if len(proposal.Materials) > 0 {
-			notesBuf.WriteString("\n## 随附资料\n")
-			for _, m := range proposal.Materials {
-				fmt.Fprintf(&notesBuf, "- %s\n", m)
-			}
-		}
-		notesBuf.WriteString("\n## 原始要求\n")
-		notesBuf.WriteString(parsed.BodyText)
-
-		patchBytes, _ := json.Marshal(map[string]any{
-			"goal": proposal.Goal,
-		})
-		if st, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-			RequestID:        string(memory.NewID()),
-			ExpectedRevision: rev,
-			Type:             "updateProject",
-			ID:               projectID,
-			Patch:            patchBytes,
-		}); err == nil {
-			rev = st.Revision
-		}
-		if st, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-			RequestID:        string(memory.NewID()),
-			ExpectedRevision: rev,
-			Type:             "setNotes",
-			ID:               projectID,
-			Text:             notesBuf.String(),
-		}); err == nil {
-			rev = st.Revision
-		}
-
-		// Create studio material brief document inside the project workspace.
-		if st, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-			RequestID:        string(memory.NewID()),
-			ExpectedRevision: rev,
-			Type:             "createDoc",
-			Doc: &workspace.Doc{
-				ID:      string(memory.NewID()),
-				ThingID: projectID,
-				Title:   "邮件要求与资料清单",
-				Body:    notesBuf.String(),
-				By:      "user",
-			},
-		}); err == nil {
-			rev = st.Revision
-		}
-
-		// Create linked assignment task with due date, estimated hours (auto-computes startDate), and checklist.
-		taskID := string(memory.NewID())
-		if st, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-			RequestID:        string(memory.NewID()),
-			ExpectedRevision: rev,
-			Type:             "addTask",
-			ID:               taskID,
-			Title:            proposal.TaskTitle,
-			ProjectID:        projectID,
-			Due:              proposal.DueAt,
-			Text:             proposal.EffortReason,
-		}); err == nil {
-			rev = st.Revision
-			tpBytes, _ := json.Marshal(map[string]any{
-				"estimatedHours": proposal.EstimatedHours,
-			})
-			if st2, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-				RequestID:        string(memory.NewID()),
-				ExpectedRevision: rev,
-				Type:             "updateTask",
-				ID:               taskID,
-				Patch:            tpBytes,
-			}); err == nil {
-				rev = st2.Revision
-			}
-			for _, stepText := range proposal.Checklist {
-				if st3, err := s.options.Workspace.Execute(r.Context(), scope, workspace.Command{
-					RequestID:        string(memory.NewID()),
-					ExpectedRevision: rev,
-					Type:             "addCheck",
-					ID:               taskID,
-					Text:             stepText,
-				}); err == nil {
-					rev = st3.Revision
-				}
-			}
-			resp["taskId"] = taskID
 		}
 		resp["projectId"] = projectID
-
-		// Surface a proactive suggestion on the home screen pointing to the freshly prepared Studio.
-		if p5, ok := s.phase5Store(); ok {
-			startHint := ""
-			if proposal.StartDate != "" {
-				startHint = fmt.Sprintf("，建议最晚 %s 开始", proposal.StartDate)
-			}
-			tIDStr, _ := resp["taskId"].(string)
-			sug, err := p5.CreateSuggestion(r.Context(), scope, workspace.ProactiveSuggestion{
-				Kind:      "assignment",
-				Title:     fmt.Sprintf("已为邮件《%s》准备好工作室%s", proposal.ProjectTitle, startHint),
-				Reason:    proposal.Reason,
-				ProjectID: projectID,
-				TaskID:    tIDStr,
-				SourceID:  string(srcRes.ID),
-				DedupeKey: "assignment:" + parsed.MessageID,
-				Meta: map[string]any{
-					"startDate":      proposal.StartDate,
-					"estimatedHours": proposal.EstimatedHours,
-					"materials":      proposal.Materials,
-				},
-			})
-			if err == nil {
-				resp["suggestion"] = sug
-			}
+		if taskID != "" {
+			resp["taskId"] = taskID
+		}
+		if sug != nil {
+			resp["suggestion"] = *sug
 		}
 	}
 
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) createStudioFromEmailProposal(
+	ctx context.Context,
+	scope memory.Scope,
+	parsed connectors.ParsedEmail,
+	sourceID string,
+	proposal connectors.StudioProposal,
+) (string, string, *workspace.ProactiveSuggestion, error) {
+	snap, err := s.options.Workspace.Snapshot(ctx, scope)
+	if err != nil {
+		return "", "", nil, err
+	}
+	rev := snap.Revision
+	projectID := string(memory.NewID())
+	state, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+		RequestID:        string(memory.NewID()),
+		ExpectedRevision: rev,
+		Type:             "addProject",
+		ID:               projectID,
+		Name:             proposal.ProjectTitle,
+	})
+	if err != nil {
+		return "", "", nil, err
+	}
+	rev = state.Revision
+
+	var notesBuf strings.Builder
+	fmt.Fprintf(&notesBuf, "## 邮件来源\n- 主题：%s\n- 发件人：%s\n- 时间：%s\n", parsed.Subject, parsed.From, parsed.Date.Format("2006-01-02 15:04"))
+	if len(proposal.Materials) > 0 {
+		notesBuf.WriteString("\n## 随附资料\n")
+		for _, m := range proposal.Materials {
+			fmt.Fprintf(&notesBuf, "- %s\n", m)
+		}
+	}
+	notesBuf.WriteString("\n## 原始要求\n")
+	notesBuf.WriteString(parsed.BodyText)
+
+	patchBytes, _ := json.Marshal(map[string]any{
+		"goal": proposal.Goal,
+	})
+	if st, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+		RequestID:        string(memory.NewID()),
+		ExpectedRevision: rev,
+		Type:             "updateProject",
+		ID:               projectID,
+		Patch:            patchBytes,
+	}); err == nil {
+		rev = st.Revision
+	}
+	if st, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+		RequestID:        string(memory.NewID()),
+		ExpectedRevision: rev,
+		Type:             "setNotes",
+		ID:               projectID,
+		Text:             notesBuf.String(),
+	}); err == nil {
+		rev = st.Revision
+	}
+
+	if st, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+		RequestID:        string(memory.NewID()),
+		ExpectedRevision: rev,
+		Type:             "createDoc",
+		Doc: &workspace.Doc{
+			ID:      string(memory.NewID()),
+			ThingID: projectID,
+			Title:   "邮件要求与资料清单",
+			Body:    notesBuf.String(),
+			By:      "user",
+		},
+	}); err == nil {
+		rev = st.Revision
+	}
+
+	taskID := string(memory.NewID())
+	createdTaskID := ""
+	if st, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+		RequestID:        string(memory.NewID()),
+		ExpectedRevision: rev,
+		Type:             "addTask",
+		ID:               taskID,
+		Title:            proposal.TaskTitle,
+		ProjectID:        projectID,
+		Due:              proposal.DueAt,
+		Text:             proposal.EffortReason,
+	}); err == nil {
+		rev = st.Revision
+		createdTaskID = taskID
+		tpBytes, _ := json.Marshal(map[string]any{
+			"estimatedHours": proposal.EstimatedHours,
+		})
+		if st2, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+			RequestID:        string(memory.NewID()),
+			ExpectedRevision: rev,
+			Type:             "updateTask",
+			ID:               taskID,
+			Patch:            tpBytes,
+		}); err == nil {
+			rev = st2.Revision
+		}
+		for _, stepText := range proposal.Checklist {
+			if st3, err := s.options.Workspace.Execute(ctx, scope, workspace.Command{
+				RequestID:        string(memory.NewID()),
+				ExpectedRevision: rev,
+				Type:             "addCheck",
+				ID:               taskID,
+				Text:             stepText,
+			}); err == nil {
+				rev = st3.Revision
+			}
+		}
+	}
+
+	var outSug *workspace.ProactiveSuggestion
+	if p5, ok := s.phase5Store(); ok {
+		startHint := ""
+		if proposal.StartDate != "" {
+			startHint = fmt.Sprintf("，建议最晚 %s 开始", proposal.StartDate)
+		}
+		sug, err := p5.CreateSuggestion(ctx, scope, workspace.ProactiveSuggestion{
+			Kind:      "assignment",
+			Title:     fmt.Sprintf("已为邮件《%s》准备好工作室%s", proposal.ProjectTitle, startHint),
+			Reason:    proposal.Reason,
+			ProjectID: projectID,
+			TaskID:    createdTaskID,
+			SourceID:  sourceID,
+			DedupeKey: "assignment:" + parsed.MessageID,
+			Meta: map[string]any{
+				"startDate":      proposal.StartDate,
+				"estimatedHours": proposal.EstimatedHours,
+				"materials":      proposal.Materials,
+			},
+		})
+		if err == nil {
+			outSug = &sug
+		}
+	}
+	return projectID, createdTaskID, outSug, nil
 }

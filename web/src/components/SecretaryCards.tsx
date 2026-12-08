@@ -55,9 +55,11 @@ function Sources({ items }: { items: Quote[] }) {
 }
 
 function Links({ card }: { card: LinksCard }) {
+  const safe = card.items.filter((link) => /^https?:\/\/[^\s]+$/i.test(link.url.trim()))
+  if (safe.length === 0) return null
   return (
     <ul className="sec-links" aria-label="链接">
-      {card.items.map((link) => (
+      {safe.map((link) => (
         <li key={link.url}>
           <a href={link.url} target="_blank" rel="noopener noreferrer" title={link.url}>
             {link.host}

@@ -26,53 +26,11 @@ func isGenericDeliverableName(name string) bool {
 	return workspace.IsGenericDeliverableName(name)
 }
 
-func roleForEntityType(entityType string) string {
-	switch entityType {
-	case "project", "area", "topic", "person", "place", "organization":
-		return entityType
-	default:
-		return "thing"
-	}
-}
-
-func validEntityKind(k string) bool {
-	switch k {
-	case "area", "project", "person", "place", "topic":
-		return true
-	default:
-		return false
-	}
-}
-
-func validRelationType(r string) bool {
-	switch r {
-	case "belongs_to", "part_of", "related_to", "works_on", "located_in", "teaches":
-		return true
-	default:
-		return false
-	}
-}
-
+func roleForEntityType(entityType string) string { return workspace.RoleForEntityType(entityType) }
+func validEntityKind(k string) bool              { return workspace.ValidEntityKind(k) }
+func validRelationType(r string) bool            { return workspace.ValidRelationType(r) }
 func kindMergePriority(kind string, hasWorkItem bool) int {
-	if kind == "project" && hasWorkItem {
-		return 100
-	}
-	switch kind {
-	case "area":
-		return 90
-	case "project":
-		return 80
-	case "place":
-		return 60
-	case "person":
-		return 50
-	case "topic":
-		return 40
-	case "organization":
-		return 30
-	default:
-		return 10
-	}
+	return workspace.KindMergePriority(kind, hasWorkItem)
 }
 
 type auditEntity struct {
@@ -112,6 +70,29 @@ func (s *State) AuditOntology(ctx context.Context, scope memory.Scope, refresh b
 		return out, err
 	}
 	owner := string(scope.OwnerID)
+
+	// Fast read-only path when !refresh and proposals already exist: avoids blocking workspace writes with OwnerLock!
+	if !refresh {
+		var existingProposalCount int
+		if qerr := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1`, owner).Scan(&existingProposalCount); qerr == nil && existingProposalCount > 0 {
+			err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+				entities, _, _, existingRels, err := loadOntologySnapshotTx(ctx, tx, owner)
+				if err != nil {
+					return err
+				}
+				out.Metrics = computeOntologyMetrics(entities, existingRels)
+				pending, applied, dismissed, err := loadProposalsTx(ctx, tx, owner, entities)
+				if err != nil {
+					return err
+				}
+				out.Pending = pending
+				out.Applied = applied
+				out.Dismissed = dismissed
+				return nil
+			})
+			return out, err
+		}
+	}
 
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := kernel.OwnerLock(ctx, tx, scope.OwnerID); err != nil {
@@ -358,64 +339,19 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner)
 }
 
 func computeOntologyMetrics(entities map[string]*auditEntity, existingParent map[string]string) workspace.OntologyHealthMetrics {
-	m := workspace.OntologyHealthMetrics{}
-	byLowName := map[string]map[string]bool{}
-	for _, e := range entities {
-		if len(e.claims) == 0 {
-			continue
-		}
-		if e.hidden {
-			m.HiddenEntities++
-			continue
-		}
-		if e.kind == "organization" {
-			continue
-		}
-		m.TotalEntities++
-		if e.degree > 0 {
-			m.ConnectedEntities++
-		} else {
-			m.OrphanEntities++
-		}
-		if e.kind == "project" && isGenericDeliverableName(e.name) && existingParent[e.id] == "" {
-			m.GenericLabels++
-		}
-		if e.lowName != "" {
-			if byLowName[e.lowName] == nil {
-				byLowName[e.lowName] = map[string]bool{}
-			}
-			byLowName[e.lowName][e.kind] = true
+	nodes := make(map[string]workspace.OntologyMetricNode, len(entities))
+	for id, e := range entities {
+		nodes[id] = workspace.OntologyMetricNode{
+			ID:         e.id,
+			Kind:       e.kind,
+			Name:       e.name,
+			LowName:    e.lowName,
+			Hidden:     e.hidden,
+			ClaimCount: len(e.claims),
+			Degree:     e.degree,
 		}
 	}
-	for _, kinds := range byLowName {
-		if len(kinds) > 1 {
-			m.CrossTypeDuplicates++
-		}
-	}
-	for childID, parentID := range existingParent {
-		if c, p := entities[childID], entities[parentID]; c != nil && p != nil && len(c.claims) > 0 && !c.hidden {
-			m.HierarchyLinks++
-		}
-	}
-
-	// Calculate transparent 0..100 health score.
-	if m.TotalEntities == 0 {
-		m.Score = 100
-		return m
-	}
-	connRatio := float64(m.ConnectedEntities) / float64(m.TotalEntities)
-	hierBonus := math.Min(25.0, float64(m.HierarchyLinks)*1.2)
-	dupPenalty := math.Min(28.0, float64(m.CrossTypeDuplicates)*2.2)
-	genPenalty := math.Min(22.0, float64(m.GenericLabels)*3.0)
-	score := int(math.Round(connRatio*75.0 + hierBonus - dupPenalty - genPenalty))
-	if score < 12 {
-		score = 12
-	}
-	if score > 100 {
-		score = 100
-	}
-	m.Score = score
-	return m
+	return workspace.ComputeOntologyMetrics(nodes, existingParent)
 }
 
 func discoverAndStoreProposalsTx(
@@ -459,32 +395,45 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		if len(group) < 2 {
 			continue
 		}
+		// Strict total-order ranking so keeper selection is deterministic and transitive:
+		// 1. Linked Studios (hasWorkItem) always win
+		// 2. Non-'organization' entities beat raw 'organization'
+		// 3. Dominant claim mass bucket (log2 scale with kind tie-break) prevents 1-claim entity from absorbing a dominant topic
+		// 4. Higher kindMergePriority, then claim count, then stable ID
+		mergeRank := func(e *auditEntity) (int, int, int, int, string) {
+			wi := 0
+			if e.hasWorkItem {
+				wi = 1
+			}
+			nonOrg := 1
+			if e.kind == "organization" {
+				nonOrg = 0
+			}
+			c := len(e.claims)
+			// Score combines kind priority with logarithmic claim dominance so 10+ claims strictly outranks a 1-claim sibling
+			// while keeping comparison strictly transitive (scalar score per entity).
+			domScore := kindMergePriority(e.kind, e.hasWorkItem)
+			if c >= 5 {
+				domScore += int(math.Log2(float64(c)) * 25)
+			}
+			return wi, nonOrg, domScore, c, e.id
+		}
 		sort.Slice(group, func(i, j int) bool {
-			ci, cj := len(group[i].claims), len(group[j].claims)
-			// Real linked Studios always win; visible graph entities always beat raw 'organization';
-			// otherwise if one side has >= 5x more claims, keep the dominant canonical entity!
-			if group[i].hasWorkItem != group[j].hasWorkItem {
-				return group[i].hasWorkItem
+			wiI, orgI, scI, cI, idI := mergeRank(group[i])
+			wiJ, orgJ, scJ, cJ, idJ := mergeRank(group[j])
+			if wiI != wiJ {
+				return wiI > wiJ
 			}
-			orgI, orgJ := group[i].kind == "organization", group[j].kind == "organization"
 			if orgI != orgJ {
-				return !orgI
+				return orgI > orgJ
 			}
-			if ci >= cj*5 && ci >= 5 {
-				return true
+			if scI != scJ {
+				return scI > scJ
 			}
-			if cj >= ci*5 && cj >= 5 {
-				return false
+			if cI != cJ {
+				return cI > cJ
 			}
-			pi := kindMergePriority(group[i].kind, group[i].hasWorkItem)
-			pj := kindMergePriority(group[j].kind, group[j].hasWorkItem)
-			if pi != pj {
-				return pi > pj
-			}
-			if ci != cj {
-				return ci > cj
-			}
-			return group[i].id < group[j].id
+			return idI < idJ
 		})
 		keeper := group[0]
 		for _, dup := range group[1:] {
@@ -589,23 +538,6 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		if len(e.convs) >= 2 && !isCourseCodeName(e.name) {
 			bestProjID := ""
 			bestShared := 0
-			for convKey := range e.convs {
-				for otherID := range convEntities[convKey] {
-					if otherID == e.id {
-						continue
-					}
-					other := entities[otherID]
-					if other == nil || other.hidden || other.kind != "project" || isGenericDeliverableName(other.name) {
-						continue
-					}
-					// Parent project must be strictly larger or a course code.
-					if len(other.claims) < len(e.claims) && !isCourseCodeName(other.name) {
-						continue
-					}
-					// Count shared convs cleanly outside inner loop via map below.
-					_ = other
-				}
-			}
 			sharedByProj := map[string]int{}
 			for convKey := range e.convs {
 				for otherID := range convEntities[convKey] {
@@ -616,6 +548,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 					if other == nil || other.hidden || other.kind != "project" || isGenericDeliverableName(other.name) {
 						continue
 					}
+					// Parent project must be strictly larger or a course code.
 					if len(other.claims) < len(e.claims) && !isCourseCodeName(other.name) {
 						continue
 					}
@@ -699,15 +632,23 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 	// -------------------------------------------------------------------------
 	// Detector D: Isolated 1-claim long-tail clutter (optional hide from graph; never deletes memory!)
 	// -------------------------------------------------------------------------
-	hiddenCands := 0
+	var isolatedTopics []*auditEntity
 	for _, e := range entities {
-		if hiddenCands >= 25 {
-			break
-		}
 		if e.hidden || e.kind != "topic" || len(e.claims) != 1 || e.degree > 0 {
 			continue
 		}
-		hiddenCands++
+		isolatedTopics = append(isolatedTopics, e)
+	}
+	sort.Slice(isolatedTopics, func(i, j int) bool {
+		if isolatedTopics[i].name != isolatedTopics[j].name {
+			return isolatedTopics[i].name < isolatedTopics[j].name
+		}
+		return isolatedTopics[i].id < isolatedTopics[j].id
+	})
+	if len(isolatedTopics) > 25 {
+		isolatedTopics = isolatedTopics[:25]
+	}
+	for _, e := range isolatedTopics {
 		h := true
 		reason := workspace.OntologyHideReason(e.name)
 		dedupe := fmt.Sprintf("hide:%s", e.id)
@@ -876,12 +817,13 @@ LEFT JOIN memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_enti
 LEFT JOIN entity_versions sev ON (sev.owner_id, sev.entity_id, sev.version) = (sr.owner_id, sr.id, sr.version)
 LEFT JOIN memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
 LEFT JOIN entity_versions tev ON (tev.owner_id, tev.entity_id, tev.version) = (tr.owner_id, tr.id, tr.version)
-WHERE p.owner_id = $1
+WHERE p.owner_id = $1 AND p.state IN ('pending', 'applied')
 ORDER BY
+  CASE p.state WHEN 'pending' THEN 0 ELSE 1 END,
   CASE p.action WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 WHEN 'retype' THEN 4 ELSE 5 END,
   p.confidence DESC,
   p.created_at DESC
-LIMIT 180`, owner)
+LIMIT 240`, owner)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -889,7 +831,6 @@ LIMIT 180`, owner)
 
 	pending := []workspace.OntologyProposal{}
 	applied := []workspace.OntologyProposal{}
-	dismissed := 0
 	for rows.Next() {
 		var p workspace.OntologyProposal
 		var rawPayload []byte
@@ -923,11 +864,16 @@ LIMIT 180`, owner)
 			if len(applied) < 60 {
 				applied = append(applied, p)
 			}
-		case "dismissed":
-			dismissed++
 		}
 	}
-	return pending, applied, dismissed, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, 0, err
+	}
+	var dismissed int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1 AND state = 'dismissed'`, owner).Scan(&dismissed); err != nil {
+		return nil, nil, 0, err
+	}
+	return pending, applied, dismissed, nil
 }
 
 // -----------------------------------------------------------------------------
@@ -942,18 +888,33 @@ type governanceSnapshot struct {
 	NewParentID  string `json:"newParentId,omitempty"`
 	NewRelType   string `json:"newRelType,omitempty"`
 	// Merge snapshot
-	MergedID     string             `json:"mergedId,omitempty"`
-	KeptID       string             `json:"keptId,omitempty"`
-	Subjects     []govClaimRef      `json:"subjects,omitempty"`
-	Mentions     []govMentionChange `json:"mentions,omitempty"`
-	AddedAliases []string           `json:"addedAliases,omitempty"`
+	MergedID        string             `json:"mergedId,omitempty"`
+	KeptID          string             `json:"keptId,omitempty"`
+	KeptRole        string             `json:"keptRole,omitempty"`
+	Subjects        []govClaimRef      `json:"subjects,omitempty"`
+	Mentions        []govMentionChange `json:"mentions,omitempty"`
+	AddedAliases    []string           `json:"addedAliases,omitempty"`
+	MergedRelations []govRelationRef   `json:"mergedRelations,omitempty"`
 	// Split-by-source snapshot
-	SplitMoves []govSplitMove `json:"splitMoves,omitempty"`
-	PrevHidden *bool          `json:"prevHidden,omitempty"`
+	SplitMoves    []govSplitMove        `json:"splitMoves,omitempty"`
+	SplitSubjects []govSplitSubjectMove `json:"splitSubjects,omitempty"`
+	PrevHidden    *bool                 `json:"prevHidden,omitempty"`
 	// Retype snapshot
 	OldType  string             `json:"oldType,omitempty"`
 	NewType  string             `json:"newType,omitempty"`
 	OldRoles []govMentionChange `json:"oldRoles,omitempty"`
+}
+
+type govRelationRef struct {
+	FromEntityID string `json:"fromEntityId"`
+	ToEntityID   string `json:"toEntityId"`
+	RelationType string `json:"relationType"`
+}
+
+type govSplitSubjectMove struct {
+	ClaimID        string `json:"claimId"`
+	Version        int    `json:"version"`
+	TargetEntityID string `json:"targetEntityId"`
 }
 
 type govClaimRef struct {
@@ -1050,11 +1011,22 @@ LIMIT 120`, owner, minConf, actionFilter)
 			rows.Close()
 		}
 
-		for _, id := range ids {
+		for idx, id := range ids {
+			sp := fmt.Sprintf("sp_ont_batch_%d", idx)
+			if _, err := tx.Exec(ctx, "SAVEPOINT "+sp); err != nil {
+				return err
+			}
 			item, err := applyProposalTx(ctx, tx, owner, id)
 			if err != nil {
+				if _, rerr := tx.Exec(ctx, "ROLLBACK TO SAVEPOINT "+sp); rerr != nil {
+					return rerr
+				}
+				_, _ = tx.Exec(ctx, "RELEASE SAVEPOINT "+sp)
 				out.Skipped++
 				continue
+			}
+			if _, err := tx.Exec(ctx, "RELEASE SAVEPOINT "+sp); err != nil {
+				return err
 			}
 			out.Applied++
 			out.Items = append(out.Items, item)
@@ -1142,6 +1114,15 @@ WHERE owner_id = $1 AND from_entity_id = $2::uuid AND to_entity_id = $3::uuid AN
 				if prevType == "" {
 					prevType = "belongs_to"
 				}
+				// Ensure restoring previous parent does not leave two simultaneous active hierarchy parents.
+				if prevType == "belongs_to" || prevType == "part_of" {
+					if _, err := tx.Exec(ctx, `
+UPDATE entity_relations SET undone_at = now(), updated_at = now()
+WHERE owner_id = $1 AND from_entity_id = $2::uuid AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')`,
+						owner, srcID); err != nil {
+						return err
+					}
+				}
 				if _, err := tx.Exec(ctx, `
 INSERT INTO entity_relations (owner_id, from_entity_id, to_entity_id, relation_type, origin, undone_at, updated_at)
 VALUES ($1, $2::uuid, $3::uuid, $4, 'manual', NULL, now())
@@ -1153,7 +1134,7 @@ DO UPDATE SET undone_at = NULL, updated_at = now()`,
 			}
 
 		case "merge":
-			// Restore subjects, mentions, aliases, and mark entity_merges undone.
+			// Restore subjects, mentions (role-scoped), aliases, relations, and mark entity_merges undone.
 			for _, sub := range snap.Subjects {
 				if _, err := tx.Exec(ctx, `
 UPDATE claim_revisions SET subject_id = $3::uuid
@@ -1164,11 +1145,20 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4`,
 			}
 			for _, mc := range snap.Mentions {
 				if !mc.KeptBefore {
-					if _, err := tx.Exec(ctx, `
+					if snap.KeptRole != "" {
+						if _, err := tx.Exec(ctx, `
+DELETE FROM claim_mentions
+WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id = $4::uuid AND role = $5`,
+							owner, mc.ClaimID, mc.Version, snap.KeptID, snap.KeptRole); err != nil {
+							return err
+						}
+					} else {
+						if _, err := tx.Exec(ctx, `
 DELETE FROM claim_mentions
 WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id = $4::uuid`,
-						owner, mc.ClaimID, mc.Version, snap.KeptID); err != nil {
-						return err
+							owner, mc.ClaimID, mc.Version, snap.KeptID); err != nil {
+							return err
+						}
 					}
 				}
 				if _, err := tx.Exec(ctx, `
@@ -1183,6 +1173,14 @@ ON CONFLICT DO NOTHING`,
 				if _, err := tx.Exec(ctx, `
 DELETE FROM aliases WHERE owner_id = $1 AND entity_id = $2::uuid AND alias = $3`,
 					owner, snap.KeptID, al); err != nil {
+					return err
+				}
+			}
+			for _, rel := range snap.MergedRelations {
+				if _, err := tx.Exec(ctx, `
+UPDATE entity_relations SET undone_at = NULL, updated_at = now()
+WHERE owner_id = $1 AND from_entity_id = $2::uuid AND to_entity_id = $3::uuid AND relation_type = $4`,
+					owner, rel.FromEntityID, rel.ToEntityID, rel.RelationType); err != nil {
 					return err
 				}
 			}
@@ -1210,6 +1208,14 @@ ON CONFLICT DO NOTHING`,
 					return err
 				}
 			}
+			for _, sm := range snap.SplitSubjects {
+				if _, err := tx.Exec(ctx, `
+UPDATE claim_revisions SET subject_id = $3::uuid
+WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id = $5::uuid`,
+					owner, sm.ClaimID, srcID, sm.Version, sm.TargetEntityID); err != nil {
+					return err
+				}
+			}
 			if snap.PrevHidden != nil {
 				if err := setEntityHiddenTx(ctx, tx, owner, srcID, *snap.PrevHidden); err != nil {
 					return err
@@ -1225,10 +1231,17 @@ WHERE (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
   AND ev.owner_id = $1 AND ev.entity_id = $2::uuid`, owner, srcID, snap.OldType); err != nil {
 					return err
 				}
-				if _, err := tx.Exec(ctx, `DELETE FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid`, owner, srcID); err != nil {
-					return err
-				}
+				// Restore ONLY the snapshotted claim mentions so newly extracted mentions after retype are preserved!
+				newRole := roleForEntityType(snap.NewType)
 				for _, mc := range snap.OldRoles {
+					if newRole != "" && newRole != mc.Role {
+						if _, err := tx.Exec(ctx, `
+DELETE FROM claim_mentions
+WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id = $4::uuid AND role = $5`,
+							owner, mc.ClaimID, mc.Version, srcID, newRole); err != nil {
+							return err
+						}
+					}
 					if _, err := tx.Exec(ctx, `
 INSERT INTO claim_mentions (owner_id, claim_id, claim_version, entity_id, role)
 VALUES ($1, $2::uuid, $3, $4::uuid, $5) ON CONFLICT DO NOTHING`,
@@ -1544,44 +1557,77 @@ func execReparentTx(ctx context.Context, tx pgx.Tx, owner, childID, parentID, re
 	if childID == parentID {
 		return snap, memory.ErrInvalid
 	}
-	// Cycle guard: ensure parentID does not already descend from childID.
+	// Reject already-merged entities cleanly.
+	var childMerged bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entity_merges WHERE owner_id = $1 AND merged_id = $2::uuid AND undone_at IS NULL)`, owner, childID).Scan(&childMerged); err != nil {
+		return snap, err
+	}
+	if childMerged {
+		return snap, memory.ErrNotFound
+	}
+	// Cycle guard: unbounded BFS over active hierarchy edges using visited set (no hop cap bypass).
 	if parentID != "" {
-		cur := parentID
-		for hop := 0; hop < 12; hop++ {
-			var next string
-			err := tx.QueryRow(ctx, `
+		var parentMerged bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entity_merges WHERE owner_id = $1 AND merged_id = $2::uuid AND undone_at IS NULL)`, owner, parentID).Scan(&parentMerged); err != nil {
+			return snap, err
+		}
+		if parentMerged {
+			return snap, memory.ErrNotFound
+		}
+		if relType == "belongs_to" || relType == "part_of" {
+			visited := map[string]bool{parentID: true}
+			queue := []string{parentID}
+			for len(queue) > 0 {
+				cur := queue[0]
+				queue = queue[1:]
+				rRows, err := tx.Query(ctx, `
 SELECT to_entity_id::text FROM entity_relations
-WHERE owner_id = $1 AND from_entity_id = $2::uuid AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')
-LIMIT 1`, owner, cur).Scan(&next)
-			if errors.Is(err, pgx.ErrNoRows) {
-				break
+WHERE owner_id = $1 AND from_entity_id = $2::uuid AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')`, owner, cur)
+				if err != nil {
+					return snap, err
+				}
+				var nexts []string
+				for rRows.Next() {
+					var nxt string
+					if err := rRows.Scan(&nxt); err != nil {
+						rRows.Close()
+						return snap, err
+					}
+					nexts = append(nexts, nxt)
+				}
+				rRows.Close()
+				for _, nxt := range nexts {
+					if nxt == childID {
+						return snap, memory.ErrInvalid
+					}
+					if !visited[nxt] {
+						visited[nxt] = true
+						queue = append(queue, nxt)
+					}
+				}
 			}
-			if err != nil {
-				return snap, err
-			}
-			if next == childID {
-				return snap, memory.ErrInvalid
-			}
-			cur = next
 		}
 	}
 
-	// Capture any existing active parent so Undo restores it cleanly.
-	var prevParent, prevType string
-	if err := tx.QueryRow(ctx, `
+	isHierarchy := parentID == "" || relType == "belongs_to" || relType == "part_of"
+	if isHierarchy {
+		// Capture any existing active hierarchy parent so Undo restores it cleanly.
+		var prevParent, prevType string
+		if err := tx.QueryRow(ctx, `
 SELECT to_entity_id::text, relation_type FROM entity_relations
 WHERE owner_id = $1 AND from_entity_id = $2::uuid AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')
 ORDER BY updated_at DESC LIMIT 1`, owner, childID).Scan(&prevParent, &prevType); err == nil {
-		snap.PrevParentID = prevParent
-		snap.PrevRelType = prevType
-	}
+			snap.PrevParentID = prevParent
+			snap.PrevRelType = prevType
+		}
 
-	// Clear old parent belongs_to/part_of links.
-	if _, err := tx.Exec(ctx, `
+		// Clear old parent belongs_to/part_of links only when modifying hierarchy.
+		if _, err := tx.Exec(ctx, `
 UPDATE entity_relations SET undone_at = now(), updated_at = now()
 WHERE owner_id = $1 AND from_entity_id = $2::uuid AND undone_at IS NULL AND relation_type IN ('belongs_to', 'part_of')`,
-		owner, childID); err != nil {
-		return snap, err
+			owner, childID); err != nil {
+			return snap, err
+		}
 	}
 
 	if parentID != "" {
@@ -1609,16 +1655,19 @@ func execCrossTypeMergeTx(ctx context.Context, tx pgx.Tx, owner, mergedID, keptI
 	var keptType string
 	if err := tx.QueryRow(ctx, `
 SELECT r.version FROM memory_records r
-WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, mergedID).Scan(&mergedVer); err != nil {
+WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = r.owner_id AND m.merged_id = r.id AND m.undone_at IS NULL)`, owner, mergedID).Scan(&mergedVer); err != nil {
 		return snap, memory.ErrNotFound
 	}
 	if err := tx.QueryRow(ctx, `
 SELECT r.version, ev.entity_type FROM memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
-WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, keptID).Scan(&keptVer, &keptType); err != nil {
+WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = r.owner_id AND m.merged_id = r.id AND m.undone_at IS NULL)`, owner, keptID).Scan(&keptVer, &keptType); err != nil {
 		return snap, memory.ErrNotFound
 	}
 	keptRole := roleForEntityType(keptType)
+	snap.KeptRole = keptRole
 
 	// 1. Snapshot and migrate subject_id on claim_revisions.
 	sRows, err := tx.Query(ctx, `
@@ -1706,10 +1755,30 @@ VALUES ($1, $2::uuid, $3, $4) ON CONFLICT DO NOTHING RETURNING alias`, owner, ke
 		}
 	}
 
-	// 4. Re-point any entity_relations off mergedID without creating self-loops.
-	_, _ = tx.Exec(ctx, `
-UPDATE entity_relations SET undone_at = now(), updated_at = now()
+	// 4. Snapshot and retire entity_relations touching mergedID so undo restores them faithfully.
+	relRows, err := tx.Query(ctx, `
+SELECT from_entity_id::text, to_entity_id::text, relation_type
+FROM entity_relations
 WHERE owner_id = $1 AND undone_at IS NULL AND (from_entity_id = $2::uuid OR to_entity_id = $2::uuid)`, owner, mergedID)
+	if err != nil {
+		return snap, err
+	}
+	for relRows.Next() {
+		var rr govRelationRef
+		if err := relRows.Scan(&rr.FromEntityID, &rr.ToEntityID, &rr.RelationType); err != nil {
+			relRows.Close()
+			return snap, err
+		}
+		snap.MergedRelations = append(snap.MergedRelations, rr)
+	}
+	relRows.Close()
+	if len(snap.MergedRelations) > 0 {
+		if _, err := tx.Exec(ctx, `
+UPDATE entity_relations SET undone_at = now(), updated_at = now()
+WHERE owner_id = $1 AND undone_at IS NULL AND (from_entity_id = $2::uuid OR to_entity_id = $2::uuid)`, owner, mergedID); err != nil {
+			return snap, err
+		}
+	}
 
 	// 5. Record canonical entity_merges row (rule 99 = ontology governance).
 	if _, err := tx.Exec(ctx, `
@@ -1782,9 +1851,38 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id
 			}
 			snap.SplitMoves = append(snap.SplitMoves, mv)
 		}
+
+		// Also migrate subject_id on claim_revisions when this claim's subject is srcID.
+		subRows, err := tx.Query(ctx, `
+SELECT claim_id::text, version FROM claim_revisions
+WHERE owner_id = $1 AND subject_id = $2::uuid AND claim_id = ANY($3::uuid[])`,
+			owner, srcID, t.ClaimIDs)
+		if err != nil {
+			return snap, err
+		}
+		var subMoves []govSplitSubjectMove
+		for subRows.Next() {
+			var sm govSplitSubjectMove
+			sm.TargetEntityID = t.TargetEntityID
+			if err := subRows.Scan(&sm.ClaimID, &sm.Version); err != nil {
+				subRows.Close()
+				return snap, err
+			}
+			subMoves = append(subMoves, sm)
+		}
+		subRows.Close()
+		for _, sm := range subMoves {
+			if _, err := tx.Exec(ctx, `
+UPDATE claim_revisions SET subject_id = $3::uuid
+WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id = $5::uuid`,
+				owner, sm.ClaimID, sm.TargetEntityID, sm.Version, srcID); err != nil {
+				return snap, err
+			}
+			snap.SplitSubjects = append(snap.SplitSubjects, sm)
+		}
 	}
 
-	if len(snap.SplitMoves) == 0 {
+	if len(snap.SplitMoves) == 0 && len(snap.SplitSubjects) == 0 {
 		return snap, memory.ErrInvalid
 	}
 
@@ -2016,6 +2114,16 @@ func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope
 			if it.TargetEntityID != "" && !memory.ID(it.TargetEntityID).Valid() {
 				continue
 			}
+			var srcExists bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entities WHERE owner_id = $1 AND id = $2::uuid)`, owner, it.SourceEntityID).Scan(&srcExists); err != nil || !srcExists {
+				continue
+			}
+			if it.TargetEntityID != "" {
+				var tgtExists bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM entities WHERE owner_id = $1 AND id = $2::uuid)`, owner, it.TargetEntityID).Scan(&tgtExists); err != nil || !tgtExists {
+					continue
+				}
+			}
 			var payload workspace.OntologyProposalPayload
 			var dedupe string
 			var tgtArg any
@@ -2029,20 +2137,20 @@ func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope
 					rel = "belongs_to"
 				}
 				payload.RelationType = rel
-				dedupe = fmt.Sprintf("llm:reparent:%s->%s", it.SourceEntityID, it.TargetEntityID)
+				dedupe = fmt.Sprintf("reparent:%s->%s", it.SourceEntityID, it.TargetEntityID)
 				tgtArg = it.TargetEntityID
 			case "merge":
 				if it.TargetEntityID == "" || it.TargetEntityID == it.SourceEntityID {
 					continue
 				}
-				dedupe = fmt.Sprintf("llm:merge:%s->%s", it.SourceEntityID, it.TargetEntityID)
+				dedupe = fmt.Sprintf("merge:%s->%s", it.SourceEntityID, it.TargetEntityID)
 				tgtArg = it.TargetEntityID
 			case "retype":
 				if !validEntityKind(it.NewType) {
 					continue
 				}
 				payload.NewType = it.NewType
-				dedupe = fmt.Sprintf("llm:retype:%s->%s", it.SourceEntityID, it.NewType)
+				dedupe = fmt.Sprintf("retype:%s->%s", it.SourceEntityID, it.NewType)
 			default:
 				continue
 			}
@@ -2066,25 +2174,4 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		return nil
 	})
 	return added, err
-}
-
-func (s *State) RecordOntologyAIUsage(ctx context.Context, scope memory.Scope, rec workspace.OntologyUsageRecord) error {
-	if err := kernel.RequireOwner(scope); err != nil {
-		return err
-	}
-	owner := string(scope.OwnerID)
-	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if err := ensureOwnerTx(ctx, tx, owner); err != nil {
-			return err
-		}
-		uid := string(memory.NewID())
-		_, err := tx.Exec(ctx, `
-INSERT INTO model_usage
-  (owner_id, id, at, purpose, agent_id, model, input_tokens, output_tokens, cost, memory_refs, tier, input_estimated, output_estimated, cost_estimated, duration_ms)
-VALUES ($1, $2::uuid, now(), 'organize', $3, $4, $5, $6, $7, '[]'::jsonb, 'light', $8, $9, $10, $11)`,
-			owner, uid, kernel.NullString(rec.ProviderID), rec.Model,
-			rec.InputTokens, rec.OutputTokens, rec.Cost,
-			rec.InputEstimated, rec.OutputEstimated, rec.CostEstimated, rec.DurationMS)
-		return err
-	})
 }

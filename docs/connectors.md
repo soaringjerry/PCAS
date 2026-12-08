@@ -10,7 +10,7 @@ See [Project Status](status.md) for current delivery status and upcoming Phase 6
 
 ## 1 Webhook Input
 
-Create the connector in settings. The interface supplies its write-only Bearer token once.
+Create the connector in the Inputs Center (`/inputs`, Live Connections tab). The interface supplies its write-only Bearer token once.
 A paused connector rejects writes. The token cannot read memory or manage the workspace.
 
 ```http

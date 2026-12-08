@@ -21,7 +21,7 @@ import {
   Sparkles,
   UserRound,
 } from 'lucide-react'
-import { api } from '../store/api'
+import { api, triggerBlobDownload } from '../store/api'
 import { useStore } from '../store/context'
 import { useToast } from '../store/toast'
 import { memoryCategoryLabel, memoryKindLabel, memoryTrustLabel } from '../domain/labels'
@@ -441,15 +441,15 @@ export function KnowledgeRepoView({
         if (alive) setDossierState({ key: activeKey, data, error: '', busy: false })
       })
       .catch((e: unknown) => {
-        if (alive) setDossierState((prev) => ({ key: activeKey, data: prev.data, error: e instanceof Error ? e.message : '节点档案没读出来', busy: false }))
+        if (alive) setDossierState({ key: activeKey, data: null, error: e instanceof Error ? e.message : '节点档案没读出来', busy: false })
       })
     return () => {
       alive = false
     }
   }, [activeKey, nodeTick])
 
-  const dossier = dossierState.data
-  const dossierBusy = Boolean(activeKey) && dossierState.key !== activeKey && !dossierState.error
+  const dossier = dossierState.key === activeKey ? dossierState.data : null
+  const dossierBusy = Boolean(activeKey) && dossierState.key !== activeKey
   const dossierError = dossierState.key === activeKey ? dossierState.error : ''
   const activeLayer = layerFilter.forKey === activeKey ? layerFilter.value : 'all'
   const retryTree = () => {
@@ -466,13 +466,7 @@ export function KnowledgeRepoView({
     try {
       const resp = await fetch('/v1/workspace/knowledge/export.zip', { credentials: 'same-origin' })
       if (!resp.ok) throw new Error('导出失败，请稍后重试')
-      const blob = await resp.blob()
-      const url = URL.createObjectURL(blob)
-      const a = document.createElement('a')
-      a.href = url
-      a.download = 'pcas-knowledge-repo.zip'
-      a.click()
-      URL.revokeObjectURL(url)
+      triggerBlobDownload(await resp.blob(), 'pcas-knowledge-repo.zip')
       toast.show('已导出 Markdown 知识仓库（.zip）')
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '导出失败')
@@ -586,6 +580,9 @@ export function KnowledgeRepoView({
             <FolderGroup title="工作室 / 项目" dirLabel="projects/" entries={tree.projects} selectedKey={activeKey} onSelect={onSelectKey} searchTerm={search.trim()} />
             <FolderGroup title="人物圈" dirLabel="people/" entries={tree.people} selectedKey={activeKey} onSelect={onSelectKey} limit={10} searchTerm={search.trim()} />
             <FolderGroup title="生活与工作领域" dirLabel="areas/" entries={tree.areas} selectedKey={activeKey} onSelect={onSelectKey} limit={12} searchTerm={search.trim()} />
+            {(tree.topics?.length ?? 0) > 0 && (
+              <FolderGroup title="专题与话题" dirLabel="topics/" entries={tree.topics ?? []} selectedKey={activeKey} onSelect={onSelectKey} limit={10} defaultOpen={false} searchTerm={search.trim()} />
+            )}
             <FolderGroup title="地点足迹" dirLabel="places/" entries={tree.places} selectedKey={activeKey} onSelect={onSelectKey} limit={10} defaultOpen={false} searchTerm={search.trim()} />
           </div>
         </aside>

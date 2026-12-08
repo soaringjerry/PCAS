@@ -1,26 +1,28 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { ArrowUpRight, Clock } from 'lucide-react'
 import { NotifySettings, type NotifySummary } from '../components/NotifySettings'
 import { TimezoneSettings } from '../components/TimezoneSettings'
-import { ConnectorSettings } from '../components/ConnectorSettings'
-import { memoryKindLabel } from '../domain/labels'
+import { ModelsRoutingHub } from '../components/settings/ModelsRoutingHub'
+import { Select } from '../components/controls'
+import { Button, Progress, SaveMark, Seg, Sheet, Switch, type SaveState } from '../components/ui'
 import { spentToday } from '../domain/lines'
-import { clockTime } from '../domain/time'
-import type { Agent, MemoryKind } from '../domain/types'
-import { Clock } from 'lucide-react'
-import { Button, Progress, SaveMark, Seg, Sheet, Switch, Tag, type SaveState } from '../components/ui'
 import { applyTheme, readTheme, type ThemeMode } from '../domain/theme'
-import { Select, Stepper } from '../components/controls'
-import { useToast } from '../store/toast'
-import { useStore } from '../store/context'
-import { ChatGPTConnection } from '../components/ChatGPTConnection'
-import { OpenAIConnection } from '../components/OpenAIConnection'
+import { clockTime } from '../domain/time'
+import type { Agent } from '../domain/types'
 import { api, downloadExport } from '../store/api'
+import { useStore } from '../store/context'
+import { useToast } from '../store/toast'
 import '../styles/settings.css'
 
-// The page is ordered by what someone comes here to do: check the time, get
-// reminders, connect a model and cap its cost, bring material in. Keys, URLs and
-// protocols sit in rows that say their state while closed and open in place.
+type SettingsTab = 'all' | 'general' | 'models' | 'data'
+
+const VALID_TABS: Record<string, SettingsTab> = {
+  all: 'all',
+  general: 'general',
+  models: 'models',
+  data: 'data',
+}
 
 /** Half-hour slots, keeping an off-grid saved value selectable. */
 function reviewTimes(current: string) {
@@ -117,18 +119,14 @@ function usable(agents: Agent[]) {
 }
 
 /** The four things worth knowing before changing anything; each jumps to its group. */
-function Overview({ notify }: { notify: NotifySummary | null }) {
+function Overview({ notify, onJump }: { notify: NotifySummary | null; onJump: (targetTab: SettingsTab, sectionId: string) => void }) {
   const { state } = useStore()
   const s = state.settings
   const now = useNow()
   const models = usable(state.agents)
   const channels = [notify?.device && '这台设备', notify?.telegram && 'Telegram'].filter(Boolean)
   const spent = spentToday(state)
-  const go = (id: string) => {
-    const section = document.getElementById(id)
-    section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
-  }
+
   const remind = !s.followUps
     ? { value: '事项提醒已停', warn: true }
     : !notify
@@ -136,24 +134,25 @@ function Overview({ notify }: { notify: NotifySummary | null }) {
       : channels.length
         ? { value: `发到 ${channels.join('、')}`, warn: false }
         : { value: '还没有接收方式', warn: true }
+
   return (
     <div className="set-overview" role="group" aria-label="当前状态">
-      <button type="button" className="set-tile" onClick={() => go('settings-time')}>
+      <button type="button" className="set-tile" onClick={() => onJump('general', 'settings-time')}>
         <span className="k">时间</span>
         <span className="v">现在 {clockTime(now, s.timezone ?? 'UTC')}</span>
         <span className="d">{s.timezone ?? 'UTC'}</span>
       </button>
-      <button type="button" className={`set-tile${remind.warn ? ' warn' : ''}`} onClick={() => go('settings-remind')}>
+      <button type="button" className={`set-tile${remind.warn ? ' warn' : ''}`} onClick={() => onJump('general', 'settings-remind')}>
         <span className="k">提醒</span>
         <span className="v">{remind.value}</span>
         <span className="d">{remind.warn ? '点这里去处理' : s.followUps ? '事项到时间会提醒' : ''}</span>
       </button>
-      <button type="button" className={`set-tile${models.length ? '' : ' warn'}`} onClick={() => go('settings-models')}>
+      <button type="button" className={`set-tile${models.length ? '' : ' warn'}`} onClick={() => onJump('models', 'settings-models')}>
         <span className="k">模型</span>
         <span className="v">{models.length ? `${models.length} 个已配置` : '还没有配置好的模型'}</span>
         <span className="d">{models.length ? models.map((a) => a.name).join('、') : '点这里去连接'}</span>
       </button>
-      <button type="button" className={`set-tile${s.dailyBudget > 0 && spent >= s.dailyBudget ? ' warn' : ''}`} onClick={() => go('settings-models')}>
+      <button type="button" className={`set-tile${s.dailyBudget > 0 && spent >= s.dailyBudget ? ' warn' : ''}`} onClick={() => onJump('models', 'settings-models')}>
         <span className="k">今天的 API 预算</span>
         <span className="v">
           {money(spent)} <span className="of">/ {money(s.dailyBudget)}</span>
@@ -176,91 +175,13 @@ function Group({ id, title, note, children }: { id: string; title: string; note?
   )
 }
 
-const channelText = { mcp: 'MCP', api: '按量计费', manual: '不调用模型' } as const
-
-/** One model: whether work may be handed to it; memory access rules live in the observation panel. */
-function AgentRow({ agent }: { agent: Agent }) {
-  const { dispatch } = useStore()
-  const [mark, run] = useSaving()
-  const update = (patch: Partial<Agent>) => run(() => dispatch({ type: 'updateAgent', id: agent.id, patch }))
-  const kinds = (Object.keys(memoryKindLabel) as MemoryKind[]).filter((k) => agent.memoryKinds.includes(k))
-  const scope = kinds.length ? `能看 ${kinds.map((k) => memoryKindLabel[k]).join('、')}${agent.includeInferred ? '，含未确认的推测' : ''}` : '不给它看记忆'
-  const use = !agent.enabled
-    ? '已停用，秘书和副手不会用它'
-    : agent.channel === 'manual'
-      ? '由你复制给别的 AI，再把回答贴回来'
-      : agent.available
-        ? '已启用，秘书和副手可以把事交给它'
-        : '已启用，但它的连接还没配置好，看下面的「连接」'
-  return (
-    <div className={`agent-row${agent.enabled ? '' : ' off'}`}>
-      <div className="setting">
-        <div className="setting-text">
-          <div className="ink">
-            <h3>{agent.name}</h3>
-            <Tag tone="info">{agent.protocol === 'codex' || agent.protocol === 'siwc' ? '订阅' : channelText[agent.channel]}</Tag>
-            <SaveMark state={mark} />
-          </div>
-          <div className={`small ${agent.enabled && !agent.available && agent.channel !== 'manual' ? 'warn-text' : 'muted'}`}>{use}</div>
-        </div>
-        <Switch label={`启用 ${agent.name}`} checked={agent.enabled} disabled={mark === 'saving'} onChange={(v) => void update({ enabled: v })} />
-      </div>
-      <div className="scope-toggle" style={{ cursor: 'default' }}>
-        <span>记忆范围</span>
-        <span className="muted grow">{scope}</span>
-        <Link className="btn btn-quiet btn-sm" to="/observe?tab=memory">
-          去观察面板调整
-        </Link>
-      </div>
-    </div>
-  )
-}
-
-function Budget() {
-  const { state, dispatch } = useStore()
-  const [mark, run] = useSaving()
-  const s = state.settings
-  const spent = spentToday(state)
-  return (
-    <div className="budget">
-      <div className="setting">
-        <div className="setting-text">
-          <div className="ink">
-            按量计费每天最多用
-            <SaveMark state={mark} />
-          </div>
-          <div className="small muted">今天已用和已预留 {money(spent)}，按你填的单价估算，不是供应商账单。</div>
-        </div>
-        <Stepper label="每日额度" prefix="¥" value={s.dailyBudget} onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))} />
-      </div>
-      <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
-      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <p className="tiny muted">到上限就先停，每天 0 点（{s.timezone ?? 'UTC'}）重新算。ChatGPT 订阅不算在内，它的额度看账户。</p>
-        <Link className="tiny" to="/observe?tab=usage">
-          查看花费趋势与调用明细 →
-        </Link>
-      </div>
-    </div>
-  )
-}
-
-const SET_SECTIONS = [
-  { id: 'settings-time', label: '时间和地点' },
-  { id: 'settings-remind', label: '提醒' },
-  { id: 'settings-models', label: '模型和预算' },
-  { id: 'settings-material', label: '资料' },
-  { id: 'settings-data', label: '数据' },
-] as const
-
-function jumpToSetting(id: string) {
-  const section = document.getElementById(id)
-  section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-  section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
-}
-
 export function SettingsPage() {
   const { state, dispatch } = useStore()
   const toast = useToast()
+  const [params, setParams] = useSearchParams()
+  const rawTab = params.get('tab') || 'all'
+  const activeTab: SettingsTab = VALID_TABS[rawTab] ?? 'all'
+
   const s = state.settings
   const [notify, setNotify] = useState<NotifySummary | null>(null)
   const [theme, setTheme] = useState<ThemeMode>(() => readTheme())
@@ -273,6 +194,37 @@ export function SettingsPage() {
     setTheme(next)
     applyTheme(next)
   }
+
+  const switchTab = (next: SettingsTab) => {
+    setParams(
+      (cur) => {
+        const updated = new URLSearchParams(cur)
+        if (next === 'all') updated.delete('tab')
+        else updated.set('tab', next)
+        return updated
+      },
+      { replace: true },
+    )
+  }
+
+  const jumpTo = (targetTab: SettingsTab, sectionId: string) => {
+    if (activeTab !== 'all' && activeTab !== targetTab) {
+      switchTab(targetTab)
+      window.setTimeout(() => {
+        const el = document.getElementById(sectionId)
+        el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+        el?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+      }, 60)
+      return
+    }
+    const section = document.getElementById(sectionId)
+    section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+    section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
+  }
+
+  const showGeneral = activeTab === 'all' || activeTab === 'general'
+  const showModels = activeTab === 'all' || activeTab === 'models'
+  const showData = activeTab === 'all' || activeTab === 'data'
 
   return (
     <main className="page page-narrow settings">
@@ -289,84 +241,79 @@ export function SettingsPage() {
           ]}
         />
       </div>
-      <Overview notify={notify} />
+
+      <Overview notify={notify} onJump={jumpTo} />
+
       <nav className="set-nav" aria-label="设置分组导航">
-        {SET_SECTIONS.map((sec) => (
-          <button key={sec.id} type="button" className="set-nav-pill" onClick={() => jumpToSetting(sec.id)}>
-            {sec.label}
-          </button>
-        ))}
+        <Seg<SettingsTab>
+          label="设置分区"
+          value={activeTab}
+          onChange={switchTab}
+          items={[
+            { value: 'all', label: '全部' },
+            { value: 'general', label: '通用与提醒' },
+            { value: 'models', label: '模型与路由' },
+            { value: 'data', label: '数据与账号' },
+          ]}
+        />
       </nav>
 
       <div className="stack">
-        <Group id="settings-time" title="时间和地点">
-          <Sheet>
-            <TimezoneSettings />
-            <Setting title="所在城市" now="问天气、附近的地方而没说在哪时，按这里查。" mark={cityMark}>
-              <CityInput value={s.city ?? ''} onSave={(city) => void saveCity(() => set({ city }))} />
-            </Setting>
-          </Sheet>
-        </Group>
-
-        <NotifySettings id="settings-remind" paused={!s.followUps} onSummary={setNotify}>
-          <Toggle
-            title="事项到时间提醒我"
-            label="事项提醒"
-            checked={s.followUps}
-            on="现在：按每件事定好的时间提醒，发到下面开通的地方。"
-            off="现在：已停。到时间不再提醒，也不往设备和 Telegram 发；定好的时间都还留着。"
-            save={(v) => set({ followUps: v })}
-          />
-          <Toggle
-            title="搁置的想法，等的事来了就带回来"
-            label="带回搁置的想法"
-            checked={s.wakeIdeas}
-            on="现在：到了它等的时间，或新资料里提到它等的事，就回到眼前让你核对。"
-            off="现在：已停。搁置的想法一直放着，直到你自己去翻。"
-            save={(v) => set({ wakeIdeas: v })}
-          />
-        </NotifySettings>
-
-        <Group id="settings-models" title="模型和预算">
-          <div className="stack-sm">
-            <Sheet>
-              <Budget />
-            </Sheet>
-            {state.agents.length > 0 && (
+        {showGeneral && (
+          <>
+            <Group id="settings-time" title="时间和地点">
               <Sheet>
-                {usable(state.agents).length === 0 && <p className="set-next">还没有配置好的模型，秘书没法回答。在下面「连接」里连一个。</p>}
-                {state.agents.map((agent) => (
-                  <AgentRow key={agent.id} agent={agent} />
-                ))}
+                <TimezoneSettings />
+                <Setting title="所在城市" now="问天气、附近的地方而没说在哪时，按这里查。" mark={cityMark}>
+                  <CityInput value={s.city ?? ''} onSave={(city) => void saveCity(() => set({ city }))} />
+                </Setting>
               </Sheet>
-            )}
-            <div className="set-sub">连接</div>
-            <Sheet>
-              {state.agents.length === 0 && <p className="set-next">还没有模型。连上下面任意一种，秘书就能开始工作。</p>}
-              <ChatGPTConnection />
-              <OpenAIConnection />
-              <Setting title="多模型池与智能自动调度" now="自由接入本地 Ollama、DeepSeek、Claude、无审查模型，并按任务场景与预算自动切换。">
-                <Link className="btn btn-primary btn-sm" to="/inputs?tab=models">
-                  打开模型调度中心
-                </Link>
-              </Setting>
-            </Sheet>
-          </div>
-        </Group>
+            </Group>
 
-        <Group id="settings-material" title="资料">
-          <Sheet>
-            <ConnectorSettings>
+            <NotifySettings id="settings-remind" paused={!s.followUps} onSummary={setNotify}>
+              <Toggle
+                title="事项到时间提醒我"
+                label="事项提醒"
+                checked={s.followUps}
+                on="现在：按每件事定好的时间提醒，发到下面开通的地方。"
+                off="现在：已停。到时间不再提醒，也不往设备和 Telegram 发；定好的时间都还留着。"
+                save={(v) => set({ followUps: v })}
+              />
+              <Toggle
+                title="搁置的想法，等的事来了就带回来"
+                label="带回搁置的想法"
+                checked={s.wakeIdeas}
+                on="现在：到了它等的时间，或新资料里提到它等的事，就回到眼前让你核对。"
+                off="现在：已停。搁置的想法一直放着，直到你自己去翻。"
+                save={(v) => set({ wakeIdeas: v })}
+              />
+            </NotifySettings>
+          </>
+        )}
+
+        {showModels && (
+          <Group
+            id="settings-models"
+            title="模型和预算"
+            note="全站唯一模型管理入口：订阅账号、按量计费 API、本地 Ollama / 第三方模型池与预算自动降级统一在此配置。"
+          >
+            <ModelsRoutingHub expandPool={activeTab === 'models'} />
+          </Group>
+        )}
+
+        {showData && (
+          <Group id="settings-data" title="数据与账号">
+            <Sheet>
               {waiting > 0 && (
                 <Setting title={`${waiting} 条读到了但拿不准`} now="可能是待办、想法，或一条关于你的记忆，等你定。">
                   <Link className="btn btn-primary btn-sm" to="/library?pending=1">
-                    去资料库处理
+                    去知识库处理
                   </Link>
                 </Setting>
               )}
-              <Setting title="多模态接入与随身感知中心" now="配置邮件 IMAP / .eml 作业建工作室、日历 ICS 冲突检测、Yufolo 转录、IM 桥接与手机地理围栏。">
-                <Link className="btn btn-primary btn-sm" to="/inputs?tab=connectors">
-                  打开接入中心
+              <Setting title="外部通道与文件导入" now="Gmail 授权、IMAP 邮箱、ICS 日历订阅、ChatGPT/IM 导入与随身围栏已统一收敛至接入中心。">
+                <Link className="btn btn-quiet btn-sm" to="/inputs">
+                  打开接入中心 <ArrowUpRight size={13} />
                 </Link>
               </Setting>
               <Setting title="每天几点数一次还有多少没确认" now="到点只记一笔数量，不会重新整理资料。" mark={reviewMark}>
@@ -378,22 +325,17 @@ export function SettingsPage() {
                   options={reviewTimes(s.dailyReviewAt)}
                 />
               </Setting>
-            </ConnectorSettings>
-          </Sheet>
-        </Group>
-
-        <Group id="settings-data" title="数据">
-          <Sheet>
-            <Setting title="导出全部数据" now="事项、记忆和来源的文字，一个 JSON 文件；原始附件不在里面。">
-              <Button size="sm" onClick={() => void downloadExport().catch((e: Error) => toast.show(e.message))}>
-                导出
-              </Button>
-            </Setting>
-            <Setting title="退出 PCAS" now="只退出这个浏览器。资料都还在，ChatGPT 和 Telegram 的连接不受影响。">
-              <Button size="sm" onClick={async () => { await api('/v1/session', undefined, 'DELETE'); window.location.reload() }}>退出</Button>
-            </Setting>
-          </Sheet>
-        </Group>
+              <Setting title="导出全部数据" now="事项、记忆和来源的文字，一个 JSON 文件；原始附件不在里面。">
+                <Button size="sm" onClick={() => void downloadExport().catch((e: Error) => toast.show(e.message))}>
+                  导出
+                </Button>
+              </Setting>
+              <Setting title="退出 PCAS" now="只退出这个浏览器。资料都还在，ChatGPT 和 Telegram 的连接不受影响。">
+                <Button size="sm" onClick={async () => { await api('/v1/session', undefined, 'DELETE'); window.location.reload() }}>退出</Button>
+              </Setting>
+            </Sheet>
+          </Group>
+        )}
       </div>
     </main>
   )

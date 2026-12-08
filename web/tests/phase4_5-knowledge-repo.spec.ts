@@ -228,13 +228,20 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
       },
     }),
   )
+  const governanceCalls: { path: string; method: string; body: unknown }[] = []
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/proposals/prop-split-1/apply', (route) => {
+    governanceCalls.push({ path: '/apply', method: route.request().method(), body: route.request().postDataJSON() })
     proposalState = 'applied'
     return route.fulfill({ json: mockProposal() })
   })
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/proposals/prop-split-1/undo', (route) => {
+    governanceCalls.push({ path: '/undo', method: route.request().method(), body: route.request().postDataJSON() })
     proposalState = 'undone'
     return route.fulfill({ json: mockProposal() })
+  })
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/entities/e-proj-1/visibility', (route) => {
+    governanceCalls.push({ path: '/visibility', method: route.request().method(), body: route.request().postDataJSON() })
+    return route.fulfill({ json: { ok: true } })
   })
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/audit/ai', (route) =>
     route.fulfill({
@@ -323,6 +330,15 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
   await page.locator('.gkg-drawer').getByRole('button', { name: '整理此节点' }).click()
   await expect(page.locator('#gkg-reparent-sel')).toBeVisible()
   await expect(page.locator('#gkg-merge-sel')).toBeVisible()
+  // Verify inline governance sends real JSON body (not `{ method, body }`).
+  await page.locator('.gkg-drawer').getByRole('button', { name: /从图谱隐藏/ }).click()
+  await expect.poll(() => governanceCalls.find((c) => c.path === '/visibility')).toEqual({
+    path: '/visibility',
+    method: 'POST',
+    body: { hidden: true },
+  })
+  expect(governanceCalls.find((c) => c.path === '/apply')?.method).toBe('POST')
+  expect(governanceCalls.find((c) => c.path === '/undo')?.method).toBe('POST')
 
   // Fullscreen toggle works cleanly
   await page.getByRole('button', { name: '沉浸全屏' }).click()
@@ -336,7 +352,7 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
 
   // 2. Switch to Knowledge Repo view on desktop and verify all tree & dossier flows
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.getByRole('radio', { name: '知识仓库' }).click()
+  await page.getByRole('radio', { name: '知识目录' }).click()
 
   // Verify visual overview + tree + default project dossier + studio link
   await expect(page.getByRole('region', { name: '知识仓库概览' })).toBeVisible()

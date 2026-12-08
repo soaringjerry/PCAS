@@ -314,8 +314,12 @@ func jsonArchiveError(err error) error {
 }
 func (a *Archive) decode(ctx context.Context, name string, r io.Reader) error {
 	ext := strings.ToLower(filepath.Ext(name))
-	if ext == ".txt" || ext == ".md" {
-		data, err := io.ReadAll(io.LimitReader(r, (1<<20)+1))
+	if ext == ".txt" || ext == ".md" || ext == ".eml" || ext == ".ics" || ext == ".srt" || ext == ".vtt" {
+		limit := int64((1 << 20) + 1)
+		if ext == ".eml" || ext == ".ics" {
+			limit = (8 << 20) + 1
+		}
+		data, err := io.ReadAll(io.LimitReader(r, limit))
 		if err != nil {
 			return err
 		}
@@ -386,7 +390,8 @@ func (a *Archive) decode(ctx context.Context, name string, r io.Reader) error {
 				}
 			} else {
 				switch k {
-				case "id", "uuid", "title", "name", "current_node", "mapping", "chat_messages", "text", "version", "role", "expressed_at", "conversation_id", "parent_id", "branch", "media_type", "episode_key", "episode_title", "missing_attachments":
+				case "id", "uuid", "title", "name", "current_node", "mapping", "chat_messages", "text", "version", "role", "expressed_at", "conversation_id", "parent_id", "branch", "media_type", "episode_key", "episode_title", "missing_attachments",
+					"session_id", "started_at", "created_at", "segments", "utterances", "transcript", "type", "messages", "chats":
 					var value json.RawMessage
 					if e = d.Decode(&value); e != nil {
 						return jsonArchiveError(e)
@@ -408,7 +413,21 @@ func (a *Archive) decode(ctx context.Context, name string, r io.Reader) error {
 		}
 		if !envelope {
 			raw, _ := json.Marshal(fields)
-			err = a.decodeEntry(raw, false)
+			if b, matched, perr := ParseYufoloOrTranscript(name, raw); matched {
+				if perr != nil {
+					err = archiveError(perr.Error())
+				} else {
+					err = a.add(b)
+				}
+			} else if b, matched, perr := ParseIMArchive(name, raw); matched {
+				if perr != nil {
+					err = archiveError(perr.Error())
+				} else {
+					err = a.add(b)
+				}
+			} else {
+				err = a.decodeEntry(raw, false)
+			}
 		}
 	default:
 		return archiveError("unsupported_archive")

@@ -120,7 +120,7 @@ RETURNING created_at`,
 
 		// Trigger proactive arrival suggestion for closest matched geofence (deduplicated per day).
 		if len(out.MatchedPlaces) > 0 {
-			openTasks, err := kernel.QueryDocuments[workspace.Item](ctx, tx, `SELECT document FROM work_items WHERE owner_id=$1 AND kind='task' AND status NOT IN ('done','cancelled') ORDER BY updated_at DESC LIMIT 60`, owner)
+			openTasks, err := kernel.QueryDocuments[workspace.Item](ctx, tx, `SELECT document FROM work_items WHERE owner_id=$1 AND kind='task' AND status NOT IN ('done','cancelled') ORDER BY (coalesce((document->>'urgent')::boolean, false)) DESC, nullif(document->>'due','') ASC NULLS LAST, updated_at DESC LIMIT 60`, owner)
 			if err != nil {
 				return err
 			}
@@ -309,12 +309,17 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid
 				name = existingName
 			}
 		} else {
-			// Reuse an existing active place entity with the exact same name if present.
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
+				return err
+			}
+			// Reuse an existing active unmerged place entity with the exact same name if present.
 			err := tx.QueryRow(ctx, `
 SELECT er.id::text FROM memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
-WHERE er.owner_id = $1 AND er.state = 'active' AND lower(trim(ev.name)) = lower(trim($2))
-ORDER BY CASE WHEN ev.entity_type = 'place' THEN 0 ELSE 1 END, er.updated_at DESC
+WHERE er.owner_id = $1 AND er.state = 'active' AND ev.entity_type = 'place'
+  AND lower(trim(ev.name)) = lower(trim($2))
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
+ORDER BY er.updated_at DESC
 LIMIT 1`, owner, name).Scan(&eid)
 			if errors.Is(err, pgx.ErrNoRows) {
 				eid = string(memory.NewID())
@@ -326,6 +331,7 @@ LIMIT 1`, owner, name).Scan(&eid)
 					{`INSERT INTO record_versions(owner_id, record_id, version, actor) VALUES($1, $2, 1, 'user')`, []any{owner, eid}},
 					{`INSERT INTO entities(owner_id, id) VALUES($1, $2)`, []any{owner, eid}},
 					{`INSERT INTO entity_versions(owner_id, entity_id, version, entity_type, name) VALUES($1, $2, 1, 'place', $3)`, []any{owner, eid, name}},
+					{`INSERT INTO aliases(owner_id, entity_id, entity_version, alias) VALUES($1, $2, 1, $3) ON CONFLICT DO NOTHING`, []any{owner, eid, name}},
 				} {
 					if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
 						return err
@@ -405,11 +411,36 @@ LIMIT 1`, owner, in.DedupeKey).Scan(
 	err := tx.QueryRow(ctx, `
 INSERT INTO proactive_suggestions(owner_id, id, kind, title, reason, place_id, project_id, task_id, source_id, dedupe_key, status, meta, expires_at)
 VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, 'active', $11, $12)
+ON CONFLICT (owner_id, dedupe_key) WHERE status = 'active' AND dedupe_key <> '' DO NOTHING
 RETURNING created_at`,
 		owner, id, in.Kind, strings.TrimSpace(in.Title), strings.TrimSpace(in.Reason),
 		nullableUUID(in.PlaceID), nullableUUID(in.ProjectID), nullableUUID(in.TaskID), nullableUUID(in.SourceID),
 		in.DedupeKey, kernel.JSON(in.Meta), exp,
 	).Scan(&createdAt)
+	if errors.Is(err, pgx.ErrNoRows) && in.DedupeKey != "" {
+		// Lost a concurrent insert race on the partial unique index; return the winner cleanly.
+		var existing workspace.ProactiveSuggestion
+		var cAt time.Time
+		var eAt *time.Time
+		var rawMeta []byte
+		if qerr := tx.QueryRow(ctx, `
+SELECT id::text, kind, title, reason, coalesce(place_id::text,''), coalesce(project_id::text,''),
+  coalesce(task_id::text,''), coalesce(source_id::text,''), dedupe_key, status, meta, created_at, expires_at
+FROM proactive_suggestions
+WHERE owner_id = $1 AND dedupe_key = $2 AND status = 'active'
+LIMIT 1`, owner, in.DedupeKey).Scan(
+			&existing.ID, &existing.Kind, &existing.Title, &existing.Reason,
+			&existing.PlaceID, &existing.ProjectID, &existing.TaskID, &existing.SourceID,
+			&existing.DedupeKey, &existing.Status, &rawMeta, &cAt, &eAt,
+		); qerr == nil {
+			existing.CreatedAt = cAt.UTC().Format(time.RFC3339)
+			if eAt != nil {
+				existing.ExpiresAt = eAt.UTC().Format(time.RFC3339)
+			}
+			_ = json.Unmarshal(rawMeta, &existing.Meta)
+			return existing, false, nil
+		}
+	}
 	if err != nil {
 		return workspace.ProactiveSuggestion{}, false, err
 	}

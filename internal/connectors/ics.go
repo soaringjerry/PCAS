@@ -46,6 +46,7 @@ func ParseICS(data []byte, fallbackZone string) ([]CalendarEvent, Batch, error) 
 	batch := Batch{Records: []Record{}, Gaps: []string{}}
 
 	inEvent := false
+	subDepth := 0
 	var cur map[string]icsProp
 	scanner := bufio.NewScanner(strings.NewReader(unfolded))
 	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
@@ -58,19 +59,34 @@ func ParseICS(data []byte, fallbackZone string) ([]CalendarEvent, Batch, error) 
 		upper := strings.ToUpper(line)
 		if upper == "BEGIN:VEVENT" {
 			inEvent = true
+			subDepth = 0
 			cur = map[string]icsProp{}
 			continue
 		}
 		if upper == "END:VEVENT" && inEvent {
 			inEvent = false
+			subDepth = 0
 			if ev, ok := buildICSEvent(cur, loc); ok {
 				events = append(events, ev)
-				batch.Records = append(batch.Records, icsEventToRecord(ev))
+				batch.Records = append(batch.Records, icsEventToRecord(ev, loc))
 			}
 			cur = nil
 			continue
 		}
 		if !inEvent {
+			continue
+		}
+		if strings.HasPrefix(upper, "BEGIN:") {
+			subDepth++
+			continue
+		}
+		if strings.HasPrefix(upper, "END:") {
+			if subDepth > 0 {
+				subDepth--
+			}
+			continue
+		}
+		if subDepth > 0 {
 			continue
 		}
 		name, params, val, ok := parseICSLine(line)
@@ -98,13 +114,27 @@ func unfoldICS(data []byte) string {
 }
 
 func parseICSLine(line string) (string, map[string]string, string, bool) {
-	colon := strings.IndexByte(line, ':')
+	colon := -1
+	inQuote := false
+	for i := 0; i < len(line); i++ {
+		switch line[i] {
+		case '"':
+			inQuote = !inQuote
+		case ':':
+			if !inQuote {
+				colon = i
+			}
+		}
+		if colon >= 0 {
+			break
+		}
+	}
 	if colon <= 0 {
 		return "", nil, "", false
 	}
 	head := line[:colon]
 	val := unescapeICS(line[colon+1:])
-	parts := strings.Split(head, ";")
+	parts := splitICSParams(head)
 	name := strings.ToUpper(strings.TrimSpace(parts[0]))
 	params := map[string]string{}
 	for _, p := range parts[1:] {
@@ -113,6 +143,25 @@ func parseICSLine(line string) (string, map[string]string, string, bool) {
 		}
 	}
 	return name, params, val, true
+}
+
+func splitICSParams(head string) []string {
+	var parts []string
+	start := 0
+	inQuote := false
+	for i := 0; i < len(head); i++ {
+		switch head[i] {
+		case '"':
+			inQuote = !inQuote
+		case ';':
+			if !inQuote {
+				parts = append(parts, head[start:i])
+				start = i + 1
+			}
+		}
+	}
+	parts = append(parts, head[start:])
+	return parts
 }
 
 func unescapeICS(s string) string {
@@ -178,18 +227,50 @@ func buildICSEvent(props map[string]icsProp, fallbackLoc *time.Location) (Calend
 	}, true
 }
 
+var windowsTZMap = map[string]string{
+	"CHINA STANDARD TIME":        "Asia/Shanghai",
+	"TAIPEI STANDARD TIME":       "Asia/Taipei",
+	"SINGAPORE STANDARD TIME":    "Asia/Singapore",
+	"TOKYO STANDARD TIME":        "Asia/Tokyo",
+	"KOREA STANDARD TIME":        "Asia/Seoul",
+	"AUS EASTERN STANDARD TIME":  "Australia/Sydney",
+	"E. AUSTRALIA STANDARD TIME": "Australia/Brisbane",
+	"W. AUSTRALIA STANDARD TIME": "Australia/Perth",
+	"EASTERN STANDARD TIME":      "America/New_York",
+	"CENTRAL STANDARD TIME":      "America/Chicago",
+	"MOUNTAIN STANDARD TIME":     "America/Denver",
+	"PACIFIC STANDARD TIME":      "America/Los_Angeles",
+	"GMT STANDARD TIME":          "Europe/London",
+	"W. EUROPE STANDARD TIME":    "Europe/Berlin",
+	"ROMANCE STANDARD TIME":      "Europe/Paris",
+	"UTC":                        "UTC",
+}
+
+func loadICSTimezone(tzid string, fallback *time.Location) *time.Location {
+	if tzid == "" {
+		return fallback
+	}
+	if loaded, err := time.LoadLocation(tzid); err == nil {
+		return loaded
+	}
+	if mapped, ok := windowsTZMap[strings.ToUpper(strings.TrimSpace(tzid))]; ok {
+		if loaded, err := time.LoadLocation(mapped); err == nil {
+			return loaded
+		}
+	}
+	return fallback
+}
+
 func parseICSTime(p icsProp, fallbackLoc *time.Location) (time.Time, bool, bool) {
 	v := strings.TrimSpace(p.value)
 	if v == "" {
 		return time.Time{}, false, false
 	}
-	loc := fallbackLoc
-	if tzid := p.params["TZID"]; tzid != "" {
-		if loaded, err := time.LoadLocation(tzid); err == nil {
-			loc = loaded
-		}
-	}
+	loc := loadICSTimezone(p.params["TZID"], fallbackLoc)
 	if strings.EqualFold(p.params["VALUE"], "DATE") || (len(v) == 8 && !strings.Contains(v, "T")) {
+		if len(v) < 8 {
+			return time.Time{}, false, false
+		}
 		t, err := time.ParseInLocation("20060102", v[:8], loc)
 		if err != nil {
 			return time.Time{}, false, false
@@ -256,11 +337,14 @@ func parseICSDuration(s string) (time.Duration, bool) {
 	return total, total > 0
 }
 
-func icsEventToRecord(ev CalendarEvent) Record {
+func icsEventToRecord(ev CalendarEvent, loc *time.Location) Record {
+	if loc == nil {
+		loc = time.UTC
+	}
 	var b bytes.Buffer
 	fmt.Fprintf(&b, "日历日程：%s\n", ev.Title)
 	if ev.AllDay {
-		fmt.Fprintf(&b, "日期：%s（全天）\n", ev.StartsAt.Format("2006-01-02"))
+		fmt.Fprintf(&b, "日期：%s（全天）\n", ev.StartsAt.In(loc).Format("2006-01-02"))
 	} else {
 		fmt.Fprintf(&b, "时间：%s 至 %s\n", ev.StartsAt.Format(time.RFC3339), ev.EndsAt.Format(time.RFC3339))
 	}
@@ -309,7 +393,7 @@ func syncICS(ctx context.Context, store SyncStore, l Lease) error {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := safeHTTPClient(30 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return err

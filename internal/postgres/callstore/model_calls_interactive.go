@@ -253,12 +253,14 @@ func (a Journal) prepareInteractive(ctx context.Context, r modelcall.Request, pr
 		if err := interactiveFence(ctx, tx, r); err != nil {
 			return err
 		}
-		verify := accessstore.VerifyRunTx
-		if p.InputPolicy == "current_access" {
-			verify = accessstore.VerifyRunAccessTx
-		}
-		if err := verify(ctx, tx, memory.Scope{OwnerID: r.OwnerID, PrincipalID: p.AgentID}, workspace.Run{AgentID: p.AgentID, ThingID: p.ThingID, ContextVersions: r.Refs}); err != nil {
-			return err
+		if p.Kind != "ontology" {
+			verify := accessstore.VerifyRunTx
+			if p.InputPolicy == "current_access" {
+				verify = accessstore.VerifyRunAccessTx
+			}
+			if err := verify(ctx, tx, memory.Scope{OwnerID: r.OwnerID, PrincipalID: p.AgentID}, workspace.Run{AgentID: p.AgentID, ThingID: p.ThingID, ContextVersions: r.Refs}); err != nil {
+				return err
+			}
 		}
 		previous, err := latestInteractiveCall(ctx, tx, r)
 		if err != nil {
@@ -468,7 +470,7 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 			break
 		}
 	}
-	if accessible {
+	if accessible && p.Kind != "ontology" {
 		verify := accessstore.VerifyRunTx
 		if mainDeputy || p.InputPolicy == "current_access" {
 			verify = accessstore.VerifyRunAccessTx

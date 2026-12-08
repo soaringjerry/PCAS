@@ -17,6 +17,7 @@ import (
 	"net/mail"
 	"os"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -80,7 +81,7 @@ func ParseEmail(data []byte) (ParsedEmail, Record, error) {
 		sentAt = d.UTC()
 	}
 
-	bodyText, attachments := extractEmailBody(msg.Header, msg.Body)
+	bodyText, attachments := extractEmailBody(msg.Header, msg.Body, 0)
 	bodyText = strings.TrimSpace(bodyText)
 	if bodyText == "" {
 		bodyText = "[邮件正文为空]"
@@ -131,7 +132,12 @@ func ParseEmail(data []byte) (ParsedEmail, Record, error) {
 	return parsed, rec, nil
 }
 
-func extractEmailBody(h mail.Header, body io.Reader) (string, []string) {
+const maxMIMEDepth = 16
+
+func extractEmailBody(h mail.Header, body io.Reader, depth int) (string, []string) {
+	if depth > maxMIMEDepth {
+		return "", nil
+	}
 	ct := h.Get("Content-Type")
 	if ct == "" {
 		ct = "text/plain; charset=utf-8"
@@ -165,7 +171,7 @@ func extractEmailBody(h mail.Header, body io.Reader) (string, []string) {
 			pct := part.Header.Get("Content-Type")
 			pmt, pparams, _ := mime.ParseMediaType(pct)
 			if strings.HasPrefix(pmt, "multipart/") && pparams["boundary"] != "" {
-				sub, subAtt := extractEmailBody(mail.Header(part.Header), part)
+				sub, subAtt := extractEmailBody(mail.Header(part.Header), part, depth+1)
 				if sub != "" {
 					plainParts = append(plainParts, sub)
 				}
@@ -177,7 +183,7 @@ func extractEmailBody(h mail.Header, body io.Reader) (string, []string) {
 			part.Close()
 			text := decodeTransfer(raw, part.Header.Get("Content-Transfer-Encoding"))
 			if strings.HasPrefix(pmt, "text/html") {
-				htmlParts = append(htmlParts, stripHTML(text))
+				htmlParts = append(htmlParts, stripHTMLClean(text))
 			} else if pmt == "" || strings.HasPrefix(pmt, "text/plain") {
 				plainParts = append(plainParts, text)
 			}
@@ -190,7 +196,7 @@ func extractEmailBody(h mail.Header, body io.Reader) (string, []string) {
 	raw, _ := io.ReadAll(io.LimitReader(body, 512<<10))
 	text := decodeTransfer(raw, h.Get("Content-Transfer-Encoding"))
 	if strings.HasPrefix(mediaType, "text/html") {
-		text = stripHTML(text)
+		text = stripHTMLClean(text)
 	}
 	return text, nil
 }
@@ -215,13 +221,8 @@ func decodeTransfer(raw []byte, enc string) string {
 	return string(raw)
 }
 
-func stripHTML(s string) string {
-	s = strings.NewReplacer("<br>", "\n", "<br/>", "\n", "<br />", "\n", "</p>", "\n", "</div>", "\n", "</li>", "\n").Replace(s)
-	s = htmlTagRe.ReplaceAllString(s, " ")
-	s = strings.NewReplacer("&nbsp;", " ", "&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`).Replace(s)
-	s = spaceCollapseRe.ReplaceAllString(s, " ")
-	s = blankLinesRe.ReplaceAllString(s, "\n\n")
-	return strings.TrimSpace(s)
+func hasIMAPControl(s string) bool {
+	return strings.ContainsAny(s, "\r\n\x00")
 }
 
 // syncIMAP connects over TLS to a configured IMAP server (RFC 3501) and pulls
@@ -230,31 +231,43 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	host, _ := l.Connection.Config["host"].(string)
 	username, _ := l.Connection.Config["username"].(string)
 	mailbox, _ := l.Connection.Config["mailbox"].(string)
+	host = strings.TrimSpace(host)
+	username = strings.TrimSpace(username)
+	mailbox = strings.TrimSpace(mailbox)
 	port := "993"
 	if p, ok := l.Connection.Config["port"].(float64); ok && p > 0 && p < 65536 {
 		port = strconv.Itoa(int(p))
 	} else if ps, ok := l.Connection.Config["port"].(string); ok && strings.TrimSpace(ps) != "" {
-		port = strings.TrimSpace(ps)
+		pn, perr := strconv.Atoi(strings.TrimSpace(ps))
+		if perr != nil || pn <= 0 || pn >= 65536 {
+			return memory.ErrInvalid
+		}
+		port = strconv.Itoa(pn)
 	}
-	if strings.TrimSpace(host) == "" || strings.TrimSpace(username) == "" || l.Connection.TokenEnv == "" {
+	if host == "" || username == "" || l.Connection.TokenEnv == "" || hasIMAPControl(host) || hasIMAPControl(username) || hasIMAPControl(mailbox) {
 		return memory.ErrInvalid
 	}
 	if mailbox == "" {
 		mailbox = "INBOX"
 	}
 	password := os.Getenv(l.Connection.TokenEnv)
-	if password == "" {
+	if password == "" || hasIMAPControl(password) {
 		return memory.ErrForbidden
 	}
 
-	dialer := &net.Dialer{Timeout: 15 * time.Second}
-	conn, err := tls.DialWithDialer(dialer, "tcp", net.JoinHostPort(strings.TrimSpace(host), port), &tls.Config{
-		ServerName: strings.TrimSpace(host),
-		MinVersion: tls.VersionTLS12,
-	})
+	rawConn, err := safeDialContext(ctx, "tcp", net.JoinHostPort(host, port))
 	if err != nil {
 		return memory.ErrUnavailable
 	}
+	tlsConn := tls.Client(rawConn, &tls.Config{
+		ServerName: host,
+		MinVersion: tls.VersionTLS12,
+	})
+	if err := tlsConn.HandshakeContext(ctx); err != nil {
+		_ = rawConn.Close()
+		return memory.ErrUnavailable
+	}
+	conn := tlsConn
 	defer conn.Close()
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
@@ -263,7 +276,7 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	}
 
 	reader := bufio.NewReader(conn)
-	if _, err := reader.ReadString('\n'); err != nil { // greeting
+	if _, err := readIMAPLine(reader); err != nil { // greeting
 		return memory.ErrUnavailable
 	}
 	tagNum := 0
@@ -275,7 +288,7 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 		}
 		lines := []string{}
 		for {
-			line, err := reader.ReadString('\n')
+			line, err := readIMAPLine(reader)
 			if err != nil {
 				return nil, memory.ErrUnavailable
 			}
@@ -302,7 +315,12 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	if _, err := imapCmd("LOGIN " + quote(username) + " " + quote(password)); err != nil {
 		return err
 	}
-	defer func() { _, _ = imapCmd("LOGOUT") }()
+	defer func() {
+		if ctx.Err() == nil {
+			_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+			_, _ = imapCmd("LOGOUT")
+		}
+	}()
 
 	if _, err := imapCmd("SELECT " + quote(mailbox)); err != nil {
 		return err
@@ -332,6 +350,7 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	if len(uids) == 0 {
 		return store.Finish(ctx, l, Batch{Records: []Record{}, NextCursor: l.Cursor}, "", nil)
 	}
+	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
 
 	// Cap at 25 emails per poll cycle; HasMore=true immediately continues on next tick.
 	hasMore := false
@@ -342,19 +361,24 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 
 	batch := Batch{Records: []Record{}, Gaps: []string{}, HasMore: hasMore}
 	maxUID := lastUID
+	advanceCursor := true
 	for _, uid := range uids {
 		rawMsg, err := fetchIMAPMessage(conn, reader, &tagNum, uid)
 		if err != nil {
 			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 拉取失败", uid))
+			advanceCursor = false
 			continue
 		}
 		_, rec, err := ParseEmail(rawMsg)
 		if err != nil {
 			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 格式解析失败", uid))
+			if advanceCursor && uid > maxUID {
+				maxUID = uid
+			}
 			continue
 		}
 		batch.Records = append(batch.Records, rec)
-		if uid > maxUID {
+		if advanceCursor && uid > maxUID {
 			maxUID = uid
 		}
 	}
@@ -370,6 +394,25 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	return store.Finish(ctx, l, batch, "", nil)
 }
 
+const maxIMAPLineBytes = 64 << 10
+
+func readIMAPLine(r *bufio.Reader) (string, error) {
+	var buf []byte
+	for {
+		part, isPrefix, err := r.ReadLine()
+		if err != nil {
+			return "", err
+		}
+		if len(buf)+len(part) > maxIMAPLineBytes {
+			return "", memory.ErrInvalid
+		}
+		buf = append(buf, part...)
+		if !isPrefix {
+			return string(buf), nil
+		}
+	}
+}
+
 var imapLiteralRe = regexp.MustCompile(`\{(\d+)\}$`)
 
 func fetchIMAPMessage(conn net.Conn, reader *bufio.Reader, tagNum *int, uid int64) ([]byte, error) {
@@ -379,14 +422,15 @@ func fetchIMAPMessage(conn net.Conn, reader *bufio.Reader, tagNum *int, uid int6
 		return nil, err
 	}
 	var payload []byte
+	oversized := false
 	for {
-		line, err := reader.ReadString('\n')
+		line, err := readIMAPLine(reader)
 		if err != nil {
 			return nil, err
 		}
 		trimmed := strings.TrimRight(line, "\r\n")
 		if strings.HasPrefix(trimmed, tag+" ") {
-			if !strings.HasPrefix(strings.ToUpper(trimmed), tag+" OK") {
+			if !strings.HasPrefix(strings.ToUpper(trimmed), tag+" OK") || oversized {
 				return nil, memory.ErrUnavailable
 			}
 			return payload, nil
@@ -401,6 +445,12 @@ func fetchIMAPMessage(conn net.Conn, reader *bufio.Reader, tagNum *int, uid int6
 				if len(payload) == 0 {
 					payload = buf
 				}
+			} else if size > 8<<20 {
+				// Drain oversized literal bytes cleanly so IMAP framing never desynchronizes.
+				if _, err := io.CopyN(io.Discard, reader, int64(size)); err != nil {
+					return nil, err
+				}
+				oversized = true
 			}
 		}
 	}

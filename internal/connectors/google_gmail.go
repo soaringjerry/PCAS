@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -107,7 +108,7 @@ type pendingGoogleAuth struct {
 	ExpiresAt       time.Time
 }
 
-// GoogleGmailManager owns Google OAuth 2.0 + PKCE state, encrypted-at-rest (0600)
+// GoogleGmailManager owns Google OAuth 2.0 + PKCE state, 0600 server-side
 // credential & token persistence, automatic access-token refresh, Gmail API message
 // retrieval, and optional Google Calendar event retrieval.
 type GoogleGmailManager struct {
@@ -120,8 +121,9 @@ type GoogleGmailManager struct {
 	GmailBase   string
 	CalBase     string
 
-	mu      sync.Mutex
-	pending map[string]pendingGoogleAuth
+	mu        sync.Mutex
+	refreshMu sync.Mutex
+	pending   map[string]pendingGoogleAuth
 }
 
 func NewGoogleGmailManager(path string) *GoogleGmailManager {
@@ -225,11 +227,32 @@ func (m *GoogleGmailManager) writeFileLocked(f googleOAuthFile) error {
 	if err != nil {
 		return err
 	}
-	tmp := m.Path + ".tmp"
-	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+	tmpFile, err := os.CreateTemp(dir, ".google-oauth-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, m.Path)
+	tmpName := tmpFile.Name()
+	cleanup := func() {
+		_ = tmpFile.Close()
+		_ = os.Remove(tmpName)
+	}
+	if err := tmpFile.Chmod(0o600); err != nil {
+		cleanup()
+		return err
+	}
+	if _, err := tmpFile.Write(raw); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Sync(); err != nil {
+		cleanup()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	return os.Rename(tmpName, m.Path)
 }
 
 func (m *GoogleGmailManager) resolveCredentialsLocked(f googleOAuthFile) (clientID, clientSecret string, fromEnv bool) {
@@ -249,14 +272,7 @@ func (m *GoogleGmailManager) resolveCredentialsLocked(f googleOAuthFile) (client
 	return cid, sec, false
 }
 
-// Status returns the non-secret Google OAuth & Gmail connection status for ownerID.
-func (m *GoogleGmailManager) Status(ownerID, redirectURI string) (GoogleStatusView, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	f, err := m.readFileLocked()
-	if err != nil {
-		return GoogleStatusView{}, err
-	}
+func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, redirectURI string) GoogleStatusView {
 	cid, sec, fromEnv := m.resolveCredentialsLocked(f)
 	acc := f.Accounts[ownerID]
 	query := strings.TrimSpace(acc.GmailQuery)
@@ -279,7 +295,18 @@ func (m *GoogleGmailManager) Status(ownerID, redirectURI string) (GoogleStatusVi
 		LastSyncImported: acc.LastSyncImported,
 		LastError:        acc.LastError,
 		RedirectURI:      redirectURI,
-	}, nil
+	}
+}
+
+// Status returns the non-secret Google OAuth & Gmail connection status for ownerID.
+func (m *GoogleGmailManager) Status(ownerID, redirectURI string) (GoogleStatusView, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, err := m.readFileLocked()
+	if err != nil {
+		return GoogleStatusView{}, err
+	}
+	return m.buildStatusViewLocked(f, ownerID, redirectURI), nil
 }
 
 // SaveConfig persists OAuth client credentials and/or per-owner sync preferences.
@@ -310,28 +337,7 @@ func (m *GoogleGmailManager) SaveConfig(ownerID, redirectURI string, in GoogleCo
 	if err := m.writeFileLocked(f); err != nil {
 		return GoogleStatusView{}, err
 	}
-	cid, sec, fromEnv := m.resolveCredentialsLocked(f)
-	query := strings.TrimSpace(acc.GmailQuery)
-	if query == "" {
-		query = DefaultGmailQuery
-	}
-	connected := acc.RefreshToken != "" || (acc.AccessToken != "" && time.Now().Before(acc.ExpiresAt))
-	return GoogleStatusView{
-		Configured:       cid != "" && sec != "",
-		EnvConfigured:    fromEnv,
-		ClientID:         cid,
-		SecretConfigured: sec != "",
-		Connected:        connected,
-		Email:            acc.Email,
-		Scopes:           acc.Scopes,
-		GmailQuery:       query,
-		SyncCalendar:     acc.SyncCalendar,
-		AutoCreateStudio: acc.AutoCreateStudio,
-		LastSyncAt:       acc.LastSyncAt,
-		LastSyncImported: acc.LastSyncImported,
-		LastError:        acc.LastError,
-		RedirectURI:      redirectURI,
-	}, nil
+	return m.buildStatusViewLocked(f, ownerID, redirectURI), nil
 }
 
 func randomURLToken(nBytes int) (string, error) {
@@ -366,11 +372,24 @@ func (m *GoogleGmailManager) BeginAuth(ownerID, redirectURI string, includeCalen
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	// Prune expired pending states.
+	// Prune expired pending states and cap map size against unbounded growth.
 	now := time.Now()
 	for k, v := range m.pending {
 		if now.After(v.ExpiresAt) {
 			delete(m.pending, k)
+		}
+	}
+	if len(m.pending) >= 256 {
+		var oldestKey string
+		var oldestTime time.Time
+		for k, v := range m.pending {
+			if oldestKey == "" || v.ExpiresAt.Before(oldestTime) {
+				oldestKey = k
+				oldestTime = v.ExpiresAt
+			}
+		}
+		if oldestKey != "" {
+			delete(m.pending, oldestKey)
 		}
 	}
 	m.pending[state] = pendingGoogleAuth{
@@ -475,10 +494,14 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 		return "", "", err
 	}
 	acc := f.Accounts[pend.OwnerID]
+	switchingAccount := emailAddr != "" && acc.Email != "" && !strings.EqualFold(acc.Email, emailAddr)
 	acc.Email = emailAddr
 	acc.AccessToken = tok.AccessToken
 	if tok.RefreshToken != "" {
 		acc.RefreshToken = tok.RefreshToken
+	} else if switchingAccount {
+		// Never keep the previous Google account's refresh token when switching accounts.
+		acc.RefreshToken = ""
 	}
 	ttl := tok.ExpiresIn
 	if ttl <= 0 {
@@ -524,6 +547,9 @@ func (m *GoogleGmailManager) fetchUserEmail(ctx context.Context, accessToken str
 // ValidAccessToken returns a fresh Bearer access token, automatically refreshing via
 // refresh_token when near expiry.
 func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID string) (string, GoogleAccount, error) {
+	m.refreshMu.Lock()
+	defer m.refreshMu.Unlock()
+
 	m.mu.Lock()
 	f, err := m.readFileLocked()
 	if err != nil {
@@ -546,11 +572,12 @@ func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID strin
 	if cid == "" || sec == "" {
 		return "", acc, ErrGoogleNotConfigured
 	}
+	origRefresh := acc.RefreshToken
 
 	form := url.Values{}
 	form.Set("client_id", cid)
 	form.Set("client_secret", sec)
-	form.Set("refresh_token", acc.RefreshToken)
+	form.Set("refresh_token", origRefresh)
 	form.Set("grant_type", "refresh_token")
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, m.tokenURL(), strings.NewReader(form.Encode()))
@@ -585,6 +612,10 @@ func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID strin
 		return "", acc, err
 	}
 	acc = f.Accounts[ownerID]
+	// If the account was disconnected or switched while we were refreshing, do not resurrect old tokens.
+	if acc.RefreshToken == "" || acc.RefreshToken != origRefresh {
+		return "", acc, ErrGoogleNotConnected
+	}
 	acc.AccessToken = refreshed.AccessToken
 	ttl := refreshed.ExpiresIn
 	if ttl <= 0 {
@@ -641,8 +672,11 @@ func (m *GoogleGmailManager) Disconnect(ctx context.Context, ownerID string) err
 		return err
 	}
 	if tok != "" {
-		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, m.revokeURL()+"?token="+url.QueryEscape(tok), nil)
+		form := url.Values{}
+		form.Set("token", tok)
+		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, m.revokeURL(), strings.NewReader(form.Encode()))
 		if rerr == nil {
+			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			if resp, derr := m.httpClient().Do(req); derr == nil {
 				_ = resp.Body.Close()
 			}
@@ -785,6 +819,8 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 		if parsedDate, err := mail.ParseDate(rawDate); err == nil {
 			sentAt = parsedDate.UTC()
 		}
+	} else if ms, err := strconv.ParseInt(strings.TrimSpace(gm.InternalDate), 10, 64); err == nil && ms > 0 {
+		sentAt = time.UnixMilli(ms).UTC()
 	}
 
 	var plainText, htmlText string
@@ -816,7 +852,7 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 
 	bodyText := strings.TrimSpace(plainText)
 	if bodyText == "" && htmlText != "" {
-		bodyText = stripSimpleHTML(htmlText)
+		bodyText = stripHTMLClean(htmlText)
 	}
 	if bodyText == "" {
 		bodyText = strings.TrimSpace(gm.Snippet)
@@ -872,13 +908,6 @@ func decodeGmailBase64(data string) (string, error) {
 		return "", err
 	}
 	return string(b), nil
-}
-
-func stripSimpleHTML(raw string) string {
-	s := htmlTagRe.ReplaceAllString(raw, " ")
-	s = spaceCollapseRe.ReplaceAllString(s, " ")
-	s = blankLinesRe.ReplaceAllString(s, "\n\n")
-	return strings.TrimSpace(s)
 }
 
 // -----------------------------------------------------------------------------

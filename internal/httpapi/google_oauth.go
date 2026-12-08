@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
+
+const googleStateCookie = "pcas_google_oauth_state"
 
 func (s *Server) googleOAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/connectors/google/status", s.authorize(s.handleGoogleStatus))
@@ -30,22 +33,36 @@ func (s *Server) googleRedirectURI(r *http.Request) string {
 		return strings.TrimRight(pub, "/") + "/v1/connectors/google/callback"
 	}
 	scheme := "http"
-	if proto := strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")); proto != "" {
-		scheme = strings.Split(proto, ",")[0]
-		scheme = strings.TrimSpace(scheme)
-	} else if r.TLS != nil {
+	if r.TLS != nil {
 		scheme = "https"
 	}
-	host := strings.TrimSpace(r.Header.Get("X-Forwarded-Host"))
-	if host != "" {
-		host = strings.TrimSpace(strings.Split(host, ",")[0])
-	} else {
-		host = r.Host
-	}
-	if host == "" {
+	host := strings.TrimSpace(r.Host)
+	if host == "" || strings.ContainsAny(host, " /\r\n@") {
 		host = "localhost:8080"
 	}
 	return fmt.Sprintf("%s://%s/v1/connectors/google/callback", scheme, host)
+}
+
+func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
+	if r.Body == nil {
+		return true
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 1<<16)
+	raw, err := io.ReadAll(r.Body)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return false
+	}
+	if len(strings.TrimSpace(string(raw))) == 0 {
+		return true
+	}
+	dec := json.NewDecoder(strings.NewReader(string(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
+		return false
+	}
+	return true
 }
 
 func (s *Server) handleGoogleStatus(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
@@ -86,16 +103,8 @@ func (s *Server) handleGoogleAuthURL(w http.ResponseWriter, r *http.Request, sco
 	var in struct {
 		IncludeCalendar *bool `json:"includeCalendar,omitempty"`
 	}
-	if r.Body != nil {
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-		if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-			dec := json.NewDecoder(strings.NewReader(string(raw)))
-			dec.DisallowUnknownFields()
-			if derr := dec.Decode(&in); derr != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
-				return
-			}
-		}
+	if !decodeOptionalJSON(w, r, &in) {
+		return
 	}
 	redirectURI := s.googleRedirectURI(r)
 	includeCal := false
@@ -104,7 +113,7 @@ func (s *Server) handleGoogleAuthURL(w http.ResponseWriter, r *http.Request, sco
 	} else if st, err := s.options.Google.Status(string(scope.OwnerID), redirectURI); err == nil {
 		includeCal = st.SyncCalendar
 	}
-	authURL, _, err := s.options.Google.BeginAuth(string(scope.OwnerID), redirectURI, includeCal)
+	authURL, state, err := s.options.Google.BeginAuth(string(scope.OwnerID), redirectURI, includeCal)
 	if err != nil {
 		if errors.Is(err, connectors.ErrGoogleNotConfigured) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -116,6 +125,15 @@ func (s *Server) handleGoogleAuthURL(w http.ResponseWriter, r *http.Request, sco
 		s.fail(w, err)
 		return
 	}
+	http.SetCookie(w, &http.Cookie{
+		Name:     googleStateCookie,
+		Value:    state,
+		Path:     "/v1/connectors/google/callback",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Secure:   strings.HasPrefix(redirectURI, "https://"),
+		MaxAge:   900,
+	})
 	writeJSON(w, http.StatusOK, map[string]any{
 		"authUrl":     authURL,
 		"redirectUri": redirectURI,
@@ -133,6 +151,21 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	state := strings.TrimSpace(q.Get("state"))
 	code := strings.TrimSpace(q.Get("code"))
+	// If the browser carries our short-lived OAuth state-binding cookie, enforce constant-time match (anti-Login-CSRF).
+	if ck, err := r.Cookie(googleStateCookie); err == nil && ck.Value != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name:     googleStateCookie,
+			Value:    "",
+			Path:     "/v1/connectors/google/callback",
+			HttpOnly: true,
+			SameSite: http.SameSiteLaxMode,
+			MaxAge:   -1,
+		})
+		if subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) != 1 {
+			http.Redirect(w, r, "/inputs?tab=connectors&google=error&reason=invalid_state", http.StatusFound)
+			return
+		}
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 
@@ -160,16 +193,8 @@ func (s *Server) handleGoogleSync(w http.ResponseWriter, r *http.Request, scope 
 		SyncCalendar     *bool  `json:"syncCalendar,omitempty"`
 		AutoCreateStudio *bool  `json:"autoCreateStudio,omitempty"`
 	}
-	if r.Body != nil {
-		raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<16))
-		if err == nil && len(strings.TrimSpace(string(raw))) > 0 {
-			dec := json.NewDecoder(strings.NewReader(string(raw)))
-			dec.DisallowUnknownFields()
-			if derr := dec.Decode(&in); derr != nil {
-				writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid_json"})
-				return
-			}
-		}
+	if !decodeOptionalJSON(w, r, &in) {
+		return
 	}
 
 	ownerID := string(scope.OwnerID)

@@ -28,10 +28,19 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const closeToast = useCallback(() => setToast(null), [])
   const stateRef = useRef<State | null>(null)
   const etag = useRef<string | undefined>(undefined)
+  const polling = useRef(false)
+  const toastSeq = useRef(0)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const pending = useRef(0)
   const alive = useRef(true)
-  const accept = useCallback((next: State) => { if (alive.current && (!stateRef.current || next.revision >= stateRef.current.revision)) { stateRef.current = next; setState(next); setLogin(false) } }, [])
+  const accept = useCallback((next: State, nextEtag?: string) => {
+    if (alive.current && (!stateRef.current || next.revision >= stateRef.current.revision)) {
+      if (nextEtag !== undefined) etag.current = nextEtag
+      stateRef.current = next
+      setState(next)
+      setLogin(false)
+    }
+  }, [])
   const fail = useCallback((e: unknown) => {
     if (!alive.current) return
     // A lapsed session shows the sign-in form; that is not an error to report.
@@ -39,12 +48,17 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setError(e instanceof Error ? e.message : '网络连接中断，请重试')
   }, [])
   const refresh = useCallback(async () => {
+    if (polling.current) return
+    polling.current = true
     try {
       // Only a poll over a state already on screen may be answered with "unchanged".
       const read = await readWorkspace<State>(stateRef.current ? etag.current : undefined)
-      if (read) { etag.current = read.etag; accept(read.state) }
+      if (read) accept(read.state, read.etag)
     } catch (e) { fail(e) }
-    finally { if (alive.current) setLoading(false) }
+    finally {
+      polling.current = false
+      if (alive.current) setLoading(false)
+    }
   }, [accept, fail])
   useEffect(() => {
     alive.current = true
@@ -94,7 +108,10 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     return work
   }, [accept, fail])
   const dispatch = useCallback(async (action: Action) => (await command(action, crypto.randomUUID())).ok, [command])
-  const showToast = useCallback((text: string, options?: ToastOptions) => setToast({ text, ...options, key: Date.now() }), [])
+  const showToast = useCallback((text: string, options?: ToastOptions) => {
+    toastSeq.current += 1
+    setToast({ text, ...options, key: toastSeq.current })
+  }, [])
   const tryUndo = useCallback(async (actionId: string): Promise<UndoOutcome> => {
     const attempt = () => command({ type: 'undoAction', id: actionId }, crypto.randomUUID(), true)
     let outcome = await attempt()

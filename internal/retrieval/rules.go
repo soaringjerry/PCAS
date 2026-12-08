@@ -80,9 +80,15 @@ func MatchedExcerptRange(text, query string, tokens []string, limit int) (int, i
 // query, with a mark where text was left out.
 // Leave room for the truncation mark within the per-excerpt rune budget.
 func SourceExcerpt(text, query string, tokens []string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
 	runes := []rune(text)
 	if len(runes) <= limit {
 		return text
+	}
+	if limit <= 2 {
+		return string(runes[:limit])
 	}
 	start, end := SourceExcerptRange(text, query, tokens, limit-2)
 	excerpt := string(runes[start:end])

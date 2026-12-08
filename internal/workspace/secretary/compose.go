@@ -410,13 +410,18 @@ func documentCatalog(ctx context.Context, u InputUnit, req workspace.DeskTurnReq
 		if err != nil {
 			return "", err
 		}
-		c.Aliases[alias] = item
+		clean, refs, err := u.Sanitize(ctx, c.Agent.ID, item)
+		if err != nil {
+			return "", err
+		}
+		c.Aliases[alias] = clean
 		c.TargetItems[item.ID] = item
+		c.Dependencies = append(c.Dependencies, refs...)
 		versions, err := u.DocumentVersions(ctx, doc.ID)
 		if err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "%s：%s（所属事项：%s；当前第%d版；存档版本：%v）\n", alias, doc.Title, item.Title, doc.Version, versions)
+		fmt.Fprintf(&b, "%s：%s（所属事项：%s；当前第%d版；存档版本：%v）\n", alias, doc.Title, clean.Title, doc.Version, versions)
 	}
 	return b.String(), nil
 }
@@ -468,8 +473,9 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 					c.Aliases[alias] = clean
 					c.Dependencies = append(c.Dependencies, refs...)
 				}
+				shown := c.Aliases[alias]
 				labels[e.ID] = alias
-				fmt.Fprintf(b, "\n交接说明依据事项 %s：%s（当前状态 %s；截止 %s）；说明：%s\n", alias, item.Title, item.Status, item.Due, Notes(item))
+				fmt.Fprintf(b, "\n交接说明依据事项 %s：%s（当前状态 %s；截止 %s）；说明：%s\n", alias, shown.Title, shown.Status, shown.Due, Notes(shown))
 			}
 		}
 	}

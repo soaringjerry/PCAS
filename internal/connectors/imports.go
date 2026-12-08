@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -141,7 +142,18 @@ func CheckConfiguration(in ConfigureRequest) error {
 	case "email_imap":
 		host, _ := in.Config["host"].(string)
 		username, _ := in.Config["username"].(string)
+		mailbox, _ := in.Config["mailbox"].(string)
 		if strings.TrimSpace(host) == "" || strings.TrimSpace(username) == "" || strings.TrimSpace(in.TokenEnv) == "" {
+			return memory.ErrInvalid
+		}
+		if hasIMAPControl(host) || hasIMAPControl(username) || hasIMAPControl(mailbox) || isBlockedHostLiteral(host) {
+			return memory.ErrInvalid
+		}
+		if ps, ok := in.Config["port"].(string); ok && strings.TrimSpace(ps) != "" {
+			if pn, err := strconv.Atoi(strings.TrimSpace(ps)); err != nil || pn <= 0 || pn >= 65536 {
+				return memory.ErrInvalid
+			}
+		} else if pf, ok := in.Config["port"].(float64); ok && (pf <= 0 || pf >= 65536) {
 			return memory.ErrInvalid
 		}
 		if in.URL != "" {

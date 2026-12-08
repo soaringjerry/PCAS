@@ -27,13 +27,21 @@ func (s *Server) phase5Routes(mux *http.ServeMux) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		connID := memory.ID(strings.TrimSpace(r.Header.Get("X-Connector-Id")))
 		if connID.Valid() && s.options.Connectors != nil {
-			tok := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if scope, err := s.options.Connectors.AuthenticateConnection(r.Context(), connID, tok); err == nil {
-				ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
-				defer cancel()
-				s.handleRecordSignal(w, r.WithContext(ctx), scope)
+			auth := r.Header.Get("Authorization")
+			if !strings.HasPrefix(auth, "Bearer ") {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 				return
 			}
+			tok := strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+			scope, err := s.options.Connectors.AuthenticateConnection(r.Context(), connID, tok)
+			if err != nil {
+				writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
+				return
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+			defer cancel()
+			s.handleRecordSignal(w, r.WithContext(ctx), scope)
+			return
 		}
 		s.authorize(s.handleRecordSignal)(w, r)
 	})
@@ -166,14 +174,24 @@ func (s *Server) phase5Routes(mux *http.ServeMux) {
 		from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 		to := from.AddDate(0, 0, days)
 		if rawFrom := r.URL.Query().Get("from"); rawFrom != "" {
-			if t, err := time.Parse(time.RFC3339, rawFrom); err == nil {
-				from = t.UTC()
+			t, err := time.Parse(time.RFC3339, rawFrom)
+			if err != nil {
+				s.fail(w, memory.ErrInvalid)
+				return
 			}
+			from = t.UTC()
 		}
 		if rawTo := r.URL.Query().Get("to"); rawTo != "" {
-			if t, err := time.Parse(time.RFC3339, rawTo); err == nil {
-				to = t.UTC()
+			t, err := time.Parse(time.RFC3339, rawTo)
+			if err != nil {
+				s.fail(w, memory.ErrInvalid)
+				return
 			}
+			to = t.UTC()
+		}
+		if !to.After(from) || to.Sub(from) > 366*24*time.Hour {
+			s.fail(w, memory.ErrInvalid)
+			return
 		}
 		view, err := p5.ListCalendarView(r.Context(), scope, from, to)
 		if err != nil {
@@ -225,6 +243,7 @@ func (s *Server) handleCalendarImport(w http.ResponseWriter, r *http.Request, sc
 	tz := "UTC"
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 		if err := r.ParseMultipartForm(8 << 20); err != nil {
 			s.fail(w, memory.ErrInvalid)
 			return
@@ -296,6 +315,7 @@ func (s *Server) handleEmailImport(w http.ResponseWriter, r *http.Request, scope
 
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
+		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
 		if err := r.ParseMultipartForm(8 << 20); err != nil {
 			s.fail(w, memory.ErrInvalid)
 			return

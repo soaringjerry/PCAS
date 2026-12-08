@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -60,12 +59,21 @@ func (s *Server) ontologyRoutes(mux *http.ServeMux) {
 		return mgr.ApplyOntologyProposal(r.Context(), scope, r.PathValue("id"))
 	}))
 
-	mux.HandleFunc("POST /v1/workspace/knowledge/proposals/apply-batch", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
-		var req workspace.OntologyBatchApplyRequest
-		if r.Body != nil {
-			_ = json.NewDecoder(r.Body).Decode(&req)
+	mux.HandleFunc("POST /v1/workspace/knowledge/proposals/apply-batch", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
 		}
-		return mgr.ApplyOntologyProposalsBatch(r.Context(), scope, req)
+		var req workspace.OntologyBatchApplyRequest
+		if !decodeOptionalJSON(w, r, &req) {
+			return
+		}
+		out, err := mgr.ApplyOntologyProposalsBatch(r.Context(), scope, req)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
 	mux.HandleFunc("POST /v1/workspace/knowledge/proposals/{id}/dismiss", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
@@ -76,44 +84,72 @@ func (s *Server) ontologyRoutes(mux *http.ServeMux) {
 		return mgr.UndoOntologyProposal(r.Context(), scope, r.PathValue("id"))
 	}))
 
-	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/reparent", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
+	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/reparent", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
 		var req workspace.EntityReparentRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			return nil, memory.ErrInvalid
+		if !decodeOptionalJSON(w, r, &req) {
+			return
 		}
 		if err := mgr.ReparentEntity(r.Context(), scope, r.PathValue("id"), req); err != nil {
-			return nil, err
+			s.fail(w, err)
+			return
 		}
-		return map[string]any{"ok": true}, nil
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 	}))
 
-	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/merge", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
+	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/merge", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
 		var req workspace.EntityMergeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			return nil, memory.ErrInvalid
+		if !decodeOptionalJSON(w, r, &req) {
+			return
 		}
-		return mgr.MergeEntityGovernance(r.Context(), scope, r.PathValue("id"), req)
+		out, err := mgr.MergeEntityGovernance(r.Context(), scope, r.PathValue("id"), req)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
-	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/retype", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
+	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/retype", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
 		var req workspace.EntityRetypeRequest
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			return nil, memory.ErrInvalid
+		if !decodeOptionalJSON(w, r, &req) {
+			return
 		}
-		return mgr.RetypeEntity(r.Context(), scope, r.PathValue("id"), req)
+		out, err := mgr.RetypeEntity(r.Context(), scope, r.PathValue("id"), req)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, out)
 	}))
 
-	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/visibility", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
+	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/visibility", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
 		var req struct {
 			Hidden bool `json:"hidden"`
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			return nil, memory.ErrInvalid
+		if !decodeOptionalJSON(w, r, &req) {
+			return
 		}
 		if err := mgr.SetEntityVisibility(r.Context(), scope, r.PathValue("id"), req.Hidden); err != nil {
-			return nil, err
+			s.fail(w, err)
+			return
 		}
-		return map[string]any{"ok": true, "hidden": req.Hidden}, nil
+		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "hidden": req.Hidden})
 	}))
 
 	mux.HandleFunc("POST /v1/workspace/knowledge/entities/{id}/split-by-source", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {

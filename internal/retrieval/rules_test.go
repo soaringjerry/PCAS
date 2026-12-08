@@ -46,4 +46,14 @@ func TestAnExcerptHoldsThePartOfTheSourceThatAnswers(t *testing.T) {
 	if got := MatchedExcerpt(text, "喜欢乌龙茶", nil, 60); !strings.Contains(got, "喜欢乌龙茶") || len([]rune(got)) != 60 {
 		t.Fatalf("%q", got)
 	}
+	// Very small limits (0, 1, 2) must never slice-panic.
+	for _, lim := range []int{-1, 0, 1, 2} {
+		out := SourceExcerpt("abcdefg", "d", nil, lim)
+		if lim <= 0 && out != "" {
+			t.Fatalf("expected empty excerpt for limit=%d, got %q", lim, out)
+		}
+		if lim > 0 && len([]rune(out)) > lim {
+			t.Fatalf("excerpt exceeded limit=%d: %q", lim, out)
+		}
+	}
 }

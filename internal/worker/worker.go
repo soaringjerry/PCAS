@@ -160,6 +160,7 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) run(ctx context.Context) error {
+	backoff := time.Second
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
@@ -169,8 +170,23 @@ func (w *Worker) run(ctx context.Context) error {
 			return nil
 		}
 		if err != nil {
-			return err
+			if w.logger != nil {
+				w.logger.Warn("worker transient error, backing off", "backoff", backoff, "error", err)
+			}
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil
+			case <-timer.C:
+			}
+			backoff *= 2
+			if backoff > 30*time.Second {
+				backoff = 30 * time.Second
+			}
+			continue
 		}
+		backoff = time.Second
 		if worked {
 			continue
 		}

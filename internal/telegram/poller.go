@@ -44,16 +44,18 @@ type preparedTurn struct {
 }
 
 type poller struct {
-	settings   notify.Settings
-	store      store
-	models     transcriber
-	scope      memory.Scope
-	api        botAPI
-	interval   time.Duration
-	retry      time.Duration
-	logger     *slog.Logger
-	state      state
-	menuSynced bool
+	settings       notify.Settings
+	store          store
+	models         transcriber
+	scope          memory.Scope
+	api            botAPI
+	interval       time.Duration
+	retry          time.Duration
+	logger         *slog.Logger
+	state          state
+	menuSynced     bool
+	failedUpdateID int64
+	failedCount    int
 }
 
 // Run is started only by serve. The supervisor cancels in-flight polling and
@@ -150,8 +152,9 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 		}
 	}
 	if !p.menuSynced {
-		_ = p.api.setMyCommands(ctx, token, superBotCommands)
-		p.menuSynced = true
+		if err := p.api.setMyCommands(ctx, token, superBotCommands); err == nil {
+			p.menuSynced = true
+		}
 	}
 	var updates []update
 	if err = p.api.call(ctx, token, "getUpdates", map[string]any{"offset": c.TelegramOffset, "timeout": 30, "limit": 100, "allowed_updates": []string{"message", "callback_query"}}, &updates); err != nil {
@@ -170,7 +173,28 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 			continue
 		}
 		if err = p.handle(ctx, c, &p.state, u); err != nil {
-			return err
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// Guard against poison-pill updates halting the bot indefinitely:
+			// retry up to 3 times on the same update ID, then advance past it cleanly.
+			if p.failedUpdateID == u.ID {
+				p.failedCount++
+			} else {
+				p.failedUpdateID = u.ID
+				p.failedCount = 1
+			}
+			if p.failedCount < 3 {
+				return err
+			}
+			if p.logger != nil {
+				p.logger.Warn("telegram skipping poison-pill update after repeated failures", "update_id", u.ID, "error", err)
+			}
+			p.failedUpdateID = 0
+			p.failedCount = 0
+		} else if p.failedUpdateID == u.ID {
+			p.failedUpdateID = 0
+			p.failedCount = 0
 		}
 		c, err = p.settings.Read()
 		if err != nil {

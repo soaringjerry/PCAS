@@ -99,24 +99,33 @@ func AnalyzeEmailForStudio(em ParsedEmail, now time.Time) StudioProposal {
 	out.EffortReason = reason
 
 	// Detect due date (explicit ISO date, Chinese date, or relative "due in N days").
+	loc := now.Location()
+	if loc == nil {
+		loc = time.UTC
+	}
 	var due time.Time
 	if m := isoDateRe.FindStringSubmatch(combined); len(m) == 4 {
 		y, _ := strconv.Atoi(m[1])
 		mo, _ := strconv.Atoi(m[2])
 		d, _ := strconv.Atoi(m[3])
 		if mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
-			due = time.Date(y, time.Month(mo), d, 23, 59, 0, 0, time.UTC)
+			cand := time.Date(y, time.Month(mo), d, 23, 59, 0, 0, loc)
+			if cand.Year() == y && cand.Month() == time.Month(mo) && cand.Day() == d {
+				due = cand
+			}
 		}
 	} else if m := cnDateRe.FindStringSubmatch(combined); len(m) == 3 {
 		mo, _ := strconv.Atoi(m[1])
 		d, _ := strconv.Atoi(m[2])
 		if mo >= 1 && mo <= 12 && d >= 1 && d <= 31 {
 			y := now.Year()
-			cand := time.Date(y, time.Month(mo), d, 23, 59, 0, 0, time.UTC)
-			if cand.Before(now.AddDate(0, 0, -3)) {
-				cand = cand.AddDate(1, 0, 0)
+			cand := time.Date(y, time.Month(mo), d, 23, 59, 0, 0, loc)
+			if cand.Month() == time.Month(mo) && cand.Day() == d {
+				if cand.Before(now.AddDate(0, 0, -3)) {
+					cand = cand.AddDate(1, 0, 0)
+				}
+				due = cand
 			}
-			due = cand
 		}
 	} else if m := inDaysRe.FindStringSubmatch(combined); len(m) == 3 {
 		ds := m[1]
@@ -146,7 +155,7 @@ func AnalyzeEmailForStudio(em ParsedEmail, now time.Time) StudioProposal {
 		if start.Before(now) {
 			start = now
 		}
-		out.StartDate = start.UTC().Format("2006-01-02")
+		out.StartDate = start.In(loc).Format("2006-01-02")
 	}
 
 	out.Checklist = []string{

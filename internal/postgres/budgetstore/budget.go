@@ -130,6 +130,34 @@ func SpentSinceTx(ctx context.Context, tx pgx.Tx, owner memory.ID, start time.Ti
 	return spent, err
 }
 
+// BudgetUtilization returns the owner's current daily spending fraction (spent / dailyBudget),
+// or 0 if budget is unset or unreadable. Used by the model auto-router for budget-aware downgrade.
+func (s *Budgets) BudgetUtilization(ctx context.Context, owner memory.ID) float64 {
+	if s == nil || s.Pool == nil || !owner.Valid() {
+		return 0
+	}
+	var ratio float64
+	_ = pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		settings, err := kernel.QueryDocument[workspace.Settings](ctx, tx, "SELECT settings FROM workspace_owners WHERE owner_id=$1", string(owner))
+		if err != nil || settings.DailyBudget <= 0 {
+			return nil
+		}
+		loc, err := time.LoadLocation(settings.Timezone)
+		if err != nil {
+			loc = time.UTC
+		}
+		now := time.Now().In(loc)
+		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		spent, err := SpentSinceTx(ctx, tx, owner, start)
+		if err != nil || spent <= 0 {
+			return nil
+		}
+		ratio = spent / settings.DailyBudget
+		return nil
+	})
+	return ratio
+}
+
 // A disconnected caller or failed result transaction must not leave a completed
 // invocation's maximum reservation in the daily budget. Settlement is separate
 // from business writes and does not authorize an automatic model retry.

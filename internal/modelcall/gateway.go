@@ -186,7 +186,17 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				if request.Function == "secretary" || request.Function == "deputy" {
 					role = request.Function
 				}
-				if dec := router.SelectProvider(ai.SelectionRequest{Role: role, RequireSearch: request.Search}); dec.ProviderID != "" {
+				var util float64
+				if bu, ok := g.journal.(interface {
+					BudgetUtilization(context.Context, memory.ID) float64
+				}); ok {
+					util = bu.BudgetUtilization(ctx, request.OwnerID)
+				}
+				if dec := router.SelectProvider(ai.SelectionRequest{
+					Role:              role,
+					RequireSearch:     request.Search,
+					BudgetUtilization: util,
+				}); dec.ProviderID != "" {
 					providerID = dec.ProviderID
 				}
 			}

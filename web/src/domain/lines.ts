@@ -16,7 +16,7 @@ export interface LineItem {
 }
 
 const DAY = 24 * 60 * 60 * 1000
-export function spentToday(state: State): number { return state.budgetUsage }
+export function spentToday(state: State): number { return Number(state.budgetUsage) || 0 }
 
 function daysSince(iso: string): number {
   return Math.max(1, Math.floor((Date.now() - new Date(iso).getTime()) / DAY))

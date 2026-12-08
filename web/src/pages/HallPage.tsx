@@ -18,7 +18,6 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
-import '../styles/inputs.css'
 import { SideSheet } from '../components/Overlay'
 import { TimezoneHint } from '../components/TimezoneHint'
 import { Secretary } from '../components/Secretary'
@@ -973,7 +972,7 @@ function ProactiveStrip() {
             </div>
             {sug.reason && <div className="hall-proactive-reason">{sug.reason}</div>}
           </div>
-          <div className="p5-row">
+          <div className="hall-proactive-actions">
             {sug.projectId && (
               <Link className="hall-btn solid" to={`/t/${sug.projectId}`}>
                 打开工作室

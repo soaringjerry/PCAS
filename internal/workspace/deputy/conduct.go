@@ -151,6 +151,7 @@ func Conduct(persist, work context.Context, s Session, steps Steps, errorType fu
 	}
 	end := End{VerifyErr: verifyErr}
 	s.Prepared()
+	resumedAnswer := saved != nil && s.InputSaved()
 	answerStarted := time.Now()
 	generationErr := verifyErr
 	var mainPaid *modelcall.PaidResult
@@ -223,7 +224,12 @@ func Conduct(persist, work context.Context, s Session, steps Steps, errorType fu
 		}
 	}
 	if selection == nil && !reviewAlreadyAttempted && generationErr == nil && Selfchecks(run.MemoryTier) {
-		checkCtx, checkCancel := context.WithTimeout(work, SelfcheckBudget(time.Since(answerStarted)))
+		answerElapsed := time.Since(answerStarted)
+		if resumedAnswer {
+			// Resuming a cached PaidResult takes ~5ms; don't starve self-check on a resumed run.
+			answerElapsed = time.Minute
+		}
+		checkCtx, checkCancel := context.WithTimeout(work, SelfcheckBudget(answerElapsed))
 		checkedText := ""
 		err := s.VerifySelfcheck(checkCtx)
 		if err == nil {

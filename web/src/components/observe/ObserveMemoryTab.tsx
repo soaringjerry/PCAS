@@ -127,8 +127,8 @@ export function ObserveMemoryTab() {
       <Sheet
         title={<h3>各模型记忆访问权限</h3>}
         aside={
-          <Link className="obs-link-pill" to="/settings#settings-models">
-            模型连接与开关
+          <Link className="obs-link-pill" to="/settings?tab=models">
+            模型连接与路由
             <ArrowUpRight size={12} />
           </Link>
         }
@@ -145,10 +145,10 @@ export function ObserveMemoryTab() {
       </Sheet>
 
       <Sheet
-        title={<h3>某条记忆多久后少被想起</h3>}
+        title={<h3>记忆衰减与强化策略</h3>}
         aside={
           <Link className="obs-link-pill" to={pending > 0 ? '/library?pending=1' : '/library'}>
-            {pending > 0 ? `处理 ${pending} 条待确认` : '前往资料库管理记忆'}
+            {pending > 0 ? `处理 ${pending} 条待确认` : '前往知识库浏览与编辑记忆'}
             <ArrowUpRight size={12} />
           </Link>
         }

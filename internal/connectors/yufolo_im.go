@@ -132,14 +132,40 @@ func dataBytes(v any) []byte {
 	return b
 }
 
-var srtTimeRe = regexp.MustCompile(`^\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+`)
+var srtTimeRe = regexp.MustCompile(`^(?:\d{2}:)?\d{2}:\d{2}[,.]\d{3}\s+-->\s+`)
 
 func parseSubtitleTranscript(name string, data []byte) (Batch, error) {
 	scanner := bufio.NewScanner(bytes.NewReader(data))
-	var lines []string
+	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
+	var rawLines []string
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" || line == "WEBVTT" || srtTimeRe.MatchString(line) || isAllDigits(line) {
+		rawLines = append(rawLines, strings.TrimSpace(scanner.Text()))
+	}
+	if err := scanner.Err(); err != nil {
+		return Batch{}, err
+	}
+	var lines []string
+	inMetaBlock := false
+	for i, line := range rawLines {
+		if line == "" {
+			inMetaBlock = false
+			continue
+		}
+		upper := strings.ToUpper(line)
+		if upper == "WEBVTT" || strings.HasPrefix(upper, "WEBVTT ") || strings.HasPrefix(upper, "WEBVTT\t") {
+			continue
+		}
+		if strings.HasPrefix(upper, "NOTE") || strings.HasPrefix(upper, "STYLE") || strings.HasPrefix(upper, "REGION") {
+			inMetaBlock = true
+			continue
+		}
+		if inMetaBlock {
+			continue
+		}
+		if srtTimeRe.MatchString(line) {
+			continue
+		}
+		if isAllDigits(line) && i+1 < len(rawLines) && srtTimeRe.MatchString(rawLines[i+1]) {
 			continue
 		}
 		lines = append(lines, line)
@@ -184,7 +210,9 @@ func ParseIMArchive(name string, data []byte) (Batch, bool, error) {
 	ext := strings.ToLower(filepath.Ext(name))
 	if ext == ".json" {
 		var raw map[string]any
-		if json.Unmarshal(data, &raw) == nil {
+		dec := json.NewDecoder(bytes.NewReader(data))
+		dec.UseNumber()
+		if dec.Decode(&raw) == nil {
 			if msgs, ok := raw["messages"].([]any); ok && (raw["type"] != nil || raw["chats"] != nil || raw["id"] != nil) {
 				b, err := parseTelegramJSON(name, raw, msgs)
 				return b, true, err
@@ -198,9 +226,26 @@ func ParseIMArchive(name string, data []byte) (Batch, bool, error) {
 	return Batch{}, false, nil
 }
 
+func formatJSONID(v any) string {
+	switch x := v.(type) {
+	case json.Number:
+		return x.String()
+	case string:
+		return strings.TrimSpace(x)
+	case float64:
+		return fmt.Sprintf("%.0f", x)
+	case int64:
+		return fmt.Sprintf("%d", x)
+	case int:
+		return fmt.Sprintf("%d", x)
+	default:
+		return ""
+	}
+}
+
 func parseTelegramJSON(name string, raw map[string]any, msgs []any) (Batch, error) {
-	chatID := fmt.Sprintf("%v", raw["id"])
-	if chatID == "" || chatID == "<nil>" {
+	chatID := formatJSONID(raw["id"])
+	if chatID == "" {
 		sum := sha256.Sum256([]byte(name))
 		chatID = hex.EncodeToString(sum[:8])
 	}
@@ -235,8 +280,8 @@ func parseTelegramJSON(name string, raw map[string]any, msgs []any) (Batch, erro
 		if sender == "" {
 			sender = "联系人"
 		}
-		msgID := fmt.Sprintf("%v", m["id"])
-		if msgID == "" || msgID == "<nil>" {
+		msgID := formatJSONID(m["id"])
+		if msgID == "" {
 			msgID = fmt.Sprintf("m%d", idx+1)
 		}
 		t := parseFlexibleTime(m["date"])
@@ -296,15 +341,28 @@ func looksLikeWhatsApp(data []byte) bool {
 
 func parseWhatsAppTXT(name string, data []byte) (Batch, error) {
 	title := strings.TrimSuffix(filepath.Base(name), filepath.Ext(name))
-	sum := sha256.Sum256([]byte(name))
-	convID := "wa:" + hex.EncodeToString(sum[:8])
+	hashSample := data
+	if len(hashSample) > 4096 {
+		hashSample = hashSample[:4096]
+	}
+	h := sha256.New()
+	_, _ = h.Write([]byte(filepath.Base(name)))
+	_, _ = h.Write([]byte{0})
+	_, _ = h.Write(hashSample)
+	convID := "wa:" + hex.EncodeToString(h.Sum(nil)[:8])
 	scanner := bufio.NewScanner(bytes.NewReader(data))
+	scanner.Buffer(make([]byte, 0, 64*1024), 2<<20)
 	out := Batch{Records: []Record{}, Gaps: []string{}}
 	idx := 0
 	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
+		rawLine := scanner.Text()
+		line := strings.TrimSpace(rawLine)
 		m := whatsAppLineRe.FindStringSubmatch(line)
 		if len(m) != 5 {
+			// Append continuation lines to the previous WhatsApp message instead of dropping them.
+			if line != "" && len(out.Records) > 0 {
+				out.Records[len(out.Records)-1].Text += "\n" + line
+			}
 			continue
 		}
 		idx++
@@ -331,6 +389,9 @@ func parseWhatsAppTXT(name string, data []byte) (Batch, error) {
 			MissingAttachments: gaps,
 		})
 	}
+	if err := scanner.Err(); err != nil {
+		return out, err
+	}
 	if len(out.Records) == 0 {
 		return out, fmt.Errorf("empty_whatsapp_archive")
 	}
@@ -351,6 +412,16 @@ func parseFlexibleTime(v any) *time.Time {
 			"2006-01-02 15:04",
 			"2006/01/02 15:04:05",
 			"2006/01/02 15:04",
+			"2006/1/2 15:04:05",
+			"2006/1/2 15:04",
+			"1/2/06 3:04:05 PM",
+			"1/2/06 3:04 PM",
+			"1/2/2006 3:04:05 PM",
+			"1/2/2006 3:04 PM",
+			"1/2/06 15:04:05",
+			"1/2/06 15:04",
+			"2/1/2006 15:04:05",
+			"2/1/2006 15:04",
 			"2006-01-02",
 		}
 		for _, layout := range layouts {
@@ -358,6 +429,11 @@ func parseFlexibleTime(v any) *time.Time {
 				u := t.UTC()
 				return &u
 			}
+		}
+	case json.Number:
+		if f, err := x.Float64(); err == nil && f > 1e9 {
+			t := time.Unix(int64(f), 0).UTC()
+			return &t
 		}
 	case float64:
 		if x > 1e9 {

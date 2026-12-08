@@ -24,54 +24,74 @@ function load(): Persisted {
   return { drafts: {}, agents: {} }
 }
 
-const titles: Record<string, string> = { '/library': '资料库', '/inputs': '接入与感知', '/observe': '观察', '/settings': '设置' }
+const titles: Record<string, string> = { '/library': '知识库', '/inputs': '接入中心', '/observe': '观察面板', '/settings': '设置' }
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function Shell() {
   const { state } = useStore()
   const { pathname } = useLocation()
-  const [saved, setSaved] = useState<Persisted>(load)
+  // Keep drafts in a ref + debounced localStorage so typing in Secretary never triggers app-wide re-renders.
+  const initial = useMemo(() => load(), [])
+  const draftsRef = useRef<Record<string, string>>(initial.drafts)
+  const [agentsMap, setAgentsMap] = useState<Record<string, string>>(initial.agents)
+  const agentsRef = useRef<Record<string, string>>(initial.agents)
+  const persistTimer = useRef<number | undefined>(undefined)
   const [palette, setPalette] = useState(false)
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(saved))
-    } catch {
-      // Drafts are a convenience.
-    }
-  }, [saved])
+  const schedulePersist = useCallback(() => {
+    window.clearTimeout(persistTimer.current)
+    persistTimer.current = window.setTimeout(() => {
+      try {
+        localStorage.setItem(KEY, JSON.stringify({ drafts: draftsRef.current, agents: agentsRef.current }))
+      } catch {
+        // Drafts are a convenience.
+      }
+    }, 300)
+  }, [])
+
+  useEffect(() => () => window.clearTimeout(persistTimer.current), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing)) {
+      const hasPageSlash = pathname === '/' || pathname.startsWith('/t/') || pathname === '/library'
+      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !hasPageSlash)) {
         e.preventDefault()
         setPalette(true)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  }, [pathname])
 
   const api = useMemo<ShellApi>(
     () => ({
       openPalette: () => setPalette(true),
-      draft: (id) => saved.drafts[id] ?? '',
-      setDraft: (id, text) => setSaved((s) => ({ ...s, drafts: { ...s.drafts, [id]: text } })),
+      draft: (id) => draftsRef.current[id] ?? '',
+      setDraft: (id, text) => {
+        draftsRef.current = { ...draftsRef.current, [id]: text }
+        schedulePersist()
+      },
       prefill: (key, text) => {
-        setSaved((s) => ({ ...s, drafts: { ...s.drafts, [key]: text } }))
+        draftsRef.current = { ...draftsRef.current, [key]: text }
+        schedulePersist()
         prefillListeners.current.forEach((listener) => listener(key, text))
       },
       onPrefill: (listener) => {
         prefillListeners.current.add(listener)
         return () => void prefillListeners.current.delete(listener)
       },
-      agentFor: (id) => state.agents.find((a) => a.id === saved.agents[id] && a.enabled)?.id ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
-      setAgentFor: (id, agentId) => setSaved((s) => ({ ...s, agents: { ...s.agents, [id]: agentId } })),
+      agentFor: (id) => state.agents.find((a) => a.id === agentsMap[id] && a.enabled)?.id ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
+      setAgentFor: (id, agentId) => {
+        const next = { ...agentsRef.current, [id]: agentId }
+        agentsRef.current = next
+        setAgentsMap(next)
+        schedulePersist()
+      },
     }),
-    [saved, state.agents],
+    [agentsMap, schedulePersist, state.agents],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 
@@ -103,9 +123,9 @@ export function Shell() {
               <span className="label">搜索</span>
               <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
-            <NavLink to="/library?tab=graph" className={tab} aria-label="资料库">
+            <NavLink to="/library?tab=graph" className={tab} aria-label="知识库">
               <BookOpen size={16} />
-              <span className="label">资料库</span>
+              <span className="label">知识库</span>
             </NavLink>
             <NavLink to="/inputs" className={tab} aria-label="接入">
               <Radio size={16} />

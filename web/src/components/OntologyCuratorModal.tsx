@@ -152,6 +152,7 @@ export function OntologyCuratorModal({
         if (!alive) return
         setReport(res)
         setError('')
+        setToast('')
         setLoading(false)
       })
       .catch((e: Error) => {
@@ -177,9 +178,10 @@ export function OntologyCuratorModal({
 
   const applyOne = async (p: OntologyProposal) => {
     setBusyId(p.id)
+    setError('')
     setToast('')
     try {
-      await api(`/v1/workspace/knowledge/proposals/${p.id}/apply`, { method: 'POST' })
+      await api(`/v1/workspace/knowledge/proposals/${p.id}/apply`, undefined, 'POST')
       setToast(`已应用「${p.sourceName}」的结构整理（随时可在已执行记录一键撤销）`)
       await loadAudit(false)
       onMutated()
@@ -192,8 +194,9 @@ export function OntologyCuratorModal({
 
   const dismissOne = async (p: OntologyProposal) => {
     setBusyId(p.id)
+    setError('')
     try {
-      await api(`/v1/workspace/knowledge/proposals/${p.id}/dismiss`, { method: 'POST' })
+      await api(`/v1/workspace/knowledge/proposals/${p.id}/dismiss`, undefined, 'POST')
       await loadAudit(false)
       onMutated()
     } catch (e) {
@@ -205,9 +208,10 @@ export function OntologyCuratorModal({
 
   const undoOne = async (p: OntologyProposal) => {
     setBusyId(p.id)
+    setError('')
     setToast('')
     try {
-      await api(`/v1/workspace/knowledge/proposals/${p.id}/undo`, { method: 'POST' })
+      await api(`/v1/workspace/knowledge/proposals/${p.id}/undo`, undefined, 'POST')
       setToast(`已完整撤销「${p.sourceName}」的整理操作`)
       await loadAudit(false)
       onMutated()
@@ -220,11 +224,12 @@ export function OntologyCuratorModal({
 
   const applyHighConfidence = async () => {
     setBatchBusy(true)
+    setError('')
     setToast('')
     try {
       const res = await api<{ applied: number; skipped: number }>('/v1/workspace/knowledge/proposals/apply-batch', {
-        method: 'POST',
-        body: JSON.stringify({ minConfidence: 0.88, actions: ['split_by_source', 'merge', 'reparent', 'retype'] }),
+        minConfidence: 0.88,
+        actions: ['split_by_source', 'merge', 'reparent', 'retype'],
       })
       setToast(`已一键应用 ${res.applied} 条高置信度结构整理，图谱已实时刷新（均支持随时撤销）`)
       await loadAudit(true)
@@ -241,9 +246,7 @@ export function OntologyCuratorModal({
     setError('')
     setToast('')
     try {
-      const res = await api<OntologyAIAuditResult>('/v1/workspace/knowledge/audit/ai', {
-        method: 'POST',
-      })
+      const res = await api<OntologyAIAuditResult>('/v1/workspace/knowledge/audit/ai', undefined, 'POST')
       setReport(res.report)
       const tok = res.inputTokens + res.outputTokens
       const costStr = res.cost > 0 ? ` · $${res.cost.toFixed(4)}` : ''

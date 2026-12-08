@@ -284,15 +284,19 @@ kbd {
     height: 44px;
   }
 
+  .bar-end {
+    gap: 2px;
+  }
+
   .bar-btn {
     justify-content: center;
-    min-width: 44px;
-    height: 44px;
+    min-width: 36px;
+    height: 40px;
     padding: 0;
   }
 
   .bar-btn.bar-search {
-    min-width: 44px;
+    min-width: 36px;
     margin-right: 0;
     border-color: transparent;
     background: transparent;

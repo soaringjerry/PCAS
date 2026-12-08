@@ -348,6 +348,7 @@ func BuildDossier(raw RawDossierData, loc *time.Location, now time.Time) TaskDos
 	// 5. Journey (经过: actions + runs + model_calls + document versions)
 	journey := make([]JourneyStep, 0, len(raw.Actions)+len(raw.Runs)+len(raw.Calls)+len(raw.DocVersions))
 	latestUndoable := ""
+	var latestUndoableAt time.Time
 
 	for _, a := range raw.Actions {
 		rk := "secretary"
@@ -358,8 +359,9 @@ func BuildDossier(raw RawDossierData, loc *time.Location, now time.Time) TaskDos
 		aiTeamMap[rb.Key] = rb
 		undone := a.UndoneAt != nil
 		undoable := !undone && a.ExpiredAt == nil
-		if undoable && latestUndoable == "" {
+		if undoable && (latestUndoable == "" || a.CreatedAt.After(latestUndoableAt)) {
 			latestUndoable = a.ID
+			latestUndoableAt = a.CreatedAt
 		}
 		st := "done"
 		if undone {

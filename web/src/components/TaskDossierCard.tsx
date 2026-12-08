@@ -32,7 +32,7 @@ export function TaskDossierCard({ itemId }: { itemId: string }) {
     let alive = true
     api<TaskDossier>(`/v1/workspace/items/${itemId}/dossier`)
       .then((res) => {
-        if (alive) setDossier(res)
+        if (alive && res?.when && res?.where && res?.who && res?.origin && res?.outcome) setDossier(res)
       })
       .catch(() => {})
     return () => {

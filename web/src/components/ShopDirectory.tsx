@@ -16,7 +16,7 @@ export function ShopDirectory() {
     let alive = true
     api<ShopsResponse>('/v1/workspace/shops')
       .then((res) => {
-        if (alive) setData(res)
+        if (alive && Array.isArray(res?.areas)) setData(res)
       })
       .catch(() => {})
     return () => {

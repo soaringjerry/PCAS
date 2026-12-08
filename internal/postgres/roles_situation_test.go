@@ -161,6 +161,27 @@ func TestRolesAndSituationPersistenceIsolationHTTPAndSecretaryAnchor(t *testing.
 		t.Fatalf("secretary prompt did not receive situational anchor and standing rules; got: %s", capturedBody)
 	}
 
+	// Verify Deputy/Shopkeeper run ALSO receives the owner's pinned situational anchor and shopkeeper standing rules!
+	deputyCaptured := ""
+	secretaryModel(t, store, func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		deputyCaptured = string(b)
+		secretaryModelReply(w, "副手已完成方案起草。")
+	})
+	workspaceCommand(t, store, scopeA, workspace.Command{
+		Type:    "requestRun",
+		ThingID: projID,
+		AgentID: "model",
+		Kind:    "plan",
+		Prompt:  "列出下一步测试计划",
+	})
+	if err := store.RunDeputyOnce(ctx); err != nil {
+		t.Fatalf("RunDeputyOnce: %v", err)
+	}
+	if !strings.Contains(deputyCaptured, "悉尼大学图书馆 3F") || !strings.Contains(deputyCaptured, "每次提交附测试用例") {
+		t.Fatalf("deputy prompt did not receive situational anchor and shopkeeper rules; got: %s", deputyCaptured)
+	}
+
 	// Concurrency stress test on role profile upserts.
 	var wg sync.WaitGroup
 	errs := make(chan error, 12)

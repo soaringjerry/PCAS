@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -378,9 +379,10 @@ func (s *State) UpsertOwnerSituation(ctx context.Context, scope memory.Scope, pi
 	})
 }
 
-// ReadContextAnchorRaw fetches owner situational pins, latest geofence place, and
-// standing rules for roleKey (plus optional shop:<projectID>) in one lightweight query.
-func (s *State) ReadContextAnchorRaw(ctx context.Context, ownerID memory.ID, roleKey, projectID string) (roles.SituationPin, string, string, []string, error) {
+// ReadContextAnchorTx fetches owner situational pins, latest 24h geofence place,
+// and standing rules for roleKey (plus optional shop:<projectID>) inside an
+// existing transaction using a savepoint so pre-069 test fixtures remain safe.
+func ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, roleKey, projectID string) (roles.SituationPin, string, string, []string, error) {
 	var pin roles.SituationPin
 	var latestPlace, customName string
 	var rules []string
@@ -388,49 +390,75 @@ func (s *State) ReadContextAnchorRaw(ctx context.Context, ownerID memory.ID, rol
 		return pin, "", "", nil, nil
 	}
 	owner := string(ownerID)
-	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		if err := tx.QueryRow(ctx, `SELECT identity_summary,location_pin,focus_pin FROM owner_situation WHERE owner_id=$1`, owner).
-			Scan(&pin.IdentitySummary, &pin.LocationPin, &pin.FocusPin); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-			return err
+	sp, err := tx.Begin(ctx)
+	if err != nil {
+		return pin, "", "", nil, err
+	}
+	defer func() { _ = sp.Rollback(ctx) }()
+
+	if err := sp.QueryRow(ctx, `SELECT identity_summary,location_pin,focus_pin FROM owner_situation WHERE owner_id=$1`, owner).
+		Scan(&pin.IdentitySummary, &pin.LocationPin, &pin.FocusPin); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return roles.SituationPin{}, "", "", nil, nil
 		}
-		var place string
-		if err := tx.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', '')
+		return pin, "", "", nil, err
+	}
+	var place string
+	if err := sp.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', '')
  FROM memory_signals s
  LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
  LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
  WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at >= now() - interval '24 hours'
  ORDER BY s.occurred_at DESC, s.id DESC LIMIT 1`, owner).Scan(&place); err == nil {
-			latestPlace = strings.TrimSpace(place)
-		}
-		keys := []string{}
-		if roles.ValidRoleKey(roleKey) {
-			keys = append(keys, roleKey)
-		}
-		if memory.ID(projectID).Valid() {
-			keys = append(keys, "shop:"+projectID)
-		}
-		if len(keys) > 0 {
-			rows, err := tx.Query(ctx, `SELECT role_key, custom_name, standing_rules FROM role_profiles WHERE owner_id=$1 AND role_key = ANY($2)`, owner, keys)
-			if err != nil {
-				return err
+		latestPlace = strings.TrimSpace(place)
+	}
+	keys := []string{}
+	if roles.ValidRoleKey(roleKey) {
+		keys = append(keys, roleKey)
+	}
+	if memory.ID(projectID).Valid() {
+		keys = append(keys, "shop:"+projectID)
+	}
+	if len(keys) > 0 {
+		rows, err := sp.Query(ctx, `SELECT role_key, custom_name, standing_rules FROM role_profiles WHERE owner_id=$1 AND role_key = ANY($2)`, owner, keys)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+				return pin, latestPlace, "", nil, nil
 			}
-			for rows.Next() {
-				var rk, nm string
-				var rRaw []byte
-				if err := rows.Scan(&rk, &nm, &rRaw); err != nil {
-					rows.Close()
-					return err
-				}
-				if rk == roleKey && nm != "" {
-					customName = nm
-				}
-				var rr []string
-				_ = json.Unmarshal(rRaw, &rr)
-				rules = append(rules, rr...)
-			}
-			rows.Close()
+			return pin, latestPlace, "", nil, err
 		}
-		return nil
+		for rows.Next() {
+			var rk, nm string
+			var rRaw []byte
+			if err := rows.Scan(&rk, &nm, &rRaw); err != nil {
+				rows.Close()
+				return pin, latestPlace, "", nil, err
+			}
+			if rk == roleKey && nm != "" {
+				customName = nm
+			}
+			var rr []string
+			_ = json.Unmarshal(rRaw, &rr)
+			rules = append(rules, rr...)
+		}
+		rows.Close()
+	}
+	_ = sp.Commit(ctx)
+	return pin, latestPlace, customName, rules, nil
+}
+
+// ReadContextAnchorRaw fetches owner situational pins, latest geofence place, and
+// standing rules for roleKey (plus optional shop:<projectID>) in one lightweight query.
+func (s *State) ReadContextAnchorRaw(ctx context.Context, ownerID memory.ID, roleKey, projectID string) (roles.SituationPin, string, string, []string, error) {
+	var pin roles.SituationPin
+	var latestPlace, customName string
+	var rules []string
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var rErr error
+		pin, latestPlace, customName, rules, rErr = ReadContextAnchorTx(ctx, tx, ownerID, roleKey, projectID)
+		return rErr
 	})
 	return pin, latestPlace, customName, rules, err
 }

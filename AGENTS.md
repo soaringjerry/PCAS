@@ -59,7 +59,7 @@ If you do not run a check, write that in the PR. Give the reason.
 | `cmd/pcas-eval` | Evaluation and production-copy replay tools. Production does not use them. |
 | `internal/postgres` | PostgreSQL adapter composed from 25 focused storage packages over `internal/postgres/kernel` (`callstore`, `budgetstore`, `itemstore`, `deputystore`, `deskstore`, `commandstore`, `workspacestore`, `intakestore`, `interpstore`, `statestore`, `usestore`, `activitystore`, and others), plus migrations, queue machinery, and schedulers. Storage makes no model calls and holds no prompt instructions. |
 | `internal/postgres/migrations` | Database migrations. |
-| `internal/memory`, `internal/workspace` | Memory and workspace types, Phase 5 contracts, 0-LLM ontology curator (`ontology.go`), and gateway-backed AI semantic ontology audit (`ontology_ai.go`). |
+| `internal/memory`, `internal/workspace` | Memory and workspace types, Phase 5 contracts, 0-LLM ontology curator (`ontology.go`), pure domain ontology scoring & validation rules (`ontology_engine.go`), and gateway-backed AI semantic ontology audit (`ontology_ai.go`). |
 | `internal/workspace/effort`, `internal/workspace/topicproject`, `internal/workspace/projecthandover`, `internal/workspace/secretary`, `internal/workspace/deputy`, `internal/workspace/itemcommand`, `internal/workspace/command`, `internal/workspace/settings`, `internal/workspace/reminder`, `internal/workspace/activity`, `internal/workspace/erasure`, `internal/workspace/access` | Workspace domain packages outside storage: effort estimation and scheduling, topic projects, project handovers, secretary turns and actions, deputy runs and adoption, single-item and workspace commands with undo, settings rules, reminders, activity wording, erasure rules, and run access rules. |
 | `internal/currentstate/datereview`, `internal/currentstate/handover`, `internal/currentstate/schedule` | Current-state domain packages outside storage: remembered date review, global handover, and schedule view assembly. |
 | `internal/interpretation/aliasscan`, `internal/interpretation/comparison`, `internal/interpretation/organize`, `internal/interpretation/extraction`, `internal/interpretation/claim` | Memory interpretation domain packages outside storage: alias scanning, statement and entity comparison, organizing and date schedule rules, extraction from sources and imported conversations, and statement normalization and deduplication. |
@@ -70,7 +70,7 @@ If you do not run a check, write that in the PR. Give the reason.
 | `internal/modelcall`, `internal/modelcall/jobcall`, `internal/modelcall/stagecall`, `internal/prompts` | Unified model gateway, background and stage call helpers, and embedded prompt and output-schema registry. |
 | `internal/ai` | Model provider adapters and budget-aware multi-model auto-router (`router.go`). |
 | `internal/httpapi` | HTTP interfaces (workspace, `/observe`, `/library` knowledge/ontology, `/inputs` Phase 5 & Google OAuth). |
-| `internal/telegram`, `internal/notify`, `internal/connectors` | Telegram Super-Bot (`commands.go`, `poller.go`), notification delivery, Google OAuth/Gmail & Calendar client (`google_gmail.go`), and native/generic connectors. |
+| `internal/telegram`, `internal/notify`, `internal/connectors` | Telegram Super-Bot (`commands.go`, `poller.go`), notification delivery, Google OAuth/Gmail & Calendar client (`google_gmail.go`), SSRF-guarded transport (`net_guard.go`), and native/generic connectors. |
 | `internal/worker` | Background job coordination. |
 | `web/` | Frontend. |
 

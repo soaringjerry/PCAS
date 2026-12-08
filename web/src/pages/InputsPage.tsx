@@ -6,9 +6,13 @@ import {
   ArrowUpRight,
   CalendarDays,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
   Cpu,
   FolderKanban,
   Headphones,
+  LogOut,
   Mail,
   MapPin,
   MessageSquare,
@@ -17,6 +21,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Settings2,
   ShieldCheck,
   Smartphone,
   Sparkles,
@@ -184,6 +189,45 @@ interface EmailImportResult {
   taskId?: string
 }
 
+interface GoogleStatusView {
+  configured: boolean
+  envConfigured: boolean
+  clientId?: string
+  secretConfigured: boolean
+  connected: boolean
+  email?: string
+  scopes?: string[]
+  gmailQuery: string
+  syncCalendar: boolean
+  autoCreateStudio: boolean
+  lastSyncAt?: string
+  lastSyncImported: number
+  lastError?: string
+  redirectUri: string
+}
+
+interface GoogleSyncResult {
+  fetched: number
+  imported: number
+  duplicates: number
+  studiosCreated: number
+  calendarEvents: number
+  calendarWarning?: string
+  proposals?: Array<{ detected: boolean; projectTitle: string; dueAt?: string; startDate?: string }>
+  status: GoogleStatusView
+}
+
+function GoogleLogoIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style={{ flexShrink: 0 }}>
+      <path fill="#4285F4" d="M17.64 9.2c0-.637-.057-1.251-.164-1.84H9v3.481h4.844a4.14 4.14 0 0 1-1.796 2.716v2.259h2.908c1.702-1.567 2.684-3.875 2.684-6.615Z" />
+      <path fill="#34A853" d="M9 18c2.43 0 4.467-.806 5.956-2.18l-2.908-2.259c-.806.54-1.837.86-3.048.86-2.344 0-4.328-1.584-5.036-3.711H.957v2.332A8.997 8.997 0 0 0 9 18Z" />
+      <path fill="#FBBC05" d="M3.964 10.71A5.41 5.41 0 0 1 3.682 9c0-.593.102-1.17.282-1.71V4.958H.957A8.996 8.996 0 0 0 0 9c0 1.452.348 2.827.957 4.042l3.007-2.332Z" />
+      <path fill="#EA4335" d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58Z" />
+    </svg>
+  )
+}
+
 const connectorKindMeta: Record<string, { label: string; tone: 'blue' | 'purple' | 'green' | 'orange' }> = {
   email_imap: { label: '邮件 IMAP', tone: 'blue' },
   calendar_ics: { label: '日历 ICS', tone: 'orange' },
@@ -244,8 +288,30 @@ export function InputsPage() {
   const [suggestions, setSuggestions] = useState<ProactiveSuggestion[]>([])
   const [calendar, setCalendar] = useState<CalendarView>({ from: '', to: '', events: [], conflicts: [] })
   const [pool, setPool] = useState<PoolStatus | null>(null)
+  const [googleStatus, setGoogleStatus] = useState<GoogleStatusView | null>(null)
+  const [gClientId, setGClientId] = useState('')
+  const [gClientSecret, setGClientSecret] = useState('')
+  const [gQuery, setGQuery] = useState('newer_than:30d -category:promotions -category:social')
+  const [gSyncCal, setGSyncCal] = useState(false)
+  const [gAutoStudio, setGAutoStudio] = useState(true)
+  const [gSetupOpen, setGSetupOpen] = useState<boolean | null>(null)
+  const [gBusy, setGBusy] = useState(false)
+  const [gSyncBusy, setGSyncBusy] = useState(false)
+  const [gSyncResult, setGSyncResult] = useState<GoogleSyncResult | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const triggerReload = () => setReloadTick((n) => n + 1)
+
+  useEffect(() => {
+    const googleFlag = params.get('google')
+    if (!googleFlag) return
+    if (googleFlag === 'connected') {
+      toast.show('Google 账号已连接！现在可以一键同步 Gmail 邮件。')
+    } else if (googleFlag === 'error') {
+      const reason = params.get('reason') ?? 'oauth_failed'
+      toast.show(`Google 授权未完成（${reason}），请检查重定向 URI 与凭据后重试`)
+    }
+    setParams({ tab: 'connectors' }, { replace: true })
+  }, [params, setParams, toast])
 
   useEffect(() => {
     let alive = true
@@ -256,7 +322,8 @@ export function InputsPage() {
       api<{ items: ProactiveSuggestion[] }>('/v1/workspace/suggestions?status=active'),
       api<CalendarView>('/v1/workspace/calendar?days=14'),
       api<PoolStatus>('/v1/models/pool'),
-    ]).then(([cRes, sRes, gRes, sugRes, calRes, pRes]) => {
+      api<GoogleStatusView>('/v1/connectors/google/status'),
+    ]).then(([cRes, sRes, gRes, sugRes, calRes, pRes, goRes]) => {
       if (!alive) return
       if (cRes.status === 'fulfilled') setConnections(cRes.value ?? [])
       if (sRes.status === 'fulfilled') setSignals(sRes.value)
@@ -264,6 +331,14 @@ export function InputsPage() {
       if (sugRes.status === 'fulfilled') setSuggestions(sugRes.value.items ?? [])
       if (calRes.status === 'fulfilled') setCalendar(calRes.value)
       if (pRes.status === 'fulfilled') setPool(pRes.value)
+      if (goRes.status === 'fulfilled') {
+        const gv = goRes.value
+        setGoogleStatus(gv)
+        setGClientId((prev) => prev || gv.clientId || '')
+        setGQuery(gv.gmailQuery || 'newer_than:30d -category:promotions -category:social')
+        setGSyncCal(gv.syncCalendar)
+        setGAutoStudio(gv.autoCreateStudio)
+      }
     })
     return () => {
       alive = false
@@ -340,6 +415,104 @@ export function InputsPage() {
       alive = false
     }
   }, [simBudgetHigh, pool])
+
+  const saveGoogleConfig = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setGBusy(true)
+    try {
+      const updated = await api<GoogleStatusView>(
+        '/v1/connectors/google/config',
+        {
+          clientId: gClientId.trim(),
+          clientSecret: gClientSecret.trim() || undefined,
+          gmailQuery: gQuery.trim(),
+          syncCalendar: gSyncCal,
+          autoCreateStudio: gAutoStudio,
+        },
+        'PUT',
+      )
+      setGoogleStatus(updated)
+      setGClientSecret('')
+      if (updated.configured) setGSetupOpen(false)
+      toast.show('Google OAuth 与 Gmail 同步配置已保存（密钥仅存服务端 0600 文件）')
+    } catch (err) {
+      toast.show((err as Error).message)
+    } finally {
+      setGBusy(false)
+    }
+  }
+
+  const updateGooglePref = async (patch: { syncCalendar?: boolean; autoCreateStudio?: boolean }) => {
+    if (patch.syncCalendar !== undefined) setGSyncCal(patch.syncCalendar)
+    if (patch.autoCreateStudio !== undefined) setGAutoStudio(patch.autoCreateStudio)
+    try {
+      const updated = await api<GoogleStatusView>('/v1/connectors/google/config', patch, 'PUT')
+      setGoogleStatus(updated)
+    } catch (err) {
+      toast.show((err as Error).message)
+    }
+  }
+
+  const startGoogleSignIn = async () => {
+    setGBusy(true)
+    try {
+      const res = await api<{ authUrl: string; redirectUri: string }>('/v1/connectors/google/auth-url', {
+        includeCalendar: gSyncCal,
+      })
+      window.location.assign(res.authUrl)
+    } catch (err) {
+      toast.show((err as Error).message)
+      setGSetupOpen(true)
+    } finally {
+      setGBusy(false)
+    }
+  }
+
+  const syncGoogleNow = async () => {
+    setGSyncBusy(true)
+    try {
+      const res = await api<GoogleSyncResult>('/v1/connectors/google/sync', {
+        query: gQuery.trim() || undefined,
+        syncCalendar: gSyncCal,
+        autoCreateStudio: gAutoStudio,
+      })
+      setGSyncResult(res)
+      if (res.status) setGoogleStatus(res.status)
+      toast.show(
+        `Gmail 同步完成：拉取 ${res.fetched} 封，新入库 ${res.imported} 封${res.studiosCreated > 0 ? `，自动建好 ${res.studiosCreated} 个工作室` : ''}${res.calendarEvents > 0 ? `，更新 ${res.calendarEvents} 条日历` : ''}`,
+      )
+      await refresh()
+      triggerReload()
+    } catch (err) {
+      toast.show((err as Error).message)
+    } finally {
+      setGSyncBusy(false)
+    }
+  }
+
+  const disconnectGoogle = async () => {
+    setGBusy(true)
+    try {
+      const updated = await api<GoogleStatusView>('/v1/connectors/google/connection', undefined, 'DELETE')
+      setGoogleStatus(updated)
+      setGSyncResult(null)
+      toast.show('已断开 Google 授权并吊销令牌（已入库的记忆不受影响）')
+    } catch (err) {
+      toast.show((err as Error).message)
+    } finally {
+      setGBusy(false)
+    }
+  }
+
+  const copyRedirectURI = async () => {
+    const uri = googleStatus?.redirectUri || `${window.location.origin}/v1/connectors/google/callback`
+    try {
+      await navigator.clipboard.writeText(uri)
+      toast.show('已复制 Redirect URI')
+    } catch {
+      toast.show('请手动复制输入框中的 Redirect URI')
+    }
+  }
 
   const createNativeConnector = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -648,8 +821,8 @@ export function InputsPage() {
 
         <div className="p5-kpi-grid">
           <button type="button" className="p5-kpi" onClick={() => setTab('connectors')}>
-            <span className="p5-kpi-val blue">{connections.filter((c) => c.enabled).length}</span>
-            <span className="p5-kpi-label"><Zap size={13} /> 活跃接入通道</span>
+            <span className="p5-kpi-val blue">{connections.filter((c) => c.enabled).length + (googleStatus?.connected ? 1 : 0)}</span>
+            <span className="p5-kpi-label"><Zap size={13} /> 活跃接入通道{googleStatus?.connected ? ' · Gmail 已连' : ''}</span>
           </button>
           <button type="button" className="p5-kpi" onClick={() => setTab('sensors')}>
             <span className="p5-kpi-val purple">{signals.total}</span>
@@ -693,6 +866,180 @@ export function InputsPage() {
       {/* TAB 1: MULTIMODAL CONNECTORS & EMAIL AUTO-STUDIO */}
       {tab === 'connectors' && (
         <div className="stack">
+          {/* Sign in with Google · Gmail & Calendar OAuth 2.0 Direct Connect */}
+          <section className="p5-google-card" aria-label="Sign in with Google Gmail 接入">
+            <div className="p5-card-head">
+              <h2 className="p5-card-title">
+                <span className="p5-google-badge"><GoogleLogoIcon /></span>
+                Gmail 一键授权接入（Sign in with Google）
+              </h2>
+              <div className="p5-row">
+                {googleStatus?.connected ? (
+                  <Tag tone="success">已连接 · {googleStatus.email || 'Google 账号'}</Tag>
+                ) : googleStatus?.configured ? (
+                  <Tag tone="info">OAuth 已就绪 · 待登录</Tag>
+                ) : (
+                  <Tag tone="neutral">首次需配置 OAuth 凭据</Tag>
+                )}
+                <Button
+                  size="sm"
+                  onClick={() => setGSetupOpen((v) => !(v ?? !(googleStatus?.configured ?? false)))}
+                  aria-expanded={gSetupOpen ?? !(googleStatus?.configured ?? false)}
+                >
+                  <Settings2 size={14} /> 凭据与过滤设置
+                  {(gSetupOpen ?? !(googleStatus?.configured ?? false)) ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </Button>
+              </div>
+            </div>
+
+            <p className="p5-muted">
+              采用标准 OAuth 2.0 + PKCE 只读授权（<code>gmail.readonly</code>），免应用密码、免手配 IMAP：登录 Google 后直接拉取近期重要邮件进记忆库，自动跳过广告/社交邮件，并可选同步 Google 日历与识别课程作业自动建工作室。
+            </p>
+
+            <div className="p5-google-actions">
+              {googleStatus?.connected ? (
+                <>
+                  <Button variant="primary" size="sm" onClick={() => void syncGoogleNow()} disabled={gSyncBusy}>
+                    <RefreshCw size={14} className={gSyncBusy ? 'spin' : undefined} />
+                    {gSyncBusy ? '正在同步 Gmail…' : '立即同步 Gmail'}
+                  </Button>
+                  <button type="button" className="p5-google-btn" onClick={() => void startGoogleSignIn()} disabled={gBusy}>
+                    <GoogleLogoIcon />
+                    <span>重新授权 / 切换账号</span>
+                  </button>
+                  <Button size="sm" onClick={() => void disconnectGoogle()} disabled={gBusy}>
+                    <LogOut size={14} /> 断开授权
+                  </Button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="p5-google-btn primary"
+                  onClick={() => void startGoogleSignIn()}
+                  disabled={gBusy || !googleStatus?.configured}
+                  title={!googleStatus?.configured ? '请先在下方填写并保存 Google OAuth Client ID 与 Client Secret' : undefined}
+                >
+                  <GoogleLogoIcon />
+                  <span>{gBusy ? '正在跳转 Google 授权…' : '使用 Google 登录并连接 Gmail'}</span>
+                </button>
+              )}
+
+              <div className="p5-google-prefs">
+                <Switch
+                  checked={gSyncCal}
+                  onChange={(next) => void updateGooglePref({ syncCalendar: next })}
+                  label="同步 Google 日历"
+                />
+                <Switch
+                  checked={gAutoStudio}
+                  onChange={(next) => void updateGooglePref({ autoCreateStudio: next })}
+                  label="作业邮件自动建工作室"
+                />
+              </div>
+            </div>
+
+            {googleStatus?.connected && (
+              <div className="p5-pill-row">
+                <span className="p5-pill green"><CheckCircle2 size={12} /> {googleStatus.email || 'Gmail 已授权'}</span>
+                <span className="p5-pill blue">筛选：{googleStatus.gmailQuery}</span>
+                {googleStatus.lastSyncAt && (
+                  <span className="p5-pill">
+                    上次同步 {formatTimestamp(googleStatus.lastSyncAt, tz)} · 新入库 {googleStatus.lastSyncImported} 封
+                  </span>
+                )}
+                {googleStatus.lastError && (
+                  <span className="p5-pill orange"><AlertTriangle size={12} /> 上次异常：{googleStatus.lastError}</span>
+                )}
+              </div>
+            )}
+
+            {gSyncResult && (
+              <div className="p5-callout green">
+                <div className="p5-item-title">
+                  <Sparkles size={14} />
+                  本次 Gmail 同步结果：拉取 {gSyncResult.fetched} 封 · 新入库 {gSyncResult.imported} 封 · 跳过重复 {gSyncResult.duplicates} 封
+                </div>
+                <div className="p5-pill-row">
+                  {gSyncResult.studiosCreated > 0 && (
+                    <span className="p5-pill purple">自动建好 {gSyncResult.studiosCreated} 个工作室</span>
+                  )}
+                  {gSyncResult.calendarEvents > 0 && (
+                    <span className="p5-pill blue">同步 {gSyncResult.calendarEvents} 条 Google 日历日程</span>
+                  )}
+                  {gSyncResult.calendarWarning && (
+                    <span className="p5-pill orange">{gSyncResult.calendarWarning}</span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {(gSetupOpen ?? !(googleStatus?.configured ?? false)) && (
+              <form className="p5-google-setup" onSubmit={saveGoogleConfig}>
+                <div className="p5-google-steps">
+                  <div className="p5-item-title"><ShieldCheck size={14} /> 自部署 3 步开启 Sign in with Google（所有开源用户通用）</div>
+                  <ol className="p5-ol">
+                    <li>打开 Google Cloud Console → 启用 <strong>Gmail API</strong>（若需同步日历，同时启用 <strong>Google Calendar API</strong>）。</li>
+                    <li>在「凭据」新建 <strong>OAuth 客户端 ID（Web 应用）</strong>，把下方重定向 URI 原样添加到「已获授权的重定向 URI」：</li>
+                    <li>将生成的 <strong>Client ID</strong> 与 <strong>Client Secret</strong> 填到下方保存（或写入服务器 <code>.env</code> 的 <code>PCAS_GOOGLE_CLIENT_ID</code> / <code>PCAS_GOOGLE_CLIENT_SECRET</code>）。</li>
+                  </ol>
+                  <div className="p5-copy-uri">
+                    <code>{googleStatus?.redirectUri || `${window.location.origin}/v1/connectors/google/callback`}</code>
+                    <Button type="button" size="sm" onClick={() => void copyRedirectURI()}>
+                      <Copy size={13} /> 复制 URI
+                    </Button>
+                  </div>
+                </div>
+
+                {googleStatus?.envConfigured && (
+                  <p className="p5-tiny">
+                    当前检测到服务端环境变量 <code>PCAS_GOOGLE_CLIENT_ID / SECRET</code> 已生效（环境变量优先于页面配置）。
+                  </p>
+                )}
+
+                <div className="p5-row-2">
+                  <label className="p5-field">
+                    <span>Google OAuth Client ID</span>
+                    <input
+                      value={gClientId}
+                      onChange={(e) => setGClientId(e.target.value)}
+                      placeholder="1234567890-xxxx.apps.googleusercontent.com"
+                      disabled={googleStatus?.envConfigured}
+                    />
+                  </label>
+                  <label className="p5-field">
+                    <span>Google OAuth Client Secret</span>
+                    <input
+                      type="password"
+                      value={gClientSecret}
+                      onChange={(e) => setGClientSecret(e.target.value)}
+                      placeholder={googleStatus?.secretConfigured ? '已安全保存在服务端（留空保持不变）' : 'GOCSPX-...'}
+                      disabled={googleStatus?.envConfigured}
+                    />
+                  </label>
+                </div>
+
+                <div className="p5-row-2">
+                  <label className="p5-field">
+                    <span>Gmail 筛选条件（标准 Gmail 搜索语法）</span>
+                    <input
+                      value={gQuery}
+                      onChange={(e) => setGQuery(e.target.value)}
+                      placeholder="newer_than:30d -category:promotions -category:social"
+                    />
+                  </label>
+                  <div className="p5-field" style={{ justifyContent: 'flex-end' }}>
+                    <span>&nbsp;</span>
+                    <div className="p5-row" style={{ justifyContent: 'flex-end' }}>
+                      <Button type="submit" variant="primary" size="sm" disabled={gBusy}>
+                        {gBusy ? '保存中…' : '保存 Google 配置'}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              </form>
+            )}
+          </section>
+
           <div className="p5-grid-2">
             {/* Email Auto-Studio Card */}
             <section className="p5-channel-card">

@@ -12,25 +12,28 @@ import (
 // Usage is the usage record of one model call. References contain identity
 // only, never text.
 type Usage struct {
-	DurationMS      *int64
-	Tier            string
-	OwnerID         memory.ID
-	ID              memory.ID
-	At              time.Time
-	Purpose         string
-	AgentID         string
-	Model           string
-	InputTokens     int
-	OutputTokens    int
-	InputEstimated  bool
-	OutputEstimated bool
-	CostEstimated   bool
-	Cost            float64
-	TurnID          string
-	RunID           string
-	JobID           string
-	MemoryRefs      []memory.Ref
-	Plan            json.RawMessage
+	DurationMS        *int64
+	Tier              string
+	OwnerID           memory.ID
+	ID                memory.ID
+	At                time.Time
+	Purpose           string
+	AgentID           string
+	Model             string
+	InputTokens       int
+	CachedInputTokens int
+	CacheWriteTokens  int
+	OutputTokens      int
+	InputEstimated    bool
+	OutputEstimated   bool
+	CostEstimated     bool
+	Cost              float64
+	CacheSavings      float64
+	TurnID            string
+	RunID             string
+	JobID             string
+	MemoryRefs        []memory.Ref
+	Plan              json.RawMessage
 }
 
 // InteractivePolicy is the execution policy of the calls of an admitted

@@ -53,15 +53,18 @@ type Configuration struct {
 	Transcription string     `json:"transcription_provider"`
 }
 type Result struct {
-	DurationMS      *int64 // nil means no invocation was made or duration is unknown.
-	Text            string
-	Searches        []string
-	Cost            float64
-	InputTokens     int
-	OutputTokens    int
-	InputEstimated  bool
-	OutputEstimated bool
-	CostEstimated   bool
+	DurationMS        *int64 // nil means no invocation was made or duration is unknown.
+	Text              string
+	Searches          []string
+	Cost              float64
+	CacheSavings      float64
+	InputTokens       int
+	CachedInputTokens int
+	CacheWriteTokens  int
+	OutputTokens      int
+	InputEstimated    bool
+	OutputEstimated   bool
+	CostEstimated     bool
 }
 type Registry struct {
 	SettingsPath       string
@@ -236,7 +239,31 @@ func (p Provider) Reserve(input string) float64 {
 	// UTF-8 bytes bound text tokens conservatively, including request framing.
 	return (float64(len(input)+4096)*in + float64(p.MaxOutput)*out) / 1e6
 }
+
+// cachePricingFactors returns the input-rate multiplier for cached reads and
+// cache writes. Anthropic discounts cache reads by 90% (0.10x) and charges
+// 1.25x for cache creation; OpenAI/Responses/Codex discount cached reads by 75%
+// (0.25x) with 1.0x writes.
+func (p Provider) cachePricingFactors() (readFactor, writeFactor float64) {
+	if p.Protocol == "anthropic" {
+		return 0.10, 1.25
+	}
+	return 0.25, 1.0
+}
+
 func (p Provider) account(result Result, input string, image *Image) Result {
+	if result.InputTokens < 0 {
+		result.InputTokens = 0
+	}
+	if result.OutputTokens < 0 {
+		result.OutputTokens = 0
+	}
+	if result.CachedInputTokens < 0 {
+		result.CachedInputTokens = 0
+	}
+	if result.CacheWriteTokens < 0 {
+		result.CacheWriteTokens = 0
+	}
 	if result.InputTokens == 0 {
 		result.InputTokens = len([]rune(input))
 		if image != nil {
@@ -248,8 +275,24 @@ func (p Provider) account(result Result, input string, image *Image) Result {
 		result.OutputTokens = len([]rune(result.Text))
 		result.OutputEstimated = true
 	}
+	if result.CachedInputTokens > result.InputTokens {
+		result.CachedInputTokens = result.InputTokens
+	}
+	remaining := result.InputTokens - result.CachedInputTokens
+	if result.CacheWriteTokens > remaining {
+		result.CacheWriteTokens = remaining
+	}
+	uncached := result.InputTokens - result.CachedInputTokens - result.CacheWriteTokens
 	in, out, estimate := p.accountingRates()
-	result.Cost = (float64(result.InputTokens)*in + float64(result.OutputTokens)*out) / 1e6
+	readFactor, writeFactor := p.cachePricingFactors()
+	inputCost := (float64(uncached)*in + float64(result.CachedInputTokens)*in*readFactor + float64(result.CacheWriteTokens)*in*writeFactor) / 1e6
+	grossInputCost := (float64(result.InputTokens) * in) / 1e6
+	savings := grossInputCost - inputCost
+	if savings < 0 {
+		savings = 0
+	}
+	result.CacheSavings = savings
+	result.Cost = inputCost + (float64(result.OutputTokens)*out)/1e6
 	result.CostEstimated = estimate || in+out > 0 && (result.InputEstimated || result.OutputEstimated)
 	return result
 }
@@ -352,7 +395,15 @@ func (r *Registry) generateProvider(ctx context.Context, p Provider, system, pro
 	}
 	if p.Protocol == "anthropic" {
 		path = "/messages"
-		body = map[string]any{"model": p.Model, "system": system, "messages": []any{map[string]string{"role": "user", "content": prompt}}, "max_tokens": p.MaxOutput}
+		var sysField any = system
+		if len(system) >= 2048 {
+			sysField = []any{map[string]any{
+				"type":          "text",
+				"text":          system,
+				"cache_control": map[string]string{"type": "ephemeral"},
+			}}
+		}
+		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]string{"role": "user", "content": prompt}}, "max_tokens": p.MaxOutput}
 	}
 	if image != nil {
 		switch p.Protocol {
@@ -381,16 +432,38 @@ func (r *Registry) generateProvider(ctx context.Context, p Provider, system, pro
 			Text string `json:"text"`
 		} `json:"content"`
 		Usage struct {
-			Prompt     int `json:"prompt_tokens"`
-			Completion int `json:"completion_tokens"`
-			Input      int `json:"input_tokens"`
-			Output     int `json:"output_tokens"`
+			Prompt              int `json:"prompt_tokens"`
+			Completion          int `json:"completion_tokens"`
+			Input               int `json:"input_tokens"`
+			Output              int `json:"output_tokens"`
+			CacheReadInput      int `json:"cache_read_input_tokens"`
+			CacheCreationInput  int `json:"cache_creation_input_tokens"`
+			PromptTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"prompt_tokens_details"`
+			InputTokensDetails struct {
+				CachedTokens int `json:"cached_tokens"`
+			} `json:"input_tokens_details"`
 		} `json:"usage"`
 	}
 	if err := r.call(ctx, p, path, body, &result); err != nil {
 		return p.account(Result{}, system+prompt, image), err
 	}
-	out := Result{InputTokens: max(result.Usage.Input, result.Usage.Prompt), OutputTokens: max(result.Usage.Output, result.Usage.Completion)}
+	inputTokens := max(result.Usage.Input, result.Usage.Prompt)
+	cachedTokens := max(result.Usage.PromptTokensDetails.CachedTokens, result.Usage.InputTokensDetails.CachedTokens)
+	cacheWriteTokens := 0
+	if p.Protocol == "anthropic" {
+		cachedTokens = max(cachedTokens, result.Usage.CacheReadInput)
+		cacheWriteTokens = max(0, result.Usage.CacheCreationInput)
+		// Anthropic reports uncached input_tokens separately from cache read/write tokens.
+		inputTokens = max(0, result.Usage.Input) + max(0, cachedTokens) + cacheWriteTokens
+	}
+	out := Result{
+		InputTokens:       inputTokens,
+		CachedInputTokens: cachedTokens,
+		CacheWriteTokens:  cacheWriteTokens,
+		OutputTokens:      max(result.Usage.Output, result.Usage.Completion),
+	}
 	if len(result.Choices) > 0 {
 		out.Text = result.Choices[0].Message.Content
 	}

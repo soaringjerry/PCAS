@@ -45,7 +45,10 @@ const activityDaySQL = `WITH calls AS (
         c.provider_id,c.model,c.prompt_name,c.usage_id,c.attempt_number,c.attempt_limit,c.recovery_state,c.recovery_reason,c.retry_of_id,
         c.actual_mode->'unsupportedFallback' AS fallback,
         c.actual_mode->>'applicationOutcome' AS app_outcome,c.actual_mode->>'applicationReason' AS app_reason,
-        coalesce(u.cost,CASE WHEN c.accounting_state='not_reserved' THEN 0 END) AS cost,coalesce(u.cost_estimated,false) AS cost_estimated,u.input_tokens,u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
+        coalesce(u.cost,CASE WHEN c.accounting_state='not_reserved' THEN 0 END) AS cost,coalesce(u.cost_estimated,false) AS cost_estimated,u.input_tokens,
+        coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0) AS cached_input_tokens,
+        coalesce((to_jsonb(u)->>'cache_savings')::numeric,0) AS cache_savings,
+        u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
         CASE WHEN c.accounting_state IN ('held','reserved','pending','failed') THEN b.reserved_cost END AS held,
         EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id) AS has_payload
  FROM model_calls c
@@ -53,21 +56,24 @@ const activityDaySQL = `WITH calls AS (
  LEFT JOIN background_usage b ON (b.owner_id,b.id)=(c.owner_id,c.reservation_id)
  WHERE c.owner_id=$1 AND c.created_at>=$2 AND c.created_at<$3
 ), unlinked AS (
- SELECT u.id,u.at,u.purpose,u.agent_id,u.model,u.cost,u.cost_estimated,u.input_tokens,u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
+ SELECT u.id,u.at,u.purpose,u.agent_id,u.model,u.cost,u.cost_estimated,u.input_tokens,
+        coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0) AS cached_input_tokens,
+        coalesce((to_jsonb(u)->>'cache_savings')::numeric,0) AS cache_savings,
+        u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
         coalesce(u.run_id,u.job_id,(SELECT t.request_id FROM desk_turns t WHERE t.owner_id=u.owner_id AND t.id=u.turn_id)) AS execution_id
  FROM model_usage u
  WHERE u.owner_id=$1 AND u.at>=$2 AND u.at<$3 AND NOT EXISTS(SELECT 1 FROM model_calls c WHERE c.owner_id=u.owner_id AND c.usage_id=u.id)
 ), events AS (
  SELECT at,'call' AS kind,id::text AS event_id,execution_id::text AS execution_id,root_execution_id::text AS root_execution_id,function_name AS function,outcome,
         stage AS summary,error_code AS reason,cost,cost IS NOT NULL AS cost_known,
-        jsonb_strip_nulls(jsonb_build_object('provider',provider_id,'model',model,'prompt',prompt_name,'usageId',usage_id,'accounting',accounting_state,'inputTokens',input_tokens,'outputTokens',output_tokens,
+        jsonb_strip_nulls(jsonb_build_object('provider',provider_id,'model',model,'prompt',prompt_name,'usageId',usage_id,'accounting',accounting_state,'inputTokens',input_tokens,'cachedInputTokens',NULLIF(cached_input_tokens,0),'cacheSavings',NULLIF(cache_savings,0),'outputTokens',output_tokens,
           'durationMs',duration_ms,'costEstimated',NULLIF(cost_estimated,false),'heldReservation',held,'retryOf',retry_of_id,'cause',causation_id,'unsupportedFallback',fallback,
           'attempt',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_number END,'attemptLimit',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_limit END,
           'recoveryState',NULLIF(recovery_state,'active'),'recoveryReason',NULLIF(recovery_reason,''),'applicationOutcome',app_outcome,'applicationReason',NULLIF(app_reason,''),'hasPayload',NULLIF(has_payload,false))) AS evidence
  FROM calls
  UNION ALL
  SELECT at,'usage',id::text,execution_id::text,execution_id::text,purpose,'recorded','','no_call_record',cost,true,
-        jsonb_strip_nulls(jsonb_build_object('provider',agent_id,'model',model,'inputTokens',input_tokens,'outputTokens',output_tokens,'durationMs',duration_ms,'costEstimated',NULLIF(cost_estimated,false)))
+        jsonb_strip_nulls(jsonb_build_object('provider',agent_id,'model',model,'inputTokens',input_tokens,'cachedInputTokens',NULLIF(cached_input_tokens,0),'cacheSavings',NULLIF(cache_savings,0),'outputTokens',output_tokens,'durationMs',duration_ms,'costEstimated',NULLIF(cost_estimated,false)))
  FROM unlinked
  UNION ALL
  SELECT a.created_at,'action',a.id::text,t.request_id::text,t.request_id::text,a.source,
@@ -94,8 +100,8 @@ const activityDaySQL = `WITH calls AS (
         jsonb_strip_nulls(jsonb_build_object('claim',d.claim_id,'claimVersion',d.claim_version,'class',d.class,'item',d.item_id,'action',d.action_id))
  FROM date_tidy_checks d WHERE d.owner_id=$1 AND d.created_at>=$2 AND d.created_at<$3
 ), invocations AS (
- SELECT function_name AS function,outcome,cost,cost_estimated,held,input_tokens,output_tokens FROM calls
- UNION ALL SELECT purpose,'recorded',cost,cost_estimated,NULL,input_tokens,output_tokens FROM unlinked
+ SELECT function_name AS function,outcome,cost,cost_estimated,held,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM calls
+ UNION ALL SELECT purpose,'recorded',cost,cost_estimated,NULL,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM unlinked
 ), page AS (
  SELECT * FROM events ORDER BY at,kind,event_id LIMIT $4 OFFSET $5
 )
@@ -112,13 +118,16 @@ SELECT jsonb_build_object(
  'kinds',coalesce((SELECT jsonb_object_agg(kind,n) FROM (SELECT kind,count(*) AS n FROM events GROUP BY kind) k),'{}'::jsonb),
  'cost',jsonb_build_object(
    'settled',coalesce((SELECT sum(cost) FROM invocations),0),
+   'cacheSavings',coalesce((SELECT sum(cache_savings) FROM invocations),0),
+   'cachedInputTokens',coalesce((SELECT sum(cached_input_tokens) FROM invocations),0),
+   'totalInputTokens',coalesce((SELECT sum(input_tokens) FROM invocations),0),
    'invocations',(SELECT count(*) FROM invocations),
    'estimatedCostInvocations',(SELECT count(*) FROM invocations WHERE cost_estimated),
    'unknownCostInvocations',(SELECT count(*) FROM invocations WHERE cost IS NULL),
    'heldReservations',coalesce((SELECT sum(held) FROM invocations),0),
-   'byFunction',coalesce((SELECT jsonb_agg(jsonb_build_object('function',function,'invocations',n,'returned',returned,'settled',settled,'unknownCost',unknown,'inputTokens',input,'outputTokens',output) ORDER BY settled DESC,function)
-     FROM (SELECT function,count(*) AS n,count(*) FILTER(WHERE outcome IN ('returned','recorded')) AS returned,coalesce(sum(cost),0) AS settled,count(*) FILTER(WHERE cost IS NULL) AS unknown,
-                  coalesce(sum(input_tokens),0) AS input,coalesce(sum(output_tokens),0) AS output FROM invocations GROUP BY function) f),'[]'::jsonb)))`
+   'byFunction',coalesce((SELECT jsonb_agg(jsonb_build_object('function',function,'invocations',n,'returned',returned,'settled',settled,'cacheSavings',saved,'unknownCost',unknown,'inputTokens',input,'cachedInputTokens',cached,'outputTokens',output) ORDER BY settled DESC,function)
+     FROM (SELECT function,count(*) AS n,count(*) FILTER(WHERE outcome IN ('returned','recorded')) AS returned,coalesce(sum(cost),0) AS settled,coalesce(sum(cache_savings),0) AS saved,count(*) FILTER(WHERE cost IS NULL) AS unknown,
+                  coalesce(sum(input_tokens),0) AS input,coalesce(sum(cached_input_tokens),0) AS cached,coalesce(sum(output_tokens),0) AS output FROM invocations GROUP BY function) f),'[]'::jsonb)))`
 
 // DayActivity returns one local day of the owner's recorded work. An empty
 // date selects the current local day.

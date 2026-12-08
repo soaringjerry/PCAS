@@ -236,6 +236,54 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
     proposalState = 'undone'
     return route.fulfill({ json: mockProposal() })
   })
+  await page.route((url) => url.pathname === '/v1/workspace/knowledge/audit/ai', (route) =>
+    route.fulfill({
+      json: {
+        report: {
+          metrics: {
+            score: 84,
+            totalEntities: 4,
+            connectedEntities: 4,
+            orphanEntities: 0,
+            hierarchyLinks: 1,
+            crossTypeDuplicates: 0,
+            genericLabels: 1,
+            hiddenEntities: 0,
+          },
+          pending: [
+            mockProposal(),
+            {
+              id: 'prop-ai-1',
+              action: 'reparent',
+              sourceEntityId: 'e-person-1',
+              sourceName: '林栖',
+              sourceKind: 'person',
+              sourceCount: 2,
+              targetEntityId: 'e-proj-1',
+              targetName: '画册工作室',
+              targetKind: 'project',
+              targetCount: 2,
+              payload: { relationType: 'works_on' },
+              reason: '林栖与画册工作室的核心记忆高度绑定，建议建立项目协作归属',
+              confidence: 0.91,
+              origin: 'llm_curator',
+              state: 'pending',
+              createdAt: at,
+            },
+          ],
+          applied: [],
+          dismissed: 0,
+        },
+        added: 1,
+        provider: 'fast-model',
+        model: 'gpt-test-mini',
+        inputTokens: 1800,
+        outputTokens: 190,
+        cost: 0.0021,
+        durationMs: 920,
+      },
+    }),
+  )
   await page.route((url) => url.pathname === '/v1/workspace/knowledge/node', (route) => {
     const key = new URL(route.request().url()).searchParams.get('key') ?? ''
     const data = dossiers[key]
@@ -253,13 +301,15 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
   await expect(page.getByRole('img', { name: '全景交互知识图谱' })).toBeVisible()
   await expect(page.locator('.gkg-node')).toHaveCount(4)
 
-  // Open Ontology Governance Console -> apply split-by-source proposal -> undo cleanly!
+  // Open Ontology Governance Console -> trigger AI Deep Audit -> apply split-by-source proposal -> undo cleanly!
   await page.getByRole('button', { name: /智能整理/ }).click()
   const modal = page.getByRole('dialog', { name: '图谱智能整理台' })
   await expect(modal).toBeVisible()
   await expect(modal).toContainText('PSY2041')
   await expect(modal).toContainText('SCI1000')
-  await modal.getByRole('button', { name: '应用', exact: true }).click()
+  await modal.getByRole('button', { name: /AI 深度巡检/ }).click()
+  await expect(modal).toContainText('AI 深度发现')
+  await modal.getByRole('button', { name: '应用', exact: true }).first().click()
   await modal.getByRole('button', { name: /已执行/ }).click()
   await expect(modal.getByRole('button', { name: '一键撤销' })).toBeVisible()
   await modal.getByRole('button', { name: '一键撤销' }).click()

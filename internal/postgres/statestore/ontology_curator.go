@@ -1884,3 +1884,207 @@ func execSetHiddenTx(ctx context.Context, tx pgx.Tx, owner, entityID string, hid
 	}
 	return snap, nil
 }
+
+// -----------------------------------------------------------------------------
+// Compact Digest Reader & LLM Proposal Persistence (Zero Model Calls in Storage)
+// -----------------------------------------------------------------------------
+
+var _ workspace.OntologyDigestStore = (*State)(nil)
+
+func trimRunes(s string, maxLen int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\n", " "), "\r", " "))
+	r := []rune(s)
+	if len(r) <= maxLen {
+		return s
+	}
+	return string(r[:maxLen]) + "…"
+}
+
+func (s *State) ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxEntities int) (workspace.OntologyDigest, error) {
+	out := workspace.OntologyDigest{Entities: []workspace.OntologyDigestEntity{}}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	if maxEntities <= 0 || maxEntities > 120 {
+		maxEntities = 85
+	}
+	owner := string(scope.OwnerID)
+
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		entities, claims, _, existingParent, err := loadOntologySnapshotTx(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+
+		byKind := map[string][]*auditEntity{}
+		for _, e := range entities {
+			if e.hidden || len(e.claims) == 0 || e.kind == "organization" {
+				continue
+			}
+			byKind[e.kind] = append(byKind[e.kind], e)
+		}
+		for k := range byKind {
+			sort.Slice(byKind[k], func(i, j int) bool {
+				if len(byKind[k][i].claims) != len(byKind[k][j].claims) {
+					return len(byKind[k][i].claims) > len(byKind[k][j].claims)
+				}
+				return byKind[k][i].name < byKind[k][j].name
+			})
+		}
+
+		picked := []*auditEntity{}
+		pickedSet := map[string]bool{}
+		take := func(kind string, quota int) {
+			for i := 0; i < len(byKind[kind]) && i < quota && len(picked) < maxEntities; i++ {
+				e := byKind[kind][i]
+				if !pickedSet[e.id] {
+					pickedSet[e.id] = true
+					picked = append(picked, e)
+				}
+			}
+		}
+		// Give priority to ALL areas and ALL projects (courses/studios/assignments), then people, places, topics.
+		take("area", 12)
+		take("project", 45)
+		take("person", 14)
+		take("place", 8)
+		take("topic", maxEntities-len(picked))
+
+		for i, e := range picked {
+			item := workspace.OntologyDigestEntity{
+				N:        i + 1,
+				EntityID: e.id,
+				Kind:     e.kind,
+				Name:     e.name,
+				Count:    len(e.claims),
+			}
+			if pid := existingParent[e.id]; pid != "" {
+				if p := entities[pid]; p != nil {
+					item.CurrentParent = p.name
+				}
+			}
+			// Collect up to 3 concise sample memory texts and 2 distinct conversation titles.
+			cids := make([]string, 0, len(e.claims))
+			for cid := range e.claims {
+				cids = append(cids, cid)
+			}
+			sort.Strings(cids)
+			titleSeen := map[string]bool{}
+			for _, cid := range cids {
+				cl := claims[cid]
+				if cl == nil {
+					continue
+				}
+				if len(item.Samples) < 3 && strings.TrimSpace(cl.text) != "" {
+					item.Samples = append(item.Samples, trimRunes(cl.text, 85))
+				}
+				if len(item.Titles) < 2 && strings.TrimSpace(cl.srcTitle) != "" {
+					t := trimRunes(cl.srcTitle, 48)
+					if !titleSeen[t] {
+						titleSeen[t] = true
+						item.Titles = append(item.Titles, t)
+					}
+				}
+				if len(item.Samples) >= 3 && len(item.Titles) >= 2 {
+					break
+				}
+			}
+			out.Entities = append(out.Entities, item)
+		}
+		return nil
+	})
+	return out, err
+}
+
+func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope, items []workspace.OntologyLLMProposalInput) (int, error) {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return 0, err
+	}
+	if len(items) == 0 {
+		return 0, nil
+	}
+	owner := string(scope.OwnerID)
+	added := 0
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := kernel.OwnerLock(ctx, tx, scope.OwnerID); err != nil {
+			return err
+		}
+		for _, it := range items {
+			if !memory.ID(it.SourceEntityID).Valid() {
+				continue
+			}
+			if it.TargetEntityID != "" && !memory.ID(it.TargetEntityID).Valid() {
+				continue
+			}
+			var payload workspace.OntologyProposalPayload
+			var dedupe string
+			var tgtArg any
+			switch it.Action {
+			case "reparent":
+				if it.TargetEntityID == "" || it.TargetEntityID == it.SourceEntityID {
+					continue
+				}
+				rel := it.RelationType
+				if !validRelationType(rel) {
+					rel = "belongs_to"
+				}
+				payload.RelationType = rel
+				dedupe = fmt.Sprintf("llm:reparent:%s->%s", it.SourceEntityID, it.TargetEntityID)
+				tgtArg = it.TargetEntityID
+			case "merge":
+				if it.TargetEntityID == "" || it.TargetEntityID == it.SourceEntityID {
+					continue
+				}
+				dedupe = fmt.Sprintf("llm:merge:%s->%s", it.SourceEntityID, it.TargetEntityID)
+				tgtArg = it.TargetEntityID
+			case "retype":
+				if !validEntityKind(it.NewType) {
+					continue
+				}
+				payload.NewType = it.NewType
+				dedupe = fmt.Sprintf("llm:retype:%s->%s", it.SourceEntityID, it.NewType)
+			default:
+				continue
+			}
+			rawPayload, err := json.Marshal(payload)
+			if err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, `
+INSERT INTO entity_curation_proposals
+  (owner_id, id, dedupe_key, action, source_entity_id, target_entity_id, payload, reason, confidence, origin, state)
+VALUES ($1, $2, $3, $4, $5::uuid, $6::uuid, $7::jsonb, $8, $9, 'llm_curator', 'pending')
+ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
+				owner, string(memory.NewID()), dedupe, it.Action, it.SourceEntityID, tgtArg, rawPayload, it.Reason, it.Confidence)
+			if err != nil {
+				return err
+			}
+			if tag.RowsAffected() > 0 {
+				added++
+			}
+		}
+		return nil
+	})
+	return added, err
+}
+
+func (s *State) RecordOntologyAIUsage(ctx context.Context, scope memory.Scope, rec workspace.OntologyUsageRecord) error {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return err
+	}
+	owner := string(scope.OwnerID)
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := ensureOwnerTx(ctx, tx, owner); err != nil {
+			return err
+		}
+		uid := string(memory.NewID())
+		_, err := tx.Exec(ctx, `
+INSERT INTO model_usage
+  (owner_id, id, at, purpose, agent_id, model, input_tokens, output_tokens, cost, memory_refs, tier, input_estimated, output_estimated, cost_estimated, duration_ms)
+VALUES ($1, $2::uuid, now(), 'organize', $3, $4, $5, $6, $7, '[]'::jsonb, 'light', $8, $9, $10, $11)`,
+			owner, uid, kernel.NullString(rec.ProviderID), rec.Model,
+			rec.InputTokens, rec.OutputTokens, rec.Cost,
+			rec.InputEstimated, rec.OutputEstimated, rec.CostEstimated, rec.DurationMS)
+		return err
+	})
+}

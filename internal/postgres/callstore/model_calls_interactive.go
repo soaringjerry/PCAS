@@ -91,7 +91,7 @@ type InteractiveCallRow struct {
 
 func interactiveBinding(r modelcall.Request) (string, error) {
 	p, ok := r.Policy.(InteractiveCallPolicy)
-	if !ok || !r.OwnerID.Valid() || !r.ExecutionID.Valid() || !r.RootExecutionID.Valid() || !memory.ID(p.Token).Valid() || p.Origin == "" || p.AgentID == "" || r.ProviderID == "" || r.ContextBuilderVersion == "" || p.Usage.JobID != "" || !json.Valid(r.Prompt) || (p.Kind != "secretary" && p.Kind != "deputy") {
+	if !ok || !r.OwnerID.Valid() || !r.ExecutionID.Valid() || !r.RootExecutionID.Valid() || !memory.ID(p.Token).Valid() || p.Origin == "" || p.AgentID == "" || r.ProviderID == "" || r.ContextBuilderVersion == "" || p.Usage.JobID != "" || !json.Valid(r.Prompt) || (p.Kind != "secretary" && p.Kind != "deputy" && p.Kind != "ontology") {
 		return "", memory.ErrInvalid
 	}
 	if p.Kind == "secretary" && (len(p.RequestHash) != sha256.Size || p.Origin != fmt.Sprintf("%x", p.RequestHash)) {
@@ -160,6 +160,8 @@ func interactiveFence(ctx context.Context, tx pgx.Tx, r modelcall.Request) error
 	var err error
 	if p.Kind == "secretary" {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM desk_turn_order WHERE owner_id=$1 AND request_id=$2 AND creator_id=$3 AND request_hash=$4 AND status='pending' AND expires_at>clock_timestamp())`, string(r.OwnerID), string(r.ExecutionID), p.Token, p.RequestHash).Scan(&allowed)
+	} else if p.Kind == "ontology" {
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_owners WHERE owner_id=$1)`, string(r.OwnerID)).Scan(&allowed)
 	} else {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM agent_runs WHERE owner_id=$1 AND id=$2 AND lease_token=$3 AND document->>'createdAt'=$4 AND status='running' AND lease_until>clock_timestamp() AND agent_id=$5 AND thing_id=$6)`, string(r.OwnerID), string(r.ExecutionID), p.Token, p.Origin, p.AgentID, p.ThingID).Scan(&allowed)
 	}

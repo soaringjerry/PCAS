@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -32,6 +33,28 @@ func (s *Server) ontologyRoutes(mux *http.ServeMux) {
 		refresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
 		return mgr.AuditOntology(r.Context(), scope, refresh)
 	}))
+
+	if aiAuditor, hasAI := s.options.Workspace.(workspace.OntologyAIAuditor); hasAI {
+		mux.HandleFunc("POST /v1/workspace/knowledge/audit/ai", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+			if !scope.IsOwner {
+				s.fail(w, memory.ErrForbidden)
+				return
+			}
+			out, err := aiAuditor.AuditOntologyWithAI(r.Context(), scope)
+			if err != nil {
+				if errors.Is(err, workspace.ErrOntologyAIUnavailable) {
+					writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+						"error":   "provider_unavailable",
+						"message": "当前未配置可用的生产 AI 模型，请先在「接入 / 设置」配置模型",
+					})
+					return
+				}
+				s.fail(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
+		}))
+	}
 
 	mux.HandleFunc("POST /v1/workspace/knowledge/proposals/{id}/apply", ownerAction(func(r *http.Request, scope memory.Scope) (any, error) {
 		return mgr.ApplyOntologyProposal(r.Context(), scope, r.PathValue("id"))

@@ -69,6 +69,17 @@ export interface OntologyAuditReport {
   dismissed: number
 }
 
+interface OntologyAIAuditResult {
+  report: OntologyAuditReport
+  added: number
+  provider: string
+  model: string
+  inputTokens: number
+  outputTokens: number
+  cost: number
+  durationMs: number
+}
+
 const KIND_LABELS: Record<string, { label: string; color: string }> = {
   area: { label: '领域', color: '#16a34a' },
   project: { label: '工作室', color: '#0071e3' },
@@ -112,6 +123,7 @@ export function OntologyCuratorModal({
 }) {
   const [report, setReport] = useState<OntologyAuditReport | null>(null)
   const [loading, setLoading] = useState(false)
+  const [aiBusy, setAiBusy] = useState(false)
   const [busyId, setBusyId] = useState('')
   const [batchBusy, setBatchBusy] = useState(false)
   const [tab, setTab] = useState<'pending' | 'applied'>('pending')
@@ -212,7 +224,7 @@ export function OntologyCuratorModal({
     try {
       const res = await api<{ applied: number; skipped: number }>('/v1/workspace/knowledge/proposals/apply-batch', {
         method: 'POST',
-        body: JSON.stringify({ minConfidence: 0.88, actions: ['split_by_source', 'merge', 'reparent'] }),
+        body: JSON.stringify({ minConfidence: 0.88, actions: ['split_by_source', 'merge', 'reparent', 'retype'] }),
       })
       setToast(`已一键应用 ${res.applied} 条高置信度结构整理，图谱已实时刷新（均支持随时撤销）`)
       await loadAudit(true)
@@ -224,9 +236,36 @@ export function OntologyCuratorModal({
     }
   }
 
+  const runAIDeepAudit = async () => {
+    setAiBusy(true)
+    setError('')
+    setToast('')
+    try {
+      const res = await api<OntologyAIAuditResult>('/v1/workspace/knowledge/audit/ai', {
+        method: 'POST',
+      })
+      setReport(res.report)
+      const tok = res.inputTokens + res.outputTokens
+      const costStr = res.cost > 0 ? ` · $${res.cost.toFixed(4)}` : ''
+      const tokStr = tok > 0 ? ` · ${tok} tokens` : ''
+      setToast(
+        res.added > 0
+          ? `AI 深度巡检完成（${res.model || res.provider}${tokStr}${costStr}）：新发现 ${res.added} 条语义层级/同义合并建议，请按需勾选应用`
+          : `AI 深度巡检完成（${res.model || res.provider}${tokStr}${costStr}）：当前语义结构已非常规整，未发现新的高置信度结构问题`,
+      )
+      onMutated()
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setAiBusy(false)
+    }
+  }
+
   const pendingList = (report?.pending ?? []).filter((p) => actionFilter === 'all' || p.action === actionFilter)
   const highConfCount = (report?.pending ?? []).filter(
-    (p) => p.confidence >= 0.88 && (p.action === 'split_by_source' || p.action === 'merge' || p.action === 'reparent'),
+    (p) =>
+      p.confidence >= 0.88 &&
+      (p.action === 'split_by_source' || p.action === 'merge' || p.action === 'reparent' || p.action === 'retype'),
   ).length
 
   const metrics = report?.metrics
@@ -243,7 +282,7 @@ export function OntologyCuratorModal({
             <div>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>记忆图谱智能整理台</h2>
               <p className="small muted" style={{ margin: '2px 0 0' }}>
-                0 令牌实时扫描 · 按对话来源精准拆分泛化标签、建立父子层级、合并跨类型重复 · 100% 不删记忆且随时可撤销
+                快速规则扫描 + 单次轻量 AI 深度语义巡检（最优质价比）· 按对话拆分、细化课程父子层级、合并同义重复 · 100% 可随时撤销
               </p>
             </div>
           </div>
@@ -278,11 +317,19 @@ export function OntologyCuratorModal({
               </div>
             </div>
             <div className="gkg-health-actions">
-              <Button size="sm" onClick={() => void loadAudit(true)} disabled={loading}>
-                <RefreshCw size={13} /> 重新扫描
+              <Button size="sm" onClick={() => void loadAudit(true)} disabled={loading || aiBusy}>
+                <RefreshCw size={13} /> 快速扫描
+              </Button>
+              <Button
+                size="sm"
+                onClick={() => void runAIDeepAudit()}
+                disabled={aiBusy || loading}
+                title="消耗约 1 次轻量调用，用线上生产 AI 深度识别课程子作业归属、语义同义词与错放类型"
+              >
+                <Sparkles size={13} /> {aiBusy ? 'AI 巡检中…' : 'AI 深度巡检'}
               </Button>
               {highConfCount > 0 && (
-                <Button size="sm" variant="primary" onClick={() => void applyHighConfidence()} disabled={batchBusy}>
+                <Button size="sm" variant="primary" onClick={() => void applyHighConfidence()} disabled={batchBusy || aiBusy}>
                   <Check size={13} /> 一键应用高置信度 ({highConfCount})
                 </Button>
               )}
@@ -378,6 +425,7 @@ export function OntologyCuratorModal({
                             </>
                           )}
                           <span className="gkg-conf-badge">{Math.round(p.confidence * 100)}% 置信</span>
+                          {p.origin === 'llm_curator' && <span className="gkg-ai-badge">AI 深度发现</span>}
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
                           <Button size="sm" variant="primary" disabled={busyId === p.id} onClick={() => void applyOne(p)}>

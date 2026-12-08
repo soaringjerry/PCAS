@@ -111,10 +111,106 @@ func TestRouterNormalizesRolesValidatesPinsAndBlocksCloudSSRF(t *testing.T) {
 	}
 
 	// Background stage names ("organize", "ontology", "extraction") normalize to background role.
-	for _, stage := range []string{"organize", "ontology", "extraction"} {
+	for _, stage := range []string{"organize", "ontology", "extraction", "archivist", "scout", "butler", "auditor"} {
 		dec := reg.SelectProvider(SelectionRequest{Role: stage})
 		if dec.ProviderID != "local-ollama" {
 			t.Fatalf("expected stage %q to normalize to background -> local-ollama, got %+v", stage, dec)
 		}
+	}
+}
+
+func TestRouterPreferredTierAndPromptCacheStickiness(t *testing.T) {
+	reg := &Registry{
+		SettingsPath: filepath.Join(t.TempDir(), "model-settings.json"),
+		Config:       Configuration{},
+	}
+
+	for _, p := range []PoolProvider{
+		{
+			ID: "local-free", Name: "Local Qwen", Protocol: "openai", BaseURL: "http://127.0.0.1:11434/v1",
+			Model: "qwen2.5:14b", Tier: "local", Local: true, CostMode: "free", Enabled: true,
+		},
+		{
+			ID: "fast-a", Name: "Fast Cheap", Protocol: "openai", BaseURL: "https://api.fast-a.example/v1",
+			APIKey: "sk-fa", Model: "gpt-4o-mini", Tier: "fast", InputPrice: 1, OutputPrice: 2, CostMode: "paid", Enabled: true,
+		},
+		{
+			ID: "balanced-a", Name: "Balanced A", Protocol: "openai", BaseURL: "https://api.bal-a.example/v1",
+			APIKey: "sk-ba", Model: "claude-sonnet-4", Tier: "balanced", InputPrice: 10, OutputPrice: 30, CostMode: "paid", Enabled: true,
+		},
+		{
+			ID: "balanced-b", Name: "Balanced B", Protocol: "openai", BaseURL: "https://api.bal-b.example/v1",
+			APIKey: "sk-bb", Model: "gpt-4.1", Tier: "balanced", InputPrice: 12, OutputPrice: 36, CostMode: "paid", Enabled: true,
+		},
+		{
+			ID: "reason-pro", Name: "Reason Pro", Protocol: "openai", BaseURL: "https://api.reason.example/v1",
+			APIKey: "sk-rp", Model: "o3-pro", Tier: "reasoning", InputPrice: 40, OutputPrice: 120, CostMode: "paid", Enabled: true,
+		},
+	} {
+		if _, err := reg.SavePoolProvider(p); err != nil {
+			t.Fatalf("SavePoolProvider(%s) failed: %v", p.ID, err)
+		}
+	}
+
+	if _, err := reg.SaveRoutingPolicy(RoutingPolicy{
+		AutoEnabled:           true,
+		BudgetDowngradePct:    80,
+		PreferLocalBackground: true,
+	}); err != nil {
+		t.Fatalf("SaveRoutingPolicy failed: %v", err)
+	}
+
+	// 1. Explicit PreferredTier picks exact tier even for a background role.
+	dec := reg.SelectProvider(SelectionRequest{Role: "archivist", RoleKey: "archivist", PreferredTier: "reasoning"})
+	if dec.ProviderID != "reason-pro" || dec.Tier != "reasoning" || dec.StickyUsed {
+		t.Fatalf("expected reasoning tier -> reason-pro, got %+v", dec)
+	}
+
+	// 2. Cache stickiness: balanced-b is slightly pricier than balanced-a,
+	//    but because this role already has a hot prompt cache on balanced-b,
+	//    stickiness keeps it on balanced-b so prefix caching stays warm.
+	sticky := reg.SelectProvider(SelectionRequest{
+		Role:             "secretary",
+		RoleKey:          "secretary",
+		PreferredTier:    "balanced",
+		StickyProviderID: "balanced-b",
+	})
+	if sticky.ProviderID != "balanced-b" || !sticky.StickyUsed {
+		t.Fatalf("expected cache stickiness to keep balanced-b, got %+v", sticky)
+	}
+
+	// 3. Changing PreferredTier cleanly breaks stickiness and switches to the new tier.
+	upgraded := reg.SelectProvider(SelectionRequest{
+		Role:             "shop:11111111-1111-1111-1111-111111111111",
+		RoleKey:          "shop:11111111-1111-1111-1111-111111111111",
+		PreferredTier:    "reasoning",
+		StickyProviderID: "balanced-b",
+	})
+	if upgraded.ProviderID != "reason-pro" || upgraded.StickyUsed {
+		t.Fatalf("expected tier upgrade to break stickiness -> reason-pro, got %+v", upgraded)
+	}
+
+	// 4. Budget redline ALWAYS overrides both PreferredTier and StickyProviderID.
+	downgraded := reg.SelectProvider(SelectionRequest{
+		Role:              "deputy",
+		RoleKey:           "deputy",
+		PreferredTier:     "reasoning",
+		StickyProviderID:  "reason-pro",
+		BudgetUtilization: 0.90,
+	})
+	if downgraded.ProviderID != "local-free" || downgraded.StickyUsed {
+		t.Fatalf("expected budget redline downgrade to local-free, got %+v", downgraded)
+	}
+
+	// 5. Manual role provider pin wins over tier & stickiness.
+	pinned := reg.SelectProvider(SelectionRequest{
+		Role:             "secretary",
+		RoleKey:          "secretary",
+		ManualProviderID: "fast-a",
+		PreferredTier:    "reasoning",
+		StickyProviderID: "balanced-b",
+	})
+	if pinned.ProviderID != "fast-a" || pinned.StickyUsed {
+		t.Fatalf("expected manual role pin fast-a, got %+v", pinned)
 	}
 }

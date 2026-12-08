@@ -226,6 +226,21 @@ export function ObserveOrdersTab() {
                           <div className="waybill-hop-meta">
                             <span>{formatTimestamp(hop.at, tz)}</span>
                             {hop.model && <code>{hop.model}</code>}
+                            {hop.routingTier && (
+                              <span
+                                className="order-cache-tag"
+                                title={hop.routingReason || undefined}
+                                style={{
+                                  background: hop.routingSticky
+                                    ? 'color-mix(in srgb, var(--blue) 12%, transparent)'
+                                    : 'var(--fill)',
+                                  color: hop.routingSticky ? 'var(--blue)' : 'var(--label-2)',
+                                }}
+                              >
+                                {hop.routingTier}
+                                {hop.routingSticky ? ' · 缓存粘性' : ''}
+                              </span>
+                            )}
                             {hop.durationMs != null && <span>{formatDurationMs(hop.durationMs)}</span>}
                             {hop.inputTokens ? (
                               <span>
@@ -250,6 +265,11 @@ export function ObserveOrdersTab() {
                               </button>
                             )}
                           </div>
+                          {hop.routingReason && (
+                            <div className="small muted" style={{ marginTop: 2 }}>
+                              路由决策：{hop.routingReason}
+                            </div>
+                          )}
                         </li>
                       )
                     })}

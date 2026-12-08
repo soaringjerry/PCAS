@@ -198,6 +198,9 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
               <option value="fast">Fast · 极速低价</option>
               <option value="local">Local · 本地零费隐私</option>
             </select>
+            <span className="small muted">
+              由单一模型网关自动生效，同角色优先粘性复用上次模型以吃满 Prompt 缓存折扣；预算触发红线时自动降级。
+            </span>
           </div>
         </div>
 

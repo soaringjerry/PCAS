@@ -151,6 +151,9 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
  coalesce((to_jsonb(u)->>'cache_savings')::double precision, 0),
  coalesce(c.usage_id::text, ''),
  EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id),
+ coalesce(c.actual_mode->>'routingTier', ''),
+ coalesce(c.actual_mode->>'routingReason', ''),
+ coalesce((c.actual_mode->>'routingSticky')::boolean, false),
  c.created_at
  FROM model_calls c
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
@@ -162,7 +165,7 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 			for callRows.Next() {
 				var c orders.RawCall
 				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode,
-					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.At); err != nil {
+					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.RoutingTier, &c.RoutingReason, &c.RoutingSticky, &c.At); err != nil {
 					callRows.Close()
 					return err
 				}

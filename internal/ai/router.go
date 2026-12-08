@@ -67,6 +67,9 @@ type RoutingPolicy struct {
 // SelectionRequest describes a task needing a model provider.
 type SelectionRequest struct {
 	Role              string  `json:"role"` // secretary, deputy, background, private
+	RoleKey           string  `json:"role_key,omitempty"`
+	PreferredTier     string  `json:"preferred_tier,omitempty"` // fast, balanced, reasoning, local
+	StickyProviderID  string  `json:"sticky_provider_id,omitempty"`
 	BudgetUtilization float64 `json:"budget_utilization,omitempty"`
 	RequireSearch     bool    `json:"require_search,omitempty"`
 	RequireVision     bool    `json:"require_vision,omitempty"`
@@ -78,12 +81,14 @@ type SelectionRequest struct {
 // SelectionDecision is the transparent, observable routing outcome.
 type SelectionDecision struct {
 	Role            string `json:"role"`
+	RoleKey         string `json:"role_key,omitempty"`
 	ProviderID      string `json:"provider_id"`
 	ProviderName    string `json:"provider_name"`
 	Model           string `json:"model"`
 	Tier            string `json:"tier"`
 	Local           bool   `json:"local"`
 	Reason          string `json:"reason"`
+	StickyUsed      bool   `json:"sticky_used,omitempty"`
 	FallbackUsed    bool   `json:"fallback_used"`
 	CandidatesCount int    `json:"candidates_count"`
 }
@@ -299,12 +304,15 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 
 func normalizeRoutingRole(raw string) string {
 	role := strings.ToLower(strings.TrimSpace(raw))
+	if strings.HasPrefix(role, "shop:") {
+		return "deputy"
+	}
 	switch role {
 	case "", "secretary":
 		return "secretary"
 	case "deputy":
 		return "deputy"
-	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview":
+	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview", "archivist", "scout", "butler", "auditor", "selfcheck":
 		return "background"
 	case "private":
 		return "private"
@@ -313,9 +321,19 @@ func normalizeRoutingRole(raw string) string {
 	}
 }
 
+func normalizePreferredTier(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "fast", "balanced", "reasoning", "local":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return ""
+	}
+}
+
 func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider, req SelectionRequest) SelectionDecision {
 	role := normalizeRoutingRole(req.Role)
-	out := SelectionDecision{Role: role}
+	preferredTier := normalizePreferredTier(req.PreferredTier)
+	out := SelectionDecision{Role: role, RoleKey: strings.TrimSpace(req.RoleKey)}
 
 	// Collect all available text-generation candidates.
 	var candidates []Provider
@@ -331,13 +349,14 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		return out
 	}
 
-	pick := func(p Provider, reason string, fallback bool) SelectionDecision {
+	pick := func(p Provider, reason string, fallback, sticky bool) SelectionDecision {
 		out.ProviderID = p.ID
 		out.ProviderName = p.Name
 		out.Model = p.Model
 		out.Tier = inferProviderTier(p)
 		out.Local = p.Local
 		out.Reason = reason
+		out.StickyUsed = sticky
 		out.FallbackUsed = fallback
 		return out
 	}
@@ -354,7 +373,11 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	// 1. Explicit manual override wins if available.
 	if req.ManualProviderID != "" && req.ManualProviderID != "auto" {
 		if p, ok := findByID(candidates, req.ManualProviderID); ok {
-			return pick(p, "按用户手动指定模型执行", false)
+			reason := "按用户手动指定模型执行"
+			if out.RoleKey != "" {
+				reason = "按角色说明书指定的固定模型执行"
+			}
+			return pick(p, reason, false, false)
 		}
 	}
 
@@ -396,31 +419,109 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 			}
 			return pool[i].ID < pool[j].ID
 		})
-		return pick(pool[0], fmt.Sprintf("当日预算使用已达 %.0f%%（阈值 %d%%），自动降级至低成本/本地模型", req.BudgetUtilization*100, policy.BudgetDowngradePct), fallback)
+		return pick(pool[0], fmt.Sprintf("当日预算使用已达 %.0f%%（阈值 %d%%），自动降级至低成本/本地模型", req.BudgetUtilization*100, policy.BudgetDowngradePct), fallback, false)
 	}
 
-	// 4. Role-specific pin in RoutingPolicy (honored when it satisfies active capability filters).
-	var pinned string
-	switch role {
-	case "secretary":
-		pinned = policy.SecretaryProvider
-	case "deputy":
-		pinned = policy.DeputyProvider
-	case "background":
-		pinned = policy.BackgroundProvider
-	case "private":
-		pinned = policy.PrivateProvider
-	}
-	if pinned != "" && pinned != "auto" {
-		if p, ok := findByID(pool, pinned); ok {
-			return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), fallback)
+	// 4. Role-specific pin in RoutingPolicy (honored when no explicit role preferredTier overrides it).
+	if preferredTier == "" {
+		var pinned string
+		switch role {
+		case "secretary":
+			pinned = policy.SecretaryProvider
+		case "deputy":
+			pinned = policy.DeputyProvider
+		case "background":
+			pinned = policy.BackgroundProvider
+		case "private":
+			pinned = policy.PrivateProvider
+		}
+		if pinned != "" && pinned != "auto" {
+			if p, ok := findByID(pool, pinned); ok {
+				return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), fallback, false)
+			}
 		}
 	}
 
-	// 5. Score candidates by role preference & cost efficiency.
+	// 5. Prompt-cache stickiness: reuse this role's recent provider when it is still
+	// healthy in the capability-filtered pool and matches any configured preferredTier.
+	if stickyID := strings.TrimSpace(req.StickyProviderID); stickyID != "" && stickyID != "auto" {
+		if p, ok := findByID(pool, stickyID); ok {
+			stickyTier := inferProviderTier(p)
+			if preferredTier == "" || stickyTier == preferredTier {
+				reason := fmt.Sprintf("同角色缓存粘性：沿用上次命中的 %s 档模型，保持 Prompt 缓存热命中", stickyTier)
+				if preferredTier != "" {
+					reason = fmt.Sprintf("按角色岗位档位（%s）并保持缓存粘性，持续复用 Prompt 缓存前缀", preferredTier)
+				}
+				if fallback {
+					reason += "（部分能力约束已自动回退）"
+				}
+				return pick(p, reason, fallback, true)
+			}
+		}
+	}
+
+	// 6. Score candidates by explicit preferredTier (if set) or role preference & cost efficiency.
 	score := func(p Provider) int {
 		tier := inferProviderTier(p)
 		s := 0
+		if preferredTier != "" {
+			switch preferredTier {
+			case "reasoning":
+				switch tier {
+				case "reasoning":
+					s += 100
+				case "balanced":
+					s += 65
+				case "local":
+					s += 35
+				case "fast":
+					s += 20
+				}
+			case "balanced":
+				switch tier {
+				case "balanced":
+					s += 100
+				case "fast":
+					s += 60
+				case "reasoning":
+					s += 55
+				case "local":
+					s += 35
+				}
+			case "fast":
+				switch tier {
+				case "fast":
+					s += 100
+				case "local":
+					s += 75
+				case "balanced":
+					s += 45
+				case "reasoning":
+					s += 15
+				}
+			case "local":
+				switch tier {
+				case "local":
+					s += 100
+				case "fast":
+					s += 55
+				case "balanced":
+					s += 30
+				case "reasoning":
+					s += 10
+				}
+			}
+			if role == "deputy" && (p.Search || p.Protocol == "codex") {
+				s += 10
+			}
+			if role == "secretary" && (p.Protocol == "codex" || p.Protocol == "siwc") {
+				s += 12
+			}
+			if req.PreferLocal && p.Local {
+				s += 35
+			}
+			return s
+		}
 		switch role {
 		case "background":
 			if policy.PreferLocalBackground && p.Local {
@@ -497,32 +598,42 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	})
 
 	chosen := pool[0]
+	chosenTier := inferProviderTier(chosen)
 	var reason string
-	switch role {
-	case "background":
-		if chosen.Local || chosen.CostMode == "free" {
-			reason = "后台记忆整理自动优先本地/免费模型，零 Token 消耗"
+	if preferredTier != "" {
+		if chosenTier == preferredTier {
+			reason = fmt.Sprintf("按角色岗位档位（%s）自动路由，兼顾质量与缓存复用", preferredTier)
 		} else {
-			reason = fmt.Sprintf("后台高频整理自动选用轻量高性价比档（%s）控成本", inferProviderTier(chosen))
-		}
-	case "deputy":
-		reason = fmt.Sprintf("副手深度起草/规划自动选用强能力档（%s）保障质量", inferProviderTier(chosen))
-	case "private":
-		if chosen.Local {
-			reason = "隐私/本地场景自动路由至本地模型，数据不出本机"
-		} else if chosen.Uncensored {
-			reason = "隐私/无审查场景自动匹配无审查模型"
-		} else {
-			reason = "未配置本地/无审查模型，自动回退至当前可用主力模型"
+			reason = fmt.Sprintf("岗位偏好 %s 档暂不可用，已平滑回退至 %s 档模型", preferredTier, chosenTier)
 			fallback = true
 		}
-	default:
-		reason = fmt.Sprintf("日常秘书对话自动匹配均衡响应档（%s）", inferProviderTier(chosen))
+	} else {
+		switch role {
+		case "background":
+			if chosen.Local || chosen.CostMode == "free" {
+				reason = "后台记忆整理自动优先本地/免费模型，零 Token 消耗"
+			} else {
+				reason = fmt.Sprintf("后台高频整理自动选用轻量高性价比档（%s）控成本", chosenTier)
+			}
+		case "deputy":
+			reason = fmt.Sprintf("副手深度起草/规划自动选用强能力档（%s）保障质量", chosenTier)
+		case "private":
+			if chosen.Local {
+				reason = "隐私/本地场景自动路由至本地模型，数据不出本机"
+			} else if chosen.Uncensored {
+				reason = "隐私/无审查场景自动匹配无审查模型"
+			} else {
+				reason = "未配置本地/无审查模型，自动回退至当前可用主力模型"
+				fallback = true
+			}
+		default:
+			reason = fmt.Sprintf("日常秘书对话自动匹配均衡响应档（%s）", chosenTier)
+		}
 	}
 	if fallback && !strings.Contains(reason, "回退") {
 		reason += "（部分能力约束已自动回退）"
 	}
-	return pick(chosen, reason, fallback)
+	return pick(chosen, reason, fallback, false)
 }
 
 func roleLabel(role string) string {

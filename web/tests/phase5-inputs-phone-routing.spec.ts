@@ -192,6 +192,8 @@ test('Phase 5 home shows library arrival suggestion & calendar conflict pill, an
 
   // Verify Sign in with Google Gmail card: save OAuth credentials and enable Google Sign-in button.
   await expect(page.getByRole('heading', { name: /Gmail 一键授权接入/ })).toBeVisible()
+  await expect(page.getByText('同步 Google 日历', { exact: true })).toBeVisible()
+  await expect(page.getByText('作业邮件自动建工作室', { exact: true })).toBeVisible()
   const googleSignInBtn = page.getByRole('button', { name: /使用 Google 登录并连接 Gmail/ })
   await expect(googleSignInBtn).toBeDisabled()
   await page.getByPlaceholder(/apps\.googleusercontent\.com/).fill('123456-demo.apps.googleusercontent.com')

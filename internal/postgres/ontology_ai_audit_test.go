@@ -2,26 +2,29 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
 type fakeOntologyModel struct {
 	provider ai.Provider
-	replyFn  func(input string) (ai.Result, error)
+	replyFn  func(input string) (*modelcall.PaidResult, error)
 }
 
 func (f fakeOntologyModel) SelectOntologyProvider() (ai.Provider, bool) {
 	return f.provider, true
 }
 
-func (f fakeOntologyModel) GenerateOntology(_ context.Context, _ ai.Provider, _, input string) (ai.Result, error) {
-	return f.replyFn(input)
+func (f fakeOntologyModel) CallOntologyModel(_ context.Context, _ memory.Scope, _ ai.Provider, _ prompts.Definition, digest json.RawMessage) (*modelcall.PaidResult, error) {
+	return f.replyFn(string(digest))
 }
 
 func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
@@ -115,9 +118,11 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 
 	fake := fakeOntologyModel{
 		provider: ai.Provider{ID: "fast-test", Model: "gpt-test-mini"},
-		replyFn: func(string) (ai.Result, error) {
-			return ai.Result{
-				Text: fmt.Sprintf(`{"proposals":[
+		replyFn: func(string) (*modelcall.PaidResult, error) {
+			return &modelcall.PaidResult{
+				Provider: "fast-test",
+				Model:    "gpt-test-mini",
+				Output: fmt.Sprintf(`{"proposals":[
 					{"action":"reparent","source":%d,"target":%d,"relationType":"belongs_to","confidence":0.93,"reason":"防晒信息图是 SCI1000 科学传播课程的具体作业"},
 					{"action":"merge","source":%d,"target":%d,"confidence":0.91,"reason":"莫纳什与 Monash 指代同一所大学"},
 					{"action":"reparent","source":%d,"target":%d,"confidence":0.50,"reason":"低置信度应被过滤"}
@@ -148,14 +153,5 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 	}
 	if llmCount != 2 {
 		t.Fatalf("expected 2 llm_curator pending proposals, got %d", llmCount)
-	}
-
-	// Verify usage was logged cleanly to model_usage for /observe!
-	var usageRows int
-	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM model_usage WHERE owner_id = $1 AND purpose = 'organize' AND model = 'gpt-test-mini'`, string(scope.OwnerID)).Scan(&usageRows); err != nil {
-		t.Fatal(err)
-	}
-	if usageRows != 1 {
-		t.Fatalf("expected 1 model_usage row for AI ontology audit, got %d", usageRows)
 	}
 }

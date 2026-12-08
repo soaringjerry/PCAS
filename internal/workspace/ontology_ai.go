@@ -9,6 +9,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/prompts"
 )
 
@@ -74,34 +75,33 @@ type OntologyDigestStore interface {
 	RecordOntologyAIUsage(ctx context.Context, scope memory.Scope, rec OntologyUsageRecord) error
 }
 
-// OntologyModelSelector abstracts provider selection & invocation for domain testability.
+// OntologyModelSelector abstracts provider selection & gateway invocation for domain testability.
 type OntologyModelSelector interface {
 	SelectOntologyProvider() (ai.Provider, bool)
-	GenerateOntology(ctx context.Context, p ai.Provider, system, input string) (ai.Result, error)
+	CallOntologyModel(ctx context.Context, scope memory.Scope, p ai.Provider, instructions prompts.Definition, digestJSON json.RawMessage) (*modelcall.PaidResult, error)
 }
 
-type registryOntologyModels struct {
-	reg *ai.Registry
+type gatewayOntologyModels struct {
+	reg     *ai.Registry
+	gateway *modelcall.Gateway
 }
 
-// NewRegistryOntologyModels adapts *ai.Registry (including Phase 5 Multi-Model Router)
-// to OntologyModelSelector.
-func NewRegistryOntologyModels(reg *ai.Registry) OntologyModelSelector {
-	return registryOntologyModels{reg: reg}
+// NewGatewayOntologyModels adapts *ai.Registry + *modelcall.Gateway so every
+// ontology AI call goes through the canonical gateway with full call & usage journaling.
+func NewGatewayOntologyModels(reg *ai.Registry, gateway *modelcall.Gateway) OntologyModelSelector {
+	return gatewayOntologyModels{reg: reg, gateway: gateway}
 }
 
-func (r registryOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
-	if r.reg == nil {
+func (r gatewayOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
+	if r.reg == nil || r.gateway == nil {
 		return ai.Provider{}, false
 	}
-	// Prefer the configured Multi-Model Router decision for "organize" (best cost/quality ratio!).
 	decision := r.reg.SelectProvider(ai.SelectionRequest{Role: "organize"})
 	if decision.ProviderID != "" {
 		if p, ok := r.reg.Get(decision.ProviderID); ok && r.reg.Available(p.ID) {
 			return p, true
 		}
 	}
-	// Fall back to the extraction model, then any available text provider.
 	if extID := r.reg.ExtractionID(); extID != "" {
 		if p, ok := r.reg.Get(extID); ok && r.reg.Available(p.ID) {
 			return p, true
@@ -115,8 +115,33 @@ func (r registryOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
 	return ai.Provider{}, false
 }
 
-func (r registryOntologyModels) GenerateOntology(ctx context.Context, p ai.Provider, system, input string) (ai.Result, error) {
-	return r.reg.Generate(ctx, p.ID, system, input)
+func (r gatewayOntologyModels) CallOntologyModel(ctx context.Context, scope memory.Scope, p ai.Provider, instructions prompts.Definition, digestJSON json.RawMessage) (*modelcall.PaidResult, error) {
+	execID := memory.NewID()
+	token := memory.NewID()
+	req := modelcall.Request{
+		OwnerID:               scope.OwnerID,
+		ExecutionID:           execID,
+		RootExecutionID:       execID,
+		Function:              "organize",
+		Stage:                 "answer",
+		ProviderID:            p.ID,
+		Instructions:          instructions,
+		ModeFallback:          true,
+		ContextBuilderVersion: "ontology-audit-v1",
+		Prompt:                digestJSON,
+		ModelInput:            string(digestJSON),
+		Policy: modelcall.InteractivePolicy{
+			Kind:    "ontology",
+			Token:   string(token),
+			Origin:  time.Now().UTC().Format(time.RFC3339Nano),
+			AgentID: p.ID,
+			Usage: modelcall.Usage{
+				Purpose: "organize",
+				Tier:    "light",
+			},
+		},
+	}
+	return r.gateway.Call(modelcall.Timed(ctx, "organize"), req)
 }
 
 var ErrOntologyAIUnavailable = errors.New("ontology_ai_provider_unavailable")
@@ -165,27 +190,16 @@ func RunOntologyAIAudit(
 		return out, err
 	}
 
-	// 3. Single production AI call with registered prompt.
+	// 3. Single production AI call through modelcall.Gateway with registered prompt & full /observe journaling.
 	started := time.Now()
-	res, err := models.GenerateOntology(ctx, provider, prompts.Must("ontology-audit").Text(), string(digestBytes))
+	paid, err := models.CallOntologyModel(ctx, scope, provider, prompts.Must("ontology-audit"), digestBytes)
 	durMS := time.Since(started).Milliseconds()
 	if err != nil {
 		return out, err
 	}
-	_ = store.RecordOntologyAIUsage(ctx, scope, OntologyUsageRecord{
-		ProviderID:      provider.ID,
-		Model:           provider.Model,
-		InputTokens:     res.InputTokens,
-		OutputTokens:    res.OutputTokens,
-		Cost:            res.Cost,
-		DurationMS:      durMS,
-		InputEstimated:  res.InputEstimated,
-		OutputEstimated: res.OutputEstimated,
-		CostEstimated:   res.CostEstimated,
-	})
 
 	// 4. Strictly parse & validate AI proposals against digest indices.
-	parsed := ParseOntologyAIOutput(res.Text, digest.Entities)
+	parsed := ParseOntologyAIOutput(paid.Output, digest.Entities)
 	added := 0
 	if len(parsed) > 0 {
 		added, err = store.SaveLLMOntologyProposals(ctx, scope, parsed)
@@ -202,10 +216,13 @@ func RunOntologyAIAudit(
 	out.Report = refreshed
 	out.Added = added
 	out.Provider = provider.ID
-	out.Model = provider.Model
-	out.InputTokens = res.InputTokens
-	out.OutputTokens = res.OutputTokens
-	out.Cost = res.Cost
+	out.Model = paid.Model
+	if out.Model == "" {
+		out.Model = provider.Model
+	}
+	out.InputTokens = paid.InputTokens
+	out.OutputTokens = paid.OutputTokens
+	out.Cost = paid.Cost
 	out.DurationMS = durMS
 	return out, nil
 }

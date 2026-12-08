@@ -107,9 +107,9 @@ func (a *Application) Execute(ctx context.Context, scope memory.Scope, in worksp
 }
 
 // AuditOntologyWithAI runs the 0-token structural audit plus one compact
-// production-AI semantic pass through the configured model pool / router.
+// production-AI semantic pass through the configured model gateway & router.
 func (a *Application) AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (workspace.OntologyAIAuditResult, error) {
-	return workspace.RunOntologyAIAudit(ctx, scope, a.Store.Store, workspace.NewRegistryOntologyModels(a.Models))
+	return workspace.RunOntologyAIAudit(ctx, scope, a.Store.Store, workspace.NewGatewayOntologyModels(a.Models, Gateway(a.Store)))
 }
 
 // RunAgents runs the deputy's queued work until ctx ends.

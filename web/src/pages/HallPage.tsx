@@ -3,12 +3,14 @@ import { Link } from 'react-router'
 import {
   ArrowUpRight,
   BellRing,
+  BookOpen,
   CalendarClock,
   Check,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   CircleHelp,
+  Compass,
   FolderKanban,
   Lightbulb,
   ListChecks,
@@ -16,9 +18,13 @@ import {
   Plus,
   Repeat,
   Sparkles,
+  User,
   X,
 } from 'lucide-react'
+import { OrderTrackerStrip } from '../components/OrderTrackerStrip'
 import { SideSheet } from '../components/Overlay'
+import { RoleBadge } from '../components/RoleBadge'
+import { ShopDirectory } from '../components/ShopDirectory'
 import { TimezoneHint } from '../components/TimezoneHint'
 import { Secretary } from '../components/Secretary'
 import { backgroundFeed, decisionQueue, firstRows, ideaNote, ideaWall, isDateRow, leadOf, projectCards, splitLate, todayColumn, todoOrder, type DateRow, type FeedItem, type NoticeRow as NoticeRowData, type TimeRow, type TodayColumn, type TodayRow } from '../domain/hall'
@@ -1000,6 +1006,71 @@ function ProactiveStrip() {
   )
 }
 
+function SituationBar() {
+  const { roster, situation, openPlaybook, openSituation } = useShell()
+  if (!situation && !roster) return null
+  return (
+    <section className="sit-bar" aria-label="此刻现场与前台总管">
+      <div className="sit-bar-pillars">
+        {roster?.frontDoor && (
+          <RoleBadge
+            role={{
+              key: roster.frontDoor.key,
+              name: roster.frontDoor.name,
+              title: roster.frontDoor.title,
+              color: roster.frontDoor.badgeColor,
+            }}
+            showTitle
+          />
+        )}
+        {situation && (
+          <>
+            <button
+              type="button"
+              className={`sit-chip${situation.who.pinned ? ' pinned' : ''}`}
+              title={`我是谁：${situation.who.summary}`}
+              onClick={openSituation}
+            >
+              <User size={13} />
+              <strong>我是谁</strong>
+              <span>{situation.who.summary}</span>
+            </button>
+            <button
+              type="button"
+              className={`sit-chip${situation.where.pinned ? ' pinned' : ''}`}
+              title={`我在哪：${situation.where.summary}`}
+              onClick={openSituation}
+            >
+              <MapPin size={13} />
+              <strong>我在哪</strong>
+              <span>{situation.where.summary}</span>
+            </button>
+            <button
+              type="button"
+              className={`sit-chip${situation.what.pinned ? ' pinned' : ''}`}
+              title={`我在干什么：${situation.what.summary}`}
+              onClick={openSituation}
+            >
+              <Compass size={13} />
+              <strong>在干什么</strong>
+              <span>{situation.what.summary}</span>
+            </button>
+          </>
+        )}
+      </div>
+      <div className="sit-bar-actions">
+        <button type="button" className="sit-action-btn" onClick={openSituation}>
+          调整现场
+        </button>
+        <button type="button" className="sit-action-btn" onClick={() => openPlaybook('secretary')}>
+          <BookOpen size={12} />
+          <span>岗位说明书</span>
+        </button>
+      </div>
+    </section>
+  )
+}
+
 export function HallPage() {
   const stacked = useStacked()
   const { state } = useStore()
@@ -1018,6 +1089,7 @@ export function HallPage() {
   return (
     <div className="hall">
       <TimezoneHint />
+      <SituationBar />
       <ProactiveStrip />
       <Desk
         compact={stacked}
@@ -1026,7 +1098,8 @@ export function HallPage() {
         projectCount={activeProjects}
         ideaCount={activeIdeas}
       />
-      {/* Balanced 5:7 editorial Bento layout: Left = Today + To-dos (action rail), Right = Projects + Ideas (portfolio rail). */}
+      <OrderTrackerStrip />
+      {/* Balanced 5:7 editorial Bento layout: Left = Today + To-dos (action rail), Right = Shops + Projects + Ideas (portfolio rail). */}
       <div className="hall-below">
         <div className="hall-left">
           {conflicts.length > 0 && (
@@ -1040,6 +1113,7 @@ export function HallPage() {
           <ProgressWall read={inProgress} />
         </div>
         <div className="hall-right">
+          <ShopDirectory />
           <ProjectWall />
           <IdeaWall />
         </div>

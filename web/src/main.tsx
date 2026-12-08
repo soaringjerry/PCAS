@@ -7,6 +7,7 @@ import { initTheme } from './domain/theme'
 import './styles/tokens.css'
 import './styles/app.css'
 import './styles/hall.css'
+import './styles/team-orders.css'
 
 initTheme()
 

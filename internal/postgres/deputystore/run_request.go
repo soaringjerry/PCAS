@@ -16,11 +16,13 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 // requestUnit is the storage of one run request in the transaction of the
@@ -134,4 +136,8 @@ func (u *requestUnit) Insert(ctx context.Context, run workspace.Run, status stri
 		}
 	}
 	return nil
+}
+
+func (u *requestUnit) ContextAnchor(ctx context.Context, projectID string) (roles.SituationPin, string, string, []string, error) {
+	return statestore.ReadContextAnchorTx(ctx, u.tx, u.scope.OwnerID, "deputy", projectID)
 }

@@ -379,7 +379,6 @@ func BuildOrders(raw RawData, filter Filter) Response {
 
 	frontDoor := makeBadge("secretary", raw.Overrides, "")
 	allOrders := make([]Order, 0, len(raw.Turns)+len(raw.Runs))
-	usedRuns := map[string]bool{}
 
 	// 1. Build Turn-based Orders (Front-Door Concierge Orders).
 	for _, turn := range raw.Turns {
@@ -564,9 +563,6 @@ func BuildOrders(raw RawData, filter Filter) Response {
 
 	// 2. Build Deputy Run Orders (Workshop specialist orders).
 	for _, run := range raw.Runs {
-		if usedRuns[run.ID] {
-			continue
-		}
 		calls := append([]RawCall(nil), callsByRoot[run.ID]...)
 		sort.Slice(calls, func(i, j int) bool { return calls[i].At.Before(calls[j].At) })
 		shopID, shopName, areaName := resolveShop(run.ThingID, raw.Items)

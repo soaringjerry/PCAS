@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 // HistoryTurns is the most secretary turns that one run is handed.
@@ -317,6 +318,19 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	// Derived copies carry input dependencies even when their source memories
 	// fall outside this run's text budget.
 	brief.Derived(artifactRefs)
+	anchorProjectID := item.ProjectID
+	if item.Kind == "project" {
+		anchorProjectID = item.ID
+	}
+	if anchorProvider, ok := u.(interface {
+		ContextAnchor(context.Context, string) (roles.SituationPin, string, string, []string, error)
+	}); ok {
+		if pin, place, roleName, standingRules, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID); aErr == nil {
+			if block := roles.FormatContextAnchor(pin, place, roleName, standingRules); block != "" {
+				brief.WriteString(block)
+			}
+		}
+	}
 	brief.Request(c.Prompt, c.Kind, plan.Recall || recall.TimeRelaxed)
 	run.ContextMemoryIDs = append(run.ContextMemoryIDs, brief.MemoryIDs...)
 	run.ContextVersions = uniqueRefs(append(run.ContextVersions, brief.Versions...))

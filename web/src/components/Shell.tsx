@@ -50,7 +50,7 @@ export function Shell() {
   const refreshRoster = useCallback(async () => {
     try {
       const next = await fetchApi<RosterResponse>('/v1/workspace/roles')
-      setRoster(next)
+      if (next?.frontDoor?.key && Array.isArray(next.core)) setRoster(next)
     } catch {
       // Optional enrichment; keep UI resilient when offline or unauthenticated.
     }
@@ -59,7 +59,7 @@ export function Shell() {
   const refreshSituation = useCallback(async () => {
     try {
       const next = await fetchApi<Situation>('/v1/workspace/situation')
-      setSituation(next)
+      if (next?.who && next?.where && next?.what && next?.cache) setSituation(next)
     } catch {
       // Optional enrichment.
     }
@@ -69,12 +69,12 @@ export function Shell() {
     let alive = true
     fetchApi<RosterResponse>('/v1/workspace/roles')
       .then((next) => {
-        if (alive) setRoster(next)
+        if (alive && next?.frontDoor?.key && Array.isArray(next.core)) setRoster(next)
       })
       .catch(() => {})
     fetchApi<Situation>('/v1/workspace/situation')
       .then((next) => {
-        if (alive) setSituation(next)
+        if (alive && next?.who && next?.where && next?.what && next?.cache) setSituation(next)
       })
       .catch(() => {})
     return () => {

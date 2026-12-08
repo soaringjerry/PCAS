@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, Package, RotateCcw, Store } from 'lucide-react'
 import { formatHitPct, formatYuan, type DeliveryOrder, type OrdersResponse } from '../domain/team'
@@ -16,21 +16,20 @@ export function OrderTrackerStrip() {
   const toast = useToast()
   const tz = state.settings.timezone ?? 'UTC'
   const [data, setData] = useState<OrdersResponse | null>(null)
+  const [refreshTick, setRefreshTick] = useState(0)
 
-  const load = useCallback(() => {
+  // Reload whenever workspace revision, runs, or undo actions change.
+  useEffect(() => {
     let alive = true
     api<OrdersResponse>('/v1/workspace/orders?limit=4')
       .then((res) => {
-        if (alive) setData(res)
+        if (alive && Array.isArray(res?.orders) && res?.summary) setData(res)
       })
       .catch(() => {})
     return () => {
       alive = false
     }
-  }, [])
-
-  // Reload whenever workspace revision or runs change so new orders appear immediately.
-  useEffect(() => load(), [load, state.revision, state.runs.length, state.tasks.length])
+  }, [refreshTick, state.revision, state.runs.length, state.tasks.length])
 
   const orders = data?.orders ?? []
   if (orders.length === 0) return null
@@ -41,7 +40,7 @@ export function OrderTrackerStrip() {
     const ok = await undo(undoable.id)
     if (ok) {
       toast.show(`订单 ${ord.orderCode} 已退单撤销`)
-      load()
+      setRefreshTick((n) => n + 1)
     }
   }
 

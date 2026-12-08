@@ -74,7 +74,7 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 	if limit <= 0 || limit > 100 {
 		limit = 40
 	}
-	fetchLimit := min(120, limit*2)
+	fetchLimit := min(120, max(limit*3, 40))
 	owner := string(scope.OwnerID)
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
@@ -200,9 +200,31 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 			actRows.Close()
 		}
 
-		// 5. Work item -> shop/area lookup table.
+		// 5. Work item -> shop/area lookup table (scoped only to active projects & referenced items).
+		refItemSet := map[string]struct{}{}
+		for _, t := range raw.Turns {
+			if memory.ID(t.ThingID).Valid() {
+				refItemSet[t.ThingID] = struct{}{}
+			}
+		}
+		for _, r := range raw.Runs {
+			if memory.ID(r.ThingID).Valid() {
+				refItemSet[r.ThingID] = struct{}{}
+			}
+		}
+		for _, a := range raw.Actions {
+			for _, id := range a.ItemIDs {
+				if memory.ID(id).Valid() {
+					refItemSet[id] = struct{}{}
+				}
+			}
+		}
+		refItemIDs := make([]string, 0, len(refItemSet))
+		for id := range refItemSet {
+			refItemIDs = append(refItemIDs, id)
+		}
 		itemRows, err := tx.Query(ctx, `SELECT id::text, title, kind, coalesce(project_id::text,'')
- FROM work_items WHERE owner_id=$1`, owner)
+ FROM work_items WHERE owner_id=$1 AND (kind='project' OR id = ANY($2::uuid[]))`, owner, refItemIDs)
 		if err != nil {
 			return err
 		}

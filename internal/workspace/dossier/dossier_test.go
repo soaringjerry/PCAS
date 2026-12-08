@@ -70,3 +70,30 @@ func TestBuildDossierPopulatesAllSixElementsCleanly(t *testing.T) {
 		t.Fatalf("unexpected Outcome: %+v", d.Outcome)
 	}
 }
+
+func TestBuildDossierSelectsNewestUndoableActionRegardlessOfInputOrder(t *testing.T) {
+	now := time.Date(2026, 12, 8, 15, 0, 0, 0, time.UTC)
+	olderID := string(memory.NewID())
+	newerID := string(memory.NewID())
+	undoneNewestID := string(memory.NewID())
+	undoneAt := now.Add(-1 * time.Minute)
+
+	d := BuildDossier(RawDossierData{
+		ItemID:    string(memory.NewID()),
+		Kind:      "task",
+		Title:     "逆序撤销测试",
+		Status:    "todo",
+		CreatedAt: now.Add(-3 * time.Hour),
+		UpdatedAt: now,
+		// Deliberately pass actions in ascending order with a newer undone action at the end.
+		Actions: []orders.RawAction{
+			{ID: olderID, Source: "desk", Summary: "第一步", CreatedAt: now.Add(-2 * time.Hour)},
+			{ID: newerID, Source: "desk", Summary: "第二步", CreatedAt: now.Add(-1 * time.Hour)},
+			{ID: undoneNewestID, Source: "desk", Summary: "第三步(已撤销)", CreatedAt: now.Add(-5 * time.Minute), UndoneAt: &undoneAt},
+		},
+	}, time.UTC, now)
+
+	if d.Outcome.UndoableActionID != newerID {
+		t.Fatalf("expected newest undoable action %s, got %s", newerID, d.Outcome.UndoableActionID)
+	}
+}

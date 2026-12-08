@@ -898,4 +898,12 @@
   .waybill-body {
     grid-template-columns: 1fr;
   }
+  .obs-tabs {
+    max-width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  .order-cards-grid {
+    grid-template-columns: 1fr;
+  }
 }

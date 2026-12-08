@@ -12,10 +12,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/httpapi"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/orders"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
@@ -203,5 +205,104 @@ func TestRolesAndSituationPersistenceIsolationHTTPAndSecretaryAnchor(t *testing.
 	close(errs)
 	for e := range errs {
 		t.Fatalf("concurrent upsert error: %v", e)
+	}
+}
+
+func TestSingleGatewayRoleTierRoutingAndCacheStickinessEndToEnd(t *testing.T) {
+	store := testStore(t)
+	ctx := context.Background()
+	scope := owner()
+
+	var balancedHits, reasonHits int
+	balancedSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		balancedHits++
+		secretaryModelReply(w, `{"reply":"来自均衡模型","used":[],"links":[],"show":[],"remember":false,"missingKeyInfo":false,"actions":[],"ask":null}`)
+	}))
+	defer balancedSrv.Close()
+	reasonSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		reasonHits++
+		secretaryModelReply(w, `{"reply":"来自高阶推理模型","used":[],"links":[],"show":[],"remember":false,"missingKeyInfo":false,"actions":[],"ask":null}`)
+	}))
+	defer reasonSrv.Close()
+
+	reg := &ai.Registry{
+		HTTP: balancedSrv.Client(),
+		Config: ai.Configuration{
+			Extraction: "balanced-main",
+			Providers: []ai.Provider{
+				{ID: "balanced-main", Name: "Balanced Main", Protocol: "openai", BaseURL: balancedSrv.URL, Model: "claude-sonnet-4", Tier: "balanced", MaxOutput: 4096, InputPerMillion: 10, OutputPerMillion: 30},
+				{ID: "reason-pro", Name: "Reason Pro", Protocol: "openai", BaseURL: reasonSrv.URL, Model: "o3-pro", Tier: "reasoning", MaxOutput: 4096, InputPerMillion: 40, OutputPerMillion: 120},
+			},
+		},
+	}
+	store.SetModels(reg)
+	workspaceCommand(t, store, scope, workspace.Command{
+		Type: "addProject",
+		Name: "路由验证门店",
+	})
+
+	// Pin secretary role preferredTier = "reasoning" via role_profiles.
+	upd, err := roles.ValidateUpdate("secretary", roles.UpdateInput{
+		CustomName:    "阿序",
+		BadgeColor:    "#2563eb",
+		PreferredTier: "reasoning",
+	})
+	if err != nil {
+		t.Fatalf("ValidateUpdate: %v", err)
+	}
+	if err := store.UpsertRoleProfile(ctx, scope, upd); err != nil {
+		t.Fatalf("UpsertRoleProfile: %v", err)
+	}
+
+	// Turn 1: should route through the single gateway to reason-pro (non-sticky first hit).
+	if _, err := store.DeskTurn(ctx, scope, workspace.DeskTurnRequest{
+		RequestID: string(memory.NewID()),
+		Text:      "第一轮测试路由",
+	}); err != nil {
+		t.Fatalf("DeskTurn 1: %v", err)
+	}
+	// Turn 2: should stick to reason-pro with routingSticky=true!
+	if _, err := store.DeskTurn(ctx, scope, workspace.DeskTurnRequest{
+		RequestID: string(memory.NewID()),
+		Text:      "第二轮测试缓存粘性",
+	}); err != nil {
+		t.Fatalf("DeskTurn 2: %v", err)
+	}
+
+	if balancedHits != 0 || reasonHits != 2 {
+		t.Fatalf("expected balancedHits=0 reasonHits=2, got balanced=%d reason=%d", balancedHits, reasonHits)
+	}
+
+	// Verify /v1/workspace/orders exposes routingTier, routingReason, and routingSticky!
+	auth := multiTokenAuth{tokens: map[string]memory.Scope{"tok": scope}}
+	srv := httpapi.New(store, store, auth, store.Ping, slog.New(slog.NewTextHandler(io.Discard, nil)), httpapi.Options{Workspace: store, Models: reg})
+	req := httptest.NewRequest(http.MethodGet, "/v1/workspace/orders?limit=10", nil)
+	req.Header.Set("Authorization", "Bearer tok")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /v1/workspace/orders status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var resp orders.Response
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Orders) < 2 {
+		t.Fatalf("expected at least 2 orders, got %d", len(resp.Orders))
+	}
+	// Orders are newest-first: resp.Orders[0] is Turn 2 (sticky), resp.Orders[1] is Turn 1 (first tier match).
+	var foundSticky, foundReason bool
+	for _, ord := range resp.Orders {
+		for _, hop := range ord.Hops {
+			if hop.Model == "o3-pro" && hop.RoutingTier == "reasoning" && hop.RoutingReason != "" {
+				foundReason = true
+				if hop.RoutingSticky {
+					foundSticky = true
+				}
+			}
+		}
+	}
+	if !foundReason || !foundSticky {
+		t.Fatalf("expected orders to expose routingTier=reasoning, routingReason, and routingSticky=true; got %+v", resp.Orders)
 	}
 }

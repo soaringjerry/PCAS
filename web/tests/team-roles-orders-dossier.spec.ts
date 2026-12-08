@@ -225,6 +225,9 @@ async function mountTeamAndOrders(page: Page) {
             callId: CALL_ID,
             usageId: 'usage-1',
             hasPayload: true,
+            routingTier: 'balanced',
+            routingReason: '按角色岗位档位（balanced）并保持缓存粘性，持续复用 Prompt 缓存前缀',
+            routingSticky: true,
           },
         ],
         receipt: {
@@ -484,6 +487,8 @@ test('named team playbooks, situational anchor, delivery orders, shops, and 6-el
   await page.goto('/observe?tab=orders')
   await expect(page.getByText('综合 Prompt 缓存命中')).toBeVisible()
   await expect(page.getByText('结算小票 · Cache Receipt')).toBeVisible()
+  await expect(page.getByText('balanced · 缓存粘性')).toBeVisible()
+  await expect(page.getByText(/路由决策：按角色岗位档位/)).toBeVisible()
   await expect(page.getByText('-¥0.07')).toBeVisible()
   await page.getByRole('button', { name: /查看完整包裹/ }).click()
   await expect(page.getByText('此刻现场锚点：主图书馆 3F')).toBeVisible()

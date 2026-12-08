@@ -120,6 +120,9 @@ export interface OrderLogisticsHop {
   callId?: string
   usageId?: string
   hasPayload?: boolean
+  routingTier?: string
+  routingReason?: string
+  routingSticky?: boolean
 }
 
 export interface OrderCostReceipt {

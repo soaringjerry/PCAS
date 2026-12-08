@@ -46,7 +46,32 @@ type preparedCall struct {
 	mode           map[string]any
 }
 
+func applyRoutingMode(mode map[string]any, routing *modelcall.RoutingDecision) {
+	if routing == nil || mode == nil {
+		return
+	}
+	if routing.RoleKey != "" {
+		mode["routingRole"] = routing.RoleKey
+	}
+	if routing.Tier != "" {
+		mode["routingTier"] = routing.Tier
+	}
+	if routing.Reason != "" {
+		mode["routingReason"] = routing.Reason
+	}
+	if routing.StickyUsed {
+		mode["routingSticky"] = true
+	}
+	if routing.FallbackUsed {
+		mode["routingFallback"] = true
+	}
+	if routing.AutoRouted {
+		mode["routingAuto"] = true
+	}
+}
+
 func insertPreparedCallTx(ctx context.Context, tx pgx.Tx, r modelcall.Request, provider ai.Provider, p preparedCall) error {
+	applyRoutingMode(p.mode, r.Routing)
 	_, err := tx.Exec(ctx, `INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,causation_id,retry_of_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,prompt_name,instruction_hash,schema_name,schema_hash,context_builder_version,input_manifest,required_capabilities,actual_mode,outcome,accounting_state)
  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,'prepared','not_reserved')`,
 		string(r.OwnerID), string(p.id), string(r.ExecutionID), string(r.RootExecutionID),
@@ -80,6 +105,7 @@ func startModePatch(r modelcall.Request) map[string]any {
 		mode["schema"] = r.Schema.Name()
 		mode["output"] = "structured"
 	}
+	applyRoutingMode(mode, r.Routing)
 	return mode
 }
 

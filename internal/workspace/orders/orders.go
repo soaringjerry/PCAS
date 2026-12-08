@@ -47,6 +47,9 @@ type LogisticsHop struct {
 	CallID            string    `json:"callId,omitempty"`
 	UsageID           string    `json:"usageId,omitempty"`
 	HasPayload        bool      `json:"hasPayload,omitempty"`
+	RoutingTier       string    `json:"routingTier,omitempty"`
+	RoutingReason     string    `json:"routingReason,omitempty"`
+	RoutingSticky     bool      `json:"routingSticky,omitempty"`
 }
 
 // CostReceipt is the itemized billing and prompt-cache savings receipt for one order.
@@ -161,6 +164,9 @@ type RawCall struct {
 	CacheSavings      float64
 	UsageID           string
 	HasPayload        bool
+	RoutingTier       string
+	RoutingReason     string
+	RoutingSticky     bool
 	At                time.Time
 }
 
@@ -467,6 +473,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				CallID:            c.ID,
 				UsageID:           c.UsageID,
 				HasPayload:        c.HasPayload,
+				RoutingTier:       c.RoutingTier,
+				RoutingReason:     c.RoutingReason,
+				RoutingSticky:     c.RoutingSticky,
 			})
 		}
 
@@ -611,6 +620,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				CallID:            c.ID,
 				UsageID:           c.UsageID,
 				HasPayload:        c.HasPayload,
+				RoutingTier:       c.RoutingTier,
+				RoutingReason:     c.RoutingReason,
+				RoutingSticky:     c.RoutingSticky,
 			})
 		}
 

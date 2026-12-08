@@ -14,6 +14,10 @@
   - 实时读取 `internal/prompts` 中的生产级底层系统 Prompt 原文与 SHA-256 哈希（零拷贝、零漂移）；
   - 展示职责、三层上下文配方、行为红线、近 7 天调用/缓存命中率/省钱统计；
   - 支持一键**自定义改名、改称呼、换工牌色标、设算力档位、增删“主人便签（Standing Rules）”**，并一键**推门进入对应角色工作区**。
+- **单网关具名角色路由与 Prompt 缓存粘性（`internal/ai/router.go` + `internal/modelcall/gateway.go` + `internal/postgres/callstore/role_routing.go`）**：
+  - 所有调用仍严格收敛于单一 `modelcall.Gateway`，不破坏 `interactiveBinding` 幂等哈希与 `workspace_agents` 权限隔离；
+  - 支持按具名角色与单个项目门店掌门人（`shop:<uuid>`）配置的 `preferred_tier` / `preferred_provider` 自动路由，并按角色近 24 小时成功记录自动启用**同角色缓存粘性**以持续吃满 Prompt 缓存前缀折扣；
+  - 当日预算撞红线（默认 80%）时无条件降级至最低成本/本地模型；每次路由档位、是否缓存粘性与中文决策理由均写入 `model_calls.actual_mode` 并透传至观察面板「订单物流」节点。
 - **HTTP 接口**：`GET /v1/workspace/roles`、`GET /v1/workspace/roles/{key}`、`PUT /v1/workspace/roles/{key}`。
 
 ### 2. 「我是谁 · 我在哪 · 我在干什么」现场锚点 + 三层 Prompt 缓存架构与真实缓存省钱计量
@@ -66,6 +70,5 @@
 1. **未运行的项**：
    - `internal/postgres` 全量 ~400 个历史集成测试单线程跑会超过 30 分钟默认超时（CI 平时用 `scripts/test-slices-local.sh` 拆 12 片并行）；本次已在独立 `pgvector:0.8.2-pg16-bookworm` 容器跑通了全部受影响与新增集成套件（11s 全绿），合并前建议跑一次 CI 的 12 分片全量集成校验。
    - 真实线上模型通道（Codex / 真实 Anthropic/OpenAI API）的实测缓存命中率需在合并部署后通过 `/observe?tab=orders` 观察真实流量验证。
-2. **待你拍板的 2 个小决策**：
-   - **角色算力档位（`preferredTier`）的接管力度**：目前 `role_profiles.preferred_tier` 已完整落库与展示，但未强行覆盖现有 `router.go` 的全局路由策略（避免突然改变你线上模型花费）。如果你确认启用，我可以下一步把它直接接入 `modelcall.Gateway` 自动路由优先级。
+2. **待你拍板的 1 个小决策**：
    - **默认团队中文名录**：当前默认名为 `阿序（前台总管）`、`执笔（方案与文档）`、`司卷（档案与本体）`、`驿使（情报与外联）`、`度支（习惯与账房）`、`明察（质检与审计）`——你随时可以在右上角「团队」里一键改成你顺口的名字，也可以直接调整默认常量。

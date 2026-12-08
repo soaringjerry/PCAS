@@ -342,7 +342,7 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 		if memory.ID(projectID).Valid() {
 			_ = tx.QueryRow(ctx, `SELECT title FROM work_items WHERE owner_id=$1 AND id=$2::uuid AND kind='project'`, owner, projectID).Scan(&raw.ActiveProjectName)
 			var hDoc []byte
-			if tx.QueryRow(ctx, `SELECT document::text FROM project_handovers WHERE owner_id=$1 AND project_id=$2::uuid`, owner, projectID).Scan(&hDoc) == nil {
+			if tx.QueryRow(ctx, `SELECT body::text FROM project_handovers WHERE owner_id=$1 AND project_id=$2::uuid`, owner, projectID).Scan(&hDoc) == nil {
 				raw.ProjectHandover = string(hDoc)
 			}
 		}

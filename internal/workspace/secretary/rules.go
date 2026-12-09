@@ -183,6 +183,122 @@ func CaptureText(stage string, err error) string {
 	return "已记下原话；" + reason + "，稍后会自动整理"
 }
 
+// CaptureDiagnostic returns a bounded machine-readable error code and a safe,
+// user-facing Chinese diagnostic explanation for a failed turn. It never copies
+// raw upstream bodies, URLs, credentials, or private prompt text.
+func CaptureDiagnostic(stage string, err error) (code string, reason string) {
+	var providerErr *ai.ProviderError
+	hasProviderErr := errors.As(err, &providerErr)
+	var codexErr *ai.CodexError
+	hasCodexErr := errors.As(err, &codexErr)
+	var failure *modelcall.Failure
+	hasFailure := errors.As(err, &failure)
+
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		if stage == "budget" {
+			return "timeout", "额度检查超时，未能及时确认当日预算，请稍后重试"
+		}
+		secs := int(ModelTimeout.Seconds())
+		if secs <= 0 {
+			secs = 90
+		}
+		return "timeout", fmt.Sprintf("模型在 %d 秒内未返回结果（思考型模型或多轮联网搜索耗时较长，或上游接口响应缓慢）", secs)
+
+	case errors.Is(err, ai.ErrUnsupportedCapability):
+		return "unsupported_capability", "当前主力模型不支持本轮所需的结构化输出或工具调用能力，可在模型配置中切换主力模型"
+
+	case hasProviderErr && providerErr.HTTPStatus != 0:
+		status := providerErr.HTTPStatus
+		code = fmt.Sprintf("http_%d", status)
+		switch status {
+		case 400:
+			return code, "上游模型接口拒绝请求（HTTP 400 参数或消息格式不兼容），请查看调用日志或检查模型协议设置"
+		case 401:
+			return code, "上游模型鉴权失败（HTTP 401 密钥无效或登录已过期），请前往模型配置检查 API Key 或订阅授权"
+		case 403:
+			return code, "上游模型拒绝访问（HTTP 403 权限不足或地区受限），请检查账号权限或更换供应商"
+		case 404:
+			return code, "未找到指定的模型或接口路径（HTTP 404），请检查模型名称与 Base URL 是否填写正确"
+		case 408:
+			return code, "上游模型网关请求超时（HTTP 408），请稍后重试"
+		case 429:
+			return code, "上游接口触发限流或额度耗尽（HTTP 429），请稍候重试或在模型池开启多模型自动降级"
+		case 500, 502, 503, 504:
+			return code, fmt.Sprintf("上游模型服务暂时异常（HTTP %d），通常是供应商短时故障，请稍后重试", status)
+		default:
+			return code, fmt.Sprintf("上游模型接口返回错误（HTTP %d），请查看调用日志定位详情", status)
+		}
+
+	case errors.Is(err, modelcall.ErrRateLimited) || ai.IsRateLimited(err):
+		return "rate_limited", "模型接口触发限流或处于冷却期，请稍候重试或在模型配置中开启多模型自动调度"
+
+	case hasCodexErr:
+		safe := codexErr.SafeMetadata()
+		cat := safe.Category
+		if cat == "" {
+			cat = "unknown"
+		}
+		code = "codex_" + cat
+		switch cat {
+		case "refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated", "sign_in_required", "unauthorized":
+			return code, "ChatGPT / Codex 订阅登录已失效，请前往模型配置重新完成授权登录"
+		case "contextWindowExceeded":
+			return code, "本轮上下文超出模型窗口上限，请精简输入或新开话题"
+		case "serverOverloaded", "flexUnavailable", "internalServerError":
+			return code, "上游订阅服务当前繁忙或过载，请稍后重试"
+		case "timeout":
+			return "timeout", "订阅模型响应超时，请稍后重试"
+		default:
+			if safe.HTTPStatus != 0 {
+				return code, fmt.Sprintf("订阅模型返回错误（%s，HTTP %d），请查看调用日志", cat, safe.HTTPStatus)
+			}
+			return code, fmt.Sprintf("订阅模型返回错误（%s），请查看调用日志", cat)
+		}
+
+	case errors.Is(err, modelcall.ErrOutcomeUnknown) || (hasProviderErr && providerErr.OutcomeUnknown):
+		return "provider_outcome_unknown", "请求已发出但上游连接中途断开或无响应，无法确认结果；为避免重复扣费未自动重试"
+
+	case errors.Is(err, workspace.ErrBudget) || (stage == "budget" && errors.Is(err, memory.ErrUnavailable)):
+		return "budget_exceeded", "已达到今日预设的 AI 消费上限，可在模型配置中调整每日预算或开启低价模型自动降级"
+
+	case errors.Is(err, memory.ErrUnavailable) || errors.Is(err, modelcall.ErrNotConfigured) || errors.Is(err, modelcall.ErrNotAvailable):
+		if stage == "context" {
+			return "provider_unavailable", "当前没有已启用且可用的模型供应商，请前往模型配置添加或启用模型"
+		}
+		return "provider_unavailable", "所选模型或底层服务暂时不可用，请检查模型配置或稍后重试"
+
+	case errors.Is(err, context.Canceled):
+		return "canceled", "本次请求在完成前被中断或取消"
+
+	case errors.Is(err, memory.ErrConflict):
+		return "conflict", "本轮待更新的事项在响应期间已被其他操作修改，请重试以基于最新状态执行"
+
+	case errors.Is(err, memory.ErrForbidden):
+		return "context_changed", "对话期间引用的上下文或访问权限已发生变化，请重新发送本轮请求"
+
+	case errors.Is(err, errUnordered):
+		return "turn_unordered", "本轮对话在等待期间已有更新的操作提交，为避免覆盖最新改动已跳过自动执行"
+
+	case hasProviderErr:
+		return "provider_network_error", "无法连接到模型接口（网络超时、DNS 或 TLS 握手失败），请检查服务器网络与 Base URL"
+	}
+
+	code = ErrorType(stage, err)
+	if hasFailure && failure.Code != "" {
+		code = failure.Code
+	}
+	switch code {
+	case "no_json_object", "invalid_json", "invalid_field_type":
+		return code, "模型返回内容未按预期格式组织，无法安全执行结构化操作"
+	default:
+		if stage == "" {
+			stage = "model"
+		}
+		return code, fmt.Sprintf("处理阶段「%s」发生异常，请查看调用日志了解详情", stage)
+	}
+}
+
 // ApplyDueReminder maintains the one fixed reminder independently of other triggers.
 // An empty remind preserves the existing offset; the secretary supplies defaults.
 func ApplyDueReminder(item *workspace.Item, remind string, loc *time.Location) {

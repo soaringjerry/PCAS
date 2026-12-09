@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUp, Check, Mic, Minus, Square, Undo2, X, Paperclip } from 'lucide-react'
+import { AlertTriangle, ArrowUp, Check, Mic, Minus, Square, Undo2, X, Paperclip } from 'lucide-react'
 import {
   isKnownCard,
   loadConversation,
@@ -68,6 +68,7 @@ function ReceiptRow({ receipt, onEdit }: { receipt: Receipt; onEdit: (title: str
   const thing = receipt.thingId ? findThing(state, receipt.thingId) : undefined
   const title = thing && thingTitle(thing)
   const skipped = receipt.status === 'skipped'
+  const hasCaptureError = receipt.op === 'capture' && Boolean(receipt.errorCode || receipt.reason)
   const parts = !undo.done && thing ? splitTitle(receipt.text, title) : null
   const text = parts ? (
     <>
@@ -84,10 +85,10 @@ function ReceiptRow({ receipt, onEdit }: { receipt: Receipt; onEdit: (title: str
   )
 
   return (
-    <li className={`sec-receipt${skipped ? ' skipped' : ''}${undo.done ? ' undone' : ''}`}>
+    <li className={`sec-receipt${skipped ? ' skipped' : ''}${undo.done ? ' undone' : ''}${hasCaptureError ? ' has-diag' : ''}`}>
       {openSource && receipt.sourceId && <SourceSheet id={receipt.sourceId} version={receipt.sourceVersion} onClose={() => setOpenSource(false)} />}
-      <span className="r-icon" aria-hidden="true">
-        {undo.done ? <Undo2 size={13} /> : skipped ? <Minus size={13} /> : <Check size={13} strokeWidth={3} />}
+      <span className={`r-icon${hasCaptureError ? ' warn' : ''}`} aria-hidden="true">
+        {undo.done ? <Undo2 size={13} /> : skipped ? <Minus size={13} /> : hasCaptureError ? <AlertTriangle size={12} /> : <Check size={13} strokeWidth={3} />}
       </span>
       <span className="r-text" title={receipt.reason ? `${receipt.text} · ${receipt.reason}` : receipt.text}>
         <span className="r-what">{text}</span>
@@ -121,6 +122,19 @@ function ReceiptRow({ receipt, onEdit }: { receipt: Receipt; onEdit: (title: str
             </button>
           )}
         </span>
+      )}
+      {hasCaptureError && (
+        <div className="r-diag" role="note">
+          {receipt.errorCode && (
+            <span className="r-diag-code">
+              错误代码：<code>{receipt.errorCode}</code>
+            </span>
+          )}
+          {receipt.reason && <span className="r-diag-reason">{receipt.reason}</span>}
+          <Link to="/observe?tab=usage" className="r-diag-link">
+            查看调用日志 ›
+          </Link>
+        </div>
       )}
     </li>
   )

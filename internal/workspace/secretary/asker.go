@@ -18,8 +18,9 @@ import (
 
 const (
 	// ModelTimeout is the time that the answer call of a turn has, with its
-	// retry.
-	ModelTimeout = 30 * time.Second
+	// retry and any bounded multi-round web search tool calls. Fits inside
+	// /v1/desk/turn's 110s handler timeout and triggers before G9's 95s delay.
+	ModelTimeout = 90 * time.Second
 	// ModelAttempts is the number of answer calls of one turn at most.
 	ModelAttempts = 2
 	// ModelRetryDelay is the wait before the second answer call.

@@ -31,6 +31,7 @@ type DeskReceipt struct {
 	Undone        bool    `json:"undone"`
 	Status        string  `json:"status"`
 	Reason        string  `json:"reason,omitempty"`
+	ErrorCode     string  `json:"errorCode,omitempty"`
 }
 type DeskCard struct {
 	Kind  string `json:"kind"`

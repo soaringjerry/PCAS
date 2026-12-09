@@ -155,7 +155,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 			modelStarted = time.Now().Add(-remaining)
 		}
 		out.Checked = true
-		out.Answer, out.CheckFailure = m.Check(ctx, min(time.Since(modelStarted), limits.Model), st, answer)
+		out.Answer, out.CheckFailure = m.Check(ctx, min(time.Since(modelStarted), limits.Model, 30*time.Second), st, answer)
 		if err := m.SetTier(ctx, st.Tier); err != nil {
 			return out, err
 		}

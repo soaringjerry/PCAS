@@ -139,4 +139,62 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, s.options.Models.SelectProvider(in))
 	}))
+
+	// Web search provider configuration & connectivity test.
+	mux.HandleFunc("GET /v1/models/search", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		writeJSON(w, 200, s.options.Models.SearchStatus())
+	}))
+	mux.HandleFunc("PUT /v1/models/search", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in ai.SearchConfig
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := s.options.Models.SaveSearchConfig(in)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/models/search/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in struct {
+			Query string `json:"query"`
+		}
+		if !decode(w, r, &in) {
+			return
+		}
+		if in.Query == "" {
+			in.Query = "OpenAI"
+		}
+		hits, err := s.options.Models.WebSearch(r.Context(), in.Query, 3)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "count": len(hits), "hits": hits})
+	}))
 }

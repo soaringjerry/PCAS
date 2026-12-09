@@ -60,6 +60,36 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
   await on('/v1/models', (route) => route.fulfill({ json: { chatgptEnabled: m.chatgpt, chatgptDirectEnabled: m.chatgpt } }))
   await on('/v1/chatgpt/account', (route) => route.fulfill({ json: { account: null } }))
   await on('/v1/chatgpt/direct/account', (route) => route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } }))
+  let searchConfig: Record<string, unknown> = {
+    editable: true,
+    provider: 'tavily',
+    name: 'Tavily',
+    base_url: 'https://api.tavily.com/search',
+    local: false,
+    enabled: false,
+    key_configured: false,
+  }
+  await on('/v1/models/search', (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      m.posts.push({ path: '/v1/models/search', method: 'PUT', body })
+      searchConfig = {
+        editable: true,
+        provider: body.provider,
+        name: body.name,
+        base_url: body.base_url,
+        local: Boolean(body.local),
+        enabled: Boolean(body.enabled),
+        key_configured: Boolean(body.api_key) || Boolean(body.local) || Boolean(searchConfig.key_configured),
+      }
+      return route.fulfill({ json: searchConfig })
+    }
+    return route.fulfill({ json: searchConfig })
+  })
+  await on('/v1/models/search/test', (route) => {
+    m.posts.push({ path: '/v1/models/search/test', method: 'POST', body: route.request().postDataJSON() })
+    return route.fulfill({ json: { ok: true, count: 2, hits: [{ title: '示例搜索结果', url: 'https://example.test' }] } })
+  })
   await on('/v1/models/openai', (route) => route.fulfill({ json: { editable: true, text, embedding: { ...text, model: 'embed-fake', default: false, key_configured: false }, decision: { key_configured: false, saved: false } } }))
   let poolProviders: Array<Record<string, unknown>> = []
   await on('/v1/models/pool', (route) => {
@@ -320,6 +350,19 @@ test('adding, editing, and removing a model provider works through the single un
   await expect(sheet.getByRole('heading', { name: '添加模型供应商' })).toBeVisible()
 
   // Switching preset auto-fills Base URL, model, and local/free defaults.
+  await sheet.getByLabel('筛选模型厂家').fill('通义')
+  await sheet.getByRole('button', { name: /阿里通义千问/ }).click()
+  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1')
+  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('qwen-plus')
+
+  // Built-in search model preset (Perplexity) enables Search capability automatically.
+  await sheet.getByLabel('筛选模型厂家').fill('')
+  await sheet.getByRole('group', { name: '按类别筛选厂家' }).getByRole('button', { name: '联网' }).click()
+  await sheet.getByRole('button', { name: /Perplexity Sonar/ }).click()
+  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://api.perplexity.ai')
+  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('sonar')
+
+  await sheet.getByRole('group', { name: '按类别筛选厂家' }).getByRole('button', { name: '全部' }).click()
   await sheet.getByRole('button', { name: /本地 Ollama/ }).click()
   await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('http://127.0.0.1:11434/v1')
   await expect(sheet.getByLabel('供应商模型名')).toHaveValue('qwen2.5:14b')
@@ -380,6 +423,30 @@ test('adding, editing, and removing a model provider works through the single un
   // Remove works cleanly.
   await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
   await expect(page.locator('.custom-provider-row')).toHaveCount(0)
+
+  // Web search provider presets: configure Bocha and run 1-click connectivity test.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('button', { name: /^联网搜索供应商/ }).click()
+  await page.getByRole('button', { name: /博查 Bocha/ }).click()
+  await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.bochaai.com/v1/web-search')
+  await page.getByRole('switch', { name: '启用联网搜索供应商' }).click()
+  await page.getByLabel('搜索 API Key').fill('sk-bocha-fake')
+  await page.getByRole('button', { name: '保存搜索供应商' }).click()
+  await expect(page.locator('.callout', { hasText: '联网搜索供应商「博查 Bocha」已保存并启用' })).toBeVisible()
+  expect(m.posts.at(-1)).toMatchObject({
+    path: '/v1/models/search',
+    method: 'PUT',
+    body: { provider: 'bocha', base_url: 'https://api.bochaai.com/v1/web-search', api_key: 'sk-bocha-fake', enabled: true },
+  })
+  await page.getByRole('button', { name: '测试搜索' }).click()
+  await expect(page.getByText('连通正常，返回 2 条结果（首条：示例搜索结果）')).toBeVisible()
+
+  // Embedding quick presets fill Base URL & model in one click.
+  await page.getByRole('button', { name: /^按量计费接口/ }).click()
+  await page.getByRole('group', { name: '常用向量模型厂家预设' }).getByRole('button', { name: '硅基流动 BGE-M3' }).click()
+  await expect(page.getByLabel('向量 Base URL', { exact: true })).toHaveValue('https://api.siliconflow.cn/v1')
+  await expect(page.getByLabel('向量模型', { exact: true })).toHaveValue('BAAI/bge-m3')
+
   expect(m.errors).toEqual([])
 })
 

@@ -1,16 +1,13 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import {
+  AlertTriangle,
   ArrowUpRight,
   BellRing,
-  BookOpen,
   CalendarClock,
   Check,
-  ChevronDown,
   ChevronRight,
   CircleAlert,
-  CircleHelp,
-  Compass,
   FolderKanban,
   Lightbulb,
   ListChecks,
@@ -18,37 +15,47 @@ import {
   Plus,
   Repeat,
   Sparkles,
-  User,
   X,
 } from 'lucide-react'
-import { OrderTrackerStrip } from '../components/OrderTrackerStrip'
 import { SideSheet } from '../components/Overlay'
 import { RoleBadge } from '../components/RoleBadge'
-import { ShopDirectory } from '../components/ShopDirectory'
-import { TimezoneHint } from '../components/TimezoneHint'
 import { Secretary } from '../components/Secretary'
-import { backgroundFeed, decisionQueue, firstRows, ideaNote, ideaWall, isDateRow, leadOf, projectCards, splitLate, todayColumn, todoOrder, type DateRow, type FeedItem, type NoticeRow as NoticeRowData, type TimeRow, type TodayColumn, type TodayRow } from '../domain/hall'
+import { TeamActivity } from '../components/TeamActivity'
+import { TimezoneHint } from '../components/TimezoneHint'
+import {
+  dailyFocusItems,
+  firstRows,
+  groupProjectsByArea,
+  ideaNote,
+  ideaWall,
+  isConflictRow,
+  isDateRow,
+  leadOf,
+  projectCards,
+  splitLate,
+  todayColumn,
+  todoOrder,
+  withShopHealth,
+  type ConflictRow,
+  type DateRow,
+  type NoticeRow as NoticeRowData,
+  type ProjectViewCard,
+  type TimeRow,
+  type TodayColumn,
+  type TodayRow,
+} from '../domain/hall'
 import { projectStatusLabel } from '../domain/labels'
 import { entryKindLabel, type Schedule, type ScheduleEntry } from '../domain/schedule'
+import type { RoleBadgeData, ShopsResponse } from '../domain/team'
 import { isOpenTask } from '../domain/things'
 import { clockTime, formatAgo, formatCivil, formatDateTime, formatWhen } from '../domain/time'
-import type { State } from '../domain/types'
+import type { State, Task } from '../domain/types'
 import { api } from '../store/api'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import type { Read } from '../store/now'
 import { useInProgress, useSchedule } from '../store/schedule'
 import { useToast } from '../store/toast'
-
-const SEEN_KEY = 'pcas.hall.seen'
-
-function readSeen(): number {
-  try {
-    return Number(localStorage.getItem(SEEN_KEY)) || Date.now() - 24 * 60 * 60 * 1000
-  } catch {
-    return Date.now() - 24 * 60 * 60 * 1000
-  }
-}
 
 function greetingOf(now: number, timezone: string): string {
   let hour: number
@@ -62,12 +69,6 @@ function greetingOf(now: number, timezone: string): string {
   if (hour < 14) return '中午好'
   if (hour < 18) return '下午好'
   return '晚上好'
-}
-
-function jumpToPanel(id: string) {
-  const el = document.getElementById(id)
-  if (!el) return
-  el.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
 
 /* ---------- Today ---------- */
@@ -119,12 +120,6 @@ function FinishDate({ entry, children, onDone }: { entry: ScheduleEntry; childre
   )
 }
 
-/**
- * 不要了, at the end of a date from the table of deadlines. The circle says it
- * was done; this says it is not wanted here, and the row says so in words when
- * pointed at. It is marked on the memory under it, like 做完了, so every day it
- * would fall on goes with it; the memory itself stays, and the toast takes it back.
- */
 function DropDate({ entry, onDone }: { entry: ScheduleEntry; onDone?: () => void }) {
   const { dispatchUndoable } = useStore()
   if (entry.source.kind !== 'deadline' || !(entry.source.deadlineId ?? entry.id)) return null
@@ -145,9 +140,9 @@ function DropDate({ entry, onDone }: { entry: ScheduleEntry; onDone?: () => void
 }
 
 /** A date from the table of deadlines. It opens onto what was said; a to-do opens its own page. */
-function DateRowView({ row, withTime, unclear, onOpen }: { row: DateRow; withTime?: boolean; unclear?: boolean; onOpen: (row: DateRow) => void }) {
+function DateRowView({ row, withTime, onOpen }: { row: DateRow; withTime?: boolean; onOpen: (row: DateRow) => void }) {
   const { entry } = row
-  const Icon = unclear ? CircleHelp : entryIcon[entry.kind]
+  const Icon = entryIcon[entry.kind]
   const body = (
     <>
       <span className="h-title">{entry.title}</span>
@@ -174,6 +169,24 @@ function DateRowView({ row, withTime, unclear, onOpen }: { row: DateRow; withTim
         </button>
       )}
       <DropDate entry={entry} />
+    </div>
+  )
+}
+
+/** A calendar conflict row placed honestly at overlapStart on the timeline. */
+function ConflictRowView({ row, withTime }: { row: ConflictRow; withTime?: boolean }) {
+  const { conflict } = row
+  const title = `「${conflict.leftTitle}」和「${conflict.rightTitle}」时间重叠`
+  return (
+    <div className={`hall-task hall-conflict-row${row.past ? ' past' : ''}`} role="note" aria-label={`日程冲突：${title}`}>
+      {withTime && <span className="hall-time">{row.time}</span>}
+      <span className="hall-check hall-conflict-mark" aria-hidden="true">
+        <AlertTriangle size={14} />
+      </span>
+      <div className="hall-task-body">
+        <span className="h-title">{title}</span>
+        <span className="h-note">{row.note}</span>
+      </div>
     </div>
   )
 }
@@ -313,10 +326,15 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
   const { rang, waiting, late, urgent, ahead, passed } = firstRows(full, short ? COMPACT_ROWS : Infinity)
   const { recent, older } = splitLate(late, timezone)
   const soon = short ? [] : full.soon
-  const unclear = short ? [] : full.unclear
-  const total = full.rang.length + full.waiting.length + full.late.length + full.urgent.length + full.timeline.length + full.soon.length + full.unclear.length
-  const hidden = total - (rang.length + waiting.length + late.length + urgent.length + ahead.length + passed.length + soon.length + unclear.length)
-  const timed = (r: TimeRow) => (isDateRow(r) ? <DateRowView key={r.entry.id} row={r} withTime onOpen={setOpen} /> : <TaskRow key={r.task.id} row={r} withTime />)
+  const total = full.rang.length + full.waiting.length + full.late.length + full.urgent.length + full.timeline.length + full.soon.length
+  const hidden = total - (rang.length + waiting.length + late.length + urgent.length + ahead.length + passed.length + soon.length)
+  const todayConflictCount = full.timeline.filter(isConflictRow).length
+
+  const renderTimeRow = (r: TimeRow, withTime?: boolean) => {
+    if (isConflictRow(r)) return <ConflictRowView key={`conflict-${r.conflict.id}`} row={r} withTime={withTime} />
+    if (isDateRow(r)) return <DateRowView key={r.entry.id} row={r} withTime={withTime} onOpen={setOpen} />
+    return <TaskRow key={r.task.id} row={r} withTime={withTime} />
+  }
 
   return (
     <section className={`hall-panel hall-today${compact ? ' compact' : ''}`} aria-labelledby="hall-today-title">
@@ -324,13 +342,14 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
         <span className="hall-head-icon today" aria-hidden="true">
           <CalendarClock size={15} />
         </span>
-        <h1 id="hall-today-title">今天</h1>
+        <h2 id="hall-today-title">今天</h2>
         <span className="hall-head-meta">{date}</span>
+        {todayConflictCount > 0 && <span className="hall-conflict-tag">{todayConflictCount} 处时间重叠</span>}
       </header>
       <div className="hall-scroll">
         {rang.length > 0 && (
           <div className="hall-group hall-rang-group">
-            <h2 className="hall-sub rang">{rang.every((r) => r.notice.result) ? '副手交回了，等你看' : '到点了'}</h2>
+            <h3 className="hall-sub rang">{rang.every((r) => r.notice.result) ? '副手交回了，等你看' : '到点了'}</h3>
             {rang.map((r) => (
               <NoticeRow key={r.notice.id} row={r} />
             ))}
@@ -338,7 +357,7 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
         )}
         {waiting.length > 0 && (
           <div className="hall-group">
-            <h2 className="hall-sub warn">在等你</h2>
+            <h3 className="hall-sub warn">在等你</h3>
             {waiting.map((r) => (
               <TaskRow key={r.task.id} row={r} />
             ))}
@@ -346,31 +365,25 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
         )}
         {(!short || urgent.length + ahead.length + passed.length > 0 || full.timeline.length + full.urgent.length === 0) && (
           <div className="hall-group">
-            <h2 className="hall-sub">按时间</h2>
+            <h3 className="hall-sub">按时间</h3>
             {urgent.map((r) => (
               <TaskRow key={r.task.id} row={r} withTime />
             ))}
-            {passed.map(timed)}
+            {passed.map((r) => renderTimeRow(r, true))}
             <NowLine timezone={timezone} />
-            {ahead.map(timed)}
+            {ahead.map((r) => renderTimeRow(r, true))}
             {full.timeline.length + full.urgent.length === 0 && <p className="hall-empty">今天没有定了时间的事。</p>}
           </div>
         )}
-        {soon.length + unclear.length > 0 && (
+        {soon.length > 0 && (
           <div className="hall-group">
-            <h2 className="hall-sub">这几天</h2>
-            {soon.map((r) => (isDateRow(r) ? <DateRowView key={r.entry.id} row={r} onOpen={setOpen} /> : <TaskRow key={r.task.id} row={r} />))}
-            {unclear.length > 0 && (
-              <div className="hall-unclear" role="group" aria-label="日期没说清的">
-                <h3 className="hall-sub">日期没说清的</h3>
-                <Capped rows={unclear}>{(r) => <DateRowView key={r.entry.id} row={r} unclear onOpen={setOpen} />}</Capped>
-              </div>
-            )}
+            <h3 className="hall-sub">这几天</h3>
+            {soon.map((r) => renderTimeRow(r, false))}
           </div>
         )}
         {late.length > 0 && (
           <div className="hall-group hall-late">
-            <h2 className="hall-sub">之前没了结的</h2>
+            <h3 className="hall-sub">之前没了结的</h3>
             <Capped rows={recent}>{(r) => <DateRowView key={r.entry.id} row={r} onOpen={setOpen} />}</Capped>
             {older.length > 0 && (
               <button type="button" className="link-btn hall-rest" aria-expanded={old} onClick={() => setOld((v) => !v)}>
@@ -402,185 +415,8 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
   )
 }
 
-/* ---------- Desk / Hero Command Center ---------- */
+/* ---------- Top Greeting + Daily Launchpad Hero ---------- */
 
-/** 叫号条: only what the user must move forward by hand. Hidden while there is none. */
-function DecisionStrip() {
-  const { state } = useStore()
-  const { items, working } = decisionQueue(state)
-  const [open, setOpen] = useState(false)
-  const n = items.length
-  if (n === 0) return null
-
-  return (
-    <div className="hall-queue">
-      <button type="button" className="hall-queue-bar" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <span className="hall-badge on">{n}</span>
-        <span className="h-label">{n} 件要你动手</span>
-        {working > 0 && <span className="h-working">副手在做 {working} 件</span>}
-        <span className="h-toggle">{open ? <ChevronDown size={16} /> : <ChevronRight size={16} />}</span>
-      </button>
-      {open && (
-        <ul className="hall-queue-list">
-          {items.map((item) => (
-            <li key={item.key}>
-              <span className={`hall-tag ${item.kind}`}>{{ redo: '依据变了', handoff: '要转交' }[item.kind]}</span>
-              <div className="grow">
-                <div className="h-title">{item.title}</div>
-                <div className="h-detail">{item.detail}</div>
-              </div>
-              {item.to && (
-                <Link className="hall-btn" to={item.to}>
-                  去看看
-                </Link>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-function FeedRow({ item, fresh }: { item: FeedItem; fresh: boolean }) {
-  const { state, undo } = useStore()
-  const toast = useToast()
-  const [busy, setBusy] = useState(false)
-  const when = <span className="h-when">{formatAgo(item.at, state.settings.timezone ?? 'UTC')}</span>
-  const text = <span className={`h-text${item.failed ? ' failed' : ''}`}>{item.text}</span>
-  const dot = fresh && <span className="h-new" aria-label="新的" />
-  if (item.items?.length) return <FeedGroup item={item} when={when} dot={dot} />
-  if (!item.actionId) {
-    const body = (
-      <>
-        {when}
-        {text}
-        {dot}
-      </>
-    )
-    return <li>{item.to ? <Link to={item.to}>{body}</Link> : <div>{body}</div>}</li>
-  }
-  const actionId = item.actionId
-  return (
-    <li>
-      <div>
-        {when}
-        {item.to ? (
-          <Link to={item.to} className="h-open">
-            {text}
-          </Link>
-        ) : (
-          text
-        )}
-        {dot}
-        <button
-          type="button"
-          className="hall-btn quiet hall-undo"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true)
-            if (await undo(actionId)) toast.show('撤销了')
-            else setBusy(false)
-          }}
-        >
-          撤销
-        </button>
-      </div>
-    </li>
-  )
-}
-
-/** One line for several things done at once (the dates put away); it opens onto each, with why and its own undo. */
-function FeedGroup({ item, when, dot }: { item: FeedItem; when: ReactNode; dot: ReactNode }) {
-  const { undo } = useStore()
-  const toast = useToast()
-  const [open, setOpen] = useState(false)
-  const [busy, setBusy] = useState('')
-  return (
-    <li>
-      <div>
-        {when}
-        <button type="button" className="h-open hall-group-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <span className="h-text">{item.text}</span>
-          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-        </button>
-        {dot}
-      </div>
-      {open && (
-        <>
-          <ul className="hall-feed-items">
-            {item.items!.map((it) => (
-              <li key={it.actionId}>
-                <span className="h-text">
-                  {it.text}
-                  {it.note && <span className="h-why"> · {it.note}</span>}
-                </span>
-                <button
-                  type="button"
-                  className="hall-btn quiet hall-undo"
-                  disabled={busy === it.actionId}
-                  aria-label={`放回去：${it.text}`}
-                  onClick={async () => {
-                    setBusy(it.actionId)
-                    if (await undo(it.actionId)) toast.show('放回去了')
-                    else setBusy('')
-                  }}
-                >
-                  放回去
-                </button>
-              </li>
-            ))}
-          </ul>
-          <div className="hall-feed-more">
-            <Link to="/observe?tab=tidy">在观察面板查看全部收拾记录 →</Link>
-          </div>
-        </>
-      )}
-    </li>
-  )
-}
-
-/** How many lines of 你不在的时候 show before it is opened. */
-const AWAY_SHOWN = 2
-
-/** 你不在的时候: right under the desk, its newest lines showing; the rest opens. Hidden while there is nothing. */
-function AwayLine() {
-  const { state } = useStore()
-  const [seen] = useState(readSeen)
-  const [open, setOpen] = useState(false)
-  useEffect(() => {
-    try {
-      localStorage.setItem(SEEN_KEY, String(Date.now()))
-    } catch {
-      // Only affects which lines are marked new.
-    }
-  }, [])
-  const items = backgroundFeed(state)
-  if (items.length === 0) return null
-  const fresh = items.some((f) => new Date(f.at).getTime() > seen)
-
-  return (
-    <section className={`hall-away${open ? ' open' : ''}`} aria-label="你不在的时候">
-      <button type="button" className="hall-away-bar" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <span>你不在的时候：{items.length} 件</span>
-        {fresh && <span className="h-new" aria-label="有新的" />}
-        {items.length > AWAY_SHOWN && <span className="h-toggle">{open ? <ChevronDown size={15} /> : <ChevronRight size={15} />}</span>}
-      </button>
-      <ol className="hall-feed-list">
-        {(open ? items : items.slice(0, AWAY_SHOWN)).map((f) => (
-          <FeedRow key={f.key} item={f} fresh={new Date(f.at).getTime() > seen} />
-        ))}
-      </ol>
-      {open && (
-        <div className="hall-away-foot">
-          <Link to="/observe">查看全部活动与模型花费 →</Link>
-        </div>
-      )}
-    </section>
-  )
-}
-
-/** How long until an instant, in the words a person would use. */
 function untilText(at: string, now: number): string {
   const minutes = Math.round((new Date(at).getTime() - now) / 60_000)
   if (minutes <= 0) return '到点了'
@@ -589,29 +425,126 @@ function untilText(at: string, now: number): string {
   return hours < 24 ? `还有 ${hours} 小时` : ''
 }
 
-const QUICK_PROMPTS = [
-  { label: '今天最该先做什么？', fill: '结合我现在的日程和项目进展，今天最该先做什么？' },
-  { label: '记一条待办', fill: '记一条待办：' },
-  { label: '建一个新项目', fill: '建一个新项目：' },
-  { label: '记个想法', fill: '要不' },
+interface HallSuggestion {
+  id: string
+  kind: string
+  title: string
+  reason: string
+  projectId?: string
+  taskId?: string
+}
+
+function ProactiveLine() {
+  const [item, setItem] = useState<HallSuggestion | null>(null)
+  useEffect(() => {
+    let alive = true
+    api<{ items?: HallSuggestion[] }>('/v1/workspace/suggestions?status=active')
+      .then((res) => {
+        if (alive && Array.isArray(res?.items) && res.items.length > 0) setItem(res.items[0])
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
+  if (!item) return null
+  const target = item.projectId ? `/t/${item.projectId}` : item.taskId ? `/t/${item.taskId}` : ''
+  return (
+    <div className="hall-proactive-line" role="region" aria-label="主动场景建议">
+      <span className="hall-proactive-icon" aria-hidden="true">
+        {item.kind === 'arrival' ? <MapPin size={14} /> : <Sparkles size={14} />}
+      </span>
+      <span className="hall-proactive-copy">
+        <strong>{item.title}</strong>
+        {item.reason && <span className="muted"> · {item.reason}</span>}
+      </span>
+      <span className="hall-proactive-line-acts">
+        {target && (
+          <Link className="hall-btn solid" to={target}>
+            打开
+          </Link>
+        )}
+        <button
+          type="button"
+          className="hall-btn quiet"
+          onClick={() => {
+            const id = item.id
+            setItem(null)
+            void api(`/v1/workspace/suggestions/${id}/dismiss`, {}).catch(() => {})
+          }}
+        >
+          知道了
+        </button>
+      </span>
+    </div>
+  )
+}
+
+function HallGreeting() {
+  const timezone = useStore().state.settings.timezone ?? 'UTC'
+  const { situation, openSituation, refreshSituation } = useShell()
+  const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    void refreshSituation()
+  }, [refreshSituation])
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 60_000)
+    return () => window.clearInterval(t)
+  }, [])
+
+  const greeting = greetingOf(now, timezone)
+  const date = new Date(now).toLocaleDateString('zh-CN', { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'long' })
+  const whereText = situation?.where.summary?.trim()
+  const whatText = situation?.what.summary?.trim()
+  const pillParts = [whereText, whatText].filter(Boolean)
+
+  return (
+    <header className="hall-greeting">
+      <h1 className="hall-greeting-title">
+        {greeting}
+        <span className="hall-greeting-date"> · {date}</span>
+      </h1>
+      {situation && (
+        <button
+          type="button"
+          className={`hall-sit-pill${situation.where.pinned || situation.what.pinned ? ' pinned' : ''}`}
+          onClick={openSituation}
+          title="查看或固定此刻地点与专注事项"
+        >
+          <MapPin size={13} aria-hidden="true" />
+          <span className="hall-sit-pill-text">{pillParts.length > 0 ? pillParts.join(' · ') : '此刻现场'}</span>
+          <ChevronRight size={13} aria-hidden="true" />
+        </button>
+      )}
+    </header>
+  )
+}
+
+const LAUNCH_PROMPTS = [
+  { label: '排今天的时间表', fill: '结合我今天的日程和项目进展，帮我排一下今天先做什么、准备怎么干？' },
+  { label: '把最要紧的事拆成步骤', fill: '帮我把今天最要紧的事拆成能立刻动手的 3 个具体步骤' },
 ] as const
 
-/** Top command hero: greeting + most important focus + live workspace pulse + secretary composer + recent activity. */
+/**
+ * Daily Launchpad Hero ("今天要干啥 + 准备怎么干"):
+ * 1) Most important lead + top actionable daily focus strip with 1-click done & "拆步骤"
+ * 2) Single-line proactive suggestion (max 1)
+ * 3) Front-door Secretary composer with speaker identity
+ */
 function Desk({
   compact,
   full,
-  todoCount,
-  projectCount,
-  ideaCount,
+  inProgressTasks,
 }: {
   compact: boolean
   full: TodayColumn
-  todoCount: number
-  projectCount: number
-  ideaCount: number
+  inProgressTasks: Task[]
 }) {
-  const timezone = useStore().state.settings.timezone ?? 'UTC'
-  const { draft, prefill, registerSlash } = useShell()
+  const { state, dispatchUndoable } = useStore()
+  const timezone = state.settings.timezone ?? 'UTC'
+  const { draft, prefill, registerSlash, roster } = useShell()
   const [now, setNow] = useState(() => Date.now())
   const [open, setOpen] = useState<DateRow>()
 
@@ -620,23 +553,29 @@ function Desk({
     return () => window.clearInterval(t)
   }, [])
 
-  // Pressing "/" anywhere outside inputs jumps straight to the secretary composer.
   useEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
 
   const lead = leadOf(full)
-  const greeting = greetingOf(now, timezone)
-  const date = new Date(now).toLocaleDateString('zh-CN', { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'long' })
+  const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])
   const hasDraft = draft('desk').trim().length > 0
+  const frontDoorSpeaker: RoleBadgeData | undefined = roster?.frontDoor
+    ? {
+        key: roster.frontDoor.key,
+        name: roster.frontDoor.name,
+        title: roster.frontDoor.title,
+        color: roster.frontDoor.badgeColor,
+      }
+    : undefined
 
   return (
-    <section className="hall-hero">
+    <section className="hall-hero" aria-label="今日开工台">
       <div className="hall-desk">
-        <div className="hall-hero-top">
+        <div className="hall-launchpad-top">
           {lead ? (
             <section className={`hall-lead ${lead.kind}`} aria-label="最要紧">
               <span className="h-day">
                 <span className="hall-lead-pill">最要紧</span>
-                {greeting} · {date}
+                <span>先搞定这件</span>
               </span>
               {lead.to ? (
                 <Link to={lead.to} className="h-body">
@@ -657,44 +596,70 @@ function Desk({
             </section>
           ) : (
             <section className="hall-lead quiet" aria-label="最要紧">
-              <span className="h-day">{greeting} · {date}</span>
-              <p className="h-title">今天没有赶时间的事。</p>
+              <span className="h-day">今天节奏很从容</span>
+              <p className="h-title">没有赶时间的事，可以专心推进手头项目。</p>
             </section>
           )}
 
-          <div className="hall-pulse" role="group" aria-label="工作台概览">
-            {full.rang.length > 0 && (
-              <button type="button" className="hall-pulse-pill accent" onClick={() => jumpToPanel('hall-today-title')}>
-                <BellRing size={12} />
-                待看 {full.rang.length}
-              </button>
-            )}
-            {todoCount > 0 && (
-              <button type="button" className="hall-pulse-pill" onClick={() => jumpToPanel('hall-progress-title')}>
-                待办 <strong>{todoCount}</strong>
-              </button>
-            )}
-            <button type="button" className="hall-pulse-pill" onClick={() => jumpToPanel('hall-projects-title')}>
-              项目 <strong>{projectCount}</strong>
-            </button>
-            <button type="button" className="hall-pulse-pill" onClick={() => jumpToPanel('hall-ideas-title')}>
-              想法 <strong>{ideaCount}</strong>
-            </button>
-          </div>
+          {focus.length > 0 && (
+            <div className="hall-focus-list" role="region" aria-label="今天先推进">
+              <span className="hall-focus-label">接下来准备做</span>
+              <ul>
+                {focus.map((item) => (
+                  <li key={item.key} className="hall-focus-item">
+                    {item.taskId ? (
+                      <button
+                        type="button"
+                        className="hall-check small"
+                        aria-label={`做完了：${item.title}`}
+                        title="做完了"
+                        onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: item.taskId!, status: 'done' }, '做完了')}
+                      >
+                        <span className="ring">
+                          <Check size={10} strokeWidth={2.5} aria-hidden="true" />
+                        </span>
+                      </button>
+                    ) : (
+                      <span className="hall-focus-dot" aria-hidden="true" />
+                    )}
+                    {item.to ? (
+                      <Link to={item.to} className="hall-focus-title">
+                        <span>{item.title}</span>
+                        <span className="hall-focus-meta">
+                          {[item.meta, item.projectName].filter(Boolean).join(' · ')}
+                        </span>
+                      </Link>
+                    ) : (
+                      <span className="hall-focus-title">
+                        <span>{item.title}</span>
+                        <span className="hall-focus-meta">{item.meta}</span>
+                      </span>
+                    )}
+                    <button
+                      type="button"
+                      className="hall-focus-plan"
+                      onClick={() => prefill('desk', `帮我拆一下「${item.title}」今天准备怎么一步步推进：`)}
+                    >
+                      拆步骤
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
 
-        <DecisionStrip />
+        <ProactiveLine />
 
-        {/* On a wide screen the conversation shows in full above the input, up to a height; stacked, only its latest turn shows. */}
-        <Secretary variant={compact ? 'latest' : undefined} />
+        <Secretary variant={compact ? 'latest' : undefined} speaker={frontDoorSpeaker} />
 
         {!hasDraft && (
           <div className="hall-starters" role="group" aria-label="快捷开场">
             <span className="hall-starters-hint">
               <Sparkles size={12} aria-hidden="true" />
-              快捷输入
+              快捷开工
             </span>
-            {QUICK_PROMPTS.map((q) => (
+            {LAUNCH_PROMPTS.map((q) => (
               <button
                 key={q.label}
                 type="button"
@@ -711,22 +676,75 @@ function Desk({
             )}
           </div>
         )}
-
-        <AwayLine />
       </div>
     </section>
   )
 }
 
-/* ---------- Projects and ideas ---------- */
+/* ---------- Projects (unified with shop health & shopkeeper) and Ideas ---------- */
 
 const PROJECTS_SHOWN = 6
+
+function ProjectCardTile({ card }: { card: ProjectViewCard }) {
+  const showHealth = card.health === 'critical' || card.health === 'busy'
+  const metaParts = [
+    card.project.status !== 'active' ? projectStatusLabel[card.project.status].text : '',
+    card.open > 0 ? `${card.open} 件在做` : '',
+    card.estimatedHours ? `${card.estimatedHours.toFixed(1)}h` : '',
+  ].filter(Boolean)
+
+  return (
+    <div className={`hall-card${card.fresh ? ' fresh' : ''}`} role="listitem">
+      <Link to={`/t/${card.project.id}`} className="hall-card-link">
+        <span className="h-top-row">
+          <span className="h-name">
+            {card.project.name}
+            {card.fresh && <span className="h-dot" aria-label="有新进展" />}
+          </span>
+          <ArrowUpRight size={14} className="h-arrow" aria-hidden="true" />
+        </span>
+        {(metaParts.length > 0 || showHealth) && (
+          <span className="h-meta">
+            {metaParts.join(' · ')}
+            {showHealth && card.healthLabel && (
+              <span className={`health-pill ${card.health}`}>{card.healthLabel}</span>
+            )}
+          </span>
+        )}
+        {card.next ? <span className="h-last">下一步：{card.next}</span> : card.goal && <span className="h-last">{card.goal}</span>}
+      </Link>
+      {card.shopkeeper && (
+        <div className="hall-card-foot">
+          <RoleBadge role={card.shopkeeper} compact />
+        </div>
+      )}
+    </div>
+  )
+}
 
 function ProjectWall() {
   const { state } = useStore()
   const { prefill } = useShell()
-  const cards = projectCards(state)
+  const [shops, setShops] = useState<ShopsResponse | null>(null)
   const [all, setAll] = useState(false)
+
+  useEffect(() => {
+    let alive = true
+    api<ShopsResponse>('/v1/workspace/shops')
+      .then((res) => {
+        if (alive && Array.isArray(res?.areas)) setShops(res)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [state.projects.length, state.tasks.length])
+
+  const baseCards = useMemo(() => projectCards(state), [state])
+  const merged = useMemo(() => withShopHealth(baseCards, shops), [baseCards, shops])
+  const shownCards = all ? merged : merged.slice(0, PROJECTS_SHOWN)
+  const { grouped, sections } = useMemo(() => groupProjectsByArea(shownCards), [shownCards])
+
   return (
     <section className="hall-panel hall-projects" aria-labelledby="hall-projects-title">
       <header className="hall-head small">
@@ -734,8 +752,8 @@ function ProjectWall() {
           <FolderKanban size={15} />
         </span>
         <h2 id="hall-projects-title">项目</h2>
-        {cards.length > 0 && <span className="hall-count">{cards.length}</span>}
-        <span className="hall-head-meta">{cards.length > 1 ? '有新进展的在前' : ''}</span>
+        {merged.length > 0 && <span className="hall-count">{merged.length}</span>}
+        <span className="hall-head-meta">{merged.length > 1 ? '紧急和有新进展的在前' : ''}</span>
         <button
           type="button"
           className="hall-head-act"
@@ -745,29 +763,38 @@ function ProjectWall() {
           新建
         </button>
       </header>
-      {cards.length === 0 ? (
+      {merged.length === 0 ? (
         <p className="hall-empty">还没有项目。几件事聚在一起时，后台会提议合成一个。</p>
+      ) : grouped ? (
+        <div className="hall-project-areas">
+          {sections.map((sec) => (
+            <div key={sec.id} className="hall-area-group">
+              <div className="hall-area-head">
+                <span className="hall-area-name">{sec.name}</span>
+                {sec.manager && <RoleBadge role={sec.manager} compact />}
+                {sec.briefing && <span className="hall-area-brief">{sec.briefing}</span>}
+              </div>
+              <div className="hall-cards" role="list">
+                {sec.cards.map((c) => (
+                  <ProjectCardTile key={c.project.id} card={c} />
+                ))}
+              </div>
+            </div>
+          ))}
+          {merged.length > PROJECTS_SHOWN && (
+            <button type="button" className="link-btn hall-rest" aria-expanded={all} onClick={() => setAll((v) => !v)}>
+              {all ? '收起' : `还有 ${merged.length - PROJECTS_SHOWN} 个`}
+            </button>
+          )}
+        </div>
       ) : (
         <div className="hall-cards" role="list">
-          {(all ? cards : cards.slice(0, PROJECTS_SHOWN)).map((c) => (
-            <Link key={c.project.id} to={`/t/${c.project.id}`} className={`hall-card${c.fresh ? ' fresh' : ''}`} role="listitem">
-              <span className="h-top-row">
-                <span className="h-name">
-                  {c.project.name}
-                  {c.fresh && <span className="h-dot" aria-label="有新进展" />}
-                </span>
-                <ArrowUpRight size={14} className="h-arrow" aria-hidden="true" />
-              </span>
-              <span className="h-meta">
-                {projectStatusLabel[c.project.status].text}
-                {c.open > 0 && ` · ${c.open} 件在做`}
-              </span>
-              {c.next ? <span className="h-last">下一步：{c.next}</span> : c.goal && <span className="h-last">{c.goal}</span>}
-            </Link>
+          {shownCards.map((c) => (
+            <ProjectCardTile key={c.project.id} card={c} />
           ))}
-          {cards.length > PROJECTS_SHOWN && (
+          {merged.length > PROJECTS_SHOWN && (
             <button type="button" className="link-btn hall-rest" aria-expanded={all} onClick={() => setAll((v) => !v)}>
-              {all ? '收起' : `还有 ${cards.length - PROJECTS_SHOWN} 个`}
+              {all ? '收起' : `还有 ${merged.length - PROJECTS_SHOWN} 个`}
             </button>
           )}
         </div>
@@ -777,9 +804,7 @@ function ProjectWall() {
 }
 
 /**
- * 待办: to-dos with no time; whatever has a time is under 今天. Nothing here
- * reminds. What the user said cannot wait is on top, what the background made
- * on its own is last and says so; how many are listed is the server's to say.
+ * 待办: to-dos with no time; whatever has a time is under 今天.
  */
 function ProgressWall({ read }: { read: ReturnType<typeof useInProgress> }) {
   const { state, dispatchUndoable } = useStore()
@@ -899,7 +924,7 @@ function IdeaWall() {
         </div>
       ))}
       {drifting.length === 0 && awake.length === 0 ? (
-        <p className="hall-empty">还没有想法。在导办台随口说一句「要不……」就会记到这里。</p>
+        <p className="hall-empty">还没有想法。随口说一句「要不……」就会记到这里。</p>
       ) : (
         <div className={`hall-flow${flows ? ' moving' : ' static'}`}>
           <ul className="h-track" style={style}>
@@ -920,7 +945,6 @@ function IdeaWall() {
   )
 }
 
-/** Below this width the asymmetric workspace stacks cleanly into one column (hall.css). */
 const STACKED = '(max-width: 1040px)'
 
 function useStacked(): boolean {
@@ -934,176 +958,29 @@ function useStacked(): boolean {
   return stacked
 }
 
-interface HallSuggestion {
-  id: string
-  kind: string
-  title: string
-  reason: string
-  projectId?: string
-  taskId?: string
-}
-
-function ProactiveStrip() {
-  const [items, setItems] = useState<HallSuggestion[]>([])
-  useEffect(() => {
-    let alive = true
-    api<{ items?: HallSuggestion[] }>('/v1/workspace/suggestions?status=active')
-      .then((res) => {
-        if (alive && Array.isArray(res?.items)) setItems(res.items.slice(0, 2))
-      })
-      .catch(() => {})
-    return () => {
-      alive = false
-    }
-  }, [])
-  if (items.length === 0) return null
-  return (
-    <section className="hall-proactive-strip" aria-label="主动场景建议">
-      {items.map((sug) => (
-        <div key={sug.id} className={`hall-proactive-card${sug.kind === 'arrival' ? ' arrival' : ''}`}>
-          <div className="hall-proactive-body">
-            <div className="hall-proactive-title">
-              {sug.kind === 'arrival' ? <MapPin size={15} /> : <Sparkles size={15} />}
-              {sug.title}
-            </div>
-            {sug.reason && <div className="hall-proactive-reason">{sug.reason}</div>}
-          </div>
-          <div className="hall-proactive-actions">
-            {sug.projectId && (
-              <Link className="hall-btn solid" to={`/t/${sug.projectId}`}>
-                打开工作室
-              </Link>
-            )}
-            {!sug.projectId && sug.taskId && (
-              <Link className="hall-btn solid" to={`/t/${sug.taskId}`}>
-                打开任务
-              </Link>
-            )}
-            <button
-              type="button"
-              className="hall-btn quiet"
-              onClick={() => {
-                setItems((prev) => prev.filter((x) => x.id !== sug.id))
-                void api(`/v1/workspace/suggestions/${sug.id}/dismiss`, {}).catch(() => {})
-              }}
-            >
-              知道了
-            </button>
-          </div>
-        </div>
-      ))}
-    </section>
-  )
-}
-
-function SituationBar() {
-  const { roster, situation, openPlaybook, openSituation } = useShell()
-  if (!situation && !roster) return null
-  return (
-    <section className="sit-bar" aria-label="此刻现场与前台总管">
-      <div className="sit-bar-pillars">
-        {roster?.frontDoor && (
-          <RoleBadge
-            role={{
-              key: roster.frontDoor.key,
-              name: roster.frontDoor.name,
-              title: roster.frontDoor.title,
-              color: roster.frontDoor.badgeColor,
-            }}
-            showTitle
-          />
-        )}
-        {situation && (
-          <>
-            <button
-              type="button"
-              className={`sit-chip${situation.who.pinned ? ' pinned' : ''}`}
-              title={`我是谁：${situation.who.summary}`}
-              onClick={openSituation}
-            >
-              <User size={13} />
-              <strong>我是谁</strong>
-              <span>{situation.who.summary}</span>
-            </button>
-            <button
-              type="button"
-              className={`sit-chip${situation.where.pinned ? ' pinned' : ''}`}
-              title={`我在哪：${situation.where.summary}`}
-              onClick={openSituation}
-            >
-              <MapPin size={13} />
-              <strong>我在哪</strong>
-              <span>{situation.where.summary}</span>
-            </button>
-            <button
-              type="button"
-              className={`sit-chip${situation.what.pinned ? ' pinned' : ''}`}
-              title={`我在干什么：${situation.what.summary}`}
-              onClick={openSituation}
-            >
-              <Compass size={13} />
-              <strong>在干什么</strong>
-              <span>{situation.what.summary}</span>
-            </button>
-          </>
-        )}
-      </div>
-      <div className="sit-bar-actions">
-        <button type="button" className="sit-action-btn" onClick={openSituation}>
-          调整现场
-        </button>
-        <button type="button" className="sit-action-btn" onClick={() => openPlaybook('secretary')}>
-          <BookOpen size={12} />
-          <span>岗位说明书</span>
-        </button>
-      </div>
-    </section>
-  )
-}
-
 export function HallPage() {
   const stacked = useStacked()
   const { state } = useStore()
   const schedule = useSchedule()
   const inProgress = useInProgress()
   const full = todayColumn(state, schedule.value)
-  const conflicts = schedule.value?.conflicts ?? []
-
-  const openTodoCount = inProgress.value
-    ? inProgress.value.items.filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)).length + inProgress.value.remaining
-    : 0
-  const activeProjects = projectCards(state).length
-  const { awake, drifting } = ideaWall(state)
-  const activeIdeas = awake.length + drifting.length
+  const openInProgress = useMemo(
+    () => (inProgress.value?.items ?? []).filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)),
+    [inProgress.value, state.tasks],
+  )
 
   return (
     <div className="hall">
       <TimezoneHint />
-      <SituationBar />
-      <ProactiveStrip />
-      <Desk
-        compact={stacked}
-        full={full}
-        todoCount={openTodoCount}
-        projectCount={activeProjects}
-        ideaCount={activeIdeas}
-      />
-      <OrderTrackerStrip />
-      {/* Balanced 5:7 editorial Bento layout: Left = Today + To-dos (action rail), Right = Shops + Projects + Ideas (portfolio rail). */}
+      <HallGreeting />
+      <Desk compact={stacked} full={full} inProgressTasks={openInProgress} />
+      <TeamActivity />
       <div className="hall-below">
         <div className="hall-left">
-          {conflicts.length > 0 && (
-            <Link to="/inputs?tab=calendar" className="hall-conflict-pill">
-              <BellRing size={14} />
-              <span>日历冲突提醒：{conflicts[0].summary}{conflicts.length > 1 ? `（共 ${conflicts.length} 处）` : ''}</span>
-              <ArrowUpRight size={13} />
-            </Link>
-          )}
           <TodayWall compact={stacked} schedule={schedule} full={full} />
           <ProgressWall read={inProgress} />
         </div>
         <div className="hall-right">
-          <ShopDirectory />
           <ProjectWall />
           <IdeaWall />
         </div>

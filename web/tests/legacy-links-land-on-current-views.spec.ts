@@ -3,7 +3,6 @@ import type { State } from '../src/domain/types'
 import { singleMainLandmark } from './support/layout'
 
 function baseState(): State {
-  const now = '2026-12-09T08:00:00Z'
   return {
     version: 1,
     revision: 1,

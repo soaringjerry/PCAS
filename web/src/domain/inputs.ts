@@ -1,3 +1,7 @@
+import type { CalendarConflict } from './schedule'
+
+export type { CalendarConflict }
+
 export interface ConnectionItem {
   id: string
   name: string
@@ -74,18 +78,6 @@ export interface CalendarEventView {
   endsAt: string
   allDay: boolean
   status: string
-}
-
-export interface CalendarConflict {
-  id: string
-  leftTitle: string
-  leftKind: string
-  rightTitle: string
-  rightKind: string
-  overlapStart: string
-  overlapEnd: string
-  overlapMinutes: number
-  summary: string
 }
 
 export interface CalendarView {

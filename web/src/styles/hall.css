@@ -1403,3 +1403,429 @@ button.hall-task-body {
 .hall-conflict-pill:hover {
   filter: brightness(0.97);
 }
+
+
+/* ---------- PR 1: Daily Launchpad, Greeting Pill, Unified Team Activity & Merged Projects ---------- */
+
+.hall-greeting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.hall-greeting-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--label);
+}
+
+.hall-greeting-date {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--label-2);
+}
+
+.hall-sit-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: min(100%, 420px);
+  height: 30px;
+  padding: 0 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
+}
+
+.hall-sit-pill:hover {
+  border-color: var(--sep-strong);
+  color: var(--label);
+  background: var(--elevated-2);
+}
+
+.hall-sit-pill.pinned {
+  border-color: color-mix(in srgb, var(--blue) 35%, var(--sep));
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.hall-sit-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hall-launchpad-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 16px 24px;
+  align-items: start;
+}
+
+.hall-launchpad-top:has(> :only-child) {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.hall-focus-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  min-width: 0;
+}
+
+.hall-focus-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--label-3);
+  letter-spacing: 0.02em;
+}
+
+.hall-focus-list > ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hall-focus-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.hall-focus-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--blue);
+  flex: none;
+  margin: 0 5px;
+}
+
+.hall-focus-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  color: var(--label);
+  font-size: 13.5px;
+  font-weight: 550;
+  text-decoration: none;
+}
+
+.hall-focus-title > span:first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hall-focus-title:hover > span:first-child {
+  color: var(--blue);
+}
+
+.hall-focus-meta {
+  font-size: 11.5px;
+  font-weight: 450;
+  color: var(--label-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hall-focus-plan {
+  flex: none;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+
+.hall-focus-plan:hover {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.hall-proactive-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--blue) 7%, var(--elevated-2));
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, var(--sep));
+  font-size: 13px;
+}
+
+.hall-proactive-icon {
+  display: inline-flex;
+  color: var(--blue);
+  flex: none;
+}
+
+.hall-proactive-copy {
+  flex: 1 1 200px;
+  min-width: 0;
+  color: var(--label);
+}
+
+.hall-proactive-line-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+/* Unified Team Activity Block */
+
+.hall-activity {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.hall-inflight {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hall-inflight-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hall-inflight-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--label);
+}
+
+.hall-inflight-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12.5px;
+  color: var(--label-2);
+  text-decoration: none;
+}
+
+.hall-inflight-all:hover {
+  color: var(--blue);
+}
+
+.hall-inflight-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hall-inflight-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 120px auto;
+  align-items: center;
+  gap: 10px 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: var(--elevated-2);
+}
+
+.hall-inflight-main {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+
+.hall-inflight-name {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--label);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.hall-inflight-name:hover {
+  color: var(--blue);
+}
+
+.hall-inflight-state {
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hall-inflight-state.failed {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.hall-inflight-progress {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.hall-inflight-seg {
+  height: 4px;
+  border-radius: 99px;
+  background: var(--sep-strong);
+}
+
+.hall-inflight-seg.done {
+  background: var(--green);
+}
+
+.hall-inflight-seg.active {
+  background: var(--blue);
+}
+
+.hall-inflight-seg.failed {
+  background: var(--red);
+}
+
+.hall-inflight-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Timeline calendar conflict row */
+
+.hall-conflict-tag {
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.hall-conflict-row {
+  background: color-mix(in srgb, var(--orange) 7%, transparent);
+  border-radius: var(--r-sm);
+  padding-inline: 6px;
+}
+
+.hall-conflict-mark {
+  color: var(--orange);
+}
+
+/* Merged project cards + area grouping */
+
+.hall-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.hall-card-link {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.hall-card-link:hover .h-name {
+  color: var(--blue);
+}
+
+.hall-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+.hall-project-areas {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hall-area-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hall-area-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hall-area-name {
+  font-size: 13px;
+  font-weight: 650;
+  color: var(--label);
+}
+
+.hall-area-brief {
+  font-size: 12px;
+  color: var(--label-2);
+}
+
+@media (max-width: 860px) {
+  .hall-launchpad-top {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .hall-inflight-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .hall-inflight-progress {
+    max-width: 180px;
+  }
+}

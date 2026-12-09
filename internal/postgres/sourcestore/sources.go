@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -216,4 +217,35 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 		result.Derived = append(result.Derived, ref)
 	}
 	return result, rows.Err()
+}
+
+// ExistingExternalIDs returns the subset of externalIDs already stored as active
+// sources for (owner, connector). Used by incremental sync connectors (e.g. Gmail)
+// to skip redundant full-message API fetches.
+func (s *Sources) ExistingExternalIDs(ctx context.Context, scope memory.Scope, connector string, externalIDs []string) (map[string]bool, error) {
+	out := make(map[string]bool)
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	connector = strings.TrimSpace(connector)
+	if connector == "" || len(externalIDs) == 0 {
+		return out, nil
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT s.external_id
+		FROM sources s
+		JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+		WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=ANY($3::text[]) AND r.state='active'`,
+		string(scope.OwnerID), connector, externalIDs)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ext string
+		if err := rows.Scan(&ext); err != nil {
+			return out, err
+		}
+		out[ext] = true
+	}
+	return out, rows.Err()
 }

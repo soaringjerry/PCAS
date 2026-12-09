@@ -1,12 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { AlertTriangle, ArrowUpRight, CalendarDays, MapPin, Mic, MicOff, Plus, Sparkles } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CalendarDays,
+  LocateFixed,
+  MapPin,
+  Mic,
+  MicOff,
+  Pencil,
+  Plus,
+  Sparkles,
+  Trash2,
+} from 'lucide-react'
 import type { CalendarView, GeofenceEntry, ProactiveSuggestion, SignalTimeline } from '../../domain/inputs'
 import { formatTimestamp } from '../../domain/time'
 import { api, apiUpload } from '../../store/api'
 import { useStore } from '../../store/context'
 import { useShell } from '../../store/shell'
 import { useToast } from '../../store/toast'
+import { ConfirmModal, Modal } from '../Overlay'
 import { Button, Fold, Spinner, Tag } from '../ui'
 
 const SIGNAL_LABELS: Record<string, string> = {
@@ -19,6 +32,8 @@ const SIGNAL_LABELS: Record<string, string> = {
   screen: '屏幕',
 }
 
+const CALENDAR_WINDOWS = [14, 30, 60] as const
+
 export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar' | 'sensors' }) {
   const { state } = useStore()
   const { prefill } = useShell()
@@ -27,18 +42,29 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
 
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
+  const [calendarDays, setCalendarDays] = useState<number>(14)
   const [calendar, setCalendar] = useState<CalendarView | null>(null)
   const [geofences, setGeofences] = useState<GeofenceEntry[]>([])
   const [suggestions, setSuggestions] = useState<ProactiveSuggestion[]>([])
   const [signals, setSignals] = useState<SignalTimeline | null>(null)
 
-  // Geofence form
+  // Add geofence form
   const [gName, setGName] = useState('')
   const [gLat, setGLat] = useState('')
   const [gLng, setGLng] = useState('')
   const [gRadius, setGRadius] = useState('200')
   const [gAddress, setGAddress] = useState('')
+  const [locating, setLocating] = useState(false)
   const [busy, setBusy] = useState(false)
+
+  // Edit / Delete geofence modal state
+  const [editGeo, setEditGeo] = useState<GeofenceEntry | null>(null)
+  const [egName, setEgName] = useState('')
+  const [egAddress, setEgAddress] = useState('')
+  const [egLat, setEgLat] = useState('')
+  const [egLng, setEgLng] = useState('')
+  const [egRadius, setEgRadius] = useState('200')
+  const [deleteGeo, setDeleteGeo] = useState<GeofenceEntry | null>(null)
 
   // Quick mood / note signal
   const [noteText, setNoteText] = useState('')
@@ -68,9 +94,10 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
     }
   }, [])
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async (daysOverride?: number) => {
+    const days = daysOverride ?? calendarDays
     const [calRes, geoRes, sugRes, sigRes] = await Promise.allSettled([
-      api<CalendarView>('/v1/workspace/calendar?days=14'),
+      api<CalendarView>(`/v1/workspace/calendar?days=${days}`),
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<{ items: ProactiveSuggestion[] }>('/v1/workspace/suggestions?status=active'),
       api<SignalTimeline>('/v1/signals?limit=30'),
@@ -86,12 +113,12 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
     else errs.push('信号时间轴')
     setLoadError(errs.length === 4 ? `无法读取 ${errs.join('、')} 数据` : '')
     setLoading(false)
-  }, [])
+  }, [calendarDays])
 
   useEffect(() => {
     let alive = true
     Promise.allSettled([
-      api<CalendarView>('/v1/workspace/calendar?days=14'),
+      api<CalendarView>(`/v1/workspace/calendar?days=${calendarDays}`),
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<{ items: ProactiveSuggestion[] }>('/v1/workspace/suggestions?status=active'),
       api<SignalTimeline>('/v1/signals?limit=30'),
@@ -112,7 +139,35 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
     return () => {
       alive = false
     }
-  }, [])
+  }, [calendarDays])
+
+  const locateCurrentPosition = (target: 'add' | 'edit') => {
+    if (!navigator.geolocation) {
+      toast.show('当前浏览器不支持地理定位 API')
+      return
+    }
+    setLocating(true)
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setLocating(false)
+        const lat = pos.coords.latitude.toFixed(6)
+        const lng = pos.coords.longitude.toFixed(6)
+        if (target === 'add') {
+          setGLat(lat)
+          setGLng(lng)
+        } else {
+          setEgLat(lat)
+          setEgLng(lng)
+        }
+        toast.show(`已填入当前位置坐标 (${lat}, ${lng})`)
+      },
+      (err) => {
+        setLocating(false)
+        toast.show(`获取定位失败：${err.message || '请检查浏览器定位权限'}`)
+      },
+      { enableHighAccuracy: true, timeout: 10000 },
+    )
+  }
 
   const simulateArrival = async (g: GeofenceEntry) => {
     setBusy(true)
@@ -158,6 +213,59 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
       await loadData()
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '保存围栏失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openEditGeofence = (g: GeofenceEntry) => {
+    setEditGeo(g)
+    setEgName(g.name)
+    setEgAddress(g.address ?? '')
+    setEgLat(String(g.lat))
+    setEgLng(String(g.lng))
+    setEgRadius(String(g.radiusM || 200))
+  }
+
+  const saveEditGeofence = async () => {
+    if (!editGeo) return
+    const lat = Number(egLat)
+    const lng = Number(egLng)
+    if (!egName.trim() || Number.isNaN(lat) || Number.isNaN(lng)) {
+      toast.show('请填写有效的地点名称与经纬度')
+      return
+    }
+    setBusy(true)
+    try {
+      await api('/v1/places/geofences', {
+        entityId: editGeo.entityId,
+        name: egName.trim(),
+        lat,
+        lng,
+        radiusM: Number(egRadius) || 200,
+        address: egAddress.trim(),
+      })
+      toast.show(`已更新围栏「${egName.trim()}」`)
+      setEditGeo(null)
+      await loadData()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '更新围栏失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmDeleteGeofence = async () => {
+    if (!deleteGeo) return
+    const target = deleteGeo
+    setDeleteGeo(null)
+    setBusy(true)
+    try {
+      await api(`/v1/places/geofences/${encodeURIComponent(target.entityId)}`, undefined, 'DELETE')
+      toast.show(`已删除围栏「${target.name}」`)
+      await loadData()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '删除围栏失败')
     } finally {
       setBusy(false)
     }
@@ -220,8 +328,9 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
           fd.append('audio', blob, 'voice-memo.webm')
           const tr = await apiUpload<{ text?: string }>('/v1/workspace/transcribe', fd)
           if (tr.text) {
-            prefill('hall', tr.text)
-            toast.show('语音已转写并填入首页秘书输入框')
+            // HallPage listens on 'desk' slot; using the exact same slot guarantees prefill lands in the secretary box!
+            prefill('desk', tr.text)
+            toast.show('语音已转写并填入首页秘书输入框', { link: { to: '/', label: '去大厅发送' } })
           } else {
             toast.show('已记录语音片段（未配置转写模型）')
           }
@@ -252,11 +361,23 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
         <div className="in-card-title">
           <span className="in-icon-badge"><CalendarDays size={17} /></span>
           <div>
-            <h2>日历日程与冲突雷达（未来 14 天）</h2>
-            <p className="small muted">外部日历事件与 PCAS 定时待办/截止时间交叉比对，提前预警重叠。</p>
+            <h2>日历日程与冲突雷达（未来 {calendarDays} 天）</h2>
+            <p className="small muted">外部日历事件（含周期重复展开）与 PCAS 定时待办/截止时间交叉比对，提前预警重叠。</p>
           </div>
         </div>
-        <div className="row" style={{ gap: 6 }}>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+          <div className="in-chip-row" role="group" aria-label="日历时间窗口">
+            {CALENDAR_WINDOWS.map((d) => (
+              <button
+                key={d}
+                type="button"
+                className={`in-chip${calendarDays === d ? ' active' : ''}`}
+                onClick={() => setCalendarDays(d)}
+              >
+                {d} 天
+              </button>
+            ))}
+          </div>
           {calendar && calendar.conflicts.length > 0 ? (
             <Tag tone="danger">{calendar.conflicts.length} 处冲突</Tag>
           ) : (
@@ -300,7 +421,7 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
           ))}
         </div>
       ) : (
-        <p className="small muted" style={{ margin: '6px 0 0' }}>未来 14 天暂无外部日历事件。连接 Google 日历、订阅 ICS 或导入 `.ics` 文件后将自动呈现。</p>
+        <p className="small muted" style={{ margin: '6px 0 0' }}>未来 {calendarDays} 天暂无外部日历事件。连接 Google 日历、订阅 ICS 或导入 `.ics` 文件后将自动呈现。</p>
       )}
     </section>
   )
@@ -353,21 +474,29 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
           <div className="in-geo-grid">
             {geofences.map((g) => (
               <div key={g.entityId} className="in-geo-card">
-                <div className="grow">
+                <div className="grow" style={{ minWidth: 0 }}>
                   <strong>{g.name}</strong>
                   <div className="tiny muted">
                     {g.address ? `${g.address} · ` : ''}半径 {g.radiusM}m · ({g.lat.toFixed(4)}, {g.lng.toFixed(4)})
                   </div>
                 </div>
-                <Button size="sm" disabled={busy} onClick={() => void simulateArrival(g)}>
-                  模拟到达
-                </Button>
+                <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                  <Button size="sm" disabled={busy} onClick={() => void simulateArrival(g)}>
+                    模拟到达
+                  </Button>
+                  <Button size="sm" variant="quiet" disabled={busy} onClick={() => openEditGeofence(g)} aria-label={`编辑 ${g.name}`}>
+                    <Pencil size={12} />
+                  </Button>
+                  <Button size="sm" variant="quiet" disabled={busy} onClick={() => setDeleteGeo(g)} aria-label={`删除 ${g.name}`}>
+                    <Trash2 size={12} />
+                  </Button>
+                </div>
               </div>
             ))}
           </div>
         )}
 
-        <Fold title="添加常用地点围栏" summary="配置经纬度与触发半径">
+        <Fold title="添加常用地点围栏" summary="支持一键获取当前 GPS 定位或手动填写经纬度">
           <div className="hub-form-grid" style={{ paddingTop: 8 }}>
             <label className="field">
               <span className="tiny muted">地点名称</span>
@@ -390,7 +519,10 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
               <input className="input" type="number" min={30} max={5000} value={gRadius} onChange={(e) => setGRadius(e.target.value)} />
             </label>
           </div>
-          <div style={{ marginTop: 8 }}>
+          <div className="row" style={{ gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+            <Button size="sm" variant="quiet" disabled={locating || busy} onClick={() => locateCurrentPosition('add')}>
+              <LocateFixed size={14} /> {locating ? '定位中…' : '使用当前定位'}
+            </Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void addGeofence()}>
               <Plus size={14} /> 保存地点围栏
             </Button>
@@ -451,6 +583,60 @@ export function CalendarSensorsTab({ focusSection }: { focusSection?: 'calendar'
           {sensorsBlock}
           {calendarBlock}
         </>
+      )}
+
+      {editGeo && (
+        <Modal
+          title={`编辑地点围栏 · ${editGeo.name}`}
+          onClose={() => setEditGeo(null)}
+          onSubmit={() => void saveEditGeofence()}
+          actions={
+            <>
+              <Button variant="quiet" type="button" disabled={locating || busy} onClick={() => locateCurrentPosition('edit')}>
+                <LocateFixed size={13} /> {locating ? '定位中…' : '使用当前定位'}
+              </Button>
+              <Button variant="quiet" type="button" onClick={() => setEditGeo(null)}>取消</Button>
+              <Button variant="primary" type="submit" disabled={busy}>保存</Button>
+            </>
+          }
+        >
+          <div className="hub-form-grid">
+            <label className="field">
+              <span className="tiny muted">地点名称</span>
+              <input className="input" value={egName} onChange={(e) => setEgName(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="tiny muted">地址备注</span>
+              <input className="input" value={egAddress} onChange={(e) => setEgAddress(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="tiny muted">纬度 (Lat)</span>
+              <input className="input" value={egLat} onChange={(e) => setEgLat(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="tiny muted">经度 (Lng)</span>
+              <input className="input" value={egLng} onChange={(e) => setEgLng(e.target.value)} />
+            </label>
+            <label className="field">
+              <span className="tiny muted">触发半径（米）</span>
+              <input className="input" type="number" min={30} max={5000} value={egRadius} onChange={(e) => setEgRadius(e.target.value)} />
+            </label>
+          </div>
+        </Modal>
+      )}
+
+      {deleteGeo && (
+        <ConfirmModal
+          title={`删除围栏「${deleteGeo.name}」？`}
+          confirm="确认删除"
+          cancel="保留"
+          onConfirm={confirmDeleteGeofence}
+          onClose={() => setDeleteGeo(null)}
+        >
+          <p className="small muted" style={{ margin: 0 }}>
+            将移除该地点的地理围栏坐标并停止触发到达建议；此前记录的定位历史与记忆保持不变。
+          </p>
+        </ConfirmModal>
       )}
     </div>
   )

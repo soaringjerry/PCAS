@@ -3,14 +3,25 @@ package httpapi
 import (
 	"context"
 	"errors"
-	"github.com/soaringjerry/PCAS/internal/connectors"
-	"github.com/soaringjerry/PCAS/internal/memory"
 	"io"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/soaringjerry/PCAS/internal/connectors"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace"
 )
+
+type connectionDeleter interface {
+	DeleteConnection(context.Context, memory.Scope, memory.ID) error
+}
+
+type connectorCalendarReader interface {
+	ListConnectorCalendarEvents(context.Context, memory.Scope, string, int) ([]workspace.CalendarEventView, error)
+}
 
 func (s *Server) connectorRoutes(mux *http.ServeMux) {
 	if c := s.options.Continuity; c != nil {
@@ -74,6 +85,127 @@ func (s *Server) connectorRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, 202, map[string]string{"status": "queued"})
+	}))
+	mux.HandleFunc("DELETE /v1/connectors/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		del, ok := api.(connectionDeleter)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		id := memory.ID(r.PathValue("id"))
+		if err := del.DeleteConnection(r.Context(), scope, id); err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "id": id})
+	}))
+	mux.HandleFunc("POST /v1/connectors/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		var in connectors.ConfigureRequest
+		if !decode(w, r, &in) {
+			return
+		}
+		tz := s.ownerTimezone(r.Context(), scope)
+		testCtx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
+		defer cancel()
+		res := connectors.TestConnection(testCtx, in, tz)
+		writeJSON(w, http.StatusOK, res)
+	}))
+	mux.HandleFunc("GET /v1/connectors/{id}/items", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		id := memory.ID(r.PathValue("id"))
+		if !id.Valid() {
+			s.fail(w, memory.ErrInvalid)
+			return
+		}
+		conns, err := api.ListConnections(r.Context(), scope)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		var target *connectors.Connection
+		for i := range conns {
+			if conns[i].ID == id {
+				target = &conns[i]
+				break
+			}
+		}
+		if target == nil {
+			s.fail(w, memory.ErrNotFound)
+			return
+		}
+		q := r.URL.Query()
+		limit := 30
+		if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+			if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+				limit = n
+			}
+		}
+		if target.Kind == "calendar_ics" {
+			var events []workspace.CalendarEventView
+			for _, cand := range []any{s.options.Workspace, s.options.Connectors} {
+				if cr, ok := cand.(connectorCalendarReader); ok {
+					evs, cerr := cr.ListConnectorCalendarEvents(r.Context(), scope, string(id), limit)
+					if cerr != nil {
+						s.fail(w, cerr)
+						return
+					}
+					events = evs
+					break
+				}
+			}
+			if events == nil {
+				events = []workspace.CalendarEventView{}
+			}
+			writeJSON(w, http.StatusOK, map[string]any{
+				"kind":       "calendar",
+				"connection": target,
+				"total":      len(events),
+				"events":     events,
+			})
+			return
+		}
+		reader, ok := s.findChannelReader()
+		if !ok {
+			writeJSON(w, http.StatusOK, map[string]any{
+				"kind":       "sources",
+				"connection": target,
+				"total":      0,
+				"items":      []workspace.ChannelSourceItem{},
+			})
+			return
+		}
+		page, err := reader.ListChannelSources(r.Context(), scope, workspace.ChannelSourceQuery{
+			Connector: "connection:" + string(id),
+			Q:         strings.TrimSpace(q.Get("q")),
+			Status:    strings.TrimSpace(q.Get("status")),
+			Cursor:    strings.TrimSpace(q.Get("cursor")),
+			Limit:     limit,
+		})
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"kind":            "sources",
+			"connection":      target,
+			"total":           page.Total,
+			"extractedCount":  page.ExtractedCount,
+			"processingCount": page.ProcessingCount,
+			"failedCount":     page.FailedCount,
+			"items":           page.Items,
+			"next":            page.Next,
+		})
 	}))
 	// A connector bearer can only append to its bound connector. It cannot read memory.
 	mux.HandleFunc("POST /v1/connectors/{id}/records", func(w http.ResponseWriter, r *http.Request) {

@@ -174,3 +174,149 @@ func TestStudioDetectRejectsInvalidCalendarDate(t *testing.T) {
 		t.Fatalf("expected impossible date 2026-02-31 not to roll over into March, got %q", prop.DueAt)
 	}
 }
+
+func TestParseICSRRuleExdateRecurrenceOverrideAndWindow(t *testing.T) {
+	// 1. Weekly Mon/Wed class with EXDATE and a RECURRENCE-ID moved instance.
+	ics := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:comp-lec-weekly",
+		"SUMMARY:COMP3121 Algorithms Lecture",
+		"LOCATION:CLB 7",
+		"DTSTART:20261207T020000Z", // Monday
+		"DTEND:20261207T040000Z",
+		"RRULE:FREQ=WEEKLY;BYDAY=MO,WE;COUNT=4",
+		"EXDATE:20261209T020000Z", // Skip Wednesday Dec 9
+		"END:VEVENT",
+		"BEGIN:VEVENT",
+		"UID:comp-lec-weekly",
+		"RECURRENCE-ID:20261214T020000Z", // Override Monday Dec 14 -> moved to Dec 15
+		"SUMMARY:COMP3121 Rescheduled Lecture",
+		"DTSTART:20261215T050000Z",
+		"DTEND:20261215T070000Z",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+
+	wStart := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	wEnd := time.Date(2027, 1, 15, 0, 0, 0, 0, time.UTC)
+	events, _, err := ParseICSInWindow([]byte(ics), "UTC", wStart, wEnd)
+	if err != nil {
+		t.Fatalf("ParseICSInWindow failed: %v", err)
+	}
+	// Original 4 instances: Dec 7, Dec 9 (exdate), Dec 14 (overridden), Dec 16 -> 2 from master + 1 override = 3 events.
+	if len(events) != 3 {
+		t.Fatalf("expected 3 expanded events (4 - 1 exdate - 1 override + 1 rescheduled), got %d: %+v", len(events), events)
+	}
+	if events[0].StartsAt.Format("2006-01-02") != "2026-12-07" ||
+		events[1].StartsAt.Format("2006-01-02") != "2026-12-16" ||
+		events[2].Title != "COMP3121 Rescheduled Lecture" {
+		t.Fatalf("unexpected expanded sequence: %+v", events)
+	}
+
+	// 2. Unbounded recurring event starting years ago fast-forwards cleanly into current window.
+	oldWeekly := strings.Join([]string{
+		"BEGIN:VCALENDAR",
+		"VERSION:2.0",
+		"BEGIN:VEVENT",
+		"UID:weekly-standup",
+		"SUMMARY:Weekly Sync",
+		"DTSTART;TZID=Asia/Shanghai:20220103T100000",
+		"DTEND;TZID=Asia/Shanghai:20220103T110000",
+		"RRULE:FREQ=WEEKLY",
+		"END:VEVENT",
+		"END:VCALENDAR",
+	}, "\r\n")
+	winEvents, _, err := ParseICSInWindow([]byte(oldWeekly), "Asia/Shanghai",
+		time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC),
+		time.Date(2026, 12, 31, 23, 59, 0, 0, time.UTC))
+	if err != nil {
+		t.Fatalf("ParseICSInWindow oldWeekly failed: %v", err)
+	}
+	// Mondays in Dec 2026: Dec 7, 14, 21, 28 -> 4 instances, all at 02:00 UTC (10:00 Shanghai).
+	if len(winEvents) != 4 {
+		t.Fatalf("expected 4 Mondays in Dec 2026, got %d: %+v", len(winEvents), winEvents)
+	}
+	for _, ev := range winEvents {
+		if ev.StartsAt.UTC().Hour() != 2 {
+			t.Fatalf("expected 10:00 Asia/Shanghai == 02:00 UTC, got %v", ev.StartsAt)
+		}
+	}
+}
+
+func TestStudioDetectRejectsNoiseFalsePositives(t *testing.T) {
+	now := time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)
+	noiseCases := []struct {
+		name string
+		em   ParsedEmail
+	}{
+		{
+			name: "github notification",
+			em: ParsedEmail{
+				From:     "notifications@github.com",
+				Subject:  "[org/project] New issue: report bug due to nil pointer",
+				BodyText: "Someone commented on your project report. Reply to this email directly.",
+			},
+		},
+		{
+			name: "credit card invoice due",
+			em: ParsedEmail{
+				From:     "billing@bank.com",
+				Subject:  "Your monthly statement is ready - amount due 2026-12-20",
+				BodyText: "Your credit card statement is available. Amount due: $420.00. Unsubscribe from paperless reminders.",
+			},
+		},
+		{
+			name: "weekly newsletter with report keyword",
+			em: ParsedEmail{
+				From:     "newsletter@technews.io",
+				Subject:  "Weekly Digest: 2026 AI Industry Report",
+				BodyText: "Read our latest project report in your browser. Click unsubscribe to manage preferences.",
+			},
+		},
+		{
+			name: "casual email mentioning project without deliverable cues",
+			em: ParsedEmail{
+				From:     "friend@gmail.com",
+				Subject:  "Weekend coffee",
+				BodyText: "How is your side project going? Let's catch up soon!",
+			},
+		},
+	}
+	for _, tc := range noiseCases {
+		prop := AnalyzeEmailForStudio(tc.em, now)
+		if prop.Detected {
+			t.Errorf("noise case %q triggered false-positive StudioProposal: %+v", tc.name, prop)
+		}
+	}
+
+	// Real work deliverable with explicit deadline + action cue still triggers cleanly.
+	realWork := AnalyzeEmailForStudio(ParsedEmail{
+		From:        "manager@company.com",
+		Subject:     "Q4 Architecture Proposal Submission",
+		BodyText:    "Please submit the final design report draft by 2026-12-18 (around 2000 words).",
+		Attachments: []string{"Q4_Template.pdf"},
+	}, now)
+	if !realWork.Detected || realWork.DueAt == "" {
+		t.Fatalf("expected real deliverable email to trigger proposal, got %+v", realWork)
+	}
+}
+
+func TestPollSSRFBlockedByDefaultAndMetadataAlwaysBlocked(t *testing.T) {
+	t.Setenv("PCAS_ALLOW_LOCAL_POLL", "")
+	if err := syncHTTP(context.Background(), &syncStore{}, Lease{
+		Connection: Connection{Name: "ssrf", Kind: "poll", URL: "http://127.0.0.1:9999/feed"},
+	}); err == nil {
+		t.Fatalf("expected syncHTTP to block 127.0.0.1 by default")
+	}
+	if !isAlwaysBlockedHostLiteral("169.254.169.254") || !isAlwaysBlockedHostLiteral("metadata.google.internal") {
+		t.Fatalf("expected cloud metadata hosts to be unconditionally blocked")
+	}
+	res := TestConnection(context.Background(), ConfigureRequest{
+		Name: "ssrf-ics", Kind: "calendar_ics", URL: "http://169.254.169.254/latest/meta-data", IntervalSeconds: 300,
+	}, "UTC")
+	if res.OK {
+		t.Fatalf("expected TestConnection to block metadata URL, got %+v", res)
+	}
+}

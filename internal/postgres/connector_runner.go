@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
 type syncLease = connectors.Lease
@@ -31,7 +32,7 @@ func (s *Store) RunConnectors(ctx context.Context, logger *slog.Logger) error {
 }
 func (s *Store) syncNextConnection(ctx context.Context) error {
 	lease := syncLease{Token: memory.NewID()}
-	err := s.Pool.QueryRow(ctx, `WITH candidate AS (SELECT id FROM connector_configs WHERE enabled AND (kind IN ('poll','folder','email_imap','calendar_ics') OR (kind='yufolo' AND url<>'')) AND next_sync<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_sync FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE connector_configs c SET lease_token=$1,lease_until=now()+interval '2 minutes',status='syncing' FROM candidate n WHERE c.id=n.id RETURNING c.owner_id::text,c.id::text,c.name,c.kind,c.url,c.token_env,c.version,c.cursor,c.etag,c.config`, string(lease.Token)).Scan(&lease.Owner, &lease.Connection.ID, &lease.Connection.Name, &lease.Connection.Kind, &lease.Connection.URL, &lease.Connection.TokenEnv, &lease.Connection.Version, &lease.Cursor, &lease.ETag, &lease.Connection.Config)
+	err := s.Pool.QueryRow(ctx, `WITH candidate AS (SELECT id FROM connector_configs WHERE enabled AND (kind IN ('poll','folder','email_imap','calendar_ics') OR (kind='yufolo' AND url<>'')) AND next_sync<=now() AND (lease_until IS NULL OR lease_until<now()) ORDER BY next_sync FOR UPDATE SKIP LOCKED LIMIT 1) UPDATE connector_configs c SET lease_token=$1,lease_until=now()+interval '2 minutes',status='syncing' FROM candidate n WHERE c.id=n.id RETURNING c.owner_id::text,c.id::text,c.name,c.kind,c.url,c.token_env,c.version,c.cursor,c.etag,c.config,coalesce((SELECT o.settings->>'timezone' FROM workspace_owners o WHERE o.owner_id=c.owner_id),'UTC')`, string(lease.Token)).Scan(&lease.Owner, &lease.Connection.ID, &lease.Connection.Name, &lease.Connection.Kind, &lease.Connection.URL, &lease.Connection.TokenEnv, &lease.Connection.Version, &lease.Cursor, &lease.ETag, &lease.Connection.Config, &lease.Timezone)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}
@@ -111,5 +112,22 @@ func (u syncStore) IngestArchive(ctx context.Context, scope memory.Scope, name s
 func (u syncStore) UpsertCalendarEvents(ctx context.Context, l connectors.Lease, events []connectors.CalendarEvent) error {
 	scope := memory.Scope{OwnerID: l.Owner, PrincipalID: "connector:" + string(l.Connection.ID), IsOwner: true}
 	_, err := u.store.UpsertCalendarEvents(ctx, scope, string(l.Connection.ID), events)
+	return err
+}
+
+func (u syncStore) RecordEmailProposal(ctx context.Context, l connectors.Lease, em connectors.ParsedEmail, proposal connectors.StudioProposal) error {
+	scope := memory.Scope{OwnerID: l.Owner, PrincipalID: "connector:" + string(l.Connection.ID), IsOwner: true}
+	_, err := u.store.CreateSuggestion(ctx, scope, workspace.ProactiveSuggestion{
+		Kind:      "assignment",
+		Title:     connectors.FormatAssignmentSuggestionTitle(l.Connection.Name, proposal),
+		Reason:    proposal.Reason,
+		DedupeKey: "assignment:" + em.MessageID,
+		Meta: map[string]any{
+			"startDate":      proposal.StartDate,
+			"estimatedHours": proposal.EstimatedHours,
+			"materials":      proposal.Materials,
+			"connectorId":    string(l.Connection.ID),
+		},
+	})
 	return err
 }

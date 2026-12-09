@@ -327,6 +327,48 @@ type SourceItems struct {
 	Items []SourceItem `json:"items"`
 	Next  string       `json:"next"`
 }
+
+// ChannelSourceQuery filters synced originals belonging to one ingestion channel.
+type ChannelSourceQuery struct {
+	Connector string
+	Account   string
+	Q         string
+	Status    string // "", "done", "processing", "failed", "extracted"
+	Cursor    string
+	Limit     int
+}
+
+// ChannelSourceItem is one synced source item with extraction & memory observability.
+type ChannelSourceItem struct {
+	ID              string   `json:"id"`
+	Version         int      `json:"version"`
+	Connector       string   `json:"connector"`
+	ExternalID      string   `json:"externalId"`
+	Title           string   `json:"title"`
+	Excerpt         string   `json:"excerpt"`
+	From            string   `json:"from,omitempty"`
+	To              string   `json:"to,omitempty"`
+	Account         string   `json:"account,omitempty"`
+	ConversationKey string   `json:"conversationKey,omitempty"`
+	Attachments     []string `json:"attachments,omitempty"`
+	Gaps            []string `json:"gaps,omitempty"`
+	ExpressedAt     string   `json:"expressedAt"`
+	RecordedAt      string   `json:"recordedAt"`
+	JobState        string   `json:"jobState"`
+	JobError        string   `json:"jobError,omitempty"`
+	MemoryCount     int      `json:"memoryCount"`
+	DerivedCount    int      `json:"derivedCount"`
+}
+
+// ChannelSourcePage holds paginated channel items plus channel-wide health counters.
+type ChannelSourcePage struct {
+	Total           int                 `json:"total"`
+	ExtractedCount  int                 `json:"extractedCount"`
+	ProcessingCount int                 `json:"processingCount"`
+	FailedCount     int                 `json:"failedCount"`
+	Items           []ChannelSourceItem `json:"items"`
+	Next            string              `json:"next,omitempty"`
+}
 type Job struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`

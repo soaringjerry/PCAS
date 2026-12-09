@@ -29,10 +29,24 @@ var (
 	courseCodeRe   = regexp.MustCompile(`\b([A-Z]{2,5}\s?\d{3,4}[A-Z]?)\b`)
 	isoDateRe      = regexp.MustCompile(`\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b`)
 	cnDateRe       = regexp.MustCompile(`(\d{1,2})\s*月\s*(\d{1,2})\s*[日号]`)
-	inDaysRe       = regexp.MustCompile(`(?i)(?:due\s+in|in)\s+(\d{1,2})\s+days?|(\d{1,2})\s*天[后内]?(?:截止|提交|交)`)
+	inDaysRe       = regexp.MustCompile(`(?i)(?:due\s+in|in|within)\s+(\d{1,2})\s+days?|(\d{1,2})\s*天[后内]?(?:截止|提交|交)`)
 	wordCountRe    = regexp.MustCompile(`(?i)(\d{3,5})\s*(?:words?|字)`)
-	assignmentWord = regexp.MustCompile(`(?i)(assignment|homework|essay|project|report|lab\s+\d+|coursework|submission|deadline|due\b|作业|论文|实验报告|课程项目|提交截止|大作业)`)
+	strongAcademic = regexp.MustCompile(`(?i)(assignment|homework|essay|lab\s+\d+|coursework|problem\s+set|capstone|dissertation|thesis|作业|大作业|实验报告|课程论文|课程项目|开题报告|毕业论文)`)
+	contextWork    = regexp.MustCompile(`(?i)(\bproject\b|\breport\b|\bsubmission\b|\bdeadline\b|\bdeliverable\b|\bdue\b|论文|提交截止|方案交付|项目汇报)`)
+	actionCueRe    = regexp.MustCompile(`(?i)(submit|rubric|grade|grading|marks|requirements?|syllabus|milestone|draft|提交|评分标准|截止|要求|初稿|答辩|汇报)`)
+	noiseSenderRe  = regexp.MustCompile(`(?i)(notifications@github\.com|noreply@github\.com|newsletter@|marketing@|promotions?@|billing@|receipts?@|digest@|mailer-daemon@|no-reply@accounts\.google\.com|updates@linkedin\.com)`)
+	noiseContentRe = regexp.MustCompile(`(?i)(unsubscribe|manage\s+preferences|view\s+in\s+browser|weekly\s+digest|daily\s+digest|order\s+confirmation|payment\s+received|credit\s+card\s+statement|invoice\s+#?\d+|amount\s+due|billing\s+statement|shipping\s+confirmation|tracking\s+number|verification\s+code|one-time\s+password|security\s+alert|退订|取消订阅|账单明细|还款日|发票抬头|验证码|物流单号|包裹已发出)`)
 )
+
+// FormatAssignmentSuggestionTitle formats an owner-readable Chinese suggestion title
+// for an email assignment proposal (kept in domain package so storage stays sentence-free).
+func FormatAssignmentSuggestionTitle(channel string, proposal StudioProposal) string {
+	startHint := ""
+	if proposal.StartDate != "" {
+		startHint = fmt.Sprintf("，建议最晚 %s 开始", proposal.StartDate)
+	}
+	return fmt.Sprintf("%s 发现作业/项目邮件《%s》%s", channel, proposal.ProjectTitle, startHint)
+}
 
 // AnalyzeEmailForStudio inspects a parsed email to determine whether it announces an
 // assignment or structured deliverable that warrants a dedicated Workspace/Lab.
@@ -46,9 +60,36 @@ func AnalyzeEmailForStudio(em ParsedEmail, now time.Time) StudioProposal {
 		Checklist: []string{},
 	}
 
-	if !assignmentWord.MatchString(combined) {
-		out.Reason = "未检测到明显的作业、课程项目或明确截止交付信号。"
-		return out
+	hasStrong := strongAcademic.MatchString(combined)
+	hasCourse := courseCodeRe.MatchString(combined)
+
+	// Reject obvious newsletters, receipts, invoices, GitHub notifications, and security alerts
+	// unless an explicit academic course code + assignment keyword is present.
+	if !hasStrong || !hasCourse {
+		if noiseSenderRe.MatchString(em.From) {
+			out.Reason = "识别为系统通知或自动化推送邮件，已跳过自动建工作室。"
+			return out
+		}
+		if noiseContentRe.MatchString(combined) && !hasStrong {
+			out.Reason = "识别为账单、订阅简报或事务通知邮件，已跳过自动建工作室。"
+			return out
+		}
+	}
+
+	// Determine whether the email represents a real deliverable / assignment.
+	if !hasStrong {
+		if !contextWork.MatchString(combined) {
+			out.Reason = "未检测到明显的作业、课程项目或明确截止交付信号。"
+			return out
+		}
+		// Contextual words ("project", "report", "due") require corroborating signals
+		// (course code, explicit deadline, word count, action cue, or attached spec).
+		hasDeadlineSignal := isoDateRe.MatchString(combined) || cnDateRe.MatchString(combined) || inDaysRe.MatchString(combined)
+		hasActionCue := actionCueRe.MatchString(combined) || wordCountRe.MatchString(combined)
+		if !hasCourse && !(hasDeadlineSignal && (hasActionCue || len(em.Attachments) > 0)) {
+			out.Reason = "仅包含通用关键词但缺少明确交付要求或截止时间，已避免误报。"
+			return out
+		}
 	}
 
 	out.Detected = true

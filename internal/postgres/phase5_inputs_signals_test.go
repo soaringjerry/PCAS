@@ -184,3 +184,175 @@ func TestPhase5SchoolEmailStudioLibraryArrivalAndCalendarConflicts(t *testing.T)
 		t.Fatalf("AuthenticateConnection(phone) failed: %v", err)
 	}
 }
+
+func TestGmailChannelGroupingThreadContextPreDedupAndConnectorCRUD(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	sc := owner()
+
+	srv := httpapi.New(s, s, phase5TestAuth{scope: sc}, func(context.Context) error { return nil }, nil, httpapi.Options{
+		Workspace:   s,
+		Connectors:  s,
+		Attachments: s,
+	})
+
+	// 1. Ingest 2 Gmail records in the same thread under primary account + 1 under secondary account.
+	t1 := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	t2 := time.Date(2026, 12, 8, 11, 0, 0, 0, time.UTC)
+	t3 := time.Date(2026, 12, 9, 8, 0, 0, 0, time.UTC)
+	r1, err := s.IngestConnectorRecord(ctx, sc, "gmail", connectors.Record{
+		ID:             "gmail:m1",
+		Title:          "COMP3121 Syllabus",
+		Text:           "主题：COMP3121 Syllabus\n发件人：prof@uni.edu\n收件人：me@gmail.com\n时间：2026-12-08T09:00:00Z\n附件：Syllabus.pdf\n\nWelcome to algorithms class.",
+		MediaType:      "message/rfc822",
+		ExpressedAt:    &t1,
+		ConversationID: "gmail-thread:thr-1",
+		Role:           "email",
+		Branch:         "me@gmail.com",
+		EpisodeKey:     "gmail-thread:thr-1",
+		EpisodeTitle:   "COMP3121 Syllabus",
+	})
+	if err != nil || r1.Duplicate {
+		t.Fatalf("IngestConnectorRecord r1: %+v err=%v", r1, err)
+	}
+	r2, err := s.IngestConnectorRecord(ctx, sc, "gmail", connectors.Record{
+		ID:             "gmail:m2",
+		Title:          "Re: COMP3121 Syllabus",
+		Text:           "主题：Re: COMP3121 Syllabus\n发件人：ta@uni.edu\n时间：2026-12-08T11:00:00Z\n\nOffice hours are Tuesdays.",
+		MediaType:      "message/rfc822",
+		ExpressedAt:    &t2,
+		ConversationID: "gmail-thread:thr-1",
+		Role:           "email",
+		Branch:         "me@gmail.com",
+		EpisodeKey:     "gmail-thread:thr-1",
+		EpisodeTitle:   "COMP3121 Syllabus",
+	})
+	if err != nil || r2.Duplicate {
+		t.Fatalf("IngestConnectorRecord r2: %+v err=%v", r2, err)
+	}
+	_, err = s.IngestConnectorRecord(ctx, sc, "gmail", connectors.Record{
+		ID:             "gmail:m3",
+		Title:          "Work Offer",
+		Text:           "主题：Work Offer\n发件人：hr@corp.com\n时间：2026-12-09T08:00:00Z\n\nCongratulations on your offer.",
+		MediaType:      "message/rfc822",
+		ExpressedAt:    &t3,
+		ConversationID: "gmail-thread:thr-2",
+		Role:           "email",
+		Branch:         "work@corp.com",
+		EpisodeKey:     "gmail-thread:thr-2",
+		EpisodeTitle:   "Work Offer",
+	})
+	if err != nil {
+		t.Fatalf("IngestConnectorRecord r3: %v", err)
+	}
+
+	// Verify ExistingExternalIDs pre-dedup finds stored IDs and skips unknown ones.
+	existing, err := s.ExistingExternalIDs(ctx, sc, "gmail", []string{"gmail:m1", "gmail:m2", "gmail:new-999"})
+	if err != nil || !existing["gmail:m1"] || !existing["gmail:m2"] || existing["gmail:new-999"] {
+		t.Fatalf("ExistingExternalIDs mismatch: %+v err=%v", existing, err)
+	}
+
+	// Verify SourceGroupsTx groups all 3 Gmail messages into ONE library entry ("gmail") instead of 3 isolated files!
+	snap, err := s.Snapshot(ctx, sc)
+	if err != nil {
+		t.Fatalf("Snapshot: %v", err)
+	}
+	gmailGroup := sourceEntry(t, snap, "gmail")
+	if gmailGroup.Kind != "email" || gmailGroup.Single || gmailGroup.ItemCount != 3 || gmailGroup.Name != "Gmail 同步邮件" {
+		t.Fatalf("unexpected gmail source group: %+v", gmailGroup)
+	}
+	groupItems, err := s.SourceGroupItems(ctx, sc, "gmail", "Office hours", "", 20)
+	if err != nil || len(groupItems.Items) != 1 || groupItems.Items[0].ID != string(r2.ID) {
+		t.Fatalf("SourceGroupItems(gmail) failed: %+v err=%v", groupItems, err)
+	}
+
+	// Verify GetSource exposes conversation context on Gmail source.
+	srcDetail, err := s.GetSource(ctx, sc, r1.ID, r1.Version)
+	if err != nil || srcDetail.Context == nil || srcDetail.Context.Conversation != "gmail:gmail-thread:thr-1" || srcDetail.Context.Branch != "me@gmail.com" {
+		t.Fatalf("expected Gmail source_context preserved, got %+v err=%v", srcDetail.Context, err)
+	}
+
+	// Verify GET /v1/connectors/google/messages supports search + account filtering + parsed sender/attachments/clean excerpt.
+	req := httptest.NewRequest("GET", "/v1/connectors/google/messages?account=me@gmail.com&q=Syllabus", nil)
+	req.Header.Set("Authorization", "Bearer test")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /google/messages status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var msgPage workspace.ChannelSourcePage
+	if err := json.Unmarshal(rec.Body.Bytes(), &msgPage); err != nil {
+		t.Fatalf("decode messages page: %v", err)
+	}
+	if msgPage.Total != 2 || len(msgPage.Items) != 2 {
+		t.Fatalf("expected 2 emails for me@gmail.com matching Syllabus, got %+v", msgPage)
+	}
+	if msgPage.Items[1].From != "prof@uni.edu" || len(msgPage.Items[1].Attachments) != 1 || msgPage.Items[1].Attachments[0] != "Syllabus.pdf" {
+		t.Fatalf("expected enriched sender & attachments, got %+v", msgPage.Items[1])
+	}
+	if strings.Contains(msgPage.Items[1].Excerpt, "发件人：") {
+		t.Fatalf("expected clean body excerpt without raw headers, got %q", msgPage.Items[1].Excerpt)
+	}
+
+	// 2. Connector CRUD: create calendar_ics connector, upsert events, inspect GET /v1/connectors/{id}/items, then DELETE.
+	icsConn, err := s.ConfigureConnection(ctx, sc, connectors.ConfigureRequest{
+		Name:            "School Timetable",
+		Kind:            "calendar_ics",
+		URL:             "https://example.edu/timetable.ics",
+		IntervalSeconds: 600,
+		Enabled:         true,
+	})
+	if err != nil {
+		t.Fatalf("ConfigureConnection(calendar_ics): %v", err)
+	}
+	evStart := time.Now().UTC().Add(24 * time.Hour)
+	if _, err := s.UpsertCalendarEvents(ctx, sc, string(icsConn.Connection.ID), []connectors.CalendarEvent{
+		{UID: "tt-1", Title: "Weekly Algorithms", StartsAt: evStart, EndsAt: evStart.Add(time.Hour), Status: "confirmed"},
+	}); err != nil {
+		t.Fatalf("UpsertCalendarEvents: %v", err)
+	}
+	itemsReq := httptest.NewRequest("GET", "/v1/connectors/"+string(icsConn.Connection.ID)+"/items", nil)
+	itemsReq.Header.Set("Authorization", "Bearer test")
+	itemsRec := httptest.NewRecorder()
+	srv.ServeHTTP(itemsRec, itemsReq)
+	if itemsRec.Code != http.StatusOK || !strings.Contains(itemsRec.Body.String(), "Weekly Algorithms") {
+		t.Fatalf("GET /connectors/{id}/items failed: code=%d body=%s", itemsRec.Code, itemsRec.Body.String())
+	}
+
+	delReq := httptest.NewRequest("DELETE", "/v1/connectors/"+string(icsConn.Connection.ID), nil)
+	delReq.Header.Set("Authorization", "Bearer test")
+	delRec := httptest.NewRecorder()
+	srv.ServeHTTP(delRec, delReq)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /connectors/{id} failed: code=%d body=%s", delRec.Code, delRec.Body.String())
+	}
+	connsAfter, _ := s.ListConnections(ctx, sc)
+	if len(connsAfter) != 0 {
+		t.Fatalf("expected 0 connections after DELETE, got %d", len(connsAfter))
+	}
+
+	// 3. Geofence rename + DELETE /v1/places/geofences/{id}.
+	gf, err := s.UpsertGeofence(ctx, sc, workspace.GeofenceInput{Name: "Old Lab", Lat: -33.9, Lng: 151.2, RadiusM: 120})
+	if err != nil {
+		t.Fatalf("UpsertGeofence create: %v", err)
+	}
+	gfUpdated, err := s.UpsertGeofence(ctx, sc, workspace.GeofenceInput{EntityID: gf.EntityID, Name: "New AI Lab", Lat: -33.91, Lng: 151.21, RadiusM: 250})
+	if err != nil || gfUpdated.Name != "New AI Lab" || gfUpdated.RadiusM != 250 {
+		t.Fatalf("UpsertGeofence rename: %+v err=%v", gfUpdated, err)
+	}
+	fences, _ := s.ListGeofences(ctx, sc)
+	if len(fences) != 1 || fences[0].Name != "New AI Lab" {
+		t.Fatalf("expected renamed geofence persisted in entity_versions, got %+v", fences)
+	}
+	delGeoReq := httptest.NewRequest("DELETE", "/v1/places/geofences/"+gf.EntityID, nil)
+	delGeoReq.Header.Set("Authorization", "Bearer test")
+	delGeoRec := httptest.NewRecorder()
+	srv.ServeHTTP(delGeoRec, delGeoReq)
+	if delGeoRec.Code != http.StatusOK {
+		t.Fatalf("DELETE /places/geofences/{id} failed: code=%d body=%s", delGeoRec.Code, delGeoRec.Body.String())
+	}
+	fencesAfter, _ := s.ListGeofences(ctx, sc)
+	if len(fencesAfter) != 0 {
+		t.Fatalf("expected 0 geofences after DELETE, got %+v", fencesAfter)
+	}
+}

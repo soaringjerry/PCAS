@@ -1,14 +1,18 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,12 +23,32 @@ import (
 
 const googleStateCookie = "pcas_google_oauth_state"
 
+type existingExternalIDsReader interface {
+	ExistingExternalIDs(context.Context, memory.Scope, string, []string) (map[string]bool, error)
+}
+
+type connectorRecordIngester interface {
+	IngestConnectorRecord(context.Context, memory.Scope, string, connectors.Record) (memory.IngestResult, error)
+}
+
+type derivedAttachmentIngester interface {
+	IngestDerivedAttachment(context.Context, memory.Scope, memory.IngestRequest, memory.Ref, io.Reader) (memory.IngestResult, error)
+	IngestDerivedText(context.Context, memory.Scope, memory.IngestRequest, memory.Ref) (memory.IngestResult, error)
+}
+
+type channelSourcesReader interface {
+	ListChannelSources(context.Context, memory.Scope, workspace.ChannelSourceQuery) (workspace.ChannelSourcePage, error)
+}
+
 func (s *Server) googleOAuthRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/connectors/google/status", s.authorize(s.handleGoogleStatus))
 	mux.HandleFunc("PUT /v1/connectors/google/config", s.authorize(s.handleGoogleConfig))
 	mux.HandleFunc("POST /v1/connectors/google/auth-url", s.authorize(s.handleGoogleAuthURL))
 	mux.HandleFunc("GET /v1/connectors/google/callback", s.handleGoogleCallback)
 	mux.HandleFunc("POST /v1/connectors/google/sync", s.authorize(s.handleGoogleSync))
+	mux.HandleFunc("GET /v1/connectors/google/sync-progress", s.authorize(s.handleGoogleSyncProgress))
+	mux.HandleFunc("GET /v1/connectors/google/messages", s.authorize(s.handleGoogleMessages))
+	mux.HandleFunc("GET /v1/connectors/google/calendars", s.authorize(s.handleGoogleCalendars))
 	mux.HandleFunc("DELETE /v1/connectors/google/connection", s.authorize(s.handleGoogleDisconnect))
 }
 
@@ -65,6 +89,50 @@ func decodeOptionalJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
+func (s *Server) findExistingExternalIDs(ctx context.Context, scope memory.Scope, connector string, ids []string) (map[string]bool, error) {
+	for _, cand := range []any{s.options.Connectors, s.options.Workspace, s.sources} {
+		if r, ok := cand.(existingExternalIDsReader); ok {
+			return r.ExistingExternalIDs(ctx, scope, connector, ids)
+		}
+	}
+	return nil, nil
+}
+
+func (s *Server) ingestConnectorRecord(ctx context.Context, scope memory.Scope, connector string, rec connectors.Record) (memory.IngestResult, error) {
+	for _, cand := range []any{s.options.Connectors, s.options.Workspace, s.sources} {
+		if ing, ok := cand.(connectorRecordIngester); ok {
+			return ing.IngestConnectorRecord(ctx, scope, connector, rec)
+		}
+	}
+	return s.sources.Ingest(ctx, scope, memory.IngestRequest{
+		Connector:       connector,
+		ExternalID:      rec.ID,
+		ExternalVersion: rec.Version,
+		Title:           rec.Title,
+		Text:            rec.Text,
+		MediaType:       rec.MediaType,
+		ExpressedAt:     rec.ExpressedAt,
+	})
+}
+
+func (s *Server) findDerivedIngester() (derivedAttachmentIngester, bool) {
+	for _, cand := range []any{s.options.Attachments, s.options.Connectors, s.options.Workspace} {
+		if ing, ok := cand.(derivedAttachmentIngester); ok {
+			return ing, true
+		}
+	}
+	return nil, false
+}
+
+func (s *Server) findChannelReader() (channelSourcesReader, bool) {
+	for _, cand := range []any{s.options.Workspace, s.options.Connectors, s.sources} {
+		if r, ok := cand.(channelSourcesReader); ok {
+			return r, true
+		}
+	}
+	return nil, false
+}
+
 func (s *Server) handleGoogleStatus(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 	if !scope.IsOwner {
 		s.fail(w, memory.ErrForbidden)
@@ -102,6 +170,7 @@ func (s *Server) handleGoogleAuthURL(w http.ResponseWriter, r *http.Request, sco
 	}
 	var in struct {
 		IncludeCalendar *bool `json:"includeCalendar,omitempty"`
+		AddAccount      bool  `json:"addAccount,omitempty"`
 	}
 	if !decodeOptionalJSON(w, r, &in) {
 		return
@@ -113,7 +182,10 @@ func (s *Server) handleGoogleAuthURL(w http.ResponseWriter, r *http.Request, sco
 	} else if st, err := s.options.Google.Status(string(scope.OwnerID), redirectURI); err == nil {
 		includeCal = st.SyncCalendar
 	}
-	authURL, state, err := s.options.Google.BeginAuth(string(scope.OwnerID), redirectURI, includeCal)
+	authURL, state, err := s.options.Google.BeginAuthWithOptions(string(scope.OwnerID), redirectURI, connectors.GoogleAuthOptions{
+		IncludeCalendar: includeCal,
+		AddAccount:      in.AddAccount,
+	})
 	if err != nil {
 		if errors.Is(err, connectors.ErrGoogleNotConfigured) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{
@@ -182,44 +254,214 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/inputs?tab=connectors&google=connected", http.StatusFound)
 }
 
+func (s *Server) handleGoogleSyncProgress(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	if !scope.IsOwner {
+		s.fail(w, memory.ErrForbidden)
+		return
+	}
+	writeJSON(w, http.StatusOK, s.options.Google.GetSyncProgress(string(scope.OwnerID)))
+}
+
+func (s *Server) handleGoogleMessages(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	if !scope.IsOwner {
+		s.fail(w, memory.ErrForbidden)
+		return
+	}
+	reader, ok := s.findChannelReader()
+	if !ok {
+		writeJSON(w, http.StatusOK, workspace.ChannelSourcePage{Items: []workspace.ChannelSourceItem{}})
+		return
+	}
+	q := r.URL.Query()
+	limit := 30
+	if raw := strings.TrimSpace(q.Get("limit")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			limit = n
+		}
+	}
+	page, err := reader.ListChannelSources(r.Context(), scope, workspace.ChannelSourceQuery{
+		Connector: "gmail",
+		Account:   strings.TrimSpace(q.Get("account")),
+		Q:         strings.TrimSpace(q.Get("q")),
+		Status:    strings.TrimSpace(q.Get("status")),
+		Cursor:    strings.TrimSpace(q.Get("cursor")),
+		Limit:     limit,
+	})
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
+func (s *Server) handleGoogleCalendars(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	if !scope.IsOwner {
+		s.fail(w, memory.ErrForbidden)
+		return
+	}
+	ownerID := string(scope.OwnerID)
+	account := strings.TrimSpace(r.URL.Query().Get("account"))
+	accessToken, acc, err := s.options.Google.ValidAccessTokenForAccount(r.Context(), ownerID, account)
+	if err != nil {
+		switch {
+		case errors.Is(err, connectors.ErrGoogleNotConnected):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "google_not_connected", "message": "尚未连接 Google 账号"})
+		case errors.Is(err, connectors.ErrGoogleNotConfigured):
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "google_oauth_not_configured", "message": "Google OAuth 未配置"})
+		default:
+			writeJSON(w, http.StatusBadGateway, map[string]string{"error": "google_token_refresh_failed", "message": "刷新 Google 授权失败"})
+		}
+		return
+	}
+	cals, err := s.options.Google.ListGoogleCalendars(r.Context(), accessToken)
+	if err != nil {
+		writeJSON(w, http.StatusBadGateway, map[string]string{
+			"error":   "google_calendar_list_failed",
+			"message": "获取 Google 日历列表失败，请确认已勾选「同步 Google 日历」并完成授权",
+		})
+		return
+	}
+	selected := map[string]bool{}
+	for _, id := range acc.CalendarIDs {
+		selected[id] = true
+	}
+	for i := range cals {
+		if len(selected) == 0 {
+			cals[i].Selected = cals[i].Primary
+		} else {
+			cals[i].Selected = selected[cals[i].ID] || (cals[i].Primary && selected["primary"])
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": cals})
+}
+
+type googleSyncRequest struct {
+	Account          string   `json:"account,omitempty"`
+	Query            string   `json:"query,omitempty"`
+	MaxResults       int      `json:"maxResults,omitempty"`
+	PageToken        string   `json:"pageToken,omitempty"`
+	SyncCalendar     *bool    `json:"syncCalendar,omitempty"`
+	CalendarIDs      []string `json:"calendarIds,omitempty"`
+	SyncAttachments  *bool    `json:"syncAttachments,omitempty"`
+	AutoCreateStudio *bool    `json:"autoCreateStudio,omitempty"`
+}
+
+type syncedEmailBrief struct {
+	SourceID            string   `json:"sourceId,omitempty"`
+	ExternalID          string   `json:"externalId"`
+	Title               string   `json:"title"`
+	From                string   `json:"from,omitempty"`
+	Date                string   `json:"date"`
+	Status              string   `json:"status"` // imported, duplicate, failed, blocked
+	Attachments         []string `json:"attachments,omitempty"`
+	AttachmentsImported int      `json:"attachmentsImported,omitempty"`
+	ProposalDetected    bool     `json:"proposalDetected,omitempty"`
+}
+
+type googleSyncOutcome struct {
+	Account             string                      `json:"account,omitempty"`
+	Fetched             int                         `json:"fetched"`
+	Listed              int                         `json:"listed"`
+	Imported            int                         `json:"imported"`
+	Duplicates          int                         `json:"duplicates"`
+	SkippedExisting     int                         `json:"skippedExisting"`
+	Failed              int                         `json:"failed"`
+	Blocked             int                         `json:"blocked"`
+	AttachmentsImported int                         `json:"attachmentsImported"`
+	StudiosCreated      int                         `json:"studiosCreated"`
+	CalendarEvents      int                         `json:"calendarEvents"`
+	CalendarWarning     string                      `json:"calendarWarning,omitempty"`
+	HasMore             bool                        `json:"hasMore"`
+	NextPageToken       string                      `json:"nextPageToken,omitempty"`
+	ResultSizeEstimate  int                         `json:"resultSizeEstimate,omitempty"`
+	DurationMs          int64                       `json:"durationMs"`
+	Gaps                []string                    `json:"gaps,omitempty"`
+	Items               []syncedEmailBrief          `json:"items,omitempty"`
+	Proposals           []connectors.StudioProposal `json:"proposals,omitempty"`
+}
+
 func (s *Server) handleGoogleSync(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 	if !scope.IsOwner {
 		s.fail(w, memory.ErrForbidden)
 		return
 	}
-	var in struct {
-		Query            string `json:"query,omitempty"`
-		MaxResults       int    `json:"maxResults,omitempty"`
-		SyncCalendar     *bool  `json:"syncCalendar,omitempty"`
-		AutoCreateStudio *bool  `json:"autoCreateStudio,omitempty"`
-	}
+	var in googleSyncRequest
 	if !decodeOptionalJSON(w, r, &in) {
 		return
 	}
 
+	// Syncing up to 1,000 Gmail messages + attachments can exceed the default 25s read/30s write timeout.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 3*time.Minute)
+	defer cancel()
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Minute))
+
+	outcome, statusCode, errCode, errMsg := s.executeGoogleSync(ctx, scope, in)
+	if statusCode != http.StatusOK {
+		resp := map[string]any{
+			"error":   errCode,
+			"message": errMsg,
+		}
+		if statusCode == http.StatusConflict {
+			resp["progress"] = s.options.Google.GetSyncProgress(string(scope.OwnerID))
+		}
+		writeJSON(w, statusCode, resp)
+		return
+	}
+	statusView, _ := s.options.Google.Status(string(scope.OwnerID), s.googleRedirectURI(r))
+	writeJSON(w, http.StatusOK, map[string]any{
+		"account":             outcome.Account,
+		"fetched":             outcome.Fetched,
+		"listed":              outcome.Listed,
+		"imported":            outcome.Imported,
+		"duplicates":          outcome.Duplicates,
+		"skippedExisting":     outcome.SkippedExisting,
+		"failed":              outcome.Failed,
+		"blocked":             outcome.Blocked,
+		"attachmentsImported": outcome.AttachmentsImported,
+		"studiosCreated":      outcome.StudiosCreated,
+		"calendarEvents":      outcome.CalendarEvents,
+		"calendarWarning":     outcome.CalendarWarning,
+		"hasMore":             outcome.HasMore,
+		"nextPageToken":       outcome.NextPageToken,
+		"resultSizeEstimate":  outcome.ResultSizeEstimate,
+		"durationMs":          outcome.DurationMs,
+		"gaps":                outcome.Gaps,
+		"items":               outcome.Items,
+		"proposals":           outcome.Proposals,
+		"status":              statusView,
+	})
+}
+
+func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in googleSyncRequest) (googleSyncOutcome, int, string, string) {
+	started := time.Now()
 	ownerID := string(scope.OwnerID)
-	accessToken, acc, err := s.options.Google.ValidAccessToken(r.Context(), ownerID)
+
+	release, acquired := s.options.Google.TryBeginSync(ownerID, strings.TrimSpace(in.Account))
+	if !acquired {
+		return googleSyncOutcome{}, http.StatusConflict, "google_sync_already_running", "Gmail 正在后台同步中，请稍候查看实时进度"
+	}
+	defer release()
+
+	accessToken, acc, err := s.options.Google.ValidAccessTokenForAccount(ctx, ownerID, in.Account)
 	if err != nil {
 		switch {
 		case errors.Is(err, connectors.ErrGoogleNotConnected):
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error":   "google_not_connected",
-				"message": "尚未连接 Google 账号，请先点击「使用 Google 登录并连接 Gmail」",
-			})
+			return googleSyncOutcome{}, http.StatusBadRequest, "google_not_connected", "尚未连接 Google 账号，请先点击「使用 Google 登录并连接 Gmail」"
 		case errors.Is(err, connectors.ErrGoogleNotConfigured):
-			writeJSON(w, http.StatusBadRequest, map[string]string{
-				"error":   "google_oauth_not_configured",
-				"message": "Google OAuth 凭据未配置",
-			})
+			return googleSyncOutcome{}, http.StatusBadRequest, "google_oauth_not_configured", "Google OAuth 凭据未配置"
 		default:
-			s.options.Google.RecordSyncResult(ownerID, 0, "token_refresh_failed")
-			writeJSON(w, http.StatusBadGateway, map[string]string{
-				"error":   "google_token_refresh_failed",
-				"message": "刷新 Google 授权失败，请尝试重新点击「使用 Google 登录」重新授权",
+			s.options.Google.RecordAccountSyncStats(ownerID, in.Account, connectors.GoogleSyncStats{
+				DurationMs: time.Since(started).Milliseconds(),
+				Error:      "token_refresh_failed",
 			})
+			return googleSyncOutcome{}, http.StatusBadGateway, "google_token_refresh_failed", "刷新 Google 授权失败，请尝试重新点击「使用 Google 登录」重新授权"
 		}
-		return
 	}
+
+	accountEmail := acc.Email
+	s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+		p.AccountEmail = accountEmail
+	})
 
 	query := strings.TrimSpace(in.Query)
 	if query == "" {
@@ -230,68 +472,210 @@ func (s *Server) handleGoogleSync(w http.ResponseWriter, r *http.Request, scope 
 	}
 	maxResults := in.MaxResults
 	if maxResults <= 0 {
-		maxResults = 20
+		maxResults = acc.EffectiveMaxResults()
 	}
-	if maxResults > 50 {
-		maxResults = 50
-	}
+	maxResults = connectors.ClampGmailMaxResults(maxResults)
+
 	syncCal := acc.SyncCalendar
 	if in.SyncCalendar != nil {
 		syncCal = *in.SyncCalendar
+	}
+	calIDs := acc.CalendarIDs
+	if len(in.CalendarIDs) > 0 {
+		calIDs = in.CalendarIDs
+	}
+	syncAtt := acc.EffectiveSyncAttachments()
+	if in.SyncAttachments != nil {
+		syncAtt = *in.SyncAttachments
 	}
 	autoStudio := acc.AutoCreateStudio
 	if in.AutoCreateStudio != nil {
 		autoStudio = *in.AutoCreateStudio
 	}
 
-	emails, records, err := s.options.Google.FetchGmailMessages(r.Context(), accessToken, query, maxResults)
+	fetchRes, err := s.options.Google.FetchGmailMessagesPaged(ctx, accessToken, connectors.GmailFetchOptions{
+		Query:        query,
+		MaxResults:   maxResults,
+		PageToken:    in.PageToken,
+		AccountEmail: accountEmail,
+		FilterExisting: func(fctx context.Context, externalIDs []string) (map[string]bool, error) {
+			return s.findExistingExternalIDs(fctx, scope, "gmail", externalIDs)
+		},
+		OnProgress: func(phase string, listed, skipped, fetched, errs, est int) {
+			s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+				p.Phase = phase
+				p.Listed = listed
+				p.Skipped = skipped
+				p.Fetched = fetched
+				p.Errors = errs
+				p.TotalEstimate = est
+				switch phase {
+				case "listing":
+					p.Message = fmt.Sprintf("正在分页扫描邮件列表（已发现 %d 封）…", listed)
+				case "deduping":
+					p.Message = fmt.Sprintf("正在比对本地记录，跳过已同步邮件（共 %d 封候选）…", listed)
+				case "fetching":
+					p.Message = fmt.Sprintf("正在拉取新邮件正文（%d / %d，已跳过 %d 封旧邮件）…", fetched, listed-skipped, skipped)
+				}
+			})
+		},
+	})
 	if err != nil {
-		s.options.Google.RecordSyncResult(ownerID, 0, "gmail_fetch_failed")
-		writeJSON(w, http.StatusBadGateway, map[string]string{
-			"error":   "gmail_fetch_failed",
-			"message": "读取 Gmail 邮件失败，请检查网络连接或确认已开启 Gmail API 权限",
+		s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, connectors.GoogleSyncStats{
+			DurationMs: time.Since(started).Milliseconds(),
+			Error:      "gmail_fetch_failed",
 		})
-		return
+		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+			p.Phase = "error"
+			p.Message = "读取 Gmail 邮件失败"
+		})
+		return googleSyncOutcome{}, http.StatusBadGateway, "gmail_fetch_failed", "读取 Gmail 邮件失败，请检查网络连接或确认已开启 Gmail API 权限"
 	}
 
+	s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+		p.Phase = "ingesting"
+		p.Message = fmt.Sprintf("正在入库 %d 封新邮件并关联线程记忆…", len(fetchRes.Records))
+	})
+
 	imported := 0
-	duplicates := 0
+	duplicates := fetchRes.SkippedExisting
+	failed := fetchRes.FetchErrors
+	blocked := 0
+	attachmentsImported := 0
 	studiosCreated := 0
+	calendarImported := 0
 	now := time.Now().UTC()
 	var proposals []connectors.StudioProposal
+	gaps := append([]string{}, fetchRes.Gaps...)
+	items := make([]syncedEmailBrief, 0, min(len(fetchRes.Records), 100))
+	derivedIng, hasDerived := s.findDerivedIngester()
+	p5, hasP5 := s.phase5Store()
 
-	for i, rec := range records {
-		parsed := emails[i]
-		srcRes, ierr := s.sources.Ingest(r.Context(), scope, memory.IngestRequest{
-			Connector:   "gmail",
+	const maxAttachmentsPerSync = 50
+	for i, rec := range fetchRes.Records {
+		parsed := fetchRes.Emails[i]
+		brief := syncedEmailBrief{
 			ExternalID:  rec.ID,
 			Title:       rec.Title,
-			Text:        rec.Text,
-			MediaType:   rec.MediaType,
-			ExpressedAt: rec.ExpressedAt,
-		})
-		if ierr != nil {
+			From:        parsed.From,
+			Date:        parsed.Date.UTC().Format(time.RFC3339),
+			Attachments: parsed.Attachments,
+		}
+		srcRes, ierr := s.ingestConnectorRecord(ctx, scope, "gmail", rec)
+		if errors.Is(ierr, memory.ErrBlocked) {
+			blocked++
+			brief.Status = "blocked"
+			if len(items) < 100 {
+				items = append(items, brief)
+			}
 			continue
 		}
+		if ierr != nil {
+			failed++
+			brief.Status = "failed"
+			if len(gaps) < 25 {
+				gaps = append(gaps, fmt.Sprintf("ingest %s: %v", rec.ID, ierr))
+			}
+			if len(items) < 100 {
+				items = append(items, brief)
+			}
+			continue
+		}
+		brief.SourceID = string(srcRes.ID)
 		if srcRes.Duplicate {
 			duplicates++
+			brief.Status = "duplicate"
+			if len(items) < 100 {
+				items = append(items, brief)
+			}
 			continue
 		}
 		imported++
+		brief.Status = "imported"
+
+		// Download & ingest supported attachments (PDF, images, audio, ICS, text/md/csv).
+		if syncAtt && attachmentsImported < maxAttachmentsPerSync {
+			atts := fetchRes.Attachments[rec.ID]
+			perEmail := 0
+			for _, att := range atts {
+				if perEmail >= 5 || attachmentsImported >= maxAttachmentsPerSync {
+					break
+				}
+				rawAtt, aerr := s.options.Google.FetchGmailAttachment(ctx, accessToken, att.MessageID, att.AttachmentID)
+				if aerr != nil {
+					if len(gaps) < 25 {
+						gaps = append(gaps, fmt.Sprintf("attachment %s: download failed", att.Filename))
+					}
+					continue
+				}
+				perEmail++
+				attKind, normMime := classifyGmailAttachment(att.Filename, att.MimeType)
+				switch attKind {
+				case "ics":
+					if hasP5 {
+						if evs, _, perr := connectors.ParseICS(rawAtt, "UTC"); perr == nil && len(evs) > 0 {
+							if n, uerr := p5.UpsertCalendarEvents(ctx, scope, "", evs); uerr == nil {
+								calendarImported += n
+								attachmentsImported++
+								brief.AttachmentsImported++
+							}
+						}
+					}
+				case "text":
+					if hasDerived {
+						textBody := strings.TrimSpace(string(rawAtt))
+						if len([]rune(textBody)) > 30000 {
+							textBody = string([]rune(textBody)[:30000])
+						}
+						if textBody != "" {
+							_, derr := derivedIng.IngestDerivedText(ctx, scope, memory.IngestRequest{
+								Connector:       "gmail-attachment",
+								ExternalID:      fmt.Sprintf("%s:att:%s", rec.ID, att.AttachmentID),
+								ExternalVersion: "1",
+								Title:           fmt.Sprintf("%s · %s", rec.Title, att.Filename),
+								Text:            textBody,
+								MediaType:       normMime,
+								ExpressedAt:     rec.ExpressedAt,
+							}, srcRes.Ref)
+							if derr == nil {
+								attachmentsImported++
+								brief.AttachmentsImported++
+							}
+						}
+					}
+				case "binary":
+					if hasDerived {
+						_, derr := derivedIng.IngestDerivedAttachment(ctx, scope, memory.IngestRequest{
+							Connector:       "gmail-attachment",
+							ExternalID:      fmt.Sprintf("%s:att:%s", rec.ID, att.AttachmentID),
+							ExternalVersion: "1",
+							Title:           fmt.Sprintf("%s · %s", rec.Title, att.Filename),
+							MediaType:       normMime,
+							ExpressedAt:     rec.ExpressedAt,
+						}, srcRes.Ref, bytes.NewReader(rawAtt))
+						if derr == nil {
+							attachmentsImported++
+							brief.AttachmentsImported++
+						}
+					}
+				}
+			}
+		}
 
 		proposal := connectors.AnalyzeEmailForStudio(parsed, now)
 		if proposal.Detected {
+			brief.ProposalDetected = true
 			proposals = append(proposals, proposal)
 			if autoStudio && s.options.Workspace != nil {
-				if _, _, _, cerr := s.createStudioFromEmailProposal(r.Context(), scope, parsed, string(srcRes.ID), proposal); cerr == nil {
+				if _, _, _, cerr := s.createStudioFromEmailProposal(ctx, scope, parsed, string(srcRes.ID), proposal); cerr == nil {
 					studiosCreated++
 				}
-			} else if p5, ok := s.phase5Store(); ok {
+			} else if hasP5 {
 				startHint := ""
 				if proposal.StartDate != "" {
 					startHint = fmt.Sprintf("，建议最晚 %s 开始", proposal.StartDate)
 				}
-				_, _ = p5.CreateSuggestion(r.Context(), scope, workspace.ProactiveSuggestion{
+				_, _ = p5.CreateSuggestion(ctx, scope, workspace.ProactiveSuggestion{
 					Kind:      "assignment",
 					Title:     fmt.Sprintf("Gmail 发现作业/项目邮件《%s》%s", proposal.ProjectTitle, startHint),
 					Reason:    proposal.Reason,
@@ -305,36 +689,116 @@ func (s *Server) handleGoogleSync(w http.ResponseWriter, r *http.Request, scope 
 				})
 			}
 		}
+
+		if len(items) < 100 {
+			items = append(items, brief)
+		}
+		if (i+1)%5 == 0 || i+1 == len(fetchRes.Records) {
+			s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+				p.Imported = imported
+				p.Duplicates = duplicates
+				p.Attachments = attachmentsImported
+				p.Errors = failed
+			})
+		}
 	}
 
-	calendarImported := 0
 	calendarWarning := ""
-	if syncCal {
-		if p5, ok := s.phase5Store(); ok {
-			calEvents, cerr := s.options.Google.FetchGoogleCalendarEvents(r.Context(), accessToken, 30)
-			if cerr != nil {
-				calendarWarning = "未授予 Google 日历权限或读取失败，请勾选日历并重新登录授权"
-			} else if len(calEvents) > 0 {
-				if n, uerr := p5.UpsertCalendarEvents(r.Context(), scope, "", calEvents); uerr == nil {
-					calendarImported = n
-				}
+	if syncCal && hasP5 {
+		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+			p.Phase = "calendar"
+			p.Message = "正在同步 Google 日历日程…"
+		})
+		calEvents, cerr := s.options.Google.FetchGoogleCalendarEventsForCalendars(ctx, accessToken, calIDs, 60)
+		if cerr != nil {
+			calendarWarning = "未授予 Google 日历权限或读取失败，请勾选日历并重新登录授权"
+		} else if len(calEvents) > 0 {
+			if n, uerr := p5.UpsertCalendarEvents(ctx, scope, "", calEvents); uerr == nil {
+				calendarImported += n
 			}
 		}
 	}
 
-	s.options.Google.RecordSyncResult(ownerID, imported, "")
-	statusView, _ := s.options.Google.Status(ownerID, s.googleRedirectURI(r))
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"fetched":         len(records),
-		"imported":        imported,
-		"duplicates":      duplicates,
-		"studiosCreated":  studiosCreated,
-		"calendarEvents":  calendarImported,
-		"calendarWarning": calendarWarning,
-		"proposals":       proposals,
-		"status":          statusView,
+	durationMs := time.Since(started).Milliseconds()
+	syncErrSummary := ""
+	if failed > 0 && imported == 0 && duplicates == 0 {
+		syncErrSummary = fmt.Sprintf("%d_messages_failed", failed)
+	}
+	s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, connectors.GoogleSyncStats{
+		Fetched:    fetchRes.TotalListed,
+		Imported:   imported,
+		Duplicates: duplicates,
+		Failed:     failed,
+		DurationMs: durationMs,
+		Error:      syncErrSummary,
 	})
+	s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+		p.Phase = "done"
+		p.Listed = fetchRes.TotalListed
+		p.Skipped = fetchRes.SkippedExisting
+		p.Fetched = len(fetchRes.Records)
+		p.Imported = imported
+		p.Duplicates = duplicates
+		p.Attachments = attachmentsImported
+		p.Errors = failed
+		p.Message = fmt.Sprintf("同步完成：新增 %d 封，跳过重复 %d 封", imported, duplicates)
+	})
+
+	return googleSyncOutcome{
+		Account:             accountEmail,
+		Fetched:             fetchRes.TotalListed,
+		Listed:              fetchRes.TotalListed,
+		Imported:            imported,
+		Duplicates:          duplicates,
+		SkippedExisting:     fetchRes.SkippedExisting,
+		Failed:              failed,
+		Blocked:             blocked,
+		AttachmentsImported: attachmentsImported,
+		StudiosCreated:      studiosCreated,
+		CalendarEvents:      calendarImported,
+		CalendarWarning:     calendarWarning,
+		HasMore:             fetchRes.HasMore,
+		NextPageToken:       fetchRes.NextPageToken,
+		ResultSizeEstimate:  fetchRes.ResultSizeEstimate,
+		DurationMs:          durationMs,
+		Gaps:                gaps,
+		Items:               items,
+		Proposals:           proposals,
+	}, http.StatusOK, "", ""
+}
+
+func classifyGmailAttachment(filename, mimeType string) (kind string, normalizedMime string) {
+	mt := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
+	switch {
+	case mt == "text/calendar" || ext == ".ics":
+		return "ics", "text/calendar"
+	case mt == "application/pdf" || ext == ".pdf":
+		return "binary", "application/pdf"
+	case mt == "image/png" || ext == ".png":
+		return "binary", "image/png"
+	case mt == "image/jpeg" || mt == "image/jpg" || ext == ".jpg" || ext == ".jpeg":
+		return "binary", "image/jpeg"
+	case mt == "image/webp" || ext == ".webp":
+		return "binary", "image/webp"
+	case mt == "image/tiff" || ext == ".tif" || ext == ".tiff":
+		return "binary", "image/tiff"
+	case mt == "audio/mpeg" || ext == ".mp3":
+		return "binary", "audio/mpeg"
+	case mt == "audio/wav" || mt == "audio/x-wav" || ext == ".wav":
+		return "binary", "audio/wav"
+	case mt == "audio/mp4" || mt == "audio/x-m4a" || mt == "audio/m4a" || ext == ".m4a":
+		return "binary", "audio/mp4"
+	case mt == "audio/ogg" || ext == ".ogg":
+		return "binary", "audio/ogg"
+	case mt == "text/plain" || mt == "text/markdown" || mt == "text/csv" || ext == ".txt" || ext == ".md" || ext == ".csv":
+		if mt == "" || mt == "application/octet-stream" {
+			mt = "text/plain"
+		}
+		return "text", mt
+	default:
+		return "skip", mt
+	}
 }
 
 func (s *Server) handleGoogleDisconnect(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
@@ -342,7 +806,8 @@ func (s *Server) handleGoogleDisconnect(w http.ResponseWriter, r *http.Request, 
 		s.fail(w, memory.ErrForbidden)
 		return
 	}
-	if err := s.options.Google.Disconnect(r.Context(), string(scope.OwnerID)); err != nil {
+	email := strings.TrimSpace(r.URL.Query().Get("email"))
+	if err := s.options.Google.DisconnectAccount(r.Context(), string(scope.OwnerID), email); err != nil {
 		s.fail(w, err)
 		return
 	}
@@ -352,4 +817,69 @@ func (s *Server) handleGoogleDisconnect(w http.ResponseWriter, r *http.Request, 
 		return
 	}
 	writeJSON(w, http.StatusOK, view)
+}
+
+// RunGoogleAutoSync runs a background scheduler in `pcas serve` that periodically
+// syncs every connected Gmail account with AutoSync enabled when its NextSyncAt is due.
+func RunGoogleAutoSync(ctx context.Context, sources memory.Sources, opts Options, logger *slog.Logger) {
+	if opts.Google == nil {
+		return
+	}
+	srv := &Server{sources: sources, options: opts, logger: logger}
+
+	// Short startup delay so the HTTP listener is immediately responsive on boot.
+	startupTimer := time.NewTimer(20 * time.Second)
+	select {
+	case <-ctx.Done():
+		startupTimer.Stop()
+		return
+	case <-startupTimer.C:
+	}
+
+	ticker := time.NewTicker(60 * time.Second)
+	defer ticker.Stop()
+
+	runDue := func() {
+		due := opts.Google.DueAutoSyncAccounts(time.Now().UTC())
+		for _, acct := range due {
+			if ctx.Err() != nil {
+				return
+			}
+			ownerID := memory.ID(strings.TrimSpace(acct.OwnerID))
+			if !ownerID.Valid() {
+				continue
+			}
+			scope := memory.Scope{OwnerID: ownerID, PrincipalID: "google-autosync", IsOwner: true}
+			runCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			out, status, errCode, _ := srv.executeGoogleSync(runCtx, scope, googleSyncRequest{
+				Account: acct.Email,
+			})
+			cancel()
+			if logger != nil {
+				if status == http.StatusOK {
+					logger.Info("google auto-sync completed",
+						"owner", string(ownerID),
+						"listed", out.Listed,
+						"imported", out.Imported,
+						"duplicates", out.Duplicates,
+						"failed", out.Failed,
+						"attachments", out.AttachmentsImported,
+						"calendar_events", out.CalendarEvents,
+					)
+				} else if status != http.StatusConflict {
+					logger.Warn("google auto-sync failed", "owner", string(ownerID), "error_code", errCode)
+				}
+			}
+		}
+	}
+
+	runDue()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runDue()
+		}
+	}
 }

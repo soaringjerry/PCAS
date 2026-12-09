@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -265,5 +266,264 @@ func TestGoogleGmailOAuthPKCERefreshFetchAndDisconnect(t *testing.T) {
 	}
 	if stAfter.Connected || !stAfter.Configured {
 		t.Fatalf("expected configured=true connected=false after Disconnect, got %+v", stAfter)
+	}
+}
+
+func TestGoogleGmailPaginationPreDedupDateFallbackMultipartAndAttachments(t *testing.T) {
+	t.Setenv("PCAS_GOOGLE_CLIENT_ID", "")
+	t.Setenv("PCAS_GOOGLE_CLIENT_SECRET", "")
+
+	var detailCalls atomic.Int32
+	part1 := base64.RawURLEncoding.EncodeToString([]byte("First plain paragraph."))
+	part2 := base64.RawURLEncoding.EncodeToString([]byte("Second plain paragraph."))
+	pdfBytes := []byte("%PDF-1.4 mock syllabus bytes")
+	pdfB64 := base64.RawURLEncoding.EncodeToString(pdfBytes)
+	internalMs := time.Date(2026, 11, 20, 14, 30, 0, 0, time.UTC).UnixMilli()
+
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages":
+			pt := r.URL.Query().Get("pageToken")
+			if pt == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"resultSizeEstimate": 5,
+					"nextPageToken":      "page-2",
+					"messages": []map[string]string{
+						{"id": "m-old-1", "threadId": "t-1"},
+						{"id": "m-new-2", "threadId": "t-2"},
+					},
+				})
+				return
+			}
+			if pt == "page-2" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"nextPageToken": "page-3",
+					"messages": []map[string]string{
+						{"id": "m-new-3", "threadId": "t-2"},
+						{"id": "m-err-4", "threadId": "t-4"},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"messages": []any{}})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages/m-old-1":
+			detailCalls.Add(1)
+			t.Errorf("m-old-1 should have been skipped by FilterExisting pre-dedup!")
+			http.Error(w, "should_not_fetch", http.StatusInternalServerError)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages/m-new-2":
+			detailCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           "m-new-2",
+				"threadId":     "t-2",
+				"internalDate": "1795185000000", // 2026-11-20T14:30:00Z approx -> we assert exact below
+				"payload": map[string]any{
+					"mimeType": "multipart/mixed",
+					"headers": []map[string]string{
+						{"name": "Subject", "value": "Re: COMP3121 Lab Notes"},
+						{"name": "From", "value": "ta@uni.edu"},
+						{"name": "Date", "value": "INVALID-GARBAGE-DATE"},
+					},
+					"parts": []map[string]any{
+						{"mimeType": "text/plain", "body": map[string]any{"data": part1}},
+						{"mimeType": "text/plain", "body": map[string]any{"data": part2}},
+						{
+							"mimeType": "application/pdf",
+							"filename": "Lab_Spec.pdf",
+							"body":     map[string]any{"attachmentId": "att-pdf-1", "size": len(pdfBytes)},
+						},
+						{
+							"mimeType": "application/zip",
+							"filename": "archive.zip",
+							"body":     map[string]any{"attachmentId": "att-zip-2", "size": 1024},
+						},
+					},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages/m-new-3":
+			detailCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           "m-new-3",
+				"threadId":     "t-2",
+				"internalDate": strconv.FormatInt(internalMs, 10),
+				"payload": map[string]any{
+					"mimeType": "text/plain",
+					"headers": []map[string]string{
+						{"name": "Subject", "value": "COMP3121 Lab Notes"},
+						{"name": "From", "value": "prof@uni.edu"},
+						{"name": "Date", "value": "not a valid rfc5322 date"},
+					},
+					"body": map[string]any{"data": part1},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages/m-err-4":
+			detailCalls.Add(1)
+			http.Error(w, "not_found", http.StatusNotFound)
+
+		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages/m-new-2/attachments/att-pdf-1":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"size": len(pdfBytes),
+				"data": pdfB64,
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/calendar/v3/users/me/calendarList":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "primary", "summary": "Personal", "primary": true},
+					{"id": "uni@group.calendar.google.com", "summary": "UNSW Lectures", "primary": false},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/calendar/v3/calendars/primary/events":
+			if r.URL.Query().Get("pageToken") == "" {
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"nextPageToken": "cal-p2",
+					"items": []map[string]any{
+						{"id": "p1", "summary": "Standup", "start": map[string]string{"dateTime": "2026-12-10T01:00:00Z"}, "end": map[string]string{"dateTime": "2026-12-10T01:30:00Z"}},
+					},
+				})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "p2", "summary": "1:1", "start": map[string]string{"dateTime": "2026-12-11T01:00:00Z"}, "end": map[string]string{"dateTime": "2026-12-11T02:00:00Z"}},
+				},
+			})
+
+		case r.Method == http.MethodGet && r.URL.Path == "/calendar/v3/calendars/uni@group.calendar.google.com/events":
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "u1", "summary": "COMP3121 Lecture", "start": map[string]string{"dateTime": "2026-12-12T03:00:00Z"}, "end": map[string]string{"dateTime": "2026-12-12T05:00:00Z"}},
+				},
+			})
+
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockGoogle.Close()
+
+	mgr := NewGoogleGmailManager(filepath.Join(t.TempDir(), "google-oauth.json"))
+	mgr.GmailBase = mockGoogle.URL
+	mgr.CalBase = mockGoogle.URL
+
+	res, err := mgr.FetchGmailMessagesPaged(context.Background(), "tok", GmailFetchOptions{
+		Query:        "in:inbox",
+		MaxResults:   4,
+		AccountEmail: "student@gmail.com",
+		FilterExisting: func(_ context.Context, ids []string) (map[string]bool, error) {
+			return map[string]bool{"gmail:m-old-1": true}, nil
+		},
+	})
+	if err != nil {
+		t.Fatalf("FetchGmailMessagesPaged failed: %v", err)
+	}
+	if res.TotalListed != 4 || res.SkippedExisting != 1 || len(res.Records) != 2 || res.FetchErrors != 1 {
+		t.Fatalf("unexpected paged result counts: listed=%d skipped=%d recs=%d errs=%d gaps=%v",
+			res.TotalListed, res.SkippedExisting, len(res.Records), res.FetchErrors, res.Gaps)
+	}
+	if !res.HasMore || res.NextPageToken != "page-3" {
+		t.Fatalf("expected HasMore=true nextPageToken=page-3, got %v %q", res.HasMore, res.NextPageToken)
+	}
+	// Verify multipart concatenation, episode normalization, branch=accountEmail, attachment extraction.
+	if !strings.Contains(res.Emails[0].BodyText, "First plain paragraph.") || !strings.Contains(res.Emails[0].BodyText, "Second plain paragraph.") {
+		t.Fatalf("expected both plain parts concatenated, got %q", res.Emails[0].BodyText)
+	}
+	if res.Records[0].ConversationID != "gmail-thread:t-2" || res.Records[0].EpisodeTitle != "COMP3121 Lab Notes" || res.Records[0].Branch != "student@gmail.com" {
+		t.Fatalf("unexpected thread metadata: %+v", res.Records[0])
+	}
+	if len(res.Attachments["gmail:m-new-2"]) != 1 || res.Attachments["gmail:m-new-2"][0].Filename != "Lab_Spec.pdf" {
+		t.Fatalf("expected 1 downloadable PDF attachment, got %+v", res.Attachments)
+	}
+	if len(res.Records[0].MissingAttachments) != 1 || res.Records[0].MissingAttachments[0] != "archive.zip" {
+		t.Fatalf("expected unsupported zip recorded in MissingAttachments, got %v", res.Records[0].MissingAttachments)
+	}
+	// Verify malformed Date fell back to InternalDate instead of time.Now()!
+	if got := res.Emails[1].Date; !got.Equal(time.UnixMilli(internalMs).UTC()) {
+		t.Fatalf("expected malformed Date to fall back to InternalDate %v, got %v", time.UnixMilli(internalMs).UTC(), got)
+	}
+	// Verify attachment download.
+	attRaw, err := mgr.FetchGmailAttachment(context.Background(), "tok", "m-new-2", "att-pdf-1")
+	if err != nil || string(attRaw) != string(pdfBytes) {
+		t.Fatalf("FetchGmailAttachment got %q err=%v", string(attRaw), err)
+	}
+
+	// Verify multi-calendar list + paginated multi-calendar fetch.
+	cals, err := mgr.ListGoogleCalendars(context.Background(), "tok")
+	if err != nil || len(cals) != 2 {
+		t.Fatalf("ListGoogleCalendars got %+v err=%v", cals, err)
+	}
+	calEvents, err := mgr.FetchGoogleCalendarEventsForCalendars(context.Background(), "tok", []string{"primary", "uni@group.calendar.google.com"}, 60)
+	if err != nil || len(calEvents) != 3 {
+		t.Fatalf("expected 3 events across 2 calendars (with pagination), got %d err=%v", len(calEvents), err)
+	}
+	if calEvents[0].UID != "gcal:p1" || calEvents[1].UID != "gcal:p2" || calEvents[2].UID != "gcal:uni@group.calendar.google.com:u1" {
+		t.Fatalf("unexpected calendar event UIDs: %+v", calEvents)
+	}
+}
+
+func TestGoogleMultiAccountAddAndDisconnect(t *testing.T) {
+	t.Setenv("PCAS_GOOGLE_CLIENT_ID", "")
+	t.Setenv("PCAS_GOOGLE_CLIENT_SECRET", "")
+
+	var userSeq atomic.Int32
+	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/token":
+			n := userSeq.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"access_token":  "ya29.tok-" + strconv.Itoa(int(n)),
+				"refresh_token": "1//ref-" + strconv.Itoa(int(n)),
+				"expires_in":    3600,
+				"scope":         googleScopeEmail + " " + googleScopeGmailRO,
+			})
+		case "/userinfo":
+			if r.Header.Get("Authorization") == "Bearer ya29.tok-1" {
+				_ = json.NewEncoder(w).Encode(map[string]string{"email": "primary@gmail.com"})
+			} else {
+				_ = json.NewEncoder(w).Encode(map[string]string{"email": "school@edu.au"})
+			}
+		case "/revoke":
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer mockGoogle.Close()
+
+	mgr := NewGoogleGmailManager(filepath.Join(t.TempDir(), "google-oauth.json"))
+	mgr.AuthURL = mockGoogle.URL + "/auth"
+	mgr.TokenURL = mockGoogle.URL + "/token"
+	mgr.RevokeURL = mockGoogle.URL + "/revoke"
+	mgr.UserInfoURL = mockGoogle.URL + "/userinfo"
+
+	ownerID := "owner-multi"
+	redir := "http://localhost/callback"
+	_, err := mgr.SaveConfig(ownerID, redir, GoogleConfigInput{ClientID: "cid", ClientSecret: "csec"})
+	if err != nil {
+		t.Fatalf("SaveConfig: %v", err)
+	}
+	_, st1, _ := mgr.BeginAuth(ownerID, redir, false)
+	if _, _, err := mgr.CompleteAuth(context.Background(), st1, "c1"); err != nil {
+		t.Fatalf("CompleteAuth 1: %v", err)
+	}
+	_, st2, _ := mgr.BeginAuthWithOptions(ownerID, redir, GoogleAuthOptions{AddAccount: true})
+	if _, _, err := mgr.CompleteAuth(context.Background(), st2, "c2"); err != nil {
+		t.Fatalf("CompleteAuth 2: %v", err)
+	}
+	view, _ := mgr.Status(ownerID, redir)
+	if len(view.Accounts) != 2 || view.Email != "primary@gmail.com" || view.Accounts[1].Email != "school@edu.au" {
+		t.Fatalf("expected 2 connected accounts, got %+v", view.Accounts)
+	}
+	// Disconnect primary -> secondary should promote cleanly!
+	if err := mgr.DisconnectAccount(context.Background(), ownerID, "primary@gmail.com"); err != nil {
+		t.Fatalf("DisconnectAccount primary: %v", err)
+	}
+	viewAfter, _ := mgr.Status(ownerID, redir)
+	if !viewAfter.Connected || viewAfter.Email != "school@edu.au" || len(viewAfter.Accounts) != 1 {
+		t.Fatalf("expected secondary account promoted to primary, got %+v", viewAfter)
 	}
 }

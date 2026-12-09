@@ -743,8 +743,8 @@ function MemoryTab() {
   )
 }
 
-const sourceKindMark: Record<Source['kind'], string> = { said: '说', note: '记', capture: '记', telegram: 'T', import: '聊', file: '文' }
-const sourceKindText: Record<Source['kind'], string> = { said: '你在这里说过的每一句', note: '手动添加记忆时写下的', capture: '随手记下的', telegram: '发给机器人的消息', import: '导入的聊天记录', file: '单份资料' }
+const sourceKindMark: Record<Source['kind'], string> = { said: '说', note: '记', capture: '记', telegram: 'T', import: '聊', email: '邮', connector: '接', file: '文' }
+const sourceKindText: Record<Source['kind'], string> = { said: '你在这里说过的每一句', note: '手动添加记忆时写下的', capture: '随手记下的', telegram: '发给机器人的消息', import: '导入的聊天记录', email: '同步或导入的邮件', connector: '实时接入通道同步的内容', file: '单份资料' }
 const roleText: Record<string, string> = { user: '你', assistant: 'AI', system: '系统', tool: '工具' }
 
 interface SourceItem { id: string; title: string; excerpt: string; role?: string; at: string }

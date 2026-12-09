@@ -164,6 +164,15 @@ func SourceGroup(id, title, archive string, items int, at time.Time, blocked, pe
 		source.Kind, source.Name = "capture", "快速记录"
 	case id == "telegram":
 		source.Kind, source.Name = "telegram", "从 Telegram 发来的"
+	case id == "gmail":
+		source.Kind, source.Name = "email", "Gmail 同步邮件"
+	case id == "email-import":
+		source.Kind, source.Name = "email", "导入的邮件"
+	case strings.HasPrefix(id, "connection:"):
+		source.Kind, source.Name = "connector", strings.TrimSpace(archive)
+		if source.Name == "" {
+			source.Name = "实时接入通道"
+		}
 	default:
 		source.Kind, source.Name, source.Single = "file", title, true
 		if strings.TrimSpace(source.Name) == "" {
@@ -177,4 +186,63 @@ func SourceGroup(id, title, archive string, items int, at time.Time, blocked, pe
 		source.Status, source.Note = "failed", "原文可读，部分处理未完成；展开后台任务查看缺口"
 	}
 	return source
+}
+
+// EnrichChannelSource parses structured email metadata headers (if present),
+// builds a clean body-first excerpt, and maps raw job error codes to owner words.
+func EnrichChannelSource(item *workspace.ChannelSourceItem, rawBody string) {
+	if item.JobError != "" {
+		item.JobError = JobProblem(item.JobError)
+	}
+	lines := strings.Split(strings.ReplaceAll(rawBody, "\r\n", "\n"), "\n")
+	var bodyLines []string
+	inHeader := true
+	for _, raw := range lines {
+		line := strings.TrimSpace(raw)
+		if inHeader {
+			switch {
+			case strings.HasPrefix(line, "主题："):
+				continue
+			case strings.HasPrefix(line, "发件人："):
+				if item.From == "" {
+					item.From = strings.TrimSpace(strings.TrimPrefix(line, "发件人："))
+				}
+				continue
+			case strings.HasPrefix(line, "收件人："):
+				if item.To == "" {
+					item.To = strings.TrimSpace(strings.TrimPrefix(line, "收件人："))
+				}
+				continue
+			case strings.HasPrefix(line, "时间："):
+				continue
+			case strings.HasPrefix(line, "附件："):
+				rawAtt := strings.TrimSpace(strings.TrimPrefix(line, "附件："))
+				if rawAtt != "" && len(item.Attachments) == 0 {
+					for _, part := range strings.Split(rawAtt, ",") {
+						if p := strings.TrimSpace(part); p != "" {
+							item.Attachments = append(item.Attachments, p)
+						}
+					}
+				}
+				continue
+			case line == "":
+				inHeader = false
+				continue
+			default:
+				inHeader = false
+			}
+		}
+		if line != "" {
+			bodyLines = append(bodyLines, line)
+		}
+	}
+	excerpt := strings.Join(bodyLines, " ")
+	if excerpt == "" {
+		excerpt = strings.TrimSpace(rawBody)
+	}
+	excerpt = strings.Join(strings.Fields(excerpt), " ")
+	if runes := []rune(excerpt); len(runes) > 220 {
+		excerpt = string(runes[:220]) + "…"
+	}
+	item.Excerpt = excerpt
 }

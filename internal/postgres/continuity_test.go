@@ -84,6 +84,7 @@ func TestConnectorReplayAndSummary(t *testing.T) {
 	}
 }
 func TestConnectorPollingCursorAtomicity(t *testing.T) {
+	t.Setenv("PCAS_ALLOW_LOCAL_POLL", "true")
 	s := testStore(t)
 	ctx := context.Background()
 	scope := owner()

@@ -1,8 +1,8 @@
 # PCAS Input Reference
 
-Current implementation reference. Updated 2026-12-08.
+Current implementation reference. Updated 2026-12-09.
 
-PCAS supports Sign in with Google (OAuth 2.0 + PKCE direct Gmail & Calendar sync), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP, `.eml` auto-studio, `.ics` calendar & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, HTTP polling, folders, and conversation archives.
+PCAS supports Sign in with Google (multi-account OAuth 2.0 + PKCE direct Gmail & multi-calendar sync with background auto-sync, paginated incremental fetch, attachment ingestion, and synced-inbox inspection), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP with custom mailbox + assignment proposals, `.eml` auto-studio, `.ics` calendar with RFC 5545 `RRULE`/`EXDATE` expansion & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, SSRF-guarded HTTP polling, folders, and conversation archives.
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
 Duplicate source versions do not create duplicate memory.
 Source storage and asynchronous interpretation have different progress states.
@@ -66,7 +66,9 @@ The source must use incremental cursors to prevent repeated retrieval of previou
 
 Private source credentials use a configured environment variable with the `PCAS_CONNECTOR_` prefix.
 Credentials stay on the server. Redirects must not forward them to a different destination.
-See [Connector Processing](../internal/postgres/connectors.go).
+HTTP polling enforces SSRF IP/host blocking by default (`PCAS_ALLOW_LOCAL_POLL=true` opts into self-hosted local bridges while cloud metadata addresses remain unconditionally blocked).
+General connectors also expose `DELETE /v1/connectors/{id}`, live pre-save testing via `POST /v1/connectors/test`, and per-connector synced item inspection via `GET /v1/connectors/{id}/items`.
+See [Connector Runner](../internal/postgres/connector_runner.go) and [Connector Test](../internal/connectors/test_conn.go).
 
 ## 3 Folder Input
 
@@ -127,17 +129,21 @@ Large-archive selection is bounded. `LeftOut` means incomplete import, not compl
 This reference does not establish a measured capacity rationale for each limit.
 For new or changed limits, record the reason, overflow path, and count in the applicable change.
 
-## 6 Sign in with Google (Gmail OAuth 2.0 + PKCE & Calendar)
+## 6 Sign in with Google (Gmail OAuth 2.0 + PKCE, Multi-Account & Multi-Calendar)
 
 PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorization Code + PKCE (`S256`)** without app passwords or manual IMAP setup ([google_gmail.go](../internal/connectors/google_gmail.go), [google_oauth.go](../internal/httpapi/google_oauth.go)):
 
 - **Routes**:
-  - `GET /v1/connectors/google/status` — returns non-secret connection status, derived `redirectUri`, Gmail filter query, and sync counters.
+  - `GET /v1/connectors/google/status` — returns non-secret connection status, multi-account summaries (`accounts`), derived `redirectUri`, Gmail filter query, batch scale (`maxResults`, default `100`, up to `1000`), background auto-sync settings (`autoSync`, `syncIntervalMinutes`), attachment parsing toggle (`syncAttachments`), selected `calendarIds`, and sync metrics (`lastSyncFetched`, `lastSyncImported`, `lastSyncDuplicates`, `lastSyncFailed`, `nextSyncAt`).
   - `PUT /v1/connectors/google/config` — saves OAuth `clientId` / `clientSecret` and sync preferences into the persistent server-side volume (`google-oauth.json`, `0600` permissions; never returned to the browser). Environment variables `PCAS_GOOGLE_CLIENT_ID` and `PCAS_GOOGLE_CLIENT_SECRET` take precedence when set.
-  - `POST /v1/connectors/google/auth-url` — generates a single-use CSRF `state` (bound to an `HttpOnly` `SameSite=Lax` cookie) and PKCE `S256` challenge, requesting `userinfo.email`, `gmail.readonly`, and optionally `calendar.readonly` with `access_type=offline&prompt=consent`.
+  - `POST /v1/connectors/google/auth-url` — generates a single-use CSRF `state` (bound to an `HttpOnly` `SameSite=Lax` cookie) and PKCE `S256` challenge, requesting `userinfo.email`, `gmail.readonly`, and optionally `calendar.readonly` (`addAccount: true` connects additional Google accounts without overwriting the primary account).
   - `GET /v1/connectors/google/callback` — validates CSRF `state` and its cookie binding, exchanges the authorization code + PKCE `code_verifier` for tokens, fetches the Gmail address, and redirects to `/inputs?tab=connectors&google=connected`.
-  - `POST /v1/connectors/google/sync` — automatically refreshes expired access tokens (serialized with `refreshMu`), fetches matching Gmail messages (default `newer_than:30d -category:promotions -category:social`), ingests deduplicated canonical sources (`connector="gmail"`, `external_id="gmail:<id>"`), runs `AnalyzeEmailForStudio` for automatic school/project Studio preparation, and optionally imports 30 days of Google Calendar events.
-  - `DELETE /v1/connectors/google/connection` — revokes the Google token via `application/x-www-form-urlencoded` POST body and clears stored OAuth tokens without affecting previously imported memories.
+  - `POST /v1/connectors/google/sync` — automatically refreshes expired access tokens (serialized with `refreshMu`), paginates `users/me/messages` via `nextPageToken` up to `maxResults` (`1000` max, 3-minute write deadline), pre-filters already-stored `external_id`s to skip redundant `format=full` fetches, ingests canonical sources with thread `source_contexts` (`gmail-thread:<threadId>`, `role="email"`, `branch=<accountEmail>`) and linked thread `episodes`, downloads supported attachments (PDF/image/audio/text/`.ics`, capped at 15 MiB each) into derived sources, runs noise-filtered `AnalyzeEmailForStudio`, and optionally syncs 60 days of events across selected Google Calendars.
+  - `GET /v1/connectors/google/sync-progress` — returns live in-flight sync phase and counters while a Gmail sync is running.
+  - `GET /v1/connectors/google/messages` — lists paginated, searchable, status/account-filterable synced Gmail sources with extracted memory counts, processing status, sender/attachment metadata, and gaps.
+  - `GET /v1/connectors/google/calendars` — lists all visible Google Calendars for multi-calendar selection.
+  - `DELETE /v1/connectors/google/connection` — revokes Google tokens via `application/x-www-form-urlencoded` POST body (`?email=...` disconnects one account and promotes remaining accounts cleanly; omitted disconnects all) without affecting previously imported memories.
+- **Background Auto-Sync & Library Grouping**: `RunGoogleAutoSync` runs inside `pcas serve` to sync due connected accounts automatically when `autoSync` is enabled. In `/library?tab=sources`, synced Gmail messages (`gmail`), imported emails (`email-import`), and connector streams (`connection:<id>`) are grouped cleanly by channel rather than flooding standalone document rows.
 
 ## 7 Telegram Super-Bot (0-Token Commands, Inline Workbench & Multimodal Drop)
 
@@ -150,10 +156,10 @@ The private Telegram companion bot ([poller.go](../internal/telegram/poller.go),
 
 Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` with native connector kinds (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`), plus `calendar_events` and `proactive_suggestions`.
 
-- **Email (`.eml` + TLS IMAP + Auto-Studio)**: [email.go](../internal/connectors/email.go), [net_guard.go](../internal/connectors/net_guard.go), and [studio_detect.go](../internal/connectors/studio_detect.go) enforce SSRF dial guards and IMAP control-character checks, parse MIME emails, detect school/project assignments with deadlines and estimated effort, and can automatically create a Workspace Studio with materials and suggested start dates via `POST /v1/connectors/email/import`.
-- **Calendar (ICS / `webcal://` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) fetches feeds through the SSRF-guarded HTTP client, parses RFC 5545 feeds (isolating `VALARM` sub-blocks and resolving quoted/Windows TZIDs) via `POST /v1/connectors/calendar/import`, and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` (capped at 366 days) and `GET /v1/workspace/schedule`.
+- **Email (`.eml` + TLS IMAP + Auto-Studio)**: [email.go](../internal/connectors/email.go), [net_guard.go](../internal/connectors/net_guard.go), and [studio_detect.go](../internal/connectors/studio_detect.go) enforce SSRF dial guards and IMAP control-character checks, support custom IMAP mailboxes (`mailbox`), emit assignment proactive suggestions from IMAP sync, filter out newsletter/receipt/billing/GitHub-notification false positives, and create Workspace Studios with materials and suggested start dates via `POST /v1/connectors/email/import`.
+- **Calendar (ICS / `webcal://` + `RRULE` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) fetches feeds through the SSRF-guarded HTTP client using the owner's configured timezone, expands RFC 5545 `RRULE` recurrences (`DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`, `BYDAY`, `BYMONTHDAY`, `COUNT`, `UNTIL`, `EXDATE`, `RECURRENCE-ID`, bounded to 250 instances per series) alongside `VALARM` isolation and Windows TZID resolution via `POST /v1/connectors/calendar/import`, and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` (capped at 366 days) and `GET /v1/workspace/schedule`.
 - **Yufolo & IM Archives**: [yufolo_im.go](../internal/connectors/yufolo_im.go) imports Yufolo transcripts (JSON, SRT, VTT), Telegram `result.json` (preserving 64-bit integer IDs), and WhatsApp `_chat.txt` (preserving multi-line messages) into canonical versioned sources.
-- **0-LLM Companion Signals & Geofences**: `POST /v1/signals` requires an owner session or a valid `Bearer` connector token (returning `401` on invalid tokens) for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
+- **0-LLM Companion Signals & Geofences**: `POST /v1/signals` requires an owner session or a valid `Bearer` connector token (returning `401` on invalid tokens) for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`, `DELETE /v1/places/geofences/{id}`, with browser GPS autofill and rename/edit support) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
 - **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and real daily budget-utilization auto-downgrade. Multimodal inputs are organized into three tabs at `/inputs` (`Live Connections`, `File Import`, `Calendar & Sensors`, [InputsPage](../web/src/pages/InputsPage.tsx)); all model and routing configuration lives solely at `/settings?tab=models` ([ModelsRoutingHub](../web/src/components/settings/ModelsRoutingHub.tsx), with `/inputs?tab=models` redirecting there).
 
 ## 9 Derived Summaries and Activity

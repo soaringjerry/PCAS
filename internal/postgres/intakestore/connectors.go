@@ -112,6 +112,79 @@ func (s *Intake) SyncConnection(ctx context.Context, scope memory.Scope, id memo
 	}
 	return err
 }
+
+// DeleteConnection removes a connector configuration owned by scope.
+// Calendar events tied to this connector cascade-delete; already-imported
+// sources and extracted memories remain intact.
+func (s *Intake) DeleteConnection(ctx context.Context, scope memory.Scope, id memory.ID) error {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return err
+	}
+	if !id.Valid() {
+		return memory.ErrInvalid
+	}
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM connector_configs WHERE owner_id=$1 AND id=$2`, string(scope.OwnerID), string(id))
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return memory.ErrNotFound
+	}
+	return nil
+}
+
+// IngestConnectorRecord atomically ingests one connector record with its
+// source_contexts metadata (conversation thread, role, branch/account, gaps)
+// and links its thread episode. Idempotent on duplicates.
+func (s *Intake) IngestConnectorRecord(ctx context.Context, scope memory.Scope, namespace string, r connectors.Record) (memory.IngestResult, error) {
+	var result memory.IngestResult
+	if err := kernel.RequireOwner(scope); err != nil {
+		return result, err
+	}
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
+			return err
+		}
+		var err error
+		result, err = s.IngestTx(ctx, tx, scope, archiveIngestRequest(namespace, r))
+		if err != nil {
+			return err
+		}
+		conversation := ""
+		if r.ConversationID != "" {
+			conversation = namespace + ":" + r.ConversationID
+		}
+		gaps := r.MissingAttachments
+		if gaps == nil {
+			gaps = []string{}
+		}
+		if result.Duplicate {
+			// Backfill context if a legacy pre-upgrade source lacked one; never fail on duplicate.
+			_, err = tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+				string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps))
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
+			string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps)); err != nil {
+			return err
+		}
+		episodeKey := r.EpisodeKey
+		if episodeKey != "" {
+			episodeKey = "explicit:" + episodeKey
+		} else {
+			episodeKey = conversation
+		}
+		if episodeKey != "" {
+			if err := s.linkEpisodeTx(ctx, tx, scope, episodeKey, r.EpisodeTitle, []memory.Ref{result.Ref}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return result, err
+}
 func (s *Intake) AuthenticateConnection(ctx context.Context, id memory.ID, token string) (memory.Scope, error) {
 	scope := memory.Scope{}
 	if !id.Valid() || len(token) != 64 {

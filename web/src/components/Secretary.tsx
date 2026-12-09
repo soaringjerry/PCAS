@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUp, Check, Minus, Undo2, X, Paperclip } from 'lucide-react'
+import { ArrowUp, Check, Mic, Minus, Square, Undo2, X, Paperclip } from 'lucide-react'
 import {
   isKnownCard,
   loadConversation,
@@ -20,6 +20,7 @@ import { useShell } from '../store/shell'
 import { RoleBadge } from './RoleBadge'
 import { SecretaryCards } from './SecretaryCards'
 import { SourceSheet } from './SourceSheet'
+import { useVoiceMemo } from './useVoiceMemo'
 import { attachmentAccept, checkAttachment, uploadSecretaryAttachment, type SelectedAttachment } from '../domain/attachments'
 import '../styles/secretary.css'
 
@@ -231,6 +232,16 @@ export function Secretary({
   const [attachmentError, setAttachmentError] = useState('')
   const [uploading, setUploading] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const voice = useVoiceMemo((spoken) => {
+    const next = text.trim() ? `${text.trim()} ${spoken}` : spoken
+    updateText(next)
+    requestAnimationFrame(() => {
+      const el = input.current
+      if (!el) return
+      el.focus()
+      el.setSelectionRange(el.value.length, el.value.length)
+    })
+  })
   const alive = useRef(true)
   useEffect(() => {
     alive.current = true
@@ -425,6 +436,17 @@ export function Secretary({
           }}
         >
           <button type="button" className="sec-attach" aria-label="添加附件" title="图片、PDF 或音频，20 MB 以内；也可以粘贴或拖进来" disabled={uploading} onClick={() => fileInput.current?.click()}><Paperclip size={18} /></button>
+          <button
+            type="button"
+            className={`sec-attach sec-mic${voice.recording ? ' recording' : ''}`}
+            aria-label={voice.recording ? '停止录音' : '语音输入'}
+            aria-pressed={voice.recording}
+            title={voice.recording ? '点此停止并转写' : '按住或点击语音输入，转写到当前输入框'}
+            disabled={uploading || voice.transcribing}
+            onClick={() => void voice.toggle()}
+          >
+            {voice.recording ? <Square size={15} /> : <Mic size={17} />}
+          </button>
           <textarea
             ref={input}
             rows={1}
@@ -459,6 +481,8 @@ export function Secretary({
           </button>
         </form>
         {attachmentError && <p className="sec-hint" role="alert">{attachmentError}</p>}
+        {voice.recording && <p className="sec-hint" role="status">正在录音，点方形按钮停止并转写…</p>}
+        {voice.transcribing && <p className="sec-hint" role="status">正在转写语音…</p>}
         {uploading && <p className="sec-hint" role="status">正在上传附件…</p>}
         {tooLong && <p className="sec-hint">太长了，一次最多 {MAX_LENGTH} 字</p>}
       </div>

@@ -60,6 +60,49 @@ export const CANONICAL_RULES: CanonicalRule[] = [
       return { path: '/settings', params: next }
     },
   },
+  {
+    source: 'backend google_oauth.go:221-254 OAuth callback /inputs?tab=connectors',
+    path: '/inputs',
+    match: (p) => p.get('tab') === 'connectors',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      return { path: '/inputs', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /inputs?tab=import',
+    path: '/inputs',
+    match: (p) => p.get('tab') === 'import',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      next.set('panel', 'import')
+      return { path: '/inputs', params: next }
+    },
+  },
+  {
+    source: 'backend roles.go:280 /inputs?tab=sensors',
+    path: '/inputs',
+    match: (p) => p.get('tab') === 'sensors',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      next.set('panel', 'sensors')
+      return { path: '/inputs', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /inputs?tab=calendar',
+    path: '/inputs',
+    match: (p) => p.get('tab') === 'calendar',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      next.set('panel', 'calendar')
+      return { path: '/inputs', params: next }
+    },
+  },
 ]
 
 /**

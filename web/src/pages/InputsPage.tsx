@@ -1,173 +1,529 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { ArrowUpRight, CalendarDays, Compass, Radio, Sliders, Upload } from 'lucide-react'
-import { CalendarSensorsTab } from '../components/inputs/CalendarSensorsTab'
-import { ConnectionsTab } from '../components/inputs/ConnectionsTab'
-import { ImportCenterTab } from '../components/inputs/ImportCenterTab'
-import type { CalendarView, ConnectionItem, GeofenceEntry, GoogleStatusView } from '../domain/inputs'
+import {
+  ArrowUpRight,
+  CalendarDays,
+  Compass,
+  Eye,
+  Mail,
+  MessageCircle,
+  Pencil,
+  Plus,
+  Radio,
+  RefreshCw,
+  Settings2,
+  Sliders,
+  Trash2,
+  Upload,
+} from 'lucide-react'
+import { CalendarDrawer } from '../components/inputs/CalendarDrawer'
+import { ChannelItemsSheet } from '../components/inputs/ChannelItemsSheet'
+import { ConnectorModal } from '../components/inputs/ConnectorModal'
+import { GmailInboxSheet, GmailSettingsSheet } from '../components/inputs/GmailDrawers'
+import { SensorsDrawer } from '../components/inputs/SensorsDrawer'
+import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
+import { ConfirmModal } from '../components/Overlay'
+import { Button, Tag } from '../components/ui'
+import type { CalendarView, ConnectionItem, GeofenceEntry, SignalTimeline } from '../domain/inputs'
+import { formatTimestamp } from '../domain/time'
 import { api } from '../store/api'
+import { useStore } from '../store/context'
+import { useShell } from '../store/shell'
+import { useToast } from '../store/toast'
 import '../styles/inputs.css'
 
-type InputsTab = 'connectors' | 'import' | 'sensors'
-
-interface SummaryCounts {
-  activeConnections: number
-  googleConnected: boolean
-  geofences: number
-  conflicts: number
+const KIND_LABELS: Record<string, string> = {
+  email_imap: '邮箱 IMAP',
+  calendar_ics: '日历 ICS',
+  yufolo: 'Yufolo 转录',
+  im: 'IM 聊天',
+  phone: '随身设备',
+  webhook: 'Webhook 推送',
+  poll: 'HTTP 轮询',
+  folder: '本地目录',
 }
 
+const STATUS_LABELS: Record<string, string> = {
+  idle: '就绪',
+  syncing: '同步中',
+  queued: '排队中',
+  error: '异常',
+}
+
+type InputsPanel = '' | 'gmail-settings' | 'gmail-inbox' | 'calendar' | 'sensors'
+
+/**
+ * Clean Channel List & Drawer Hub for external inputs (/inputs).
+ * Zero duplicate KPI navigation cards; zero 1500-line settings+inbox wall.
+ * Each channel card shows status, last sync, and one clear primary action;
+ * deeper forms & lists open in dedicated single-purpose drawers.
+ */
 export function InputsPage() {
+  const { state } = useStore()
+  const { openImport } = useShell()
+  const toast = useToast()
   const [params, setParams] = useSearchParams()
-  const rawTab = params.get('tab') || 'connectors'
+  const tz = state.settings.timezone ?? 'UTC'
 
-  const [summary, setSummary] = useState<SummaryCounts>({
-    activeConnections: 0,
-    googleConnected: false,
-    geofences: 0,
-    conflicts: 0,
-  })
+  const [connections, setConnections] = useState<ConnectionItem[]>([])
+  const [calendarCount, setCalendarCount] = useState(0)
+  const [conflictCount, setConflictCount] = useState(0)
+  const [geofenceCount, setGeofenceCount] = useState(0)
+  const [latestSignalAt, setLatestSignalAt] = useState('')
+  const [connBusy, setConnBusy] = useState(false)
+  const [inspectConn, setInspectConn] = useState<ConnectionItem | null>(null)
+  const [modalConn, setModalConn] = useState<{ open: boolean; editing: ConnectionItem | null }>({ open: false, editing: null })
+  const [deleteConn, setDeleteConn] = useState<ConnectionItem | null>(null)
+  const [webhookCred, setWebhookCred] = useState<{ id: string; token: string } | null>(null)
 
-  const refreshSummary = useCallback(async () => {
-    const [connRes, googleRes, geoRes, calRes] = await Promise.allSettled([
+  const refreshOverview = useCallback(async () => {
+    const [connRes, calRes, geoRes, sigRes] = await Promise.allSettled([
       api<ConnectionItem[]>('/v1/connectors'),
-      api<GoogleStatusView>('/v1/connectors/google/status'),
-      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<CalendarView>('/v1/workspace/calendar?days=14'),
+      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
+      api<SignalTimeline>('/v1/signals?limit=1'),
     ])
-    setSummary({
-      activeConnections:
-        connRes.status === 'fulfilled' && Array.isArray(connRes.value)
-          ? connRes.value.filter((c) => c.enabled).length
-          : 0,
-      googleConnected: googleRes.status === 'fulfilled' && Boolean(googleRes.value?.connected),
-      geofences: geoRes.status === 'fulfilled' ? (geoRes.value.items?.length ?? 0) : 0,
-      conflicts: calRes.status === 'fulfilled' ? (calRes.value.conflicts?.length ?? 0) : 0,
-    })
+    if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
+    if (calRes.status === 'fulfilled' && calRes.value) {
+      setCalendarCount(calRes.value.events?.length ?? 0)
+      setConflictCount(calRes.value.conflicts?.length ?? 0)
+    }
+    if (geoRes.status === 'fulfilled' && Array.isArray(geoRes.value?.items)) {
+      setGeofenceCount(geoRes.value.items.length)
+    }
+    if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
+      setLatestSignalAt(sigRes.value.items[0].occurredAt)
+    }
   }, [])
+
+  const gm = useGoogleConnection(() => void refreshOverview())
 
   useEffect(() => {
     let alive = true
     Promise.allSettled([
       api<ConnectionItem[]>('/v1/connectors'),
-      api<GoogleStatusView>('/v1/connectors/google/status'),
-      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<CalendarView>('/v1/workspace/calendar?days=14'),
-    ]).then(([connRes, googleRes, geoRes, calRes]) => {
+      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
+      api<SignalTimeline>('/v1/signals?limit=1'),
+    ]).then(([connRes, calRes, geoRes, sigRes]) => {
       if (!alive) return
-      setSummary({
-        activeConnections:
-          connRes.status === 'fulfilled' && Array.isArray(connRes.value)
-            ? connRes.value.filter((c) => c.enabled).length
-            : 0,
-        googleConnected: googleRes.status === 'fulfilled' && Boolean(googleRes.value?.connected),
-        geofences: geoRes.status === 'fulfilled' ? (geoRes.value.items?.length ?? 0) : 0,
-        conflicts: calRes.status === 'fulfilled' ? (calRes.value.conflicts?.length ?? 0) : 0,
-      })
+      if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
+      if (calRes.status === 'fulfilled' && calRes.value) {
+        setCalendarCount(calRes.value.events?.length ?? 0)
+        setConflictCount(calRes.value.conflicts?.length ?? 0)
+      }
+      if (geoRes.status === 'fulfilled' && Array.isArray(geoRes.value?.items)) {
+        setGeofenceCount(geoRes.value.items.length)
+      }
+      if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
+        setLatestSignalAt(sigRes.value.items[0].occurredAt)
+      }
     })
     return () => {
       alive = false
     }
-  }, [rawTab])
+  }, [])
 
-  const activeTab: InputsTab =
-    rawTab === 'import' ? 'import' : rawTab === 'sensors' || rawTab === 'calendar' ? 'sensors' : 'connectors'
-  const focusSection: 'calendar' | 'sensors' = rawTab === 'calendar' ? 'calendar' : 'sensors'
+  // Auto-poll connectors while any enabled connector is actively syncing.
+  const hasActiveSync = connections.some((c) => c.enabled && (c.status === 'queued' || c.status === 'syncing'))
+  useEffect(() => {
+    if (!hasActiveSync) return
+    const id = window.setInterval(() => {
+      void api<ConnectionItem[]>('/v1/connectors')
+        .then((list) => {
+          if (Array.isArray(list)) setConnections(list)
+        })
+        .catch(() => undefined)
+    }, 2500)
+    return () => window.clearInterval(id)
+  }, [hasActiveSync])
 
-  const switchTab = (next: InputsTab) => {
+  // Handle ?panel=import by launching the global import drawer cleanly.
+  const rawPanel = params.get('panel') || ''
+  useEffect(() => {
+    if (rawPanel !== 'import') return
+    openImport()
     setParams(
       (cur) => {
-        const updated = new URLSearchParams(cur)
-        if (next === 'connectors') updated.delete('tab')
-        else updated.set('tab', next)
-        return updated
+        const next = new URLSearchParams(cur)
+        next.delete('panel')
+        return next
+      },
+      { replace: true },
+    )
+  }, [rawPanel, openImport, setParams])
+
+  const activePanel: InputsPanel =
+    rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'calendar' || rawPanel === 'sensors'
+      ? rawPanel
+      : ''
+
+  const openPanel = (panel: InputsPanel) => {
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        if (panel) next.set('panel', panel)
+        else next.delete('panel')
+        return next
       },
       { replace: true },
     )
   }
 
-  const liveChannelTotal = summary.activeConnections + (summary.googleConnected ? 1 : 0)
+  const syncConnector = async (c: ConnectionItem) => {
+    setConnBusy(true)
+    try {
+      await api(`/v1/connectors/${encodeURIComponent(c.id)}/sync`, { expected_version: c.version })
+      toast.show(`已触发「${c.name}」同步`)
+      await refreshOverview()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '触发同步失败')
+    } finally {
+      setConnBusy(false)
+    }
+  }
+
+  const toggleConnector = async (c: ConnectionItem) => {
+    setConnBusy(true)
+    try {
+      await api('/v1/connectors', {
+        id: c.id,
+        expected_version: c.version,
+        name: c.name,
+        kind: c.kind,
+        url: c.url ?? '',
+        token_env: c.token_env ?? '',
+        interval_seconds: c.interval_seconds || 600,
+        config: c.config ?? {},
+        enabled: !c.enabled,
+      })
+      toast.show(c.enabled ? `已暂停「${c.name}」` : `已恢复「${c.name}」`)
+      await refreshOverview()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '切换状态失败')
+    } finally {
+      setConnBusy(false)
+    }
+  }
+
+  const confirmDeleteConnector = async () => {
+    if (!deleteConn) return
+    const target = deleteConn
+    setDeleteConn(null)
+    setConnBusy(true)
+    try {
+      await api(`/v1/connectors/${encodeURIComponent(target.id)}`, undefined, 'DELETE')
+      toast.show(`已删除「${target.name}」`)
+      await refreshOverview()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '删除连接器失败')
+    } finally {
+      setConnBusy(false)
+    }
+  }
+
+  const primaryAcc = gm.connectedAccounts[0]
 
   return (
     <div className="in-page">
-      <header className="in-hero">
-        <div className="in-hero-top">
-          <div>
-            <h1 className="in-hero-title">
-              <Radio size={20} />
-              接入中心
-            </h1>
-            <p className="in-hero-sub">
-              统一把外部世界接入 PCAS：持续自动同步的通道在「实时连接」，一次性聊天/邮件/日历文件走「文件导入」，日程冲突与随身围栏在「日历与感知」。
-            </p>
-          </div>
-          <Link className="btn btn-quiet btn-sm" to="/settings?tab=models">
-            <Sliders size={13} /> 模型与路由设置 <ArrowUpRight size={13} />
-          </Link>
+      <header className="in-head-bar">
+        <div>
+          <h1 className="in-hero-title">
+            <Radio size={20} />
+            外部接入
+          </h1>
+          <p className="in-hero-sub">管理邮箱、日历、常用地点与持续同步通道；随时导入聊天、邮件或日历文件。</p>
         </div>
-
-        <div className="in-kpi-strip" role="group" aria-label="接入状态概览">
-          <button type="button" className="in-kpi" onClick={() => switchTab('connectors')}>
-            <span className="in-kpi-val blue">{liveChannelTotal}</span>
-            <span className="in-kpi-label">
-              <Radio size={12} /> 活跃实时通道{summary.googleConnected ? '（含 Gmail）' : ''}
-            </span>
-          </button>
-          <button type="button" className="in-kpi" onClick={() => switchTab('import')}>
-            <span className="in-kpi-val purple">自动识别</span>
-            <span className="in-kpi-label">
-              <Upload size={12} /> ChatGPT / IM / 转录 / .eml / .ics
-            </span>
-          </button>
-          <button type="button" className="in-kpi" onClick={() => switchTab('sensors')}>
-            <span className={`in-kpi-val${summary.conflicts > 0 ? ' orange' : ' green'}`}>
-              {summary.conflicts > 0 ? `${summary.conflicts} 处冲突` : `${summary.geofences} 个围栏`}
-            </span>
-            <span className="in-kpi-label">
-              <CalendarDays size={12} /> 日历雷达与 0-LLM 随身感知
-            </span>
-          </button>
-        </div>
-
-        <div className="in-tabs" role="tablist" aria-label="接入中心分区">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'connectors'}
-            className={`in-tab${activeTab === 'connectors' ? ' active' : ''}`}
-            onClick={() => switchTab('connectors')}
-          >
-            <Radio size={14} />
-            实时连接
-            {liveChannelTotal > 0 && <span className="in-tab-badge">{liveChannelTotal}</span>}
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'import'}
-            className={`in-tab${activeTab === 'import' ? ' active' : ''}`}
-            onClick={() => switchTab('import')}
-          >
-            <Upload size={14} />
-            文件导入
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === 'sensors'}
-            className={`in-tab${activeTab === 'sensors' ? ' active' : ''}`}
-            onClick={() => switchTab('sensors')}
-          >
-            <Compass size={14} />
-            日历与感知
-            {summary.conflicts > 0 && <span className="in-tab-badge warn">{summary.conflicts}</span>}
-          </button>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={openImport}>
+            导入文件
+          </Button>
+          <Button size="sm" icon={<Plus size={14} />} onClick={() => setModalConn({ open: true, editing: null })}>
+            添加连接器
+          </Button>
         </div>
       </header>
 
-      {activeTab === 'connectors' && <ConnectionsTab onSynced={() => void refreshSummary()} />}
-      {activeTab === 'import' && <ImportCenterTab onImported={() => void refreshSummary()} />}
-      {activeTab === 'sensors' && <CalendarSensorsTab focusSection={focusSection} />}
+      {/* Channel Status Card Grid (2 cols desktop, 1 col mobile) */}
+      <section className="in-channel-grid" aria-label="主要接入通道">
+        {/* 1. Gmail Card */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge google"><Mail size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">Gmail</h2>
+                <Tag tone={gm.google?.connected ? 'success' : gm.google?.configured ? 'info' : 'neutral'}>
+                  {gm.google?.connected
+                    ? gm.connectedAccounts.length > 1
+                      ? `已连接 ${gm.connectedAccounts.length} 个账号`
+                      : '已连接'
+                    : gm.google?.configured
+                      ? '待授权'
+                      : '未配置'}
+                </Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">
+                {gm.google?.connected
+                  ? [
+                      primaryAcc?.email,
+                      primaryAcc?.lastSyncAt ? `上次同步 ${formatTimestamp(primaryAcc.lastSyncAt, tz)}` : '尚未同步',
+                    ].filter(Boolean).join(' · ')
+                  : 'OAuth 2.0 只读直连，支持多账号、附件与后台定时同步'}
+              </p>
+            </div>
+          </div>
+
+          {gm.gBusy && gm.gProgress && (
+            <div className="in-progress-box" role="status" aria-live="polite">
+              <div className="spread tiny">
+                <strong>{gm.gProgress.message || '正在同步 Gmail…'}</strong>
+                <span className="muted">{gm.progressPct}%</span>
+              </div>
+              <div className="in-progress-track">
+                <div className="in-progress-fill" style={{ width: `${gm.progressPct}%` }} />
+              </div>
+            </div>
+          )}
+
+          {gm.gSyncSummary && (
+            <div className="in-status-note tiny" role="status">
+              <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+                <span>{gm.gSyncSummary}</span>
+                {gm.gSyncNextToken && (
+                  <Button
+                    size="sm"
+                    variant="primary"
+                    disabled={gm.gBusy}
+                    onClick={() => void gm.syncGoogleNow({ account: gm.gSyncAccount, pageToken: gm.gSyncNextToken })}
+                  >
+                    继续同步下一页
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
+          <div className="in-channel-actions">
+            {gm.google?.connected ? (
+              <>
+                <Button size="sm" variant="primary" disabled={gm.gBusy} onClick={() => void gm.syncGoogleNow()}>
+                  <RefreshCw size={12} /> 立即同步
+                </Button>
+                <Button size="sm" variant="quiet" onClick={() => openPanel('gmail-inbox')}>
+                  <Eye size={12} /> 查看邮件 ({gm.gmailPage.total})
+                </Button>
+              </>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={gm.gBusy}
+                onClick={() => (gm.google?.configured ? void gm.startGoogleSignIn(false) : openPanel('gmail-settings'))}
+              >
+                {gm.google?.configured ? '连接 Gmail' : '配置并连接'}
+              </Button>
+            )}
+            <Button size="sm" variant="quiet" onClick={() => openPanel('gmail-settings')}>
+              <Settings2 size={12} /> 同步设置
+            </Button>
+          </div>
+        </article>
+
+        {/* 2. Calendar Card */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><CalendarDays size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">日历与日程</h2>
+                {conflictCount > 0 ? (
+                  <Tag tone="warning">{conflictCount} 处重叠</Tag>
+                ) : (
+                  <Tag tone="neutral">未来 14 天 {calendarCount} 项</Tag>
+                )}
+              </div>
+              <p className="tiny muted in-channel-meta">
+                {gm.gSyncCal ? '已开启 Google 日历同步' : '支持 Google 多日历勾选与 ICS 课表订阅'}
+              </p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Button size="sm" onClick={() => openPanel('calendar')}>
+              查看日历与选择
+            </Button>
+          </div>
+        </article>
+
+        {/* 3. Sensors & Geofences Card */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><Compass size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">随身感知与常用地点</h2>
+                <Tag tone="neutral">{geofenceCount} 个地点</Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">
+                {latestSignalAt ? `最近信号 ${formatTimestamp(latestSignalAt, tz)}` : '常用地点地理围栏与 0-LLM 状态信号（语音输入已集成到秘书输入框）'}
+              </p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Button size="sm" onClick={() => openPanel('sensors')}>
+              管理地点与信号
+            </Button>
+          </div>
+        </article>
+
+        {/* 4. Companion & Models Shortcuts */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><MessageCircle size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <h2 className="in-channel-name">Telegram 与模型通道</h2>
+              <p className="tiny muted in-channel-meta">
+                Telegram 0-Token 助手（定位打卡、丢 .ics/.eml、提醒）与模型订阅统一在设置中管理。
+              </p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Link className="btn btn-sm btn-quiet" to="/settings?tab=general">
+              Telegram 与提醒 <ArrowUpRight size={12} />
+            </Link>
+            <Link className="btn btn-sm btn-quiet" to="/settings?tab=models">
+              <Sliders size={12} /> 模型与预算 <ArrowUpRight size={12} />
+            </Link>
+          </div>
+        </article>
+      </section>
+
+      {webhookCred && (
+        <div className="callout stack-sm" style={{ marginBottom: 14 }}>
+          <strong>Webhook 密钥仅显示这一次，请立即保存到发送端：</strong>
+          <code className="tiny" style={{ overflowWrap: 'anywhere' }}>{window.location.origin}/v1/connectors/{webhookCred.id}/records</code>
+          <code className="tiny" style={{ overflowWrap: 'anywhere' }}>Authorization: Bearer {webhookCred.token}</code>
+          <div>
+            <Button size="sm" onClick={() => setWebhookCred(null)}>已保存，隐藏密钥</Button>
+          </div>
+        </div>
+      )}
+
+      {/* Generic Connectors List */}
+      <section className="in-card" aria-label="持续同步连接器">
+        <div className="in-card-head">
+          <div className="in-card-title">
+            <span className="in-icon-badge"><Radio size={16} /></span>
+            <div>
+              <h2>持续同步连接器（{connections.length}）</h2>
+              <p className="tiny muted">IMAP 邮箱、ICS 日历订阅、Webhook 推送、HTTP 轮询与本地目录。</p>
+            </div>
+          </div>
+          <Button size="sm" variant="quiet" icon={<Plus size={13} />} onClick={() => setModalConn({ open: true, editing: null })}>
+            新增
+          </Button>
+        </div>
+
+        {connections.length === 0 ? (
+          <p className="small muted" style={{ margin: '6px 0 0' }}>
+            还没有配置自定义连接器。点右上角「添加连接器」可接入学校课表 ICS、任意 IMAP 邮箱或 Webhook。
+          </p>
+        ) : (
+          <div className="in-conn-list">
+            {connections.map((c) => {
+              const imapMailbox = typeof c.config?.mailbox === 'string' && c.config.mailbox ? c.config.mailbox : ''
+              const isPullable =
+                c.kind === 'poll' ||
+                c.kind === 'folder' ||
+                c.kind === 'email_imap' ||
+                c.kind === 'calendar_ics' ||
+                (c.kind === 'yufolo' && Boolean(c.url))
+              return (
+                <div key={c.id} className="in-conn-row">
+                  <div className="grow" style={{ minWidth: 0 }}>
+                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <strong>{c.name}</strong>
+                      <Tag tone="info">{KIND_LABELS[c.kind] ?? c.kind}</Tag>
+                      <Tag tone={c.error ? 'danger' : c.status === 'syncing' || c.status === 'queued' ? 'info' : c.enabled ? 'success' : 'neutral'}>
+                        {c.enabled ? (STATUS_LABELS[c.status] ?? c.status) : '已暂停'}
+                      </Tag>
+                    </div>
+                    <div className="tiny muted" style={{ marginTop: 4, overflowWrap: 'anywhere' }}>
+                      已导入 {c.imported} 条
+                      {c.last_sync ? ` · 最近 ${formatTimestamp(c.last_sync, tz)}` : ''}
+                      {imapMailbox ? ` · ${imapMailbox}` : ''}
+                    </div>
+                    {c.error && <p className="form-error" role="alert" style={{ marginTop: 4 }}>同步异常：{c.error}</p>}
+                  </div>
+                  <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                    <Button size="sm" variant="quiet" onClick={() => setInspectConn(c)}>
+                      <Eye size={12} /> 查看已同步
+                    </Button>
+                    {isPullable && c.enabled && (
+                      <Button size="sm" disabled={connBusy || c.status === 'syncing'} onClick={() => void syncConnector(c)}>
+                        <RefreshCw size={12} /> 同步
+                      </Button>
+                    )}
+                    <Button size="sm" variant="quiet" disabled={connBusy} onClick={() => setModalConn({ open: true, editing: c })}>
+                      <Pencil size={12} /> 编辑
+                    </Button>
+                    <Button size="sm" variant="quiet" disabled={connBusy} onClick={() => void toggleConnector(c)}>
+                      {c.enabled ? '暂停' : '恢复'}
+                    </Button>
+                    <Button size="sm" variant="quiet" disabled={connBusy} onClick={() => setDeleteConn(c)} aria-label={`删除 ${c.name}`}>
+                      <Trash2 size={12} />
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Single-Purpose Drawers */}
+      {activePanel === 'gmail-settings' && (
+        <GmailSettingsSheet
+          gm={gm}
+          onOpenCalendar={() => openPanel('calendar')}
+          onClose={() => openPanel('')}
+        />
+      )}
+      {activePanel === 'gmail-inbox' && (
+        <GmailInboxSheet gm={gm} onClose={() => openPanel('')} />
+      )}
+      {activePanel === 'calendar' && (
+        <CalendarDrawer gm={gm} onClose={() => openPanel('')} />
+      )}
+      {activePanel === 'sensors' && (
+        <SensorsDrawer onChanged={() => void refreshOverview()} onClose={() => openPanel('')} />
+      )}
+      {inspectConn && (
+        <ChannelItemsSheet connection={inspectConn} onClose={() => setInspectConn(null)} />
+      )}
+      {modalConn.open && (
+        <ConnectorModal
+          editing={modalConn.editing}
+          onSaved={(cred) => {
+            if (cred) setWebhookCred(cred)
+            void refreshOverview()
+          }}
+          onClose={() => setModalConn({ open: false, editing: null })}
+        />
+      )}
+      {deleteConn && (
+        <ConfirmModal
+          title={`删除「${deleteConn.name}」？`}
+          confirm="确认删除"
+          cancel="保留"
+          onConfirm={confirmDeleteConnector}
+          onClose={() => setDeleteConn(null)}
+        >
+          <p className="small muted" style={{ margin: 0 }}>
+            将停止该通道同步并删除配置；此前导入的原文与记忆 100% 保留。
+          </p>
+        </ConfirmModal>
+      )}
     </div>
   )
 }

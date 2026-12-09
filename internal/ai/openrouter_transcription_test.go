@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"math"
 	"net/http"
@@ -515,5 +516,93 @@ func TestPricingUSDCanonicalAndLegacyCNYCompatibility(t *testing.T) {
 	}
 	if tc.AudioPerMinute != 0.0015 {
 		t.Fatalf("legacy transcription price not decoded: %+v", tc)
+	}
+}
+
+func TestOpenRouterMasterKeyRotationUpdatesChildrenAndASRSilenceAndZDRDiagnostics(t *testing.T) {
+	var lastAuth string
+	statusCode := 200
+	respBody := `{"text":"ok"}`
+
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		lastAuth = req.Header.Get("Authorization")
+		return jsonResponse(statusCode, respBody), nil
+	})}
+
+	r := &Registry{SettingsPath: filepath.Join(t.TempDir(), "model-api.json"), HTTP: client}
+	if _, err := r.SaveOpenRouterConfig(OpenRouterConfig{
+		BaseURL: DefaultOpenRouterBaseURL,
+		APIKey:  "sk-or-v1-old-key",
+	}); err != nil {
+		t.Fatalf("save old master key: %v", err)
+	}
+	if _, err := r.SaveTranscriptionConfig(TranscriptionConfig{
+		Provider:       "openrouter",
+		BaseURL:        DefaultOpenRouterBaseURL,
+		Model:          "qwen/qwen-audio-3.1-asr-flash",
+		AudioPerMinute: 0.0015,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatalf("save transcription: %v", err)
+	}
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:          "or-gpt",
+		Name:        "OpenRouter GPT",
+		Protocol:    "openai",
+		BaseURL:     DefaultOpenRouterBaseURL,
+		Model:       "openai/gpt-4o-mini",
+		Tier:        "fast",
+		InputPrice:  0.15,
+		OutputPrice: 0.6,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("save pool provider: %v", err)
+	}
+	if err := r.SaveConnection("embedding", Connection{
+		BaseURL:    DefaultOpenRouterBaseURL,
+		Model:      "qwen/qwen3-embedding-8b",
+		InputPrice: 0.01,
+	}); err != nil {
+		t.Fatalf("save embedding: %v", err)
+	}
+
+	// Rotate master key to a new workspace key; children must immediately use the new key.
+	if _, err := r.SaveOpenRouterConfig(OpenRouterConfig{
+		BaseURL: DefaultOpenRouterBaseURL,
+		APIKey:  "sk-or-v1-new-workspace-key",
+	}); err != nil {
+		t.Fatalf("rotate master key: %v", err)
+	}
+
+	// Verify pool + embedding + transcription all resolve the rotated key dynamically.
+	for _, id := range []string{managedTranscriptionID, "or-gpt", "openai-embedding"} {
+		p, ok := r.Get(id)
+		if !ok || p.apiKey != "sk-or-v1-new-workspace-key" {
+			t.Fatalf("provider %s apiKey not rotated dynamically: ok=%v", id, ok)
+		}
+	}
+
+	// Alibaba Qwen-Audio returns HTTP 400 ASR_RESPONSE_HAVE_NO_WORDS on silent probe WAV:
+	// connectivity test must report OK:true and use the rotated key.
+	statusCode = 400
+	respBody = `{"error":{"message":"HTTP 400: ASR_RESPONSE_HAVE_NO_WORDS","code":400}}`
+	res, err := r.TestTranscription(context.Background())
+	if err != nil || !res.OK {
+		t.Fatalf("expected OK probe on ASR_RESPONSE_HAVE_NO_WORDS, got %+v err=%v", res, err)
+	}
+	if lastAuth != "Bearer sk-or-v1-new-workspace-key" {
+		t.Fatalf("expected rotated auth header, got %q", lastAuth)
+	}
+	// Real transcription call on silence returns empty transcription error cleanly.
+	if _, _, err := r.TranscribeUsage(context.Background(), bytes.NewReader(buildProbeWAV()), "silence.wav"); !errors.Is(err, errEmptyTranscription) {
+		t.Fatalf("expected errEmptyTranscription, got %v", err)
+	}
+
+	// OpenRouter ZDR/Guardrail 404 surfaces actionable Chinese guidance without leaking secrets.
+	statusCode = 404
+	respBody = `{"error":{"message":"ZDR violation (guardrail): 1 endpoint excluded; sk-or-v1-new-workspace-key","code":404}}`
+	res, err = r.TestTranscription(context.Background())
+	if err != nil || res.OK || !strings.Contains(res.Error, "ZDR") || strings.Contains(res.Error, "sk-or-v1") {
+		t.Fatalf("expected safe ZDR diagnostic, got %+v err=%v", res, err)
 	}
 }

@@ -108,9 +108,16 @@ func isOpenRouterCacheableModel(model string) bool {
 	return strings.HasPrefix(m, "anthropic/") || strings.HasPrefix(m, "google/gemini")
 }
 
-func openRouterSharedKey(settings connectionFile) string {
-	if settings.OpenRouter != nil && strings.TrimSpace(settings.OpenRouter.APIKey) != "" {
+func openRouterMasterKey(settings connectionFile) string {
+	if settings.OpenRouter != nil {
 		return strings.TrimSpace(settings.OpenRouter.APIKey)
+	}
+	return ""
+}
+
+func openRouterSharedKey(settings connectionFile) string {
+	if k := openRouterMasterKey(settings); k != "" {
+		return k
 	}
 	// If no dedicated OpenRouter master key is saved yet, fall back to an
 	// existing OpenRouter provider key so adding ASR/embeddings stays smooth.
@@ -345,6 +352,7 @@ func (r *Registry) SaveOpenRouterConfig(cfg OpenRouterConfig) (OpenRouterStatus,
 	if err != nil {
 		return OpenRouterStatus{}, err
 	}
+	prevKey := openRouterMasterKey(settings)
 	if cfg.APIKey == "" {
 		if settings.OpenRouter != nil && strings.TrimRight(settings.OpenRouter.BaseURL, "/") == cfg.BaseURL && settings.OpenRouter.APIKey != "" {
 			cfg.APIKey = settings.OpenRouter.APIKey
@@ -357,6 +365,28 @@ func (r *Registry) SaveOpenRouterConfig(cfg OpenRouterConfig) (OpenRouterStatus,
 	}
 	saved := cfg
 	settings.OpenRouter = &saved
+	// Keep OpenRouter children dynamically bound to the master key instead of
+	// holding stale copies of a rotated key.
+	clearIfInherited := func(baseURL string, key *string) {
+		if !isOpenRouterURL(baseURL) || *key == "" {
+			return
+		}
+		if *key == prevKey || *key == cfg.APIKey {
+			*key = ""
+		}
+	}
+	if settings.Transcription != nil {
+		clearIfInherited(settings.Transcription.BaseURL, &settings.Transcription.APIKey)
+	}
+	if settings.Text != nil {
+		clearIfInherited(settings.Text.BaseURL, &settings.Text.APIKey)
+	}
+	if settings.Embedding != nil {
+		clearIfInherited(settings.Embedding.BaseURL, &settings.Embedding.APIKey)
+	}
+	for i := range settings.Pool {
+		clearIfInherited(settings.Pool[i].BaseURL, &settings.Pool[i].APIKey)
+	}
 	if err := r.writeSettings(settings); err != nil {
 		return OpenRouterStatus{}, err
 	}

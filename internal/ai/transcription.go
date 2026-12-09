@@ -27,6 +27,11 @@ const (
 	maxAudioBytes          = 20 << 20
 )
 
+var (
+	errEmptyTranscription  = errors.New("empty transcription")
+	errOpenRouterGuardrail = errors.New("openrouter guardrail blocked")
+)
+
 // TranscriptionConfig persists managed audio transcription (ASR) settings in
 // the private server-side settings file (mode 0600). APIKey is never returned.
 type TranscriptionConfig struct {
@@ -390,14 +395,23 @@ func (r *Registry) SaveTranscriptionConfig(c TranscriptionConfig) (Transcription
 	if err != nil {
 		return TranscriptionConfigStatus{}, err
 	}
-	if c.APIKey == "" {
+	masterKey := openRouterMasterKey(settings)
+	if isOpenRouterURL(c.BaseURL) && masterKey != "" {
+		// Leave APIKey empty to inherit the live OpenRouter master key dynamically
+		// so rotating the master key immediately updates transcription too.
+		if c.APIKey == masterKey {
+			c.APIKey = ""
+		}
+	} else if c.APIKey == "" {
 		if settings.Transcription != nil && strings.TrimRight(settings.Transcription.BaseURL, "/") == c.BaseURL && settings.Transcription.APIKey != "" {
 			c.APIKey = settings.Transcription.APIKey
-		} else if isOpenRouterURL(c.BaseURL) {
-			c.APIKey = openRouterSharedKey(settings)
 		}
 	}
-	if c.Enabled && !c.Local && c.APIKey == "" {
+	effectiveKey := c.APIKey
+	if effectiveKey == "" && isOpenRouterURL(c.BaseURL) {
+		effectiveKey = openRouterSharedKey(settings)
+	}
+	if c.Enabled && !c.Local && effectiveKey == "" {
 		return TranscriptionConfigStatus{}, memory.ErrInvalid
 	}
 	saved := c
@@ -610,6 +624,23 @@ func (r *Registry) executeTranscriptionRequest(req *http.Request, allowEmpty boo
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		errBody, _ := io.ReadAll(io.LimitReader(response.Body, 16<<10))
+		if msg := parseProviderErrorMessage(errBody); msg != "" {
+			upper := strings.ToUpper(msg)
+			lower := strings.ToLower(msg)
+			// Alibaba/DashScope Qwen-Audio returns HTTP 400 ASR_RESPONSE_HAVE_NO_WORDS
+			// when audio contains only silence or non-speech noise.
+			if response.StatusCode == http.StatusBadRequest && strings.Contains(upper, "ASR_RESPONSE_HAVE_NO_WORDS") {
+				if allowEmpty {
+					return "", response.StatusCode, nil
+				}
+				return "", response.StatusCode, errEmptyTranscription
+			}
+			if (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden) &&
+				(strings.Contains(lower, "zdr") || strings.Contains(lower, "guardrail") || strings.Contains(lower, "data policy")) {
+				return "", response.StatusCode, errOpenRouterGuardrail
+			}
+		}
 		return "", response.StatusCode, &ProviderError{HTTPStatus: response.StatusCode}
 	}
 	rawBytes, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
@@ -624,9 +655,25 @@ func (r *Registry) executeTranscriptionRequest(req *http.Request, allowEmpty boo
 	}
 	trimmed := strings.TrimSpace(*result.Text)
 	if trimmed == "" && !allowEmpty {
-		return "", response.StatusCode, fmt.Errorf("empty transcription")
+		return "", response.StatusCode, errEmptyTranscription
 	}
 	return *result.Text, response.StatusCode, nil
+}
+
+func parseProviderErrorMessage(raw []byte) string {
+	var envelope struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil {
+		return ""
+	}
+	if envelope.Error.Message != "" {
+		return envelope.Error.Message
+	}
+	return envelope.Message
 }
 
 func (r *Registry) Transcribe(ctx context.Context, file io.Reader, name string) (string, error) {
@@ -655,7 +702,7 @@ func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name str
 	// Some upstream ASR engines (e.g. Alibaba/DashScope behind OpenRouter) reject
 	// WebM/OGG Opus blobs with 400/415/422. Automatically transcode to 16kHz mono
 	// PCM WAV via ffmpeg and retry once when available.
-	if err != nil && format != "wav" && (status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity) {
+	if err != nil && !errors.Is(err, errEmptyTranscription) && format != "wav" && (status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity) {
 		if wavData, convErr := transcodeAudioToWAV(ctx, data, format); convErr == nil {
 			if retryText, _, retryErr := r.submitTranscription(ctx, p, wavData, "audio.wav", "wav", false); retryErr == nil {
 				return retryText, durationMS, nil
@@ -731,9 +778,12 @@ func (r *Registry) TestTranscription(ctx context.Context) (TranscriptionTestResu
 	text, status, err := r.submitTranscription(testCtx, p, buildProbeWAV(), "probe.wav", "wav", true)
 	out.LatencyMS = time.Since(start).Milliseconds()
 	if err != nil {
-		if status == http.StatusPaymentRequired {
+		switch {
+		case errors.Is(err, errOpenRouterGuardrail):
+			out.Error = "被 OpenRouter 隐私/ZDR 护栏拦截（HTTP 404），请前往 OpenRouter Guardrails 放行该模型，或改用支持 ZDR 的模型（如 qwen/qwen3-asr-1.7b）"
+		case status == http.StatusPaymentRequired:
 			out.Error = "账户余额不足（HTTP 402），请先为 OpenRouter 或供应商账户充值"
-		} else {
+		default:
 			out.Error = formatProviderTestError(err)
 		}
 		return out, nil

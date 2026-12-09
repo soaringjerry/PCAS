@@ -33,6 +33,13 @@ const SEARCH_PRESETS: SearchPreset[] = [
     placeholder: 'tvly-...',
   },
   {
+    id: 'parallel',
+    label: 'Parallel Search',
+    desc: 'Agent 专用 · 高密度网页摘录',
+    baseURL: 'https://api.parallel.ai/v1/search',
+    placeholder: 'Parallel API Key',
+  },
+  {
     id: 'bocha',
     label: '博查 Bocha',
     desc: '中文联网搜索 · 国内直连',
@@ -200,7 +207,7 @@ export function SearchProviderCard() {
     ? `已启用 · ${status.name}`
     : status?.key_configured
       ? `已配置 ${status.name}（未开启）`
-      : '未配置 · 内置 7 家主流搜索预设'
+      : '未配置 · 内置 8 家主流搜索预设'
 
   return (
     <Fold title="联网搜索供应商" summary={summary} tone={status?.enabled ? 'ok' : undefined}>
@@ -212,7 +219,7 @@ export function SearchProviderCard() {
           {status?.enabled ? <Tag tone="success">已启用 · {status.name}</Tag> : <Tag tone="neutral">未启用</Tag>}
         </div>
         <p className="tiny muted">
-          使用非 ChatGPT 订阅模型（如 DeepSeek、Claude、本地 Ollama）时，可配置独立联网搜索供应商（支持 Tavily、博查、Brave、Serper、Exa、Jina、自建 SearXNG）。密钥仅保存在服务端 <code>0600</code> 私有文件。
+          使用非 ChatGPT 订阅模型（如 DeepSeek、Claude、本地 Ollama）时，可配置独立联网搜索供应商（支持 Tavily、Parallel、博查、Brave、Serper、Exa、Jina、自建 SearXNG）。密钥仅保存在服务端 <code>0600</code> 私有文件。
         </p>
 
         <div className="provider-preset-grid" role="group" aria-label="常用联网搜索供应商预设">

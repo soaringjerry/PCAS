@@ -1,7 +1,12 @@
 package ai
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -212,5 +217,47 @@ func TestRouterPreferredTierAndPromptCacheStickiness(t *testing.T) {
 	})
 	if pinned.ProviderID != "fast-a" || pinned.StickyUsed {
 		t.Fatalf("expected manual role pin fast-a, got %+v", pinned)
+	}
+}
+
+func TestProviderConnectivityProbe(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") == "Bearer bad-key" {
+			w.WriteHeader(http.StatusUnauthorized)
+			fmt.Fprint(w, `{"error":"invalid key"}`)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"OK from probe"}}],"usage":{"prompt_tokens":8,"completion_tokens":3}}`)
+	}))
+	defer srv.Close()
+
+	settingsPath := filepath.Join(t.TempDir(), "model-settings.json")
+	reg := &Registry{SettingsPath: settingsPath, HTTP: srv.Client()}
+
+	if _, err := reg.SavePoolProvider(PoolProvider{
+		ID: "gemini-test", Name: "Google Gemini", Protocol: "openai", BaseURL: srv.URL,
+		APIKey: "good-key", Model: "gemini-2.5-flash", Tier: "balanced", Local: true, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := reg.TestProvider(context.Background(), "gemini-test")
+	if err != nil || !res.OK || res.ReplyPreview != "OK from probe" || res.Model != "gemini-2.5-flash" {
+		t.Fatalf("expected successful probe, got %+v err=%v", res, err)
+	}
+
+	if _, err := reg.SavePoolProvider(PoolProvider{
+		ID: "gemini-bad", Name: "Bad Gemini", Protocol: "openai", BaseURL: srv.URL,
+		APIKey: "bad-key", Model: "gemini-2.5-flash", Tier: "balanced", Local: true, Enabled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	badRes, err := reg.TestProvider(context.Background(), "gemini-bad")
+	if err != nil || badRes.OK || !strings.Contains(badRes.Error, "401") || strings.Contains(badRes.Error, "bad-key") {
+		t.Fatalf("expected clean 401 probe diagnostic without secret leak, got %+v err=%v", badRes, err)
+	}
+
+	if _, err := reg.TestProvider(context.Background(), "does-not-exist"); err == nil {
+		t.Fatal("expected error for unknown provider ID")
 	}
 }

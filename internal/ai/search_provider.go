@@ -18,7 +18,7 @@ import (
 // SearchConfig persists an external web search provider in the private
 // server-side settings file. APIKey is never returned to browser clients.
 type SearchConfig struct {
-	Provider string `json:"provider"` // tavily, brave, serper, exa, bocha, jina, searxng, custom
+	Provider string `json:"provider"` // tavily, parallel, brave, serper, exa, bocha, jina, searxng, custom
 	Name     string `json:"name,omitempty"`
 	BaseURL  string `json:"base_url"`
 	APIKey   string `json:"api_key,omitempty"`
@@ -48,6 +48,8 @@ func defaultSearchURL(provider string) string {
 	switch provider {
 	case "tavily":
 		return "https://api.tavily.com/search"
+	case "parallel":
+		return "https://api.parallel.ai/v1/search"
 	case "brave":
 		return "https://api.search.brave.com/res/v1/web/search"
 	case "serper":
@@ -69,6 +71,8 @@ func defaultSearchName(provider string) string {
 	switch provider {
 	case "tavily":
 		return "Tavily"
+	case "parallel":
+		return "Parallel Search"
 	case "brave":
 		return "Brave Search"
 	case "serper":
@@ -90,7 +94,7 @@ func defaultSearchName(provider string) string {
 
 func validSearchConfig(c SearchConfig) bool {
 	switch c.Provider {
-	case "tavily", "brave", "serper", "exa", "bocha", "jina", "searxng", "custom":
+	case "tavily", "parallel", "brave", "serper", "exa", "bocha", "jina", "searxng", "custom":
 	default:
 		return false
 	}
@@ -231,6 +235,39 @@ func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query str
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
+	case "parallel":
+		searchQuery := query
+		if runes := []rune(searchQuery); len(runes) > 200 {
+			searchQuery = string(runes[:200])
+		}
+		isBeta := strings.Contains(cfg.BaseURL, "/v1beta/")
+		var body map[string]any
+		if isBeta {
+			body = map[string]any{
+				"objective":      query,
+				"search_queries": []string{searchQuery},
+				"max_results":    maxResults,
+			}
+		} else {
+			body = map[string]any{
+				"objective":      query,
+				"search_queries": []string{searchQuery},
+				"advanced_settings": map[string]any{
+					"max_results": maxResults,
+				},
+			}
+		}
+		payload, _ := json.Marshal(body)
+		req, err = http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.BaseURL, bytes.NewReader(payload))
+		if err == nil {
+			req.Header.Set("Content-Type", "application/json")
+			if isBeta {
+				req.Header.Set("parallel-beta", "search-extract-2025-10-10")
+			}
+			if cfg.APIKey != "" {
+				req.Header.Set("x-api-key", cfg.APIKey)
+			}
+		}
 	case "brave":
 		u := cfg.BaseURL + "?q=" + url.QueryEscape(query) + fmt.Sprintf("&count=%d", maxResults)
 		req, err = http.NewRequestWithContext(reqCtx, http.MethodGet, u, nil)
@@ -320,6 +357,35 @@ func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query str
 func parseSearchHits(provider string, raw []byte, limit int) ([]SearchHit, error) {
 	var hits []SearchHit
 	switch provider {
+	case "parallel":
+		var body struct {
+			Results []struct {
+				Title    string   `json:"title"`
+				URL      string   `json:"url"`
+				Excerpts []string `json:"excerpts"`
+				Snippet  string   `json:"snippet"`
+				Content  string   `json:"content"`
+			} `json:"results"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			return nil, fmt.Errorf("invalid search response")
+		}
+		for _, item := range body.Results {
+			var parts []string
+			for _, ex := range item.Excerpts {
+				if s := strings.TrimSpace(ex); s != "" {
+					parts = append(parts, s)
+				}
+			}
+			snippet := strings.Join(parts, "\n")
+			if snippet == "" {
+				snippet = item.Snippet
+			}
+			if snippet == "" {
+				snippet = item.Content
+			}
+			hits = append(hits, SearchHit{Title: item.Title, URL: item.URL, Snippet: snippet})
+		}
 	case "brave":
 		var body struct {
 			Web struct {

@@ -33,6 +33,8 @@ func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
 		{"PUT", "/v1/models/search", `{"provider":"tavily","base_url":"https://api.tavily.com/search","api_key":"SECRET_VALUE","enabled":true}`, true, 200},
 		{"GET", "/v1/models/search", "", true, 200},
 		{"POST", "/v1/models/search/test", `{"query":"test"}`, false, 403},
+		{"POST", "/v1/models/pool/openai-api/test", `{}`, false, 403},
+		{"POST", "/v1/models/pool/nonexistent-model/test", `{}`, true, 404},
 	} {
 		handler := New(&sourceStub{}, nil, scopedAuth{memory.Scope{OwnerID: memory.NewID(), PrincipalID: "test", IsOwner: tc.owner}}, func(context.Context) error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{Models: models})
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

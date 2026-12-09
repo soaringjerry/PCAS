@@ -70,3 +70,32 @@ func InitializeAgentMemoriesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
         ON CONFLICT DO NOTHING`, string(owner), agent)
 	return err
 }
+
+// CleanupDeletedAgent removes a deleted custom pool provider from workspace_agents
+// when no historical agent_runs reference it, or disables it when runs exist.
+func (s *Owners) CleanupDeletedAgent(ctx context.Context, scope memory.Scope, id string) error {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return err
+	}
+	if id == "" || id == "manual" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" {
+		return nil
+	}
+	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM workspace_owners WHERE owner_id=$1 FOR UPDATE", string(scope.OwnerID)); err != nil {
+			return err
+		}
+		var referenced bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM agent_runs WHERE owner_id=$1 AND agent_id=$2)", string(scope.OwnerID), id).Scan(&referenced); err != nil {
+			return err
+		}
+		if referenced {
+			_, err := tx.Exec(ctx, `UPDATE workspace_agents SET document=jsonb_set(document,'{enabled}','false') WHERE owner_id=$1 AND id=$2`, string(scope.OwnerID), id)
+			return err
+		}
+		if _, err := tx.Exec(ctx, "DELETE FROM record_grants WHERE owner_id=$1 AND principal_id=$2", string(scope.OwnerID), id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, "DELETE FROM workspace_agents WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id)
+		return err
+	})
+}

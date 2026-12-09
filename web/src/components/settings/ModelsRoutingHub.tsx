@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { Pencil, Plus, Sparkles, Trash2 } from 'lucide-react'
-import type { PoolProviderView, PoolStatus, RoutingPolicy, SelectionDecision } from '../../domain/inputs'
+import { CheckCircle2, FlaskConical, Pencil, Plus, Sparkles, Trash2, XCircle } from 'lucide-react'
+import type { PoolProviderView, PoolStatus, ProviderTestResult, RoutingPolicy, SelectionDecision } from '../../domain/inputs'
 import { memoryKindLabel } from '../../domain/labels'
 import { spentToday } from '../../domain/lines'
 import { formatCost } from '../../domain/observe'
@@ -96,10 +96,43 @@ function BudgetCard() {
   )
 }
 
-function AgentRow({ agent, meta }: { agent: Agent; meta?: PoolProviderView }) {
+function ProviderTestFeedback({ result }: { result?: ProviderTestResult }) {
+  if (!result) return null
+  return (
+    <div className={`provider-test-result ${result.ok ? 'ok' : 'err'}`} role={result.ok ? 'status' : 'alert'}>
+      {result.ok ? <CheckCircle2 size={13} aria-hidden /> : <XCircle size={13} aria-hidden />}
+      <span>
+        {result.ok
+          ? `连通正常 · ${result.latency_ms}ms${result.reply_preview ? ` · 回复：${result.reply_preview}` : ''}`
+          : `${result.error || '连通测试失败'}${result.latency_ms > 0 ? `（${result.latency_ms}ms）` : ''}`}
+      </span>
+    </div>
+  )
+}
+
+function AgentRow({
+  agent,
+  meta,
+  busy,
+  testing,
+  testResult,
+  onTest,
+  onEdit,
+  onDelete,
+}: {
+  agent: Agent
+  meta?: PoolProviderView
+  busy: boolean
+  testing: boolean
+  testResult?: ProviderTestResult
+  onTest: () => void
+  onEdit?: () => void
+  onDelete?: () => void
+}) {
   const { dispatch } = useStore()
   const [mark, run] = useSaving()
   const update = (patch: Partial<Agent>) => run(() => dispatch({ type: 'updateAgent', id: agent.id, patch }))
+  const displayName = meta?.name || agent.name
   const kinds = (Object.keys(memoryKindLabel) as MemoryKind[]).filter((k) => agent.memoryKinds.includes(k))
   const scope = kinds.length ? `能看 ${kinds.map((k) => memoryKindLabel[k]).join('、')}${agent.includeInferred ? '，含未确认推测' : ''}` : '不给它看记忆'
   const statusDesc = !agent.enabled
@@ -111,23 +144,52 @@ function AgentRow({ agent, meta }: { agent: Agent; meta?: PoolProviderView }) {
         : '已启用，但它的连接还没配置好，在下方展开账号或接口完成连接'
 
   return (
-    <div className={`agent-row${agent.enabled ? '' : ' off'}`}>
+    <div className={`agent-row${meta?.managed ? ' custom-provider-row' : ''}${agent.enabled ? '' : ' off'}`}>
       <div className="setting">
         <div className="setting-text">
           <div className="ink">
-            <h3>{agent.name}</h3>
+            <h3>{displayName}</h3>
             <Tag tone="info">{agent.protocol === 'codex' || agent.protocol === 'siwc' ? '订阅' : channelText[agent.channel]}</Tag>
             {meta?.tier && <Tag tone="neutral">{TIER_LABELS[meta.tier] ?? meta.tier}</Tag>}
+            {meta?.local && <Tag tone="neutral">本地</Tag>}
+            {meta?.search && <Tag tone="neutral">联网</Tag>}
+            {meta?.vision && meta.managed && <Tag tone="neutral">视觉</Tag>}
+            {meta?.uncensored && <Tag tone="neutral">隐私</Tag>}
             {meta?.model && <code className="tiny muted">{meta.model}</code>}
             <SaveMark state={mark} />
           </div>
           <div className={`small ${agent.enabled && !agent.available && agent.channel !== 'manual' ? 'warn-text' : 'muted'}`}>
             {statusDesc}
+            {meta?.managed && meta.base_url ? ` · ${meta.base_url}` : ''}
             {meta ? ` · ${priceLabel(meta)}` : ''}
           </div>
         </div>
-        <Switch label={`启用 ${agent.name}`} checked={agent.enabled} disabled={mark === 'saving'} onChange={(v) => void update({ enabled: v })} />
+        <div className="agent-row-actions">
+          {agent.channel !== 'manual' && (
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={busy || testing || !agent.available}
+              onClick={onTest}
+              aria-label={`测试 ${displayName}`}
+            >
+              <FlaskConical size={13} /> {testing ? '测试中…' : '测试连通'}
+            </Button>
+          )}
+          {meta?.managed && onEdit && (
+            <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onEdit} aria-label={`编辑 ${displayName}`}>
+              <Pencil size={13} /> 编辑
+            </Button>
+          )}
+          {meta?.managed && onDelete && (
+            <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onDelete} aria-label={`移除 ${displayName}`}>
+              <Trash2 size={13} /> 移除
+            </Button>
+          )}
+          <Switch label={`启用 ${displayName}`} checked={agent.enabled} disabled={mark === 'saving'} onChange={(v) => void update({ enabled: v })} />
+        </div>
       </div>
+      <ProviderTestFeedback result={testResult} />
       <div className="scope-toggle" style={{ cursor: 'default' }}>
         <span>记忆可见范围</span>
         <span className="muted grow">{scope}</span>
@@ -142,11 +204,17 @@ function AgentRow({ agent, meta }: { agent: Agent; meta?: PoolProviderView }) {
 function CustomProviderRow({
   provider,
   busy,
+  testing,
+  testResult,
+  onTest,
   onEdit,
   onDelete,
 }: {
   provider: PoolProviderView
   busy: boolean
+  testing: boolean
+  testResult?: ProviderTestResult
+  onTest: () => void
   onEdit: () => void
   onDelete: () => void
 }) {
@@ -168,15 +236,25 @@ function CustomProviderRow({
             {provider.base_url ? ` · ${provider.base_url}` : ''} · {priceLabel(provider)}
           </div>
         </div>
-        <div className="row-nowrap" style={{ gap: 6 }}>
-          <Button size="sm" variant="quiet" disabled={busy} onClick={onEdit} aria-label={`编辑 ${provider.name}`}>
+        <div className="agent-row-actions">
+          <Button
+            size="sm"
+            variant="quiet"
+            disabled={busy || testing || !provider.available}
+            onClick={onTest}
+            aria-label={`测试 ${provider.name}`}
+          >
+            <FlaskConical size={13} /> {testing ? '测试中…' : '测试连通'}
+          </Button>
+          <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onEdit} aria-label={`编辑 ${provider.name}`}>
             <Pencil size={13} /> 编辑
           </Button>
-          <Button size="sm" variant="quiet" disabled={busy} onClick={onDelete} aria-label={`移除 ${provider.name}`}>
+          <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onDelete} aria-label={`移除 ${provider.name}`}>
             <Trash2 size={13} /> 移除
           </Button>
         </div>
       </div>
+      <ProviderTestFeedback result={testResult} />
     </div>
   )
 }
@@ -201,6 +279,8 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
   const [poolError, setPoolError] = useState('')
   const [busy, setBusy] = useState(false)
   const [drawer, setDrawer] = useState<'add' | PoolProviderView | null>(null)
+  const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
+  const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})
 
   // Local slider value with debounce to prevent racing PUT storms while dragging.
   const [sliderPct, setSliderPct] = useState<number>(80)
@@ -300,6 +380,11 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
     try {
       const updated = await api<PoolStatus>(`/v1/models/pool/${encodeURIComponent(p.id)}`, undefined, 'DELETE')
       setPool(updated)
+      setTestResults((prev) => {
+        const next = { ...prev }
+        delete next[p.id]
+        return next
+      })
       toast.show(`已移除「${p.name}」`)
       void refresh()
     } catch (e) {
@@ -309,24 +394,56 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
     }
   }
 
+  const testProvider = async (id: string, name: string, model = '', protocol = '') => {
+    setTestingIds((prev) => ({ ...prev, [id]: true }))
+    try {
+      const res = await api<ProviderTestResult>(`/v1/models/pool/${encodeURIComponent(id)}/test`, {})
+      setTestResults((prev) => ({ ...prev, [id]: res }))
+    } catch (e) {
+      setTestResults((prev) => ({
+        ...prev,
+        [id]: {
+          ok: false,
+          provider_id: id,
+          provider_name: name,
+          model,
+          protocol,
+          latency_ms: 0,
+          error: e instanceof Error ? e.message : '连通测试失败',
+        },
+      }))
+    } finally {
+      setTestingIds((prev) => ({ ...prev, [id]: false }))
+    }
+  }
+
   const poolById = useMemo(() => {
     const map = new Map<string, PoolProviderView>()
     for (const p of pool?.providers ?? []) map.set(p.id, p)
     return map
   }, [pool])
 
-  const agentIds = useMemo(() => new Set(state.agents.map((a) => a.id)), [state.agents])
+  const visibleAgents = useMemo(
+    () =>
+      state.agents.filter((a) => {
+        if (a.channel === 'manual' || poolById.has(a.id) || a.available || a.enabled) return true
+        // Hide orphaned custom provider records retained only for historical run FKs.
+        return !pool || pool.providers.length === 0
+      }),
+    [state.agents, pool, poolById],
+  )
+  const agentIds = useMemo(() => new Set(visibleAgents.map((a) => a.id)), [visibleAgents])
   const customProviders = useMemo(
     () => (pool?.providers ?? []).filter((p) => p.managed && !agentIds.has(p.id)),
     [pool, agentIds],
   )
   const existingProviderIds = useMemo(
-    () => [...new Set([...state.agents.map((a) => a.id), ...(pool?.providers ?? []).map((p) => p.id)])],
-    [state.agents, pool],
+    () => [...new Set([...visibleAgents.map((a) => a.id), ...(pool?.providers ?? []).map((p) => p.id)])],
+    [visibleAgents, pool],
   )
 
   const usableCount =
-    state.agents.filter((a) => a.enabled && a.available && a.channel !== 'manual').length +
+    visibleAgents.filter((a) => a.enabled && a.available && a.channel !== 'manual').length +
     customProviders.filter((p) => p.enabled && p.available).length
 
   const canAddProvider = pool?.editable !== false
@@ -351,29 +468,49 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
           )}
         </div>
 
-        {(state.agents.length > 0 || customProviders.length > 0) && (
+        {(visibleAgents.length > 0 || customProviders.length > 0) && (
           <Sheet>
             {usableCount === 0 && (
               <p className="set-next">还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。</p>
             )}
-            {state.agents.map((agent) => (
-              <AgentRow key={agent.id} agent={agent} meta={poolById.get(agent.id)} />
-            ))}
+            {visibleAgents.map((agent) => {
+              const meta = poolById.get(agent.id)
+              return (
+                <AgentRow
+                  key={agent.id}
+                  agent={agent}
+                  meta={meta}
+                  busy={busy}
+                  testing={Boolean(testingIds[agent.id])}
+                  testResult={testResults[agent.id]}
+                  onTest={() => void testProvider(agent.id, meta?.name || agent.name, meta?.model || '', agent.protocol || '')}
+                  onEdit={meta?.managed ? () => setDrawer(meta) : undefined}
+                  onDelete={meta?.managed ? () => void deletePoolProvider(meta) : undefined}
+                />
+              )
+            })}
             {customProviders.map((provider) => (
               <CustomProviderRow
                 key={provider.id}
                 provider={provider}
                 busy={busy}
+                testing={Boolean(testingIds[provider.id])}
+                testResult={testResults[provider.id]}
+                onTest={() => void testProvider(provider.id, provider.name, provider.model, provider.protocol)}
                 onEdit={() => setDrawer(provider)}
                 onDelete={() => void deletePoolProvider(provider)}
               />
             ))}
           </Sheet>
         )}
+      </section>
 
+      {/* 3. Built-in Subscription Accounts, Embedding Vector Model & Web Search */}
+      <section className="stack-sm">
+        <div className="set-sub">订阅账号、向量模型与联网搜索</div>
         <Sheet>
-          {state.agents.length === 0 && customProviders.length === 0 && (
-            <p className="set-next">还没有模型。点右上角「添加模型供应商」，或连接下方任意一种即可开始。</p>
+          {visibleAgents.length === 0 && customProviders.length === 0 && (
+            <p className="set-next">还没有模型。点上方「添加模型供应商」，或连接下方任意一种即可开始。</p>
           )}
           <ChatGPTConnection />
           <OpenAIConnection />
@@ -534,12 +671,9 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
                   </div>
 
                   {pool.editable && (
-                    <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-                      <span className="tiny muted">当前共有 {pool.providers.length} 个候选模型可参与调度，全部在上方「模型供应商」中统一管理。</span>
-                      <Button size="sm" variant="quiet" onClick={() => setDrawer('add')}>
-                        <Plus size={13} /> 添加更多供应商
-                      </Button>
-                    </div>
+                    <p className="tiny muted" style={{ margin: 0 }}>
+                      当前共有 {pool.providers.length} 个候选模型可参与调度，全部在上方「模型供应商」中统一开关、测试、编辑与移除。
+                    </p>
                   )}
                 </div>
               ) : null}

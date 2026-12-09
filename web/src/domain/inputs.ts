@@ -136,6 +136,17 @@ export interface PoolStatus {
   previews: SelectionDecision[]
 }
 
+export interface ProviderTestResult {
+  ok: boolean
+  provider_id: string
+  provider_name: string
+  model: string
+  protocol: string
+  latency_ms: number
+  reply_preview?: string
+  error?: string
+}
+
 export interface GoogleAccountSummary {
   email: string
   connected: boolean

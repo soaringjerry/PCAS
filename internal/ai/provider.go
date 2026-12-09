@@ -414,6 +414,9 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	if err := r.CheckGeneration(p, mode); err != nil {
 		return Result{}, err
 	}
+	if r.shouldUseExternalSearchTool(p, mode) {
+		return r.generateWithExternalSearch(ctx, p, system, prompt)
+	}
 	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
 		return r.generateProvider(ctx, p, system, prompt, nil)
 	}

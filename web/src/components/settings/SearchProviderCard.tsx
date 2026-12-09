@@ -1,8 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Check, Globe, KeyRound, Search, Server } from 'lucide-react'
+import { Check, FlaskConical, Globe, KeyRound, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
 import { Button, Fold, Switch, Tag } from '../ui'
+
+interface SearchProviderItem {
+  id: string
+  provider: string
+  name: string
+  base_url: string
+  local: boolean
+  enabled: boolean
+  key_configured: boolean
+}
 
 interface SearchConfigStatus {
   editable: boolean
@@ -12,6 +22,13 @@ interface SearchConfigStatus {
   local: boolean
   enabled: boolean
   key_configured: boolean
+  providers?: SearchProviderItem[]
+  active_count?: number
+}
+
+interface SearchTestFeedback {
+  ok: boolean
+  message: string
 }
 
 interface SearchPreset {
@@ -93,27 +110,53 @@ const SEARCH_PRESETS: SearchPreset[] = [
   },
 ]
 
+function normalizeProviders(st: SearchConfigStatus | null): SearchProviderItem[] {
+  if (!st) return []
+  if (Array.isArray(st.providers)) return st.providers
+  if (st.provider && (st.enabled || st.key_configured)) {
+    return [
+      {
+        id: st.provider,
+        provider: st.provider,
+        name: st.name || st.provider,
+        base_url: st.base_url || '',
+        local: Boolean(st.local),
+        enabled: Boolean(st.enabled),
+        key_configured: Boolean(st.key_configured),
+      },
+    ]
+  }
+  return []
+}
+
 export function SearchProviderCard() {
   const toast = useToast()
   const [status, setStatus] = useState<SearchConfigStatus | null>(null)
+  const [formOpen, setFormOpen] = useState(false)
+  const [editingId, setEditingId] = useState('')
   const [provider, setProvider] = useState('tavily')
   const [name, setName] = useState('Tavily')
   const [baseURL, setBaseURL] = useState('https://api.tavily.com/search')
   const [apiKey, setApiKey] = useState('')
   const [local, setLocal] = useState(false)
-  const [enabled, setEnabled] = useState(false)
+  const [enabled, setEnabled] = useState(true)
   const [busy, setBusy] = useState(false)
-  const [testing, setTesting] = useState(false)
+  const [testingId, setTestingId] = useState('')
+  const [testingAll, setTestingAll] = useState(false)
+  const [rowFeedback, setRowFeedback] = useState<Record<string, SearchTestFeedback>>({})
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
+  const providers = normalizeProviders(status)
+  const activeProviders = providers.filter((p) => p.enabled)
+  const editable = status ? status.editable : true
+
   const hydrate = useCallback((next: SearchConfigStatus) => {
     setStatus(next)
-    setProvider(next.provider || 'tavily')
-    setName(next.name || 'Tavily')
-    setBaseURL(next.base_url || '')
-    setLocal(Boolean(next.local))
-    setEnabled(Boolean(next.enabled))
+    const list = normalizeProviders(next)
+    if (list.length === 0) {
+      setFormOpen(true)
+    }
   }, [])
 
   useEffect(() => {
@@ -124,7 +167,7 @@ export function SearchProviderCard() {
         hydrate(next)
       })
       .catch(() => {
-        // Older backends or minimal test mocks may not expose /v1/models/search.
+        setFormOpen(true)
       })
     return () => {
       alive = false
@@ -132,7 +175,7 @@ export function SearchProviderCard() {
   }, [hydrate])
 
   const activePreset = SEARCH_PRESETS.find((p) => p.id === provider) ?? SEARCH_PRESETS[0]
-  const editable = status ? status.editable : true
+  const editingItem = editingId ? providers.find((p) => p.id === editingId) ?? null : null
 
   const applyPreset = (p: SearchPreset) => {
     setProvider(p.id)
@@ -142,6 +185,26 @@ export function SearchProviderCard() {
     setApiKey('')
     setError('')
     setNotice('')
+  }
+
+  const startAdd = () => {
+    setEditingId('')
+    applyPreset(SEARCH_PRESETS[0])
+    setEnabled(true)
+    setFormOpen(true)
+  }
+
+  const startEdit = (item: SearchProviderItem) => {
+    setEditingId(item.id)
+    setProvider(item.provider)
+    setName(item.name)
+    setBaseURL(item.base_url)
+    setLocal(item.local)
+    setEnabled(item.enabled)
+    setApiKey('')
+    setError('')
+    setNotice('')
+    setFormOpen(true)
   }
 
   const save = async (e: React.FormEvent) => {
@@ -155,28 +218,30 @@ export function SearchProviderCard() {
     }
     const keyOptional = local || Boolean(activePreset.keyOptional)
     const canKeepExistingKey =
-      Boolean(status?.key_configured) && status?.provider === provider && (status?.base_url ?? '').replace(/\/+$/, '') === trimmedURL
+      Boolean(editingItem?.key_configured) &&
+      editingItem?.provider === provider &&
+      (editingItem?.base_url ?? '').replace(/\/+$/, '') === trimmedURL
     if (enabled && !keyOptional && !apiKey.trim() && !canKeepExistingKey) {
       setError(`启用 ${name} 需要先填写 API Key`)
       return
     }
     setBusy(true)
     try {
-      const saved = await api<SearchConfigStatus>(
-        '/v1/models/search',
-        {
-          provider,
-          name: name.trim() || activePreset.label,
-          base_url: trimmedURL,
-          api_key: apiKey.trim(),
-          local,
-          enabled,
-        },
-        'PUT',
-      )
+      const saved = await api<SearchConfigStatus>('/v1/models/search/providers', {
+        id: editingId || undefined,
+        provider,
+        name: name.trim() || activePreset.label,
+        base_url: trimmedURL,
+        api_key: apiKey.trim(),
+        local,
+        enabled,
+      })
       hydrate(saved)
       setApiKey('')
-      const msg = saved.enabled ? `联网搜索供应商「${saved.name}」已保存并启用` : `联网搜索供应商「${saved.name}」已保存（暂未启用）`
+      setEditingId('')
+      setFormOpen(false)
+      const label = name.trim() || activePreset.label
+      const msg = enabled ? `联网搜索供应商「${label}」已保存并启用` : `联网搜索供应商「${label}」已保存（暂未启用）`
       setNotice(msg)
       toast.show(msg)
     } catch (err) {
@@ -186,115 +251,322 @@ export function SearchProviderCard() {
     }
   }
 
-  const testSearch = async () => {
-    setTesting(true)
+  const toggleEnabled = async (item: SearchProviderItem) => {
+    setBusy(true)
     setError('')
-    setNotice('')
     try {
-      const res = await api<{ ok: boolean; count: number; hits?: Array<{ title: string }> }>('/v1/models/search/test', {
-        query: 'OpenAI',
+      const saved = await api<SearchConfigStatus>('/v1/models/search/providers', {
+        id: item.id,
+        provider: item.provider,
+        name: item.name,
+        base_url: item.base_url,
+        local: item.local,
+        enabled: !item.enabled,
       })
-      const first = res.hits?.[0]?.title ? `（首条：${res.hits[0].title}）` : ''
-      setNotice(`连通正常，返回 ${res.count} 条结果${first}`)
+      hydrate(saved)
+      toast.show(item.enabled ? `已停用「${item.name}」` : `已启用「${item.name}」`)
     } catch (err) {
-      setError(err instanceof Error ? err.message : '搜索测试失败，请确认已保存并启用且密钥有效')
+      setError(err instanceof Error ? err.message : '切换状态失败')
     } finally {
-      setTesting(false)
+      setBusy(false)
     }
   }
 
-  const summary = status?.enabled
-    ? `已启用 · ${status.name}`
-    : status?.key_configured
-      ? `已配置 ${status.name}（未开启）`
-      : '未配置 · 内置 8 家主流搜索预设'
+  const removeProvider = async (item: SearchProviderItem) => {
+    setBusy(true)
+    setError('')
+    try {
+      const saved = await api<SearchConfigStatus>(`/v1/models/search/providers/${encodeURIComponent(item.id)}`, undefined, 'DELETE')
+      hydrate(saved)
+      setRowFeedback((prev) => {
+        const next = { ...prev }
+        delete next[item.id]
+        return next
+      })
+      if (editingId === item.id) {
+        setEditingId('')
+        setFormOpen(normalizeProviders(saved).length === 0)
+      }
+      toast.show(`已移除「${item.name}」`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '移除搜索供应商失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const testOne = async (item: SearchProviderItem) => {
+    setTestingId(item.id)
+    setError('')
+    try {
+      const res = await api<{ ok: boolean; latency_ms?: number; count: number; hits?: Array<{ title: string }> }>(
+        `/v1/models/search/providers/${encodeURIComponent(item.id)}/test`,
+        { query: 'OpenAI' },
+      )
+      const first = res.hits?.[0]?.title ? `（首条：${res.hits[0].title}）` : ''
+      const ms = res.latency_ms ? ` · ${res.latency_ms} ms` : ''
+      setRowFeedback((prev) => ({
+        ...prev,
+        [item.id]: { ok: true, message: `连通正常${ms}，返回 ${res.count} 条结果${first}` },
+      }))
+    } catch (err) {
+      setRowFeedback((prev) => ({
+        ...prev,
+        [item.id]: { ok: false, message: err instanceof Error ? err.message : '测试失败，请检查地址与密钥' },
+      }))
+    } finally {
+      setTestingId('')
+    }
+  }
+
+  const testAggregated = async () => {
+    setTestingAll(true)
+    setError('')
+    setNotice('')
+    try {
+      const res = await api<{ ok: boolean; count: number; hits?: Array<{ title: string; source?: string }> }>('/v1/models/search/test', {
+        query: 'OpenAI',
+      })
+      const first = res.hits?.[0]?.title ? `（首条：${res.hits[0].title}）` : ''
+      setNotice(`聚合搜索正常，返回 ${res.count} 条结果${first}`)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '聚合搜索测试失败，请确认至少启用一家搜索服务且密钥有效')
+    } finally {
+      setTestingAll(false)
+    }
+  }
+
+  const summary =
+    activeProviders.length > 1
+      ? `已启用 ${activeProviders.length} 家 · ${activeProviders.slice(0, 2).map((p) => p.name).join(' + ')}${activeProviders.length > 2 ? '…' : ''}`
+      : activeProviders.length === 1
+        ? `已启用 · ${activeProviders[0].name}`
+        : providers.length > 0
+          ? `已添加 ${providers.length} 家（均未启用）`
+          : '未配置 · 支持同时接入多家搜索'
 
   return (
-    <Fold title="联网搜索供应商" summary={summary} tone={status?.enabled ? 'ok' : undefined}>
-      <form className="stack-sm conn-form" onSubmit={(e) => void save(e)}>
+    <Fold title="联网搜索供应商" summary={summary} tone={activeProviders.length > 0 ? 'ok' : undefined}>
+      <div className="stack-sm">
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
           <h3 className="fold-name" style={{ margin: 0 }}>
-            外部联网搜索 API
+            外部联网搜索池（已启用 {activeProviders.length} / {providers.length}）
           </h3>
-          {status?.enabled ? <Tag tone="success">已启用 · {status.name}</Tag> : <Tag tone="neutral">未启用</Tag>}
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            {activeProviders.length > 0 && (
+              <Button type="button" size="sm" variant="quiet" disabled={testingAll || busy} onClick={() => void testAggregated()}>
+                <Search size={13} /> {testingAll ? '测试中…' : '测试聚合搜索'}
+              </Button>
+            )}
+            <Button type="button" size="sm" variant="primary" disabled={!editable || busy} onClick={startAdd}>
+              <Plus size={13} /> 添加搜索供应商
+            </Button>
+          </div>
         </div>
-        <p className="tiny muted">
-          使用非 ChatGPT 订阅模型（如 DeepSeek、Claude、本地 Ollama）时，可配置独立联网搜索供应商（支持 Tavily、Parallel、博查、Brave、Serper、Exa、Jina、自建 SearXNG）。密钥仅保存在服务端 <code>0600</code> 私有文件。
+        <p className="tiny muted" style={{ margin: 0 }}>
+          已启用的搜索服务会自动通过工具调用接入秘书与副手（Gemini、Claude、DeepSeek、OpenAI、Ollama 等全部生效）；同时启用多家时自动并行聚合去重并互为容错。密钥仅存于服务端 <code>0600</code> 私有文件。
         </p>
 
-        <div className="provider-preset-grid" role="group" aria-label="常用联网搜索供应商预设">
-          {SEARCH_PRESETS.map((p) => {
-            const selected = p.id === provider
-            return (
-              <button
-                key={p.id}
-                type="button"
-                className={`provider-preset-card${selected ? ' active' : ''}`}
-                aria-pressed={selected}
-                onClick={() => applyPreset(p)}
-              >
-                <div className="spread" style={{ gap: 6 }}>
-                  <strong className="small">{p.label}</strong>
-                  {selected ? (
-                    <Check size={14} className="provider-preset-check" aria-hidden />
-                  ) : p.local ? (
-                    <Server size={13} className="muted" aria-hidden />
-                  ) : (
-                    <Globe size={13} className="muted" aria-hidden />
+        {/* Configured search providers list */}
+        {providers.length > 0 && (
+          <div className="stack-sm" role="list" aria-label="已配置的联网搜索供应商">
+            {providers.map((item, idx) => {
+              const fb = rowFeedback[item.id]
+              const testingThis = testingId === item.id
+              return (
+                <div key={item.id} className="custom-provider-row" role="listitem">
+                  <div className="custom-provider-head">
+                    <div className="grow" style={{ minWidth: 0 }}>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        <strong>{item.name}</strong>
+                        <Tag tone={item.enabled ? 'success' : 'neutral'}>{item.enabled ? '已启用' : '已停用'}</Tag>
+                        {item.enabled && <Tag tone="info">{idx < 2 ? '主力并行' : '自动备援'}</Tag>}
+                        {item.local && <Tag tone="neutral">本地</Tag>}
+                      </div>
+                      <div className="tiny muted" style={{ marginTop: 3, overflowWrap: 'anywhere' }}>
+                        {item.base_url}
+                      </div>
+                    </div>
+                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="quiet"
+                        disabled={busy || testingThis}
+                        aria-label={`测试搜索 ${item.name}`}
+                        onClick={() => void testOne(item)}
+                      >
+                        <FlaskConical size={12} /> {testingThis ? '测试中…' : '测试连通'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="quiet"
+                        disabled={!editable || busy}
+                        onClick={() => void toggleEnabled(item)}
+                      >
+                        {item.enabled ? '停用' : '启用'}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="quiet"
+                        disabled={!editable || busy}
+                        aria-label={`编辑搜索 ${item.name}`}
+                        onClick={() => startEdit(item)}
+                      >
+                        <Pencil size={12} /> 编辑
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="quiet"
+                        disabled={!editable || busy}
+                        aria-label={`移除搜索 ${item.name}`}
+                        onClick={() => void removeProvider(item)}
+                      >
+                        <Trash2 size={12} />
+                      </Button>
+                    </div>
+                  </div>
+                  {fb && (
+                    <div className={fb.ok ? 'callout tiny' : 'form-error tiny'} role="status" style={{ margin: '6px 0 0' }}>
+                      {fb.message}
+                    </div>
                   )}
                 </div>
-                <span className="tiny muted">{p.desc}</span>
-              </button>
-            )
-          })}
-        </div>
+              )
+            })}
+          </div>
+        )}
 
-        <div className="spread small" style={{ paddingTop: 4 }}>
-          <span>启用联网搜索供应商</span>
-          <Switch label="启用联网搜索供应商" checked={enabled} disabled={!editable || busy} onChange={setEnabled} />
-        </div>
+        {/* Add / Edit form */}
+        {formOpen && (
+          <form className="stack-sm conn-form" style={{ paddingTop: 6, borderTop: providers.length > 0 ? '1px solid var(--sep)' : undefined }} onSubmit={(e) => void save(e)}>
+            <div className="spread" style={{ gap: 8 }}>
+              <strong className="small">{editingId ? `编辑搜索供应商 · ${editingItem?.name ?? ''}` : '添加新的联网搜索供应商'}</strong>
+              {providers.length > 0 && (
+                <button
+                  type="button"
+                  className="link-btn tiny"
+                  onClick={() => {
+                    setFormOpen(false)
+                    setEditingId('')
+                  }}
+                >
+                  收起
+                </button>
+              )}
+            </div>
 
-        <label className="stack-sm small">
-          搜索接口地址（Base URL）
-          <input
-            className="input"
-            aria-label="搜索接口地址"
-            type="url"
-            value={baseURL}
-            onChange={(e) => setBaseURL(e.target.value)}
-            placeholder="https://api.tavily.com/search"
-            required
-            disabled={!editable || busy}
-          />
-        </label>
+            <div className="provider-preset-grid" role="group" aria-label="常用联网搜索供应商预设">
+              {SEARCH_PRESETS.map((p) => {
+                const selected = p.id === provider
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`provider-preset-card${selected ? ' active' : ''}`}
+                    aria-pressed={selected}
+                    onClick={() => applyPreset(p)}
+                  >
+                    <div className="spread" style={{ gap: 6 }}>
+                      <strong className="small">{p.label}</strong>
+                      {selected ? (
+                        <Check size={14} className="provider-preset-check" aria-hidden />
+                      ) : p.local ? (
+                        <Server size={13} className="muted" aria-hidden />
+                      ) : (
+                        <Globe size={13} className="muted" aria-hidden />
+                      )}
+                    </div>
+                    <span className="tiny muted">{p.desc}</span>
+                  </button>
+                )
+              })}
+            </div>
 
-        <label className="stack-sm small">
-          <span className="row" style={{ gap: 5 }}>
-            <KeyRound size={13} aria-hidden />
-            <span>搜索 API Key</span>
-            {local ? (
-              <Tag tone="success">本地免填</Tag>
-            ) : status?.key_configured && status.provider === provider ? (
-              <span className="tiny muted">（留空保留当前密钥）</span>
-            ) : null}
-          </span>
-          <input
-            className="input"
-            aria-label="搜索 API Key"
-            type="password"
-            autoComplete="new-password"
-            value={apiKey}
-            onChange={(e) => setApiKey(e.target.value)}
-            placeholder={activePreset.placeholder}
-            disabled={!editable || busy}
-          />
-        </label>
+            <div className="spread small" style={{ paddingTop: 4 }}>
+              <span>启用此搜索供应商</span>
+              <Switch label="启用联网搜索供应商" checked={enabled} disabled={!editable || busy} onChange={setEnabled} />
+            </div>
 
-        {provider === 'custom' && (
-          <label className="hub-check-inline">
-            <input type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} disabled={!editable || busy} />
-            <span className="small">允许本机 / 内网地址</span>
-          </label>
+            <label className="stack-sm small">
+              显示名称
+              <input
+                className="input"
+                aria-label="搜索供应商名称"
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder={activePreset.label}
+                maxLength={80}
+                disabled={!editable || busy}
+              />
+            </label>
+
+            <label className="stack-sm small">
+              搜索接口地址（Base URL）
+              <input
+                className="input"
+                aria-label="搜索接口地址"
+                type="url"
+                value={baseURL}
+                onChange={(e) => setBaseURL(e.target.value)}
+                placeholder="https://api.tavily.com/search"
+                required
+                disabled={!editable || busy}
+              />
+            </label>
+
+            <label className="stack-sm small">
+              <span className="row" style={{ gap: 5 }}>
+                <KeyRound size={13} aria-hidden />
+                <span>搜索 API Key</span>
+                {local ? (
+                  <Tag tone="success">本地免填</Tag>
+                ) : editingItem?.key_configured && editingItem.provider === provider ? (
+                  <span className="tiny muted">（留空保留当前密钥）</span>
+                ) : null}
+              </span>
+              <input
+                className="input"
+                aria-label="搜索 API Key"
+                type="password"
+                autoComplete="new-password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={activePreset.placeholder}
+                disabled={!editable || busy}
+              />
+            </label>
+
+            {provider === 'custom' && (
+              <label className="hub-check-inline">
+                <input type="checkbox" checked={local} onChange={(e) => setLocal(e.target.checked)} disabled={!editable || busy} />
+                <span className="small">允许本机 / 内网地址</span>
+              </label>
+            )}
+
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <Button type="submit" variant="primary" size="sm" disabled={!editable || busy}>
+                {busy ? '保存中…' : editingId ? '保存修改' : '保存搜索供应商'}
+              </Button>
+              {providers.length > 0 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="quiet"
+                  onClick={() => {
+                    setFormOpen(false)
+                    setEditingId('')
+                  }}
+                >
+                  取消
+                </Button>
+              )}
+            </div>
+          </form>
         )}
 
         {error && (
@@ -308,22 +580,7 @@ export function SearchProviderCard() {
           </p>
         )}
         {!editable && <p className="callout">服务端需配置 PCAS_MODEL_SETTINGS_FILE 后才能在此保存搜索供应商。</p>}
-
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <Button type="submit" variant="primary" size="sm" disabled={!editable || busy}>
-            {busy ? '保存中…' : '保存搜索供应商'}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="quiet"
-            disabled={!status?.enabled || testing || busy}
-            onClick={() => void testSearch()}
-          >
-            <Search size={13} /> {testing ? '测试中…' : '测试搜索'}
-          </Button>
-        </div>
-      </form>
+      </div>
     </Fold>
   )
 }

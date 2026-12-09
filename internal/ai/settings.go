@@ -24,11 +24,12 @@ type Connection struct {
 }
 
 type connectionFile struct {
-	Text      *Connection    `json:"text,omitempty"`
-	Embedding *Connection    `json:"embedding,omitempty"`
-	Pool      []PoolProvider `json:"pool,omitempty"`
-	Routing   *RoutingPolicy `json:"routing,omitempty"`
-	Search    *SearchConfig  `json:"search,omitempty"`
+	Text            *Connection    `json:"text,omitempty"`
+	Embedding       *Connection    `json:"embedding,omitempty"`
+	Pool            []PoolProvider `json:"pool,omitempty"`
+	Routing         *RoutingPolicy `json:"routing,omitempty"`
+	Search          *SearchConfig  `json:"search,omitempty"`
+	SearchProviders []SearchConfig `json:"search_providers,omitempty"`
 	// RetiredDecision accepts the key of the removed desk-routing interface so
 	// that an existing settings file still loads. It is never used or written.
 	// Remove this field when no deployed settings file contains "decision".

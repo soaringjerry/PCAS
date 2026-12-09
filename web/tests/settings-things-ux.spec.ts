@@ -60,31 +60,70 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
   await on('/v1/models', (route) => route.fulfill({ json: { chatgptEnabled: m.chatgpt, chatgptDirectEnabled: m.chatgpt } }))
   await on('/v1/chatgpt/account', (route) => route.fulfill({ json: { account: null } }))
   await on('/v1/chatgpt/direct/account', (route) => route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } }))
-  let searchConfig: Record<string, unknown> = {
-    editable: true,
-    provider: 'tavily',
-    name: 'Tavily',
-    base_url: 'https://api.tavily.com/search',
-    local: false,
-    enabled: false,
-    key_configured: false,
+  let searchProviders: Array<Record<string, unknown>> = []
+  const searchStatusOf = () => {
+    const active = searchProviders.filter((p) => p.enabled)
+    const primary = active[0] ?? searchProviders[0]
+    return {
+      editable: true,
+      provider: primary?.provider ?? 'tavily',
+      name: primary?.name ?? 'Tavily',
+      base_url: primary?.base_url ?? 'https://api.tavily.com/search',
+      local: Boolean(primary?.local),
+      enabled: Boolean(primary?.enabled),
+      key_configured: Boolean(primary?.key_configured),
+      providers: searchProviders,
+      active_count: active.length,
+    }
   }
   await on('/v1/models/search', (route) => {
     if (route.request().method() === 'PUT') {
       const body = route.request().postDataJSON() as Record<string, unknown>
       m.posts.push({ path: '/v1/models/search', method: 'PUT', body })
-      searchConfig = {
-        editable: true,
+      const entry = {
+        id: String(body.id || body.provider || 'tavily'),
         provider: body.provider,
         name: body.name,
         base_url: body.base_url,
         local: Boolean(body.local),
         enabled: Boolean(body.enabled),
-        key_configured: Boolean(body.api_key) || Boolean(body.local) || Boolean(searchConfig.key_configured),
+        key_configured: Boolean(body.api_key) || Boolean(body.local),
       }
-      return route.fulfill({ json: searchConfig })
+      searchProviders = [entry]
+      return route.fulfill({ json: searchStatusOf() })
     }
-    return route.fulfill({ json: searchConfig })
+    return route.fulfill({ json: searchStatusOf() })
+  })
+  await on('/v1/models/search/providers', (route) => {
+    const body = route.request().postDataJSON() as Record<string, unknown>
+    m.posts.push({ path: '/v1/models/search/providers', method: 'POST', body })
+    const id = String(body.id || body.provider || 'tavily')
+    const prev = searchProviders.find((p) => p.id === id)
+    const entry = {
+      id,
+      provider: body.provider,
+      name: body.name,
+      base_url: body.base_url,
+      local: Boolean(body.local),
+      enabled: Boolean(body.enabled),
+      key_configured: Boolean(body.api_key) || Boolean(body.local) || Boolean(prev?.key_configured),
+    }
+    searchProviders = prev ? searchProviders.map((p) => (p.id === id ? entry : p)) : [...searchProviders, entry]
+    return route.fulfill({ json: searchStatusOf() })
+  })
+  await page.route((u) => /^\/v1\/models\/search\/providers\/[^/]+\/test$/.test(u.pathname), (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[5] ?? '')
+    m.posts.push({ path: `/v1/models/search/providers/${id}/test`, method: 'POST', body: route.request().postDataJSON() })
+    return route.fulfill({ json: { ok: true, provider: id, latency_ms: 88, count: 2, hits: [{ title: `${id} 实时结果`, url: 'https://example.test' }] } })
+  })
+  await page.route((u) => /^\/v1\/models\/search\/providers\/[^/]+$/.test(u.pathname), (route) => {
+    if (route.request().method() === 'DELETE') {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[5] ?? '')
+      m.posts.push({ path: `/v1/models/search/providers/${id}`, method: 'DELETE', body: null })
+      searchProviders = searchProviders.filter((p) => p.id !== id)
+      return route.fulfill({ json: searchStatusOf() })
+    }
+    return route.continue()
   })
   await on('/v1/models/search/test', (route) => {
     m.posts.push({ path: '/v1/models/search/test', method: 'POST', body: route.request().postDataJSON() })
@@ -472,24 +511,33 @@ test('adding, editing, and removing a model provider works through the single un
   await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
   await expect(page.locator('.custom-provider-row')).toHaveCount(0)
 
-  // Web search provider presets: check Parallel Search preset, configure Bocha, and run 1-click connectivity test.
+  // Multi-search provider pool: add Bocha + Parallel Search simultaneously, test each and aggregated search, then remove one.
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByRole('button', { name: /^联网搜索供应商/ }).click()
   await page.getByRole('button', { name: /Parallel Search/ }).click()
   await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.parallel.ai/v1/search')
+  await page.getByLabel('搜索 API Key').fill('par-fake-key')
+  await page.getByRole('button', { name: '保存搜索供应商' }).click()
+  await expect(page.locator('.callout', { hasText: '联网搜索供应商「Parallel Search」已保存并启用' })).toBeVisible()
+
+  // Add a second concurrent search provider (Bocha).
+  await page.getByRole('button', { name: '添加搜索供应商' }).click()
   await page.getByRole('button', { name: /博查 Bocha/ }).click()
   await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.bochaai.com/v1/web-search')
-  await page.getByRole('switch', { name: '启用联网搜索供应商' }).click()
   await page.getByLabel('搜索 API Key').fill('sk-bocha-fake')
   await page.getByRole('button', { name: '保存搜索供应商' }).click()
   await expect(page.locator('.callout', { hasText: '联网搜索供应商「博查 Bocha」已保存并启用' })).toBeVisible()
-  expect(m.posts.at(-1)).toMatchObject({
-    path: '/v1/models/search',
-    method: 'PUT',
-    body: { provider: 'bocha', base_url: 'https://api.bochaai.com/v1/web-search', api_key: 'sk-bocha-fake', enabled: true },
-  })
-  await page.getByRole('button', { name: '测试搜索' }).click()
-  await expect(page.getByText('连通正常，返回 2 条结果（首条：示例搜索结果）')).toBeVisible()
+  await expect(page.getByText('外部联网搜索池（已启用 2 / 2）')).toBeVisible()
+
+  // Per-provider inline test + aggregated multi-provider search test.
+  await page.getByRole('button', { name: '测试搜索 Parallel Search' }).click()
+  await expect(page.getByText(/连通正常 · 88 ms，返回 2 条结果（首条：parallel 实时结果）/)).toBeVisible()
+  await page.getByRole('button', { name: '测试聚合搜索' }).click()
+  await expect(page.getByText('聚合搜索正常，返回 2 条结果（首条：示例搜索结果）')).toBeVisible()
+
+  // Remove one leaves the other active.
+  await page.getByRole('button', { name: '移除搜索 博查 Bocha' }).click()
+  await expect(page.getByText('外部联网搜索池（已启用 1 / 1）')).toBeVisible()
 
   // Embedding quick presets fill Base URL & model in one click.
   await page.getByRole('button', { name: /^按量计费接口/ }).click()

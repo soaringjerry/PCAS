@@ -10,14 +10,16 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
-// SearchConfig persists an external web search provider in the private
+// SearchConfig persists one external web search provider in the private
 // server-side settings file. APIKey is never returned to browser clients.
 type SearchConfig struct {
+	ID       string `json:"id,omitempty"`
 	Provider string `json:"provider"` // tavily, parallel, brave, serper, exa, bocha, jina, searxng, custom
 	Name     string `json:"name,omitempty"`
 	BaseURL  string `json:"base_url"`
@@ -26,9 +28,9 @@ type SearchConfig struct {
 	Enabled  bool   `json:"enabled"`
 }
 
-// SearchConfigStatus is the safe public view of the configured search provider.
-type SearchConfigStatus struct {
-	Editable      bool   `json:"editable"`
+// SearchProviderItem is the safe public view of one configured web search provider.
+type SearchProviderItem struct {
+	ID            string `json:"id"`
 	Provider      string `json:"provider"`
 	Name          string `json:"name"`
 	BaseURL       string `json:"base_url"`
@@ -37,11 +39,26 @@ type SearchConfigStatus struct {
 	KeyConfigured bool   `json:"key_configured"`
 }
 
+// SearchConfigStatus is the safe public view of all configured web search providers.
+// Top-level fields mirror the primary enabled (or first) provider for backward compatibility.
+type SearchConfigStatus struct {
+	Editable      bool                 `json:"editable"`
+	Provider      string               `json:"provider"`
+	Name          string               `json:"name"`
+	BaseURL       string               `json:"base_url"`
+	Local         bool                 `json:"local"`
+	Enabled       bool                 `json:"enabled"`
+	KeyConfigured bool                 `json:"key_configured"`
+	Providers     []SearchProviderItem `json:"providers"`
+	ActiveCount   int                  `json:"active_count"`
+}
+
 // SearchHit is one normalized web search result returned by a search provider.
 type SearchHit struct {
 	Title   string `json:"title"`
 	URL     string `json:"url"`
 	Snippet string `json:"snippet,omitempty"`
+	Source  string `json:"source,omitempty"`
 }
 
 func defaultSearchURL(provider string) string {
@@ -98,7 +115,7 @@ func validSearchConfig(c SearchConfig) bool {
 	default:
 		return false
 	}
-	if len(c.Name) > 80 || len(c.APIKey) > 8192 || strings.ContainsAny(c.APIKey, "\r\n") {
+	if len(c.ID) > 64 || len(c.Name) > 80 || len(c.APIKey) > 8192 || strings.ContainsAny(c.APIKey, "\r\n") {
 		return false
 	}
 	u, err := url.Parse(c.BaseURL)
@@ -111,40 +128,177 @@ func validSearchConfig(c SearchConfig) bool {
 	return true
 }
 
-// SearchStatus returns the configured web search provider without credentials.
-func (r *Registry) SearchStatus() SearchConfigStatus {
-	out := SearchConfigStatus{
-		Editable: r != nil && r.SettingsPath != "",
-		Provider: "tavily",
-		Name:     defaultSearchName("tavily"),
-		BaseURL:  defaultSearchURL("tavily"),
+func slugSearchID(raw string) string {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	var b strings.Builder
+	for _, ch := range raw {
+		if (ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b.WriteRune(ch)
+		} else if ch == ' ' || ch == '.' || ch == '/' {
+			b.WriteByte('-')
+		}
+		if b.Len() >= 56 {
+			break
+		}
 	}
-	if r == nil {
-		return out
+	s := strings.Trim(b.String(), "-_")
+	return s
+}
+
+func ensureUniqueSearchID(desired, provider string, existing []SearchConfig) string {
+	base := slugSearchID(desired)
+	if base == "" {
+		base = slugSearchID(provider)
 	}
-	settings, err := r.readSettings()
-	if err != nil || settings.Search == nil {
-		return out
+	if base == "" {
+		base = "search"
 	}
-	s := settings.Search
-	out.Provider = s.Provider
-	out.Name = s.Name
-	if out.Name == "" {
-		out.Name = defaultSearchName(s.Provider)
+	taken := make(map[string]bool, len(existing))
+	for _, item := range existing {
+		if item.ID != "" {
+			taken[item.ID] = true
+		}
 	}
-	out.BaseURL = s.BaseURL
-	out.Local = s.Local
-	out.Enabled = s.Enabled
-	out.KeyConfigured = s.APIKey != "" || s.Local || s.Provider == "searxng"
+	if !taken[base] {
+		return base
+	}
+	for i := 2; i < 1000; i++ {
+		cand := fmt.Sprintf("%s-%d", base, i)
+		if !taken[cand] {
+			return cand
+		}
+	}
+	return fmt.Sprintf("%s-%d", base, time.Now().Unix()%100000)
+}
+
+// resolveSearchProviders returns the ordered list of search providers,
+// transparently promoting the legacy single-provider settings.Search field.
+func resolveSearchProviders(settings connectionFile) []SearchConfig {
+	var raw []SearchConfig
+	if len(settings.SearchProviders) > 0 {
+		raw = append(raw, settings.SearchProviders...)
+	} else if settings.Search != nil && settings.Search.Provider != "" {
+		raw = append(raw, *settings.Search)
+	}
+	out := make([]SearchConfig, 0, len(raw))
+	for _, c := range raw {
+		c.Provider = strings.ToLower(strings.TrimSpace(c.Provider))
+		if c.Name == "" {
+			c.Name = defaultSearchName(c.Provider)
+		}
+		c.BaseURL = strings.TrimRight(strings.TrimSpace(c.BaseURL), "/")
+		if c.BaseURL == "" {
+			c.BaseURL = defaultSearchURL(c.Provider)
+		}
+		if c.Provider == "searxng" {
+			c.Local = true
+		}
+		if c.ID == "" {
+			c.ID = ensureUniqueSearchID("", c.Provider, out)
+		}
+		out = append(out, c)
+	}
 	return out
 }
 
-// SaveSearchConfig validates and atomically persists the web search provider.
-// A blank APIKey preserves the existing key when provider and BaseURL are unchanged.
-func (r *Registry) SaveSearchConfig(in SearchConfig) (SearchConfigStatus, error) {
-	if r == nil || r.SettingsPath == "" {
-		return SearchConfigStatus{}, memory.ErrUnavailable
+func syncLegacySearchField(settings *connectionFile, list []SearchConfig) {
+	settings.SearchProviders = list
+	settings.Search = nil
+	for i := range list {
+		if list[i].Enabled {
+			copyCfg := list[i]
+			settings.Search = &copyCfg
+			return
+		}
 	}
+	if len(list) > 0 {
+		copyCfg := list[0]
+		settings.Search = &copyCfg
+	}
+}
+
+func toSearchStatus(editable bool, list []SearchConfig) SearchConfigStatus {
+	out := SearchConfigStatus{
+		Editable:  editable,
+		Provider:  "tavily",
+		Name:      defaultSearchName("tavily"),
+		BaseURL:   defaultSearchURL("tavily"),
+		Providers: make([]SearchProviderItem, 0, len(list)),
+	}
+	var primary *SearchConfig
+	for i := range list {
+		s := list[i]
+		name := s.Name
+		if name == "" {
+			name = defaultSearchName(s.Provider)
+		}
+		keyConfigured := s.APIKey != "" || s.Local || s.Provider == "searxng"
+		out.Providers = append(out.Providers, SearchProviderItem{
+			ID:            s.ID,
+			Provider:      s.Provider,
+			Name:          name,
+			BaseURL:       s.BaseURL,
+			Local:         s.Local,
+			Enabled:       s.Enabled,
+			KeyConfigured: keyConfigured,
+		})
+		if s.Enabled {
+			out.ActiveCount++
+			if primary == nil {
+				primary = &list[i]
+			}
+		}
+	}
+	if primary == nil && len(list) > 0 {
+		primary = &list[0]
+	}
+	if primary != nil {
+		out.Provider = primary.Provider
+		out.Name = primary.Name
+		if out.Name == "" {
+			out.Name = defaultSearchName(primary.Provider)
+		}
+		out.BaseURL = primary.BaseURL
+		out.Local = primary.Local
+		out.Enabled = primary.Enabled
+		out.KeyConfigured = primary.APIKey != "" || primary.Local || primary.Provider == "searxng"
+	}
+	return out
+}
+
+// HasExternalWebSearch reports whether at least one valid external web search
+// provider is configured and enabled.
+func (r *Registry) HasExternalWebSearch() bool {
+	if r == nil || r.SettingsPath == "" {
+		return false
+	}
+	settings, err := r.readSettings()
+	if err != nil {
+		return false
+	}
+	for _, cfg := range resolveSearchProviders(settings) {
+		if cfg.Enabled && validSearchConfig(cfg) {
+			return true
+		}
+	}
+	return false
+}
+
+// SearchStatus returns all configured web search providers without credentials.
+func (r *Registry) SearchStatus() SearchConfigStatus {
+	editable := r != nil && r.SettingsPath != ""
+	if r == nil {
+		return toSearchStatus(false, nil)
+	}
+	settings, err := r.readSettings()
+	if err != nil {
+		return toSearchStatus(editable, nil)
+	}
+	return toSearchStatus(editable, resolveSearchProviders(settings))
+}
+
+func prepareSearchInput(in SearchConfig) (SearchConfig, error) {
+	in.ID = slugSearchID(in.ID)
 	in.Provider = strings.ToLower(strings.TrimSpace(in.Provider))
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
@@ -159,7 +313,20 @@ func (r *Registry) SaveSearchConfig(in SearchConfig) (SearchConfigStatus, error)
 		in.Local = true
 	}
 	if !validSearchConfig(in) {
-		return SearchConfigStatus{}, memory.ErrInvalid
+		return SearchConfig{}, memory.ErrInvalid
+	}
+	return in, nil
+}
+
+// SaveSearchConfig validates and atomically persists a search provider via the
+// legacy single-provider PUT endpoint while keeping the multi-provider list in sync.
+func (r *Registry) SaveSearchConfig(in SearchConfig) (SearchConfigStatus, error) {
+	if r == nil || r.SettingsPath == "" {
+		return SearchConfigStatus{}, memory.ErrUnavailable
+	}
+	prepared, err := prepareSearchInput(in)
+	if err != nil {
+		return SearchConfigStatus{}, err
 	}
 
 	r.settingsMu.Lock()
@@ -168,30 +335,202 @@ func (r *Registry) SaveSearchConfig(in SearchConfig) (SearchConfigStatus, error)
 	if err != nil {
 		return SearchConfigStatus{}, err
 	}
-	if in.APIKey == "" && settings.Search != nil && settings.Search.Provider == in.Provider && strings.TrimRight(settings.Search.BaseURL, "/") == in.BaseURL {
-		in.APIKey = settings.Search.APIKey
+	list := resolveSearchProviders(settings)
+
+	matchIdx := -1
+	if prepared.ID != "" {
+		for i := range list {
+			if list[i].ID == prepared.ID {
+				matchIdx = i
+				break
+			}
+		}
 	}
-	keyOptional := in.Local || in.Provider == "searxng" || in.Provider == "jina"
-	if in.Enabled && !keyOptional && in.APIKey == "" {
+	if matchIdx == -1 && len(list) == 1 && len(settings.SearchProviders) == 0 {
+		// Legacy single-config replacement behavior when only the old Search field existed.
+		matchIdx = 0
+	} else if matchIdx == -1 {
+		for i := range list {
+			if list[i].Provider == prepared.Provider && strings.TrimRight(list[i].BaseURL, "/") == prepared.BaseURL {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	if prepared.APIKey == "" {
+		if matchIdx >= 0 && list[matchIdx].Provider == prepared.Provider && strings.TrimRight(list[matchIdx].BaseURL, "/") == prepared.BaseURL {
+			prepared.APIKey = list[matchIdx].APIKey
+		} else if settings.Search != nil && settings.Search.Provider == prepared.Provider && strings.TrimRight(settings.Search.BaseURL, "/") == prepared.BaseURL {
+			prepared.APIKey = settings.Search.APIKey
+		}
+	}
+	keyOptional := prepared.Local || prepared.Provider == "searxng" || prepared.Provider == "jina"
+	if prepared.Enabled && !keyOptional && prepared.APIKey == "" {
 		return SearchConfigStatus{}, memory.ErrInvalid
 	}
-	cfg := in
-	settings.Search = &cfg
+	if matchIdx >= 0 {
+		if prepared.ID == "" {
+			prepared.ID = list[matchIdx].ID
+		}
+		list[matchIdx] = prepared
+	} else {
+		if prepared.ID == "" {
+			prepared.ID = ensureUniqueSearchID("", prepared.Provider, list)
+		}
+		// Put newly saved primary provider first when enabled.
+		if prepared.Enabled {
+			list = append([]SearchConfig{prepared}, list...)
+		} else {
+			list = append(list, prepared)
+		}
+	}
+	syncLegacySearchField(&settings, list)
 	if err := r.writeSettings(settings); err != nil {
 		return SearchConfigStatus{}, err
 	}
-	return SearchConfigStatus{
-		Editable:      true,
-		Provider:      cfg.Provider,
-		Name:          cfg.Name,
-		BaseURL:       cfg.BaseURL,
-		Local:         cfg.Local,
-		Enabled:       cfg.Enabled,
-		KeyConfigured: cfg.APIKey != "" || cfg.Local || cfg.Provider == "searxng",
-	}, nil
+	status := toSearchStatus(true, list)
+	// Preserve exact response fields of the saved config for legacy PUT callers.
+	status.Provider = prepared.Provider
+	status.Name = prepared.Name
+	status.BaseURL = prepared.BaseURL
+	status.Local = prepared.Local
+	status.Enabled = prepared.Enabled
+	status.KeyConfigured = prepared.APIKey != "" || prepared.Local || prepared.Provider == "searxng"
+	return status, nil
 }
 
-// WebSearch executes a bounded live query against the configured search provider.
+// UpsertSearchProvider adds a new web search provider or updates an existing
+// one by ID, enabling multiple concurrent search services in priority order.
+func (r *Registry) UpsertSearchProvider(in SearchConfig) (SearchConfigStatus, error) {
+	if r == nil || r.SettingsPath == "" {
+		return SearchConfigStatus{}, memory.ErrUnavailable
+	}
+	prepared, err := prepareSearchInput(in)
+	if err != nil {
+		return SearchConfigStatus{}, err
+	}
+
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	settings, err := r.readSettings()
+	if err != nil {
+		return SearchConfigStatus{}, err
+	}
+	list := resolveSearchProviders(settings)
+
+	matchIdx := -1
+	if prepared.ID != "" {
+		for i := range list {
+			if list[i].ID == prepared.ID {
+				matchIdx = i
+				break
+			}
+		}
+	}
+	if matchIdx >= 0 {
+		if prepared.APIKey == "" && list[matchIdx].Provider == prepared.Provider && strings.TrimRight(list[matchIdx].BaseURL, "/") == prepared.BaseURL {
+			prepared.APIKey = list[matchIdx].APIKey
+		}
+	}
+	keyOptional := prepared.Local || prepared.Provider == "searxng" || prepared.Provider == "jina"
+	if prepared.Enabled && !keyOptional && prepared.APIKey == "" {
+		return SearchConfigStatus{}, memory.ErrInvalid
+	}
+	if matchIdx >= 0 {
+		list[matchIdx] = prepared
+	} else {
+		if len(list) >= 16 {
+			return SearchConfigStatus{}, memory.ErrInvalid
+		}
+		prepared.ID = ensureUniqueSearchID(prepared.ID, prepared.Provider, list)
+		list = append(list, prepared)
+	}
+	syncLegacySearchField(&settings, list)
+	if err := r.writeSettings(settings); err != nil {
+		return SearchConfigStatus{}, err
+	}
+	return toSearchStatus(true, list), nil
+}
+
+// DeleteSearchProvider removes a search provider by ID.
+func (r *Registry) DeleteSearchProvider(id string) (SearchConfigStatus, error) {
+	if r == nil || r.SettingsPath == "" {
+		return SearchConfigStatus{}, memory.ErrUnavailable
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return SearchConfigStatus{}, memory.ErrInvalid
+	}
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	settings, err := r.readSettings()
+	if err != nil {
+		return SearchConfigStatus{}, err
+	}
+	list := resolveSearchProviders(settings)
+	next := make([]SearchConfig, 0, len(list))
+	found := false
+	for _, item := range list {
+		if item.ID == id {
+			found = true
+			continue
+		}
+		next = append(next, item)
+	}
+	if !found {
+		return SearchConfigStatus{}, memory.ErrNotFound
+	}
+	syncLegacySearchField(&settings, next)
+	if err := r.writeSettings(settings); err != nil {
+		return SearchConfigStatus{}, err
+	}
+	return toSearchStatus(true, next), nil
+}
+
+// TestSearchProvider runs a bounded connectivity check against one specific
+// configured search provider by ID (works even if paused so users can verify before enabling).
+func (r *Registry) TestSearchProvider(ctx context.Context, id, query string, maxResults int) ([]SearchHit, string, int64, error) {
+	if r == nil || r.SettingsPath == "" {
+		return nil, "", 0, memory.ErrUnavailable
+	}
+	id = strings.TrimSpace(id)
+	query = strings.TrimSpace(query)
+	if query == "" {
+		query = "OpenAI"
+	}
+	if maxResults <= 0 || maxResults > 10 {
+		maxResults = 3
+	}
+	settings, err := r.readSettings()
+	if err != nil {
+		return nil, "", 0, err
+	}
+	var target *SearchConfig
+	for _, item := range resolveSearchProviders(settings) {
+		if item.ID == id {
+			copyItem := item
+			target = &copyItem
+			break
+		}
+	}
+	if target == nil {
+		return nil, "", 0, memory.ErrNotFound
+	}
+	if !validSearchConfig(*target) {
+		return nil, target.Name, 0, memory.ErrInvalid
+	}
+	start := time.Now()
+	hits, err := r.runWebSearch(ctx, *target, query, maxResults)
+	latency := time.Since(start).Milliseconds()
+	for i := range hits {
+		hits[i].Source = target.Name
+	}
+	return hits, target.Name, latency, err
+}
+
+// WebSearch executes a bounded live query across enabled search providers.
+// When multiple providers are enabled, the top two are queried in parallel and
+// deduplicated by URL; any additional enabled providers serve as automatic fallbacks.
 func (r *Registry) WebSearch(ctx context.Context, query string, maxResults int) ([]SearchHit, error) {
 	if r == nil {
 		return nil, memory.ErrUnavailable
@@ -204,14 +543,118 @@ func (r *Registry) WebSearch(ctx context.Context, query string, maxResults int) 
 		maxResults = 5
 	}
 	settings, err := r.readSettings()
-	if err != nil || settings.Search == nil || !settings.Search.Enabled {
+	if err != nil {
 		return nil, memory.ErrUnavailable
 	}
-	cfg := *settings.Search
-	if !validSearchConfig(cfg) {
-		return nil, memory.ErrInvalid
+	var active []SearchConfig
+	for _, cfg := range resolveSearchProviders(settings) {
+		if cfg.Enabled && validSearchConfig(cfg) {
+			active = append(active, cfg)
+		}
 	}
-	return r.runWebSearch(ctx, cfg, query, maxResults)
+	if len(active) == 0 {
+		return nil, memory.ErrUnavailable
+	}
+	if len(active) == 1 {
+		hits, err := r.runWebSearch(ctx, active[0], query, maxResults)
+		for i := range hits {
+			hits[i].Source = active[0].Name
+		}
+		return hits, err
+	}
+
+	// Query up to top 2 enabled providers in parallel for speed + diversity.
+	fanout := active
+	var fallback []SearchConfig
+	if len(fanout) > 2 {
+		fanout = active[:2]
+		fallback = active[2:]
+	}
+	type searchOutcome struct {
+		hits []SearchHit
+		err  error
+	}
+	results := make([]searchOutcome, len(fanout))
+	var wg sync.WaitGroup
+	for i, cfg := range fanout {
+		wg.Add(1)
+		go func(idx int, c SearchConfig) {
+			defer wg.Done()
+			h, e := r.runWebSearch(ctx, c, query, maxResults)
+			for j := range h {
+				h[j].Source = c.Name
+			}
+			results[idx] = searchOutcome{hits: h, err: e}
+		}(i, cfg)
+	}
+	wg.Wait()
+
+	merged := make([]SearchHit, 0, maxResults)
+	seenURL := make(map[string]bool, maxResults*2)
+	var firstErr error
+	anySuccess := false
+	for _, res := range results {
+		if res.err != nil {
+			if firstErr == nil {
+				firstErr = res.err
+			}
+			continue
+		}
+		anySuccess = true
+		for _, hit := range res.hits {
+			key := normalizeSearchURL(hit.URL)
+			if key != "" && seenURL[key] {
+				continue
+			}
+			if key != "" {
+				seenURL[key] = true
+			}
+			merged = append(merged, hit)
+			if len(merged) >= maxResults {
+				return merged, nil
+			}
+		}
+	}
+	// If top fan-out providers all failed or produced zero hits, try fallback providers sequentially.
+	if len(merged) == 0 {
+		for _, cfg := range fallback {
+			h, e := r.runWebSearch(ctx, cfg, query, maxResults)
+			if e != nil {
+				if firstErr == nil {
+					firstErr = e
+				}
+				continue
+			}
+			anySuccess = true
+			for _, hit := range h {
+				hit.Source = cfg.Name
+				key := normalizeSearchURL(hit.URL)
+				if key != "" && seenURL[key] {
+					continue
+				}
+				if key != "" {
+					seenURL[key] = true
+				}
+				merged = append(merged, hit)
+				if len(merged) >= maxResults {
+					return merged, nil
+				}
+			}
+			if len(merged) > 0 {
+				break
+			}
+		}
+	}
+	if !anySuccess && firstErr != nil {
+		return nil, firstErr
+	}
+	return merged, nil
+}
+
+func normalizeSearchURL(raw string) string {
+	s := strings.TrimSpace(strings.ToLower(raw))
+	s = strings.TrimRight(s, "/")
+	return s
 }
 
 func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query string, maxResults int) ([]SearchHit, error) {
@@ -287,7 +730,14 @@ func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query str
 			}
 		}
 	case "exa":
-		payload, _ := json.Marshal(map[string]any{"query": query, "numResults": maxResults})
+		payload, _ := json.Marshal(map[string]any{
+			"query":      query,
+			"numResults": maxResults,
+			"contents": map[string]any{
+				"highlights": map[string]any{"maxCharacters": 600},
+				"text":       map[string]any{"maxCharacters": 800},
+			},
+		})
 		req, err = http.NewRequestWithContext(reqCtx, http.MethodPost, cfg.BaseURL, bytes.NewReader(payload))
 		if err == nil {
 			req.Header.Set("Content-Type", "application/json")
@@ -466,12 +916,13 @@ func parseSearchHits(provider string, raw []byte, limit int) ([]SearchHit, error
 		// tavily, exa, searxng, custom
 		var body struct {
 			Results []struct {
-				Title   string `json:"title"`
-				URL     string `json:"url"`
-				Link    string `json:"link"`
-				Content string `json:"content"`
-				Snippet string `json:"snippet"`
-				Text    string `json:"text"`
+				Title      string   `json:"title"`
+				URL        string   `json:"url"`
+				Link       string   `json:"link"`
+				Content    string   `json:"content"`
+				Snippet    string   `json:"snippet"`
+				Text       string   `json:"text"`
+				Highlights []string `json:"highlights"`
 			} `json:"results"`
 		}
 		if err := json.Unmarshal(raw, &body); err != nil {
@@ -482,7 +933,16 @@ func parseSearchHits(provider string, raw []byte, limit int) ([]SearchHit, error
 			if u == "" {
 				u = item.Link
 			}
-			snippet := item.Content
+			var hl []string
+			for _, h := range item.Highlights {
+				if s := strings.TrimSpace(h); s != "" {
+					hl = append(hl, s)
+				}
+			}
+			snippet := strings.Join(hl, "\n")
+			if snippet == "" {
+				snippet = item.Content
+			}
 			if snippet == "" {
 				snippet = item.Snippet
 			}

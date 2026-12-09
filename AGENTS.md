@@ -28,7 +28,7 @@ Do not select one of the two rules yourself.
 | Document | Read it for |
 |---|---|
 | [Whitepaper](docs/whitepaper.md) | Product requirements. |
-| [System Architecture](docs/architecture.md) | Domain responsibilities, enforced dependencies, model gateway, events, and five test layers (updated through Phase 5). |
+| [System Architecture](docs/architecture.md) | Domain responsibilities, enforced dependencies, model gateway, events, and five test layers (updated through Phase 5.5). |
 | [Project Status](docs/status.md) | Implemented functions, targets, and gaps. |
 | [Development Workflow](docs/tasks/process.md) | Checks, review, merge, and release. |
 | [Writing Guide](docs/writing-guide.md) | Terms and English documentation rules. |
@@ -57,10 +57,10 @@ If you do not run a check, write that in the PR. Give the reason.
 |---|---|
 | `cmd/pcas` | Service entry point. |
 | `cmd/pcas-eval` | Evaluation and production-copy replay tools. Production does not use them. |
-| `internal/postgres` | PostgreSQL adapter composed from 25 focused storage packages over `internal/postgres/kernel` (`callstore`, `budgetstore`, `itemstore`, `deputystore`, `deskstore`, `commandstore`, `workspacestore`, `intakestore`, `interpstore`, `statestore`, `usestore`, `activitystore`, and others), plus migrations, queue machinery, and schedulers. Storage makes no model calls and holds no prompt instructions. |
-| `internal/postgres/migrations` | Database migrations. |
+| `internal/postgres` | PostgreSQL adapter composed from 25 focused storage packages over `internal/postgres/kernel` (`callstore` including `role_routing.go`, `budgetstore`, `itemstore`, `deputystore`, `deskstore`, `commandstore`, `workspacestore`, `intakestore`, `interpstore`, `statestore`, `usestore`, `activitystore`, and others), plus migrations (`001`–`069`), queue machinery, and schedulers. Storage makes no model calls and holds no prompt instructions. |
+| `internal/postgres/migrations` | Database migrations (`001` through `069_roles_situation_and_cache_metrics.sql`). |
 | `internal/memory`, `internal/workspace` | Memory and workspace types, Phase 5 contracts, 0-LLM ontology curator (`ontology.go`), pure domain ontology scoring & validation rules (`ontology_engine.go`), and gateway-backed AI semantic ontology audit (`ontology_ai.go`). |
-| `internal/workspace/effort`, `internal/workspace/topicproject`, `internal/workspace/projecthandover`, `internal/workspace/secretary`, `internal/workspace/deputy`, `internal/workspace/itemcommand`, `internal/workspace/command`, `internal/workspace/settings`, `internal/workspace/reminder`, `internal/workspace/activity`, `internal/workspace/erasure`, `internal/workspace/access` | Workspace domain packages outside storage: effort estimation and scheduling, topic projects, project handovers, secretary turns and actions, deputy runs and adoption, single-item and workspace commands with undo, settings rules, reminders, activity wording, erasure rules, and run access rules. |
+| `internal/workspace/effort`, `internal/workspace/topicproject`, `internal/workspace/projecthandover`, `internal/workspace/secretary`, `internal/workspace/deputy`, `internal/workspace/roles`, `internal/workspace/orders`, `internal/workspace/dossier`, `internal/workspace/itemcommand`, `internal/workspace/command`, `internal/workspace/settings`, `internal/workspace/reminder`, `internal/workspace/activity`, `internal/workspace/erasure`, `internal/workspace/access` | Workspace domain packages outside storage: effort estimation and scheduling, topic projects, project handovers, secretary turns and actions, deputy runs and adoption, named subagent playbooks and 3-layer situational anchor (`roles`), delivery orders and area/shop directory (`orders`), 6-element task dossiers (`dossier`), single-item and workspace commands with undo, settings rules, reminders, activity wording, erasure rules, and run access rules. |
 | `internal/currentstate/datereview`, `internal/currentstate/handover`, `internal/currentstate/schedule` | Current-state domain packages outside storage: remembered date review, global handover, and schedule view assembly. |
 | `internal/interpretation/aliasscan`, `internal/interpretation/comparison`, `internal/interpretation/organize`, `internal/interpretation/extraction`, `internal/interpretation/claim` | Memory interpretation domain packages outside storage: alias scanning, statement and entity comparison, organizing and date schedule rules, extraction from sources and imported conversations, and statement normalization and deduplication. |
 | `internal/input/attachment`, `internal/input/voice`, `internal/input/projectfile` | Input domain packages outside storage: attachment parsing, voice transcription, and project file rules. |
@@ -68,8 +68,8 @@ If you do not run a check, write that in the PR. Give the reason.
 | `internal/retrieval` | Memory retrieval rules, recall orchestration, query and background vector indexing, and source excerpts outside storage. |
 | `internal/app` | Application setup: gateway and service composition, stage limits, the central event-response table, and architecture boundary tests. |
 | `internal/modelcall`, `internal/modelcall/jobcall`, `internal/modelcall/stagecall`, `internal/prompts` | Unified model gateway, background and stage call helpers, and embedded prompt and output-schema registry. |
-| `internal/ai` | Model provider adapters and budget-aware multi-model auto-router (`router.go`). |
-| `internal/httpapi` | HTTP interfaces (workspace, `/observe`, `/library` knowledge/ontology, `/inputs` Phase 5 & Google OAuth). |
+| `internal/ai` | Model provider adapters (with OpenAI/Anthropic/Codex prompt-cache token and savings accounting) and budget-aware, role-tier, cache-sticky multi-model auto-router (`router.go`). |
+| `internal/httpapi` | HTTP interfaces (workspace, `/roles` & `/situation`, `/orders`, `/shops`, `/dossier`, `/observe` & payloads, `/library` knowledge/ontology, `/inputs` Phase 5 & Google OAuth). |
 | `internal/telegram`, `internal/notify`, `internal/connectors` | Telegram Super-Bot (`commands.go`, `poller.go`), notification delivery, Google OAuth/Gmail & Calendar client (`google_gmail.go`), SSRF-guarded transport (`net_guard.go`), and native/generic connectors. |
 | `internal/worker` | Background job coordination. |
 | `web/` | Frontend. |

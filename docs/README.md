@@ -1,6 +1,6 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-08 (Phase 5 complete).
+Current documentation index. Updated 2026-12-09 (Phase 5.5 live on `main` through migration `069`).
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.
@@ -18,7 +18,7 @@ Historical tasks, research, and evaluations are evidence. They do not assign new
 | [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
 | [Project Status](status.md) | Delivered capabilities through Phase 5, recorded deployments, targets, and known boundaries. |
-| [Service Reference](memory-service.md) | Current HTTP interfaces, 25-package storage/domain boundaries, migrations (`001`–`067`), and processing values. |
+| [Service Reference](memory-service.md) | Current HTTP interfaces, storage/domain boundaries, migrations (`001`–`069`), and processing values. |
 | [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
 | [Input Reference](connectors.md) | Sign in with Google (Gmail/Calendar), Telegram Super-Bot, Phase 5 native adapters, archives, webhooks, and implemented limits. |
 | [Open Issues](tasks/backlog.md) | Recorded unresolved and uncertain findings. |

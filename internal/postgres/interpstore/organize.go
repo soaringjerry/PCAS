@@ -87,7 +87,7 @@ var OrganizeEligible = ` FROM claims cl JOIN memory_records r ON(r.owner_id,r.id
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE r.state='active' AND rv.state='active' AND cl.organized<` + kernel.OrganizeRequiredSQL("c.category", "$1") + ` AND cl.organize_after<=now()
- AND (coalesce(to_jsonb(cl)->>'retired','')='' OR ($1::int=3 AND c.category='rule' AND cl.organized>0))
+ AND (coalesce(to_jsonb(cl)->>'retired','')='' OR ($1::int>=3 AND c.category='rule' AND cl.organized>0 AND cl.organized<3))
  AND claim_source_is_current(r.owner_id,c.claim_id,c.version,now())`
 
 func EnqueueOrganizeTx(ctx context.Context, tx pgx.Tx, owner memory.ID, now time.Time, version int) (bool, error) {

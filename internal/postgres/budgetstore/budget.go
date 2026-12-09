@@ -134,6 +134,13 @@ func SpentSinceTx(ctx context.Context, tx pgx.Tx, owner memory.ID, start time.Ti
 // API cost, settled subscription accounting estimate, held reservations, and
 // prompt cache savings using the same settled definition as DayActivity.
 func BreakdownSinceTx(ctx context.Context, tx pgx.Tx, owner memory.ID, start time.Time, total float64, subscriptionIDs []string) (*workspace.BudgetBreakdown, error) {
+	var hasModelCalls bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('model_calls') IS NOT NULL").Scan(&hasModelCalls); err != nil {
+		return nil, err
+	}
+	if !hasModelCalls {
+		return nil, nil
+	}
 	if subscriptionIDs == nil {
 		subscriptionIDs = []string{}
 	}

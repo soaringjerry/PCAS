@@ -153,7 +153,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		 AND ($6='history' OR (r.kind='claim' AND t.version=av.version) OR (r.kind!='claim' AND t.version=(SELECT max(v.version) FROM record_versions v WHERE v.owner_id=t.owner_id AND v.record_id=t.id AND v.recorded_at<=coalesce($10,now()))))
 		 AND ($9::timestamptz IS NULL OR (rv.valid_from IS NULL OR rv.valid_from<=$9) AND (rv.valid_to IS NULL OR rv.valid_to>$9))
 		 AND ($10::timestamptz IS NULL OR rv.recorded_at<=$10)
-		 AND ($4='' OR (CASE WHEN $17 AND cardinality(words.patterns)>=4 THEN (SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)>=2 ELSE lb.body LIKE ANY(words.patterns) END) OR position(lower($4) in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
+		 AND ($4='' OR lb.body LIKE ANY(words.patterns) OR position(lower($4) in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
 		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
 		 OR ($11::text IS NOT NULL AND (EXISTS(SELECT 1 FROM embeddings e WHERE e.owner_id=t.owner_id AND e.record_id=t.id AND e.record_version=t.version AND e.model=$12 AND CASE WHEN e.dimensions=$13 THEN (e.embedding <=> $11::vector)<0.50 ELSE false END) OR EXISTS(SELECT 1 FROM chunks c JOIN embeddings e ON (e.owner_id,e.record_id)=(c.owner_id,c.id) WHERE c.owner_id=t.owner_id AND c.source_id=t.id AND c.source_version=t.version AND e.model=$12 AND CASE WHEN e.dimensions=$13 THEN (e.embedding <=> $11::vector)<0.50 ELSE false END))))
  )`
@@ -200,7 +200,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		querySQL += `, hits AS (SELECT *, CASE WHEN lexical_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY lexical_score DESC,uid,version)) ELSE 0 END + CASE WHEN vector_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY vector_score DESC,uid,version)) ELSE 0 END + 0.002*activity_score AS score FROM scored)`
 	}
 	if len(structured) > 0 {
-		querySQL = strings.Replace(querySQL, "AND ($4='' OR (CASE WHEN $17", "AND (t.id=ANY($19::uuid[]) OR $4='' OR (CASE WHEN $17", 1)
+		querySQL = strings.Replace(querySQL, "AND ($4='' OR lb.body", "AND (t.id=ANY($19::uuid[]) OR $4='' OR lb.body", 1)
 	}
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
@@ -622,7 +622,7 @@ var teamStructuredSQL = `WITH candidates AS (
  AND ` + memoryread.CurrentMemorySQL("r.owner_id", "r.id") + `
  AND (coalesce((agent.document->>'includeInferred')::boolean,false) OR ` + memoryread.HumanMemorySQL("c") + `)
  AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=$1 AND ex.thing_id=$7::uuid AND ex.memory_id=c.claim_id)
- AND (coalesce(c.scope->>'project_id','')='' OR ($8::text IS NOT NULL AND c.scope->>'project_id'=$8) OR cardinality($2::uuid[])>0)
+ AND (coalesce(c.scope->>'project_id','')='' OR ($8::text IS NOT NULL AND c.scope->>'project_id'=$8) OR ($8::text IS NULL AND cardinality($2::uuid[])>0))
 ), timed AS (
  SELECT *,($3::timestamptz IS NULL OR (expressed_at >= $3 AND expressed_at < $4) OR ($5='either' AND event_from < $4 AND (event_to IS NULL OR (event_to > $3 AND event_to > event_from)))) IS TRUE AS fits FROM visible
 ), chosen AS (

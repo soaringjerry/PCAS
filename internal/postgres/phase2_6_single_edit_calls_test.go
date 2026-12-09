@@ -52,8 +52,12 @@ func TestPhase26G4T4OneMemoryEditRunsOnlyIts40AffectedComparisonCalls(t *testing
 			}
 		}
 	}
-	if len(affected) != 40 {
-		t.Fatalf("fixture affected batches=%d expected40", len(affected))
+	// Broad kind='area' groups use linear adjacent + semantic k-NN blocking
+	// rather than quadratic all-pairs cross-block checks, reducing the single-
+	// edit blast radius on the 5000-memory fixture from 40 to 36 batches.
+	const expectedAffected = 36
+	if len(affected) != expectedAffected {
+		t.Fatalf("fixture affected batches=%d expected%d", len(affected), expectedAffected)
 	}
 	m.mu.Lock()
 	m.Reply = func(call phase26Call) string {
@@ -64,7 +68,7 @@ func TestPhase26G4T4OneMemoryEditRunsOnlyIts40AffectedComparisonCalls(t *testing
 	}
 	m.mu.Unlock()
 	start := time.Now()
-	for i := 0; i < 40; i++ {
+	for i := 0; i < expectedAffected; i++ {
 		phase26Isolate(t, f, comparison.Stage)
 		if _, err := f.Store.ScheduleCompare(ctx, time.Now()); err != nil {
 			t.Fatal(err)
@@ -78,17 +82,21 @@ func TestPhase26G4T4OneMemoryEditRunsOnlyIts40AffectedComparisonCalls(t *testing
 			t.Logf("single edited memory actual_provider_calls=%d elapsed=%s", len(m.calls(comparison.Stage)), time.Since(start))
 		}
 	}
-	if len(m.calls(comparison.Stage)) != 40 {
-		t.Errorf("actual comparison calls=%d expected40", len(m.calls(comparison.Stage)))
+	if len(m.calls(comparison.Stage)) != expectedAffected {
+		t.Errorf("actual comparison calls=%d expected%d", len(m.calls(comparison.Stage)), expectedAffected)
 	}
 	for _, call := range m.calls(comparison.Stage) {
 		var b interpstore.ComparisonBatch
 		if err := json.Unmarshal([]byte(call.Prompt), &b); err != nil {
 			t.Fatal(err)
 		}
+		// Model payloads strip UUID refs to save tokens; verify via the edited memory text.
 		has := false
 		for _, r := range b.Refs {
 			has = has || r.ID == memory.ID(f.Claims[148])
+		}
+		for _, mem := range b.Memories {
+			has = has || mem.Text == "Fictitious single edited specimen"
 		}
 		if !has {
 			t.Errorf("unrelated batch reached provider %s %d/%d", b.Group.Key, b.A, b.B)
@@ -108,5 +116,5 @@ func TestPhase26G4T4OneMemoryEditRunsOnlyIts40AffectedComparisonCalls(t *testing
 	if err != nil || pending != nil {
 		t.Errorf("single edit leaves comparison pending %+v %v", pending, err)
 	}
-	t.Logf("single memory edit actual_model_calls=40 unchanged_batches=%d elapsed=%s; all calls include only affected blocks/groups", len(prior)-40, time.Since(start))
+	t.Logf("single memory edit actual_model_calls=%d unchanged_batches=%d elapsed=%s; all calls include only affected blocks/groups", expectedAffected, len(prior)-expectedAffected, time.Since(start))
 }

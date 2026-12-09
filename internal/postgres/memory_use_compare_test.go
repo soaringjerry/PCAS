@@ -74,7 +74,7 @@ func TestB4ComparedRetirementAcrossSecretaryAndDeputy(t *testing.T) {
 					secretaryModelReply(w, map[string]any{"used": []string{string(newer.ID)}})
 					return
 				}
-				if strings.Contains(sys, "这是自查") {
+				if strings.Contains(sys, "这是自查") || strings.Contains(prompt, "这是自查") {
 					if strings.Contains(sys, "秘书") {
 						secretaryModelReply(w, `{"reply":"虚构当前回答","actions":[]}`)
 					} else {

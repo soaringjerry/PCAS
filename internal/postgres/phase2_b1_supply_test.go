@@ -605,7 +605,7 @@ func b1R2aRun(t *testing.T, s *Store, scope memory.Scope, f *b1Fake, task, agent
 	// This older retrieval test still requires exactly one answer request.
 	answers := 0
 	for _, call := range f.all()[before:] {
-		if !strings.Contains(call.System, "这是自查") {
+		if !strings.Contains(call.System, "这是自查") && !strings.Contains(call.Prompt, "这是自查") {
 			answers++
 		}
 	}

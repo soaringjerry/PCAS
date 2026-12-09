@@ -128,7 +128,9 @@ func TestB4StatusPromptAndDependencies(t *testing.T) {
 			t.Errorf("missing %s in %s", text, prompt)
 		}
 	}
-	if strings.Index(prompt, "交接说明（写于 ") > strings.Index(prompt, "对助手的要求") {
+	// Static-First prefix ordering puts standing assistant requirements (L1)
+	// before the session-level handover (L2).
+	if strings.Index(prompt, "对助手的要求") > strings.Index(prompt, "交接说明（写于 ") {
 		t.Fatal("section order")
 	}
 	var refs []memory.Ref
@@ -270,7 +272,7 @@ func TestB4HeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
 			secretaryModelReply(w, `{"used":[]}`)
 			return
 		}
-		if strings.Contains(sys, "这是自查") {
+		if strings.Contains(sys, "这是自查") || strings.Contains(prompt, "这是自查") {
 			secretaryModelReply(w, "虚构最终方案")
 			return
 		}

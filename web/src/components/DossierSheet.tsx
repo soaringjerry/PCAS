@@ -8,11 +8,13 @@ import {
   Lightbulb,
   MapPin,
   PackageCheck,
+  RotateCcw,
   Users,
 } from 'lucide-react'
 import type { TaskDossier } from '../domain/team'
 import { formatAgo } from '../domain/time'
 import { useStore } from '../store/context'
+import { useToast } from '../store/toast'
 import { SideSheet } from './Overlay'
 import { RoleBadge } from './RoleBadge'
 import { SourceSheet } from './SourceSheet'
@@ -69,15 +71,33 @@ export function OriginLine({
 export function DossierSheet({
   dossier,
   isProject,
+  onUndone,
   onClose,
 }: {
   dossier: TaskDossier
   isProject: boolean
+  onUndone?: () => void
   onClose: () => void
 }) {
-  const { state } = useStore()
+  const { state, undo } = useStore()
+  const toast = useToast()
   const tz = state.settings.timezone ?? 'UTC'
   const [sourceOpen, setSourceOpen] = useState(false)
+  const [undoing, setUndoing] = useState(false)
+
+  const undoLatest = async () => {
+    if (!dossier.outcome.undoableActionId || undoing) return
+    setUndoing(true)
+    try {
+      const ok = await undo(dossier.outcome.undoableActionId)
+      if (ok) {
+        toast.show('已撤销最近一次变更')
+        onUndone?.()
+      }
+    } finally {
+      setUndoing(false)
+    }
+  }
 
   return (
     <>
@@ -85,9 +105,20 @@ export function DossierSheet({
         title="六要素案卷"
         onClose={onClose}
         top={
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <span className="tiny muted">时间 · 地点 · 人物 · 起因 · 经过 · 结果</span>
             {dossier.shopkeeper && <RoleBadge role={dossier.shopkeeper} compact showTitle />}
+            {dossier.outcome.undoableActionId && (
+              <button
+                type="button"
+                className="order-foot-btn danger"
+                disabled={undoing}
+                onClick={() => void undoLatest()}
+              >
+                <RotateCcw size={12} style={{ verticalAlign: '-2px', marginRight: 3 }} aria-hidden="true" />
+                {undoing ? '撤销中…' : '撤销最近改动'}
+              </button>
+            )}
           </div>
         }
       >

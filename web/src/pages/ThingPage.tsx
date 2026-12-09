@@ -1461,7 +1461,12 @@ export function ThingPage() {
       <ThingRail thing={thing} />
       <Secretary thingId={thing.id} variant="latest" speaker={speaker} />
       {dossierOpen && dossier && (
-        <DossierSheet dossier={dossier} isProject={thing.kind === 'project'} onClose={closeDossier} />
+        <DossierSheet
+          dossier={dossier}
+          isProject={thing.kind === 'project'}
+          onUndone={() => void refresh()}
+          onClose={closeDossier}
+        />
       )}
     </div>
   )

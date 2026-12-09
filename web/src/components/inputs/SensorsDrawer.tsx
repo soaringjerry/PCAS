@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { LocateFixed, MapPin, Pencil, Plus, Send, Trash2 } from 'lucide-react'
-import type { GeofenceEntry, SignalTimeline } from '../../domain/inputs'
+import { Link } from 'react-router'
+import { ArrowUpRight, LocateFixed, MapPin, Pencil, Plus, Send, Sparkles, Trash2 } from 'lucide-react'
+import type { GeofenceEntry, ProactiveSuggestion, SignalTimeline } from '../../domain/inputs'
 import { formatTimestamp } from '../../domain/time'
 import { api } from '../../store/api'
 import { useStore } from '../../store/context'
@@ -27,6 +28,7 @@ export function SensorsDrawer({ onChanged, onClose }: { onChanged?: () => void; 
   const toast = useToast()
   const [loading, setLoading] = useState(true)
   const [geofences, setGeofences] = useState<GeofenceEntry[]>([])
+  const [suggestions, setSuggestions] = useState<ProactiveSuggestion[]>([])
   const [signals, setSignals] = useState<SignalTimeline | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -51,11 +53,13 @@ export function SensorsDrawer({ onChanged, onClose }: { onChanged?: () => void; 
   const [noteText, setNoteText] = useState('')
 
   const loadData = useCallback(async () => {
-    const [gRes, sRes] = await Promise.allSettled([
+    const [gRes, sugRes, sRes] = await Promise.allSettled([
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
+      api<{ items?: ProactiveSuggestion[] }>('/v1/workspace/suggestions?status=active'),
       api<SignalTimeline>('/v1/signals?limit=12'),
     ])
     if (gRes.status === 'fulfilled' && Array.isArray(gRes.value?.items)) setGeofences(gRes.value.items)
+    if (sugRes.status === 'fulfilled' && Array.isArray(sugRes.value?.items)) setSuggestions(sugRes.value.items)
     if (sRes.status === 'fulfilled' && sRes.value) setSignals(sRes.value)
     setLoading(false)
   }, [])
@@ -64,10 +68,12 @@ export function SensorsDrawer({ onChanged, onClose }: { onChanged?: () => void; 
     let alive = true
     Promise.allSettled([
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
+      api<{ items?: ProactiveSuggestion[] }>('/v1/workspace/suggestions?status=active'),
       api<SignalTimeline>('/v1/signals?limit=12'),
-    ]).then(([gRes, sRes]) => {
+    ]).then(([gRes, sugRes, sRes]) => {
       if (!alive) return
       if (gRes.status === 'fulfilled' && Array.isArray(gRes.value?.items)) setGeofences(gRes.value.items)
+      if (sugRes.status === 'fulfilled' && Array.isArray(sugRes.value?.items)) setSuggestions(sugRes.value.items)
       if (sRes.status === 'fulfilled' && sRes.value) setSignals(sRes.value)
       setLoading(false)
     })
@@ -195,6 +201,17 @@ export function SensorsDrawer({ onChanged, onClose }: { onChanged?: () => void; 
     }
   }
 
+  const dismissSuggestion = async (id: string) => {
+    try {
+      await api(`/v1/workspace/suggestions/${encodeURIComponent(id)}/dismiss`, {}, 'POST')
+      setSuggestions((prev) => prev.filter((s) => s.id !== id))
+      toast.show('已忽略该建议')
+      onChanged?.()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '操作失败')
+    }
+  }
+
   const sendNote = async () => {
     if (!noteText.trim()) return
     setBusy(true)
@@ -222,6 +239,35 @@ export function SensorsDrawer({ onChanged, onClose }: { onChanged?: () => void; 
           <div className="row muted small"><Spinner /> 正在加载地点与信号…</div>
         ) : (
           <div className="stack">
+            {/* 0. Active arrival / proactive suggestions */}
+            {suggestions.length > 0 && (
+              <section className="stack-sm" aria-label="当前主动到达建议">
+                <strong className="small">当前主动建议（{suggestions.length}）</strong>
+                {suggestions.map((s) => {
+                  const target = s.projectId ? `/t/${s.projectId}` : s.taskId ? `/t/${s.taskId}` : ''
+                  return (
+                    <div key={s.id} className="in-sug-row">
+                      <Sparkles size={15} className="muted" aria-hidden="true" />
+                      <div className="grow" style={{ minWidth: 0 }}>
+                        <strong className="small">{s.title}</strong>
+                        {s.reason && <div className="tiny muted">{s.reason}</div>}
+                      </div>
+                      <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                        {target && (
+                          <Link className="btn btn-primary btn-sm" to={target} onClick={onClose}>
+                            前往 <ArrowUpRight size={12} />
+                          </Link>
+                        )}
+                        <Button size="sm" variant="quiet" onClick={() => void dismissSuggestion(s.id)}>
+                          忽略
+                        </Button>
+                      </div>
+                    </div>
+                  )
+                })}
+              </section>
+            )}
+
             {/* 1. Geofences */}
             <section className="stack-sm">
               <div className="spread">

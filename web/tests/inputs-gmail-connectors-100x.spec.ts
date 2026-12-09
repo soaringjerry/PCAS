@@ -330,7 +330,11 @@ test('Gmail 100x command center, synced email inbox, multi-calendar, connector C
   await expect(calSheet.getByText('UNSW 课表日历')).toBeVisible()
   await page.keyboard.press('Escape')
 
-  // 5. General connector: inspect synced items drawer, test connectivity, edit & delete!
+  // 5. General connector: inline connectivity test, inspect synced items drawer, modal test, edit & delete!
+  await page.getByRole('button', { name: '测试连通 学校课表 ICS' }).click()
+  await expect(page.getByText(/连通正常（42 ms）：.*解析到 18 条日程/)).toBeVisible()
+  await page.getByRole('button', { name: '关闭 学校课表 ICS 测试结果' }).click()
+
   await page.getByRole('button', { name: '查看已同步' }).click()
   await expect(page.getByText('COMP3121 Algorithms Weekly')).toBeVisible()
   await page.keyboard.press('Escape')

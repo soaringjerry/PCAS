@@ -1576,6 +1576,12 @@ button.hall-task-body {
   background: var(--blue-soft);
 }
 
+.hall-proactive-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .hall-proactive-line {
   display: flex;
   align-items: center;
@@ -1847,13 +1853,36 @@ button.hall-task-body {
 
 .hall-today-now-row {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
   padding-top: 8px;
   border-top: 1px solid var(--sep);
   margin-top: 6px;
 }
 
+.hall-unclear-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 9px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--orange) 26%, var(--sep));
+  background: var(--orange-soft);
+  color: var(--orange);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.hall-unclear-pill:hover {
+  border-color: color-mix(in srgb, var(--orange) 46%, var(--sep));
+}
+
 .hall-now-trigger {
+  margin-left: auto;
   font-size: 12.5px;
   font-weight: 550;
 }

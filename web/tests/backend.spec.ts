@@ -26,7 +26,7 @@ test('login, persisted memory, confirmation, correction, source tracing and expo
   await expect(page.getByText('展开原文', { exact: true }).locator('..').locator('pre').filter({ hasText: corrected })).toBeVisible()
   await page.reload()
   await expect(page.getByLabel('内容')).toHaveValue(corrected)
-  await page.goto('/settings')
+  await page.goto('/settings?tab=data')
   const downloaded = page.waitForEvent('download')
   await page.getByRole('button', { name: '导出', exact: true }).click()
   const file = await downloaded

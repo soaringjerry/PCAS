@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, CalendarDays, FolderKanban, Mail, MessageSquare, Sparkles, Upload } from 'lucide-react'
+import { ArrowUpRight, CalendarDays, FileText, FolderKanban, Mail, MessageSquare, Sparkles, Upload } from 'lucide-react'
 import type { EmailImportResult } from '../../domain/inputs'
 import { api, apiUpload } from '../../store/api'
+import { useStore } from '../../store/context'
 import { useToast } from '../../store/toast'
 import { ChatImportFlow, ImportList } from '../ChatImport'
 import { FileDrop } from '../controls'
@@ -16,9 +17,15 @@ import { isChatExport, sendArchive, useImports } from '../useImports'
  * 2. School / Project emails (.eml upload or quick paste) with automatic Studio preparation
  * 3. Calendar .ics files (upload or paste) straight into Conflict Radar at 0 LLM cost
  */
-export function ImportCenterTab({ onImported }: { onImported?: () => void }) {
+export function ImportCenterTab({ onImported, onDone }: { onImported?: () => void; onDone?: () => void }) {
+  const { importText, importAttachment } = useStore()
   const toast = useToast()
   const imports = useImports()
+
+  // 0. Plain text / notes quick paste (restores direct importText flow inside the unified drawer)
+  const [textTitle, setTextTitle] = useState('')
+  const [textBody, setTextBody] = useState('')
+  const [textBusy, setTextBusy] = useState(false)
 
   // 1. Unified archive drop
   const [archiveBusy, setArchiveBusy] = useState(false)
@@ -59,6 +66,25 @@ export function ImportCenterTab({ onImported }: { onImported?: () => void }) {
       setChatFile(file)
       return
     }
+    if (/\.(pdf|png|jpe?g|webp|tiff|mp3|wav|m4a)$/i.test(lower)) {
+      if (file.size > 20 * 1024 * 1024) {
+        setArchiveErr('附件上限为 20 MB。')
+        return
+      }
+      setArchiveBusy(true)
+      try {
+        if (await importAttachment(file)) {
+          setArchiveMsg(`「${file.name}」已保存并进入后台解析。`)
+          toast.show('附件已导入')
+          onImported?.()
+        }
+      } catch (e) {
+        setArchiveErr(e instanceof Error ? e.message : '导入附件失败')
+      } finally {
+        setArchiveBusy(false)
+      }
+      return
+    }
     setArchiveBusy(true)
     try {
       const result = await sendArchive<{ gaps?: string[] }>('/v1/connectors/archive', file, '导入', (done, total) => setArchiveSent(total ? done / total : null))
@@ -72,6 +98,23 @@ export function ImportCenterTab({ onImported }: { onImported?: () => void }) {
     } finally {
       setArchiveSent(null)
       setArchiveBusy(false)
+    }
+  }
+
+  const submitPlainText = async () => {
+    const text = textBody.trim()
+    if (!text) return
+    setTextBusy(true)
+    try {
+      const ok = await importText(textTitle.trim() || '导入资料', text)
+      if (!ok) return
+      setTextTitle('')
+      setTextBody('')
+      toast.show('已导入资料，后台开始整理')
+      onImported?.()
+      onDone?.()
+    } finally {
+      setTextBusy(false)
     }
   }
 
@@ -180,8 +223,8 @@ export function ImportCenterTab({ onImported }: { onImported?: () => void }) {
         <FileDrop
           key={archivePick}
           file={null}
-          accept=".zip,.json,.jsonl,.txt,.md,.srt,.vtt,.eml,.ics"
-          hint="拖拽任意支持的归档、聊天导出、转录字幕、.eml 邮件或 .ics 日历到这里，系统自动识别并走对应通道"
+          accept=".zip,.json,.jsonl,.txt,.md,.srt,.vtt,.eml,.ics,.pdf,.png,.jpg,.jpeg,.webp,.tiff,.mp3,.wav,.m4a"
+          hint="拖拽归档、聊天导出、PDF/图片/音频、.eml 邮件或 .ics 日历到这里，系统自动识别通道"
           onClear={() => {}}
           onFile={(file) => void handleArchiveFile(file)}
         />
@@ -205,6 +248,45 @@ export function ImportCenterTab({ onImported }: { onImported?: () => void }) {
 
         <div style={{ marginTop: 12 }}>
           <ImportList imports={imports} />
+        </div>
+      </section>
+
+      {/* 1.5. Plain Text / Notes Paste */}
+      <section className="in-card">
+        <div className="in-card-head">
+          <div className="in-card-title">
+            <span className="in-icon-badge"><FileText size={16} /></span>
+            <div>
+              <h3>粘贴文字或笔记</h3>
+              <p className="tiny muted">直接贴入文章、纪要或任意长文本，保留原文并进入后台检索与整理。</p>
+            </div>
+          </div>
+        </div>
+        <div className="stack-sm">
+          <label className="field">
+            <span className="tiny muted">标题</span>
+            <input
+              className="input"
+              placeholder="例如：项目会议纪要、读书摘录…"
+              value={textTitle}
+              onChange={(e) => setTextTitle(e.target.value)}
+            />
+          </label>
+          <label className="field">
+            <span className="tiny muted">原文</span>
+            <textarea
+              className="textarea"
+              rows={4}
+              placeholder="粘贴你想保存并让助手随时查到的原文内容…"
+              value={textBody}
+              onChange={(e) => setTextBody(e.target.value)}
+            />
+          </label>
+          <div className="row" style={{ justifyContent: 'flex-end' }}>
+            <Button size="sm" variant="primary" disabled={textBusy || !textBody.trim()} onClick={() => void submitPlainText()}>
+              导入
+            </Button>
+          </div>
         </div>
       </section>
 

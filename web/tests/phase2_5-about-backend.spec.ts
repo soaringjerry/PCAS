@@ -135,8 +135,9 @@ test('资料库读真实后端：「眼下」和分组筛选读的是 2.6 的五
   expect([...first.items, ...rest.items].map((m) => m.text).sort()).toEqual([...projectTexts].sort())
   expect(rest.next).toBe('')
 
-  await page.goto('/library')
-  const now = page.getByRole('region', { name: '眼下', exact: true })
+  await page.goto('/')
+  await page.getByRole('button', { name: '交接与日程' }).click()
+  const now = page.getByRole('dialog')
   const shown = now.getByRole('region', { name: '交接说明', exact: true })
   await expect(shown).toContainText('写于')
   await expect(shown).not.toContainText('正在更新')
@@ -151,6 +152,9 @@ test('资料库读真实后端：「眼下」和分组筛选读的是 2.6 的五
   const vague = table.getByRole('group', { name: '日期没说清的' }).getByRole('listitem')
   await expect(vague).toContainText(['装遮阳'])
   await expect(vague).toContainText(['原话：夏天前把遮阳装上'])
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
+
+  await page.goto('/library')
   await expect(page.getByRole('link', { name: '关于你' })).toHaveCount(0)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 

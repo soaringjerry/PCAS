@@ -54,6 +54,13 @@
   min-width: 240px;
 }
 
+.hall-lead-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .hall-lead .h-day {
   display: inline-flex;
   align-items: center;

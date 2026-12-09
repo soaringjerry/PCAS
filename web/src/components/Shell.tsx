@@ -218,10 +218,10 @@ export function Shell() {
       {importOpen && (
         <SideSheet
           title="导入文件与归档"
-          top={<span className="tiny muted">支持 ChatGPT / Claude / IM / 转录 / .eml / .ics，自动识别</span>}
+          top={<span className="tiny muted">支持粘贴文字、ChatGPT / Claude / IM / 转录 / .eml / .ics，自动识别</span>}
           onClose={() => setImportOpen(false)}
         >
-          <ImportCenterTab />
+          <ImportCenterTab onDone={() => setImportOpen(false)} />
         </SideSheet>
       )}
     </ShellContext.Provider>

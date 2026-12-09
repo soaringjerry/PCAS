@@ -52,7 +52,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
     setNewRule('')
   }
 
-  const saveProfile = async () => {
+  const saveProfile = async (scope: 'profile' | 'tier' = 'profile') => {
     setSaving(true)
     try {
       const nextRules = newRule.trim() ? [...rules, newRule.trim()] : rules
@@ -70,7 +70,8 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
       )
       setNewRule('')
       await refreshRoster()
-      toast.show(`已更新「${customName.trim() || active.defaultName}」的称呼与专属便签`)
+      const displayName = customName.trim() || active.defaultName
+      toast.show(scope === 'tier' ? `已更新「${displayName}」的算力档位偏好` : `已更新「${displayName}」的称呼与专属便签`)
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '保存角色配置失败')
     } finally {
@@ -236,7 +237,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
                 <Link to="/settings?tab=models" onClick={onClose}>去模型与预算 ›</Link>
               </span>
               <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
-                <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveProfile()}>
+                <Button size="sm" variant="primary" disabled={saving} onClick={() => void saveProfile('tier')}>
                   {saving ? '保存中…' : '保存档位偏好'}
                 </Button>
               </div>

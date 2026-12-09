@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import { evidence } from './support/real'
 
 test('official plan connection explains usage and keeps the Codex channel', async ({ page }, info) => {
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   await page.getByLabel('访问令牌').fill(process.env.PCAS_TEST_API_TOKEN ?? 'pcas-browser-check-secret-123456789012')
   await page.getByRole('button', { name: '登录', exact: true }).click()
   // Connection details open from their rows on the settings page.

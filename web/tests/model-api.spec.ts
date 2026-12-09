@@ -4,7 +4,7 @@ import { evidence, fixtureURL, login } from './support/real'
 test('real API settings persist separate keys, redact secrets and queue vector backfill', async ({ page }, info) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
-  await login(page, '/settings')
+  await login(page, '/settings?tab=models')
   // The API forms open from their row on the settings page.
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByRole('heading', { name: 'API 与向量接入' })).toBeVisible()

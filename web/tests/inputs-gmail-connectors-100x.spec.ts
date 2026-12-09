@@ -297,33 +297,43 @@ test('Gmail 100x command center, synced email inbox, multi-calendar, connector C
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/inputs')
 
-  // 1. Multi-account connected bar & Gmail synced inbox visible directly on page!
+  // 1. Multi-account status on Gmail card, then open Gmail inbox drawer
   await expect(page.getByText('已连接 2 个账号')).toBeVisible()
-  await expect(page.getByText('primary@gmail.com', { exact: true })).toBeVisible()
-  await expect(page.getByText('school@unsw.edu.au', { exact: true })).toBeVisible()
-  await expect(page.getByText('已同步的 Gmail 邮件（共 2 封）')).toBeVisible()
-  await expect(page.getByText('COMP3121 Assignment 3 Released')).toBeVisible()
-  await expect(page.getByText('已提炼 4 条记忆')).toBeVisible()
+  await page.getByRole('button', { name: /查看邮件/ }).click()
+  const inboxSheet = page.getByRole('dialog')
+  await expect(inboxSheet.getByText('COMP3121 Assignment 3 Released')).toBeVisible()
+  await expect(inboxSheet.getByText('已提炼 4 条记忆')).toBeVisible()
 
   // 2. Click synced email -> opens SourceSheet with original email content!
-  await page.getByRole('button', { name: /COMP3121 Assignment 3 Released/ }).click()
-  await expect(page.getByRole('dialog')).toBeVisible()
-  await page.getByRole('button', { name: '关闭' }).click()
+  await inboxSheet.getByRole('button', { name: /COMP3121 Assignment 3 Released/ }).click()
+  await expect(page.getByRole('dialog').last()).toBeVisible()
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
 
-  // 3. Preset chip + sync passes maxResults=200 + surfaces "继续同步下一页" for paginated sync!
-  await page.getByRole('button', { name: '近 90 天重要' }).click()
-  await page.getByRole('button', { name: '立即同步 Gmail' }).first().click()
+  // 3. Open Gmail Settings drawer -> multi-account list + preset chip + paginated sync ("继续同步下一页")
+  await page.getByRole('button', { name: /同步设置/ }).click()
+  const gmSettings = page.getByRole('dialog')
+  await expect(gmSettings.getByText('primary@gmail.com', { exact: true })).toBeVisible()
+  await expect(gmSettings.getByText('school@unsw.edu.au', { exact: true })).toBeVisible()
+  await gmSettings.getByRole('button', { name: '近 90 天重要' }).click()
+  await gmSettings.getByRole('button', { name: '保存过滤规则' }).click()
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: /立即同步/ }).first().click()
   await expect(page.getByRole('button', { name: '继续同步下一页' })).toBeVisible()
   expect(getLastSyncBody()?.maxResults).toBe(200)
 
-  // 4. Multi-calendar picker loads Google Calendars!
-  await page.getByRole('button', { name: /选择同步哪些日历/ }).click()
-  await expect(page.getByText('UNSW 课表日历')).toBeVisible()
+  // 4. Calendar drawer: 60-day switcher + Google multi-calendar picker auto-loaded directly
+  await page.getByRole('button', { name: '查看日历与选择' }).click()
+  const calSheet = page.getByRole('dialog')
+  await calSheet.getByRole('button', { name: '60 天' }).click()
+  await expect(calSheet.getByText('COMP3121 Weekly Lecture (60d)')).toBeVisible()
+  await expect(calSheet.getByText('UNSW 课表日历')).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // 5. General connector: inspect synced items drawer, test connectivity, edit & delete!
   await page.getByRole('button', { name: '查看已同步' }).click()
   await expect(page.getByText('COMP3121 Algorithms Weekly')).toBeVisible()
-  await page.getByRole('button', { name: '关闭' }).click()
+  await page.keyboard.press('Escape')
 
   await page.getByRole('button', { name: '编辑' }).click()
   await page.getByRole('button', { name: '测试连通', exact: true }).click()
@@ -332,22 +342,20 @@ test('Gmail 100x command center, synced email inbox, multi-calendar, connector C
 
   await page.getByRole('button', { name: '删除 学校课表 ICS' }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText('已配置的持续接入通道（0）')).toBeVisible()
+  await expect(page.getByText('持续同步连接器（0）')).toBeVisible()
 
-  // 6. Calendar & Sensors tab: 60-day switcher + geofence edit & delete!
-  await page.getByRole('tab', { name: /日历与感知/ }).click()
-  await page.getByRole('button', { name: '60 天' }).click()
-  await expect(page.getByText('COMP3121 Weekly Lecture (60d)')).toBeVisible()
+  // 6. Sensors drawer: geofence edit & delete!
+  await page.getByRole('button', { name: '管理地点与信号' }).click()
+  const sensorsSheet = page.getByRole('dialog')
+  await sensorsSheet.getByRole('button', { name: '编辑 UNSW 图书馆' }).click()
+  await sensorsSheet.getByRole('button', { name: '保存' }).click()
 
-  await page.getByRole('button', { name: '编辑 UNSW 图书馆' }).click()
-  await page.getByRole('button', { name: '保存' }).click()
-
-  await page.getByRole('button', { name: '删除 UNSW 图书馆' }).click()
+  await sensorsSheet.getByRole('button', { name: '删除 UNSW 图书馆' }).click()
   await page.getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByText('常用地点围栏（0）')).toBeVisible()
+  await expect(sensorsSheet.getByText('常用地点（0）')).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // 7. Zero horizontal overflow on both desktop 1440px and mobile 390px!
-  await page.getByRole('tab', { name: /实时连接/ }).click()
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
   await page.setViewportSize({ width: 390, height: 844 })
   await page.waitForTimeout(200)

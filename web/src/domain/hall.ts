@@ -1,4 +1,5 @@
-import { entryKindLabel, type Schedule, type ScheduleEntry } from './schedule'
+import { entryKindLabel, type CalendarConflict, type Schedule, type ScheduleEntry } from './schedule'
+import type { DeliveryOrder, OrderAction, RoleBadgeData, ShopCardData, ShopsResponse } from './team'
 import { isOpenTask } from './things'
 import { civilOffset, clockTime, dayOffset, formatCivil, formatWhen } from './time'
 import type { ActivityItem, Creation, Idea, Notice, Project, Run, State, Task } from './types'
@@ -35,10 +36,23 @@ export interface DateRow {
   canFinish?: boolean
 }
 
-export type TimeRow = TodayRow | DateRow
+/** A calendar overlap row inserted honestly at overlapStart on the timeline. */
+export interface ConflictRow {
+  conflict: CalendarConflict
+  note: string
+  time?: string
+  at?: string
+  past?: boolean
+}
+
+export type TimeRow = TodayRow | DateRow | ConflictRow
 
 export function isDateRow(row: TimeRow): row is DateRow {
   return 'entry' in row
+}
+
+export function isConflictRow(row: TimeRow): row is ConflictRow {
+  return 'conflict' in row
 }
 
 export interface NoticeRow {
@@ -60,8 +74,6 @@ export interface TodayColumn {
   timeline: TimeRow[]
   /** Due or booked within the next three days. Anything later stays out until it is close. */
   soon: TimeRow[]
-  /** Dates that were never pinned down, each with what was said. */
-  unclear: DateRow[]
 }
 
 function dated(entry: ScheduleEntry, timezone: string): string {
@@ -99,10 +111,7 @@ function scheduleRows(state: State, schedule: Schedule, timezone: string, now: n
     .filter(mine)
     .map((entry) => ({ entry, note: `已过截止 · ${dated(entry, timezone) || '日期没说清'}`, at: entry.at ?? undefined, canFinish: entry.source.kind === 'deadline' }))
     .sort((a, b) => (b.at ?? b.entry.date ?? '').localeCompare(a.at ?? a.entry.date ?? ''))
-  // Dates that were never pinned down are not on the line of time either: with
-  // no day to stand on they only pile up. They stay in the library's 眼下.
-  const unclear: DateRow[] = []
-  return { timeline, soon, late, unclear }
+  return { timeline, soon, late }
 }
 
 function followUpAt(task: Task): string | undefined {
@@ -169,17 +178,40 @@ export function todayColumn(state: State, schedule?: Schedule): TodayColumn {
     if (due && dayOffset(due, timezone) <= 3) soon.push({ task, note: `${formatWhen(due, timezone).replace(/ \d\d:\d\d$/, '')}截止` })
   }
 
-  const dates = schedule ? scheduleRows(state, schedule, timezone, now) : { timeline: [], soon: [], late: [], unclear: [] }
+  const dates = schedule ? scheduleRows(state, schedule, timezone, now) : { timeline: [], soon: [], late: [] }
   timeline.push(...dates.timeline)
   soon.push(...dates.soon)
+
+  // Place calendar conflicts honestly by their overlapStart (conflicts carry no item IDs).
+  for (const conflict of schedule?.conflicts ?? []) {
+    if (!conflict.overlapStart) continue
+    const offset = dayOffset(conflict.overlapStart, timezone)
+    const startClock = clockTime(conflict.overlapStart, timezone)
+    const endClock = conflict.overlapEnd ? clockTime(conflict.overlapEnd, timezone) : ''
+    const span = endClock && endClock !== startClock ? `${startClock}–${endClock}` : startClock
+    const row: ConflictRow = {
+      conflict,
+      time: startClock,
+      at: conflict.overlapStart,
+      past: new Date(conflict.overlapEnd || conflict.overlapStart).getTime() < now,
+      note: offset === 0 ? `${span} 时间重叠` : `${formatWhen(conflict.overlapStart, timezone)} 时间重叠`,
+    }
+    if (offset === 0) timeline.push(row)
+    else if (offset > 0 && offset <= 3) soon.push(row)
+  }
 
   urgent.sort((a, b) => a.task.createdAt.localeCompare(b.task.createdAt))
   // Something said for the day with no hour comes before the hours.
   timeline.sort((a, b) => (a.at ?? '').localeCompare(b.at ?? ''))
-  const day = (row: TimeRow) => (isDateRow(row) ? civilOffset(row.entry.date ?? '', timezone) : dayOffset(row.task.due!, timezone))
-  const hour = (row: TimeRow) => (isDateRow(row) ? row.at : row.task.due) ?? ''
+  const day = (row: TimeRow) =>
+    isConflictRow(row)
+      ? dayOffset(row.conflict.overlapStart, timezone)
+      : isDateRow(row)
+        ? civilOffset(row.entry.date ?? '', timezone)
+        : dayOffset(row.task.due!, timezone)
+  const hour = (row: TimeRow) => (isConflictRow(row) ? row.conflict.overlapStart : isDateRow(row) ? row.at : row.task.due) ?? ''
   soon.sort((a, b) => day(a) - day(b) || hour(a).localeCompare(hour(b)))
-  return { rang, waiting, late: dates.late, urgent, timeline, soon, unclear: dates.unclear }
+  return { rang, waiting, late: dates.late, urgent, timeline, soon }
 }
 
 /**
@@ -232,7 +264,7 @@ export interface Lead {
 export function leadOf(full: TodayColumn): Lead | undefined {
   const rang = full.rang.find((r) => !r.notice.result)
   if (rang) return { kind: 'rang', title: rang.notice.title, note: '到点了', at: rang.notice.dueAt, to: `/t/${rang.notice.thingId}` }
-  const next = full.timeline.find((r) => !r.past && r.at)
+  const next = full.timeline.find((r): r is TodayRow | DateRow => !isConflictRow(r) && !r.past && Boolean(r.at))
   if (next) return isDateRow(next) ? { kind: 'next', title: next.entry.title, note: next.note, at: next.at, to: next.entry.source.kind === 'task' && next.entry.source.itemId ? `/t/${next.entry.source.itemId}` : undefined, row: next } : { kind: 'next', title: next.task.title, note: next.note, at: next.at, to: `/t/${next.task.id}` }
   const waiting = full.waiting[0]
   if (waiting) return { kind: 'waiting', title: waiting.task.title, note: waiting.note, to: `/t/${waiting.task.id}` }
@@ -407,4 +439,196 @@ export function ideaNote(idea: Idea): string {
     return waiting ? `等：${waiting.description}` : '放着'
   }
   return idea.body.split('\n')[0] || '还没展开'
+}
+
+/** Returns the latest undoable action of an order, matching reverse-order undo semantics. */
+export function latestUndoable(order: Pick<DeliveryOrder, 'actions'>): OrderAction | undefined {
+  return [...order.actions].reverse().find((a) => a.undoable)
+}
+
+export interface DailyFocusItem {
+  key: string
+  title: string
+  meta: string
+  to?: string
+  taskId?: string
+  projectName?: string
+  tone: 'rang' | 'time' | 'urgent' | 'todo'
+}
+
+/**
+ * Picks up to `limit` top actionable items for the Home Daily Launchpad
+ * ("今天先推进") so opening PCAS immediately answers "what to do & how to start".
+ */
+export function dailyFocusItems(full: TodayColumn, state: State, inProgressTasks: Task[], leadTitle?: string, limit = 3): DailyFocusItem[] {
+  const out: DailyFocusItem[] = []
+  const seen = new Set<string>()
+  const projectName = (projectId?: string) => (projectId ? state.projects.find((p) => p.id === projectId)?.name : undefined)
+  const add = (item: DailyFocusItem) => {
+    if (out.length >= limit) return
+    if (leadTitle && item.title === leadTitle && out.length === 0) return
+    if (seen.has(item.key)) return
+    seen.add(item.key)
+    out.push(item)
+  }
+
+  for (const r of full.rang) {
+    add({
+      key: `task:${r.task?.id ?? r.notice.thingId}`,
+      title: r.notice.title,
+      meta: r.notice.result ? '副手交回了' : '到点了',
+      to: `/t/${r.notice.thingId}`,
+      taskId: r.task?.id,
+      projectName: projectName(r.task?.projectId),
+      tone: 'rang',
+    })
+  }
+  for (const r of full.timeline) {
+    if (isConflictRow(r) || r.past) continue
+    if (isDateRow(r)) {
+      const itemId = r.entry.source.kind === 'task' ? r.entry.source.itemId : undefined
+      add({
+        key: itemId ? `task:${itemId}` : `date:${r.entry.id}`,
+        title: r.entry.title,
+        meta: [r.time, r.note].filter(Boolean).join(' · '),
+        to: itemId ? `/t/${itemId}` : undefined,
+        taskId: itemId,
+        tone: 'time',
+      })
+    } else {
+      add({
+        key: `task:${r.task.id}`,
+        title: r.task.title,
+        meta: [r.time, r.note].filter(Boolean).join(' · '),
+        to: `/t/${r.task.id}`,
+        taskId: r.task.id,
+        projectName: projectName(r.task.projectId),
+        tone: 'time',
+      })
+    }
+  }
+  for (const r of full.waiting) {
+    add({
+      key: `task:${r.task.id}`,
+      title: r.task.title,
+      meta: r.note,
+      to: `/t/${r.task.id}`,
+      taskId: r.task.id,
+      projectName: projectName(r.task.projectId),
+      tone: 'urgent',
+    })
+  }
+  for (const r of full.urgent) {
+    add({
+      key: `task:${r.task.id}`,
+      title: r.task.title,
+      meta: r.note,
+      to: `/t/${r.task.id}`,
+      taskId: r.task.id,
+      projectName: projectName(r.task.projectId),
+      tone: 'urgent',
+    })
+  }
+  for (const t of todoOrder(inProgressTasks)) {
+    add({
+      key: `task:${t.id}`,
+      title: t.title,
+      meta: t.urgent ? '尽快处理' : '待推进',
+      to: `/t/${t.id}`,
+      taskId: t.id,
+      projectName: projectName(t.projectId),
+      tone: t.urgent ? 'urgent' : 'todo',
+    })
+  }
+  return out
+}
+
+export interface ProjectViewCard extends ProjectCard {
+  health?: 'calm' | 'busy' | 'critical'
+  healthLabel?: string
+  estimatedHours?: number
+  shopkeeper?: RoleBadgeData
+  areaId?: string
+  areaName?: string
+  areaManager?: RoleBadgeData
+  areaBriefing?: string
+}
+
+/** Merges immediate `projectCards(state)` with asynchronous `/v1/workspace/shops` enrichment. */
+export function withShopHealth(cards: ProjectCard[], shops: ShopsResponse | null): ProjectViewCard[] {
+  const byId = new Map<string, { shop: ShopCardData; areaId: string; areaName: string; manager: RoleBadgeData; briefing: string }>()
+  for (const area of shops?.areas ?? []) {
+    for (const shop of area.shops) {
+      byId.set(shop.id, { shop, areaId: area.id, areaName: area.name, manager: area.manager, briefing: area.briefing })
+    }
+  }
+  const healthRank: Record<string, number> = { critical: 0, busy: 1, calm: 2 }
+  return cards
+    .map((card): ProjectViewCard => {
+      const hit = byId.get(card.project.id)
+      if (!hit) return card
+      return {
+        ...card,
+        next: card.next || hit.shop.nextAction || undefined,
+        goal: card.goal || hit.shop.headline || '',
+        open: Math.max(card.open, hit.shop.openTasks),
+        health: hit.shop.health,
+        healthLabel: hit.shop.healthLabel,
+        estimatedHours: hit.shop.estimatedHours > 0 ? hit.shop.estimatedHours : undefined,
+        shopkeeper: hit.shop.shopkeeper,
+        areaId: hit.areaId,
+        areaName: hit.areaName,
+        areaManager: hit.manager,
+        areaBriefing: hit.briefing,
+      }
+    })
+    .sort((a, b) => {
+      const ra = a.health ? (healthRank[a.health] ?? 2) : 2
+      const rb = b.health ? (healthRank[b.health] ?? 2) : 2
+      if (ra !== rb) return ra - rb
+      if (Number(b.fresh) !== Number(a.fresh)) return Number(b.fresh) - Number(a.fresh)
+      if (Number(a.project.status === 'paused') !== Number(b.project.status === 'paused')) {
+        return Number(a.project.status === 'paused') - Number(b.project.status === 'paused')
+      }
+      return b.project.updatedAt.localeCompare(a.project.updatedAt)
+    })
+}
+
+export interface ProjectAreaSection {
+  id: string
+  name: string
+  manager?: RoleBadgeData
+  briefing?: string
+  cards: ProjectViewCard[]
+}
+
+/** Groups projects by area only when at least 2 real named areas exist; otherwise returns a single flat section. */
+export function groupProjectsByArea(cards: ProjectViewCard[]): { grouped: boolean; sections: ProjectAreaSection[] } {
+  const realAreas = new Set(cards.map((c) => c.areaId).filter((id): id is string => Boolean(id && id !== 'unassigned')))
+  if (realAreas.size < 2) {
+    return { grouped: false, sections: [{ id: 'all', name: '', cards }] }
+  }
+  const map = new Map<string, ProjectAreaSection>()
+  for (const card of cards) {
+    const id = card.areaId && card.areaId !== 'unassigned' ? card.areaId : 'unassigned'
+    const name = id === 'unassigned' ? '其他项目' : (card.areaName || '未分类')
+    let section = map.get(id)
+    if (!section) {
+      section = {
+        id,
+        name,
+        manager: id === 'unassigned' ? undefined : card.areaManager,
+        briefing: id === 'unassigned' ? undefined : card.areaBriefing,
+        cards: [],
+      }
+      map.set(id, section)
+    }
+    section.cards.push(card)
+  }
+  const sections = Array.from(map.values()).sort((a, b) => {
+    if (a.id === 'unassigned') return 1
+    if (b.id === 'unassigned') return -1
+    return b.cards.length - a.cards.length
+  })
+  return { grouped: true, sections }
 }

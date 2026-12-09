@@ -13,9 +13,11 @@ import {
   type Receipt,
 } from '../domain/desk'
 import { findThing, thingTitle } from '../domain/things'
+import type { RoleBadgeData } from '../domain/team'
 import { api, APIError } from '../store/api'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
+import { RoleBadge } from './RoleBadge'
 import { SecretaryCards } from './SecretaryCards'
 import { SourceSheet } from './SourceSheet'
 import { attachmentAccept, checkAttachment, uploadSecretaryAttachment, type SelectedAttachment } from '../domain/attachments'
@@ -172,7 +174,15 @@ function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolea
  * The home page uses <Secretary />; a thing page passes its thing.
  * `variant="latest"` shows only the latest turn, with the rest one click away.
  */
-export function Secretary({ thingId, variant = 'full' }: { thingId?: string; variant?: 'full' | 'latest' }) {
+export function Secretary({
+  thingId,
+  variant = 'full',
+  speaker,
+}: {
+  thingId?: string
+  variant?: 'full' | 'latest'
+  speaker?: RoleBadgeData
+}) {
   const key = thingId ?? 'desk'
   const { applyState, refresh } = useStore()
   const { draft, setDraft, prefill, onPrefill, agentFor } = useShell()
@@ -395,6 +405,14 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); chooseAttachments(Array.from(e.dataTransfer.files)) } }}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); chooseAttachments(Array.from(e.clipboardData.files)) } }}
       >
+        {speaker && (
+          <div className="sec-speaker-row">
+            <RoleBadge role={speaker} compact showTitle />
+            <span className="sec-speaker-hint">
+              {thingId ? '直接交代下一步、改文档或查资料' : '今天怎么干，说一句当场安排'}
+            </span>
+          </div>
+        )}
         {attachments.length > 0 && <ul className="sec-attachments" aria-label="待发送的附件">
           {attachments.map((selected) => <li key={selected.externalId}><Paperclip size={14} aria-hidden="true" /><span>{selected.file.name}</span><button type="button" aria-label={`去掉附件：${selected.file.name}`} disabled={uploading} onClick={() => setAttachments((old) => old.filter((a) => a.externalId !== selected.externalId))}><X size={14} /></button></li>)}
         </ul>}
@@ -422,7 +440,15 @@ export function Secretary({ thingId, variant = 'full' }: { thingId?: string; var
                 end()
               }
             }}
-            placeholder={thingId ? '关于这件事，说一句' : '说一句：记事、问事、改安排都行'}
+            placeholder={
+              speaker
+                ? thingId
+                  ? `跟${speaker.name}说关于这件事的下一步…`
+                  : `跟${speaker.name}说：排今天计划、拆步骤、记待办或查资料`
+                : thingId
+                  ? '关于这件事，说一句'
+                  : '说一句：记事、问事、改安排都行'
+            }
             aria-label="跟秘书说"
             aria-invalid={tooLong || undefined}
             autoComplete="off"

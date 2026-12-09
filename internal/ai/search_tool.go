@@ -224,17 +224,7 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 		}
 		var resp struct {
 			Choices []struct {
-				Message struct {
-					Content   string `json:"content"`
-					ToolCalls []struct {
-						ID       string `json:"id"`
-						Type     string `json:"type"`
-						Function struct {
-							Name      string `json:"name"`
-							Arguments string `json:"arguments"`
-						} `json:"function"`
-					} `json:"tool_calls"`
-				} `json:"message"`
+				Message json.RawMessage `json:"message"`
 			} `json:"choices"`
 			Usage struct {
 				Prompt              int `json:"prompt_tokens"`
@@ -261,26 +251,44 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 		total.OutputTokens += max(resp.Usage.Output, resp.Usage.Completion)
 		total.CachedInputTokens += max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens)
 
-		if len(resp.Choices) == 0 {
+		if len(resp.Choices) == 0 || len(resp.Choices[0].Message) == 0 {
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
 		}
-		msg := resp.Choices[0].Message
+		var msg struct {
+			Content   string `json:"content"`
+			ToolCalls []struct {
+				ID       string `json:"id"`
+				Type     string `json:"type"`
+				Function struct {
+					Name      string `json:"name"`
+					Arguments string `json:"arguments"`
+				} `json:"function"`
+			} `json:"tool_calls"`
+		}
+		_ = json.Unmarshal(resp.Choices[0].Message, &msg)
 		if len(msg.ToolCalls) > 0 && round < maxWebSearchRounds {
-			assistantToolCalls := make([]any, 0, len(msg.ToolCalls))
+			// Preserve the verbatim assistant message (including provider extensions
+			// such as Gemini's extra_content.google.thought_signature or DeepSeek's
+			// reasoning_content) so multi-turn tool calls succeed across all gateways.
+			var verbatim map[string]any
+			_ = json.Unmarshal(resp.Choices[0].Message, &verbatim)
+			if verbatim == nil {
+				verbatim = map[string]any{}
+			}
+			verbatim["role"] = "assistant"
+			rawToolCalls, _ := verbatim["tool_calls"].([]any)
+
 			toolMessages := make([]any, 0, len(msg.ToolCalls))
 			for idx, tc := range msg.ToolCalls {
 				callID := strings.TrimSpace(tc.ID)
 				if callID == "" {
 					callID = fmt.Sprintf("call_%d_%d", round, idx)
+					if idx < len(rawToolCalls) {
+						if tcMap, ok := rawToolCalls[idx].(map[string]any); ok {
+							tcMap["id"] = callID
+						}
+					}
 				}
-				assistantToolCalls = append(assistantToolCalls, map[string]any{
-					"id":   callID,
-					"type": "function",
-					"function": map[string]any{
-						"name":      tc.Function.Name,
-						"arguments": tc.Function.Arguments,
-					},
-				})
 				q := parseWebSearchQuery(nil, tc.Function.Arguments)
 				toolOut := r.executeWebSearchTool(ctx, tc.Function.Name, q, &searches, seenQueries)
 				toolMessages = append(toolMessages, map[string]any{
@@ -290,14 +298,7 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 					"content":      toolOut,
 				})
 			}
-			assistantMsg := map[string]any{
-				"role":       "assistant",
-				"tool_calls": assistantToolCalls,
-			}
-			if msg.Content != "" {
-				assistantMsg["content"] = msg.Content
-			}
-			messages = append(messages, assistantMsg)
+			messages = append(messages, verbatim)
 			messages = append(messages, toolMessages...)
 			continue
 		}
@@ -434,14 +435,8 @@ func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, 
 			body["tools"] = tools
 		}
 		var resp struct {
-			Content []struct {
-				Type  string          `json:"type"`
-				Text  string          `json:"text"`
-				ID    string          `json:"id"`
-				Name  string          `json:"name"`
-				Input json.RawMessage `json:"input"`
-			} `json:"content"`
-			Usage struct {
+			Content []json.RawMessage `json:"content"`
+			Usage   struct {
 				Input              int `json:"input_tokens"`
 				Output             int `json:"output_tokens"`
 				CacheReadInput     int `json:"cache_read_input_tokens"`
@@ -464,27 +459,32 @@ func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, 
 		var textParts []string
 		var assistantBlocks []any
 		var toolResults []any
-		for idx, c := range resp.Content {
+		for idx, rawBlock := range resp.Content {
+			var c struct {
+				Type  string          `json:"type"`
+				Text  string          `json:"text"`
+				ID    string          `json:"id"`
+				Name  string          `json:"name"`
+				Input json.RawMessage `json:"input"`
+			}
+			_ = json.Unmarshal(rawBlock, &c)
+			var blockObj any
+			_ = json.Unmarshal(rawBlock, &blockObj)
+			if blockObj != nil {
+				assistantBlocks = append(assistantBlocks, blockObj)
+			}
 			switch c.Type {
 			case "text":
 				textParts = append(textParts, c.Text)
-				assistantBlocks = append(assistantBlocks, map[string]any{"type": "text", "text": c.Text})
 			case "tool_use":
 				if round < maxWebSearchRounds {
 					callID := strings.TrimSpace(c.ID)
 					if callID == "" {
 						callID = fmt.Sprintf("toolu_%d_%d", round, idx)
+						if m, ok := blockObj.(map[string]any); ok {
+							m["id"] = callID
+						}
 					}
-					var inputObj any = map[string]any{}
-					if len(c.Input) > 0 {
-						_ = json.Unmarshal(c.Input, &inputObj)
-					}
-					assistantBlocks = append(assistantBlocks, map[string]any{
-						"type":  "tool_use",
-						"id":    callID,
-						"name":  c.Name,
-						"input": inputObj,
-					})
 					q := parseWebSearchQuery(c.Input, "")
 					toolOut := r.executeWebSearchTool(ctx, c.Name, q, &searches, seenQueries)
 					toolResults = append(toolResults, map[string]any{

@@ -61,7 +61,33 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
   await on('/v1/chatgpt/account', (route) => route.fulfill({ json: { account: null } }))
   await on('/v1/chatgpt/direct/account', (route) => route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } }))
   await on('/v1/models/openai', (route) => route.fulfill({ json: { editable: true, text, embedding: { ...text, model: 'embed-fake', default: false, key_configured: false }, decision: { key_configured: false, saved: false } } }))
-  await on('/v1/models/pool', (route) => route.fulfill({ json: { editable: true, providers: [], routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } }))
+  let poolProviders: Array<Record<string, unknown>> = []
+  await on('/v1/models/pool', (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      m.posts.push({ path: '/v1/models/pool', method: 'POST', body })
+      const view = {
+        ...body,
+        available: true,
+        key_configured: Boolean(body.api_key) || Boolean(body.local) || poolProviders.some((p) => p.id === body.id),
+        managed: true,
+      }
+      const idx = poolProviders.findIndex((p) => p.id === body.id)
+      if (idx >= 0) poolProviders[idx] = view
+      else poolProviders = [...poolProviders, view]
+      return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
+    }
+    return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
+  })
+  await page.route((url) => url.pathname.startsWith('/v1/models/pool/'), (route) => {
+    if (route.request().method() === 'DELETE') {
+      const id = decodeURIComponent(new URL(route.request().url()).pathname.replace('/v1/models/pool/', ''))
+      m.posts.push({ path: `/v1/models/pool/${id}`, method: 'DELETE', body: null })
+      poolProviders = poolProviders.filter((p) => p.id !== id)
+      return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
+    }
+    return route.fallback()
+  })
   await on('/v1/models/openai/text', (route) => {
     const body = route.request().postDataJSON()
     m.posts.push({ path: '/v1/models/openai/text', method: route.request().method(), body })
@@ -146,8 +172,8 @@ test('first use flags missing reminder channel or model in grouped nav and takes
   await expect(modelsLink.locator('.set-side-dot')).toBeVisible()
   await modelsLink.click()
   await expect(page).toHaveURL(/\/settings\?tab=models/)
-  await expect(page.getByText('还没有配置好的模型，秘书没法回答。在下面「连接」里连一个。')).toBeVisible()
-  await expect(page.getByText('已启用，但它的连接还没配置好，看下面的「连接」')).toBeVisible()
+  await expect(page.getByText('还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。')).toBeVisible()
+  await expect(page.getByText('已启用，但它的连接还没配置好，在下方展开账号或接口完成连接')).toBeVisible()
   expect(m.commands).toEqual([])
 })
 
@@ -281,6 +307,79 @@ test('the pay-per-use API opens from its row, saves what was typed, and no longe
   await expect(page.getByLabel('Jev API Key')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^旧版分流接口的密钥/ })).toHaveCount(0)
   await expect(page.getByText('由 Jev 判断去向')).toHaveCount(0)
+  expect(m.errors).toEqual([])
+})
+
+test('adding, editing, and removing a model provider works through the single unified preset drawer without duplicate lists', async ({ page }) => {
+  const m = await mock(page)
+  await page.goto('/settings?tab=models')
+
+  // Single obvious top-level CTA opens the preset drawer (no nested fold hunting).
+  await page.getByRole('button', { name: '添加模型供应商' }).click()
+  const sheet = page.getByRole('dialog')
+  await expect(sheet.getByRole('heading', { name: '添加模型供应商' })).toBeVisible()
+
+  // Switching preset auto-fills Base URL, model, and local/free defaults.
+  await sheet.getByRole('button', { name: /本地 Ollama/ }).click()
+  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('http://127.0.0.1:11434/v1')
+  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('qwen2.5:14b')
+
+  // Switch back to DeepSeek, pick deepseek-reasoner chip, enter only API Key and save.
+  await sheet.getByRole('button', { name: /DeepSeek/ }).click()
+  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://api.deepseek.com/v1')
+  await sheet.getByRole('button', { name: 'deepseek-reasoner' }).click()
+  await sheet.getByLabel('供应商 API Key').fill('sk-deepseek-fake')
+  await sheet.getByRole('button', { name: '保存并加入模型池' }).click()
+
+  await expect(sheet).toHaveCount(0)
+  expect(m.posts.at(-1)).toMatchObject({
+    path: '/v1/models/pool',
+    method: 'POST',
+    body: {
+      id: 'deepseek-reasoner',
+      name: 'DeepSeek',
+      protocol: 'openai',
+      base_url: 'https://api.deepseek.com/v1',
+      api_key: 'sk-deepseek-fake',
+      model: 'deepseek-reasoner',
+      input_cny_per_million: 2,
+      output_cny_per_million: 8,
+    },
+  })
+
+  // Appears cleanly ONCE in the unified provider list with inline Edit & Remove actions.
+  const customRow = page.locator('.custom-provider-row').filter({ hasText: 'DeepSeek' })
+  await expect(customRow).toHaveCount(1)
+  await expect(customRow).toContainText('deepseek-reasoner')
+
+  // Edit in place without re-entering API Key.
+  await customRow.getByRole('button', { name: '编辑 DeepSeek' }).click()
+  const editSheet = page.getByRole('dialog')
+  await expect(editSheet.getByRole('heading', { name: '编辑模型供应商 · DeepSeek' })).toBeVisible()
+  await editSheet.getByLabel('供应商显示名称').fill('DeepSeek 深度版')
+  await editSheet.getByRole('button', { name: '保存修改' }).click()
+  await expect(editSheet).toHaveCount(0)
+  expect(m.posts.at(-1)).toMatchObject({
+    path: '/v1/models/pool',
+    method: 'POST',
+    body: {
+      id: 'deepseek-reasoner',
+      name: 'DeepSeek 深度版',
+      api_key: '',
+    },
+  })
+  await expect(page.locator('.custom-provider-row').filter({ hasText: 'DeepSeek 深度版' })).toBeVisible()
+
+  // Drawer fits mobile 390px with zero horizontal overflow.
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: '添加模型供应商' }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+  expect(await noSidewaysScroll(page)).toBe(true)
+  await page.keyboard.press('Escape')
+
+  // Remove works cleanly.
+  await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
+  await expect(page.locator('.custom-provider-row')).toHaveCount(0)
   expect(m.errors).toEqual([])
 })
 

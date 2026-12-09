@@ -85,7 +85,7 @@ function CodexConnection() {
         <p className="tiny muted">验证完成后这里会自动更新。若无法使用设备登录，请先在 ChatGPT 安全设置中启用。</p>
       </div>}
       {error && <p className="form-error" role="alert"><CircleAlert size={14} />{error}</p>}
-      <p className="tiny muted">订阅额度以你的账户为准，不算进每日花费。按意思搜索资料另需「按量计费接口」里的向量模型。</p>
+      <p className="tiny muted">订阅额度以你的账户为准，并按配置单价折算计入每日保护上限。按意思搜索资料另需下方「按量计费接口」里的向量模型。</p>
     </div>
   </Fold>
 }

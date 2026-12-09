@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-08 (through migration `067_ontology_hierarchy_and_curation.sql` and Phase 5 delivery).
+Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5 delivery).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -14,8 +14,9 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Memory interfaces and record types | [Memory package](../internal/memory/contracts.go). |
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
-| HTTP authentication, workspace, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`067`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore`, `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| HTTP authentication, workspace, roles, orders, dossier, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`069`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| Named roles, playbooks, orders, shops, and 6-element dossiers | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), and [Task Dossier](../internal/workspace/dossier/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary and deputy domain orchestration | [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/). |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
@@ -115,7 +116,11 @@ Connector tokens can write only to their connector.
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day of owner activity, cost, reasons, and explicit gaps. |
-| `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID. |
+| `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
+| `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, and error details (`068_model_call_payloads.sql`). |
+| `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | List core named roles, project shopkeepers, and area managers with embedded prompts and 7-day cache stats; update custom name, badge, tier, provider pin, and standing rules (`069`). |
+| `GET/PUT /v1/workspace/situation` | Read or pin the owner's Who/Where/What situational anchor and 3-layer (`L1`/`L2`/`L3`) prompt-cache layout (`069`). |
+| `GET /v1/workspace/orders`, `GET /v1/workspace/shops`, `GET /v1/workspace/items/{id}/dossier` | Read courier-style delivery orders with cache receipts and routing decisions, 0-LLM area/shop directory, and 6-element (`when`/`where`/`who`/`origin`/`journey`/`outcome`) task dossiers. |
 | `GET /v1/workspace/tidy-decisions` | Read paginated background date-review decisions across days with counts and undo eligibility. |
 | `GET /v1/workspace/background`, `/input-coverage` | Read constrained stage health and active source/import coverage gaps. |
 | `GET /v1/workspace/handover`, `/deadlines`, `/assistant-requirements` | Read current-state information. |

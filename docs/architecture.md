@@ -1,12 +1,13 @@
 # PCAS System Architecture
 
-Current architecture specification. Updated 2026-12-08 (Phases 3.9, 4, 4.5, and 5 delivered and enforced in CI).
+Current architecture specification. Updated 2026-12-09 (Phases 3.9, 4, 4.5, 5, and 5.5 delivered and enforced in CI).
 
 The Phase 3.9 foundation established explicit domain boundaries, a unified model gateway (`internal/modelcall`), an embedded prompt registry (`internal/prompts`), a 25-package PostgreSQL adapter split over `kernel`, and automated boundary tests.
-Phases 4, 4.5, and 5 built directly on these enforced guardrails:
-- **Phase 4 Observation Panel (`/observe`)**: reads unified day activity, cost/call evidence, cross-day tidy decisions, stage health, and input coverage without writing business state through read paths.
+Phases 4, 4.5, 5, and 5.5 built directly on these enforced guardrails:
+- **Phase 4 Observation Panel (`/observe`)**: reads unified day activity, cost/call evidence, full call payloads (`068_model_call_payloads.sql`), cross-day tidy decisions, stage health, and input coverage without writing business state through read paths.
 - **Phase 4.5 Knowledge Graph & Memory Ontology Engine (`/library`)**: adds `entity_relations` and reversible `entity_curation_proposals` (`065` & `067`), 0-LLM ontology health auditing (`internal/workspace/ontology.go`), and single-call production AI semantic auditing (`internal/workspace/ontology_ai.go` + `internal/prompts/ontology-audit.txt`) routed strictly through `modelcall.Gateway`.
 - **Phase 5 Multimodal Inputs, Companion & Auto-Router (`/inputs`, Telegram Super-Bot)**: adds Sign in with Google OAuth 2.0 + PKCE (`internal/connectors/google_gmail.go`, `internal/httpapi/google_oauth.go`), native IMAP/`.eml`/`.ics`/Yufolo/IM adapters, 0-LLM `/v1/signals` + geofence arrival suggestions (`066`), budget-aware multi-model routing (`internal/ai/router.go`), and the 0-Token Telegram Super-Bot command workbench (`internal/telegram/commands.go`).
+- **Phase 5.5 Named Subagent Playbooks, Situational Anchor, Prompt Cache Accounting, Orders/Dossier & Single-Gateway Cache-Sticky Routing (`069`)**: decouples subagent identity from compute providers (`internal/workspace/roles`), assembles a byte-stable 3-layer (`L1`/`L2`/`L3`) situational context anchor injected into Secretary and Deputy, tracks real OpenAI/Anthropic/Codex prompt-cache tokens and cost savings, adds single-gateway role-tier and 24-hour per-role cache-sticky routing (`internal/modelcall/gateway.go` + `internal/postgres/callstore/role_routing.go`) while preserving `interactiveBinding` and `workspace_agents` isolation, and synthesizes read-only delivery orders, 0-LLM area/shop directories, and 6-element task dossiers (`internal/workspace/orders`, `internal/workspace/dossier`, `internal/postgres/activitystore/orders.go`).
 
 Execution scopes must follow [Executor Rules](../AGENTS.md) and the [Development Workflow](tasks/process.md).
 The [Whitepaper](whitepaper.md#10-roadmap) gives the product roadmap, and [Project Status](status.md) tracks delivered capabilities versus Phase 6–7 targets.
@@ -101,7 +102,8 @@ These are logical boundaries. One package per table or per existing file prefix 
 | Workspace | Projects, tasks, ideas, files, document versions, effort, plans, and project handovers. | Uses shared memory for evidence. Owns workspace operations and their invariants. |
 | Actions | Request identity, command application, receipts, dependency checks, and undo. | Coordinates affected domains within one transaction boundary. Does not make semantic decisions from text similarity. |
 | Background coordination | Scheduling, leases, priorities, deferral, and handler dispatch. | Uses the existing queue and one declared event-response table. Calls domain services without private queues or semantic routing. |
-| Observation | Activity, call, cost, reason, and failure read models. | Reads authoritative records. Recovery commands return through the responsible business service. |
+| Observation | Activity, call, payload, cost, delivery orders, shop directory, 6-element dossier, reason, and failure read models. | Reads authoritative records (`activitystore`, `workspace/orders`, `workspace/dossier`). Recovery commands return through the responsible business service. |
+| Roles & Situational Anchor | Named subagent playbooks, standing rules, 3-layer (`L1`/`L2`/`L3`) situational anchor, and per-role routing preferences. | Reads embedded `internal/prompts` and persists overrides via `statestore`. Supplies routing hints to `modelcall.Gateway` via `callstore/role_routing.go`. |
 
 These services share source identities and versioned evidence in one memory core.
 Workspace scope does not create another fact database.

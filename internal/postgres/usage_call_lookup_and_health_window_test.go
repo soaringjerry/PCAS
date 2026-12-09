@@ -342,3 +342,125 @@ func TestUsageCallRefsResolveChunkEpisodeSummaryEntityAndDayActivityOrdersNewest
 		t.Fatalf("expected newest call event first (DESC), got first=%+v second=%+v", day.Events[0], day.Events[1])
 	}
 }
+
+func TestMemoryLayerPersistenceBlockedJobVisibilityAndDismissJob(t *testing.T) {
+	s, scope, ctx := testStore(t), owner(), context.Background()
+
+	// 1. Verify RememberTx cleanly persists episodic & reference memory_layer without SQL parameter errors.
+	src := mustIngest(t, s, scope, memory.IngestRequest{
+		Connector:       "manual",
+		ExternalID:      "layer-check",
+		ExternalVersion: "1",
+		Title:           "Layer check",
+		Text:            "我今天刚买了异丙醇消毒剂；Rathje et al. 2021 研究社交极化。",
+		MediaType:       "text/plain",
+	})
+	var epID, refID memory.ID
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		ep, err := s.Claims.RememberTx(ctx, tx, scope, claimstore.Statement{
+			Text:        "我今天刚买了异丙醇消毒剂",
+			Nature:      "fact",
+			MemoryLayer: "episodic",
+			Subject:     "我",
+			Predicate:   "购买记录",
+			Quote:       "我今天刚买了异丙醇消毒剂",
+			Source:      src.Ref,
+			Structured:  true,
+		})
+		if err != nil {
+			return err
+		}
+		epID = ep.ID
+		ref, err := s.Claims.RememberTx(ctx, tx, scope, claimstore.Statement{
+			Text:        "Rathje et al. 2021 研究社交极化",
+			Nature:      "fact",
+			MemoryLayer: "reference",
+			Subject:     "Rathje et al. 2021",
+			Predicate:   "研究结论",
+			Quote:       "Rathje et al. 2021 研究社交极化",
+			Source:      src.Ref,
+			Structured:  true,
+		})
+		if err != nil {
+			return err
+		}
+		refID = ref.ID
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RememberTx with memory_layer failed: %v", err)
+	}
+	var epLayer, refLayer string
+	if err := s.Pool.QueryRow(ctx, "SELECT memory_layer FROM claim_revisions WHERE owner_id=$1 AND claim_id=$2 AND version=1", string(scope.OwnerID), string(epID)).Scan(&epLayer); err != nil || epLayer != "episodic" {
+		t.Fatalf("expected episodic, got %q err=%v", epLayer, err)
+	}
+	if err := s.Pool.QueryRow(ctx, "SELECT memory_layer FROM claim_revisions WHERE owner_id=$1 AND claim_id=$2 AND version=1", string(scope.OwnerID), string(refID)).Scan(&refLayer); err != nil || refLayer != "reference" {
+		t.Fatalf("expected reference, got %q err=%v", refLayer, err)
+	}
+
+	// 2. Verify blocked jobs stay visible in workspace.Jobs ahead of >500 newer done jobs,
+	//    surface jobId in InputCoverage, and clear cleanly via dismissJob without deleting the source.
+	blockedJobID := string(memory.NewID())
+	oldAt := time.Now().UTC().Add(-6 * time.Hour)
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage,state,attempts,error_code,created_at,updated_at)
+	 VALUES($1,$2,$3,1,'source.extract','blocked',5,'provider_recovery_exhausted',$4,$4)
+	 ON CONFLICT(owner_id,record_id,record_version,stage) DO UPDATE SET id=excluded.id,state='blocked',attempts=5,error_code='provider_recovery_exhausted',created_at=$4,updated_at=$4`,
+		blockedJobID, string(scope.OwnerID), string(src.Ref.ID), oldAt); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 505; i++ {
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage,state,created_at,updated_at)
+		 VALUES($1,$2,$3,1,$4,'done',now(),now())`,
+			string(memory.NewID()), string(scope.OwnerID), string(src.Ref.ID), "memory.test_done:"+string(memory.NewID())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	snap, err := s.Snapshot(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundBlocked := false
+	for _, j := range snap.Jobs {
+		if j.ID == blockedJobID && j.Status == "failed" {
+			foundBlocked = true
+			break
+		}
+	}
+	if !foundBlocked {
+		t.Fatalf("blocked job %s was buried past LIMIT 500 in workspace.Jobs", blockedJobID)
+	}
+
+	rawCov, err := s.InputCoverage(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cov struct {
+		SourceJobsFailed int `json:"sourceJobsFailed"`
+		Gaps             []struct {
+			JobID string `json:"jobId"`
+		} `json:"gaps"`
+	}
+	if err := json.Unmarshal(rawCov, &cov); err != nil {
+		t.Fatal(err)
+	}
+	if cov.SourceJobsFailed != 1 || len(cov.Gaps) == 0 || cov.Gaps[0].JobID != blockedJobID {
+		t.Fatalf("expected InputCoverage to expose blocked jobId %s, got %+v", blockedJobID, cov)
+	}
+
+	workspaceCommand(t, s, scope, workspace.Command{Type: "dismissJob", ID: blockedJobID})
+
+	rawCovAfter, err := s.InputCoverage(ctx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rawCovAfter, &cov); err != nil {
+		t.Fatal(err)
+	}
+	if cov.SourceJobsFailed != 0 {
+		t.Fatalf("dismissJob did not clear sourceJobsFailed: %+v", cov)
+	}
+	var srcState string
+	if err := s.Pool.QueryRow(ctx, "SELECT state FROM memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), string(src.Ref.ID)).Scan(&srcState); err != nil || srcState != "active" {
+		t.Fatalf("dismissJob must keep underlying source active, got %q err=%v", srcState, err)
+	}
+}

@@ -183,6 +183,20 @@ func (u *commandUnit) RetryJob(ctx context.Context, id string) (bool, error) {
 	return err == nil && tag.RowsAffected() > 0, err
 }
 
+func (u *commandUnit) DismissJob(ctx context.Context, id string) (bool, error) {
+	tag, err := u.tx.Exec(ctx, `UPDATE memory_jobs
+ SET state='done',error_code='dismissed_by_user',lease_token=NULL,lease_until=NULL,updated_at=now()
+ WHERE owner_id=$1 AND id=$2 AND (state IN ('failed','blocked') OR (state='queued' AND attempts>0 AND error_code<>''))`, u.owner(), id)
+	if err != nil {
+		return false, err
+	}
+	if tag.RowsAffected() > 0 {
+		_, _ = u.tx.Exec(ctx, "DELETE FROM background_job_deferrals WHERE job_id=$1", id)
+		return true, nil
+	}
+	return false, nil
+}
+
 func (u *commandUnit) AuthorizeRecovery(ctx context.Context, job, request string) error {
 	return u.store.Journal().AuthorizeRecoveryTx(ctx, u.tx, u.scope.OwnerID, memory.ID(job), request)
 }

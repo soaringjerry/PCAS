@@ -97,7 +97,8 @@ func (f *fakeUnit) SaveCandidate(_ context.Context, c workspace.Candidate) error
 func (f *fakeUnit) SetSampleState(context.Context, string, string) (bool, error) {
 	return f.changed, nil
 }
-func (f *fakeUnit) RetryJob(context.Context, string) (bool, error) { return f.changed, nil }
+func (f *fakeUnit) RetryJob(context.Context, string) (bool, error)   { return f.changed, nil }
+func (f *fakeUnit) DismissJob(context.Context, string) (bool, error) { return f.changed, nil }
 func (f *fakeUnit) AuthorizeRecovery(context.Context, string, string) error {
 	f.authorized = true
 	return nil

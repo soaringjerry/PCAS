@@ -79,6 +79,9 @@ type Unit interface {
 	// RetryJob queues a failed or blocked job again. changed is false when
 	// no job changed.
 	RetryJob(ctx context.Context, id string) (changed bool, err error)
+	// DismissJob clears a failed, blocked, or repeatedly-failing queued job
+	// without deleting the underlying source or memory record.
+	DismissJob(ctx context.Context, id string) (changed bool, err error)
 	// AuthorizeRecovery links the next attempts of the job to its earlier
 	// ones under the owner's request.
 	AuthorizeRecovery(ctx context.Context, job, request string) error
@@ -237,6 +240,18 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 		// Only this explicit owner command releases a terminal recovery pause.
 		// Keep its old attempt records and link the next bounded chain to them.
 		return u.AuthorizeRecovery(ctx, c.ID, c.RequestID)
+	case "dismissJob":
+		if !memory.ID(c.ID).Valid() {
+			return memory.ErrInvalid
+		}
+		changed, err := u.DismissJob(ctx, c.ID)
+		if err != nil {
+			return err
+		}
+		if !changed {
+			return memory.ErrConflict
+		}
+		return nil
 	case "deleteThing":
 		return deleteItem(ctx, u, c.ID)
 	}

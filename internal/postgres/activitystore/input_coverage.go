@@ -46,8 +46,9 @@ const inputCoverageSQL = `WITH active_sources AS (
  ORDER BY updated_at DESC
  LIMIT 20
 ), gap_rows AS (
- SELECT source_id, version, title, connector, reason, error_code, at FROM (
+ SELECT job_id, source_id, version, title, connector, reason, error_code, at FROM (
    SELECT
+     '' AS job_id,
      a.id::text AS source_id,
      a.version,
      a.title,
@@ -59,6 +60,7 @@ const inputCoverageSQL = `WITH active_sources AS (
    WHERE a.attachment_redacted
    UNION ALL
    SELECT
+     j.id::text AS job_id,
      j.record_id::text AS source_id,
      j.record_version AS version,
      coalesce(a.title, '') AS title,
@@ -73,7 +75,7 @@ const inputCoverageSQL = `WITH active_sources AS (
      AND j.state IN ('failed', 'blocked')
  ) g
  ORDER BY at DESC
- LIMIT 20
+ LIMIT 40
 )
 SELECT jsonb_build_object(
  'sourcesTotal', (SELECT count(*) FROM active_sources),
@@ -98,7 +100,8 @@ SELECT jsonb_build_object(
    'errorCode', error_code,
    'updatedAt', updated_at
  )) FROM batch_rows), '[]'::jsonb),
- 'gaps', coalesce((SELECT jsonb_agg(jsonb_build_object(
+ 'gaps', coalesce((SELECT jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+   'jobId', nullif(job_id, ''),
    'sourceId', source_id,
    'version', version,
    'title', title,
@@ -106,7 +109,7 @@ SELECT jsonb_build_object(
    'reason', reason,
    'errorCode', error_code,
    'at', at
- )) FROM gap_rows), '[]'::jsonb)
+ ))) FROM gap_rows), '[]'::jsonb)
 )`
 
 // InputCoverage summarizes active source counts by connector, import batch

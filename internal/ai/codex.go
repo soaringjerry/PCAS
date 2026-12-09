@@ -33,6 +33,10 @@ type Codex struct {
 	pending               map[string]chan rpcMessage
 	watchers              map[uint64]chan rpcMessage
 	err                   error
+	authModTime           time.Time
+	authSize              int64
+	authKnown             bool
+	accountVerifiedAt     time.Time
 }
 type rpcMessage struct {
 	ID     json.RawMessage `json:"id,omitempty"`
@@ -106,9 +110,36 @@ func (c *Codex) start() error {
 	c.pending = map[string]chan rpcMessage{}
 	c.watchers = map[uint64]chan rpcMessage{}
 	c.err = nil
+	c.accountVerifiedAt = time.Time{}
+	c.authModTime, c.authSize, c.authKnown = c.statAuthFile()
 	done := c.done
 	go c.read(cmd, output, done)
 	return nil
+}
+
+func (c *Codex) statAuthFile() (time.Time, int64, bool) {
+	info, err := os.Stat(filepath.Join(c.home, "auth.json"))
+	if err != nil {
+		return time.Time{}, 0, false
+	}
+	return info.ModTime(), info.Size(), true
+}
+
+// RefreshAuthIfChanged restarts the managed app-server only when auth.json on
+// disk has been updated (e.g. a new login or logout from the API container).
+// Avoids killing and respawning Codex on every background call.
+func (c *Codex) RefreshAuthIfChanged() {
+	if c == nil {
+		return
+	}
+	modTime, size, known := c.statAuthFile()
+	c.mu.Lock()
+	running := c.cmd != nil && c.err == nil
+	changed := running && (known != c.authKnown || (known && (!modTime.Equal(c.authModTime) || size != c.authSize)))
+	c.mu.Unlock()
+	if changed {
+		c.Close()
+	}
 }
 func (c *Codex) read(cmd *exec.Cmd, output io.Reader, done chan struct{}) {
 	scanner := bufio.NewScanner(output)
@@ -244,6 +275,9 @@ func (c *Codex) Logout(ctx context.Context) error {
 		return err
 	}
 	_, err := c.call(ctx, "account/logout", map[string]any{})
+	c.mu.Lock()
+	c.accountVerifiedAt = time.Time{}
+	c.mu.Unlock()
 	return err
 }
 func (c *Codex) Limits(ctx context.Context) (json.RawMessage, error) {
@@ -267,6 +301,7 @@ func (c *Codex) Close() {
 	}
 	c.cmd, c.input, c.output = nil, nil, nil
 	c.err = errors.New("closed")
+	c.accountVerifiedAt = time.Time{}
 	c.mu.Unlock()
 	// The npm entry point launches the real app-server as a child. Killing
 	// only that entry point leaves the server alive, retaining the RPC pipes.
@@ -348,18 +383,26 @@ func (c *Codex) generate(ctx context.Context, model, system, prompt string, web 
 	if err := c.ready(ctx); err != nil {
 		return "", nil, err
 	}
-	operation = "account/read"
-	account, err := c.Account(ctx)
-	if err != nil {
-		return "", nil, err
-	}
-	var auth struct {
-		Account *struct {
-			Type string `json:"type"`
-		} `json:"account"`
-	}
-	if json.Unmarshal(account, &auth) != nil || auth.Account == nil || auth.Account.Type != "chatgpt" {
-		return "", nil, &CodexError{Operation: operation, Category: "sign_in_required"}
+	c.mu.Lock()
+	authFresh := !c.accountVerifiedAt.IsZero() && time.Since(c.accountVerifiedAt) < 5*time.Minute
+	c.mu.Unlock()
+	if !authFresh {
+		operation = "account/read"
+		account, err := c.Account(ctx)
+		if err != nil {
+			return "", nil, err
+		}
+		var auth struct {
+			Account *struct {
+				Type string `json:"type"`
+			} `json:"account"`
+		}
+		if json.Unmarshal(account, &auth) != nil || auth.Account == nil || auth.Account.Type != "chatgpt" {
+			return "", nil, &CodexError{Operation: operation, Category: "sign_in_required"}
+		}
+		c.mu.Lock()
+		c.accountVerifiedAt = time.Now()
+		c.mu.Unlock()
 	}
 	params := map[string]any{"cwd": c.scratch, "ephemeral": true, "sandbox": "read-only", "approvalPolicy": "never", "baseInstructions": system, "developerInstructions": "Follow the output format specified in the base instructions. Use the provided context. Do not use tools or inspect local files."}
 	if web {

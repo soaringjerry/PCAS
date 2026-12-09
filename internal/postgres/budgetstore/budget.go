@@ -130,6 +130,55 @@ func SpentSinceTx(ctx context.Context, tx pgx.Tx, owner memory.ID, start time.Ti
 	return spent, err
 }
 
+// BreakdownSinceTx splits the owner's daily spending into settled pay-per-use
+// API cost, settled subscription accounting estimate, held reservations, and
+// prompt cache savings using the same settled definition as DayActivity.
+func BreakdownSinceTx(ctx context.Context, tx pgx.Tx, owner memory.ID, start time.Time, total float64, subscriptionIDs []string) (*workspace.BudgetBreakdown, error) {
+	if subscriptionIDs == nil {
+		subscriptionIDs = []string{}
+	}
+	var settled, subSettled, apiSettled, savings float64
+	err := tx.QueryRow(ctx, `WITH settled_calls AS (
+ SELECT c.provider_id,
+        coalesce(u.cost,0)::double precision AS cost,
+        coalesce((to_jsonb(u)->>'cache_savings')::double precision,0) AS savings
+ FROM model_calls c
+ LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
+ WHERE c.owner_id=$1 AND c.created_at>=$2 AND c.accounting_state='settled'
+), unlinked_usage AS (
+ SELECT coalesce(u.agent_id,'') AS provider_id,
+        u.cost::double precision AS cost,
+        coalesce((to_jsonb(u)->>'cache_savings')::double precision,0) AS savings
+ FROM model_usage u
+ WHERE u.owner_id=$1 AND u.at>=$2
+   AND NOT EXISTS (SELECT 1 FROM model_calls c WHERE c.owner_id=u.owner_id AND c.usage_id=u.id)
+), all_settled AS (
+ SELECT provider_id,cost,savings FROM settled_calls
+ UNION ALL
+ SELECT provider_id,cost,savings FROM unlinked_usage
+)
+SELECT coalesce(sum(cost),0),
+       coalesce(sum(cost) FILTER (WHERE provider_id=ANY($3::text[])),0),
+       coalesce(sum(cost) FILTER (WHERE NOT (provider_id=ANY($3::text[]))),0),
+       coalesce(sum(savings),0)
+FROM all_settled`, string(owner), start, subscriptionIDs).Scan(&settled, &subSettled, &apiSettled, &savings)
+	if err != nil {
+		return nil, err
+	}
+	held := total - settled
+	if held < 1e-9 {
+		held = 0
+	}
+	return &workspace.BudgetBreakdown{
+		Total:           total,
+		Settled:         settled,
+		Held:            held,
+		APISettled:      apiSettled,
+		SubscriptionEst: subSettled,
+		CacheSavings:    savings,
+	}, nil
+}
+
 // BudgetUtilization returns the owner's current daily spending fraction (spent / dailyBudget),
 // or 0 if budget is unset or unreadable. Used by the model auto-router for budget-aware downgrade.
 func (s *Budgets) BudgetUtilization(ctx context.Context, owner memory.ID) float64 {

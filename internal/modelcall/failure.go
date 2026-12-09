@@ -3,6 +3,7 @@ package modelcall
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 )
@@ -14,6 +15,7 @@ type FailureDetails struct {
 	Codex          *ai.CodexError `json:"codex,omitempty"`
 	HTTPStatus     int            `json:"httpStatus,omitempty"`
 	OutcomeUnknown bool           `json:"outcomeUnknown,omitempty"`
+	RetryAfterSec  int            `json:"retryAfterSec,omitempty"`
 }
 
 func failureDetails(err error) *FailureDetails {
@@ -34,6 +36,9 @@ func failureDetails(err error) *FailureDetails {
 			out.HTTPStatus = provider.HTTPStatus
 		}
 		out.OutcomeUnknown = provider.OutcomeUnknown
+		if provider.RetryAfter > 0 {
+			out.RetryAfterSec = int(provider.RetryAfter.Seconds())
+		}
 	}
 	return out
 }
@@ -54,8 +59,8 @@ func (d *FailureDetails) cause() error {
 		safe.Cause = cancellation
 		return safe
 	}
-	if d.HTTPStatus != 0 || d.OutcomeUnknown {
-		return &ai.ProviderError{HTTPStatus: d.HTTPStatus, OutcomeUnknown: d.OutcomeUnknown, Cause: cancellation}
+	if d.HTTPStatus != 0 || d.OutcomeUnknown || d.RetryAfterSec > 0 {
+		return &ai.ProviderError{HTTPStatus: d.HTTPStatus, OutcomeUnknown: d.OutcomeUnknown, RetryAfter: time.Duration(d.RetryAfterSec) * time.Second, Cause: cancellation}
 	}
 	return cancellation
 }

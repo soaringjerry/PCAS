@@ -205,10 +205,22 @@ test('a refused setting stays as it was and says so beside the switch', async ({
 })
 
 test('the budget and the daily count save where they are changed', async ({ page }) => {
-  const m = await mock(page)
+  const m = await mock(page, {
+    ...workspace(),
+    budgetBreakdown: {
+      total: 3.4,
+      settled: 2.9,
+      held: 0.5,
+      apiSettled: 0.4,
+      subscriptionEst: 2.5,
+      cacheSavings: 0.12,
+    },
+  })
   await page.goto('/settings?tab=models')
   const budget = page.locator('.budget')
   await expect(budget).toContainText('今天已用和已预留 ¥3.40，按你填的单价估算，不是供应商账单。')
+  await expect(budget).toContainText('按量 API ¥0.40 · 订阅折算 ¥2.50 · 预留未结算 ¥0.50 · 缓存省 ¥0.12')
+  await expect(budget).toContainText('按量 API 与订阅通道折算值均计入此保护上限')
   await budget.getByRole('button', { name: '增加' }).click()
   await expect(budget.getByRole('status')).toHaveText('已保存')
   expect(m.commands.at(-1)).toMatchObject({ type: 'updateSettings', patch: { dailyBudget: 11 } })

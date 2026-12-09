@@ -16,11 +16,32 @@ import (
 var (
 	ErrNotConfigured           = errors.New("provider_not_configured")
 	ErrNotAvailable            = errors.New("provider_unavailable")
+	ErrRateLimited             = errors.New("provider_rate_limited")
 	ErrOutcomeUnknown          = errors.New("provider_outcome_unknown")
 	ErrRetryExhausted          = errors.New("provider_recovery_exhausted")
 	ErrRecoveryBudgetExhausted = errors.New("provider_recovery_budget_exhausted")
 	ErrNotApplicable           = errors.New("paid_result_not_applicable")
 )
+
+// RateLimitError signals that a background call was deferred before submission
+// due to an active provider cooldown or subscription quota headroom guard.
+type RateLimitError struct {
+	Until time.Time
+}
+
+func (e *RateLimitError) Error() string { return ErrRateLimited.Error() }
+
+func (e *RateLimitError) Is(target error) bool { return target == ErrRateLimited }
+
+type rateLimitedProviders interface {
+	PrepareBackgroundCall(context.Context, ai.Provider) (time.Time, error)
+	RecordCallSuccess(string)
+	RecordRateLimit(context.Context, ai.Provider, error) time.Time
+}
+
+type backgroundPolicy interface {
+	IsBackgroundJob() bool
+}
 
 // Policy is the execution policy that the journal applies to a call: a leased
 // background job or an admitted interactive execution. The gateway carries it
@@ -96,6 +117,7 @@ type PaidResult struct {
 	CallErrorCode     string          `json:"callErrorCode,omitempty"`
 	ErrorDetail       string          `json:"-"`
 	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
+	RetryUntil        time.Time       `json:"-"`
 	NotApplicable     bool            `json:"notApplicable,omitempty"`
 	ReservedCost      float64         `json:"reservedCost,omitempty"`
 	Searches          []string        `json:"searches,omitempty"`
@@ -173,12 +195,14 @@ type Failure struct {
 	Details      *FailureDetails
 	ReservedCost float64
 	Reservation  string
+	RetryUntil   time.Time
 }
 
 func (e *Failure) Error() string { return e.Code }
 
 func (e *Failure) Is(target error) bool {
-	return target == ErrOutcomeUnknown && e.Code == ErrOutcomeUnknown.Error()
+	return (target == ErrOutcomeUnknown && e.Code == ErrOutcomeUnknown.Error()) ||
+		(target == ErrRateLimited && e.Code == ErrRateLimited.Error())
 }
 
 func (e *Failure) Unwrap() error { return e.Details.cause() }
@@ -281,6 +305,17 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		if !g.providers.Available(provider.ID) {
 			return nil, ErrNotAvailable
 		}
+		if bp, ok := request.Policy.(backgroundPolicy); ok && bp.IsBackgroundJob() {
+			if rl, ok := g.providers.(rateLimitedProviders); ok {
+				cooldownUntil, err := rl.PrepareBackgroundCall(ctx, provider)
+				if err != nil {
+					return nil, err
+				}
+				if !cooldownUntil.IsZero() {
+					return nil, &RateLimitError{Until: cooldownUntil}
+				}
+			}
+		}
 		mode := ai.GenerationMode{Search: request.Search, Schema: request.Schema.Bytes()}
 		request.Unsupported = nil
 		if request.ModeFallback {
@@ -330,14 +365,35 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated
 		saved.Cost = result.Cost
-		if callErr != nil {
+		if callErr == nil {
+			if rl, ok := g.providers.(rateLimitedProviders); ok {
+				rl.RecordCallSuccess(provider.ID)
+			}
+		} else {
 			saved.ErrorDetail = callErr.Error()
 			saved.FailureDetails = failureDetails(callErr)
 			saved.CallErrorCode = "model_call_failed"
 			if errors.Is(callErr, memory.ErrUnavailable) {
 				saved.CallErrorCode = "provider_unavailable"
 			}
-			if OutcomeUnknown(callErr) {
+			if ai.IsRateLimited(callErr) {
+				saved.CallErrorCode = ErrRateLimited.Error()
+				until := time.Now().Add(time.Minute)
+				if rl, ok := g.providers.(rateLimitedProviders); ok {
+					until = rl.RecordRateLimit(ctx, provider, callErr)
+				} else if retryAfter := ai.RetryAfterDuration(callErr); retryAfter > 0 {
+					until = time.Now().Add(retryAfter)
+				}
+				saved.RetryUntil = until
+				if sec := int(time.Until(until).Seconds()); sec > 0 {
+					saved.FailureDetails.RetryAfterSec = sec
+				}
+				if saved.InputTokens == 0 && saved.OutputTokens == 0 {
+					saved.Cost = 0
+					saved.CacheSavings = 0
+					saved.CostEstimated = false
+				}
+			} else if OutcomeUnknown(callErr) {
 				saved.CallErrorCode = ErrOutcomeUnknown.Error()
 			}
 		}
@@ -352,7 +408,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		if err := g.results.Forget(ctx, request, saved); err != nil {
 			return nil, err
 		}
-		return nil, &Failure{Code: saved.CallErrorCode, InvocationID: saved.InvocationID, Details: saved.FailureDetails, ReservedCost: saved.ReservedCost, Reservation: saved.Reservation}
+		return nil, &Failure{Code: saved.CallErrorCode, InvocationID: saved.InvocationID, Details: saved.FailureDetails, ReservedCost: saved.ReservedCost, Reservation: saved.Reservation, RetryUntil: saved.RetryUntil}
 	}
 	if saved.NotApplicable {
 		return nil, ErrNotApplicable
@@ -390,9 +446,11 @@ func finishAccounting(ctx context.Context, accounting Accounting, journal Journa
 	failed := func(err error) error {
 		return errors.Join(err, journal.AccountingState(ctx, request, saved, "failed"))
 	}
-	// An unavailable adapter made no invocation. All other attempts retain
-	// returned or partial usage even if their output cannot be applied.
-	if saved.CallErrorCode != "provider_unavailable" {
+	// An unavailable adapter or zero-usage rate-limit rejection made no billed
+	// inference. All other attempts retain returned or partial usage.
+	skipRecord := saved.CallErrorCode == "provider_unavailable" ||
+		(saved.CallErrorCode == ErrRateLimited.Error() && saved.InputTokens == 0 && saved.OutputTokens == 0)
+	if !skipRecord {
 		if err := accounting.Record(ctx, request, saved); err != nil {
 			return failed(err)
 		}
@@ -407,6 +465,9 @@ func finishAccounting(ctx context.Context, accounting Accounting, journal Journa
 func OutcomeUnknown(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return true
+	}
+	if ai.IsRateLimited(err) {
+		return false
 	}
 	var providerErr *ai.ProviderError
 	if errors.As(err, &providerErr) {

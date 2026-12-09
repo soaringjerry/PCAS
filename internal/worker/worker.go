@@ -39,6 +39,11 @@ type Job struct {
 // CallPolicy marks a leased job as the execution policy of a model call.
 func (Job) CallPolicy() {}
 
+// IsBackgroundJob identifies a queued background job so the model gateway can
+// apply background pacing and proactive subscription quota headroom without
+// affecting interactive foreground turns.
+func (Job) IsBackgroundJob() bool { return true }
+
 type Queue interface {
 	Claim(context.Context, time.Duration) (*Job, error)
 	Block(context.Context, Job, string) error

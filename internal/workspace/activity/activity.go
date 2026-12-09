@@ -38,6 +38,8 @@ func JobProblem(code string) string {
 		return "还没配置处理它的模型"
 	case "provider_unavailable":
 		return "模型通道暂时不可用；稍后会自动再试，若已停住请检查连接后点重试"
+	case "provider_rate_limited":
+		return "模型触发限流或配额保护，已自动冷却排队等待"
 	case "budget_deferred":
 		return "今天的预算已用完，明天会继续；需要现在处理可提高每日预算"
 	case "archive_redacted", "source_unavailable":

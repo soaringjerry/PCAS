@@ -109,7 +109,7 @@ func startModePatch(r modelcall.Request) map[string]any {
 	return mode
 }
 
-func classifyCallOutcome(saved *modelcall.PaidResult) (outcome string, usageComplete bool, providerUnavailable bool) {
+func classifyCallOutcome(saved *modelcall.PaidResult) (outcome string, usageComplete bool, noUsage bool) {
 	outcome = "returned"
 	if saved.CallErrorCode != "" {
 		outcome = "failed"
@@ -117,7 +117,9 @@ func classifyCallOutcome(saved *modelcall.PaidResult) (outcome string, usageComp
 	if saved.CallErrorCode == modelcall.ErrOutcomeUnknown.Error() {
 		outcome = "unknown"
 	}
-	return outcome, outcome != "unknown", saved.CallErrorCode == "provider_unavailable"
+	noUsage = saved.CallErrorCode == "provider_unavailable" ||
+		(saved.CallErrorCode == modelcall.ErrRateLimited.Error() && saved.InputTokens == 0 && saved.OutputTokens == 0)
+	return outcome, outcome != "unknown", noUsage
 }
 
 func settleCost(saved *modelcall.PaidResult, held float64) float64 {

@@ -452,12 +452,22 @@ export interface Organize {
   version: number
 }
 
+export interface BudgetBreakdown {
+  total: number
+  settled: number
+  held: number
+  apiSettled: number
+  subscriptionEst: number
+  cacheSavings: number
+}
+
 export interface State {
   organize?: Organize
   /** All memories there are; `memories` holds only the 200 most recently updated. */
   memoryTotal?: number
   notices: Notice[]
   budgetUsage: number
+  budgetBreakdown?: BudgetBreakdown
   revision: number
   /** Moves only when a memory, its groups or its names change. Absent on an older server. */
   memoryRevision?: number

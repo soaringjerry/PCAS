@@ -402,11 +402,20 @@ type Organize struct {
 	Total   int `json:"total"`
 	Version int `json:"version"`
 }
+type BudgetBreakdown struct {
+	Total           float64 `json:"total"`
+	Settled         float64 `json:"settled"`
+	Held            float64 `json:"held"`
+	APISettled      float64 `json:"apiSettled"`
+	SubscriptionEst float64 `json:"subscriptionEst"`
+	CacheSavings    float64 `json:"cacheSavings"`
+}
 type State struct {
 	Organize         Organize            `json:"organize"`
 	MemoryTotal      int                 `json:"memoryTotal"`
 	Notices          []Notice            `json:"notices"`
 	BudgetUsage      float64             `json:"budgetUsage"`
+	BudgetBreakdown  *BudgetBreakdown    `json:"budgetBreakdown,omitempty"`
 	Version          int                 `json:"version"`
 	Revision         int64               `json:"revision"`
 	SnapshotRevision int64               `json:"-"`

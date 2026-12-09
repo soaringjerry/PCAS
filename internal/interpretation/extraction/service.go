@@ -100,7 +100,7 @@ type Service struct {
 func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 	defer func() {
 		var failure *worker.JobError
-		if errors.As(err, &failure) && failure.Code != "budget_deferred" && (!failure.Retry || job.Attempts >= s.MaxAttempts) {
+		if errors.As(err, &failure) && failure.Code != "budget_deferred" && failure.Code != "provider_rate_limited" && !(failure.NoAttempt && !failure.Until.IsZero()) && (!failure.Retry || job.Attempts >= s.MaxAttempts) {
 			if persistErr := s.Store.Failed(ctx, job); persistErr != nil {
 				err = persistErr
 			}

@@ -8,12 +8,10 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronUp,
-  Clock,
   Copy,
   Ellipsis,
   FileText,
   Flame,
-  Folder,
   Lightbulb,
   Pencil,
   Plus,
@@ -21,8 +19,10 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
-import { DateTimePicker, Popover, Select } from '../components/controls'
+import { Popover } from '../components/controls'
 import { DocVersions } from '../components/DocVersions'
+import { DossierSheet, OriginLine, useItemDossier } from '../components/DossierSheet'
+import { FactPopover, type ActiveFactEditor, type FactEditorKind } from '../components/FactPopover'
 import { ConfirmModal } from '../components/Overlay'
 import { PlanTimeline } from '../components/PlanTimeline'
 import { SaveMark, type SaveState } from '../components/ui'
@@ -30,15 +30,15 @@ import { Markdown } from '../components/Markdown'
 import { Secretary } from '../components/Secretary'
 import { StatusBlock } from '../components/StatusBlock'
 import { StudioFiles } from '../components/StudioFiles'
-import { TaskDossierCard } from '../components/TaskDossierCard'
 import { parseChecklist } from '../domain/agent'
 import { newId } from '../domain/ids'
 import { projectStatusLabel, taskStatusLabel } from '../domain/labels'
 import { ongoingLine, urgentLine, type LineItem } from '../domain/lines'
 import { effortText } from '../domain/studio'
+import type { RoleBadgeData, TaskDossier } from '../domain/team'
 import { findThing, isOpenTask, thingProjectId, thingTitle, type Thing } from '../domain/things'
 import { clockTime, dayOffset, formatAgo, formatShortWhen } from '../domain/time'
-import type { Doc, ProjectStatus, Run, Task, TaskStatus } from '../domain/types'
+import type { Doc, Run, Task } from '../domain/types'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
@@ -76,61 +76,137 @@ const ideaStatusText = { active: '想法', awakened: '刚被唤醒', shelved: '�
 type Fact = {
   text: string
   tone?: 'late' | 'owed'
-  /** The sentence this fact starts in the secretary's input; without one it is only read. */
+  /** Editor opened on click (direct control + "或者跟秘书说 ›" fallback). */
+  editor?: FactEditorKind
+  editorTitle?: string
+  hint?: string
+  /** The sentence this fact starts in the secretary's input. */
   say?: string
-  /** Something the thing does not have yet, offered as a next step. */
+  /** Compact "+ 设置" trigger for unset optional properties. */
   add?: boolean
   /** Where the fact is decided, when that is not this page. */
   to?: string
 }
 
-/** What is known about a thing, and for an open task what could still be set. */
+/** Single unified property bar for a thing (replaces duplicate right-rail controls). */
 function facts(state: ReturnType<typeof useStore>['state'], thing: Thing): Fact[] {
   const timezone = state.settings.timezone ?? 'UTC'
   const project = state.projects.find((p) => p.id === thingProjectId(thing))?.name
-  const inProject: Fact[] = project ? [{ text: project, say: '把这件事挪到项目：' }] : []
+  const inProject: Fact[] = project
+    ? [{ text: project, editor: 'project', editorTitle: '归属项目', say: '把这件事挪到项目：' }]
+    : []
   if (thing.kind === 'task') {
     const t = thing.item
     const open = isOpenTask(t)
     const remind = state.settings.followUps ? reminderAt(t) : undefined
     const late = t.due && open && new Date(t.due).getTime() < Date.now()
+    const hasMoreToSet =
+      open &&
+      (!t.due || (!remind && state.settings.followUps) || (!project && state.projects.length > 0) || !t.urgent)
     return [
-      { text: t.status === 'waiting' && t.waitingFor ? `在等${t.waitingFor}` : taskStatusLabel[t.status].text, say: '把状态改成：' },
-      ...(t.due ? [{ text: `${formatShortWhen(t.due, timezone)} 截止`, tone: late ? ('late' as const) : undefined, say: '把截止时间改到：' }] : []),
-      // How much work it is and the day to start by come from the plan; the figure is changed by saying so.
-      ...(t.estimatedHours != null ? [{ text: effortText(t.estimatedHours), say: '这件事的工作量改成：' }] : []),
+      {
+        text: t.status === 'waiting' && t.waitingFor ? `在等${t.waitingFor}` : taskStatusLabel[t.status].text,
+        editor: 'status',
+        editorTitle: '任务状态',
+        say: '把状态改成：',
+      },
+      ...(t.due
+        ? [
+            {
+              text: `${formatShortWhen(t.due, timezone)} 截止`,
+              tone: late ? ('late' as const) : undefined,
+              editor: 'due' as const,
+              editorTitle: '截止时间',
+              say: '把截止时间改到：',
+            },
+          ]
+        : []),
+      ...(t.estimatedHours != null
+        ? [
+            {
+              text: effortText(t.estimatedHours),
+              editor: 'secretary' as const,
+              editorTitle: '调整工作量估算',
+              hint: '工作量估算会影响建议开工日，说一句新的时长即可更新。',
+              say: '这件事的工作量改成：',
+            },
+          ]
+        : []),
       ...(open && t.startDate ? [{ text: `${Number(t.startDate.slice(5, 7))}月${Number(t.startDate.slice(8, 10))}日 开工` }] : []),
       ...inProject,
-      ...(remind ? [{ text: `${t.due && dayOffset(remind, timezone) === dayOffset(t.due, timezone) ? clockTime(remind, timezone) : formatShortWhen(remind, timezone)} 提醒`, say: '把提醒改到：' }] : []),
+      ...(remind
+        ? [
+            {
+              text: `${t.due && dayOffset(remind, timezone) === dayOffset(t.due, timezone) ? clockTime(remind, timezone) : formatShortWhen(remind, timezone)} 提醒`,
+              editor: 'secretary' as const,
+              editorTitle: '调整提醒时间',
+              hint: '提醒由秘书按你的时区设置触发时间。',
+              say: '把提醒改到：',
+            },
+          ]
+        : []),
       ...(t.owedTo ? [{ text: `${t.owedTo.who}在等你`, tone: 'owed' as const }] : []),
-      ...(open && t.urgent ? [{ text: '尽快', tone: 'owed' as const, say: '这件事不急了' }] : []),
-      ...(open && !t.due ? [{ text: '定个截止时间', add: true, say: '截止时间定在：' }] : []),
-      ...(open && !remind && state.settings.followUps ? [{ text: '加个提醒', add: true, say: '到这个时间提醒我：' }] : []),
+      ...(open && t.urgent
+        ? [{ text: '尽快', tone: 'owed' as const, editor: 'urgent' as const, editorTitle: '紧急程度', say: '这件事不急了' }]
+        : []),
       ...(open && !state.settings.followUps && reminderAt(t) ? [{ text: '提醒已在设置里停了', to: '/settings' }] : []),
-      ...(open && !project && state.projects.length > 0 ? [{ text: '归到项目', add: true, say: '把这件事归到项目：' }] : []),
-      ...(open && !t.urgent ? [{ text: '标成尽快', add: true, say: '这件事要尽快' }] : []),
+      ...(hasMoreToSet ? [{ text: '＋ 设置', add: true, editor: 'more' as const, editorTitle: '补充设置' }] : []),
     ]
   }
-  if (thing.kind === 'idea') return [{ text: ideaStatusText[thing.item.status] }, ...inProject]
+  if (thing.kind === 'idea') {
+    const canAssignProject = !project && state.projects.length > 0
+    return [
+      { text: ideaStatusText[thing.item.status] },
+      ...inProject,
+      ...(canAssignProject ? [{ text: '归到项目', add: true, editor: 'project' as const, editorTitle: '归属项目', say: '把这件事归到项目：' }] : []),
+    ]
+  }
   const p = thing.item
   const open = state.tasks.filter((t) => t.projectId === p.id && isOpenTask(t)).length
-  // Where the project stands is the status block's to say; it is not a fact to edit here.
-  return [{ text: projectStatusLabel[p.status].text, say: '把这个项目的状态改成：' }, ...(open ? [{ text: `${open} 件没做完` }] : [])]
+  return [
+    { text: projectStatusLabel[p.status].text, editor: 'status', editorTitle: '项目阶段', say: '把这个项目的状态改成：' },
+    ...(open ? [{ text: `${open} 件没做完` }] : []),
+  ]
 }
 
-/** Status, due time, reminder and project are changed by saying so: each one starts its own sentence. */
+/** Single unified property bar: click any pill to edit directly (desktop Popover / mobile drawer), with a "或者跟秘书说" fallback. */
 function InfoLine({ thing }: { thing: Thing }) {
   const { state } = useStore()
-  const { prefill } = useShell()
+  const [active, setActive] = useState<{ index: number; editor: ActiveFactEditor } | null>(null)
+  const anchorRef = useRef<HTMLElement | null>(null)
+  const list = facts(state, thing)
+
   return (
-    <div className="info-line" role="group" aria-label="这件事的情况，点一项就跟秘书说怎么改">
-      {facts(state, thing).map((f, i) =>
+    <div className="info-line" role="group" aria-label="属性与快捷设置">
+      {list.map((f, i) =>
         f.to ? (
           <Link key={i} to={f.to} className="fact off">
             {f.text}
           </Link>
-        ) : f.say ? (
-          <button key={i} type="button" className={`fact${f.add ? ' add' : ''}${f.tone ? ` ${f.tone}` : ''}`} title="点一下，跟秘书说怎么改" onClick={() => prefill(thing.id, f.say!)}>
+        ) : f.editor ? (
+          <button
+            key={i}
+            type="button"
+            className={`fact${f.add ? ' add' : ''}${f.tone ? ` ${f.tone}` : ''}${active?.index === i ? ' open' : ''}`}
+            aria-expanded={active?.index === i}
+            title="点一下直接修改，或交给秘书"
+            onClick={(e) => {
+              if (active?.index === i) {
+                setActive(null)
+                return
+              }
+              anchorRef.current = e.currentTarget
+              setActive({
+                index: i,
+                editor: {
+                  kind: f.editor!,
+                  title: f.editorTitle || f.text,
+                  say: f.say,
+                  hint: f.hint,
+                },
+              })
+            }}
+          >
             {f.text}
           </button>
         ) : (
@@ -138,6 +214,15 @@ function InfoLine({ thing }: { thing: Thing }) {
             {f.text}
           </span>
         ),
+      )}
+      {active && (
+        <FactPopover
+          key={`${thing.id}-${active.index}-${active.editor.kind}`}
+          thing={thing}
+          editor={active.editor}
+          anchor={anchorRef}
+          onClose={() => setActive(null)}
+        />
       )}
     </div>
   )
@@ -225,7 +310,15 @@ function Unsaved({ what, onRetry, onRevert }: { what: string; onRetry: () => voi
   )
 }
 
-function Header({ thing }: { thing: Thing }) {
+function Header({
+  thing,
+  dossier,
+  onOpenDossier,
+}: {
+  thing: Thing
+  dossier: TaskDossier | null
+  onOpenDossier: () => void
+}) {
   const { state, dispatch } = useStore()
   const { draft, prefill, registerSlash } = useShell()
   const project = state.projects.find((p) => p.id === thingProjectId(thing))
@@ -347,6 +440,7 @@ function Header({ thing }: { thing: Thing }) {
         />
       )}
       <InfoLine thing={thing} />
+      <OriginLine dossier={dossier} onOpenDossier={onOpenDossier} />
       {showRichPreview ? (
         <div className={`thing-notes-rich${richExpanded ? ' expanded' : ''}`}>
           <div className="thing-notes-rich-body">
@@ -422,311 +516,7 @@ function Header({ thing }: { thing: Thing }) {
   )
 }
 
-/* ---------- Right Workspace Rail: Instant Controls & Assets ---------- */
-
-const TASK_STATUS_OPTIONS: { value: TaskStatus; label: string }[] = [
-  { value: 'todo', label: '待办' },
-  { value: 'doing', label: '进行中' },
-  { value: 'waiting', label: '在等' },
-  { value: 'done', label: '已完成' },
-  { value: 'cancelled', label: '已取消' },
-]
-
-const PROJECT_STATUS_OPTIONS: { value: ProjectStatus; label: string }[] = [
-  { value: 'active', label: '进行中' },
-  { value: 'paused', label: '暂停' },
-  { value: 'done', label: '已完成' },
-]
-
-function TaskControls({ task }: { task: Task }) {
-  const { state, dispatchUndoable } = useStore()
-  const open = isOpenTask(task)
-  const checkTotal = task.checklist.length
-  const checkDone = task.checklist.filter((c) => c.done).length
-  const checkPct = checkTotal > 0 ? Math.round((checkDone / checkTotal) * 100) : 0
-
-  const projectOptions = [
-    { value: '', label: '未归入项目' },
-    ...state.projects.map((p) => ({ value: p.id, label: p.name })),
-  ]
-
-  return (
-    <div className="rail-card" aria-label="快捷控制">
-      <div className="rail-card-title">快捷控制</div>
-
-      <div className="rail-field">
-        <span className="rail-label">推进阶段</span>
-        <div className="rail-pills" role="group" aria-label="切换任务阶段">
-          {TASK_STATUS_OPTIONS.map((opt) => {
-            const on = task.status === opt.value
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                className={`rail-pill${on ? ` on tone-${opt.value}` : ''}`}
-                aria-pressed={on}
-                onClick={() => {
-                  if (on) return
-                  void dispatchUndoable(
-                    { type: 'setTaskStatus', id: task.id, status: opt.value },
-                    `已改为「${opt.label}」`,
-                  )
-                }}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      {open && (
-        <div className="rail-field">
-          <span className="rail-label">紧急程度</span>
-          <button
-            type="button"
-            className={`rail-toggle${task.urgent ? ' on' : ''}`}
-            aria-pressed={Boolean(task.urgent)}
-            onClick={() =>
-              void dispatchUndoable(
-                {
-                  type: 'updateTask',
-                  id: task.id,
-                  patch: { urgent: !task.urgent },
-                  summary: task.urgent ? '取消了尽快标记' : '标为尽快处理',
-                },
-                task.urgent ? '已取消尽快' : '已标为尽快',
-              )
-            }
-          >
-            <Flame size={14} aria-hidden />
-            {task.urgent ? '已标尽快（点击取消）' : '标为尽快处理'}
-          </button>
-        </div>
-      )}
-
-      <div className="rail-field">
-        <span className="rail-label">到期时间</span>
-        <div className="rail-due-row">
-          <DateTimePicker
-            label="设定到期时间"
-            variant="field"
-            placeholder="设定日期与时间"
-            value={task.due}
-            onChange={(due) =>
-              void dispatchUndoable(
-                {
-                  type: 'updateTask',
-                  id: task.id,
-                  patch: { due: due ?? undefined },
-                  summary: due ? '修改了截止时间' : '清除了截止时间',
-                },
-                due ? '已更新到期时间' : '已清除到期时间',
-              )
-            }
-          />
-        </div>
-        {open && task.due && (
-          <div className="rail-defer-row">
-            <span className="rail-defer-hint">
-              <Clock size={12} aria-hidden />
-              快速顺延
-            </span>
-            {[
-              { days: 1, label: '+1 天' },
-              { days: 3, label: '+3 天' },
-              { days: 7, label: '+1 周' },
-            ].map((d) => (
-              <button
-                key={d.days}
-                type="button"
-                className="rail-micro-btn"
-                onClick={() => void dispatchUndoable({ type: 'deferTask', id: task.id, days: d.days }, `已顺延 ${d.days} 天`)}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-        )}
-      </div>
-
-      {state.projects.length > 0 && (
-        <div className="rail-field">
-          <span className="rail-label">归属项目</span>
-          <Select
-            label="归属位置"
-            variant="field"
-            icon={<Folder size={13} />}
-            value={task.projectId ?? ''}
-            options={projectOptions}
-            onChange={(projectId) =>
-              void dispatchUndoable(
-                { type: 'moveThing', id: task.id, projectId: projectId || undefined },
-                projectId ? '已移入项目' : '已移出项目',
-              )
-            }
-          />
-        </div>
-      )}
-
-      {checkTotal > 0 && (
-        <div className="rail-field">
-          <div className="rail-progress-head">
-            <span className="rail-label">子任务进度</span>
-            <span className="rail-progress-num">
-              {checkDone}/{checkTotal} · {checkPct}%
-            </span>
-          </div>
-          <div className="rail-progress-track" role="progressbar" aria-valuenow={checkPct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="rail-progress-fill" style={{ width: `${checkPct}%` }} />
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function ProjectControls({ projectId }: { projectId: string }) {
-  const { state, dispatchUndoable } = useStore()
-  const project = state.projects.find((p) => p.id === projectId)
-  if (!project) return null
-
-  const projectTasks = state.tasks.filter((t) => t.projectId === projectId && t.status !== 'cancelled')
-  const openCount = projectTasks.filter((t) => isOpenTask(t)).length
-  const doneCount = projectTasks.filter((t) => t.status === 'done').length
-  const totalCount = openCount + doneCount
-  const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0
-  const docCount = state.docs.filter((d) => d.thingId === projectId).length
-  const ideaCount = state.ideas.filter((i) => i.projectId === projectId && i.status !== 'dropped').length
-
-  return (
-    <div className="rail-card" aria-label="项目控制台">
-      <div className="rail-card-title">项目控制台</div>
-
-      <div className="rail-field">
-        <span className="rail-label">推进阶段</span>
-        <div className="rail-pills" role="group" aria-label="切换项目阶段">
-          {PROJECT_STATUS_OPTIONS.map((opt) => {
-            const on = project.status === opt.value
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                className={`rail-pill${on ? ` on tone-${opt.value}` : ''}`}
-                aria-pressed={on}
-                onClick={() => {
-                  if (on) return
-                  void dispatchUndoable(
-                    { type: 'updateProject', id: project.id, patch: { status: opt.value } },
-                    `已改为「${opt.label}」`,
-                  )
-                }}
-              >
-                {opt.label}
-              </button>
-            )
-          })}
-        </div>
-      </div>
-
-      <div className="rail-kpi-grid">
-        <div className="rail-kpi">
-          <span className="rail-kpi-val">{openCount}</span>
-          <span className="rail-kpi-lbl">待办</span>
-        </div>
-        <div className="rail-kpi">
-          <span className="rail-kpi-val">{doneCount}</span>
-          <span className="rail-kpi-lbl">已完成</span>
-        </div>
-        <div className="rail-kpi">
-          <span className="rail-kpi-val">{docCount}</span>
-          <span className="rail-kpi-lbl">文档</span>
-        </div>
-        <div className="rail-kpi">
-          <span className="rail-kpi-val">{ideaCount}</span>
-          <span className="rail-kpi-lbl">想法</span>
-        </div>
-      </div>
-
-      {totalCount > 0 && (
-        <div className="rail-field">
-          <div className="rail-progress-head">
-            <span className="rail-label">任务完成率</span>
-            <span className="rail-progress-num">{pct}%</span>
-          </div>
-          <div className="rail-progress-track" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-            <div className="rail-progress-fill" style={{ width: `${pct}%` }} />
-          </div>
-        </div>
-      )}
-
-      <Link className="rail-link-btn" to={`/library?q=${encodeURIComponent(project.name)}`}>
-        <BookOpen size={14} aria-hidden />
-        <span>在资料库查相关记忆</span>
-        <ArrowRight size={13} aria-hidden />
-      </Link>
-    </div>
-  )
-}
-
-function IdeaControls({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
-  const { state, dispatchUndoable } = useStore()
-  const idea = thing.item
-  const canAct = idea.status === 'active' || idea.status === 'awakened' || idea.status === 'shelved'
-  const projectOptions = [
-    { value: '', label: '未归入项目' },
-    ...state.projects.map((p) => ({ value: p.id, label: p.name })),
-  ]
-
-  return (
-    <div className="rail-card" aria-label="快捷控制">
-      <div className="rail-card-title">想法推进</div>
-      {canAct && (
-        <div className="rail-idea-actions">
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={() => void dispatchUndoable({ type: 'ideaPromote', id: idea.id }, '已转为待办')}
-          >
-            转为待办
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void dispatchUndoable({ type: 'ideaSnooze', id: idea.id, days: 7 }, '好，延后一周')}
-          >
-            延后 7 天
-          </button>
-          <button
-            type="button"
-            className="btn btn-quiet btn-sm"
-            onClick={() => void dispatchUndoable({ type: 'ideaDrop', id: idea.id }, '已标为不做')}
-          >
-            不再推进
-          </button>
-        </div>
-      )}
-      {state.projects.length > 0 && (
-        <div className="rail-field">
-          <span className="rail-label">归属项目</span>
-          <Select
-            label="归属位置"
-            variant="field"
-            icon={<Folder size={13} />}
-            value={idea.projectId ?? ''}
-            options={projectOptions}
-            onChange={(projectId) =>
-              void dispatchUndoable(
-                { type: 'moveThing', id: idea.id, projectId: projectId || undefined },
-                projectId ? '已移入项目' : '已移出项目',
-              )
-            }
-          />
-        </div>
-      )}
-    </div>
-  )
-}
+/* ---------- Right Workspace Rail: Quick Delegation & Project Assets ---------- */
 
 function ThingRail({ thing }: { thing: Thing }) {
   const { prefill } = useShell()
@@ -750,15 +540,11 @@ function ThingRail({ thing }: { thing: Thing }) {
 
   return (
     <aside className="thing-rail">
-      {thing.kind === 'task' && <TaskControls task={thing.item} />}
-      {thing.kind === 'project' && <ProjectControls projectId={thing.id} />}
-      {thing.kind === 'idea' && <IdeaControls thing={thing} />}
-
       <div className="rail-card" role="group" aria-label="快捷交办">
         <div className="rail-card-head">
           <span className="rail-card-title">
             <Sparkles size={13} aria-hidden />
-            让秘书帮忙
+            {thing.kind === 'project' ? '让掌门人帮忙' : '让秘书帮忙'}
           </span>
           <span className="thing-kbd-tip">
             按 <kbd>/</kbd> 对话
@@ -772,6 +558,13 @@ function ThingRail({ thing }: { thing: Thing }) {
             </button>
           ))}
         </div>
+        {thing.kind === 'project' && (
+          <Link className="rail-link-btn" to={`/library?q=${encodeURIComponent(thing.item.name)}`}>
+            <BookOpen size={14} aria-hidden />
+            <span>在资料库查相关记忆</span>
+            <ArrowRight size={13} aria-hidden />
+          </Link>
+        )}
       </div>
 
       {thing.kind === 'project' && <StudioFiles itemId={thing.id} />}
@@ -784,6 +577,7 @@ function ThingRail({ thing }: { thing: Thing }) {
 function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
   const { state, dispatchUndoable } = useStore()
   const i = thing.item
+  const canAct = i.status === 'active' || i.status === 'awakened' || i.status === 'shelved'
 
   if (i.status === 'awakened') {
     return (
@@ -797,6 +591,9 @@ function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
             </button>
             <button type="button" onClick={() => dispatchUndoable({ type: 'ideaSnooze', id: i.id, days: 7 }, '好，再放一周')}>
               再放放
+            </button>
+            <button type="button" onClick={() => dispatchUndoable({ type: 'ideaDrop', id: i.id }, '已标为不做')}>
+              不再推进
             </button>
           </div>
         </div>
@@ -816,30 +613,45 @@ function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
     ) : null
   }
 
-  if (i.status !== 'shelved' || i.conditions.length === 0) return null
-  // Conditions are added by saying them to the secretary; here they can only be seen and removed.
   return (
-    <section className="section">
-      <div className="section-label">满足这些条件时，它会自己回来</div>
-      <div className="group">
-        {i.conditions.map((c) => (
-          <div key={c.id} className="check-row">
-            <span className={`cond-mark${c.met ? ' met' : ''}`} aria-hidden>
-              {c.met && <Check size={11} strokeWidth={3} />}
-            </span>
-            <span className={`text${c.met ? ' done' : ''}`}>{c.description}</span>
-            <button
-              type="button"
-              className="btn btn-quiet btn-icon btn-sm del"
-              aria-label={`删掉条件：${c.description}`}
-              onClick={() => dispatchUndoable({ type: 'removeCondition', ideaId: i.id, conditionId: c.id }, '删掉了这个条件')}
-            >
-              <X size={14} />
-            </button>
+    <>
+      {canAct && (
+        <div className="idea-action-bar" role="group" aria-label="想法推进">
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaPromote', id: i.id }, '已转为待办')}>
+            转为待办
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaSnooze', id: i.id, days: 7 }, '好，延后一周')}>
+            延后 7 天
+          </button>
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaDrop', id: i.id }, '已标为不做')}>
+            不再推进
+          </button>
+        </div>
+      )}
+      {i.status === 'shelved' && i.conditions.length > 0 && (
+        <section className="section">
+          <div className="section-label">满足这些条件时，它会自己回来</div>
+          <div className="group">
+            {i.conditions.map((c) => (
+              <div key={c.id} className="check-row">
+                <span className={`cond-mark${c.met ? ' met' : ''}`} aria-hidden>
+                  {c.met && <Check size={11} strokeWidth={3} />}
+                </span>
+                <span className={`text${c.met ? ' done' : ''}`}>{c.description}</span>
+                <button
+                  type="button"
+                  className="btn btn-quiet btn-icon btn-sm del"
+                  aria-label={`删掉条件：${c.description}`}
+                  onClick={() => dispatchUndoable({ type: 'removeCondition', ideaId: i.id, conditionId: c.id }, '删掉了这个条件')}
+                >
+                  <X size={14} />
+                </button>
+              </div>
+            ))}
           </div>
-        ))}
-      </div>
-    </section>
+        </section>
+      )}
+    </>
   )
 }
 
@@ -1587,14 +1399,51 @@ function Activity({ thing }: { thing: Thing }) {
 
 export function ThingPage() {
   const { id = '' } = useParams()
+  const [params, setParams] = useSearchParams()
   const { state } = useStore()
+  const { roster } = useShell()
   const thing = findThing(state, id)
+  const { dossier, refresh } = useItemDossier(id)
   if (!thing) return <NotFound />
+
+  const dossierOpen = params.get('panel') === 'dossier'
+  const openDossier = () => {
+    void refresh()
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        next.set('panel', 'dossier')
+        return next
+      },
+      { replace: true },
+    )
+  }
+  const closeDossier = () => {
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        next.delete('panel')
+        return next
+      },
+      { replace: true },
+    )
+  }
+
+  const speaker: RoleBadgeData | undefined =
+    thing.kind === 'project' && dossier?.shopkeeper
+      ? dossier.shopkeeper
+      : roster?.frontDoor
+        ? {
+            key: roster.frontDoor.key,
+            name: roster.frontDoor.name,
+            title: roster.frontDoor.title,
+            color: roster.frontDoor.badgeColor,
+          }
+        : undefined
 
   return (
     <div className="doc-page thing-page" key={thing.id}>
-      <Header thing={thing} />
-      <TaskDossierCard itemId={thing.id} />
+      <Header thing={thing} dossier={dossier} onOpenDossier={openDossier} />
       {thing.kind === 'project' && <StatusBlock projectId={thing.id} />}
       {thing.kind === 'project' && <PlanTimeline projectId={thing.id} />}
       {thing.kind === 'idea' && <IdeaBanner thing={thing} />}
@@ -1603,7 +1452,10 @@ export function ThingPage() {
       <Docs thing={thing} />
       <Activity thing={thing} />
       <ThingRail thing={thing} />
-      <Secretary thingId={thing.id} variant="latest" />
+      <Secretary thingId={thing.id} variant="latest" speaker={speaker} />
+      {dossierOpen && dossier && (
+        <DossierSheet dossier={dossier} isProject={thing.kind === 'project'} onClose={closeDossier} />
+      )}
     </div>
   )
 }

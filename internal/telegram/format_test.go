@@ -21,18 +21,19 @@ func TestFormatCardsAndLimits(t *testing.T) {
 		{Kind: "unknown", Items: "ignored"},
 	}, Ask: &workspace.DeskAsk{Question: "选哪个？", Options: []string{"一", "二"}}}
 	text, rows := format(turn, "", "Asia/Shanghai")
-	for _, want := range []string{"· 跳过", "（已撤销）", "依据 2 条记录", "example.com", "10-01 15:00 · 过去的计划", "○ 开会 · 10-01 15:00", "选哪个？"} {
+	for _, want := range []string{"· 跳过", "（已撤销）", "依据 2 条记录", "example.com", "<code>10-01 15:00</code> 过去的计划", "<b>开会</b> · <code>10-01 15:00</code>", "❓ <b>选哪个？</b>"} {
 		if !strings.Contains(text, want) {
 			t.Fatal("missing", want, text)
 		}
 	}
-	if len(rows) != 2 || rows[1][0].Data != "a:1" || utf8.RuneCountInString(text) > 4096 {
+	// Short options ("一", "二") are packed cleanly into one 2-column row.
+	if len(rows) != 1 || len(rows[0]) != 2 || rows[0][1].Data != "a:1" || utf8.RuneCountInString(text) > 4096 {
 		t.Fatal(rows)
 	}
 	turn.Cards = []workspace.DeskCard{{Kind: "tasks", Items: []workspace.DeskTaskItem{{Title: strings.Repeat("📚", 10000)}}}}
 	text, _ = format(turn, strings.Repeat("🎤", 5000), "")
-	if utf8.RuneCountInString(text) > 4096 || !utf8.ValidString(text) || !strings.HasSuffix(text, "选哪个？") {
-		t.Fatal("bad truncation")
+	if utf8.RuneCountInString(text) > 4096 || !utf8.ValidString(text) || !strings.HasSuffix(text, "❓ <b>选哪个？</b>") {
+		t.Fatal("bad truncation", text)
 	}
 }
 

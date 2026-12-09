@@ -1,6 +1,6 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-09 (Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool with Live `web_search` Tool Execution, and UX Restorations live on `main` at `5ded532b` through migration `069`).
+Current documentation index. Updated 2026-12-09 (Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool with Live `web_search` Tool Execution & Verbatim Reasoning Preservation, and Telegram Super-Bot Rich HTML/Quotes Overhaul live on `main` through migration `069`).
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.

@@ -253,6 +253,11 @@ func (p *poller) say(ctx context.Context, c notify.Credentials, text string) err
 	return err
 }
 
+func (p *poller) sayReply(ctx context.Context, c notify.Credentials, replyToID int64, text string) error {
+	_, err := p.api.sendReply(ctx, c.TelegramToken, c.TelegramChatID, replyToID, text, nil)
+	return err
+}
+
 func (p *poller) conversation(c *notify.Credentials) error {
 	if c.TelegramConversation != "" {
 		return nil
@@ -292,7 +297,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		if m.Voice != nil || m.Audio != nil {
 			prefix = "🎤 听到：" + saved.Turn.Text
 		}
-		return p.deliver(ctx, c, savedID, saved, prefix)
+		return p.deliver(ctx, c, savedID, m.ID, saved, prefix)
 	}
 	if !errors.Is(lookupErr, memory.ErrNotFound) {
 		return lookupErr
@@ -312,12 +317,12 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		f = &m.Photo[len(m.Photo)-1]
 	}
 	if st.Pending != nil && st.Pending.Request.RequestID == requestID(botChat(c), event) {
-		return p.turn(ctx, c, st, event, c.TelegramConversation, st.Pending.Request.Text, st.Pending.Prefix, st.Pending.Request.Attachments...)
+		return p.turn(ctx, c, st, event, m.ID, c.TelegramConversation, st.Pending.Request.Text, st.Pending.Prefix, st.Pending.Request.Attachments...)
 	}
 	if f != nil {
 		data, path, err := p.api.download(ctx, c.TelegramToken, *f)
 		if errors.Is(err, errFile) {
-			return p.say(ctx, c, "附件无法下载，请发送不超过 20 MB 的文件。")
+			return p.sayReply(ctx, c, m.ID, "附件无法下载，请发送不超过 20 MB 的文件。")
 		}
 		if err != nil {
 			return err
@@ -348,30 +353,30 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 			} else {
 				if saveErr := p.ingest(ctx, c, m, *f, data, name); saveErr != nil {
 					if errors.Is(saveErr, memory.ErrInvalid) {
-						return p.say(ctx, c, "这种音频格式暂时无法存进资料，请换成 MP3、WAV 或 OGG。")
+						return p.sayReply(ctx, c, m.ID, "这种音频格式暂时无法存进资料，请换成 MP3、WAV 或 OGG。")
 					}
 					return saveErr
 				}
 				if errors.Is(err, memory.ErrUnavailable) {
-					return p.say(ctx, c, "还没有配置语音转写，先发文字吧")
+					return p.sayReply(ctx, c, m.ID, "还没有配置语音转写，先发文字吧")
 				}
-				return p.say(ctx, c, "语音转写暂时失败，音频已存进资料，先发文字吧")
+				return p.sayReply(ctx, c, m.ID, "语音转写暂时失败，音频已存进资料，先发文字吧")
 			}
 		} else {
 			if m.Document != nil {
 				lowerName := strings.ToLower(name)
 				lowerMIME := strings.ToLower(f.MIME)
 				if strings.HasSuffix(lowerName, ".ics") || strings.Contains(lowerMIME, "text/calendar") {
-					return p.handleICSDocument(ctx, c, data, name)
+					return p.handleICSDocument(ctx, c, m.ID, data, name)
 				}
 				if strings.HasSuffix(lowerName, ".eml") || strings.Contains(lowerMIME, "message/rfc822") {
-					return p.handleEMLDocument(ctx, c, data, name)
+					return p.handleEMLDocument(ctx, c, m.ID, data, name)
 				}
 			}
 			saved, err := p.saveAttachment(ctx, c, m, *f, data, name)
 			if err != nil {
 				if errors.Is(err, memory.ErrInvalid) {
-					return p.say(ctx, c, "这种文件格式暂时不支持，请发送 PDF、图片、.ics 日历或 .eml 邮件。")
+					return p.sayReply(ctx, c, m.ID, "这种文件格式暂时不支持，请发送 PDF、图片、.ics 日历或 .eml 邮件。")
 				}
 				return err
 			}
@@ -383,7 +388,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 	if text == "" && len(attachments) == 0 {
 		return nil
 	}
-	return p.turn(ctx, c, st, event, c.TelegramConversation, text, prefix, attachments...)
+	return p.turn(ctx, c, st, event, m.ID, c.TelegramConversation, text, prefix, attachments...)
 }
 
 func (p *poller) ingest(ctx context.Context, c notify.Credentials, m *message, f file, data []byte, name string) error {
@@ -402,10 +407,10 @@ func (p *poller) saveAttachment(ctx context.Context, c notify.Credentials, m *me
 	return result, err
 }
 
-func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, event, conversation, text, prefix string, attachments ...memory.Ref) error {
+func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, event string, replyToID int64, conversation, text, prefix string, attachments ...memory.Ref) error {
 	saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 	if lookupErr == nil {
-		return p.deliver(ctx, c, savedID, saved, prefix)
+		return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
 	}
 	if !errors.Is(lookupErr, memory.ErrNotFound) {
 		return lookupErr
@@ -416,7 +421,7 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		text = request.Text
 	}
 	if utf8.RuneCountInString(text) > 4000 {
-		return p.say(ctx, c, "这句话超过 4000 字，请分成几句发给我。")
+		return p.sayReply(ctx, c, replyToID, "这句话超过 4000 字，请分成几句发给我。")
 	}
 	st.Pending = &preparedTurn{Request: request, Prefix: prefix}
 	stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
@@ -427,7 +432,7 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
-			return p.deliver(ctx, c, savedID, saved, prefix)
+			return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
 			return lookupErr
@@ -436,18 +441,18 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 	if err != nil {
 		return err
 	}
-	return p.deliver(ctx, c, request.RequestID, out, prefix)
+	return p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
 }
 
-func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, out workspace.DeskTurnResponse, prefix string) error {
+func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {
 	if strings.HasPrefix(prefix, "🎤 听到：") {
 		prefix = "🎤 听到：" + out.Turn.Text
 	}
 	if out.Turn.Text == "" {
 		prefix = ""
 	}
-	reply, rows := format(out.Turn, prefix, out.State.Settings.Timezone)
-	id, err := p.api.send(ctx, c.TelegramToken, c.TelegramChatID, reply, rows)
+	chunks, rows := formatChunks(out.Turn, prefix, out.State.Settings.Timezone)
+	id, err := p.api.sendHTMLChunks(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows)
 	if err != nil {
 		return err
 	}
@@ -540,7 +545,7 @@ func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, 
 				if err = p.api.answer(ctx, c.TelegramToken, q.ID, "收到"); err != nil {
 					return err
 				}
-				return p.deliver(ctx, c, savedID, saved, "")
+				return p.deliver(ctx, c, savedID, q.Message.ID, saved, "")
 			}
 			return p.api.answer(ctx, c.TelegramToken, q.ID, "这个选项已失效，请再说一句。")
 		}
@@ -548,7 +553,7 @@ func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, 
 			return err
 		}
 		_ = p.api.editReplyMarkup(ctx, c.TelegramToken, c.TelegramChatID, q.Message.ID, nil)
-		return p.turn(ctx, c, st, "answer:"+turn.ID, binding.ConversationID, turn.Ask.Options[index], "")
+		return p.turn(ctx, c, st, "answer:"+turn.ID, q.Message.ID, binding.ConversationID, turn.Ask.Options[index], "")
 	}
 	return p.api.answer(ctx, c.TelegramToken, q.ID, "这个按钮已失效。")
 }

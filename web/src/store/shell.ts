@@ -5,6 +5,7 @@ export interface ShellApi {
   openPalette: () => void
   openPlaybook: (roleKey?: string) => void
   openSituation: () => void
+  openImport: () => void
   roster: RosterResponse | null
   situation: Situation | null
   refreshRoster: () => Promise<void>

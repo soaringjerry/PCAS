@@ -84,6 +84,14 @@ test('legacy links redirect cleanly and every page exposes a single main landmar
   await page.goto('/library?tab=training')
   await expect(page).toHaveURL(/\/settings\?tab=data/)
 
+  // Legacy inputs tabs map to clean channel drawers (preserving OAuth params)
+  await page.goto('/inputs?tab=sensors')
+  await expect(page).toHaveURL(/\/inputs\?panel=sensors/)
+  await page.goto('/inputs?tab=calendar')
+  await expect(page).toHaveURL(/\/inputs\?panel=calendar/)
+  await page.goto('/inputs?tab=connectors')
+  await expect(page).toHaveURL(/\/inputs$/)
+
   // Retired home routes land on /
   for (const legacy of ['/today', '/inbox', '/upcoming', '/ideas', '/things']) {
     await page.goto(legacy)

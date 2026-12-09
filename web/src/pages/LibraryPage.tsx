@@ -867,6 +867,7 @@ export function FormerAbout() {
 
 export function LibraryPage() {
   const { state } = useStore()
+  const { openImport } = useShell()
   const [params, setParams] = useSearchParams()
   const rawTab = params.get('tab')
   const tab: Tab = rawTab === 'sources' ? 'sources' : rawTab === 'repo' ? 'repo' : 'memory'
@@ -931,9 +932,9 @@ export function LibraryPage() {
           <h1>知识库</h1>
           <p>PCAS 记住了什么：按关键词快速检索记忆、核对原始来源，或从目录与星图总览全局知识结构。</p>
         </div>
-        <Link className="btn btn-quiet btn-sm" to="/inputs?tab=import">
-          <Upload size={13} /> 导入资料
-        </Link>
+        <Button size="sm" variant="quiet" icon={<Upload size={13} />} onClick={openImport}>
+          导入资料
+        </Button>
       </div>
       {pending > 0 && (
         <div className="sheet" style={{ marginBottom: 18 }}>

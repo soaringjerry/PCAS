@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
-import { Activity, BookOpen, FolderPlus, House, Lightbulb, ListPlus, PenLine, Radio, Settings } from 'lucide-react'
+import { Activity, BookOpen, Compass, FolderPlus, House, Lightbulb, ListPlus, PenLine, Radio, Settings, Upload, Users } from 'lucide-react'
 import { newId } from '../domain/ids'
 import { allThings, findThing, isOpenTask, thingProjectId, thingTitle } from '../domain/things'
 import { useStore } from '../store/context'
 import { useMemorySearch } from '../store/memories'
+import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
 import { KindLabel } from './Marks'
 
@@ -21,6 +22,7 @@ interface Entry {
 /** One box, Spotlight-style: find, create, or go. */
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const { state, dispatch } = useStore()
+  const { openImport, openPlaybook, openSituation } = useShell()
   const navigate = useNavigate()
   const toast = useToast()
   const match = useMatch('/t/:id')
@@ -41,11 +43,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const go = (to: string) => done(() => navigate(to))
 
     const nav: Entry[] = [
-      { key: 'home', group: '前往', icon: <House size={16} />, label: '大厅', text: '大厅 首页 home', run: go('/') },
-      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '知识库 · 全景知识图谱', text: '知识库 资料库 记忆 知识图谱 知识目录 来源 训练 library graph', run: go('/library?tab=graph') },
-      { key: 'inputs', group: '前往', icon: <Radio size={16} />, label: '接入中心 · 实时连接与导入', text: '接入中心 邮件 gmail 日历 冲突 yufolo im 手机 定位 围栏 语音 导入 inputs', run: go('/inputs') },
-      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 按日活动 活动 花费 费用 调用 后台 恢复 访问策略 observe', run: go('/observe') },
-      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置 · 模型与路由', text: '设置 额度 模型 多模型池 路由 提醒 AI settings models', run: go('/settings?tab=models') },
+      { key: 'home', group: '前往', icon: <House size={16} />, label: '首页 · 今日开工台', text: '大厅 首页 今日 home', run: go('/') },
+      { key: 'lib', group: '前往', icon: <BookOpen size={16} />, label: '知识库', text: '知识库 资料库 记忆 知识图谱 知识目录 来源 library graph', run: go('/library') },
+      { key: 'inputs', group: '前往', icon: <Radio size={16} />, label: '外部接入 · Gmail 与日历', text: '接入 邮件 gmail 日历 冲突 yufolo im 手机 定位 围栏 inputs', run: go('/inputs') },
+      { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 动态 交办 花费 调用 后台 恢复 访问策略 observe', run: go('/observe') },
+      { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 模型 多模型池 路由 提醒 团队 训练数据 settings models', run: go('/settings') },
+      { key: 'act-import', group: '快捷动作', icon: <Upload size={16} />, label: '导入文件与归档', text: '导入 文件 chatgpt claude eml ics zip import', run: done(() => openImport()) },
+      { key: 'act-team', group: '快捷动作', icon: <Users size={16} />, label: '团队与岗位说明书', text: '团队 角色 岗位 说明书 掌门人 阿序 team playbook', run: done(() => openPlaybook('secretary')) },
+      { key: 'act-sit', group: '快捷动作', icon: <Compass size={16} />, label: '调整此刻现场', text: '此刻 现场 位置 我在哪 专注 situation', run: done(() => openSituation()) },
     ]
 
     const observeSubNav: Entry[] = [
@@ -129,7 +134,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       .map((m) => ({ key: m.id, group: '记忆', label: m.text, text: '', run: go(`/library?m=${m.id}`) }))
     const commands = [...nav, ...observeSubNav].filter((c) => c.text.toLowerCase().includes(qLower))
     return [...things, ...commands, ...create, ...memories]
-  }, [q, qLower, state, found, current, dispatch, navigate, onClose, toast])
+  }, [q, qLower, state, found, current, dispatch, navigate, onClose, openImport, openPlaybook, openSituation, toast])
 
   const selected = Math.min(active, entries.length - 1)
 

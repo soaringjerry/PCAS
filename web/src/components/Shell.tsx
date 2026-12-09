@@ -9,6 +9,8 @@ import { useStore } from '../store/context'
 import { ShellContext, type ShellApi } from '../store/shell'
 import type { ToastOptions } from '../store/toast'
 import { CommandPalette } from './CommandPalette'
+import { ImportCenterTab } from './inputs/ImportCenterTab'
+import { SideSheet } from './Overlay'
 import { RolePlaybookSheet } from './RolePlaybookSheet'
 import { SituationSheet } from './SituationSheet'
 
@@ -44,6 +46,7 @@ export function Shell() {
   const [palette, setPalette] = useState(false)
   const [playbookRole, setPlaybookRole] = useState<string | null>(null)
   const [situationOpen, setSituationOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
   const [roster, setRoster] = useState<RosterResponse | null>(null)
   const [situation, setSituation] = useState<Situation | null>(null)
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
@@ -130,6 +133,7 @@ export function Shell() {
         setSituationOpen(true)
         void refreshSituation()
       },
+      openImport: () => setImportOpen(true),
       roster,
       situation,
       refreshRoster,
@@ -224,6 +228,15 @@ export function Shell() {
       {palette && <CommandPalette onClose={closePalette} />}
       {playbookRole !== null && <RolePlaybookSheet key={playbookRole} initialRoleKey={playbookRole} onClose={() => setPlaybookRole(null)} />}
       {situationOpen && <SituationSheet onClose={() => setSituationOpen(false)} />}
+      {importOpen && (
+        <SideSheet
+          title="导入文件与归档"
+          top={<span className="tiny muted">支持 ChatGPT / Claude / IM / 转录 / .eml / .ics，自动识别</span>}
+          onClose={() => setImportOpen(false)}
+        >
+          <ImportCenterTab />
+        </SideSheet>
+      )}
     </ShellContext.Provider>
   )
 }

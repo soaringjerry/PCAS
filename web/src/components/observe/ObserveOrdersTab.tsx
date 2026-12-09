@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { FileSearch, Package, RefreshCw, RotateCcw, Store } from 'lucide-react'
+import { Briefcase, ClipboardList, FileSearch, RefreshCw, RotateCcw } from 'lucide-react'
+import { latestUndoable } from '../../domain/hall'
 import { formatDurationMs, formatTokens } from '../../domain/observe'
 import { formatHitPct, formatYuan, type DeliveryOrder, type OrdersResponse } from '../../domain/team'
 import { formatTimestamp } from '../../domain/time'
@@ -13,16 +14,15 @@ import { Button, Spinner } from '../ui'
 import { CallPayloadSheet } from './CallPayloadSheet'
 
 const STATUS_FILTERS = [
-  { key: '', label: '全部订单' },
+  { key: '', label: '全部交办' },
   { key: 'working', label: '进行中' },
-  { key: 'delivered', label: '已送达' },
+  { key: 'delivered', label: '已完成' },
   { key: 'failed', label: '异常待处理' },
-  { key: 'undone', label: '已退单' },
+  { key: 'undone', label: '已撤销' },
 ]
 
-/** Observation Panel Logistics Center: renders every user turn & deputy run
- *  as a courier waybill with named-role hops, itemized Prompt Cache savings
- *  receipts, and 1-click full Payload inspection. */
+/** Observation Panel Delegation Log: renders every user turn & deputy run
+ *  with named-role hops, itemized Prompt Cache savings, and 1-click Payload inspection. */
 export function ObserveOrdersTab() {
   const { state, undo } = useStore()
   const { roster, openPlaybook } = useShell()
@@ -51,7 +51,7 @@ export function ObserveOrdersTab() {
       })
       .catch((e) => {
         if (!alive) return
-        setError(e instanceof Error ? e.message : '加载订单物流失败')
+        setError(e instanceof Error ? e.message : '加载交办记录失败')
         setLoading(false)
       })
     return () => {
@@ -65,10 +65,10 @@ export function ObserveOrdersTab() {
   }, [])
 
   const undoOrder = async (ord: DeliveryOrder) => {
-    const undoable = [...ord.actions].reverse().find((a) => a.undoable)
+    const undoable = latestUndoable(ord)
     if (!undoable) return
     if (await undo(undoable.id)) {
-      toast.show(`订单 ${ord.orderCode} 已退单撤销`)
+      toast.show(`已撤销「${ord.title || ord.orderCode}」的这一步`)
       void load()
     }
   }
@@ -78,9 +78,9 @@ export function ObserveOrdersTab() {
       {data && (
         <div className="obs-orders-kpis">
           <div className="playbook-stat">
-            <div className="playbook-stat-k">订单总数 / 进行中</div>
+            <div className="playbook-stat-k">交办总数 / 进行中</div>
             <div className="playbook-stat-v">
-              {data.summary.totalOrders} 单
+              {data.summary.totalOrders} 笔
               {data.summary.activeOrders > 0 && (
                 <span style={{ color: 'var(--blue)', fontSize: 12, marginLeft: 6 }}>
                   {data.summary.activeOrders} 进行中
@@ -152,18 +152,18 @@ export function ObserveOrdersTab() {
       {loading && !data ? (
         <div className="row" style={{ padding: 32, justifyContent: 'center' }}>
           <Spinner />
-          <span>正在加载订单物流中心…</span>
+          <span>正在加载交办记录…</span>
         </div>
       ) : !data || data.orders.length === 0 ? (
         <div className="waybill-card" style={{ textAlign: 'center', padding: 28 }}>
-          <Package size={24} style={{ color: 'var(--label-3)', marginBottom: 8 }} />
-          <div style={{ fontWeight: 600 }}>暂无匹配的委托订单</div>
-          <p className="small muted">在大厅向「{roster?.frontDoor.name ?? '阿序'}」交代一句话，每笔接单与流转都会像快递单一样展示在这里。</p>
+          <ClipboardList size={24} style={{ color: 'var(--label-3)', marginBottom: 8 }} />
+          <div style={{ fontWeight: 600 }}>暂无匹配的交办记录</div>
+          <p className="small muted">在首页向「{roster?.frontDoor.name ?? '阿序'}」交代一句话，每笔交办与执行经过都会记录在这里。</p>
         </div>
       ) : (
         <div className="waybill-list">
           {data.orders.map((ord) => {
-            const undoable = ord.actions.find((a) => a.undoable)
+            const undoable = latestUndoable(ord)
             const targetItem = ord.shopId || ord.itemIds[0]
             return (
               <article key={ord.id} className="waybill-card">
@@ -174,7 +174,7 @@ export function ObserveOrdersTab() {
                       <span className={`order-status-pill ${ord.status}`}>{ord.statusLabel}</span>
                       {ord.shopName && (
                         <Link to={`/t/${ord.shopId}`} className="order-foot-btn">
-                          <Store size={12} style={{ verticalAlign: '-2px', marginRight: 2 }} />
+                          <Briefcase size={12} style={{ verticalAlign: '-2px', marginRight: 2 }} />
                           {ord.shopName}
                           {ord.areaName ? ` · ${ord.areaName}` : ''}
                         </Link>
@@ -187,12 +187,12 @@ export function ObserveOrdersTab() {
                   <div className="row" style={{ gap: 8 }}>
                     {targetItem && (
                       <Link to={`/t/${targetItem}`} className="sit-action-btn" style={{ textDecoration: 'none' }}>
-                        打开六要素案卷
+                        打开事项详情
                       </Link>
                     )}
                     {undoable && (
                       <button type="button" className="sit-action-btn" onClick={() => void undoOrder(ord)}>
-                        <RotateCcw size={12} /> 退单撤销
+                        <RotateCcw size={12} /> 撤销这一步
                       </button>
                     )}
                   </div>
@@ -208,7 +208,7 @@ export function ObserveOrdersTab() {
                 </div>
 
                 <div className="waybill-body">
-                  <ol className="waybill-timeline" aria-label="物流轨迹">
+                  <ol className="waybill-timeline" aria-label="经过">
                     {ord.hops.map((hop, idx) => {
                       const hitPct =
                         hop.inputTokens && hop.inputTokens > 0 && hop.cachedInputTokens
@@ -261,7 +261,7 @@ export function ObserveOrdersTab() {
                                 onClick={() => setPayloadCallId(hop.callId!)}
                               >
                                 <FileSearch size={12} style={{ verticalAlign: '-2px', marginRight: 2 }} />
-                                查看完整包裹 (Payload)
+                                看调用内容
                               </button>
                             )}
                           </div>
@@ -275,8 +275,8 @@ export function ObserveOrdersTab() {
                     })}
                   </ol>
 
-                  <aside className="cost-receipt-box" aria-label="订单费用与缓存小票">
-                    <div className="cost-receipt-title">结算小票 · Cache Receipt</div>
+                  <aside className="cost-receipt-box" aria-label="费用与缓存明细">
+                    <div className="cost-receipt-title">费用与缓存明细</div>
                     <div className="cost-receipt-line">
                       <span>调用次数</span>
                       <span>{ord.receipt.calls} 次</span>
@@ -300,7 +300,7 @@ export function ObserveOrdersTab() {
                       <span>-{formatYuan(ord.receipt.cacheSavings)}</span>
                     </div>
                     <div className="cost-receipt-line total">
-                      <span>订单实付</span>
+                      <span>本次实付</span>
                       <span>{formatYuan(ord.receipt.netCost)}</span>
                     </div>
                   </aside>

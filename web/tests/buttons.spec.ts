@@ -85,7 +85,7 @@ async function mockBackend(page: Page, snapshot = workspace()): Promise<Backend>
 
 const secretaryInput = (page: Page) => page.getByRole('textbox', { name: '跟秘书说' })
 
-test('the facts under the title are not pickers; clicking one starts its sentence to the secretary', async ({ page }) => {
+test('the facts under the title open inline popovers with a direct path to the secretary', async ({ page }) => {
   const backend = await mockBackend(page)
   await page.goto('/t/task')
   const info = page.locator('.info-line')
@@ -94,12 +94,15 @@ test('the facts under the title are not pickers; clicking one starts its sentenc
   await expect(info).toContainText('A 项目')
   await expect(info).toContainText('提醒')
   await expect(info).toContainText('张三在等你')
-  // No pickers are left for status, due time or project.
+  // No duplicate toolbar buttons outside the single unified .info-line.
   await expect(page.getByRole('button', { name: /^(状态|截止|项目)/ })).toHaveCount(0)
   // With no documents there is no 文档 heading, only the line that starts one.
   await expect(page.getByRole('button', { name: '新建文档' })).toBeVisible()
   await expect(page.locator('.section-label').filter({ hasText: '文档' })).toHaveCount(0)
   await info.getByRole('button', { name: /截止$/ }).click()
+  const popover = page.locator('.fact-popover')
+  await expect(popover).toBeVisible()
+  await popover.getByRole('button', { name: '或者跟秘书说 ›' }).click()
   await expect(secretaryInput(page)).toHaveValue('把截止时间改到：')
   await expect(secretaryInput(page)).toBeFocused()
   expect(backend.commands).toEqual([])

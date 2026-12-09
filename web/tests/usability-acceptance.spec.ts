@@ -133,11 +133,10 @@ for (const width of [1440, 390]) {
   test(`folding settings is read-only and permission defaults survive at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 900 })
     const backend = await mock(page), before = structuredClone(backend.state)
-    await page.goto('/settings')
+    await page.goto('/settings?tab=models')
     const folds = [
       { name: /Codex 登录/, content: page.getByRole('heading', { name: 'Codex App Server', exact: true }) },
       { name: /按量计费接口/, content: page.getByLabel('文本 API Base URL', { exact: true }) },
-      { name: /接入其他应用/, content: page.getByRole('heading', { name: '资料接入', exact: true }) },
     ]
     for (const {name, content} of folds) {
       const fold = page.getByRole('button', { name })
@@ -296,7 +295,7 @@ test('accepted candidate without a matching server target cannot navigate to a g
 
 
 for (const permission of [
- { field:'enabled', name:/启用 独立验收模型/, path:'/settings' },
+ { field:'enabled', name:/启用 独立验收模型/, path:'/settings?tab=models' },
  { field:'includeInferred', name:/推测/, path:'/observe?tab=memory' },
 ] as const) {
  test(`explicit ${permission.field} changes only that model field`,async({page})=>{

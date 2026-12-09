@@ -34,15 +34,17 @@ test('home opens full schedule and global handover in a sheet and navigates clea
     if (p === '/v1/workspace/handover') return route.fulfill({ json: { body: '## 本周重点\n准备期末演示与架构评审', builtAt: '2026-12-09T01:00:00Z', stale: false } })
     if (p === '/v1/workspace/deadlines') {
       return route.fulfill({
-        json: [
-          { id: 'd1', memoryId: 'mem-1', kind: 'deadline', title: '提交开题报告', at: '2026-12-15T10:00:00Z', recurrence: '', timeNote: '', originalText: '12月15日前交开题报告' },
-        ],
+        json: {
+          items: [
+            { id: 'd1', memoryId: 'mem-1', kind: 'deadline', title: '提交开题报告', at: '2026-12-15T10:00:00Z', recurrence: '', timeNote: '', originalText: '12月15日前交开题报告' },
+          ],
+        },
       })
     }
-    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, nextCursor: null } })
+    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, next: '' } })
     if (p === '/v1/workspace/memories/mem-1') return route.fulfill({ json: { id: 'mem-1', text: '12月15日前交开题报告', kind: 'plan', epistemic: 'confirmed', visibleTo: [], exposure: 1, lastUsedAt: '2026-12-09T00:00:00Z', versions: [], sources: [] } })
-    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { groups: [] } })
-    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { people: [], places: [], projects: [] } })
+    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { items: [] } })
+    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { groups: [], people: [], places: [] } })
     if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     if (p === '/v1/workspace/shops') return route.fulfill({ json: { areas: [], totalShops: 0 } })
     return route.fulfill({ json: {} })

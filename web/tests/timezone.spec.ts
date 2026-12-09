@@ -274,6 +274,10 @@ test('source records, background jobs and settings timestamps follow workspace c
   await page.route('**/v1/models', route => route.fulfill({ json: { chatgptEnabled: true, chatgptDirectEnabled: false } }))
   await page.route('**/v1/chatgpt/account', route => route.fulfill({ json: { account: { type: 'chatgpt', email: 'synthetic@example.test' } } }))
   await page.route('**/v1/chatgpt/limits', route => route.fulfill({ json: { rateLimits: { primary: { usedPercent: 10, resetsAt: Date.parse(due) / 1000 } } } }))
+  await page.route('**/v1/connectors/google/status', route => route.fulfill({ json: { configured: false, connected: false, accounts: [], redirectUri: 'http://127.0.0.1/v1/connectors/google/callback' } }))
+  await page.route('**/v1/workspace/calendar', route => route.fulfill({ json: { events: [], conflicts: [] } }))
+  await page.route('**/v1/places/geofences', route => route.fulfill({ json: { items: [] } }))
+  await page.route('**/v1/signals', route => route.fulfill({ json: { items: [] } }))
   await page.route('**/v1/workspace/background', route => route.fulfill({ json: { stages: [], overflow: [] } }))
   for (const [zone, day, clock, oldDate] of [
     ['Asia/Shanghai', '10/3/2026', '11:00:00 PM', '8月31日'],
@@ -285,11 +289,13 @@ test('source records, background jobs and settings timestamps follow workspace c
     await expect(page.getByText('记录于', { exact: false })).toContainText(`${day}, ${clock}`)
     await page.goto('/observe?tab=background')
     await expect(page.locator('.list').first()).toContainText(`下次：今天 ${zone === 'Asia/Shanghai' ? '23:00' : '01:00'}`)
-    await page.goto('/settings')
-    await expect(page.getByText('最近同步', { exact: false })).toContainText(`${day}, ${clock}`)
+    await page.goto('/inputs')
+    await expect(page.getByText('已导入 1 条', { exact: false })).toContainText(`${day}, ${clock}`)
+    await page.goto('/settings?tab=models')
     await page.getByRole('button', { name: /^ChatGPT 订阅（Codex 登录）/ }).click()
     await expect(page.getByText('预计', { exact: false })).toContainText(`${day}, ${clock}`)
     if (zone === 'Asia/Shanghai') {
+      await page.goto('/settings')
       await page.getByRole('button', { name: '时区', exact: true }).click()
       await page.getByRole('searchbox', { name: '搜索时区' }).fill('Melbourne')
       await page.getByRole('option').click()

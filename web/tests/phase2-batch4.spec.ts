@@ -41,7 +41,12 @@ async function mock(page: Page, initial: Batch[] = [], failure?: { error: string
     requests.push({ path, method })
     if (path === '/v1/workspace') return route.fulfill({ json: state })
     if (path === '/v1/desk/turns') return route.fulfill({ json: { turns: [] } })
+    if (path === '/v1/workspace/roles' || path === '/v1/workspace/situation') return route.fulfill({ status: 404, json: { error: 'not_found' } })
     if (path === '/v1/connectors') return route.fulfill({ json: [] })
+    if (path === '/v1/connectors/google/status') return route.fulfill({ json: { configured: false, connected: false, accounts: [], redirectUri: 'http://127.0.0.1/v1/connectors/google/callback' } })
+    if (path === '/v1/workspace/calendar') return route.fulfill({ json: { events: [], conflicts: [] } })
+    if (path === '/v1/places/geofences') return route.fulfill({ json: { items: [] } })
+    if (path === '/v1/signals') return route.fulfill({ json: { items: [] } })
     if (path === '/v1/connectors/imports') return route.fulfill({ json: { items } })
     if (path === '/v1/notify/config') return route.fulfill({ json: { webPush: { publicKey: '', subscriptions: 0 }, telegram: { configured: false, chatId: '' } } })
     if (path === '/v1/models') return route.fulfill({ json: { chatgptEnabled: false, chatgptDirectEnabled: false } })
@@ -82,26 +87,29 @@ async function mock(page: Page, initial: Batch[] = [], failure?: { error: string
   })
   return { requests, errors, submittedModes, items }
 }
+const previewDialog = (page: Page) => page.getByRole('dialog').filter({ hasText: '预览并导入聊天记录' })
+const archiveInput = (page: Page) => page.locator('.in-card-featured input[type="file"]').first()
+
 async function open(page: Page) {
-  await page.goto('/settings')
-  await expect(page.locator('input[type="file"]').last()).toBeAttached()
+  await page.goto('/inputs?panel=import')
+  await expect(archiveInput(page)).toBeAttached()
 }
 async function choose(page: Page) {
   // A synthetic official mapping file; preview numbers are controlled by the
   // mock, while production decoding is exercised by I1 and real-backend W4.
   const id = 'b4-ui-conversation'
   const conversation = [{ id, current_node: 'user', mapping: { user: { id: 'user', parent: null, children: [], message: { id: 'user', author: { role: 'user' }, create_time: 1718161800, content: { content_type: 'text', parts: ['纯合成历史资料。'] } } } } }]
-  await page.locator('input[type="file"]').last().setInputFiles({ name: 'conversations.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(conversation)) })
+  await archiveInput(page).setInputFiles({ name: 'conversations.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(conversation)) })
 }
 async function noOverflow(page: Page) {
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
 }
 async function noInternals(page: Page) {
   // Section 13 scopes the check to importing, including its preview dialog.
-  const importArea = page.locator('#settings-material .set-block').filter({ has: page.getByText('导入聊天记录', { exact: true }) })
+  const importArea = page.locator('.in-card-featured')
   await expect(importArea).toBeVisible()
   let visible = await importArea.innerText()
-  const dialog = page.getByRole('dialog')
+  const dialog = previewDialog(page)
   if (await dialog.count()) visible += `\n${await dialog.innerText()}`
   for (const word of gold.browser.forbiddenTerms as string[]) expect(visible).not.toContain(word)
 }
@@ -180,7 +188,7 @@ test('W5 确认前可以改为现在整理，表单实际发送 now', async ({ p
   await open(page)
   await choose(page)
   const nowName = /现在(?:就)?整理|立即整理|马上整理|边存边整理|导入时整理|同时整理/
-  const dialog = page.getByRole('dialog')
+  const dialog = previewDialog(page)
   const option = dialog.getByRole('option', { name: nowName })
   if (await option.count()) {
     const label = (await option.first().textContent())!.trim()
@@ -287,7 +295,7 @@ test('a large archive goes up in pieces once, carries on after a dropped piece, 
     return route.fallback()
   })
   await open(page)
-  await page.locator('input[type="file"]').last().setInputFiles({ name: 'chatgpt-export.zip', mimeType: 'application/zip', buffer: Buffer.alloc(size, 1) })
+  await archiveInput(page).setInputFiles({ name: 'chatgpt-export.zip', mimeType: 'application/zip', buffer: Buffer.alloc(size, 1) })
   await expect(page.getByRole('button', { name: /确认导入|开始导入|^确认$|^导入\s*[\d,]+\s*条$/ })).toBeVisible({ timeout: 60_000 })
   expect(dropped).toBe(true)
   expect(puts.map((p) => p.offset)).toEqual([0, piece, 2 * piece, 3 * piece, 4 * piece])
@@ -350,7 +358,7 @@ test('from an export zip full of media only the conversations file is sent, what
     return route.fallback()
   })
   await open(page)
-  await page.locator('input[type="file"]').last().setInputFiles({ name: 'chatgpt-2026-10-03.zip', mimeType: 'application/zip', buffer: zip })
+  await archiveInput(page).setInputFiles({ name: 'chatgpt-2026-10-03.zip', mimeType: 'application/zip', buffer: zip })
   const confirm = page.getByRole('button', { name: /确认导入|开始导入|^确认$|^导入\s*[\d,]+\s*条$/ })
   await expect(confirm).toBeVisible({ timeout: 60_000 })
   // The page still calls it by the name of the file that was picked.
@@ -428,7 +436,7 @@ function unpackConversationZip(body: Buffer): { name: string; data: Buffer }[] {
 test('a numbered JSON selected on its own is previewed before importing', async ({ page }) => {
   const m = await mock(page, [], undefined, { ...preview, blocked: 0 }, true)
   await open(page)
-  await page.locator('input[type="file"]').last().setInputFiles({
+  await archiveInput(page).setInputFiles({
     name: 'conversations-000.json', mimeType: 'application/json',
     buffer: Buffer.from(JSON.stringify([{ id: 'numbered-json', mapping: {} }])),
   })
@@ -437,7 +445,7 @@ test('a numbered JSON selected on its own is previewed before importing', async 
   expect(m.requests.filter(r => r.method === 'POST' && r.path === '/v1/connectors/archive')).toEqual([])
   expect(m.requests.filter(r => r.method === 'POST' && r.path === '/v1/connectors/archive/preview')).toHaveLength(1)
   await confirm.click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(previewDialog(page)).toHaveCount(0)
   expect(m.requests.filter(r => r.method === 'POST' && r.path === '/v1/connectors/archive')).toHaveLength(1)
   expect(m.errors).toEqual([])
 })
@@ -470,12 +478,12 @@ for (const compression of ['native', 'missing', 'raw-unsupported'] as const) {
     })
     try {
       await open(page)
-      await page.locator('input[type="file"]').last().setInputFiles(archive.path)
+      await archiveInput(page).setInputFiles(archive.path)
       const confirm = page.getByRole('button', { name: /^导入\s*2\s*条$/ })
       await expect(confirm).toBeVisible({ timeout: 10000 })
-      await expect(page.getByRole('dialog')).toContainText('1250 MB')
+      await expect(previewDialog(page)).toContainText('1250 MB')
       await confirm.click()
-      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(previewDialog(page)).toHaveCount(0)
       expect(sent.map(s => s.path)).toEqual(['/v1/connectors/archive/preview', '/v1/connectors/archive'])
       for (const s of sent) {
         expect(s.filename).toBe('gpt20261004.conversations.zip')
@@ -518,12 +526,12 @@ for (const compression of ['native', 'missing', 'raw-unsupported'] as const) {
     })
     try {
       await open(page)
-      await page.locator('input[type="file"]').last().setInputFiles(archive.path)
+      await archiveInput(page).setInputFiles(archive.path)
       const confirm = page.getByRole('button', { name: /^导入\s*[\d,]+\s*条$/ })
       await expect(confirm).toBeVisible({ timeout: 5000 })
-      await expect(page.getByRole('dialog')).toContainText('gpt20261004.zip')
+      await expect(previewDialog(page)).toContainText('gpt20261004.zip')
       await confirm.click()
-      await expect(page.getByRole('dialog')).toHaveCount(0)
+      await expect(previewDialog(page)).toHaveCount(0)
       expect(sent.map((s) => s.path)).toEqual(['/v1/connectors/archive/preview', '/v1/connectors/archive'])
       for (const s of sent) {
         expect(s.filename).toBe('gpt20261004.conversations.json')

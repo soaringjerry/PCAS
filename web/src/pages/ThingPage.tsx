@@ -173,12 +173,13 @@ function facts(state: ReturnType<typeof useStore>['state'], thing: Thing): Fact[
 /** Single unified property bar: click any pill to edit directly (desktop Popover / mobile drawer), with a "或者跟秘书说" fallback. */
 function InfoLine({ thing }: { thing: Thing }) {
   const { state } = useStore()
+  const { prefill } = useShell()
   const [active, setActive] = useState<{ index: number; editor: ActiveFactEditor } | null>(null)
   const anchorRef = useRef<HTMLElement | null>(null)
   const list = facts(state, thing)
 
   return (
-    <div className="info-line" role="group" aria-label="属性与快捷设置">
+    <div className="info-line" role="group" aria-label="这件事的情况">
       {list.map((f, i) =>
         f.to ? (
           <Link key={i} to={f.to} className="fact off">
@@ -189,9 +190,14 @@ function InfoLine({ thing }: { thing: Thing }) {
             key={i}
             type="button"
             className={`fact${f.add ? ' add' : ''}${f.tone ? ` ${f.tone}` : ''}${active?.index === i ? ' open' : ''}`}
-            aria-expanded={active?.index === i}
-            title="点一下直接修改，或交给秘书"
+            aria-expanded={f.editor === 'secretary' ? undefined : active?.index === i}
+            title={f.editor === 'secretary' ? '点一下告诉秘书' : '点一下直接修改，或交给秘书'}
             onClick={(e) => {
+              if (f.editor === 'secretary' && f.say) {
+                setActive(null)
+                prefill(thing.id, f.say)
+                return
+              }
               if (active?.index === i) {
                 setActive(null)
                 return

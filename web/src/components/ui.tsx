@@ -1,4 +1,4 @@
-import { useId, useState, type ButtonHTMLAttributes, type ReactNode } from 'react'
+import { useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
 import { Check, ChevronDown, CircleAlert } from 'lucide-react'
 import type { Tone } from '../domain/labels'
 
@@ -136,21 +136,45 @@ export function Seg<T extends string>({ items, value, onChange, label }: {
   onChange: (v: T) => void
   label: string
 }) {
+  const btnRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const onKeyDown = (idx: number, e: KeyboardEvent<HTMLButtonElement>) => {
+    if (items.length <= 1) return
+    let nextIdx = -1
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') nextIdx = (idx + 1) % items.length
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') nextIdx = (idx - 1 + items.length) % items.length
+    else if (e.key === 'Home') nextIdx = 0
+    else if (e.key === 'End') nextIdx = items.length - 1
+    if (nextIdx < 0) return
+    e.preventDefault()
+    const target = items[nextIdx]
+    onChange(target.value)
+    btnRefs.current[nextIdx]?.focus()
+  }
+
   return (
     <div className="seg" role="radiogroup" aria-label={label}>
-      {items.map((item) => (
-        <button
-          key={item.value}
-          type="button"
-          role="radio"
-          aria-checked={item.value === value}
-          className={item.value === value ? 'on' : undefined}
-          onClick={() => onChange(item.value)}
-        >
-          {item.label}
-          {item.count !== undefined && <span className="n">{item.count}</span>}
-        </button>
-      ))}
+      {items.map((item, idx) => {
+        const selected = item.value === value
+        return (
+          <button
+            key={item.value}
+            ref={(el) => {
+              btnRefs.current[idx] = el
+            }}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
+            className={selected ? 'on' : undefined}
+            onClick={() => onChange(item.value)}
+            onKeyDown={(e) => onKeyDown(idx, e)}
+          >
+            {item.label}
+            {item.count !== undefined && <span className="n">{item.count}</span>}
+          </button>
+        )
+      })}
     </div>
   )
 }

@@ -23,6 +23,7 @@ import { GmailInboxSheet, GmailSettingsSheet } from '../components/inputs/GmailD
 import { SensorsDrawer } from '../components/inputs/SensorsDrawer'
 import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
 import { ConfirmModal } from '../components/Overlay'
+import { SettingsShell } from '../components/settings/SettingsShell'
 import { Button, Tag } from '../components/ui'
 import type { CalendarView, ConnectionItem, GeofenceEntry, SignalTimeline } from '../domain/inputs'
 import { formatTimestamp } from '../domain/time'
@@ -225,15 +226,11 @@ export function InputsPage() {
   const primaryAcc = gm.connectedAccounts[0]
 
   return (
-    <div className="in-page">
-      <header className="in-head-bar">
-        <div>
-          <h1 className="in-hero-title">
-            <Radio size={20} />
-            外部接入
-          </h1>
-          <p className="in-hero-sub">管理邮箱、日历、常用地点与持续同步通道；随时导入聊天、邮件或日历文件。</p>
-        </div>
+    <SettingsShell
+      active="inputs"
+      title="外部接入"
+      subtitle="管理邮箱、日历、常用地点与持续同步通道；随时导入聊天、邮件或日历文件。"
+      headerAside={
         <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
           <Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={openImport}>
             导入文件
@@ -242,7 +239,9 @@ export function InputsPage() {
             添加连接器
           </Button>
         </div>
-      </header>
+      }
+    >
+      <div className="in-embedded">
 
       {/* Channel Status Card Grid (2 cols desktop, 1 col mobile) */}
       <section className="in-channel-grid" aria-label="主要接入通道">
@@ -388,7 +387,7 @@ export function InputsPage() {
             </div>
           </div>
           <div className="in-channel-actions">
-            <Link className="btn btn-sm btn-quiet" to="/settings?tab=general">
+            <Link className="btn btn-sm btn-quiet" to="/settings">
               Telegram 与提醒 <ArrowUpRight size={12} />
             </Link>
             <Link className="btn btn-sm btn-quiet" to="/settings?tab=models">
@@ -524,6 +523,7 @@ export function InputsPage() {
           </p>
         </ConfirmModal>
       )}
-    </div>
+      </div>
+    </SettingsShell>
   )
 }

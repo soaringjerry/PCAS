@@ -5,7 +5,7 @@ import { api } from '../store/api'
 import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
 import { SideSheet } from './Overlay'
-import { Button, Spinner, Tag } from './ui'
+import { Button, Fold, Spinner, Tag } from './ui'
 
 function SituationBody({ situation, onClose }: { situation: Situation; onClose: () => void }) {
   const { refreshSituation } = useShell()
@@ -29,10 +29,10 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
         'PUT',
       )
       await refreshSituation()
-      toast.show('已同步现场锚点，全团队所有 AI 已实时知晓')
+      toast.show('已同步此刻现场，全团队成员已实时知晓')
       onClose()
     } catch (e) {
-      toast.show(e instanceof Error ? e.message : '保存现场锚点失败')
+      toast.show(e instanceof Error ? e.message : '保存此刻现场失败')
     } finally {
       setSaving(false)
     }
@@ -41,20 +41,20 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
   return (
     <>
       <div className="playbook-section">
-        <h3>每位 AI 接单时都会知道的三个问题</h3>
+        <h3>团队成员协作时会参考的此刻现场</h3>
         <div className="dossier-meta-grid" style={{ marginBottom: 0 }}>
           <div className="dossier-cell">
-            <div className="dossier-cell-label"><User size={12} /> 我是谁 {situation.who.pinned && <Tag tone="accent">已锚定</Tag>}</div>
+            <div className="dossier-cell-label"><User size={12} /> 我是谁 {situation.who.pinned && <Tag tone="accent">已设定</Tag>}</div>
             <div className="dossier-cell-value">{situation.who.summary}</div>
             <div className="small muted" style={{ marginTop: 4 }}>来源：{situation.who.source}</div>
           </div>
           <div className="dossier-cell">
-            <div className="dossier-cell-label"><MapPin size={12} /> 我在哪 {situation.where.pinned && <Tag tone="accent">已锚定</Tag>}</div>
+            <div className="dossier-cell-label"><MapPin size={12} /> 我在哪 {situation.where.pinned && <Tag tone="accent">已设定</Tag>}</div>
             <div className="dossier-cell-value">{situation.where.summary}</div>
             <div className="small muted" style={{ marginTop: 4 }}>本地时间：{situation.localTime}</div>
           </div>
           <div className="dossier-cell">
-            <div className="dossier-cell-label"><Compass size={12} /> 我在干什么 {situation.what.pinned && <Tag tone="accent">已锚定</Tag>}</div>
+            <div className="dossier-cell-label"><Compass size={12} /> 我在干什么 {situation.what.pinned && <Tag tone="accent">已设定</Tag>}</div>
             <div className="dossier-cell-value">{situation.what.summary}</div>
             <div className="small muted" style={{ marginTop: 4 }}>来源：{situation.what.source}</div>
           </div>
@@ -62,10 +62,10 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
       </div>
 
       <div className="playbook-section">
-        <h3>手动锚定或纠偏（留空则自动从记忆/地理围栏/日程推导）</h3>
+        <h3>手动调整或纠偏（留空则自动从记忆、常用地点与日程推导）</h3>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <div className="playbook-field">
-            <label htmlFor="sit-who">我是谁（身份与长期风格偏好，写入 L1 稳定前缀）</label>
+            <label htmlFor="sit-who">我是谁（身份与长期风格偏好）</label>
             <textarea
               id="sit-who"
               rows={2}
@@ -76,7 +76,7 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
             />
           </div>
           <div className="playbook-field">
-            <label htmlFor="sit-where">我在哪（实时位置，写入 L3 尾部不击穿缓存）</label>
+            <label htmlFor="sit-where">我在哪（此刻所在地点）</label>
             <input
               id="sit-where"
               maxLength={160}
@@ -86,7 +86,7 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
             />
           </div>
           <div className="playbook-field">
-            <label htmlFor="sit-what">我在干什么（此刻首要焦点，写入 L3 尾部）</label>
+            <label htmlFor="sit-what">我在干什么（此刻首要焦点）</label>
             <input
               id="sit-what"
               maxLength={240}
@@ -104,41 +104,42 @@ function SituationBody({ situation, onClose }: { situation: Situation; onClose: 
         </div>
       </div>
 
-      <div className="playbook-section">
-        <h3>
-          <Layers size={14} /> Prompt 缓存三层架构
-          <Tag tone="success">稳定前缀占比 {formatHitPct(situation.cache.stablePrefixRatio)}</Tag>
-        </h3>
-        <p className="small muted" style={{ marginTop: 0, marginBottom: 10 }}>
-          L1 + L2 按版本号与固定排序冻结，同店连续协作时直接命中模型 Prompt Cache（输入成本低至 1～2.5 折）；易变的当前时间与位置压在最末尾 L3，兼顾最高质量与最低成本。
-        </p>
-        <div className="cache-layers">
-          {[situation.cache.l1, situation.cache.l2, situation.cache.l3].map((layer) => (
-            <div key={layer.tier} className="cache-layer-card">
-              <div className="cache-layer-head">
-                <span>
-                  <span className={`cache-tier-tag ${layer.tier}`}>{layer.tier}</span>
-                  {layer.label}
-                </span>
-                <span className="muted" style={{ fontWeight: 500, fontFamily: 'var(--mono)', fontSize: 11 }}>
-                  ~{layer.approxTokens} tok · #{layer.hash}
-                </span>
+      <div className="playbook-section" style={{ padding: 0, overflow: 'hidden' }}>
+        <Fold
+          title={<span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><Layers size={14} /> 技术详情：三层上下文缓存布局</span>}
+          summary={`稳定前缀占比 ${formatHitPct(situation.cache.stablePrefixRatio)}`}
+        >
+          <p className="small muted" style={{ marginTop: 0, marginBottom: 10 }}>
+            L1 + L2 按版本号与固定排序冻结，连续协作时可直接命中模型 Prompt Cache；易变的当前时间与位置放在最末尾 L3，兼顾准确度与调用成本。
+          </p>
+          <div className="cache-layers">
+            {[situation.cache.l1, situation.cache.l2, situation.cache.l3].map((layer) => (
+              <div key={layer.tier} className="cache-layer-card">
+                <div className="cache-layer-head">
+                  <span>
+                    <span className={`cache-tier-tag ${layer.tier}`}>{layer.tier}</span>
+                    {layer.label}
+                  </span>
+                  <span className="muted" style={{ fontWeight: 500, fontFamily: 'var(--mono)', fontSize: 11 }}>
+                    ~{layer.approxTokens} tok · #{layer.hash}
+                  </span>
+                </div>
+                <div className="cache-layer-meta">{layer.stability}</div>
               </div>
-              <div className="cache-layer-meta">{layer.stability}</div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </Fold>
       </div>
     </>
   )
 }
 
 /** Displays and lets the owner pin "我是谁 · 我在哪 · 我在干什么",
- *  alongside the live deterministic L1/L2/L3 Prompt Cache structure. */
+ *  with the technical L1/L2/L3 Prompt Cache structure folded by default. */
 export function SituationSheet({ onClose }: { onClose: () => void }) {
   const { situation } = useShell()
   return (
-    <SideSheet title="此刻现场锚点 · AI 眼中的你" className="playbook-sheet" onClose={onClose}>
+    <SideSheet title="此刻现场 · 团队眼中的你" className="playbook-sheet" onClose={onClose}>
       {!situation ? (
         <div className="row" style={{ padding: 24, justifyContent: 'center' }}>
           <Spinner />

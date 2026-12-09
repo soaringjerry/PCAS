@@ -288,7 +288,7 @@ test('home renders unified projects once, shows only active deputy runs with zer
   await singleMainLandmark(page)
 
   // Compact situational pill in greeting (replaces 6-button SituationBar)
-  await expect(page.locator('.hall-sit-pill')).toContainText('图书馆')
+  await expect(page.getByRole('button', { name: /图书馆/ })).toBeVisible()
 
   // Front-door role appears on Secretary composer
   await expect(page.locator('.sec-speaker-row')).toContainText('阿序')

@@ -1,26 +1,25 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { Link, useSearchParams } from 'react-router'
-import { ArrowUpRight, Clock } from 'lucide-react'
+import { useSearchParams } from 'react-router'
+import { Clock } from 'lucide-react'
 import { NotifySettings, type NotifySummary } from '../components/NotifySettings'
 import { TimezoneSettings } from '../components/TimezoneSettings'
 import { ModelsRoutingHub } from '../components/settings/ModelsRoutingHub'
+import { SettingsShell } from '../components/settings/SettingsShell'
+import { TeamSettings } from '../components/settings/TeamSettings'
 import { TrainingData } from '../components/settings/TrainingData'
 import { Select } from '../components/controls'
-import { Button, Progress, SaveMark, Seg, Sheet, Switch, type SaveState } from '../components/ui'
-import { spentToday } from '../domain/lines'
+import { Button, SaveMark, Seg, Sheet, Switch, type SaveState } from '../components/ui'
 import { applyTheme, readTheme, type ThemeMode } from '../domain/theme'
-import { clockTime } from '../domain/time'
-import type { Agent } from '../domain/types'
 import { api, downloadExport } from '../store/api'
 import { useStore } from '../store/context'
 import { useToast } from '../store/toast'
 import '../styles/settings.css'
 
-type SettingsTab = 'all' | 'general' | 'models' | 'data'
+type SettingsTab = 'general' | 'team' | 'models' | 'data'
 
 const VALID_TABS: Record<string, SettingsTab> = {
-  all: 'all',
   general: 'general',
+  team: 'team',
   models: 'models',
   data: 'data',
 }
@@ -103,67 +102,6 @@ function CityInput({ value, onSave }: { value: string; onSave: (city: string) =>
   )
 }
 
-function useNow(): string {
-  const [now, setNow] = useState(() => new Date().toISOString())
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(new Date().toISOString()), 30_000)
-    return () => window.clearInterval(timer)
-  }, [])
-  return now
-}
-
-const money = (n: number) => `¥${Number.isInteger(n) ? n : n.toFixed(2)}`
-
-/** Models that are switched on and configured. Configured is what the server reports; nobody has test-called them. */
-function usable(agents: Agent[]) {
-  return agents.filter((a) => a.enabled && a.available && a.channel !== 'manual')
-}
-
-/** The four things worth knowing before changing anything; each jumps to its group. */
-function Overview({ notify, onJump }: { notify: NotifySummary | null; onJump: (targetTab: SettingsTab, sectionId: string) => void }) {
-  const { state } = useStore()
-  const s = state.settings
-  const now = useNow()
-  const models = usable(state.agents)
-  const channels = [notify?.device && '这台设备', notify?.telegram && 'Telegram'].filter(Boolean)
-  const spent = spentToday(state)
-
-  const remind = !s.followUps
-    ? { value: '事项提醒已停', warn: true }
-    : !notify
-      ? { value: '正在读取…', warn: false }
-      : channels.length
-        ? { value: `发到 ${channels.join('、')}`, warn: false }
-        : { value: '还没有接收方式', warn: true }
-
-  return (
-    <div className="set-overview" role="group" aria-label="当前状态">
-      <button type="button" className="set-tile" onClick={() => onJump('general', 'settings-time')}>
-        <span className="k">时间</span>
-        <span className="v">现在 {clockTime(now, s.timezone ?? 'UTC')}</span>
-        <span className="d">{s.timezone ?? 'UTC'}</span>
-      </button>
-      <button type="button" className={`set-tile${remind.warn ? ' warn' : ''}`} onClick={() => onJump('general', 'settings-remind')}>
-        <span className="k">提醒</span>
-        <span className="v">{remind.value}</span>
-        <span className="d">{remind.warn ? '点这里去处理' : s.followUps ? '事项到时间会提醒' : ''}</span>
-      </button>
-      <button type="button" className={`set-tile${models.length ? '' : ' warn'}`} onClick={() => onJump('models', 'settings-models')}>
-        <span className="k">模型</span>
-        <span className="v">{models.length ? `${models.length} 个已配置` : '还没有配置好的模型'}</span>
-        <span className="d">{models.length ? models.map((a) => a.name).join('、') : '点这里去连接'}</span>
-      </button>
-      <button type="button" className={`set-tile${s.dailyBudget > 0 && spent >= s.dailyBudget ? ' warn' : ''}`} onClick={() => onJump('models', 'settings-models')}>
-        <span className="k">今天的 API 预算</span>
-        <span className="v">
-          {money(spent)} <span className="of">/ {money(s.dailyBudget)}</span>
-        </span>
-        <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
-      </button>
-    </div>
-  )
-}
-
 function Group({ id, title, note, children }: { id: string; title: string; note?: ReactNode; children: ReactNode }) {
   return (
     <section className="section" id={id}>
@@ -179,9 +117,9 @@ function Group({ id, title, note, children }: { id: string; title: string; note?
 export function SettingsPage() {
   const { state, dispatch } = useStore()
   const toast = useToast()
-  const [params, setParams] = useSearchParams()
-  const rawTab = params.get('tab') || 'all'
-  const activeTab: SettingsTab = VALID_TABS[rawTab] ?? 'all'
+  const [params] = useSearchParams()
+  const rawTab = params.get('tab') || 'general'
+  const activeTab: SettingsTab = VALID_TABS[rawTab] ?? 'general'
 
   const s = state.settings
   const [notify, setNotify] = useState<NotifySummary | null>(null)
@@ -195,41 +133,14 @@ export function SettingsPage() {
     applyTheme(next)
   }
 
-  const switchTab = (next: SettingsTab) => {
-    setParams(
-      (cur) => {
-        const updated = new URLSearchParams(cur)
-        if (next === 'all') updated.delete('tab')
-        else updated.set('tab', next)
-        return updated
-      },
-      { replace: true },
-    )
-  }
-
-  const jumpTo = (targetTab: SettingsTab, sectionId: string) => {
-    if (activeTab !== 'all' && activeTab !== targetTab) {
-      switchTab(targetTab)
-      window.setTimeout(() => {
-        const el = document.getElementById(sectionId)
-        el?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-        el?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
-      }, 60)
-      return
-    }
-    const section = document.getElementById(sectionId)
-    section?.scrollIntoView({ block: 'start', behavior: 'smooth' })
-    section?.querySelector<HTMLElement>('h2')?.focus({ preventScroll: true })
-  }
-
-  const showGeneral = activeTab === 'all' || activeTab === 'general'
-  const showModels = activeTab === 'all' || activeTab === 'models'
-  const showData = activeTab === 'all' || activeTab === 'data'
+  const warnGeneral = Boolean(s.followUps && notify && !notify.device && !notify.telegram)
 
   return (
-    <div className="page page-narrow settings">
-      <div className="page-head">
-        <h1>设置</h1>
+    <SettingsShell
+      active={activeTab}
+      title="设置"
+      warnGeneral={warnGeneral}
+      headerAside={
         <Seg<ThemeMode>
           label="外观主题"
           value={theme}
@@ -240,26 +151,10 @@ export function SettingsPage() {
             { value: 'dark', label: '深色' },
           ]}
         />
-      </div>
-
-      <Overview notify={notify} onJump={jumpTo} />
-
-      <nav className="set-nav" aria-label="设置分组导航">
-        <Seg<SettingsTab>
-          label="设置分区"
-          value={activeTab}
-          onChange={switchTab}
-          items={[
-            { value: 'all', label: '全部' },
-            { value: 'general', label: '通用与提醒' },
-            { value: 'models', label: '模型与路由' },
-            { value: 'data', label: '数据与账号' },
-          ]}
-        />
-      </nav>
-
+      }
+    >
       <div className="stack">
-        {showGeneral && (
+        {activeTab === 'general' && (
           <>
             <Group id="settings-time" title="时间和地点">
               <Sheet>
@@ -291,24 +186,21 @@ export function SettingsPage() {
           </>
         )}
 
-        {showModels && (
+        {activeTab === 'team' && <TeamSettings />}
+
+        {activeTab === 'models' && (
           <Group
             id="settings-models"
-            title="模型和预算"
-            note="全站唯一模型管理入口：订阅账号、按量计费 API、本地 Ollama / 第三方模型池与预算自动降级统一在此配置。"
+            title="模型与预算"
+            note="订阅账号、按量计费 API、本地 Ollama / 第三方模型池与预算自动降级统一在此配置。"
           >
-            <ModelsRoutingHub expandPool={activeTab === 'models'} />
+            <ModelsRoutingHub expandPool />
           </Group>
         )}
 
-        {showData && (
+        {activeTab === 'data' && (
           <Group id="settings-data" title="数据与账号">
             <Sheet>
-              <Setting title="外部通道与文件导入" now="Gmail 授权、IMAP 邮箱、ICS 日历订阅、ChatGPT/IM 导入与随身围栏已统一收敛至接入中心。">
-                <Link className="btn btn-quiet btn-sm" to="/inputs">
-                  打开接入中心 <ArrowUpRight size={13} />
-                </Link>
-              </Setting>
               <Setting title="每天几点数一次还有多少没确认" now="到点只记一笔数量，不会重新整理资料。" mark={reviewMark}>
                 <Select
                   label="每天汇总时间"
@@ -334,6 +226,6 @@ export function SettingsPage() {
           </Group>
         )}
       </div>
-    </div>
+    </SettingsShell>
   )
 }

@@ -92,6 +92,16 @@ test('legacy links redirect cleanly and every page exposes a single main landmar
   await page.goto('/inputs?tab=connectors')
   await expect(page).toHaveURL(/\/inputs$/)
 
+  // Legacy observe & settings tabs normalize to canonical routes
+  await page.goto('/observe?tab=orders')
+  await expect(page).toHaveURL(/\/observe\?view=orders/)
+  await page.goto('/observe?tab=tidy')
+  await expect(page).toHaveURL(/\/observe\?view=tidy/)
+  await page.goto('/observe?tab=activity&date=2026-12-09')
+  await expect(page).toHaveURL(/\/observe\?date=2026-12-09/)
+  await page.goto('/settings?tab=all')
+  await expect(page).toHaveURL(/\/settings$/)
+
   // Retired home routes land on /
   for (const legacy of ['/today', '/inbox', '/upcoming', '/ideas', '/things']) {
     await page.goto(legacy)

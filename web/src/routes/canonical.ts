@@ -103,6 +103,48 @@ export const CANONICAL_RULES: CanonicalRule[] = [
       return { path: '/inputs', params: next }
     },
   },
+  {
+    source: 'backend roles.go:308 + legacy /observe?tab=orders',
+    path: '/observe',
+    match: (p) => p.get('tab') === 'orders',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      next.set('view', 'orders')
+      return { path: '/observe', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /observe?tab=tidy',
+    path: '/observe',
+    match: (p) => p.get('tab') === 'tidy',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      next.set('view', 'tidy')
+      return { path: '/observe', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /observe?tab=activity',
+    path: '/observe',
+    match: (p) => p.get('tab') === 'activity',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      return { path: '/observe', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /settings?tab=all',
+    path: '/settings',
+    match: (p) => p.get('tab') === 'all',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      return { path: '/settings', params: next }
+    },
+  },
 ]
 
 /**

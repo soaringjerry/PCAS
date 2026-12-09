@@ -185,7 +185,7 @@ export function DossierSheet({
                       <span className="muted" style={{ fontSize: 11 }}>{formatAgo(st.at, tz)}</span>
                       {st.callId && (
                         <Link
-                          to={st.usageId ? `/observe?tab=usage&call=${encodeURIComponent(st.usageId)}` : '/observe?tab=orders'}
+                          to={st.usageId ? `/observe?tab=usage&call=${encodeURIComponent(st.usageId)}` : '/observe?view=orders'}
                           className="link-btn"
                           style={{ fontSize: 12 }}
                           onClick={onClose}

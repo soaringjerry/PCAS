@@ -76,6 +76,14 @@ test('legacy links redirect cleanly and every page exposes a single main landmar
   await expect(page).toHaveURL(/\/settings\?tab=models/)
   await singleMainLandmark(page)
 
+  // Legacy library tabs preserve params cleanly
+  await page.goto('/library?tab=memory&q=hello')
+  await expect(page).toHaveURL(/\/library\?q=hello/)
+  await page.goto('/library?tab=graph&node=proj-1')
+  await expect(page).toHaveURL(/\/library\?node=proj-1&tab=repo&view=graph|\/library\?tab=repo&node=proj-1&view=graph/)
+  await page.goto('/library?tab=training')
+  await expect(page).toHaveURL(/\/settings\?tab=data/)
+
   // Retired home routes land on /
   for (const legacy of ['/today', '/inbox', '/upcoming', '/ideas', '/things']) {
     await page.goto(legacy)

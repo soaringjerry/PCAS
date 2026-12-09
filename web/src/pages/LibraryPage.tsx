@@ -2,25 +2,25 @@ import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { KnowledgeRepoView, type KnowledgeTreeEntry } from '../components/KnowledgeRepoView'
 import { GlobalKnowledgeGraph } from '../components/GlobalKnowledgeGraph'
-import { api, downloadExport } from '../store/api'
+import { api } from '../store/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
-import { ChevronRight, CircleAlert, Download, History, Info, RotateCw, Search, Trash2, Upload } from 'lucide-react'
+import { ChevronRight, CircleAlert, History, Info, RotateCw, Search, Trash2, Upload } from 'lucide-react'
 import { Checkbox, Chip } from '../components/controls'
-import { EventTime, Fade, FromLine, Groups, Mentions, ProjectLink, SaidAt, TrustMark, TrustTag } from '../components/Marks'
+import { EventTime, Fade, FromLine, Groups, Mentions, ProjectLink, SaidAt, TrustMark } from '../components/Marks'
 import { ConfirmModal, SideSheet } from '../components/Overlay'
-import { NowPanel } from '../components/NowPanel'
 import { UnsureSheet } from '../components/UnsureSheet'
-import { Button, Empty, Seg, Sheet, Spinner, Switch, Tag } from '../components/ui'
-import { memoryCategoryLabel, memoryKindLabel, memoryTrustLabel, trustOf, sampleStateLabel, sourceStatusLabel } from '../domain/labels'
+import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../components/ui'
+import { memoryCategoryLabel, memoryKindLabel, memoryTrustLabel, trustOf, sourceStatusLabel } from '../domain/labels'
 import { formatAgo, formatShortWhen } from '../domain/time'
-import type { Memory, MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust, Source, TrainingSample } from '../domain/types'
+import type { Memory, MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust, Source } from '../domain/types'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import { type MemoryList, useMemory, useMemoryFacets, useMemoryGroups, useMemoryList, useMergedInto, useRequirements, useWholeGroups } from '../store/memories'
 import { useToast } from '../store/toast'
 
-type Tab = 'graph' | 'repo' | 'memory' | 'sources' | 'training'
+type Tab = 'memory' | 'sources' | 'repo'
+type DirectoryView = 'list' | 'graph'
 
 const actor = { user: '你', ai: 'AI', import: '导入', system: '系统' } as const
 
@@ -528,7 +528,6 @@ function MemoryTab() {
   return (
     <>
       {recalling && <RecallSheet query={typed.text} onClose={() => setRecalling(false)} />}
-      {!retired && <NowPanel onOpen={(id) => change({ m: id, merged: null })} />}
       <div className="mem-controls">
         <div className="toolbar">
           <label className="search">
@@ -851,77 +850,6 @@ function SourcesTab() {
   )
 }
 
-const sampleKind: Record<TrainingSample['kind'], string> = { correction: '你的纠正', 'adopted-result': '采纳的结果', conversation: '对话' }
-
-function exportable(s: TrainingSample, confirmedOnly: boolean) {
-  return s.state === 'included' && !s.stale && (!confirmedOnly || s.epistemic === 'confirmed')
-}
-
-
-function TrainingTab() {
-  const { state, dispatch } = useStore()
-  const toast = useToast()
-  const [confirmedOnly, setConfirmedOnly] = useState(true)
-  const ready = state.samples.filter((s) => exportable(s, confirmedOnly))
-  return (
-    <div className="stack">
-      <Sheet pad>
-        <div className="spread" style={{ flexWrap: 'wrap' }}>
-          <div className="row-nowrap">
-            <Switch label="只导出已确认的内容" checked={confirmedOnly} onChange={setConfirmedOnly} />
-            <span>只导出已确认的内容</span>
-          </div>
-          <div className="row-nowrap">
-            <span className="small muted">{ready.length} 条可以导出</span>
-            <Button variant="primary" size="sm" icon={<Download size={14} />} disabled={!ready.length} onClick={() => void downloadExport(true, confirmedOnly).catch((e: Error) => toast.show(e.message))}>
-              导出 JSONL
-            </Button>
-          </div>
-        </div>
-      </Sheet>
-      <Sheet>
-        {state.samples.length === 0 ? (
-          <Empty>还没有样本。采纳一次交接结果，或者纠正一条记忆，就会有了。</Empty>
-        ) : (
-          <div className="list">
-            {state.samples.map((s) => (
-              <div key={s.id} className="item">
-                <div className="grow stack-sm" style={{ gap: 6 }}>
-                  <div className="row">
-                    <Tag tone={sampleStateLabel[s.state].tone}>{sampleStateLabel[s.state].text}</Tag>
-                    <Tag>{sampleKind[s.kind]}</Tag>
-                    <TrustTag value={s.epistemic} />
-                    {s.stale && <Tag tone="danger">来源变了</Tag>}
-                  </div>
-                  <div className="ink">问：{s.prompt}</div>
-                  <div className="quote pre">{s.response}</div>
-                  <div className="meta" style={{ marginTop: 0 }}>
-                    <span>{s.origin.label}</span>
-                    <span>第 {s.version} 版</span>
-                    <span>{formatAgo(s.createdAt, state.settings.timezone ?? 'UTC')}</span>
-                  </div>
-                </div>
-                <div className="stack-sm" style={{ flex: 'none' }}>
-                  {s.state !== 'included' && (
-                    <Button size="sm" disabled={s.stale} onClick={() => dispatch({ type: 'setSampleState', id: s.id, state: 'included' })}>
-                      纳入
-                    </Button>
-                  )}
-                  {s.state !== 'excluded' && (
-                    <Button size="sm" variant="quiet" onClick={() => dispatch({ type: 'setSampleState', id: s.id, state: 'excluded' })}>
-                      排除
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Sheet>
-    </div>
-  )
-}
-
 /**
  * The address of the page this used to have to itself. A link to one of its
  * cards lands on the same group here: the directory's keys are the cards' keys.
@@ -940,10 +868,11 @@ export function FormerAbout() {
 export function LibraryPage() {
   const { state } = useStore()
   const [params, setParams] = useSearchParams()
-  const tab = (params.get('tab') as Tab) || 'memory'
+  const rawTab = params.get('tab')
+  const tab: Tab = rawTab === 'sources' ? 'sources' : rawTab === 'repo' ? 'repo' : 'memory'
+  const dirView: DirectoryView = params.get('view') === 'graph' ? 'graph' : 'list'
   const failed = state.jobs.filter((j) => j.status === 'failed').length
   const pending = state.candidates.filter((c) => c.state === 'pending').length
-  // The sheet's open state lives in the URL, so the settings page can link straight to it.
   const sorting = params.has('pending')
   const setSorting = (on: boolean) =>
     setParams((current) => {
@@ -953,13 +882,14 @@ export function LibraryPage() {
       return next
     }, { replace: true })
 
-  const openRepoMemoryId = tab === 'repo' || tab === 'graph' ? params.get('m') : null
+  const openRepoMemoryId = tab === 'repo' ? params.get('m') : null
   const openedRepoMemory = useMemory(openRepoMemoryId)
 
   const openGraphNode = (key: string) =>
     setParams((current) => {
       const next = new URLSearchParams(current)
-      next.set('tab', 'graph')
+      next.set('tab', 'repo')
+      next.set('view', 'graph')
       if (key) next.set('node', key)
       else next.delete('node')
       next.delete('m')
@@ -970,10 +900,20 @@ export function LibraryPage() {
     setParams((current) => {
       const next = new URLSearchParams(current)
       next.set('tab', 'repo')
+      next.delete('view')
       next.set('node', key)
       next.delete('m')
       return next
     })
+
+  const setDirView = (v: DirectoryView) =>
+    setParams((current) => {
+      const next = new URLSearchParams(current)
+      next.set('tab', 'repo')
+      if (v === 'graph') next.set('view', 'graph')
+      else next.delete('view')
+      return next
+    }, { replace: true })
 
   const filterRepoNodeInList = (entry: KnowledgeTreeEntry) => {
     const next = new URLSearchParams()
@@ -982,14 +922,14 @@ export function LibraryPage() {
     setParams(next)
   }
 
-  const primaryTab: 'graph' | 'repo' | 'memory' = tab === 'graph' ? 'graph' : tab === 'repo' ? 'repo' : 'memory'
+  const isWideGraph = tab === 'repo' && dirView === 'graph'
 
   return (
-    <div className={tab === 'graph' ? 'page page-graph-wide' : 'page page-narrow'}>
+    <div className={isWideGraph ? 'page page-graph-wide' : 'page page-narrow'}>
       <div className="page-head">
         <div>
           <h1>知识库</h1>
-          <p>PCAS 记住了什么：全景知识图谱、结构化目录，以及可追溯、可编辑、可导出的记忆与原始来源。</p>
+          <p>PCAS 记住了什么：按关键词快速检索记忆、核对原始来源，或从目录与星图总览全局知识结构。</p>
         </div>
         <Link className="btn btn-quiet btn-sm" to="/inputs?tab=import">
           <Upload size={13} /> 导入资料
@@ -1009,94 +949,64 @@ export function LibraryPage() {
         </div>
       )}
       <div className="spread" style={{ marginBottom: 18, gap: 12, flexWrap: 'wrap' }}>
-        <Seg
+        <Seg<Tab>
           label="知识库视图"
-          value={primaryTab}
+          value={tab}
           onChange={(v) => setParams(v === 'memory' ? {} : { tab: v })}
           items={[
-            { value: 'graph', label: '知识图谱' },
-            { value: 'repo', label: '知识目录' },
-            { value: 'memory', label: '记忆与来源', count: state.memoryTotal ?? state.memories.length },
+            { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
+            { value: 'sources', label: failed ? `来源 · ${failed} 项出错` : '来源' },
+            { value: 'repo', label: '目录' },
           ]}
         />
-        {primaryTab === 'memory' && (
-          <Seg
-            label="记忆与来源分区"
-            value={tab}
-            onChange={(v) => setParams(v === 'memory' ? {} : { tab: v })}
+        {tab === 'repo' && (
+          <Seg<DirectoryView>
+            label="目录呈现方式"
+            value={dirView}
+            onChange={setDirView}
             items={[
-              { value: 'memory', label: '记忆', count: state.memoryTotal ?? state.memories.length },
-              { value: 'sources', label: failed ? `来源 · ${failed} 项出错` : '来源' },
-              { value: 'training', label: '训练数据', count: state.samples.length },
+              { value: 'list', label: '列表' },
+              { value: 'graph', label: '星图' },
             ]}
           />
         )}
       </div>
-      {tab === 'graph' && (
-        <>
-          <GlobalKnowledgeGraph
-            selectedKey={params.get('node') ?? ''}
-            onSelectKey={openGraphNode}
-            onOpenRepoNode={openRepoNode}
-            onOpenMemory={(id) =>
-              setParams((current) => {
-                const next = new URLSearchParams(current)
-                next.set('tab', 'graph')
-                next.set('m', id)
-                return next
-              })
-            }
-            onFilterInList={filterRepoNodeInList}
-          />
-          {openRepoMemoryId && openedRepoMemory.memory && (
-            <MemorySheet
-              key={openedRepoMemory.memory.id}
-              memory={openedRepoMemory.memory}
-              entity=""
-              group=""
-              onClose={() =>
-                setParams((current) => {
-                  const next = new URLSearchParams(current)
-                  next.delete('m')
-                  return next
-                })
-              }
-              onPick={(mention) => setParams({ entity: mention.entityId })}
-              onPickGroup={(g) => setParams({ group: g.entityId })}
-              onDeleted={() =>
-                setParams((current) => {
-                  const next = new URLSearchParams(current)
-                  next.delete('m')
-                  return next
-                })
-              }
-              onOpen={(id) =>
-                setParams((current) => {
-                  const next = new URLSearchParams(current)
-                  next.set('m', id)
-                  return next
-                })
-              }
-            />
-          )}
-        </>
-      )}
       {tab === 'memory' && <MemoryTab />}
+      {tab === 'sources' && <SourcesTab />}
       {tab === 'repo' && (
         <>
-          <KnowledgeRepoView
-            selectedKey={params.get('node') ?? ''}
-            onSelectKey={openRepoNode}
-            onOpenMemory={(id) =>
-              setParams((current) => {
-                const next = new URLSearchParams(current)
-                next.set('tab', 'repo')
-                next.set('m', id)
-                return next
-              })
-            }
-            onFilterInList={filterRepoNodeInList}
-          />
+          {dirView === 'graph' ? (
+            <GlobalKnowledgeGraph
+              selectedKey={params.get('node') ?? ''}
+              onSelectKey={openGraphNode}
+              onOpenRepoNode={openRepoNode}
+              onOpenMemory={(id) =>
+                setParams((current) => {
+                  const next = new URLSearchParams(current)
+                  next.set('tab', 'repo')
+                  next.set('view', 'graph')
+                  next.set('m', id)
+                  return next
+                })
+              }
+              onFilterInList={filterRepoNodeInList}
+            />
+          ) : (
+            <KnowledgeRepoView
+              selectedKey={params.get('node') ?? ''}
+              onSelectKey={openRepoNode}
+              onOpenMemory={(id) =>
+                setParams((current) => {
+                  const next = new URLSearchParams(current)
+                  next.set('tab', 'repo')
+                  next.delete('view')
+                  next.set('m', id)
+                  return next
+                })
+              }
+              onFilterInList={filterRepoNodeInList}
+            />
+          )}
           {openRepoMemoryId && openedRepoMemory.memory && (
             <MemorySheet
               key={openedRepoMemory.memory.id}
@@ -1130,8 +1040,6 @@ export function LibraryPage() {
           )}
         </>
       )}
-      {tab === 'sources' && <SourcesTab />}
-      {tab === 'training' && <TrainingTab />}
       {sorting && <UnsureSheet onClose={() => setSorting(false)} />}
     </div>
   )

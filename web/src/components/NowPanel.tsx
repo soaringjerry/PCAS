@@ -1,13 +1,12 @@
 import { useState, type ReactNode } from 'react'
-import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, CircleHelp, Repeat, RotateCw } from 'lucide-react'
+import { CalendarClock, CircleAlert, CircleHelp, Repeat, RotateCw } from 'lucide-react'
 import { deadlineGroups, deadlineKindLabel, groupDeadlines, handoverSections, type DeadlineGroup } from '../domain/now'
 import type { Deadline, Handover } from '../domain/status'
 import { formatDateTime } from '../domain/time'
 import { useStore } from '../store/context'
 import { useDeadlines, useHandover, type Read } from '../store/now'
+import { SideSheet } from './Overlay'
 import { Button, Spinner } from './ui'
-
-const KEY = 'pcas.now.closed'
 
 /** Parts of the note shown before 「看全文」; the rest is one click away and counted on the button. */
 const PARTS_SHOWN = 2
@@ -116,10 +115,6 @@ function Dates({ items, onOpen }: { items: Deadline[]; onOpen: (memoryId: string
   )
 }
 
-function wasClosed(): boolean {
-  try { return localStorage.getItem(KEY) === '1' } catch { return false }
-}
-
 /** One part of the panel once it has been read; until then, that it is being read or why it could not be. */
 function Part<T>({ read, what, children }: { read: Read<T>; what: string; children: (value: T) => ReactNode }) {
   if (read.value !== undefined) return children(read.value)
@@ -142,30 +137,23 @@ function Part<T>({ read, what, children }: { read: Read<T>; what: string; childr
   )
 }
 
-/** What matters right now, above everything the library holds: the handover note and the dates to keep. */
-export function NowPanel({ onOpen }: { onOpen: (memoryId: string) => void }) {
-  const [closed, setClosed] = useState(wasClosed)
-  const toggle = () => {
-    const next = !closed
-    setClosed(next)
-    try { localStorage.setItem(KEY, next ? '1' : '0') } catch { /* Open next time; nothing is lost. */ }
-  }
+/**
+ * Full schedule & global handover SideSheet opened from Home ("全部日程与交接 ›"),
+ * replacing the inline NowPanel that previously sat atop the Knowledge Library.
+ */
+export function NowSheet({ onOpen, onClose }: { onOpen: (memoryId: string) => void; onClose: () => void }) {
   return (
-    <section className="sheet now" aria-labelledby="now-title">
-      <div className="now-bar">
-        <h2 id="now-title">眼下</h2>
-        <span className="now-about">交接说明、期限和固定安排</span>
-        <button type="button" className="link-btn" aria-expanded={!closed} onClick={toggle}>
-          {closed ? '展开' : '收起'}
-          {closed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
-        </button>
-      </div>
-      {!closed && <NowBody onOpen={onOpen} />}
-    </section>
+    <SideSheet
+      title="全部日程与交接"
+      top={<span className="tiny muted">全局交接说明、全部期限、周期习惯与待澄清日期</span>}
+      onClose={onClose}
+    >
+      <NowBody onOpen={onOpen} />
+    </SideSheet>
   )
 }
 
-/** Mounted only while the panel is open, so a closed panel reads nothing. */
+/** Mounted only while the sheet is open, so closed state reads nothing. */
 function NowBody({ onOpen }: { onOpen: (memoryId: string) => void }) {
   const handover = useHandover()
   const deadlines = useDeadlines()

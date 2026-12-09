@@ -4,6 +4,7 @@ import { ArrowUpRight, Clock } from 'lucide-react'
 import { NotifySettings, type NotifySummary } from '../components/NotifySettings'
 import { TimezoneSettings } from '../components/TimezoneSettings'
 import { ModelsRoutingHub } from '../components/settings/ModelsRoutingHub'
+import { TrainingData } from '../components/settings/TrainingData'
 import { Select } from '../components/controls'
 import { Button, Progress, SaveMark, Seg, Sheet, Switch, type SaveState } from '../components/ui'
 import { spentToday } from '../domain/lines'
@@ -187,7 +188,6 @@ export function SettingsPage() {
   const [theme, setTheme] = useState<ThemeMode>(() => readTheme())
   const [cityMark, saveCity] = useSaving()
   const [reviewMark, saveReview] = useSaving()
-  const waiting = state.candidates.filter((c) => c.state === 'pending').length
   const set = (patch: Partial<typeof s>) => dispatch({ type: 'updateSettings', patch })
 
   const changeTheme = (next: ThemeMode) => {
@@ -304,13 +304,6 @@ export function SettingsPage() {
         {showData && (
           <Group id="settings-data" title="数据与账号">
             <Sheet>
-              {waiting > 0 && (
-                <Setting title={`${waiting} 条读到了但拿不准`} now="可能是待办、想法，或一条关于你的记忆，等你定。">
-                  <Link className="btn btn-primary btn-sm" to="/library?pending=1">
-                    去知识库处理
-                  </Link>
-                </Setting>
-              )}
               <Setting title="外部通道与文件导入" now="Gmail 授权、IMAP 邮箱、ICS 日历订阅、ChatGPT/IM 导入与随身围栏已统一收敛至接入中心。">
                 <Link className="btn btn-quiet btn-sm" to="/inputs">
                   打开接入中心 <ArrowUpRight size={13} />
@@ -334,6 +327,10 @@ export function SettingsPage() {
                 <Button size="sm" onClick={async () => { await api('/v1/session', undefined, 'DELETE'); window.location.reload() }}>退出</Button>
               </Setting>
             </Sheet>
+            <div style={{ marginTop: 18 }}>
+              <h3 className="set-sub" style={{ marginBottom: 8 }}>训练数据样本</h3>
+              <TrainingData />
+            </div>
           </Group>
         )}
       </div>

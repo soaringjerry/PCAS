@@ -93,6 +93,7 @@
     "invalid_json": "模型返回的 JSON 无法解析",
     "invalid_input": "输入参数不合法",
     "file_parse_failed": "附件解析失败",
+    "dismissed_by_user": "已手动忽略",
     "file_text_too_large": "附件正文超出长度上限",
     "file_text_invalid": "文本附件格式或编码无效",
     "file_pdf_invalid": "PDF 文件损坏或无法读取",

@@ -440,6 +440,7 @@ export interface InputImportBatch {
 }
 
 export interface InputCoverageGap {
+  jobId?: string
   sourceId: string
   version: number
   title: string

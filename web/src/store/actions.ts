@@ -51,6 +51,7 @@ export type Action =
   | { type: 'setSampleState'; id: string; state: SampleState }
   | { type: 'updateAgent'; id: string; patch: Partial<Agent> }
   | { type: 'retryJob'; id: string }
+  | { type: 'dismissJob'; id: string }
   | { type: 'renameThing'; id: string; title: string }
   | { type: 'setNotes'; id: string; text: string }
   | { type: 'moveThing'; id: string; projectId?: string }

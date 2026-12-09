@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, RotateCw } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, RotateCw, X } from 'lucide-react'
 import { jobStatusLabel, sourceStatusLabel, triggerLabel } from '../../domain/labels'
 import { connectorLabel, coverageGapLabel, functionLabel, importBatchStateLabel, reasonLabel } from '../../domain/observe'
 import { formatAgo, formatWhen } from '../../domain/time'
 import { useStore } from '../../store/context'
 import { useBackgroundHealth, useInputCoverage } from '../../store/observe'
+import { useToast } from '../../store/toast'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Fold, Progress, Sheet, Spinner, Tag } from '../ui'
 
@@ -22,6 +23,7 @@ const CONNECTOR_COLORS = [
 
 export function ObserveBackgroundTab() {
   const { state, dispatch } = useStore()
+  const toast = useToast()
   const tz = state.settings.timezone ?? 'UTC'
   const health = useBackgroundHealth(true)
   const coverage = useInputCoverage(true)
@@ -29,7 +31,9 @@ export function ObserveBackgroundTab() {
   const [showIdleStages, setShowIdleStages] = useState(false)
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [retryingId, setRetryingId] = useState<string | null>(null)
+  const [dismissingId, setDismissingId] = useState<string | null>(null)
   const [retryingAll, setRetryingAll] = useState(false)
+  const [dismissingAll, setDismissingAll] = useState(false)
 
   const finishedJobs = state.jobs.filter((j) => j.status === 'done')
   const finishedCount = finishedJobs.length
@@ -58,6 +62,16 @@ export function ObserveBackgroundTab() {
     await dispatch({ type: 'retryJob', id: jobId })
     setRetryingId(null)
     health.reload()
+    coverage.reload()
+  }
+
+  const handleDismiss = async (jobId: string) => {
+    setDismissingId(jobId)
+    const ok = await dispatch({ type: 'dismissJob', id: jobId })
+    setDismissingId(null)
+    if (ok) toast.show('已忽略该条报错，原资料已保留')
+    health.reload()
+    coverage.reload()
   }
 
   const handleRetryAll = async () => {
@@ -66,7 +80,21 @@ export function ObserveBackgroundTab() {
       await dispatch({ type: 'retryJob', id: j.id })
     }
     setRetryingAll(false)
+    toast.show(`已将 ${failedJobs.length} 项失败任务重新排队`)
     health.reload()
+    coverage.reload()
+  }
+
+  const handleDismissAll = async () => {
+    setDismissingAll(true)
+    let cleared = 0
+    for (const j of failedJobs) {
+      if (await dispatch({ type: 'dismissJob', id: j.id })) cleared++
+    }
+    setDismissingAll(false)
+    if (cleared > 0) toast.show(`已忽略 ${cleared} 项历史报错，所有原资料保持完好`)
+    health.reload()
+    coverage.reload()
   }
 
   return (
@@ -128,17 +156,30 @@ export function ObserveBackgroundTab() {
       <Sheet
         title={<h3>后台在做的事</h3>}
         aside={
-          failedCount > 1 ? (
-            <Button
-              size="sm"
-              disabled={retryingAll || retryingId !== null}
-              icon={<RotateCw size={13} className={retryingAll ? 'obs-spin' : undefined} />}
-              onClick={() => void handleRetryAll()}
-            >
-              {retryingAll ? '正在全部重试…' : `全部重试（${failedCount}）`}
-            </Button>
+          failedCount > 0 ? (
+            <div className="row" style={{ gap: 6 }}>
+              {failedCount > 1 && (
+                <Button
+                  size="sm"
+                  disabled={retryingAll || dismissingAll || retryingId !== null || dismissingId !== null}
+                  icon={<RotateCw size={13} className={retryingAll ? 'obs-spin' : undefined} />}
+                  onClick={() => void handleRetryAll()}
+                >
+                  {retryingAll ? '正在全部重试…' : `全部重试（${failedCount}）`}
+                </Button>
+              )}
+              <Button
+                size="sm"
+                variant="quiet"
+                disabled={retryingAll || dismissingAll || retryingId !== null || dismissingId !== null}
+                icon={<CheckCheck size={13} />}
+                onClick={() => void handleDismissAll()}
+              >
+                {dismissingAll ? '正在忽略…' : failedCount > 1 ? `全部忽略（${failedCount}）` : '忽略报错'}
+              </Button>
+            </div>
           ) : (
-            <span className="tiny muted">和你的待办分开；失败任务可原地重试</span>
+            <span className="tiny muted">和你的待办分开；失败任务可原地重试或忽略</span>
           )
         }
       >
@@ -160,15 +201,24 @@ export function ObserveBackgroundTab() {
                   </div>
                   {job.status === 'running' && job.progress !== undefined && <Progress value={job.progress} />}
                   {job.status === 'failed' && (
-                    <div className="row">
+                    <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
                       {job.recovery && <span className="small">建议：{job.recovery}</span>}
                       <Button
                         size="sm"
-                        disabled={retryingId === job.id}
+                        disabled={retryingId === job.id || dismissingId === job.id}
                         icon={<RotateCw size={13} />}
                         onClick={() => void handleRetry(job.id)}
                       >
                         {retryingId === job.id ? '正在重试…' : '重试'}
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        disabled={retryingId === job.id || dismissingId === job.id}
+                        icon={<X size={13} />}
+                        onClick={() => void handleDismiss(job.id)}
+                      >
+                        {dismissingId === job.id ? '忽略中…' : '忽略报错'}
                       </Button>
                     </div>
                   )}
@@ -415,9 +465,32 @@ export function ObserveBackgroundTab() {
                         </div>
                         <div className="obs-ref-text">{g.title || g.sourceId.slice(0, 8)}</div>
                       </div>
-                      <Button size="sm" variant="quiet" onClick={() => setSourceId(g.sourceId)}>
-                        查看原文
-                      </Button>
+                      <div className="row" style={{ gap: 6, flexShrink: 0 }}>
+                        {g.jobId && (
+                          <>
+                            <Button
+                              size="sm"
+                              disabled={retryingId === g.jobId || dismissingId === g.jobId}
+                              icon={<RotateCw size={12} />}
+                              onClick={() => void handleRetry(g.jobId!)}
+                            >
+                              重试
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="quiet"
+                              disabled={retryingId === g.jobId || dismissingId === g.jobId}
+                              icon={<X size={12} />}
+                              onClick={() => void handleDismiss(g.jobId!)}
+                            >
+                              忽略
+                            </Button>
+                          </>
+                        )}
+                        <Button size="sm" variant="quiet" onClick={() => setSourceId(g.sourceId)}>
+                          查看原文
+                        </Button>
+                      </div>
                     </div>
                   ))}
                 </div>

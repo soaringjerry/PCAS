@@ -200,7 +200,8 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	}
 	rows, err := tx.Query(ctx, `SELECT j.id::text,j.stage,j.state,j.error_code,j.created_at,j.available_at,
 		coalesce((SELECT v.title FROM source_versions v WHERE (v.owner_id,v.source_id,v.version)=(j.owner_id,j.record_id,j.record_version)),'')
-		FROM memory_jobs j WHERE j.owner_id=$1 ORDER BY j.created_at DESC LIMIT 500`, string(scope.OwnerID))
+		FROM memory_jobs j WHERE j.owner_id=$1
+		ORDER BY CASE WHEN j.state IN ('failed','blocked') THEN 0 WHEN j.state IN ('leased','queued') THEN 1 ELSE 2 END, j.updated_at DESC, j.created_at DESC LIMIT 500`, string(scope.OwnerID))
 	if err != nil {
 		return out, err
 	}

@@ -171,7 +171,7 @@ func (u rememberUnit) Create(ctx context.Context, in Statement, subject memory.I
 		return ref, err
 	}
 	if in.MemoryLayer == "episodic" || in.MemoryLayer == "reference" {
-		if _, err := u.tx.Exec(ctx, `UPDATE claim_revisions SET memory_layer=$4 WHERE owner_id=$1 AND claim_id=$2 AND version=1`, u.owner(), string(id), 1, in.MemoryLayer); err != nil {
+		if _, err := u.tx.Exec(ctx, `UPDATE claim_revisions SET memory_layer=$3 WHERE owner_id=$1 AND claim_id=$2 AND version=1`, u.owner(), string(id), in.MemoryLayer); err != nil {
 			return ref, err
 		}
 	}

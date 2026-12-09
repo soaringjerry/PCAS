@@ -46,6 +46,14 @@ func JobProblem(code string) string {
 		return "原文已经删除"
 	case "attempts_exhausted", "processing_failed":
 		return "试了几次没成功"
+	case "provider_recovery_exhausted":
+		return "多次自动恢复仍未成功，已暂停等待处理"
+	case "provider_recovery_budget_exhausted":
+		return "自动恢复预算已耗尽，已暂停等待处理"
+	case "file_parse_failed":
+		return "附件或音频解析失败"
+	case "dismissed_by_user":
+		return "已手动忽略"
 	case "model_call_failed":
 		return "模型调用没成功"
 	case "model_output_invalid":
@@ -74,6 +82,8 @@ func Job(id, stage, state, code, source string, created, next time.Time) workspa
 		j.Recovery = "配置对应模型或处理器后重试"
 		if code == "model_call_failed" || code == "model_output_invalid" {
 			j.Recovery = "可以直接重试"
+		} else if code == "provider_recovery_exhausted" || code == "provider_recovery_budget_exhausted" {
+			j.Recovery = "通道恢复后可直接点重试，不需要的话也可点忽略"
 		}
 	}
 	return j

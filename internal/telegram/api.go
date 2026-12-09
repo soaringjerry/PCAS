@@ -11,13 +11,19 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/soaringjerry/PCAS/internal/telegram/tghtml"
 )
 
 const maxFileSize = 20 << 20
 
 // Errors deliberately omit credential-bearing URLs and remote response bodies.
-var errAPI = errors.New("telegram request failed")
-var errFile = errors.New("telegram attachment unavailable or exceeds 20 MB")
+var (
+	errAPI                = errors.New("telegram request failed")
+	errFile               = errors.New("telegram attachment unavailable or exceeds 20 MB")
+	errHTMLRejected       = errors.New("telegram rejected html markup")
+	errMessageNotModified = errors.New("telegram message not modified")
+)
 
 type botAPI struct {
 	baseURL string
@@ -47,10 +53,22 @@ func (a botAPI) call(ctx context.Context, token, method string, input, output an
 	}
 	defer resp.Body.Close()
 	var envelope struct {
-		OK     bool            `json:"ok"`
-		Result json.RawMessage `json:"result"`
+		OK          bool            `json:"ok"`
+		ErrorCode   int             `json:"error_code"`
+		Description string          `json:"description"`
+		Result      json.RawMessage `json:"result"`
 	}
-	if resp.StatusCode != http.StatusOK || json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&envelope) != nil || !envelope.OK {
+	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&envelope)
+	if resp.StatusCode != http.StatusOK || decodeErr != nil || !envelope.OK {
+		if decodeErr == nil && (resp.StatusCode == http.StatusBadRequest || envelope.ErrorCode == http.StatusBadRequest) {
+			desc := strings.ToLower(envelope.Description)
+			if strings.Contains(desc, "message is not modified") {
+				return errMessageNotModified
+			}
+			if strings.Contains(desc, "parse") || strings.Contains(desc, "entit") || strings.Contains(desc, "tag") {
+				return errHTMLRejected
+			}
+		}
 		return errAPI
 	}
 	if output != nil && json.Unmarshal(envelope.Result, output) != nil {
@@ -143,6 +161,26 @@ type replyMessage struct {
 	Caption string  `json:"caption,omitempty"`
 	From    *tgUser `json:"from,omitempty"`
 }
+
+// textQuote mirrors Telegram Bot API TextQuote (Replies 2.0): when a user
+// selects a specific passage in a message and taps Quote/Reply, Telegram
+// supplies the exact highlighted text here.
+type textQuote struct {
+	Text     string `json:"text"`
+	Position int    `json:"position,omitempty"`
+	IsManual bool   `json:"is_manual,omitempty"`
+}
+
+// replyParameters mirrors Telegram Bot API ReplyParameters for clean message
+// threading without failing if the original message was deleted.
+type replyParameters struct {
+	MessageID                int64  `json:"message_id"`
+	Quote                    string `json:"quote,omitempty"`
+	QuoteParseMode           string `json:"quote_parse_mode,omitempty"`
+	QuotePosition            int    `json:"quote_position,omitempty"`
+	AllowSendingWithoutReply bool   `json:"allow_sending_without_reply,omitempty"`
+}
+
 type file struct {
 	// Duration is the length in seconds of a voice or audio message.
 	Duration int    `json:"duration"`
@@ -162,6 +200,7 @@ type message struct {
 	Document          *file          `json:"document"`
 	Location          *location      `json:"location,omitempty"`
 	ReplyTo           *replyMessage  `json:"reply_to_message,omitempty"`
+	Quote             *textQuote     `json:"quote,omitempty"`
 	ForwardOrigin     *forwardOrigin `json:"forward_origin,omitempty"`
 	ForwardFrom       *tgUser        `json:"forward_from,omitempty"`
 	ForwardSenderName string         `json:"forward_sender_name,omitempty"`
@@ -181,7 +220,8 @@ type update struct {
 }
 type button struct {
 	Text string `json:"text"`
-	Data string `json:"callback_data"`
+	Data string `json:"callback_data,omitempty"`
+	URL  string `json:"url,omitempty"`
 }
 type keyboard struct {
 	Rows [][]button `json:"inline_keyboard"`
@@ -192,7 +232,21 @@ type botCommand struct {
 }
 
 func (a botAPI) send(ctx context.Context, token, chatID, text string, rows [][]button) (int64, error) {
-	in := map[string]any{"chat_id": chatID, "text": text, "link_preview_options": map[string]bool{"is_disabled": true}}
+	return a.sendReply(ctx, token, chatID, 0, text, rows)
+}
+
+func (a botAPI) sendReply(ctx context.Context, token, chatID string, replyToID int64, text string, rows [][]button) (int64, error) {
+	in := map[string]any{
+		"chat_id":              chatID,
+		"text":                 text,
+		"link_preview_options": map[string]bool{"is_disabled": true},
+	}
+	if replyToID > 0 {
+		in["reply_parameters"] = replyParameters{
+			MessageID:                replyToID,
+			AllowSendingWithoutReply: true,
+		}
+	}
 	if len(rows) > 0 {
 		in["reply_markup"] = keyboard{Rows: rows}
 	}
@@ -202,21 +256,61 @@ func (a botAPI) send(ctx context.Context, token, chatID, text string, rows [][]b
 }
 
 func (a botAPI) sendHTML(ctx context.Context, token, chatID, htmlText string, rows [][]button) (int64, error) {
+	return a.sendHTMLReply(ctx, token, chatID, 0, htmlText, rows)
+}
+
+func (a botAPI) sendHTMLReply(ctx context.Context, token, chatID string, replyToID int64, htmlText string, rows [][]button) (int64, error) {
 	in := map[string]any{
 		"chat_id":              chatID,
 		"text":                 htmlText,
 		"parse_mode":           "HTML",
 		"link_preview_options": map[string]bool{"is_disabled": true},
 	}
+	if replyToID > 0 {
+		in["reply_parameters"] = replyParameters{
+			MessageID:                replyToID,
+			AllowSendingWithoutReply: true,
+		}
+	}
 	if len(rows) > 0 {
 		in["reply_markup"] = keyboard{Rows: rows}
 	}
 	var sent message
-	if err := a.call(ctx, token, "sendMessage", in, &sent); err == nil {
+	err := a.call(ctx, token, "sendMessage", in, &sent)
+	if err == nil {
 		return sent.ID, nil
 	}
-	// Fallback to plain text if Telegram rejects HTML entities or markup.
-	return a.send(ctx, token, chatID, stripBasicHTMLTags(htmlText), rows)
+	if errors.Is(err, errHTMLRejected) {
+		// Fallback to unescaped plain text only when Telegram rejects HTML entities/markup.
+		return a.sendReply(ctx, token, chatID, replyToID, tghtml.ClipPlain(tghtml.StripToPlain(htmlText), tghtml.MaxMessageUTF16), rows)
+	}
+	return 0, err
+}
+
+// sendHTMLChunks delivers one or more balanced HTML chunks in order.
+// The first chunk threads onto replyToID (when > 0), and inline keyboard rows
+// attach to the final chunk whose message_id is returned for receipt binding.
+func (a botAPI) sendHTMLChunks(ctx context.Context, token, chatID string, replyToID int64, chunks []string, rows [][]button) (int64, error) {
+	if len(chunks) == 0 {
+		return a.sendHTMLReply(ctx, token, chatID, replyToID, "收到。", rows)
+	}
+	var lastID int64
+	for i, chunk := range chunks {
+		var chunkRows [][]button
+		if i == len(chunks)-1 {
+			chunkRows = rows
+		}
+		replyID := int64(0)
+		if i == 0 {
+			replyID = replyToID
+		}
+		id, err := a.sendHTMLReply(ctx, token, chatID, replyID, chunk, chunkRows)
+		if err != nil {
+			return lastID, err
+		}
+		lastID = id
+	}
+	return lastID, nil
 }
 
 func (a botAPI) editMessage(ctx context.Context, token, chatID string, messageID int64, text, parseMode string, rows [][]button) error {
@@ -232,18 +326,34 @@ func (a botAPI) editMessage(ctx context.Context, token, chatID string, messageID
 	if rows != nil {
 		in["reply_markup"] = keyboard{Rows: rows}
 	}
-	return a.call(ctx, token, "editMessageText", in, nil)
+	err := a.call(ctx, token, "editMessageText", in, nil)
+	if errors.Is(err, errMessageNotModified) {
+		return nil
+	}
+	if errors.Is(err, errHTMLRejected) && parseMode == "HTML" {
+		in["text"] = tghtml.ClipPlain(tghtml.StripToPlain(text), tghtml.MaxMessageUTF16)
+		delete(in, "parse_mode")
+		err = a.call(ctx, token, "editMessageText", in, nil)
+		if errors.Is(err, errMessageNotModified) {
+			return nil
+		}
+	}
+	return err
 }
 
 func (a botAPI) editReplyMarkup(ctx context.Context, token, chatID string, messageID int64, rows [][]button) error {
 	if rows == nil {
 		rows = [][]button{}
 	}
-	return a.call(ctx, token, "editMessageReplyMarkup", map[string]any{
+	err := a.call(ctx, token, "editMessageReplyMarkup", map[string]any{
 		"chat_id":      chatID,
 		"message_id":   messageID,
 		"reply_markup": keyboard{Rows: rows},
 	}, nil)
+	if errors.Is(err, errMessageNotModified) {
+		return nil
+	}
+	return err
 }
 
 func (a botAPI) sendChatAction(ctx context.Context, token, chatID, action string) error {
@@ -290,22 +400,4 @@ func (a botAPI) setMyCommands(ctx context.Context, token string, cmds []botComma
 
 func (a botAPI) answer(ctx context.Context, token, id, text string) error {
 	return a.call(ctx, token, "answerCallbackQuery", map[string]any{"callback_query_id": id, "text": clip(text, 180)}, nil)
-}
-
-func stripBasicHTMLTags(s string) string {
-	var b strings.Builder
-	inTag := false
-	for _, r := range s {
-		switch r {
-		case '<':
-			inTag = true
-		case '>':
-			inTag = false
-		default:
-			if !inTag {
-				b.WriteRune(r)
-			}
-		}
-	}
-	return b.String()
 }

@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5+ delivery at `5ded532b`).
+Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5+ including Telegram Super-Bot rich HTML/quotes overhaul).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -23,7 +23,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
 | Unified model gateway, prompt registry, rate-limit governor, multi-search pool/tool loop, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-model router](../internal/ai/router.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
 | Date closure, date review, effort, and topic projects | [Date review](../internal/currentstate/datereview/), [Effort](../internal/workspace/effort/), and [Topic projects](../internal/workspace/topicproject/). |
-| Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), and [Telegram Super-Bot](../internal/telegram/commands.go). |
+| Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), [Telegram Super-Bot](../internal/telegram/commands.go), and [Telegram HTML/Markdown Formatter](../internal/telegram/tghtml/tghtml.go). |
 
 All production business workflows decide in domain packages outside `internal/postgres`, and all production model calls route through `internal/modelcall` with zero direct provider exceptions (`internal/modelcall/provider_boundary_test.go`).
 `internal/postgres/callstore` owns `model_calls` and paid results; `internal/postgres/itemstore` owns `work_items`; `internal/prompts` holds all embedded production prompts and JSON output schemas.

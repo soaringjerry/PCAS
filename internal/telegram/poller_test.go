@@ -270,7 +270,8 @@ func TestAskAndNewConversation(t *testing.T) {
 	b.enqueue(textUpdate(1, "给张三回邮件"))
 	step(t, p)
 	rows := decode[keyboard](b.of("sendMessage")[0].body["reply_markup"]).Rows
-	if rows[2][0].Data != "a:1" {
+	// Row 0 is the undo button; short options ("同事", "房东") pack neatly onto Row 1.
+	if len(rows) != 2 || len(rows[1]) != 2 || rows[1][1].Data != "a:1" {
 		t.Fatal(rows)
 	}
 	b.enqueue(callbackUpdate(2, "a:1", 101))
@@ -387,7 +388,7 @@ func TestVoiceTranscriptionAndFallback(t *testing.T) {
 				if calls != 0 || len(s.requests) != 0 || len(s.attachments) != 1 || s.attachments[0].MediaType != "audio/ogg" || s.data[0] != "audio-bytes" || text != "还没有配置语音转写，先发文字吧" {
 					t.Fatal(text, s.attachments)
 				}
-			} else if calls != 1 || voice.seconds != 3 || len(s.requests) != 1 || s.requests[0].Text != "明天下午三点开会" || !strings.HasPrefix(text, "🎤 听到：明天下午三点开会\n") {
+			} else if calls != 1 || voice.seconds != 3 || len(s.requests) != 1 || s.requests[0].Text != "明天下午三点开会" || !strings.HasPrefix(text, "<blockquote>🎤 <b>听到</b>：明天下午三点开会</blockquote>\n") {
 				t.Fatal(text, s.requests)
 			}
 		})
@@ -460,7 +461,7 @@ func TestVoiceReplyRetryKeepsOriginalRequest(t *testing.T) {
 		t.Fatal("retry changed voice request")
 	}
 	sent := b.of("sendMessage")
-	if !strings.Contains(decode[string](sent[len(sent)-1].body["text"]), "🎤 听到：明天下午三点开会") {
+	if !strings.Contains(decode[string](sent[len(sent)-1].body["text"]), "🎤 <b>听到</b>：明天下午三点开会") {
 		t.Fatal("retry lost original transcription prefix")
 	}
 	if p.state.Pending != nil {

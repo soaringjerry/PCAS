@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/notify"
+	"github.com/soaringjerry/PCAS/internal/telegram/tghtml"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -45,6 +46,29 @@ var superBotCommands = []botCommand{
 	{Command: "help", Description: "🧭 功能菜单与快捷入口"},
 }
 
+var zhWeekdays = [7]string{"周日", "周一", "周二", "周三", "周四", "周五", "周六"}
+
+func formatZHDate(t time.Time) string {
+	return fmt.Sprintf("%02d月%02d日 %s", int(t.Month()), t.Day(), zhWeekdays[t.Weekday()])
+}
+
+func relativeDayHeading(day, now time.Time) string {
+	todayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	targetStart := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, now.Location())
+	diffDays := int(targetStart.Sub(todayStart).Hours() / 24)
+	label := formatZHDate(targetStart)
+	switch diffDays {
+	case 0:
+		return "今天 · " + label
+	case 1:
+		return "明天 · " + label
+	case 2:
+		return "后天 · " + label
+	default:
+		return label
+	}
+}
+
 func parseCommand(text string) (cmd string, arg string, ok bool) {
 	trimmed := strings.TrimSpace(text)
 	if !strings.HasPrefix(trimmed, "/") {
@@ -73,6 +97,20 @@ func loadLocation(tz string) *time.Location {
 		}
 	}
 	return time.UTC
+}
+
+func projectNameMap(projects []workspace.Item) map[string]string {
+	m := make(map[string]string, len(projects))
+	for _, pr := range projects {
+		name := strings.TrimSpace(pr.Name)
+		if name == "" {
+			name = strings.TrimSpace(pr.Title)
+		}
+		if pr.ID != "" && name != "" {
+			m[pr.ID] = name
+		}
+	}
+	return m
 }
 
 func dashboardNavRow(active string) []button {
@@ -110,11 +148,15 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 		if err := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); err != nil {
 			return true, err
 		}
-		return true, p.say(ctx, c, "已开始新对话。")
+		_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
+			"🆕 <b>已开始新对话</b>\n<i>之前的上下文不会混入接下来的交流。</i>",
+			nil,
+		)
+		return true, err
 
 	case "start", "help", "menu":
 		htmlText, rows := renderHelpCard()
-		_, err := p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 
 	case "today", "t":
@@ -122,7 +164,7 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 		if err != nil {
 			return true, err
 		}
-		_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 
 	case "inbox", "tasks", "list":
@@ -130,13 +172,13 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 		if err != nil {
 			return true, err
 		}
-		_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 
 	case "todo", "add":
 		if strings.TrimSpace(arg) == "" {
-			_, err := p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID,
-				"⚡ <b>0-Token 速记待办</b>\n用法：<code>/todo 明天交算法实验报告</code>\n也可直接用自然语言发消息，让秘书帮你识别截止时间与归属项目。",
+			_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
+				"⚡ <b>0-Token 速记待办</b>\n"+tghtml.Blockquote("用法：<code>/todo 明天交算法实验报告</code>\n也可直接发自然语言，让秘书帮你识别截止时间与归属项目。"),
 				[][]button{dashboardNavRow("")},
 			)
 			return true, err
@@ -145,8 +187,8 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 
 	case "idea":
 		if strings.TrimSpace(arg) == "" {
-			_, err := p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID,
-				"💡 <b>0-Token 速记想法</b>\n用法：<code>/idea 用图谱把课程作业按学期自动分组</code>",
+			_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
+				"💡 <b>0-Token 速记想法</b>\n"+tghtml.Blockquote("用法：<code>/idea 用图谱把课程作业按学期自动分组</code>"),
 				[][]button{dashboardNavRow("")},
 			)
 			return true, err
@@ -158,25 +200,25 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 		if err != nil {
 			return true, err
 		}
-		_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 
 	case "mem", "search", "recall":
 		if strings.TrimSpace(arg) == "" {
-			_, err := p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID,
-				"🔍 <b>检索个人记忆</b>\n用法：<code>/mem SCI1000</code> 或 <code>/mem 咖啡偏好</code>",
+			_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
+				"🔍 <b>检索个人记忆</b>\n"+tghtml.Blockquote("用法：<code>/mem SCI1000</code> 或 <code>/mem 咖啡偏好</code>"),
 				[][]button{dashboardNavRow("")},
 			)
 			return true, err
 		}
-		return true, p.execMemorySearch(ctx, c, arg)
+		return true, p.execMemorySearch(ctx, c, m.ID, arg)
 
 	case "runs":
 		htmlText, rows, err := p.renderRunsCard(ctx)
 		if err != nil {
 			return true, err
 		}
-		_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 
 	case "status":
@@ -184,7 +226,7 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 		if err != nil {
 			return true, err
 		}
-		_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+		_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 		return true, err
 	}
 	return false, nil
@@ -219,7 +261,9 @@ func (p *poller) handleActionCallback(ctx context.Context, c notify.Credentials,
 				return true, uerr
 			}
 			_ = p.api.answer(ctx, c.TelegramToken, q.ID, "已开始新对话")
-			return true, p.say(ctx, c, "已开始新对话。")
+			_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID,
+				"🆕 <b>已开始新对话</b>\n<i>之前的上下文不会混入接下来的交流。</i>", nil)
+			return true, err
 		default:
 			return true, p.api.answer(ctx, c.TelegramToken, q.ID, "未知操作")
 		}
@@ -333,9 +377,7 @@ func (p *poller) refreshCardInPlace(ctx context.Context, c notify.Credentials, m
 }
 
 func renderHelpCard() (string, [][]button) {
-	text := strings.Join([]string{
-		"🧭 <b>PCAS 随身秘书 · 超级控制中心</b>",
-		"",
+	commandsBlock := tghtml.Blockquote(strings.Join([]string{
 		"<b>⚡ 0-Token 极速指令（秒回不花钱）</b>",
 		"• /today — 今日简报、逾期提醒、主动建议与日历冲突",
 		"• /inbox — 待办箱（点按钮原地完成 / 延后 +1 天）",
@@ -343,16 +385,18 @@ func renderHelpCard() (string, [][]button) {
 		"• /idea <code>灵感</code> — 秒速记录一个想法",
 		"• /cal — 未来 7 天日程与冲突雷达",
 		"• /mem <code>关键词</code> — 检索个人结构化记忆",
-		"• /runs — 查看副手运行进度与结果",
-		"• /status — 工作区统计与今日模型预算进度",
+		"• /runs — 查看副手运行进度与折叠结果",
+		"• /status — 工作区脉搏与今日模型预算拆分",
 		"• /new — 开启一段新对话",
-		"",
-		"<b>🎙️ 多模态直接发给我</b>",
+	}, "\n"))
+	multimodalBlock := tghtml.Blockquote(strings.Join([]string{
+		"<b>🎙️ 多模态与精准引用</b>",
 		"• 直接发文字、语音、图片或 PDF → 交给秘书处理并入库",
-		"• <b>左滑引用回复 / 转发消息</b> → 自动携带上下文与来源",
+		"• <b>划词局部引用 / 左滑回复 / 转发消息</b> → 精准带入引用原话与来源",
 		"• <b>发送 Telegram 定位</b> → 0-Token 地理围栏签到与到达建议",
 		"• <b>直接发 .ics / .eml 文件</b> → 自动导入日历冲突雷达 / 检测作业",
-	}, "\n")
+	}, "\n"))
+	text := "🧭 <b>PCAS 随身秘书 · 超级控制中心</b>\n\n" + commandsBlock + "\n\n" + multimodalBlock
 	rows := [][]button{
 		{
 			{Text: "📋 今日简报", Data: "cmd:today"},
@@ -428,6 +472,29 @@ func openTasksSorted(tasks []workspace.Item, now time.Time) (overdue []workspace
 	return overdue, dueToday, upcoming
 }
 
+func formatEventTimeRange(startRaw, endRaw string, allDay bool, loc *time.Location) string {
+	st, err := time.Parse(time.RFC3339, startRaw)
+	if err != nil {
+		return clip(startRaw, 16)
+	}
+	localStart := st.In(loc)
+	if allDay {
+		return "全天"
+	}
+	out := localStart.Format("15:04")
+	if et, err2 := time.Parse(time.RFC3339, endRaw); err2 == nil {
+		localEnd := et.In(loc)
+		if localEnd.After(localStart) {
+			if localEnd.Format("2006-01-02") == localStart.Format("2006-01-02") {
+				out += "–" + localEnd.Format("15:04")
+			} else if localEnd.Sub(localStart) <= 24*time.Hour {
+				out += "–次日 " + localEnd.Format("15:04")
+			}
+		}
+	}
+	return out
+}
+
 func formatEventStart(raw string, allDay bool, loc *time.Location) string {
 	if t, err := time.Parse(time.RFC3339, raw); err == nil {
 		if allDay {
@@ -456,62 +523,96 @@ func (p *poller) renderTodayCard(ctx context.Context) (string, [][]button, error
 	loc := loadLocation(snap.Settings.Timezone)
 	now := time.Now().In(loc)
 	overdue, dueToday, upcoming := openTasksSorted(snap.Tasks, now)
+	projects := projectNameMap(snap.Projects)
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("📋 <b>今日简报 · %s</b>", now.Format("01月02日 Mon")))
+	var sections []string
+	sections = append(sections, fmt.Sprintf("📋 <b>今日简报 · %s</b>", formatZHDate(now)))
 
 	var actionTasks []workspace.Item
 	if len(overdue) > 0 {
-		lines = append(lines, fmt.Sprintf("\n🔴 <b>已逾期（%d）</b>", len(overdue)))
+		var blk []string
+		blk = append(blk, fmt.Sprintf("🔴 <b>已逾期（%d）</b>", len(overdue)))
 		for i, t := range overdue {
 			if i >= 4 {
-				lines = append(lines, fmt.Sprintf("  … 还有 %d 项逾期", len(overdue)-i))
+				blk = append(blk, fmt.Sprintf("<i>… 还有 %d 项逾期</i>", len(overdue)-i))
 				break
 			}
+			mark := "•"
+			if t.Urgent {
+				mark = "🔥"
+			}
 			dueStr := shortDueLabel(t.Due, loc)
-			lines = append(lines, fmt.Sprintf("• %s <i>(%s)</i>", html.EscapeString(clip(t.Title, 80)), html.EscapeString(dueStr)))
+			proj := ""
+			if pn := projects[t.ProjectID]; pn != "" {
+				proj = " <i>[" + html.EscapeString(clip(pn, 18)) + "]</i>"
+			}
+			blk = append(blk, fmt.Sprintf("%s %s <code>%s</code>%s", mark, html.EscapeString(clip(t.Title, 80)), html.EscapeString(dueStr), proj))
 			if len(actionTasks) < 3 {
 				actionTasks = append(actionTasks, t)
 			}
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 	}
 
 	if len(dueToday) > 0 {
-		lines = append(lines, fmt.Sprintf("\n📌 <b>今日安排（%d）</b>", len(dueToday)))
+		var blk []string
+		blk = append(blk, fmt.Sprintf("📌 <b>今日安排（%d）</b>", len(dueToday)))
 		for i, t := range dueToday {
 			if i >= 5 {
-				lines = append(lines, fmt.Sprintf("  … 还有 %d 项", len(dueToday)-i))
+				blk = append(blk, fmt.Sprintf("<i>… 还有 %d 项</i>", len(dueToday)-i))
 				break
 			}
-			meta := shortDueLabel(t.Due, loc)
-			if meta != "" {
-				meta = " · " + meta
+			mark := "○"
+			if t.Urgent {
+				mark = "🔥"
 			}
-			lines = append(lines, fmt.Sprintf("○ %s<i>%s</i>", html.EscapeString(clip(t.Title, 80)), html.EscapeString(meta)))
+			meta := ""
+			if due := shortDueLabel(t.Due, loc); due != "" {
+				meta = " <code>" + html.EscapeString(due) + "</code>"
+			}
+			proj := ""
+			if pn := projects[t.ProjectID]; pn != "" {
+				proj = " <i>[" + html.EscapeString(clip(pn, 18)) + "]</i>"
+			}
+			blk = append(blk, fmt.Sprintf("%s %s%s%s", mark, html.EscapeString(clip(t.Title, 80)), meta, proj))
 			if len(actionTasks) < 3 {
 				actionTasks = append(actionTasks, t)
 			}
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 	}
 
 	if len(overdue) == 0 && len(dueToday) == 0 {
-		lines = append(lines, fmt.Sprintf("\n✨ <b>今天没有逾期或到期事项</b>（总待办 %d 项）", len(upcoming)))
+		var blk []string
+		blk = append(blk, fmt.Sprintf("✨ <b>今天没有逾期或到期事项</b>（总待办 %d 项）", len(upcoming)))
 		for i, t := range upcoming {
 			if i >= 3 {
 				break
 			}
-			lines = append(lines, fmt.Sprintf("○ %s", html.EscapeString(clip(t.Title, 80))))
+			blk = append(blk, fmt.Sprintf("○ %s", html.EscapeString(clip(t.Title, 80))))
 			actionTasks = append(actionTasks, t)
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 	}
 
 	var rows [][]button
 	// Optional Phase 5 calendar & proactive suggestions.
 	if p5, ok := p.store.(workspace.Phase5Store); ok {
 		if sugs, serr := p5.ListSuggestions(ctx, p.scope, "active"); serr == nil && len(sugs) > 0 {
-			lines = append(lines, fmt.Sprintf("\n✨ <b>主动建议（%d）</b>", len(sugs)))
+			var blk []string
+			blk = append(blk, fmt.Sprintf("✨ <b>主动建议（%d）</b>", len(sugs)))
+			for i, sug := range sugs {
+				if i >= 3 {
+					break
+				}
+				line := "• " + html.EscapeString(clip(sug.Title, 110))
+				if reason := strings.TrimSpace(sug.Reason); reason != "" {
+					line += "\n  <i>" + html.EscapeString(clip(reason, 100)) + "</i>"
+				}
+				blk = append(blk, line)
+			}
+			sections = append(sections, tghtml.AutoBlockquote(strings.Join(blk, "\n"), 4, 240))
 			top := sugs[0]
-			lines = append(lines, fmt.Sprintf("• %s", html.EscapeString(clip(top.Title, 110))))
 			if top.ID != "" && len(top.ID) <= 48 {
 				rows = append(rows, []button{
 					{Text: "✓ 采纳建议", Data: "sug:ok:" + top.ID},
@@ -522,18 +623,32 @@ func (p *poller) renderTodayCard(ctx context.Context) (string, [][]button, error
 		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).UTC()
 		if calView, cerr := p5.ListCalendarView(ctx, p.scope, dayStart, dayStart.Add(48*time.Hour)); cerr == nil {
 			if len(calView.Conflicts) > 0 {
-				lines = append(lines, fmt.Sprintf("\n⚠️ <b>发现 %d 处日历冲突</b>", len(calView.Conflicts)))
-				lines = append(lines, "• "+html.EscapeString(clip(calView.Conflicts[0].Summary, 110)))
+				var blk []string
+				blk = append(blk, fmt.Sprintf("⚠️ <b>发现 %d 处日历冲突</b>", len(calView.Conflicts)))
+				for i, cf := range calView.Conflicts {
+					if i >= 2 {
+						break
+					}
+					blk = append(blk, "• "+html.EscapeString(clip(cf.Summary, 110)))
+				}
+				sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 			}
 			if len(calView.Events) > 0 {
-				lines = append(lines, fmt.Sprintf("\n🗓 <b>近 48 小时日程（%d）</b>", len(calView.Events)))
+				var blk []string
+				blk = append(blk, fmt.Sprintf("🗓 <b>近 48 小时日程（%d）</b>", len(calView.Events)))
 				for i, ev := range calView.Events {
-					if i >= 3 {
+					if i >= 4 {
+						blk = append(blk, fmt.Sprintf("<i>… 还有 %d 条日程</i>", len(calView.Events)-i))
 						break
 					}
 					when := formatEventStart(ev.StartsAt, ev.AllDay, loc)
-					lines = append(lines, fmt.Sprintf("• %s · %s", when, html.EscapeString(clip(ev.Title, 70))))
+					locStr := ""
+					if strings.TrimSpace(ev.Location) != "" {
+						locStr = " · 📍" + html.EscapeString(clip(ev.Location, 24))
+					}
+					blk = append(blk, fmt.Sprintf("• <code>%s</code> %s%s", html.EscapeString(when), html.EscapeString(clip(ev.Title, 64)), locStr))
 				}
+				sections = append(sections, tghtml.AutoBlockquote(strings.Join(blk, "\n"), 4, 260))
 			}
 		}
 	}
@@ -547,7 +662,7 @@ func (p *poller) renderTodayCard(ctx context.Context) (string, [][]button, error
 		}
 	}
 	rows = append(rows, dashboardNavRow("today"))
-	return clip(strings.Join(lines, "\n"), 3900), rows, nil
+	return tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), rows, nil
 }
 
 func (p *poller) renderInboxCard(ctx context.Context) (string, [][]button, error) {
@@ -562,18 +677,19 @@ func (p *poller) renderInboxCard(ctx context.Context) (string, [][]button, error
 	allOpen = append(allOpen, overdue...)
 	allOpen = append(allOpen, dueToday...)
 	allOpen = append(allOpen, upcoming...)
+	projects := projectNameMap(snap.Projects)
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("✅ <b>待办箱（未完成 %d · 想法 %d）</b>", len(allOpen), len(snap.Ideas)))
+	header := fmt.Sprintf("✅ <b>待办箱（未完成 %d · 想法 %d）</b>", len(allOpen), len(snap.Ideas))
 
 	var rows [][]button
+	var body string
 	if len(allOpen) == 0 {
-		lines = append(lines, "\n🎉 全部清空！发 <code>/todo 事项</code> 可 0-Token 秒速添加。")
+		body = tghtml.Blockquote("🎉 全部清空！发 <code>/todo 事项</code> 可 0-Token 秒速添加。")
 	} else {
-		lines = append(lines, "")
+		var lines []string
 		for i, t := range allOpen {
 			if i >= 6 {
-				lines = append(lines, fmt.Sprintf("… 还有 %d 项待办", len(allOpen)-i))
+				lines = append(lines, fmt.Sprintf("<i>… 还有 %d 项待办</i>", len(allOpen)-i))
 				break
 			}
 			mark := "○"
@@ -582,21 +698,26 @@ func (p *poller) renderInboxCard(ctx context.Context) (string, [][]button, error
 			} else if i < len(overdue) {
 				mark = "🔴"
 			}
-			duePart := shortDueLabel(t.Due, loc)
-			if duePart != "" {
-				duePart = " <i>(" + html.EscapeString(duePart) + ")</i>"
+			duePart := ""
+			if due := shortDueLabel(t.Due, loc); due != "" {
+				duePart = " <code>" + html.EscapeString(due) + "</code>"
 			}
-			lines = append(lines, fmt.Sprintf("%s <b>%d.</b> %s%s", mark, i+1, html.EscapeString(clip(t.Title, 80)), duePart))
+			proj := ""
+			if pn := projects[t.ProjectID]; pn != "" {
+				proj = " <i>[" + html.EscapeString(clip(pn, 18)) + "]</i>"
+			}
+			lines = append(lines, fmt.Sprintf("%s <b>%d.</b> %s%s%s", mark, i+1, html.EscapeString(clip(t.Title, 80)), duePart, proj))
 			if i < 4 && len(t.ID) <= 44 {
 				rows = append(rows, []button{
-					{Text: fmt.Sprintf("✓ 完成 #%d %s", i+1, clip(t.Title, 14)), Data: "done:" + t.ID + ":inbox"},
+					{Text: fmt.Sprintf("✓ #%d %s", i+1, clip(t.Title, 16)), Data: "done:" + t.ID + ":inbox"},
 					{Text: "+1天", Data: "defer:" + t.ID + ":inbox"},
 				})
 			}
 		}
+		body = tghtml.AutoBlockquote(strings.Join(lines, "\n"), 8, 600)
 	}
 	rows = append(rows, dashboardNavRow("inbox"))
-	return clip(strings.Join(lines, "\n"), 3900), rows, nil
+	return tghtml.ClipHTML(header+"\n\n"+body, tghtml.SafeChunkUTF16), rows, nil
 }
 
 func (p *poller) renderCalendarCard(ctx context.Context) (string, [][]button, error) {
@@ -607,13 +728,13 @@ func (p *poller) renderCalendarCard(ctx context.Context) (string, [][]button, er
 	loc := loadLocation(snap.Settings.Timezone)
 	now := time.Now().In(loc)
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🗓 <b>未来 7 天日历与冲突雷达</b>"))
+	var sections []string
+	sections = append(sections, "🗓 <b>未来 7 天日历与冲突雷达</b>")
 
 	p5, ok := p.store.(workspace.Phase5Store)
 	if !ok {
-		lines = append(lines, "\n当前实例未启用日历模块。")
-		return strings.Join(lines, "\n"), [][]button{dashboardNavRow("cal")}, nil
+		sections = append(sections, tghtml.Blockquote("当前实例未启用日历模块。"))
+		return strings.Join(sections, "\n\n"), [][]button{dashboardNavRow("cal")}, nil
 	}
 
 	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).UTC()
@@ -623,33 +744,89 @@ func (p *poller) renderCalendarCard(ctx context.Context) (string, [][]button, er
 	}
 
 	if len(view.Conflicts) > 0 {
-		lines = append(lines, fmt.Sprintf("\n⚠️ <b>冲突警报（%d）</b>", len(view.Conflicts)))
+		var blk []string
+		blk = append(blk, fmt.Sprintf("⚠️ <b>冲突警报（%d）</b>", len(view.Conflicts)))
 		for i, cf := range view.Conflicts {
 			if i >= 4 {
+				blk = append(blk, fmt.Sprintf("<i>… 还有 %d 处冲突</i>", len(view.Conflicts)-i))
 				break
 			}
-			lines = append(lines, "• "+html.EscapeString(clip(cf.Summary, 120)))
+			blk = append(blk, "• "+html.EscapeString(clip(cf.Summary, 120)))
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 	}
 
 	if len(view.Events) == 0 {
-		lines = append(lines, "\n未来 7 天暂无日历日程。\n💡 你可以直接把 <code>.ics</code> 课表文件发给我，或在 <code>/inputs</code> 一键连接 Google 日历。")
+		sections = append(sections, tghtml.Blockquote("未来 7 天暂无日历日程。\n💡 可直接把 <code>.ics</code> 课表文件发给我，或在 Web 接入页连接 Google 日历。"))
 	} else {
-		lines = append(lines, fmt.Sprintf("\n📅 <b>日程列表（%d）</b>", len(view.Events)))
-		for i, ev := range view.Events {
-			if i >= 10 {
-				lines = append(lines, fmt.Sprintf("… 还有 %d 条日程", len(view.Events)-i))
+		// Group events cleanly by local calendar date.
+		type dayGroup struct {
+			key   string
+			label string
+			lines []string
+		}
+		var groups []dayGroup
+		byKey := map[string]int{}
+		shown := 0
+		for _, ev := range view.Events {
+			if shown >= 12 {
 				break
 			}
-			when := formatEventStart(ev.StartsAt, ev.AllDay, loc)
+			dayKey := "other"
+			dayLabel := "日程"
+			if st, err := time.Parse(time.RFC3339, ev.StartsAt); err == nil {
+				local := st.In(loc)
+				dayKey = local.Format("2006-01-02")
+				dayLabel = relativeDayHeading(local, now)
+			}
+			idx, exists := byKey[dayKey]
+			if !exists {
+				idx = len(groups)
+				byKey[dayKey] = idx
+				groups = append(groups, dayGroup{key: dayKey, label: dayLabel})
+			}
+			when := formatEventTimeRange(ev.StartsAt, ev.EndsAt, ev.AllDay, loc)
 			locStr := ""
-			if ev.Location != "" {
+			if strings.TrimSpace(ev.Location) != "" {
 				locStr = " · 📍" + html.EscapeString(clip(ev.Location, 28))
 			}
-			lines = append(lines, fmt.Sprintf("• <code>%s</code> %s%s", when, html.EscapeString(clip(ev.Title, 64)), locStr))
+			groups[idx].lines = append(groups[idx].lines, fmt.Sprintf("• <code>%s</code> %s%s", html.EscapeString(when), html.EscapeString(clip(ev.Title, 64)), locStr))
+			shown++
 		}
+		var blk []string
+		for gi, g := range groups {
+			if gi > 0 {
+				blk = append(blk, "")
+			}
+			blk = append(blk, "📅 <b>"+html.EscapeString(g.label)+"</b>")
+			blk = append(blk, g.lines...)
+		}
+		if len(view.Events) > shown {
+			blk = append(blk, fmt.Sprintf("<i>… 还有 %d 条日程</i>", len(view.Events)-shown))
+		}
+		sections = append(sections, tghtml.AutoBlockquote(strings.Join(blk, "\n"), 10, 520))
 	}
-	return clip(strings.Join(lines, "\n"), 3900), [][]button{dashboardNavRow("cal")}, nil
+	return tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), [][]button{dashboardNavRow("cal")}, nil
+}
+
+func runStatusLabel(status string) (icon, label string) {
+	switch status {
+	case "running":
+		return "⏳", "运行中"
+	case "queued", "pending":
+		return "🕒", "排队中"
+	case "done", "completed", "succeeded":
+		return "✅", "已完成"
+	case "failed", "error":
+		return "⚠️", "失败"
+	case "canceled", "cancelled":
+		return "⏹", "已取消"
+	default:
+		if status == "" {
+			return "•", "未知"
+		}
+		return "•", status
+	}
 }
 
 func (p *poller) renderRunsCard(ctx context.Context) (string, [][]button, error) {
@@ -657,19 +834,18 @@ func (p *poller) renderRunsCard(ctx context.Context) (string, [][]button, error)
 	if err != nil {
 		return "", nil, err
 	}
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🤖 <b>副手运行进度（共 %d 条记录）</b>", len(snap.Runs)))
+	var sections []string
+	sections = append(sections, fmt.Sprintf("🤖 <b>副手运行进度（共 %d 条记录）</b>", len(snap.Runs)))
 
 	if len(snap.Runs) == 0 {
-		lines = append(lines, "\n目前还没有副手任务。直接发消息说「帮我深入调研…」，秘书就会自动委派副手并在完成后推送给你。")
-		return strings.Join(lines, "\n"), [][]button{dashboardNavRow("runs")}, nil
+		sections = append(sections, tghtml.Blockquote("目前还没有副手任务。直接发消息说「帮我深入调研…」，秘书就会自动委派副手并在完成后推送给你。"))
+		return strings.Join(sections, "\n\n"), [][]button{dashboardNavRow("runs")}, nil
 	}
 
-	// Show newest runs first.
+	// Show active runs first, then newest.
 	runs := make([]workspace.Run, len(snap.Runs))
 	copy(runs, snap.Runs)
 	sort.SliceStable(runs, func(i, j int) bool {
-		// Prioritize active runs at the top.
 		active := func(s string) bool { return s == "running" || s == "queued" || s == "pending" }
 		ai, aj := active(runs[i].Status), active(runs[j].Status)
 		if ai != aj {
@@ -681,20 +857,12 @@ func (p *poller) renderRunsCard(ctx context.Context) (string, [][]button, error)
 		return runs[i].ID > runs[j].ID
 	})
 
-	lines = append(lines, "")
 	for i, r := range runs {
-		if i >= 6 {
+		if i >= 5 {
+			sections = append(sections, fmt.Sprintf("<i>… 还有 %d 条历史记录</i>", len(runs)-i))
 			break
 		}
-		badge := "•"
-		switch r.Status {
-		case "running", "queued", "pending":
-			badge = "⏳"
-		case "done", "completed", "succeeded":
-			badge = "✅"
-		case "failed", "error":
-			badge = "⚠️"
-		}
+		icon, label := runStatusLabel(r.Status)
 		title := strings.TrimSpace(r.Prompt)
 		if title == "" {
 			title = strings.TrimSpace(r.Brief)
@@ -702,12 +870,17 @@ func (p *poller) renderRunsCard(ctx context.Context) (string, [][]button, error)
 		if title == "" {
 			title = r.Kind
 		}
-		lines = append(lines, fmt.Sprintf("%s <b>[%s]</b> %s", badge, html.EscapeString(r.Status), html.EscapeString(clip(title, 72))))
+		head := fmt.Sprintf("%s <b>%s</b> · %s", icon, html.EscapeString(label), html.EscapeString(clip(title, 80)))
 		if out := strings.TrimSpace(r.Output); out != "" {
-			lines = append(lines, "   <i>"+html.EscapeString(clip(strings.ReplaceAll(out, "\n", " "), 90))+"</i>")
+			preview := tghtml.MarkdownToHTML(clip(out, 500))
+			sections = append(sections, tghtml.AutoBlockquote(head+"\n"+preview, 3, 180))
+		} else if errMsg := strings.TrimSpace(r.Error); errMsg != "" {
+			sections = append(sections, tghtml.Blockquote(head+"\n<i>"+html.EscapeString(clip(errMsg, 140))+"</i>"))
+		} else {
+			sections = append(sections, tghtml.Blockquote(head))
 		}
 	}
-	return clip(strings.Join(lines, "\n"), 3900), [][]button{dashboardNavRow("runs")}, nil
+	return tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), [][]button{dashboardNavRow("runs")}, nil
 }
 
 func (p *poller) renderStatusCard(ctx context.Context) (string, [][]button, error) {
@@ -748,26 +921,49 @@ func (p *poller) renderStatusCard(ctx context.Context) (string, [][]button, erro
 		}
 	}
 
-	var lines []string
-	lines = append(lines, "📊 <b>PCAS 工作区脉搏</b>")
-	lines = append(lines, "")
-	lines = append(lines, fmt.Sprintf("• 待办事项：<b>%d</b>（逾期 <b>%d</b> · 今日 <b>%d</b>）", openTotal, len(overdue), len(dueToday)))
-	lines = append(lines, fmt.Sprintf("• 想法 / 项目：<b>%d</b> 想法 · <b>%d</b> 项目", len(snap.Ideas), len(snap.Projects)))
-	lines = append(lines, fmt.Sprintf("• 长期记忆总量：<b>%d</b> 条", snap.MemoryTotal))
-	lines = append(lines, fmt.Sprintf("• 副手状态：<b>%d</b> 运行中 · 历史 <b>%d</b> 次", runningRuns, len(snap.Runs)))
-	if budget > 0 {
-		lines = append(lines, fmt.Sprintf("• 今日预算：<code>%s</code> %.2f / %.2f (%d%%)", bar, spent, budget, pct))
-	} else {
-		lines = append(lines, fmt.Sprintf("• 今日模型消耗：<b>%.2f</b>", spent))
+	overview := []string{
+		fmt.Sprintf("• 待办事项：<b>%d</b>（逾期 <b>%d</b> · 今日 <b>%d</b>）", openTotal, len(overdue), len(dueToday)),
+		fmt.Sprintf("• 想法 / 项目：<b>%d</b> 想法 · <b>%d</b> 项目", len(snap.Ideas), len(snap.Projects)),
+		fmt.Sprintf("• 长期记忆总量：<b>%d</b> 条", snap.MemoryTotal),
+		fmt.Sprintf("• 副手状态：<b>%d</b> 运行中 · 历史 <b>%d</b> 次", runningRuns, len(snap.Runs)),
+		fmt.Sprintf("• 时区：<code>%s</code>", html.EscapeString(loc.String())),
 	}
-	lines = append(lines, fmt.Sprintf("• 时区：<code>%s</code>", html.EscapeString(loc.String())))
-	return strings.Join(lines, "\n"), [][]button{dashboardNavRow("status")}, nil
+
+	var budgetLines []string
+	if budget > 0 {
+		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日预算</b>：<code>%s</code> <b>%.2f</b> / %.2f (%d%%)", bar, spent, budget, pct))
+	} else {
+		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日模型消耗</b>：<b>%.2f</b>", spent))
+	}
+	if bd := snap.BudgetBreakdown; bd != nil {
+		var parts []string
+		if bd.APISettled > 0 {
+			parts = append(parts, fmt.Sprintf("API %.2f", bd.APISettled))
+		}
+		if bd.SubscriptionEst > 0 {
+			parts = append(parts, fmt.Sprintf("订阅折算 %.2f", bd.SubscriptionEst))
+		}
+		if bd.Held > 0 {
+			parts = append(parts, fmt.Sprintf("预留 %.2f", bd.Held))
+		}
+		if bd.CacheSavings > 0 {
+			parts = append(parts, fmt.Sprintf("缓存已省 %.2f", bd.CacheSavings))
+		}
+		if len(parts) > 0 {
+			budgetLines = append(budgetLines, "<i>"+strings.Join(parts, " · ")+"</i>")
+		}
+	}
+
+	text := "📊 <b>PCAS 工作区脉搏</b>\n\n" +
+		tghtml.Blockquote(strings.Join(overview, "\n")) + "\n\n" +
+		tghtml.Blockquote(strings.Join(budgetLines, "\n"))
+	return text, [][]button{dashboardNavRow("status")}, nil
 }
 
 func (p *poller) execQuickTodo(ctx context.Context, c notify.Credentials, m *message, title string) error {
 	exec, ok := p.store.(commandExecutor)
 	if !ok {
-		return p.say(ctx, c, "当前环境暂不支持快捷创建待办，请直接发普通文字给秘书。")
+		return p.sayReply(ctx, c, m.ID, "当前环境暂不支持快捷创建待办，请直接发普通文字给秘书。")
 	}
 	snap, err := p.store.Snapshot(ctx, p.scope)
 	if err != nil {
@@ -782,9 +978,9 @@ func (p *poller) execQuickTodo(ctx context.Context, c notify.Credentials, m *mes
 		Title:            clip(strings.TrimSpace(title), 200),
 	})
 	if err != nil {
-		return p.say(ctx, c, "创建待办失败，请稍后重试。")
+		return p.sayReply(ctx, c, m.ID, "创建待办失败，请稍后重试。")
 	}
-	htmlText := fmt.Sprintf("⚡ <b>已添加待办（0 Token）</b>\n○ %s", html.EscapeString(clip(title, 180)))
+	htmlText := "⚡ <b>已添加待办（0 Token）</b>\n" + tghtml.Blockquote("○ "+html.EscapeString(clip(title, 180)))
 	rows := [][]button{
 		{
 			{Text: "✓ 标为完成", Data: "done:" + taskID + ":inbox"},
@@ -792,14 +988,14 @@ func (p *poller) execQuickTodo(ctx context.Context, c notify.Credentials, m *mes
 			{Text: "✅ 待办箱", Data: "cmd:inbox"},
 		},
 	}
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, rows)
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, rows)
 	return err
 }
 
 func (p *poller) execQuickIdea(ctx context.Context, c notify.Credentials, m *message, text string) error {
 	exec, ok := p.store.(commandExecutor)
 	if !ok {
-		return p.say(ctx, c, "当前环境暂不支持快捷记录想法，请直接发普通文字给秘书。")
+		return p.sayReply(ctx, c, m.ID, "当前环境暂不支持快捷记录想法，请直接发普通文字给秘书。")
 	}
 	snap, err := p.store.Snapshot(ctx, p.scope)
 	if err != nil {
@@ -815,17 +1011,42 @@ func (p *poller) execQuickIdea(ctx context.Context, c notify.Credentials, m *mes
 		Text:             strings.TrimSpace(text),
 	})
 	if err != nil {
-		return p.say(ctx, c, "记录想法失败，请稍后重试。")
+		return p.sayReply(ctx, c, m.ID, "记录想法失败，请稍后重试。")
 	}
-	htmlText := fmt.Sprintf("💡 <b>已记录想法（0 Token）</b>\n%s", html.EscapeString(clip(text, 300)))
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, htmlText, [][]button{dashboardNavRow("")})
+	htmlText := "💡 <b>已记录想法（0 Token）</b>\n" + tghtml.Blockquote(html.EscapeString(clip(text, 300)))
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, htmlText, [][]button{dashboardNavRow("")})
 	return err
 }
 
-func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, query string) error {
+func memoryNatureLabel(nature string) string {
+	switch strings.ToLower(strings.TrimSpace(nature)) {
+	case "fact":
+		return "事实"
+	case "preference":
+		return "偏好"
+	case "plan":
+		return "计划"
+	case "decision":
+		return "决定"
+	case "intention":
+		return "意图"
+	case "idea":
+		return "想法"
+	case "event":
+		return "事件"
+	case "rule":
+		return "要求"
+	case "opinion":
+		return "观点"
+	default:
+		return "记忆"
+	}
+}
+
+func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, replyToID int64, query string) error {
 	rec, ok := p.store.(memoryRecaller)
 	if !ok {
-		return p.say(ctx, c, "当前环境暂不支持直接记忆检索，请直接发消息问秘书。")
+		return p.sayReply(ctx, c, replyToID, "当前环境暂不支持直接记忆检索，请直接发消息问秘书。")
 	}
 	stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
 	res, err := rec.Recall(ctx, p.scope, memory.RecallRequest{
@@ -838,11 +1059,11 @@ func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, que
 	})
 	stopTyping()
 	if err != nil {
-		return p.say(ctx, c, "记忆检索暂时不可用，请稍后重试。")
+		return p.sayReply(ctx, c, replyToID, "记忆检索暂时不可用，请稍后重试。")
 	}
 
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🔍 <b>记忆检索：「%s」</b>", html.EscapeString(clip(query, 60))))
+	header := fmt.Sprintf("🔍 <b>记忆检索：「%s」</b>", html.EscapeString(clip(query, 60)))
+	var blocks []string
 
 	shown := 0
 	if exp, ok := p.store.(memoryExpander); ok && len(res.Memories) > 0 {
@@ -860,7 +1081,7 @@ func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, que
 					entityNames[ent.ID] = strings.TrimSpace(ent.Name)
 				}
 			}
-			lines = append(lines, "")
+			var lines []string
 			for i, cl := range expanded.Claims {
 				if i >= 6 {
 					break
@@ -878,18 +1099,17 @@ func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, que
 				default:
 					body = cl.Predicate
 				}
-				nature := cl.Nature
-				if nature == "" {
-					nature = "memory"
-				}
-				lines = append(lines, fmt.Sprintf("• <code>[%s]</code> %s", html.EscapeString(nature), html.EscapeString(clip(body, 160))))
+				lines = append(lines, fmt.Sprintf("• <code>%s</code> %s", html.EscapeString(memoryNatureLabel(cl.Nature)), html.EscapeString(clip(body, 180))))
 				shown++
+			}
+			if len(lines) > 0 {
+				blocks = append(blocks, tghtml.AutoBlockquote(strings.Join(lines, "\n"), 5, 320))
 			}
 		}
 	}
 
 	if shown == 0 && len(res.Excerpts) > 0 {
-		lines = append(lines, "")
+		var lines []string
 		for i, ex := range res.Excerpts {
 			if i >= 5 {
 				break
@@ -898,19 +1118,23 @@ func (p *poller) execMemorySearch(ctx context.Context, c notify.Credentials, que
 			if title != "" {
 				title = "<b>" + html.EscapeString(clip(title, 48)) + "</b>："
 			}
-			lines = append(lines, "• "+title+html.EscapeString(clip(strings.ReplaceAll(ex.Text, "\n", " "), 150)))
+			lines = append(lines, "• "+title+html.EscapeString(clip(singleLine(ex.Text), 160)))
 			shown++
+		}
+		if len(lines) > 0 {
+			blocks = append(blocks, tghtml.AutoBlockquote(strings.Join(lines, "\n"), 5, 320))
 		}
 	}
 
 	if shown == 0 && strings.TrimSpace(res.Summary) != "" {
-		lines = append(lines, "", html.EscapeString(clip(res.Summary, 600)))
+		blocks = append(blocks, tghtml.AutoBlockquote(tghtml.MarkdownToHTML(clip(res.Summary, 600)), 5, 320))
 		shown++
 	}
 	if shown == 0 {
-		lines = append(lines, "\n没有找到高度相关的记忆记录，可以换个关键词，或直接用自然语言问秘书。")
+		blocks = append(blocks, tghtml.Blockquote("没有找到高度相关的记忆记录，可以换个关键词，或直接用自然语言问秘书。"))
 	}
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, clip(strings.Join(lines, "\n"), 3900), [][]button{dashboardNavRow("")})
+	full := header + "\n\n" + strings.Join(blocks, "\n\n")
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, replyToID, tghtml.ClipHTML(full, tghtml.SafeChunkUTF16), [][]button{dashboardNavRow("")})
 	return err
 }
 
@@ -926,21 +1150,25 @@ func formatClaimValue(raw json.RawMessage) string {
 	return trimmed
 }
 
-// enrichMessageContext prepends reply-to quote or forward origin metadata when present,
-// preserving exact user text for ordinary messages.
+// enrichMessageContext prepends reply-to quote (preferring Telegram Replies 2.0
+// partial TextQuote when the user highlighted a specific passage) or forward
+// origin metadata when present, preserving exact user text for ordinary messages.
 func enrichMessageContext(m *message, text string) string {
 	if m == nil || strings.TrimSpace(text) == "" {
 		return text
 	}
 	var prefixes []string
-	if m.ReplyTo != nil {
-		quoted := strings.TrimSpace(m.ReplyTo.Text)
+	quoted := ""
+	if m.Quote != nil && strings.TrimSpace(m.Quote.Text) != "" {
+		quoted = strings.TrimSpace(m.Quote.Text)
+	} else if m.ReplyTo != nil {
+		quoted = strings.TrimSpace(m.ReplyTo.Text)
 		if quoted == "" {
 			quoted = strings.TrimSpace(m.ReplyTo.Caption)
 		}
-		if quoted != "" {
-			prefixes = append(prefixes, fmt.Sprintf("[回复引用：「%s」]", clip(strings.ReplaceAll(quoted, "\n", " "), 240)))
-		}
+	}
+	if quoted != "" {
+		prefixes = append(prefixes, fmt.Sprintf("[回复引用：「%s」]", clip(singleLine(quoted), 280)))
 	}
 	if sender := forwardSenderLabel(m); sender != "" {
 		prefixes = append(prefixes, fmt.Sprintf("[转发自 %s]", clip(sender, 80)))
@@ -995,7 +1223,7 @@ func formatTGUser(u *tgUser) string {
 func (p *poller) handleLocation(ctx context.Context, c notify.Credentials, m *message) error {
 	p5, ok := p.store.(workspace.Phase5Store)
 	if !ok {
-		return p.say(ctx, c, fmt.Sprintf("📍 已收到定位（%.5f, %.5f），当前环境未启用地理围栏模块。", m.Location.Latitude, m.Location.Longitude))
+		return p.sayReply(ctx, c, m.ID, fmt.Sprintf("📍 已收到定位（%.5f, %.5f），当前环境未启用地理围栏模块。", m.Location.Latitude, m.Location.Longitude))
 	}
 	res, err := p5.RecordSignal(ctx, p.scope, workspace.SignalInput{
 		Kind: "location",
@@ -1006,23 +1234,29 @@ func (p *poller) handleLocation(ctx context.Context, c notify.Credentials, m *me
 		},
 	})
 	if err != nil {
-		return p.say(ctx, c, "定位记录暂时失败，请稍后重试。")
+		return p.sayReply(ctx, c, m.ID, "定位记录暂时失败，请稍后重试。")
 	}
 
-	var lines []string
+	var sections []string
 	var rows [][]button
 	if len(res.MatchedPlaces) > 0 {
 		names := make([]string, 0, len(res.MatchedPlaces))
 		for _, pl := range res.MatchedPlaces {
 			names = append(names, html.EscapeString(pl.Name))
 		}
-		lines = append(lines, fmt.Sprintf("📍 <b>已签到：%s</b>（0 Token）", strings.Join(names, "、")))
+		sections = append(sections, fmt.Sprintf("📍 <b>已签到：%s</b>（0 Token）", strings.Join(names, "、")))
 	} else {
-		lines = append(lines, fmt.Sprintf("📍 <b>已记录定位信号</b>（%.5f, %.5f）\n未命中已配置的地理围栏，可在 Web「接入 → 随身感知与围栏」添加常用地点。", m.Location.Latitude, m.Location.Longitude))
+		sections = append(sections, fmt.Sprintf("📍 <b>已记录定位信号</b> <code>%.5f, %.5f</code>\n%s",
+			m.Location.Latitude, m.Location.Longitude,
+			tghtml.Blockquote("未命中已配置的地理围栏，可在 Web「接入 → 常用地点与信号」添加常用地点。")))
 	}
 
 	for _, sug := range res.NewSuggestions {
-		lines = append(lines, fmt.Sprintf("\n✨ <b>%s</b>\n%s", html.EscapeString(clip(sug.Title, 140)), html.EscapeString(clip(sug.Reason, 220))))
+		inner := fmt.Sprintf("✨ <b>%s</b>", html.EscapeString(clip(sug.Title, 140)))
+		if reason := strings.TrimSpace(sug.Reason); reason != "" {
+			inner += "\n" + html.EscapeString(clip(reason, 220))
+		}
+		sections = append(sections, tghtml.Blockquote(inner))
 		if sug.ID != "" && len(sug.ID) <= 48 {
 			rows = append(rows, []button{
 				{Text: "✓ 采纳建议", Data: "sug:ok:" + sug.ID},
@@ -1031,16 +1265,16 @@ func (p *poller) handleLocation(ctx context.Context, c notify.Credentials, m *me
 		}
 	}
 	rows = append(rows, dashboardNavRow("today"))
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, strings.Join(lines, "\n"), rows)
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID, tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), rows)
 	return err
 }
 
 // handleICSDocument parses a .ics calendar file dropped into Telegram directly into
 // PCAS Calendar & Conflict Radar with 0 LLM tokens.
-func (p *poller) handleICSDocument(ctx context.Context, c notify.Credentials, data []byte, name string) error {
+func (p *poller) handleICSDocument(ctx context.Context, c notify.Credentials, replyToID int64, data []byte, name string) error {
 	p5, ok := p.store.(workspace.Phase5Store)
 	if !ok {
-		return p.say(ctx, c, "当前环境未启用日历导入模块。")
+		return p.sayReply(ctx, c, replyToID, "当前环境未启用日历导入模块。")
 	}
 	tz := "UTC"
 	if snap, err := p.store.Snapshot(ctx, p.scope); err == nil && strings.TrimSpace(snap.Settings.Timezone) != "" {
@@ -1048,7 +1282,7 @@ func (p *poller) handleICSDocument(ctx context.Context, c notify.Credentials, da
 	}
 	events, _, err := connectors.ParseICS(data, tz)
 	if err != nil || len(events) == 0 {
-		return p.say(ctx, c, "未能从该 .ics 文件中解析出有效日程，请确认文件内容完整。")
+		return p.sayReply(ctx, c, replyToID, "未能从该 .ics 文件中解析出有效日程，请确认文件内容完整。")
 	}
 	imported, err := p5.UpsertCalendarEvents(ctx, p.scope, "", events)
 	if err != nil {
@@ -1057,27 +1291,31 @@ func (p *poller) handleICSDocument(ctx context.Context, c notify.Credentials, da
 	loc := loadLocation(tz)
 	now := time.Now().In(loc)
 	from := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc).UTC()
-	var lines []string
-	lines = append(lines, fmt.Sprintf("🗓 <b>已导入日历文件</b> <code>%s</code>\n• 写入 <b>%d</b> 条日程（0 Token）", html.EscapeString(clip(name, 60)), imported))
+	var sections []string
+	sections = append(sections, fmt.Sprintf("🗓 <b>已导入日历文件</b> <code>%s</code>\n%s",
+		html.EscapeString(clip(name, 60)),
+		tghtml.Blockquote(fmt.Sprintf("• 写入 <b>%d</b> 条日程（0 Token）", imported))))
 	if view, verr := p5.ListCalendarView(ctx, p.scope, from, from.AddDate(0, 0, 14)); verr == nil && len(view.Conflicts) > 0 {
-		lines = append(lines, fmt.Sprintf("\n⚠️ <b>检测到 %d 处日程冲突：</b>", len(view.Conflicts)))
+		var blk []string
+		blk = append(blk, fmt.Sprintf("⚠️ <b>检测到 %d 处日程冲突</b>", len(view.Conflicts)))
 		for i, cf := range view.Conflicts {
 			if i >= 3 {
 				break
 			}
-			lines = append(lines, "• "+html.EscapeString(clip(cf.Summary, 120)))
+			blk = append(blk, "• "+html.EscapeString(clip(cf.Summary, 120)))
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(blk, "\n")))
 	}
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, strings.Join(lines, "\n"), [][]button{dashboardNavRow("cal")})
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, replyToID, tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), [][]button{dashboardNavRow("cal")})
 	return err
 }
 
 // handleEMLDocument parses a .eml email file dropped into Telegram, ingests it into
 // canonical memory sources, and runs 0-LLM assignment/project detection.
-func (p *poller) handleEMLDocument(ctx context.Context, c notify.Credentials, data []byte, name string) error {
+func (p *poller) handleEMLDocument(ctx context.Context, c notify.Credentials, replyToID int64, data []byte, name string) error {
 	parsed, rec, err := connectors.ParseEmail(data)
 	if err != nil {
-		return p.say(ctx, c, "未能解析该 .eml 邮件文件，请检查格式。")
+		return p.sayReply(ctx, c, replyToID, "未能解析该 .eml 邮件文件，请检查格式。")
 	}
 	var srcID string
 	if ing, ok := p.store.(sourceIngester); ok {
@@ -1095,21 +1333,26 @@ func (p *poller) handleEMLDocument(ctx context.Context, c notify.Credentials, da
 		srcID = string(res.ID)
 	}
 	proposal := connectors.AnalyzeEmailForStudio(parsed, time.Now().UTC())
-	var lines []string
-	lines = append(lines, fmt.Sprintf("📧 <b>已归档邮件</b> <code>%s</code>", html.EscapeString(clip(name, 60))))
-	lines = append(lines, fmt.Sprintf("• 主题：%s", html.EscapeString(clip(parsed.Subject, 120))))
+	var metaLines []string
+	metaLines = append(metaLines, fmt.Sprintf("• 主题：%s", html.EscapeString(clip(parsed.Subject, 120))))
 	if parsed.From != "" {
-		lines = append(lines, fmt.Sprintf("• 发件人：%s", html.EscapeString(clip(parsed.From, 80))))
+		metaLines = append(metaLines, fmt.Sprintf("• 发件人：%s", html.EscapeString(clip(parsed.From, 80))))
 	}
+	var sections []string
+	sections = append(sections, fmt.Sprintf("📧 <b>已归档邮件</b> <code>%s</code>\n%s",
+		html.EscapeString(clip(name, 60)),
+		tghtml.Blockquote(strings.Join(metaLines, "\n"))))
 	var rows [][]button
 	if proposal.Detected {
-		lines = append(lines, fmt.Sprintf("\n✨ <b>检测到作业/项目交付：</b>%s", html.EscapeString(clip(proposal.ProjectTitle, 100))))
+		var pLines []string
+		pLines = append(pLines, fmt.Sprintf("✨ <b>检测到作业/项目交付：</b>%s", html.EscapeString(clip(proposal.ProjectTitle, 100))))
 		if proposal.DueAt != "" {
-			lines = append(lines, fmt.Sprintf("• 截止时间：<code>%s</code>", html.EscapeString(clip(proposal.DueAt, 20))))
+			pLines = append(pLines, fmt.Sprintf("• 截止时间：<code>%s</code>", html.EscapeString(clip(proposal.DueAt, 20))))
 		}
 		if proposal.StartDate != "" {
-			lines = append(lines, fmt.Sprintf("• 建议最晚开始：<code>%s</code>（估算 %.1fh）", html.EscapeString(proposal.StartDate), proposal.EstimatedHours))
+			pLines = append(pLines, fmt.Sprintf("• 建议最晚开始：<code>%s</code>（估算 %.1fh）", html.EscapeString(proposal.StartDate), proposal.EstimatedHours))
 		}
+		sections = append(sections, tghtml.Blockquote(strings.Join(pLines, "\n")))
 		if p5, ok := p.store.(workspace.Phase5Store); ok {
 			if sug, serr := p5.CreateSuggestion(ctx, p.scope, workspace.ProactiveSuggestion{
 				Kind:      "assignment",
@@ -1126,6 +1369,6 @@ func (p *poller) handleEMLDocument(ctx context.Context, c notify.Credentials, da
 		}
 	}
 	rows = append(rows, dashboardNavRow("today"))
-	_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID, strings.Join(lines, "\n"), rows)
+	_, err = p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, replyToID, tghtml.ClipHTML(strings.Join(sections, "\n\n"), tghtml.SafeChunkUTF16), rows)
 	return err
 }

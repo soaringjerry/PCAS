@@ -84,7 +84,16 @@ func (b *tierBridge) configure(store *postgres.Store) app.Store {
 }
 
 func tierContextSections(prompt string) (string, error) {
-	start := strings.Index(prompt, "\n交接说明")
+	start := strings.Index(prompt, "\n对助手的要求")
+	if start < 0 && strings.HasPrefix(prompt, "对助手的要求") {
+		start = 0
+	}
+	if start < 0 {
+		start = strings.Index(prompt, "\n交接说明")
+	}
+	if start < 0 && strings.HasPrefix(prompt, "交接说明") {
+		start = 0
+	}
 	if start < 0 {
 		start = strings.Index(prompt, "召回的记忆")
 	}
@@ -131,11 +140,11 @@ func (b *tierBridge) serve(w http.ResponseWriter, r *http.Request) {
 	main := false
 	if purpose == "" {
 		switch {
-		case strings.Contains(system, "这是自查"):
+		case strings.Contains(system, "这是自查") || strings.Contains(prompt, "这是自查"):
 			purpose = "selfcheck"
 		case strings.Contains(system, "只读的记忆读者"):
 			purpose = "reader"
-			if strings.Contains(prompt, "分组目录（只选这些 key") {
+			if strings.Contains(prompt, "分组目录（只选这些 key") || strings.Contains(prompt, "分组目录（只选这些编号") {
 				purpose = "selector"
 			}
 		case strings.Contains(system, "用户的前台秘书"):

@@ -25,8 +25,8 @@ func TestP3ExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 			scope := owner()
 			ctx := context.Background()
 			secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
-				system, _ := b4RequestBody(t, r)
-				if strings.Contains(system, "这是自查") {
+				system, prompt := b4RequestBody(t, r)
+				if strings.Contains(system, "这是自查") || strings.Contains(prompt, "这是自查") {
 					time.Sleep(12 * time.Millisecond)
 					if failCheck {
 						http.Error(w, "fictitious failure", 503)
@@ -242,9 +242,10 @@ func TestP3LiveExecutionTiming(t *testing.T) {
 		system, prompt := b4RequestBody(t, r)
 		var result ai.Result
 		var err error
-		if strings.Contains(system, "这是自查") && strings.Contains(system, "前台秘书") {
+		isSelfcheck := strings.Contains(system, "这是自查") || strings.Contains(prompt, "这是自查")
+		if isSelfcheck && strings.Contains(system, "前台秘书") {
 			result, err = real.GenerateSchema(r.Context(), "chatgpt", system, prompt, prompts.MustSchema("secretary-check").Bytes())
-		} else if strings.Contains(system, "这是自查") {
+		} else if isSelfcheck {
 			result, err = real.Generate(r.Context(), "chatgpt", system, prompt)
 		} else if system == prompts.Must("secretary").Text() {
 			result, err = real.GenerateWithSearchSchema(r.Context(), "chatgpt", system, prompt, prompts.MustSchema("secretary-output").Bytes())

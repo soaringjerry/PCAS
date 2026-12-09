@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -145,7 +146,9 @@ func TestB4BatchedEvidencePreservesWindows(t *testing.T) {
 		if !reflect.DeepEqual(a, b) || !reflect.DeepEqual(ag, bg) {
 			t.Fatalf("batch evidence changed windows/gaps: original=%+v %v batch=%+v %v", a, ag, b, bg)
 		}
-		if len(a) != 4 || len(ag) != 3 {
+		// Four windows fit the budget; the remaining two unexpanded claims (M4, M5)
+		// fold into a single compressed range gap alongside M_missing's gap.
+		if len(a) != 4 || len(ag) != 2 || !strings.Contains(ag[0], "M_missing") || !strings.Contains(ag[1], "M4") || !strings.Contains(ag[1], "M5") {
 			t.Fatalf("unexpected budget/gap fixture: %d %v", len(a), ag)
 		}
 		return nil

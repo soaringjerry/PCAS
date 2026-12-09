@@ -25,10 +25,11 @@ func phase25B4Kind(r phase25B234ModelRequest) string {
 		}
 	}
 	s := sys.String()
-	if strings.Contains(phase25B4Prompt(r), `只输出 JSON：{"groups"`) {
+	p := phase25B4Prompt(r)
+	if strings.Contains(p, `只输出 JSON：{"groups"`) {
 		return "selection"
 	}
-	if strings.Contains(s, "自查") || strings.Contains(s, "检查并修订") {
+	if strings.Contains(s, "自查") || strings.Contains(s, "检查并修订") || strings.Contains(p, "这是自查") || strings.Contains(p, "\n待自查草稿：\n") || strings.Contains(p, "\n待自查的草稿：\n") {
 		return "selfcheck"
 	}
 	if strings.Contains(s, "读者") || strings.Contains(s, "只读这一组") || (strings.Contains(s, `"used"`) && !strings.Contains(s, `"answer"`) && !strings.Contains(s, `"reply"`)) {
@@ -122,8 +123,22 @@ func TestPhase25B4_X4_9_DefaultDeputyFiveReadersOneFailure(t *testing.T) {
 		mu.Unlock()
 		switch kind {
 		case "selection":
-			phase25B4MustContain(t, phase25B4Prompt(request), keys...)
-			return phase25B4Selection(keys)
+			p := phase25B4Prompt(request)
+			selected := make([]string, 0, len(groups))
+			for _, g := range groups {
+				phase25B4MustContain(t, p, g.name)
+				for _, line := range strings.Split(p, "\n") {
+					if alias, rest, ok := strings.Cut(line, "："); ok && strings.HasPrefix(alias, "G") && strings.HasPrefix(rest, g.name+"（") {
+						selected = append(selected, alias)
+						break
+					}
+				}
+			}
+			if len(selected) != len(groups) {
+				t.Errorf("selector catalog exposed %d/%d group aliases: %v", len(selected), len(groups), selected)
+				return phase25B4Selection(keys)
+			}
+			return phase25B4Selection(selected)
 		case "reader":
 			i := phase25B4ReaderGroup(t, request, groups)
 			entered <- struct{}{}

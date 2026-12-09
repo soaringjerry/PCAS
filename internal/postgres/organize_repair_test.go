@@ -13,6 +13,9 @@ import (
 )
 
 func TestP3ReorganizeTenCasesOnlyRulesAndWithdrawalCounts(t *testing.T) {
+	originalVersion := organize.RuleVersion
+	organize.RuleVersion = 3
+	t.Cleanup(func() { organize.RuleVersion = originalVersion })
 	s, scope, ctx := testStore(t), owner(), context.Background()
 	expected := map[string]string{}
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {

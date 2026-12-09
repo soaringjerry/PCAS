@@ -16,6 +16,8 @@ export interface ShellApi {
   prefill: (key: string, text: string) => void
   /** Secretary inputs listen here to take focus after a prefill of their key. */
   onPrefill: (listener: (key: string, text: string) => void) => () => void
+  /** Registers the current page's handler for the "/" shortcut; last registered wins. */
+  registerSlash: (handler: () => void) => () => void
   agentFor: (thingId: string) => string
   setAgentFor: (thingId: string, agentId: string) => void
 }

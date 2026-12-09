@@ -227,7 +227,7 @@ export function SettingsPage() {
   const showData = activeTab === 'all' || activeTab === 'data'
 
   return (
-    <main className="page page-narrow settings">
+    <div className="page page-narrow settings">
       <div className="page-head">
         <h1>设置</h1>
         <Seg<ThemeMode>
@@ -337,6 +337,6 @@ export function SettingsPage() {
           </Group>
         )}
       </div>
-    </main>
+    </div>
   )
 }

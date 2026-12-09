@@ -227,7 +227,7 @@ function Unsaved({ what, onRetry, onRevert }: { what: string; onRetry: () => voi
 
 function Header({ thing }: { thing: Thing }) {
   const { state, dispatch } = useStore()
-  const { draft, prefill } = useShell()
+  const { draft, prefill, registerSlash } = useShell()
   const project = state.projects.find((p) => p.id === thingProjectId(thing))
   const saved = thingTitle(thing)
   const notes = thing.kind === 'project' ? thing.item.goal : thing.kind === 'idea' ? thing.item.body : (thing.item.notes ?? '')
@@ -257,17 +257,7 @@ function Header({ thing }: { thing: Thing }) {
   }, [editingRich, notesBox])
 
   // Pressing "/" anywhere outside inputs jumps straight to this thing's bottom secretary.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      const el = e.target as HTMLElement | null
-      if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
-      e.preventDefault()
-      prefill(thing.id, draft(thing.id))
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [draft, prefill, thing.id])
+  useEffect(() => registerSlash(() => prefill(thing.id, draft(thing.id))), [draft, prefill, registerSlash, thing.id])
 
   /** A title cannot be empty: leaving it blank puts the saved one back. */
   const commitTitle = () => {

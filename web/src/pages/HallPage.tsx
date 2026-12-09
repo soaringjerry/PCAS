@@ -611,7 +611,7 @@ function Desk({
   ideaCount: number
 }) {
   const timezone = useStore().state.settings.timezone ?? 'UTC'
-  const { draft, prefill } = useShell()
+  const { draft, prefill, registerSlash } = useShell()
   const [now, setNow] = useState(() => Date.now())
   const [open, setOpen] = useState<DateRow>()
 
@@ -621,17 +621,7 @@ function Desk({
   }, [])
 
   // Pressing "/" anywhere outside inputs jumps straight to the secretary composer.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      const el = e.target as HTMLElement | null
-      if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
-      e.preventDefault()
-      prefill('desk', draft('desk'))
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [draft, prefill])
+  useEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
 
   const lead = leadOf(full)
   const greeting = greetingOf(now, timezone)

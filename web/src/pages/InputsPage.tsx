@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Navigate, useSearchParams } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { ArrowUpRight, CalendarDays, Compass, Radio, Sliders, Upload } from 'lucide-react'
 import { CalendarSensorsTab } from '../components/inputs/CalendarSensorsTab'
 import { ConnectionsTab } from '../components/inputs/ConnectionsTab'
@@ -47,7 +47,6 @@ export function InputsPage() {
   }, [])
 
   useEffect(() => {
-    if (rawTab === 'models') return
     let alive = true
     Promise.allSettled([
       api<ConnectionItem[]>('/v1/connectors'),
@@ -71,12 +70,6 @@ export function InputsPage() {
     }
   }, [rawTab])
 
-  // Model pool & auto-routing have been consolidated into Settings -> Models & Routing
-  // so there is only ONE place to add and configure models across the entire app.
-  if (rawTab === 'models') {
-    return <Navigate to="/settings?tab=models" replace />
-  }
-
   const activeTab: InputsTab =
     rawTab === 'import' ? 'import' : rawTab === 'sensors' || rawTab === 'calendar' ? 'sensors' : 'connectors'
   const focusSection: 'calendar' | 'sensors' = rawTab === 'calendar' ? 'calendar' : 'sensors'
@@ -96,7 +89,7 @@ export function InputsPage() {
   const liveChannelTotal = summary.activeConnections + (summary.googleConnected ? 1 : 0)
 
   return (
-    <main className="in-page">
+    <div className="in-page">
       <header className="in-hero">
         <div className="in-hero-top">
           <div>
@@ -175,6 +168,6 @@ export function InputsPage() {
       {activeTab === 'connectors' && <ConnectionsTab onSynced={() => void refreshSummary()} />}
       {activeTab === 'import' && <ImportCenterTab onImported={() => void refreshSummary()} />}
       {activeTab === 'sensors' && <CalendarSensorsTab focusSection={focusSection} />}
-    </main>
+    </div>
   )
 }

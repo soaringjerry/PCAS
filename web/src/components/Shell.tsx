@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Link, NavLink, Outlet, useLocation } from 'react-router'
+import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { Activity, BookOpen, Radio, Search, Settings, Users } from 'lucide-react'
 import type { RosterResponse, Situation } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
+import { canonicalize } from '../routes/canonical'
 import { api as fetchApi } from '../store/api'
 import { useStore } from '../store/context'
 import { ShellContext, type ShellApi } from '../store/shell'
@@ -33,7 +34,7 @@ const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function Shell() {
   const { state } = useStore()
-  const { pathname } = useLocation()
+  const { pathname, search, hash } = useLocation()
   // Keep drafts in a ref + debounced localStorage so typing in Secretary never triggers app-wide re-renders.
   const initial = useMemo(() => load(), [])
   const draftsRef = useRef<Record<string, string>>(initial.drafts)
@@ -46,6 +47,7 @@ export function Shell() {
   const [roster, setRoster] = useState<RosterResponse | null>(null)
   const [situation, setSituation] = useState<Situation | null>(null)
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
+  const slashHandlers = useRef<Array<() => void>>([])
 
   const refreshRoster = useCallback(async () => {
     try {
@@ -80,7 +82,7 @@ export function Shell() {
     return () => {
       alive = false
     }
-  }, [state.revision])
+  }, [])
 
   const schedulePersist = useCallback(() => {
     window.clearTimeout(persistTimer.current)
@@ -97,17 +99,25 @@ export function Shell() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const el = e.target as HTMLElement
-      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable
-      const hasPageSlash = pathname === '/' || pathname.startsWith('/t/') || pathname === '/library'
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !typing && !hasPageSlash)) {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPalette(true)
+        return
       }
+      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      const el = e.target as HTMLElement | null
+      const typing = !el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable
+      if (typing) return
+      // Never leak "/" through an open modal dialog or side sheet.
+      if (document.querySelector('[aria-modal="true"]')) return
+      e.preventDefault()
+      const topHandler = slashHandlers.current[slashHandlers.current.length - 1]
+      if (topHandler) topHandler()
+      else setPalette(true)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [pathname])
+  }, [])
 
   const api = useMemo<ShellApi>(
     () => ({
@@ -138,6 +148,12 @@ export function Shell() {
         prefillListeners.current.add(listener)
         return () => void prefillListeners.current.delete(listener)
       },
+      registerSlash: (handler) => {
+        slashHandlers.current = [...slashHandlers.current, handler]
+        return () => {
+          slashHandlers.current = slashHandlers.current.filter((h) => h !== handler)
+        }
+      },
       agentFor: (id) => state.agents.find((a) => a.id === agentsMap[id] && a.enabled)?.id ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
       setAgentFor: (id, agentId) => {
         const next = { ...agentsRef.current, [id]: agentId }
@@ -155,6 +171,7 @@ export function Shell() {
   // The hall needs no title; everywhere else says where you are.
   const title = thing ? thingTitle(thing) : titles[pathname]
   const tab = ({ isActive }: { isActive: boolean }) => `bar-btn${isActive ? ' active' : ''}`
+  const canonicalTarget = canonicalize(pathname, search, hash)
 
   return (
     <ShellContext.Provider value={api}>
@@ -201,7 +218,7 @@ export function Shell() {
           </nav>
         </header>
         <main className="main">
-          <Outlet />
+          {canonicalTarget ? <Navigate to={canonicalTarget} replace /> : <Outlet />}
         </main>
       </div>
       {palette && <CommandPalette onClose={closePalette} />}

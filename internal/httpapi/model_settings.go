@@ -97,12 +97,34 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 			s.fail(w, memory.ErrUnavailable)
 			return
 		}
-		out, err := s.options.Models.DeletePoolProvider(r.PathValue("id"))
+		id := r.PathValue("id")
+		out, err := s.options.Models.DeletePoolProvider(id)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
+		if cleaner, ok := s.options.Workspace.(interface {
+			CleanupDeletedAgent(context.Context, memory.Scope, string) error
+		}); ok {
+			_ = cleaner.CleanupDeletedAgent(r.Context(), scope, id)
+		}
 		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/models/pool/{id}/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		res, err := s.options.Models.TestProvider(r.Context(), r.PathValue("id"))
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, res)
 	}))
 	mux.HandleFunc("PUT /v1/models/routing", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {

@@ -68,6 +68,16 @@ func TestSearchConfigPersistenceKeyPreservationAndSSRFBoundary(t *testing.T) {
 		t.Fatalf("blank key did not preserve existing search secret: %+v err=%v", st2, err)
 	}
 
+	// Default URL/Name auto-fill for Parallel Search.
+	stParallel, err := r.SaveSearchConfig(SearchConfig{
+		Provider: "parallel",
+		APIKey:   "parallel-secret-xyz",
+		Enabled:  true,
+	})
+	if err != nil || stParallel.Name != "Parallel Search" || stParallel.BaseURL != "https://api.parallel.ai/v1/search" || !stParallel.KeyConfigured {
+		t.Fatalf("unexpected Parallel default status: %+v err=%v", stParallel, err)
+	}
+
 	// Local SearXNG allows loopback URL and no API key.
 	stLocal, err := r.SaveSearchConfig(SearchConfig{
 		Provider: "searxng",
@@ -95,6 +105,15 @@ func TestWebSearchProtocolsAndNormalization(t *testing.T) {
 			response:   `{"results":[{"title":"Tavily Hit","url":"https://example.test/t","content":"tavily snippet"}]}`,
 			wantTitle:  "Tavily Hit",
 			wantURL:    "https://example.test/t",
+		},
+		{
+			provider:   "parallel",
+			wantMethod: http.MethodPost,
+			wantHeader: "x-api-key",
+			wantHdrVal: "test-key",
+			response:   `{"search_id":"search_123","results":[{"title":"Parallel Hit","url":"https://example.test/p","publish_date":"2026-01-01","excerpts":["first dense excerpt","second excerpt"]}]}`,
+			wantTitle:  "Parallel Hit",
+			wantURL:    "https://example.test/p",
 		},
 		{
 			provider:   "brave",
@@ -159,6 +178,20 @@ func TestWebSearchProtocolsAndNormalization(t *testing.T) {
 				if tc.wantHeader != "" && r.Header.Get(tc.wantHeader) != tc.wantHdrVal {
 					t.Errorf("header %s=%q want %q", tc.wantHeader, r.Header.Get(tc.wantHeader), tc.wantHdrVal)
 				}
+				if tc.provider == "parallel" {
+					var reqBody struct {
+						Objective        string   `json:"objective"`
+						SearchQueries    []string `json:"search_queries"`
+						AdvancedSettings struct {
+							MaxResults int `json:"max_results"`
+						} `json:"advanced_settings"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&reqBody); err != nil {
+						t.Errorf("decode parallel request: %v", err)
+					} else if reqBody.Objective != "PCAS test" || len(reqBody.SearchQueries) != 1 || reqBody.SearchQueries[0] != "PCAS test" || reqBody.AdvancedSettings.MaxResults != 3 {
+						t.Errorf("unexpected parallel payload: %+v", reqBody)
+					}
+				}
 				w.Header().Set("Content-Type", "application/json")
 				fmt.Fprint(w, tc.response)
 			}))
@@ -178,6 +211,9 @@ func TestWebSearchProtocolsAndNormalization(t *testing.T) {
 			hits, err := reg.WebSearch(context.Background(), "PCAS test", 3)
 			if err != nil || len(hits) != 1 || hits[0].Title != tc.wantTitle || hits[0].URL != tc.wantURL {
 				t.Fatalf("unexpected hits=%+v err=%v", hits, err)
+			}
+			if tc.provider == "parallel" && hits[0].Snippet != "first dense excerpt\nsecond excerpt" {
+				t.Fatalf("unexpected parallel excerpts join: %q", hits[0].Snippet)
 			}
 		})
 	}

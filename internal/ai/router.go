@@ -1,6 +1,8 @@
 package ai
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math"
 	"net"
@@ -8,6 +10,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -837,4 +840,95 @@ func (r *Registry) SaveRoutingPolicy(pol RoutingPolicy) (PoolStatus, error) {
 		return PoolStatus{}, err
 	}
 	return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), providers), nil
+}
+
+// ProviderTestResult reports a bounded live connectivity probe for one configured model provider.
+type ProviderTestResult struct {
+	OK           bool   `json:"ok"`
+	ProviderID   string `json:"provider_id"`
+	ProviderName string `json:"provider_name"`
+	Model        string `json:"model"`
+	Protocol     string `json:"protocol"`
+	LatencyMS    int64  `json:"latency_ms"`
+	ReplyPreview string `json:"reply_preview,omitempty"`
+	Error        string `json:"error,omitempty"`
+}
+
+func formatProviderTestError(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "连接超时（超过 20 秒未响应），请检查接口地址或网络连通性"
+	}
+	if IsRateLimited(err) {
+		return "触发供应商限流（HTTP 429），密钥已通但当前额度繁忙"
+	}
+	var pe *ProviderError
+	if errors.As(err, &pe) && pe.HTTPStatus > 0 {
+		switch {
+		case pe.HTTPStatus == 401:
+			return "鉴权失败（HTTP 401），请检查 API Key 是否正确"
+		case pe.HTTPStatus == 403:
+			return "访问被拒绝（HTTP 403），请检查密钥权限、余额或网络地域限制"
+		case pe.HTTPStatus == 404:
+			return "接口或模型不存在（HTTP 404），请检查 Base URL 和模型名"
+		case pe.HTTPStatus == 400:
+			return "请求参数被拒绝（HTTP 400），请检查协议类型与模型名是否匹配"
+		case pe.HTTPStatus >= 500:
+			return fmt.Sprintf("供应商服务端异常（HTTP %d），请稍后重试", pe.HTTPStatus)
+		default:
+			return fmt.Sprintf("供应商返回错误（HTTP %d）", pe.HTTPStatus)
+		}
+	}
+	var ce *CodexError
+	if errors.As(err, &ce) && ce.Category != "" {
+		return fmt.Sprintf("ChatGPT 订阅通道异常（%s）", ce.Category)
+	}
+	if errors.Is(err, memory.ErrUnavailable) {
+		return "该模型当前不可用，请检查配置或账号登录状态"
+	}
+	return "连接失败，请检查接口地址、网络连通性与协议类型"
+}
+
+// TestProvider runs a minimal live generation probe against a configured provider.
+func (r *Registry) TestProvider(ctx context.Context, id string) (ProviderTestResult, error) {
+	if r == nil {
+		return ProviderTestResult{}, memory.ErrUnavailable
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return ProviderTestResult{}, memory.ErrInvalid
+	}
+	p, ok := r.Get(id)
+	if !ok {
+		return ProviderTestResult{}, memory.ErrNotFound
+	}
+	out := ProviderTestResult{
+		ProviderID:   p.ID,
+		ProviderName: p.Name,
+		Model:        p.Model,
+		Protocol:     p.Protocol,
+	}
+	if !r.providerAvailable(p) {
+		out.Error = "该模型尚未配置可用密钥或登录状态"
+		return out, nil
+	}
+	probe := p
+	if probe.Protocol != "codex" && probe.Protocol != "siwc" && (probe.MaxOutput == 0 || probe.MaxOutput > 64) {
+		probe.MaxOutput = 64
+	}
+	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	start := time.Now()
+	res, err := r.GenerateProvider(testCtx, probe, "Connectivity check. Reply briefly.", "Reply with OK.")
+	out.LatencyMS = time.Since(start).Milliseconds()
+	if err != nil {
+		out.Error = formatProviderTestError(err)
+		return out, nil
+	}
+	preview := strings.TrimSpace(res.Text)
+	if runes := []rune(preview); len(runes) > 80 {
+		preview = string(runes[:80]) + "…"
+	}
+	out.OK = true
+	out.ReplyPreview = preview
+	return out, nil
 }

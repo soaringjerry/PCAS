@@ -105,15 +105,54 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
       const idx = poolProviders.findIndex((p) => p.id === body.id)
       if (idx >= 0) poolProviders[idx] = view
       else poolProviders = [...poolProviders, view]
+      // Mirror real backend behavior: custom pool providers also sync into workspace_agents.
+      const id = String(body.id)
+      if (!m.state.agents.some((a) => a.id === id)) {
+        m.state = {
+          ...m.state,
+          agents: [
+            ...m.state.agents,
+            {
+              id,
+              name: String(body.name || id),
+              note: `通用 API · ${String(body.model || '')}`,
+              channel: 'api',
+              protocol: String(body.protocol || 'openai'),
+              enabled: true,
+              available: true,
+              memoryKinds: ['fact', 'preference'],
+              includeInferred: false,
+            },
+          ],
+        }
+      }
       return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
     }
     return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
   })
   await page.route((url) => url.pathname.startsWith('/v1/models/pool/'), (route) => {
+    const pathname = new URL(route.request().url()).pathname
+    if (route.request().method() === 'POST' && pathname.endsWith('/test')) {
+      const id = decodeURIComponent(pathname.replace('/v1/models/pool/', '').replace(/\/test$/, ''))
+      m.posts.push({ path: `/v1/models/pool/${id}/test`, method: 'POST', body: route.request().postDataJSON() })
+      const p = poolProviders.find((item) => item.id === id)
+      return route.fulfill({
+        json: {
+          ok: true,
+          provider_id: id,
+          provider_name: String(p?.name || id),
+          model: String(p?.model || 'test-model'),
+          protocol: String(p?.protocol || 'openai'),
+          latency_ms: 245,
+          reply_preview: 'OK',
+        },
+      })
+    }
     if (route.request().method() === 'DELETE') {
-      const id = decodeURIComponent(new URL(route.request().url()).pathname.replace('/v1/models/pool/', ''))
+      const id = decodeURIComponent(pathname.replace('/v1/models/pool/', ''))
       m.posts.push({ path: `/v1/models/pool/${id}`, method: 'DELETE', body: null })
       poolProviders = poolProviders.filter((p) => p.id !== id)
+      m.state = { ...m.state, agents: m.state.agents.filter((a) => a.id !== id) }
       return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
     }
     return route.fallback()
@@ -322,7 +361,7 @@ test('the pay-per-use API opens from its row, saves what was typed, and no longe
   // The same path the real-backend model-api spec takes.
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByRole('heading', { name: 'API 与向量接入' })).toBeVisible()
-  await expect(page.getByText('保存时不会试连，能不能用要到第一次调用才知道。')).toBeVisible()
+  await expect(page.getByText(/保存后可在上方行内直接点「测试连通」/)).toBeVisible()
   await page.getByLabel('文本 API Base URL', { exact: true }).fill('https://other.example.test/v1')
   await page.getByLabel('文本 API API Key', { exact: true }).fill('fake-text-key')
   // The default switch is part of the form: it reaches the server only with 保存.
@@ -390,10 +429,19 @@ test('adding, editing, and removing a model provider works through the single un
     },
   })
 
-  // Appears cleanly ONCE in the unified provider list with inline Edit & Remove actions.
+  // Only ONE top-level add-provider button exists on the page (no duplicate bottom button).
+  await expect(page.getByRole('button', { name: '添加更多供应商' })).toHaveCount(0)
+
+  // Appears cleanly ONCE in the unified provider list — even when synced into workspace_agents —
+  // with inline Test, Edit & Remove actions.
   const customRow = page.locator('.custom-provider-row').filter({ hasText: 'DeepSeek' })
   await expect(customRow).toHaveCount(1)
   await expect(customRow).toContainText('deepseek-reasoner')
+
+  // 1-click live connectivity probe works directly on the provider row.
+  await customRow.getByRole('button', { name: '测试 DeepSeek' }).click()
+  await expect(customRow.getByText('连通正常 · 245ms · 回复：OK')).toBeVisible()
+  expect(m.posts.at(-1)).toMatchObject({ path: '/v1/models/pool/deepseek-reasoner/test', method: 'POST' })
 
   // Edit in place without re-entering API Key.
   await customRow.getByRole('button', { name: '编辑 DeepSeek' }).click()
@@ -424,9 +472,11 @@ test('adding, editing, and removing a model provider works through the single un
   await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
   await expect(page.locator('.custom-provider-row')).toHaveCount(0)
 
-  // Web search provider presets: configure Bocha and run 1-click connectivity test.
+  // Web search provider presets: check Parallel Search preset, configure Bocha, and run 1-click connectivity test.
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByRole('button', { name: /^联网搜索供应商/ }).click()
+  await page.getByRole('button', { name: /Parallel Search/ }).click()
+  await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.parallel.ai/v1/search')
   await page.getByRole('button', { name: /博查 Bocha/ }).click()
   await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.bochaai.com/v1/web-search')
   await page.getByRole('switch', { name: '启用联网搜索供应商' }).click()

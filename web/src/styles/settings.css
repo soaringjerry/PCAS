@@ -1,8 +1,12 @@
-/* The settings page: a status strip, then groups named after what someone comes
-   here to do. Technical forms live in fold rows that say their state while closed. */
+/* The settings page: left grouped navigation rail on desktop, wrapping pills on mobile,
+   and clean single-column settings groups. */
+
+.settings-wide {
+  max-width: 1020px;
+}
 
 .settings .page-head {
-  margin-bottom: 14px;
+  margin-bottom: 18px;
 }
 
 .settings .section-title {
@@ -17,140 +21,132 @@
 }
 
 .settings .stack {
-  gap: 30px;
+  gap: 26px;
 }
 
 .settings .section {
   scroll-margin-top: 16px;
 }
 
-/* ---------- Status strip ---------- */
+/* ---------- Grouped sidebar layout ---------- */
 
-.set-overview {
+.set-layout {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-  margin-bottom: 16px;
+  grid-template-columns: 188px minmax(0, 1fr);
+  gap: 28px;
+  align-items: start;
 }
 
-.set-nav {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  margin-bottom: 24px;
-}
-
-.set-nav-pill {
-  display: inline-flex;
-  align-items: center;
-  height: 28px;
-  padding: 0 12px;
-  border: 1px solid var(--sep);
-  border-radius: var(--r-pill);
-  background: var(--elevated);
-  color: var(--label-2);
-  font: inherit;
-  font-size: 12.5px;
-  font-weight: 500;
-  cursor: pointer;
-  box-shadow: var(--shadow-xs);
-  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
-}
-
-.set-nav-pill:hover {
-  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
-  background: var(--blue-soft);
-  color: var(--blue);
-}
-
-.set-tile {
+.set-sidebar {
+  position: sticky;
+  top: 72px;
   display: flex;
   flex-direction: column;
   gap: 4px;
-  min-width: 0;
-  min-height: 92px;
-  padding: 14px 16px;
-  border: 1px solid var(--sep);
-  border-radius: var(--r-lg);
-  background: var(--elevated);
-  box-shadow: var(--shadow-card);
-  color: var(--label);
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
 }
 
-.set-tile:hover {
-  border-color: var(--sep-strong);
-  box-shadow: var(--shadow);
-  transform: translateY(-1px);
-}
-
-.set-tile .k {
+.set-side-link {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
   color: var(--label-2);
-  font-size: 12px;
+  font-size: 14px;
   font-weight: 500;
+  text-decoration: none;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.set-tile .v {
+.set-side-link:hover {
+  background: var(--fill);
+  color: var(--label);
+  text-decoration: none;
+}
+
+.set-side-link.active {
+  border-color: color-mix(in srgb, var(--blue) 28%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+.set-side-label {
+  flex: 1;
+  min-width: 0;
   overflow: hidden;
-  font-size: 17px;
-  font-weight: 650;
-  line-height: 1.3;
-  letter-spacing: -0.015em;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-variant-numeric: tabular-nums;
 }
 
-.set-tile .v .of {
-  color: var(--label-2);
-  font-weight: 400;
-}
-
-.set-tile .d {
-  overflow: hidden;
-  color: var(--label-2);
-  font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.set-tile .progress {
-  margin-top: auto;
-  margin-bottom: 2px;
-}
-
-.set-tile.warn {
-  border-color: color-mix(in srgb, var(--orange) 32%, var(--sep));
-  background: linear-gradient(180deg, color-mix(in srgb, var(--orange) 6%, var(--elevated)), var(--elevated));
-}
-
-.set-tile.warn .v,
-.set-tile.warn .d {
-  color: var(--orange);
-}
-
-.set-tile.warn .progress > div {
+.set-side-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   background: var(--orange);
 }
 
-@media (max-width: 760px) {
-  .set-overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 8px;
-    margin-bottom: 24px;
+.set-content {
+  min-width: 0;
+}
+
+.in-embedded {
+  min-width: 0;
+}
+
+/* ---------- Team directory inside Settings ---------- */
+
+.team-dir-row {
+  gap: 12px;
+}
+
+.team-dir-main {
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.team-dir-name {
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.team-dir-charter {
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+@media (max-width: 800px) {
+  .set-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
   }
 
-  .set-tile {
-    min-height: 78px;
-    padding: 10px 12px;
+  .set-sidebar {
+    position: static;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 6px;
   }
 
-  .set-tile .v {
-    font-size: 15px;
+  .set-side-link {
+    padding: 7px 11px;
+    border-color: var(--sep);
+    border-radius: var(--r-pill);
+    background: var(--elevated);
+    font-size: 13px;
+  }
+
+  .set-side-label {
+    flex: 0 1 auto;
   }
 }
 

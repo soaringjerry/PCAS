@@ -91,7 +91,7 @@ const open = (page: Page, search = '') => page.goto(`/library?tab=memory${search
 const card = (page: Page, text: string) => page.locator('.mem-entry').filter({ has: page.getByText(text, { exact: true }) })
 const lastQuery = (mock: { queries: URL[] }, name: string) => mock.queries.at(-1)?.searchParams.get(name) ?? null
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
-const memoryTab = (page: Page) => page.locator('main.page')
+const memoryTab = (page: Page) => page.locator('main .page')
 /** The older words for how sure a memory is, and words for how the comparing works inside. */
 const gone = /待确认|原话有据|推测|规则版本|过期|重建|实体/
 const labels: Record<MemoryTrust, string> = { stated: '你说的', repeated: '多次说过', tentative: '带保留', reported: '转述', inferred: '推断' }

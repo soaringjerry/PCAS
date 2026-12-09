@@ -113,6 +113,11 @@ async function mockBackend(page: Page, start: Partial<Pick<Backend, 'handover' |
   await page.route((url) => url.pathname === '/v1/workspace/schedule', (route) => route.fulfill({ json: { days: [], unclear: [], overdue: [] } }))
   await page.route((url) => url.pathname === '/v1/workspace/in-progress', (route) => route.fulfill({ json: { items: [], total: 0, remaining: 0 } }))
   await page.route((url) => url.pathname === '/v1/workspace/suggestions', (route) => route.fulfill({ json: { items: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/roles', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await page.route((url) => url.pathname === '/v1/workspace/situation', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await page.route((url) => url.pathname === '/v1/workspace/shops', (route) => route.fulfill({ json: { areas: [], totalShops: 0 } }))
+  await page.route((url) => url.pathname === '/v1/workspace/orders', (route) => route.fulfill({ json: { orders: [], summary: { totalOrders: 0, activeOrders: 0, deliveredOrders: 0, failedOrders: 0, undoneOrders: 0, totalNetCost: 0, totalCacheSavings: 0, overallCacheHitRatePct: 0 } } }))
+  await page.route((url) => /^\/v1\/workspace\/items\/[^/]+\/dossier$/.test(url.pathname), (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route((url) => /^\/v1\/workspace\/projects\/[^/]+\/handover$/.test(url.pathname), (route) => {
     const id = new URL(route.request().url()).pathname.split('/')[4]
     if (backend.handover === 'broken') return route.fulfill({ status: 503, json: { error: 'unavailable' } })
@@ -417,12 +422,15 @@ test('next steps convert to project tasks in one click, and rich markdown notes 
   await page.getByRole('button', { name: '编辑原文' }).click()
   await expect(page.getByRole('textbox', { name: '说明', exact: true })).toBeVisible()
 
-  // Instant task stage & priority controls in right rail
-  await page.locator('.thing-rail').getByRole('button', { name: '进行中' }).click()
+  // Instant task stage & priority controls via the unified inline property bar popover
+  await page.locator('.info-line').getByRole('button', { name: '待办' }).click()
+  await page.locator('.fact-popover').getByRole('button', { name: '进行中' }).click()
   await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'setTaskStatus', id: 'report-task', status: 'doing' })
-  await page.locator('.thing-rail').getByRole('button', { name: '标为尽快处理' }).click()
+  await page.locator('.info-line').getByRole('button', { name: '＋ 设置' }).click()
+  await page.locator('.fact-popover').getByRole('button', { name: '标成尽快' }).click()
   await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'updateTask', id: 'report-task', patch: { urgent: true } })
-  await page.locator('.thing-rail').getByRole('button', { name: '+1 天' }).click()
+  await page.locator('.info-line').getByRole('button', { name: /截止$/ }).click()
+  await page.locator('.fact-popover').getByRole('button', { name: '+1 天' }).click()
   await expect.poll(() => backend.commands.at(-1)).toMatchObject({ type: 'deferTask', id: 'report-task', days: 1 })
   expect(backend.errors).toEqual([])
 })

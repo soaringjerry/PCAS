@@ -11,16 +11,27 @@ import { civilDate } from '../domain/time'
 import { useStore } from '../store/context'
 import '../styles/observe.css'
 
-type ObserveTab = 'orders' | 'activity' | 'usage' | 'tidy' | 'background' | 'memory'
+type ObserveTab = 'activity' | 'usage' | 'background' | 'memory'
+type ActivityView = 'all' | 'orders' | 'tidy'
 
 const validTabs: Record<string, ObserveTab> = {
-  orders: 'orders',
   activity: 'activity',
   usage: 'usage',
-  tidy: 'tidy',
   background: 'background',
   memory: 'memory',
 }
+
+const validViews: Record<string, ActivityView> = {
+  all: 'all',
+  orders: 'orders',
+  tidy: 'tidy',
+}
+
+const ACTIVITY_VIEWS: Array<{ key: ActivityView; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'orders', label: '交办' },
+  { key: 'tidy', label: '自动收拾' },
+]
 
 export function ObservePage() {
   const { state } = useStore()
@@ -29,6 +40,8 @@ export function ObservePage() {
 
   const rawTab = params.get('tab') ?? 'activity'
   const tab: ObserveTab = validTabs[rawTab] ?? 'activity'
+  const rawView = params.get('view') ?? 'all'
+  const view: ActivityView = validViews[rawView] ?? 'all'
   const dateParam = params.get('date')
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : civilDate(0, tz)
   const highlightedCallId = params.get('call') ?? ''
@@ -47,7 +60,24 @@ export function ObservePage() {
           updated.delete('call')
           updated.delete('run')
         }
-        if (next !== 'activity') updated.delete('exec')
+        if (next !== 'activity') {
+          updated.delete('exec')
+          updated.delete('view')
+        }
+        return updated
+      },
+      { replace: true },
+    )
+  }
+
+  const setView = (next: ActivityView) => {
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current)
+        updated.delete('tab')
+        if (next === 'all') updated.delete('view')
+        else updated.set('view', next)
+        if (next !== 'all') updated.delete('exec')
         return updated
       },
       { replace: true },
@@ -60,6 +90,7 @@ export function ObservePage() {
         (current) => {
           const updated = new URLSearchParams(current)
           updated.delete('tab')
+          updated.delete('view')
           updated.delete('call')
           updated.delete('run')
           updated.delete('exec')
@@ -118,25 +149,41 @@ export function ObservePage() {
           value={tab}
           onChange={setTab}
           items={[
-            { value: 'orders', label: '订单物流' },
-            { value: 'activity', label: '按日活动' },
-            { value: 'usage', label: '花费与调用' },
-            { value: 'tidy', label: '自动收拾' },
-            { value: 'background', label: failedJobs > 0 ? `后台与恢复 · ${failedJobs} 项失败` : '后台与恢复' },
-            { value: 'memory', label: '访问与策略' },
+            { value: 'activity', label: '动态' },
+            { value: 'usage', label: '花费' },
+            { value: 'background', label: failedJobs > 0 ? `后台 · ${failedJobs} 项失败` : '后台' },
+            { value: 'memory', label: '访问' },
           ]}
         />
       </div>
 
-      {tab === 'orders' && <ObserveOrdersTab />}
       {tab === 'activity' && (
-        <ObserveActivityTab
-          date={date}
-          tracedExecId={tracedExecId}
-          onDateChange={setDate}
-          onTraceExecChange={setTraceExec}
-          onInspectCall={inspectCall}
-        />
+        <>
+          <div className="obs-subview" role="group" aria-label="动态筛选">
+            {ACTIVITY_VIEWS.map((item) => (
+              <button
+                key={item.key}
+                type="button"
+                aria-pressed={view === item.key}
+                className={`obs-subview-pill${view === item.key ? ' active' : ''}`}
+                onClick={() => setView(item.key)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          {view === 'all' && (
+            <ObserveActivityTab
+              date={date}
+              tracedExecId={tracedExecId}
+              onDateChange={setDate}
+              onTraceExecChange={setTraceExec}
+              onInspectCall={inspectCall}
+            />
+          )}
+          {view === 'orders' && <ObserveOrdersTab />}
+          {view === 'tidy' && <ObserveTidyTab />}
+        </>
       )}
       {tab === 'usage' && (
         <ObserveUsageTab
@@ -146,7 +193,6 @@ export function ObservePage() {
           onClearHighlight={clearHighlight}
         />
       )}
-      {tab === 'tidy' && <ObserveTidyTab />}
       {tab === 'background' && <ObserveBackgroundTab />}
       {tab === 'memory' && <ObserveMemoryTab />}
     </div>

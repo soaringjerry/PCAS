@@ -85,6 +85,12 @@ async function backend(page: Page, { handover = { body: '', builtAt: '', stale: 
   await page.route('**/v1/**', (route) => route.fulfill({ status: 500, json: { error: 'unexpected_request' } }))
   await page.route((url) => url.pathname === '/v1/workspace', (route) => route.fulfill({ json: mock.state }))
   await page.route((url) => url.pathname === '/v1/desk/turns', (route) => route.fulfill({ json: { conversationId: '', turns: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/schedule', (route) => route.fulfill({ json: { from: '2031-03-01', to: '2031-03-04', timezone: 'Asia/Shanghai', days: [], overdue: [], unclear: [], conflicts: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/in-progress', (route) => route.fulfill({ json: { items: [], total: 0, remaining: 0 } }))
+  await page.route((url) => url.pathname === '/v1/workspace/suggestions', (route) => route.fulfill({ json: { items: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/shops', (route) => route.fulfill({ json: { areas: [], totalShops: 0 } }))
+  await page.route((url) => url.pathname === '/v1/workspace/orders', (route) => route.fulfill({ json: { orders: [], summary: { totalOrders: 0, activeOrders: 0, deliveredOrders: 0, failedOrders: 0, undoneOrders: 0, totalNetCost: 0, totalCacheSavings: 0, overallCacheHitRatePct: 0 } } }))
+  await page.route((url) => url.pathname === '/v1/workspace/roles' || url.pathname === '/v1/workspace/situation', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   const read = async (path: string, answer: (query: URLSearchParams) => unknown) => page.route((url) => url.pathname === path, (route) => {
     const url = new URL(route.request().url())
     mock.asked.push(url.pathname + url.search)
@@ -122,19 +128,23 @@ async function backend(page: Page, { handover = { body: '', builtAt: '', stale: 
   return mock
 }
 
-const now = (page: Page) => page.getByRole('region', { name: '眼下', exact: true })
+const now = (page: Page) => page.getByRole('dialog')
 const part = (page: Page, name: string) => now(page).getByRole('region', { name, exact: true })
+const openNowSheet = async (page: Page) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: '交接与日程' }).click()
+  await expect(now(page)).toBeVisible()
+}
 const row = (page: Page, name: string) => page.getByRole('group', { name, exact: true })
 const chips = (page: Page, name: string) => row(page, name).locator('.mem-facet-name')
 const fits = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
 
 test.use({ timezoneId: 'Asia/Shanghai', viewport: { width: 1280, height: 900 } })
 
-test('U1 资料库顶部是「眼下」：交接说明写明写于何时，期限分成未到、已过期、固定安排、日期没说清', async ({ page }) => {
+test('U1 首页打开「全部日程与交接」抽屉：交接说明写明写于何时，期限分成未到、已过期、固定安排、日期没说清', async ({ page }) => {
   const f = fixture()
   const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: false }, deadlines: f.deadlines, memories: f.memories })
-  await page.goto('/library')
-  await expect(now(page)).toBeVisible()
+  await openNowSheet(page)
 
   const note = part(page, '交接说明')
   await expect(note).toContainText('写于 2031年3月1日 周六 09:30')
@@ -169,17 +179,17 @@ test('U1 资料库顶部是「眼下」：交接说明写明写于何时，期�
   // Every date there is was asked for, the ones gone by included.
   expect(mock.asked.filter((a) => a.startsWith('/v1/workspace/deadlines'))).toEqual(['/v1/workspace/deadlines'])
 
-  // A date opens the memory it was taken from, in the usual sheet.
+  // A date navigates to /library?m=<id> and opens the memory it was taken from.
   await overdue.getByRole('button').click()
+  await expect(page).toHaveURL(new RegExp(`/library\\?m=${f.oven.id}`))
   await expect(page.getByRole('dialog').getByRole('textbox', { name: '内容' })).toHaveValue(f.oven.text)
-  expect(new URL(page.url()).searchParams.get('m')).toBe(f.oven.id)
   expect(await fits(page)).toBe(true)
   expect(mock.errors).toEqual([])
 })
 
 test('U1 交接说明过期时写明「正在更新，下面是上一份」，正文照常显示', async ({ page }) => {
   const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: true } })
-  await page.goto('/library')
+  await openNowSheet(page)
   const note = part(page, '交接说明')
   await expect(note).toContainText('正在更新，下面是上一份，写于 2031年3月1日 周六 09:30')
   await expect(note).toContainText('在云岫镇开一家小烘焙坊')
@@ -190,7 +200,7 @@ test('U1 一组期限多于五条时写明还有几条，点开全部看得到',
   const net = memory('遮阳网周六上午十点前要装完')
   const deadlines = Array.from({ length: 8 }, (_, i) => deadline({ id: `d-${i}`, kind: 'deadline', at: new Date(Date.UTC(2031, 2, 8 + i, 2)).toISOString(), title: `第 ${i + 1} 件要交的事`, memoryId: net.id, dateStatus: 'upcoming' }))
   const mock = await backend(page, { deadlines, memories: [net] })
-  await page.goto('/library')
+  await openNowSheet(page)
   const upcoming = part(page, '期限和固定安排').getByRole('group', { name: '还没到的' })
   await expect(upcoming.getByRole('heading', { level: 4 })).toHaveText('还没到的8')
   await expect(upcoming.getByRole('listitem')).toHaveCount(5)
@@ -199,45 +209,39 @@ test('U1 一组期限多于五条时写明还有几条，点开全部看得到',
   expect(mock.errors).toEqual([])
 })
 
-test('U1 「关于你」入口没有了：首页、资料库、顶栏查找里都没有', async ({ page }) => {
+test('U1 「关于你」入口没有了：首页、知识库、顶栏查找里都没有', async ({ page }) => {
   const mock = await backend(page)
   await page.goto('/')
   await expect(page.locator('.hall-desk')).toBeVisible()
   await expect(page.getByRole('link', { name: '关于你' })).toHaveCount(0)
   await page.goto('/library')
-  await expect(now(page)).toBeVisible()
+  await expect(page.getByRole('heading', { level: 1, name: '知识库' })).toBeVisible()
   await expect(page.getByRole('link', { name: '关于你' })).toHaveCount(0)
   await page.keyboard.press('Control+k')
   const palette = page.getByRole('dialog')
-  await expect(palette.getByText('资料库')).toBeVisible()
+  await expect(palette.getByText('知识库')).toBeVisible()
   await expect(palette.getByText('关于你')).toHaveCount(0)
-  await palette.getByRole('combobox').or(palette.getByRole('textbox')).first().fill('期限')
-  await expect(palette.getByText('资料库')).toBeVisible()
+  await palette.getByRole('combobox').or(palette.getByRole('textbox')).first().fill('知识库')
+  await expect(palette.getByRole('option', { name: '知识库', exact: true })).toBeVisible()
   expect(mock.errors).toEqual([])
 })
 
-test('U1 「眼下」可以收起，下次打开还是收起的；看已被替代或合并的记忆时不显示', async ({ page }) => {
+test('U1 交接与日程抽屉按需打开和关闭，不在资料库常驻占用首屏', async ({ page }) => {
   const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: false } })
-  await page.goto('/library')
-  const toggle = now(page).getByRole('button', { name: '收起' }).first()
+  await openNowSheet(page)
   await expect(part(page, '交接说明')).toBeVisible()
-  await toggle.click()
-  await expect(part(page, '交接说明')).toHaveCount(0)
-  await page.reload()
-  await expect(now(page).getByRole('button', { name: '展开' })).toHaveAttribute('aria-expanded', 'false')
-  await expect(part(page, '交接说明')).toHaveCount(0)
-  await now(page).getByRole('button', { name: '展开' }).click()
-  await expect(part(page, '交接说明')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(now(page)).toHaveCount(0)
   await page.goto('/library?retired=1')
   await expect(page.getByRole('status', { name: '已被替代或合并的' })).toBeVisible()
-  await expect(now(page)).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '眼下' })).toHaveCount(0)
   expect(mock.errors).toEqual([])
 })
 
-test('U3 没有内容时如实说没有；一样读不出来时说明原因并能重试，另一样和记忆列表照常', async ({ page }) => {
+test('U3 没有内容时如实说没有；一样读不出来时说明原因并能重试，另一样照常', async ({ page }) => {
   const f = fixture()
   const mock = await backend(page, { handover: { body: '', builtAt: '', stale: true }, memories: f.memories })
-  await page.goto('/library')
+  await openNowSheet(page)
   await expect(part(page, '交接说明')).toContainText('还没有交接说明。')
   // Nothing is promised about when one will be there.
   await expect(now(page)).not.toContainText(/稍后|过一会儿|正在更新|正在整理|刚有变动/)
@@ -246,10 +250,10 @@ test('U3 没有内容时如实说没有；一样读不出来时说明原因并�
 
   mock.failing.add('/v1/workspace/handover')
   await page.reload()
+  await page.getByRole('button', { name: '交接与日程' }).click()
   const alert = now(page).getByRole('alert')
   await expect(alert).toContainText('交接说明没读出来：服务器出错了（错误 503，storage_unavailable）')
   await expect(part(page, '期限和固定安排')).toContainText('没有记下期限或固定安排。')
-  await expect(page.getByRole('button', { name: f.net.text })).toBeVisible()
   mock.failing.clear()
   await alert.getByRole('button', { name: '重试' }).click()
   await expect(part(page, '交接说明')).toContainText('还没有交接说明。')
@@ -271,9 +275,7 @@ test('U2 分组来自分组目录：按人、项目、主题、领域和「你�
   await row(page, '你本人').getByRole('button', { name: /对助手的要求/ }).click()
   expect(new URL(page.url()).searchParams.get('in')).toBe('k/rule')
   await expect(page.locator('.mem-summary')).toContainText('「对助手的要求」名下的记忆有 2 条')
-  // Both pages of the group, read from the group's own address with the key passed whole.
-  // The next page is read as the end of the list comes into sight.
-  await page.locator('.list > .mem-state').scrollIntoViewIfNeeded()
+  // Both pages of the group are read automatically once the end of the list enters view.
   await expect(page.locator('.mem-entry')).toHaveCount(2)
   expect(mock.asked.filter((a) => a.includes('/memory-groups/k%2Frule/memories'))).toEqual(['/v1/workspace/memory-groups/k%2Frule/memories?limit=50', '/v1/workspace/memory-groups/k%2Frule/memories?limit=50&cursor=1'])
   // Each one says when it holds.
@@ -308,8 +310,6 @@ test('U2 分组可以叠加，也能和搜字、类型、地点一起用：对�
   const mock = await backend(page, f)
   await page.goto('/library?in=k%2Ffood')
   await expect(page.locator('.mem-summary')).toContainText('「饮食」名下的记忆有 3 条')
-  // Only the first page is on screen (the fixture serves one a page); the match is on the last.
-  await expect(page.locator('.mem-entry')).toHaveCount(1)
   await page.getByRole('textbox', { name: '搜索记忆' }).fill('续保')
   await expect(page.locator('.mem-summary')).toContainText('「饮食」名下、符合其余条件的记忆有 1 条')
   await expect(page.getByRole('button', { name: f.oven.text })).toBeVisible()
@@ -391,7 +391,7 @@ test('U2 原来卡片页的链接跳到资料库里同一个分组；分组不�
   const mock = await backend(page, f)
   const lands = async (from: string, query: Record<string, string>) => {
     await page.goto(from)
-    await expect(page.getByRole('heading', { level: 1, name: '资料库' })).toBeVisible()
+    await expect(page.getByRole('heading', { level: 1, name: '知识库' })).toBeVisible()
     const url = new URL(page.url())
     expect(url.pathname).toBe('/library')
     expect(Object.fromEntries(url.searchParams)).toEqual(query)
@@ -419,12 +419,11 @@ test('U4 后台只动了版本号时不重读列表；记忆真的变了才重�
   const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: false }, deadlines: f.deadlines, memories: f.memories })
   await page.goto('/library')
   await expect(page.getByRole('button', { name: f.net.text })).toBeVisible()
-  await expect(part(page, '期限和固定安排').getByRole('group')).toHaveCount(4)
   await expect(chips(page, '项目')).toHaveText(['阳台菜园改造'])
-  const paths = ['/v1/workspace/memories', '/v1/workspace/handover', '/v1/workspace/deadlines', '/v1/workspace/memory-groups', '/v1/workspace/memory-facets']
+  const paths = ['/v1/workspace/memories', '/v1/workspace/memory-groups', '/v1/workspace/memory-facets']
   const count = () => paths.map((path) => mock.reads(path))
   const before = count()
-  expect(before).toEqual([1, 1, 1, 1, 1])
+  expect(before).toEqual([1, 1, 1])
   // The background writes something that is not a memory, three polls in a row.
   for (let i = 0; i < 3; i++) {
     const seen = page.waitForResponse((r) => new URL(r.url()).pathname === '/v1/workspace')
@@ -436,7 +435,7 @@ test('U4 后台只动了版本号时不重读列表；记忆真的变了才重�
 
   // A memory changed: the snapshot carries it, and the list is read again.
   mock.state = { ...mock.state, revision: mock.state.revision + 1, memories: [{ ...f.net, recordVersion: 2, text: '遮阳网改到周日装' }] }
-  await expect.poll(count).toEqual([2, 2, 2, 2, 2])
+  await expect.poll(count).toEqual([2, 2, 2])
   expect(mock.errors).toEqual([])
 })
 
@@ -526,13 +525,14 @@ test('U4 打勾的那件事本身被改了：不再发，照旧提示检查后�
   expect(mock.errors).toEqual([])
 })
 
-test('手机宽度下「眼下」和筛选不撑破页面', async ({ page }) => {
+test('手机宽度下「全部日程与交接」抽屉和知识库筛选不撑破页面', async ({ page }) => {
   const f = fixture()
   const mock = await backend(page, { handover: { body: handover, builtAt: writtenAt, stale: true }, deadlines: f.deadlines, memories: f.memories })
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/library')
+  await openNowSheet(page)
   await expect(part(page, '期限和固定安排').getByRole('group')).toHaveCount(4)
   expect(await fits(page)).toBe(true)
+  await page.goto('/library')
   await page.getByRole('searchbox', { name: '搜索分组' }).fill('a')
   expect(await fits(page)).toBe(true)
   expect(mock.errors).toEqual([])
@@ -561,7 +561,7 @@ test('长周期固定安排在桌面、平板和手机宽度下都不与标题�
     { width: 390, height: 844 },
   ]) {
     await page.setViewportSize(vp)
-    await page.goto('/library')
+    await openNowSheet(page)
     const btn = part(page, '期限和固定安排').getByRole('button', { name: /进阶实操课/ })
     await expect(btn).toBeVisible()
     const metrics = await btn.evaluate((el) => {

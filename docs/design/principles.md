@@ -1,8 +1,8 @@
 # PCAS Interface Principles
 
-Current interface specification. Updated 2026-10-08.
+Current interface specification. Updated 2026-12-09.
 
-The interface helps the user get work done and see the result.
+The interface helps the user start work quickly, see what is happening, and inspect evidence on demand.
 The [Whitepaper](../whitepaper.md) gives product behavior and action boundaries.
 This document gives presentation rules. It does not change those boundaries.
 
@@ -11,6 +11,7 @@ This document gives presentation rules. It does not change those boundaries.
 Use one secretary input on the home page and in each workspace.
 Keep the input available while an answer or background action is in progress.
 Keep an unsent draft after refresh.
+Support optional voice memo recording directly inside the secretary input without leaving the current page.
 Show receipts beside the resulting work.
 Show the actual outcome, including skipped and failed actions.
 
@@ -30,44 +31,43 @@ Show the save status of an edit. Keep the draft when saving fails.
 
 ## 3 Home
 
-Put the most applicable current request above the secretary input.
-Show recent team activity below the input.
-Organize remaining information into timed work, tasks, projects, and ideas.
-Remove empty sections from the daily view.
+Make the home page a daily launchpad so the user immediately sees what matters today and can start acting:
 
-Put only applicable timed entries on the timeline.
-Keep unresolved dates and arrangements without a usable time outside the timeline.
-Show overdue work without making each previous entry an urgent warning.
-Show automatic work with its source and undo.
+1. Greeting with a compact situational pill (location/focus) opening the Situation sheet, plus a shortcut to the full handover and schedule drawer.
+2. Launchpad desk: today's focus (`最要紧` / `接下来准备做` with direct completion and step breakdown), at most one proactive suggestion above the secretary input, and the unified secretary input with voice memo and two quick launch prompts.
+3. Unified team activity strip below the input: pending decisions first, active in-flight deputy runs (never repeating ordinary secretary replies, with zero cost/cache/token figures), and automatic background work summary (`你不在的时候`) with undo.
+4. Schedule timeline (`今天和接下来`): put only applicable timed entries on the timeline, insert calendar conflict rows directly at their overlap time, show overdue work without making each previous entry an urgent warning, and keep the full schedule and current handover accessible via the `NowSheet` drawer (`全部日程与交接`).
+5. Single unified project list (`进行中的项目`) merging project status, health signal, and shopkeeper badge (grouped by area only when at least two areas exist), followed by quiet collapsible ideas.
 
-Group older entries when necessary. Keep the complete list accessible.
-
-The current layout direction replaces the earlier three-column design.
-[Project Status](../status.md) gives the layout direction and its delivery status.
+Remove empty sections from the daily view. Never show duplicate project lists or cost/cache receipts on the home page.
 
 ## 4 Workspace
 
-Show the conclusion, blockers, and next action at the top.
+For projects, show the handover conclusion, blockers, and next action at the top.
 Show the handover update time and sources.
 During regeneration, identify the previous handover as the previous result.
 If there is no handover, show that the handover is unavailable.
 Correct underlying information through the secretary.
 
-Keep the plan timeline, files, document versions, and deputy results in the workspace.
+Use one inline property bar (`.info-line`) whose pills open focused popovers (bottom sheet on mobile) to edit status, schedule/deferral, project membership, priority, or additional fields; never duplicate those controls in a second toolbar.
+Show a concise one-line origin summary (`OriginLine`) in the header and open the full case file (`DossierSheet`) on demand via `?panel=dossier`, keeping cost, token, and raw payload inspection linked to `/observe` rather than printed on the daily workspace surface.
+Keep the plan timeline, files, document versions, quick delegation, and deputy results in the workspace.
 Show additions and removals when comparing versions.
 Show processing and upload failures beside the file.
-Keep the secretary input in the same workspace.
+Keep the secretary input in the same workspace with the project's shopkeeper speaker badge.
 
 ## 5 Observation Panel
 
-Put internal processing information in the observation panel.
-Show calls, source use, cost, access settings, background stages, and recovery actions there.
-Show deferral and failure with different status labels.
-Give the user a path from each result to its action and source.
-Daily work must proceed without approval of each memory or processing step.
+Put internal processing information in the observation panel across four top-level views:
 
-Some controls stay in the current library and settings.
-The complete observation panel includes functions in addition to these controls.
+- **动态** (`activity`, default): switches between all day activity (`全部`), delegation logs (`交办`, `?view=orders`), and cross-day automatic tidy decisions (`自动收拾`, `?view=tidy`).
+- **花费** (`usage`): cost trends, token/cache breakdowns, and call payload inspection.
+- **后台** (`background`): queue health, deferral vs failure status labels, batch retry, and input coverage gaps.
+- **访问** (`memory`): agent memory visibility and retention policies.
+
+Show deferral and failure with different status labels.
+Give the user a path from each result to its action, call payload, and source.
+Daily work must proceed without approval of each memory or processing step.
 
 ## 6 Errors and Motion
 
@@ -77,4 +77,18 @@ Use empty-state text that agrees with the data.
 Limit motion to useful changes, such as new receipts and the current-time line.
 Stop nonessential motion during input, pointer interaction, or reduced-motion mode.
 
-Keep navigation compact. Do not add duplicate project lists or persistent internal-status controls.
+## 7 Team Roles, Settings, and Metaphor Discipline
+
+Keep warm team-role identity (`前台总管`, `掌门人`, `区域经理`, `交办`, `交接`) while retiring courier/storefront metaphors (`门店`, `门店街`, `推门巡视`, `委托订单`, `物流中心`, `看包裹`, `退单`) from daily surfaces.
+
+- **Role Playbooks**: put the person first (name, title, badge color, charter, responsibilities, guardrails, and standing rules). Fold `preferredTier`, context assembly details, 7-day call stats, and raw embedded prompts (with SHA-256) inside a default-collapsed `高级：算力档位与底层说明书` section.
+- **Situational Anchor**: keep everyday fields (`我是谁`, `我在哪`, `我在干什么`) free of cache-layer jargon; fold the L1/L2/L3 cache layout inside a default-collapsed technical disclosure.
+- **Model Routing Precedence**: per-role `preferredTier` takes precedence over the coarse scenario pins in `模型与预算` (unset shopkeepers inherit the deputy tier); surface an explicit notice when role overrides exist.
+- **Settings & Inputs**: organize Settings into five grouped destinations (`通用`, `团队与岗位`, `模型与预算`, `接入`, `数据`) with no duplicate overview tiles. External inputs (`/inputs`) present status cards with single-purpose drawers (`Gmail 设置`, `Gmail 邮件`, `日历`, `常用地点与信号`) and share the global file import drawer (`openImport`) reachable from Library, Inputs, and the command palette.
+
+## 8 Navigation, Canonical Links, and Shortcuts
+
+Keep top-bar navigation compact with four items: Search (`⌘K` / `Ctrl K`), Library (`/library`), Observe (`/observe`), and Settings (`/settings`, active on both `/settings` and `/inputs`).
+Flatten Library into three single-level tabs (`记忆 · 来源 · 目录`, with `列表 | 星图` view switch inside `目录`) and keep training data under Settings (`数据`).
+Normalize all legacy and backend-emitted deep links through `web/src/routes/canonical.ts` using replace redirects that preserve unrelated query parameters and hash fragments.
+Expose a single `<main>` landmark per route, zero horizontal overflow down to 390px viewports, keyboard arrow navigation on segmented controls, and one unified `/` shortcut handler that focuses the active page's primary input (or opens search) without leaking through open modals or IME composition.

@@ -624,7 +624,7 @@ function Desk({
           )}
 
           {focus.length > 0 && (
-            <div className="hall-focus-list" role="region" aria-label="今天先推进">
+            <div className="hall-focus-list" role="region" aria-label="接下来准备做">
               <span className="hall-focus-label">接下来准备做</span>
               <ul>
                 {focus.map((item) => (

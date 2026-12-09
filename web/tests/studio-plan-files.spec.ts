@@ -94,6 +94,9 @@ async function mockBackend(page: Page, start: Partial<Pick<Backend, 'timeline'>>
   })
   await page.route((url) => url.pathname === '/v1/workspace', (route) => route.fulfill({ json: backend.snapshot }))
   await page.route((url) => url.pathname === '/v1/desk/turns', (route) => route.fulfill({ json: { turns: [] } }))
+  await page.route((url) => url.pathname === '/v1/workspace/roles', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await page.route((url) => url.pathname === '/v1/workspace/situation', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
+  await page.route((url) => /^\/v1\/workspace\/items\/[^/]+\/dossier$/.test(url.pathname), (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route((url) => url.pathname === '/v1/workspace/projects/project/handover', (route) =>
     route.fulfill({ json: { projectId: 'project', writtenAt: null, stale: false, conclusion: [], blockers: [], nextSteps: [] } }),
   )

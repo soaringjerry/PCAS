@@ -120,7 +120,7 @@ test('thing page puts project handover on top, opens case file on demand with ze
   // Mobile 390px: property pill opens bottom drawer with zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page, 'thing 390px')
-  await page.locator('.info-line').getByRole('button', { name: '进行中' }).click()
+  await page.locator('.info-line').getByRole('button', { name: '正在做' }).click()
   await expect(page.locator('.fact-sheet')).toBeVisible()
   await noSidewaysScroll(page, 'thing mobile property sheet 390px')
 })

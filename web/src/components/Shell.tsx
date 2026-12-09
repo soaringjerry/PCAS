@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
-import { Activity, BookOpen, Radio, Search, Settings, Users } from 'lucide-react'
+import { Activity, BookOpen, Search, Settings } from 'lucide-react'
 import type { RosterResponse, Situation } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
 import { canonicalize } from '../routes/canonical'
@@ -31,7 +31,7 @@ function load(): Persisted {
   return { drafts: {}, agents: {} }
 }
 
-const titles: Record<string, string> = { '/library': '知识库', '/inputs': '接入中心', '/observe': '观察面板', '/settings': '设置' }
+const titles: Record<string, string> = { '/library': '知识库', '/inputs': '外部接入', '/observe': '观察面板', '/settings': '设置' }
 const isMac = /Mac|iPhone|iPad/.test(navigator.platform)
 
 export function Shell() {
@@ -42,7 +42,6 @@ export function Shell() {
   const draftsRef = useRef<Record<string, string>>(initial.drafts)
   const [agentsMap, setAgentsMap] = useState<Record<string, string>>(initial.agents)
   const agentsRef = useRef<Record<string, string>>(initial.agents)
-  const persistTimer = useRef<number | undefined>(undefined)
   const [palette, setPalette] = useState(false)
   const [playbookRole, setPlaybookRole] = useState<string | null>(null)
   const [situationOpen, setSituationOpen] = useState(false)
@@ -87,18 +86,13 @@ export function Shell() {
     }
   }, [])
 
-  const schedulePersist = useCallback(() => {
-    window.clearTimeout(persistTimer.current)
-    persistTimer.current = window.setTimeout(() => {
-      try {
-        localStorage.setItem(KEY, JSON.stringify({ drafts: draftsRef.current, agents: agentsRef.current }))
-      } catch {
-        // Drafts are a convenience.
-      }
-    }, 300)
+  const persistNow = useCallback(() => {
+    try {
+      localStorage.setItem(KEY, JSON.stringify({ drafts: draftsRef.current, agents: agentsRef.current }))
+    } catch {
+      // Drafts are a convenience.
+    }
   }, [])
-
-  useEffect(() => () => window.clearTimeout(persistTimer.current), [])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -141,11 +135,11 @@ export function Shell() {
       draft: (id) => draftsRef.current[id] ?? '',
       setDraft: (id, text) => {
         draftsRef.current = { ...draftsRef.current, [id]: text }
-        schedulePersist()
+        persistNow()
       },
       prefill: (key, text) => {
         draftsRef.current = { ...draftsRef.current, [key]: text }
-        schedulePersist()
+        persistNow()
         prefillListeners.current.forEach((listener) => listener(key, text))
       },
       onPrefill: (listener) => {
@@ -163,10 +157,10 @@ export function Shell() {
         const next = { ...agentsRef.current, [id]: agentId }
         agentsRef.current = next
         setAgentsMap(next)
-        schedulePersist()
+        persistNow()
       },
     }),
-    [agentsMap, refreshRoster, refreshSituation, roster, schedulePersist, situation, state.agents],
+    [agentsMap, persistNow, refreshRoster, refreshSituation, roster, situation, state.agents],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 
@@ -175,13 +169,14 @@ export function Shell() {
   // The hall needs no title; everywhere else says where you are.
   const title = thing ? thingTitle(thing) : titles[pathname]
   const tab = ({ isActive }: { isActive: boolean }) => `bar-btn${isActive ? ' active' : ''}`
+  const settingsActive = pathname.startsWith('/settings') || pathname.startsWith('/inputs')
   const canonicalTarget = canonicalize(pathname, search, hash)
 
   return (
     <ShellContext.Provider value={api}>
       <div className="shell">
         <header className="bar">
-          <Link to="/" className="bar-mark" aria-label="回到大厅">
+          <Link to="/" className="bar-mark" aria-label="回到大厅" aria-current={pathname === '/' ? 'page' : undefined}>
             <img src="/favicon.svg" alt="" width={22} height={22} />
             PCAS
           </Link>
@@ -199,26 +194,18 @@ export function Shell() {
               <span className="label">搜索</span>
               <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
             </button>
-            <button type="button" className="bar-btn" aria-label="团队与说明书" onClick={() => setPlaybookRole('secretary')}>
-              <Users size={16} />
-              <span className="label">团队</span>
-            </button>
-            <NavLink to="/library?tab=graph" className={tab} aria-label="知识库">
+            <NavLink to="/library" className={tab} aria-label="知识库">
               <BookOpen size={16} />
               <span className="label">知识库</span>
-            </NavLink>
-            <NavLink to="/inputs" className={tab} aria-label="接入">
-              <Radio size={16} />
-              <span className="label">接入</span>
             </NavLink>
             <NavLink to="/observe" className={tab} aria-label="观察">
               <Activity size={16} />
               <span className="label">观察</span>
             </NavLink>
-            <NavLink to="/settings" className={tab} aria-label="设置">
+            <Link to="/settings" className={`bar-btn${settingsActive ? ' active' : ''}`} aria-label="设置" aria-current={settingsActive ? 'page' : undefined}>
               <Settings size={16} />
               <span className="label">设置</span>
-            </NavLink>
+            </Link>
           </nav>
         </header>
         <main className="main">

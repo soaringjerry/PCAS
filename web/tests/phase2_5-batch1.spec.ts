@@ -157,7 +157,7 @@ test('R17 分组和按人、搜索同时生效；清掉筛选一起清', async (
 
   await page.getByRole('button', { name: '清掉筛选' }).click()
   await expect(page.locator('.mem-entry')).toHaveCount(5)
-  expect(new URL(page.url()).search).toBe('?tab=memory')
+  expect(new URL(page.url()).search).toBe('')
   for (const name of ['group', 'entity', 'q']) expect(lastQuery(mock, name)).toBeNull()
   expect(mock.errors).toEqual([])
 })

@@ -28,11 +28,32 @@ test('library has flat three-view navigation and directory switches cleanly betw
   await page.route('**/v1/**', async (route) => {
     const p = new URL(route.request().url()).pathname
     if (p === '/v1/workspace') return route.fulfill({ json: state })
-    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, nextCursor: null } })
-    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { groups: [] } })
-    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { people: [], places: [], projects: [] } })
-    if (p === '/v1/workspace/knowledge/tree') return route.fulfill({ json: { sections: [], layers: { semantic: 0, episodic: 0, reference: 0 } } })
-    if (p === '/v1/workspace/knowledge/graph') return route.fulfill({ json: { nodes: [], edges: [], areas: [], meta: { totalEntities: 0, visibleEntities: 0, totalEdges: 0, visibleEdges: 0, hierarchyEdges: 0 } } })
+    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, next: '' } })
+    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { items: [] } })
+    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { groups: [], people: [], places: [] } })
+    if (p === '/v1/workspace/knowledge/tree') {
+      return route.fulfill({
+        json: {
+          stats: { totalMemories: 0, semanticCount: 0, episodicCount: 0, referenceCount: 0, entityCount: 0, projectCount: 0, peopleCount: 0, placeCount: 0, areaCount: 0, topicCount: 0, sourceCount: 0, deadlineCount: 0, requirementCount: 0, signalCount: 0, patternCount: 0 },
+          me: [],
+          projects: [],
+          people: [],
+          areas: [],
+          places: [],
+          topics: [],
+        },
+      })
+    }
+    if (p === '/v1/workspace/knowledge/graph') {
+      return route.fulfill({
+        json: {
+          stats: { totalMemories: 0, semanticCount: 0, episodicCount: 0, referenceCount: 0, entityCount: 0, projectCount: 0, peopleCount: 0, placeCount: 0, areaCount: 0, topicCount: 0, sourceCount: 0, deadlineCount: 0, requirementCount: 0, signalCount: 0, patternCount: 0 },
+          nodes: [],
+          edges: [],
+          truncated: false,
+        },
+      })
+    }
     if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     return route.fulfill({ json: {} })
   })

@@ -63,7 +63,7 @@ function FeedGroup({ item, when, dot }: { item: FeedItem; when: ReactNode; dot: 
             ))}
           </ul>
           <div className="hall-feed-more">
-            <Link to="/observe?tab=tidy">在观察面板查看全部收拾记录 →</Link>
+            <Link to="/observe?view=tidy">在观察面板查看全部收拾记录 →</Link>
           </div>
         </>
       )}
@@ -234,7 +234,7 @@ export function TeamActivity() {
               <Loader2 size={14} className="spin" aria-hidden="true" />
               正在推进（{inFlight.length}）
             </span>
-            <Link to="/observe?tab=orders" className="hall-inflight-all">
+            <Link to="/observe?view=orders" className="hall-inflight-all">
               全部动态
               <ArrowUpRight size={13} />
             </Link>

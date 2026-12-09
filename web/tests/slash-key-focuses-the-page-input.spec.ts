@@ -62,12 +62,21 @@ async function mockApp(page: Page) {
     if (p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     if (p === '/v1/workspace/orders') return route.fulfill({ json: { orders: [], summary: { totalOrders: 0, activeOrders: 0, deliveredOrders: 0, failedOrders: 0, undoneOrders: 0, totalNetCost: 0, totalCacheSavings: 0, overallCacheHitRatePct: 0 } } })
     if (p === '/v1/workspace/shops') return route.fulfill({ json: { areas: [], totalShops: 0 } })
-    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, nextCursor: null } })
-    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { groups: [] } })
-    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { people: [], places: [], projects: [] } })
+    if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [], total: 0, next: '' } })
+    if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { items: [] } })
+    if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { groups: [], people: [], places: [] } })
     if (p === '/v1/workspace/handover') return route.fulfill({ json: { body: '', stale: false, builtAt: '' } })
     if (p === '/v1/workspace/deadlines') return route.fulfill({ json: { items: [] } })
-    if (p === '/v1/workspace/knowledge/graph') return route.fulfill({ json: { nodes: [], edges: [], areas: [], meta: { totalEntities: 0, visibleEntities: 0, totalEdges: 0, visibleEdges: 0, hierarchyEdges: 0 } } })
+    if (p === '/v1/workspace/knowledge/graph') {
+      return route.fulfill({
+        json: {
+          stats: { totalMemories: 0, semanticCount: 0, episodicCount: 0, referenceCount: 0, entityCount: 0, projectCount: 0, peopleCount: 0, placeCount: 0, areaCount: 0, topicCount: 0, sourceCount: 0, deadlineCount: 0, requirementCount: 0, signalCount: 0, patternCount: 0 },
+          nodes: [],
+          edges: [],
+          truncated: false,
+        },
+      })
+    }
     if (p === '/v1/workspace/items/' + TASK_ID + '/dossier') return route.fulfill({ status: 404, json: {} })
     if (p === '/v1/desk/turns') return route.fulfill({ json: [] })
     return route.fulfill({ json: {} })
@@ -79,23 +88,26 @@ test('"/" focuses the active page input and falls back to command palette when n
 
   // Home: "/" focuses secretary textarea
   await page.goto('/')
-  await expect(page.getByRole('main')).toHaveCount(1)
+  await expect(page.getByRole('textbox', { name: '跟秘书说' })).toBeVisible()
   await page.keyboard.press('/')
-  await expect(page.locator('textarea.sec-input')).toBeFocused()
+  await expect(page.getByRole('textbox', { name: '跟秘书说' })).toBeFocused()
 
   // Thing page: "/" focuses thing secretary textarea
   await page.goto(`/t/${TASK_ID}`)
+  await expect(page.getByRole('textbox', { name: '跟秘书说' })).toBeVisible()
   await page.keyboard.press('/')
-  await expect(page.locator('textarea.sec-input')).toBeFocused()
+  await expect(page.getByRole('textbox', { name: '跟秘书说' })).toBeFocused()
 
   // Library memory tab: "/" focuses memory search input
   await page.goto('/library')
+  await expect(page.getByRole('textbox', { name: '搜索记忆' })).toBeVisible()
   await page.keyboard.press('/')
   await expect(page.getByRole('textbox', { name: '搜索记忆' })).toBeFocused()
 
   // Library graph view (via legacy ?tab=graph -> ?tab=repo&view=graph): "/" opens CommandPalette cleanly
   await page.goto('/library?tab=graph')
   await expect(page).toHaveURL(/\/library\?tab=repo&view=graph/)
+  await expect(page.getByRole('radiogroup', { name: '目录呈现方式' })).toBeVisible()
   await page.keyboard.press('/')
   await expect(page.getByRole('dialog')).toBeVisible()
 

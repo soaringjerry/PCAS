@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import type { PoolStatus, RoutingPolicy, SelectionDecision } from '../../domain/inputs'
@@ -7,6 +7,7 @@ import { spentToday } from '../../domain/lines'
 import type { Agent, MemoryKind } from '../../domain/types'
 import { api } from '../../store/api'
 import { useStore } from '../../store/context'
+import { useShell } from '../../store/shell'
 import { useToast } from '../../store/toast'
 import { ChatGPTConnection } from '../ChatGPTConnection'
 import { OpenAIConnection } from '../OpenAIConnection'
@@ -119,7 +120,13 @@ function AgentRow({ agent }: { agent: Agent }) {
  */
 export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean }) {
   const { state, refresh } = useStore()
+  const { roster } = useShell()
   const toast = useToast()
+
+  const customTierRoles = useMemo(() => {
+    if (!roster) return []
+    return [...roster.core, ...roster.shopkeepers, ...roster.areas].filter((r) => Boolean(r.preferredTier))
+  }, [roster])
 
   const [pool, setPool] = useState<PoolStatus | null>(null)
   const [poolLoading, setPoolLoading] = useState(true)
@@ -153,8 +160,13 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
     setPoolError('')
     try {
       const next = await api<PoolStatus>('/v1/models/pool')
+      if (!next || !Array.isArray(next.providers) || !next.routing) {
+        setPool(null)
+        setPoolError('模型池暂不可用')
+        return
+      }
       setPool(next)
-      setSliderPct(next.routing.budget_downgrade_pct)
+      setSliderPct(next.routing.budget_downgrade_pct ?? 80)
     } catch (e) {
       setPoolError(e instanceof Error ? e.message : '模型池加载失败')
     } finally {
@@ -167,8 +179,14 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
     api<PoolStatus>('/v1/models/pool')
       .then((next) => {
         if (!alive) return
+        if (!next || !Array.isArray(next.providers) || !next.routing) {
+          setPool(null)
+          setPoolError('模型池暂不可用')
+          setPoolLoading(false)
+          return
+        }
         setPool(next)
-        setSliderPct(next.routing.budget_downgrade_pct)
+        setSliderPct(next.routing.budget_downgrade_pct ?? 80)
         setPoolError('')
         setPoolLoading(false)
       })
@@ -365,6 +383,14 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
                       <div className="tiny muted">设为 0% 表示关闭自动降级；达到阈值后自动切往成本最低的可用模型。</div>
                     </div>
 
+                    {customTierRoles.length > 0 && (
+                      <div className="callout tiny" role="note">
+                        有 {customTierRoles.length} 个角色设了自己的档位（{customTierRoles.slice(0, 3).map((r) => r.name).join('、')}
+                        {customTierRoles.length > 3 ? ' 等' : ''}），会优先于这里的场景设置 ·{' '}
+                        <Link to="/settings?tab=team">查看 ›</Link>
+                      </div>
+                    )}
+
                     <div className="hub-role-grid">
                       {(['secretary', 'deputy', 'background', 'private'] as const).map((role) => {
                         const field = `${role}_provider` as keyof RoutingPolicy
@@ -414,7 +440,7 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
                     )}
 
                     <div className="hub-preview-grid">
-                      {pool.previews.map((pr) => (
+                      {(pool.previews ?? []).map((pr) => (
                         <div key={pr.role} className="hub-preview-card">
                           <div className="spread">
                             <span className="tiny muted">{ROLE_LABELS[pr.role] ?? pr.role}</span>

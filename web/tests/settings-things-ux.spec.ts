@@ -114,39 +114,38 @@ const secretary = (page: Page) => page.getByRole('textbox', { name: '跟秘书�
 
 /* ---------- 设置 ---------- */
 
-test('settings open with the current state and the everyday groups, and keep keys and URLs folded away', async ({ page }) => {
+test('settings open with the grouped nav and everyday fields, and keep keys and URLs folded away', async ({ page }) => {
   const m = await mock(page, workspace(), { telegram: true })
   await page.goto('/settings')
-  const overview = page.getByRole('group', { name: '当前状态' })
-  await expect(overview.getByRole('button', { name: /^时间/ })).toContainText('Asia/Shanghai')
-  await expect(overview.getByRole('button', { name: /^提醒/ })).toContainText('发到 Telegram')
-  // A saved key is reported as configured, never as connected or verified.
-  await expect(overview.getByRole('button', { name: /^模型/ })).toContainText('1 个已配置')
-  await expect(overview.getByRole('button', { name: /^今天的 API 预算/ })).toContainText('¥3.40 / ¥10')
-  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['时间和地点', '提醒', '模型和预算', '数据与账号'])
+  const nav = page.getByRole('navigation', { name: '设置分组' })
+  await expect(nav.getByRole('link')).toHaveCount(5)
+  await expect(nav.getByRole('link', { name: '通用' })).toHaveAttribute('aria-current', 'page')
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['时间和地点', '提醒'])
+  await expect(page.getByRole('button', { name: /^Telegram/ })).toContainText('已连接')
+  await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
+
+  await nav.getByRole('link', { name: '模型与预算' }).click()
+  await expect(page).toHaveURL(/\/settings\?tab=models/)
+  await expect(page.getByRole('heading', { level: 2 })).toHaveText(['模型与预算'])
   // What used to be spread across the page: no key, URL, token or price field until a row is opened.
-  expect(await page.getByRole('textbox').evaluateAll((els) => els.map((el) => el.getAttribute('aria-label')))).toEqual(['所在城市', '每日额度'])
   await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
   await expect(page.getByRole('spinbutton')).toHaveCount(0)
   for (const gone of ['Chat Completions', 'Base URL', 'Webhook', 'Jev', '由 Jev 判断去向', '曝光']) await expect(page.getByText(gone)).toHaveCount(0)
   // The rows that hold them still say where each one stands.
   await expect(page.getByRole('button', { name: /^按量计费接口/ })).toContainText('已填密钥 · gpt-fake · 向量还没填')
-  await expect(page.getByRole('button', { name: /^Telegram/ })).toContainText('已连接')
-  await expect(page.getByRole('switch')).toHaveCount(5)
   expect(m.commands).toEqual([])
   expect(m.errors).toEqual([])
 })
 
-test('first use says what is missing and takes you there', async ({ page }) => {
+test('first use flags missing reminder channel or model in grouped nav and takes you there', async ({ page }) => {
   const m = await mock(page, workspace({ agents: [agent({ available: false })] }))
   await page.goto('/settings')
-  const overview = page.getByRole('group', { name: '当前状态' })
-  await expect(overview.getByRole('button', { name: /^提醒/ })).toContainText('还没有接收方式')
-  const models = overview.getByRole('button', { name: /^模型/ })
-  await expect(models).toContainText('还没有配置好的模型')
-  await models.click()
-  await expect(page.getByRole('heading', { name: '模型和预算' })).toBeFocused()
-  await expect(page.getByRole('heading', { name: '模型和预算' })).toBeInViewport()
+  const nav = page.getByRole('navigation', { name: '设置分组' })
+  await expect(nav.getByRole('link', { name: /通用/ }).locator('.set-side-dot')).toBeVisible()
+  const modelsLink = nav.getByRole('link', { name: /模型与预算/ })
+  await expect(modelsLink.locator('.set-side-dot')).toBeVisible()
+  await modelsLink.click()
+  await expect(page).toHaveURL(/\/settings\?tab=models/)
   await expect(page.getByText('还没有配置好的模型，秘书没法回答。在下面「连接」里连一个。')).toBeVisible()
   await expect(page.getByText('已启用，但它的连接还没配置好，看下面的「连接」')).toBeVisible()
   expect(m.commands).toEqual([])
@@ -178,8 +177,7 @@ test('each switch says what it does now, saves only its own field, and shows the
   expect(m.commands).toHaveLength(2)
   // Nothing else moved: budget, review time, city and timezone are what they were.
   expect(m.state.settings).toMatchObject({ dailyBudget: 10, dailyReviewAt: '09:00', city: '上海', timezone: 'Asia/Shanghai' })
-  // With task reminders off, the overview and the channel list both say reminders will not arrive.
-  await expect(page.getByRole('group', { name: '当前状态' }).getByRole('button', { name: /^提醒/ })).toContainText('事项提醒已停')
+  // With task reminders off, the channel list says reminders will not arrive.
   await expect(page.getByText('事项提醒已停，下面开着也收不到事项提醒')).toBeVisible()
   expect(m.errors).toEqual([])
 })
@@ -208,13 +206,13 @@ test('a refused setting stays as it was and says so beside the switch', async ({
 
 test('the budget and the daily count save where they are changed', async ({ page }) => {
   const m = await mock(page)
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   const budget = page.locator('.budget')
   await expect(budget).toContainText('今天已用和已预留 ¥3.40，按你填的单价估算，不是供应商账单。')
   await budget.getByRole('button', { name: '增加' }).click()
   await expect(budget.getByRole('status')).toHaveText('已保存')
   expect(m.commands.at(-1)).toMatchObject({ type: 'updateSettings', patch: { dailyBudget: 11 } })
-  await expect(page.getByRole('group', { name: '当前状态' }).getByRole('button', { name: /^今天的 API 预算/ })).toContainText('¥3.40 / ¥11')
+  await page.goto('/settings?tab=data')
   await page.getByRole('button', { name: '每天汇总时间' }).click()
   await page.getByRole('option', { name: '21:30' }).click()
   expect(m.commands.at(-1)).toMatchObject({ type: 'updateSettings', patch: { dailyReviewAt: '21:30' } })
@@ -224,7 +222,7 @@ test('the budget and the daily count save where they are changed', async ({ page
 test('a model row keeps its switch in sight, summarizes memory scope with a link to observation panel, and edits memory scope there without side effects', async ({ page }) => {
   const m = await mock(page)
   await page.route((url) => url.pathname === '/v1/workspace/memories', (route) => route.fulfill({ json: { items: [], total: 0, next: '' } }))
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   const row = page.locator('.agent-row').filter({ hasText: 'gpt-fake' })
   await expect(row).toContainText('已启用，秘书和副手可以把事交给它')
   await expect(row).toContainText('能看 事实、偏好')
@@ -241,7 +239,7 @@ test('a model row keeps its switch in sight, summarizes memory scope with a link
   await kinds.getByRole('button', { name: '决定' }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { memoryKinds: ['fact', 'preference', 'decision'] } })
   expect(Object.keys((m.commands.at(-1) as Extract<Command, { type: 'updateAgent' }>).patch)).toEqual(['memoryKinds'])
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   await expect(row).toContainText('能看 事实、偏好、决定')
   await row.getByRole('switch', { name: '启用 gpt-fake' }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { enabled: false } })
@@ -252,7 +250,7 @@ test('a model row keeps its switch in sight, summarizes memory scope with a link
 
 test('the pay-per-use API opens from its row, saves what was typed, and no longer promises the old routing', async ({ page }) => {
   const m = await mock(page)
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   // The same path the real-backend model-api spec takes.
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByRole('heading', { name: 'API 与向量接入' })).toBeVisible()
@@ -276,7 +274,7 @@ test('the pay-per-use API opens from its row, saves what was typed, and no longe
 
 test('connecting another app and the ChatGPT rows open in place, as the real-backend specs use them', async ({ page }) => {
   const m = await mock(page, workspace(), { chatgpt: true })
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   await page.getByRole('button', { name: /^ChatGPT 订阅（官方授权）/ }).click()
   await page.getByRole('button', { name: /^ChatGPT 订阅（Codex 登录）/ }).click()
   await expect(page.getByRole('heading', { name: 'ChatGPT 订阅', exact: true })).toBeVisible()
@@ -284,8 +282,8 @@ test('connecting another app and the ChatGPT rows open in place, as the real-bac
   await expect(page.getByRole('link', { name: '管理 ChatGPT 用量与应用权限' })).toHaveAttribute('href', 'https://chatgpt.com/settings/usage')
   await expect(page.getByRole('heading', { name: 'Codex App Server', exact: true })).toBeVisible()
 
-  // External connectors & file imports live solely in /inputs (no duplicate ConnectorSettings in Settings).
-  await expect(page.getByRole('link', { name: /打开接入中心/ })).toHaveAttribute('href', '/inputs')
+  // External connectors & file imports live solely in /inputs, linked directly from Settings sidebar.
+  await expect(page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '接入' })).toHaveAttribute('href', '/inputs')
   expect(m.errors).toEqual([])
 })
 
@@ -293,7 +291,7 @@ test('on a phone the settings fit the screen and the rows still open', async ({ 
   await page.setViewportSize({ width: 390, height: 844 })
   const m = await mock(page, workspace(), { telegram: true })
   await page.goto('/settings')
-  await expect(page.getByRole('group', { name: '当前状态' }).getByRole('button')).toHaveCount(4)
+  await expect(page.getByRole('navigation', { name: '设置分组' }).getByRole('link')).toHaveCount(5)
   expect(await noSidewaysScroll(page)).toBe(true)
   const toggle = page.getByRole('switch', { name: '事项提醒' })
   const [text, control] = await Promise.all([page.getByText('事项到时间提醒我').boundingBox(), toggle.boundingBox()])
@@ -302,6 +300,7 @@ test('on a phone the settings fit the screen and the rows still open', async ({ 
   expect(control!.x).toBeGreaterThan(text!.x)
   await page.getByRole('button', { name: /^Telegram/ }).click()
   await expect(page.getByLabel('Telegram bot token')).toBeVisible()
+  await page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '模型与预算' }).click()
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByLabel('文本 API Base URL', { exact: true })).toBeVisible()
   expect(await noSidewaysScroll(page)).toBe(true)
@@ -310,12 +309,9 @@ test('on a phone the settings fit the screen and the rows still open', async ({ 
 
 /* ---------- 待确认内容 ---------- */
 
-test('pending content is reached from settings, and each button does the one thing it names', async ({ page }) => {
+test('pending content is reached from library, and each button does the one thing it names', async ({ page }) => {
   const m = await mock(page, workspace({ candidates: [candidate({}), candidate({ id: 'unknown', kind: 'unknown', text: '也许把晨会挪到十点' }), candidate({ id: 'mem', kind: 'memory', text: '李四喜欢周三开会', memoryKind: 'preference' })] }))
-  await page.goto('/settings')
-  await expect(page.getByText('3 条读到了但拿不准')).toBeVisible()
-  await page.getByRole('link', { name: '去知识库处理' }).click()
-  await expect(page).toHaveURL(/\/library\?pending=1$/)
+  await page.goto('/library?pending=1')
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('heading', { name: '待确认内容' })).toBeVisible()
   const item = (text: string) => sheet.locator('.item').filter({ hasText: text })
@@ -590,7 +586,6 @@ test('a task property bar opens direct controls with a secretary fallback and fo
   await page.goto('/t/full')
   await expect(info.getByRole('button', { name: /^(定个截止时间|加个提醒|归到项目)$/ })).toHaveCount(0)
   await info.getByRole('button', { name: /提醒$/ }).click()
-  await page.getByRole('button', { name: '跟秘书说 ›' }).click()
   await expect(secretary(page)).toHaveValue('把提醒改到：')
   await info.getByRole('button', { name: 'A 项目' }).click()
   await page.getByRole('button', { name: '或者跟秘书说 ›' }).click()
@@ -699,7 +694,7 @@ test('a ChatGPT sign-in waiting on a remote server is finished by pasting the ad
     connected = true
     return route.fulfill({ json: { connected: true } })
   })
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   await page.getByRole('button', { name: /ChatGPT 订阅（官方授权）/ }).click()
   const address = page.getByRole('textbox', { name: '授权后的浏览器地址' })
   const finish = page.getByRole('button', { name: '完成登录' })
@@ -726,7 +721,7 @@ test('a ChatGPT model missing from the list can be typed in, and an unreadable l
     model = body.model
     return route.fulfill({ json: { selected: true } })
   })
-  await page.goto('/settings')
+  await page.goto('/settings?tab=models')
   await page.getByRole('button', { name: /ChatGPT 订阅（官方授权）/ }).click()
   await expect(page.getByText('已连接 me@example.test').first()).toBeVisible()
   const name = page.getByRole('textbox', { name: '手动填写模型名' })
@@ -771,13 +766,15 @@ test('a to-do the user said cannot wait leads today\'s timeline until it is done
   await expect(today_).not.toContainText('马上交表')
   await expect(today_).not.toContainText('整理发票')
 
-  // On the thing page 尽快 starts a sentence for the secretary, like the other facts; the mark itself is a plain patch.
+  // On the thing page 尽快 opens its inline popover with a direct toggle and secretary fallback.
   await page.goto('/t/first')
   await page.getByRole('button', { name: '尽快', exact: true }).click()
+  await page.locator('.fact-popover').getByRole('button', { name: '或者跟秘书说 ›' }).click()
   await expect(secretary(page)).toHaveValue('这件事不急了')
   m.state = { ...m.state, tasks: m.state.tasks.map((t) => (t.id === 'first' ? { ...t, urgent: false } : t)) }
   await page.goto('/t/first')
-  await expect(page.getByRole('button', { name: '标成尽快' })).toBeVisible()
+  await page.getByRole('button', { name: '＋ 设置' }).click()
+  await expect(page.locator('.fact-popover').getByRole('button', { name: '标成尽快' })).toBeVisible()
   await page.goto('/')
   await expect(rows.nth(0)).toContainText('赶紧回客户邮件')
   await expect(today_).not.toContainText('尽快开始推广')

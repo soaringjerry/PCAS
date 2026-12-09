@@ -18,6 +18,7 @@ type fake struct {
 	saved             json.RawMessage
 	output            string
 	calls             int
+	modelInput        string
 	record            json.RawMessage
 	refs              []memory.Ref
 	result            *Result
@@ -50,14 +51,14 @@ func (f *fake) Apply(_ context.Context, _ worker.Job, result Result) (Applied, e
 }
 func (f *fake) HasSavedResult(context.Context, worker.Job) (bool, error) { return f.saved != nil, nil }
 func (f *fake) GenerateForJob(_ context.Context, _ worker.Job, purpose string, _ prompts.Definition, modelInput string, record json.RawMessage, refs []memory.Ref) (json.RawMessage, string, error) {
-	if purpose != "organize" || modelInput != "" {
-		panic("the organize call sends its record as the model input")
+	if purpose != "organize" {
+		panic("unexpected organize purpose")
 	}
 	if f.saved != nil {
 		return f.saved, f.output, nil
 	}
 	f.calls++
-	f.record, f.refs = record, refs
+	f.modelInput, f.record, f.refs = modelInput, record, refs
 	return record, f.output, nil
 }
 
@@ -71,8 +72,9 @@ func TestOrganizeSendsTheBatchAndAppliesTheValidItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"groups":[{"type":"area","name":"健康","desc":""}],"memories":[{"n":1,"text":"虚构的云杉每周二游泳。","expressedAt":"2026-03-01T00:00:00Z"},{"n":2,"text":"虚构的云杉想学陶艺。","expressedAt":null}],"refs":[{"id":"a","version":1,"kind":"claim"},{"id":"b","version":3,"kind":"claim"}],"rule":3,"timezone":"Asia/Singapore"}`
-	if f.calls != 1 || string(f.record) != want || len(f.refs) != 2 {
-		t.Fatalf("calls %d, record %s", f.calls, f.record)
+	wantModel := `{"groups":[{"type":"area","name":"健康","desc":""}],"memories":[{"n":1,"text":"虚构的云杉每周二游泳。","expressedAt":"2026-03-01T00:00:00Z"},{"n":2,"text":"虚构的云杉想学陶艺。","expressedAt":null}],"rule":3,"timezone":"Asia/Singapore"}`
+	if f.calls != 1 || string(f.record) != want || f.modelInput != wantModel || len(f.refs) != 2 {
+		t.Fatalf("calls %d, record %s, modelInput %s", f.calls, f.record, f.modelInput)
 	}
 	r := f.result
 	if r == nil || r.Version != 3 || r.Timezone != "Asia/Singapore" || len(r.Memories) != 2 || r.Memories[1].Ref.ID != "b" || r.Memories[1].Ref.Version != 3 {

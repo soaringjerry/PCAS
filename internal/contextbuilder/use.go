@@ -12,6 +12,14 @@ import (
 // everywhere: about 3,000 Chinese tokens. Each one beyond it is counted.
 const globalRequirementRunes = 6000
 
+// Two-level directory bounds: small libraries stay flat in L2; larger libraries
+// keep top-level resident groups (self/area/project) in L2 and disclose only
+// recall-matched fine-grained candidates in L4.
+const (
+	flatDirectoryThreshold    = 30
+	maxDynamicDirectoryGroups = 20
+)
+
 // unrestrictedScope is the scope that the model reads for a requirement that
 // applies everywhere.
 const unrestrictedScope = "不限范围：每轮落实"
@@ -170,8 +178,48 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	if use.ProjectGroup != "" {
 		use.Groups = append([]string{use.ProjectGroup}, use.Groups...)
 	}
+	use.Index, use.ResidentIndexCount = PartitionDirectory(use.Index, use.Groups, use.ProjectGroup)
 	use.Dependencies = uniqueRefs(use.Dependencies)
 	return nil
+}
+
+// PartitionDirectory splits the visible group directory into a stable L2
+// resident prefix (self, area, project, and active project group) and a bounded
+// L4 dynamic tail of recall-matched fine-grained groups (person, topic, place,
+// organization). Libraries at or below flatDirectoryThreshold stay fully
+// resident so small workspaces keep every group visible.
+func PartitionDirectory(index []workspace.StatusCardRef, proposed []string, projectGroup string) ([]workspace.StatusCardRef, int) {
+	if len(index) <= flatDirectoryThreshold {
+		return index, len(index)
+	}
+	resident := make([]workspace.StatusCardRef, 0, len(index))
+	byKey := make(map[string]workspace.StatusCardRef, len(index))
+	inResident := make(map[string]bool, len(index))
+	for _, g := range index {
+		byKey[g.Key] = g
+		if oneOf(g.Kind, "self", "area", "project") || (projectGroup != "" && g.Key == projectGroup) {
+			resident = append(resident, g)
+			inResident[g.Key] = true
+		}
+	}
+	dynamic := make([]workspace.StatusCardRef, 0, maxDynamicDirectoryGroups)
+	inDynamic := make(map[string]bool, maxDynamicDirectoryGroups)
+	for _, key := range proposed {
+		if inResident[key] || inDynamic[key] {
+			continue
+		}
+		if g, ok := byKey[key]; ok {
+			dynamic = append(dynamic, g)
+			inDynamic[key] = true
+			if len(dynamic) >= maxDynamicDirectoryGroups {
+				break
+			}
+		}
+	}
+	combined := make([]workspace.StatusCardRef, 0, len(resident)+len(dynamic))
+	combined = append(combined, resident...)
+	combined = append(combined, dynamic...)
+	return combined, len(resident)
 }
 
 // projectContext gives the use the handover and the group of the item's

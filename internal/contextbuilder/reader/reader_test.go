@@ -92,6 +92,45 @@ func TestReadersUseTheGroupsThatTheModelChoseAndEveryPageOfEach(t *testing.T) {
 	}
 }
 
+func TestCatalogUsesShortAliasesAndResolvesThemBackToKeys(t *testing.T) {
+	f := &fake{
+		members: map[string][]string{"entity:550e8400-e29b-41d4-a716-446655440000": {"m1"}, "entity:550e8400-e29b-41d4-a716-446655440001": {"m2"}},
+		choice:  `{"groups":["G2","G1"]}`,
+	}
+	var catalogPrompt string
+	svc := service(f)
+	svc.Calls = &captureCalls{fake: f, onCatalog: func(p string) { catalogPrompt = p }}
+	u := contextbuilder.UseContext{
+		Index: []workspace.StatusCardRef{
+			{Key: "entity:550e8400-e29b-41d4-a716-446655440000", Name: "虚构的张三", Kind: "person", Count: 3},
+			{Key: "entity:550e8400-e29b-41d4-a716-446655440001", Name: "虚构的李四", Kind: "person", Count: 5},
+		},
+		Coverage: &contextbuilder.Coverage{},
+	}
+	picked, _, keys := svc.Read(context.Background(), context.Background(), task(), u)
+	if strings.Contains(catalogPrompt, "550e8400-") {
+		t.Fatalf("catalog leaked raw UUIDs to model:\n%s", catalogPrompt)
+	}
+	if !strings.Contains(catalogPrompt, "G1：") || !strings.Contains(catalogPrompt, "G2：") {
+		t.Fatalf("catalog missing G* aliases:\n%s", catalogPrompt)
+	}
+	if len(keys) != 2 || keys[0] != "entity:550e8400-e29b-41d4-a716-446655440001" || len(picked) != 2 {
+		t.Fatalf("keys=%v picked=%d", keys, len(picked))
+	}
+}
+
+type captureCalls struct {
+	*fake
+	onCatalog func(string)
+}
+
+func (c *captureCalls) Call(ctx, persist context.Context, scope memory.Scope, agent, stage string, inst prompts.Definition, prompt string, schema prompts.Schema, usage modelcall.Usage) (ai.Result, error) {
+	if strings.HasSuffix(stage, ":catalog") && c.onCatalog != nil {
+		c.onCatalog(prompt)
+	}
+	return c.fake.Call(ctx, persist, scope, agent, stage, inst, prompt, schema, usage)
+}
+
 func TestGroupChoiceThatFailsUsesTheGroupsOfTheTurnAndSaysSo(t *testing.T) {
 	for note, f := range map[string]*fake{
 		"记忆分组选择未完成，本次沿用已有分组。":    {choiceEr: errors.New("fictitious failure")},

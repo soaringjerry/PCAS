@@ -69,3 +69,24 @@ func Must(name string) Definition {
 	}
 	return d
 }
+
+// Part returns the raw embedded text of one prompt file without its composed
+// prefix parts. Used by cache-preserving self-checks that keep the parent
+// system instructions unchanged and append the check directive after the input.
+func Part(name string) string {
+	data, err := files.ReadFile(name + ".txt")
+	if err != nil {
+		panic("unregistered prompt part: " + name)
+	}
+	return string(data)
+}
+
+// SharedPrefix returns a registered Definition that retains the audit identity
+// (name and hash) of name while supplying baseName's exact system text on the
+// wire so follow-up self-check calls share a 100% byte-identical system prompt
+// prefix with the initial answer call for LLM prompt-cache reuse.
+func SharedPrefix(name, baseName string) Definition {
+	target := Must(name)
+	base := Must(baseName)
+	return Definition{name: target.name, text: base.text, hash: target.hash}
+}

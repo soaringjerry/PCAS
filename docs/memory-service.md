@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5+ including Telegram Super-Bot rich HTML/quotes overhaul).
+Current implementation reference. Updated 2026-12-09 (through migration `070_memory_hygiene_and_folding.sql` and Phase 5.5+ including Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -15,7 +15,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`069`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`070`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
 | Named roles, playbooks, orders, shops, and 6-element dossiers | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), and [Task Dossier](../internal/workspace/dossier/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary and deputy domain orchestration | [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/). |
@@ -113,7 +113,7 @@ Connector tokens can write only to their connector.
 | `POST /v1/session`, `DELETE /v1/session` | Start or end an owner session. |
 | `GET /v1/workspace` | Read workspace state, revisions, processing status, daily budget total, and `budgetBreakdown` (`total`, `settled`, `held`, `apiSettled`, `subscriptionEst`, `cacheSavings`). |
 | `POST /v1/workspace/commands` | Execute a command with `requestId` and applicable revision checks. |
-| `POST /v1/desk/turn`, `GET /v1/desk/turns` | Execute a secretary turn or read conversation history. |
+| `POST /v1/desk/turn`, `GET /v1/desk/turns` | Execute a secretary turn (`90s` model answer budget, `30s` self-check cap; failed capture receipts include bounded `errorCode` + diagnostic `reason`) or read conversation history. |
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day of owner activity, cost, reasons, and explicit gaps. |
@@ -204,10 +204,13 @@ Unused capacity is not transferred between stages. Excess work is deferred.
 Do not copy a previous phase's total as the current total.
 This reference does not establish the rationale or complete omission accounting for each limit.
 
-Date review checks unresolved dates, recurring arrangements without a clock time, and dates more than one day past.
+Date review checks unresolved dates, recurring arrangements without a clock time, dates more than one day past, and future duplicate-title deadlines (`duplicate` class, migration `070`).
 It records a decision per memory version and class.
 It shows up to forty task titles and twenty idea titles to the model.
 It clips source and memory text at 1,200 characters and counts clipping.
+
+Memory organization uses `organize.RuleVersion = 4` to classify `memory_layer` (`semantic`/`episodic`/`reference`) and screen unprotected legacy noise (`noise_third_party`, `noise_ephemeral`, `noise_machine`, `noise_promo`) into soft-retired `claims.retired = 'noise'` with `retired_reason` and undoable `action_log` entries, without blocking `memory.compare` on already-organized memories (`kernel.OrganizeComparisonReadySQL`).
+Statement comparison strips `refs`/`fingerprint` from LLM payloads, uses linear adjacent + pgvector cosine k-NN (`< 0.28`) semantic blocking on broad `kind='area'` groups, supports `episode_fold` (`retired='folded'`), logs grouped multi-entry `action_log` batches for atomic undo with durable restore markers, and pauses repeatedly invalid batches via a monotonic 3-strike 24h+ circuit breaker (`compare_circuit_open`).
 
 The prompt contains age-based guidance. Its decision quality is under review.
 See [Date Review](../internal/postgres/statestore/date_tidy.go) and [Date Review Domain](../internal/currentstate/datereview/).

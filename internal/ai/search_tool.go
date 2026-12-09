@@ -186,13 +186,13 @@ func anthropicSearchTools() []any {
 // generateWithExternalSearch runs a bounded tool-calling loop exposing the
 // configured external search provider pool as a native `web_search` tool across
 // OpenAI Chat Completions, OpenAI Responses, and Anthropic Messages protocols.
-func (r *Registry) generateWithExternalSearch(ctx context.Context, p Provider, system, prompt string) (outcome Result, callErr error) {
+func (r *Registry) generateWithExternalSearch(ctx context.Context, p Provider, system, prompt string, cachePrefixBytes int) (outcome Result, callErr error) {
 	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
 		return Result{}, memory.ErrUnavailable
 	}
 	switch p.Protocol {
 	case "anthropic":
-		return r.generateAnthropicWithSearch(ctx, p, system, prompt)
+		return r.generateAnthropicWithSearch(ctx, p, system, prompt, cachePrefixBytes)
 	case "responses":
 		return r.generateResponsesWithSearch(ctx, p, system, prompt)
 	default:
@@ -406,7 +406,7 @@ func (r *Registry) generateResponsesWithSearch(ctx context.Context, p Provider, 
 	return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
 }
 
-func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, system, prompt string) (outcome Result, callErr error) {
+func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, system, prompt string, cachePrefixBytes int) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	var sysField any = system
 	if len(system) >= 2048 {
@@ -417,7 +417,7 @@ func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, 
 		}}
 	}
 	messages := []any{
-		map[string]any{"role": "user", "content": prompt},
+		map[string]any{"role": "user", "content": anthropicUserContent(prompt, cachePrefixBytes, nil)},
 	}
 	var total Result
 	var searches []string
@@ -445,7 +445,7 @@ func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, 
 		}
 		if err := r.call(ctx, p, "/messages", body, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProvider(ctx, p, system, prompt, nil)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes)
 			}
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}

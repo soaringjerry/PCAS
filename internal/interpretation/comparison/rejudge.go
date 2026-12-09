@@ -98,7 +98,7 @@ func (s Service) rejudge(ctx context.Context, job worker.Job) error {
 			return err
 		}
 	}
-	record, output, err := s.Generator.GenerateForJob(ctx, job, "compare", prompts.Must("compare"), "", record, refs)
+	record, output, err := s.Generator.GenerateForJob(ctx, job, "compare", prompts.Must("compare"), compareModelInput(record), record, refs)
 	if err != nil {
 		return err
 	}

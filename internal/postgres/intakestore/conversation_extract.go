@@ -170,7 +170,7 @@ func (u *conversationUnit) Capture(ctx context.Context, source memory.SourceResu
 
 func (u *conversationUnit) Remember(ctx context.Context, decision extraction.Decision, source memory.SourceResult, run string, next int, newAtQuote bool) (bool, error) {
 	item := decision.Item
-	ref, err := u.store.RememberTx(ctx, u.tx, u.scope, claimstore.Statement{Text: item.Text, Nature: item.Nature, Subject: decision.Subject, SubjectType: decision.SubjectType, Predicate: item.Predicate, Confirmation: decision.Confirmation, Acquisition: item.Acquisition, Actor: "ai", Quote: item.Quote, Source: source.Source.Ref, Structured: true, ExpressedAt: extraction.ExpressedAt(source), ExtractionRun: run, ExtractionRef: next,
+	ref, err := u.store.RememberTx(ctx, u.tx, u.scope, claimstore.Statement{Text: item.Text, Nature: item.Nature, MemoryLayer: item.MemoryLayer, Subject: decision.Subject, SubjectType: decision.SubjectType, Predicate: item.Predicate, Confirmation: decision.Confirmation, Acquisition: item.Acquisition, Actor: "ai", Quote: item.Quote, Source: source.Source.Ref, Structured: true, ExpressedAt: extraction.ExpressedAt(source), ExtractionRun: run, ExtractionRef: next,
 		EventFrom: decision.EventFrom, EventTo: decision.EventTo, EventPrecision: decision.EventPrecision, Mentions: decision.Mentions, AllowNewAtQuote: newAtQuote})
 	if err != nil {
 		return false, err

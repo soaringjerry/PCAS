@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
@@ -22,6 +23,13 @@ func SelfcheckBudget(answer time.Duration) time.Duration { return min(answer, se
 // SelfcheckInput is the model input of a self-check: the brief of the run
 // and the draft.
 func SelfcheckInput(brief, draft string) string { return brief + "\n待自查草稿：\n" + draft }
+
+// SelfcheckPrompt builds the cache-preserving self-check prompt by keeping the
+// exact brief + draft prefix and appending the deputy-selfcheck directive at
+// the end.
+func SelfcheckPrompt(brief, draft string) string {
+	return brief + "\n待自查草稿：\n" + draft + "\n\n" + strings.TrimSpace(prompts.Part("deputy-selfcheck"))
+}
 
 // AcceptSelfcheck returns the text that the run keeps. The checked text
 // replaces the draft only when the check finished, gave text, and kept the

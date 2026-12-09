@@ -2,6 +2,7 @@ package datereview
 
 import (
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -13,9 +14,12 @@ type Open struct {
 	Kind    string
 	At      *time.Time
 	// Clock is the hour of a recurring arrangement.
-	Clock  string
-	Judged []string
-	Entry  Entry
+	Clock string
+	// HasSameTitle is true when another open deadline of a different memory
+	// shares the same normalized title.
+	HasSameTitle bool
+	Judged       []string
+	Entry        Entry
 }
 
 // Due is a date to review.
@@ -43,8 +47,21 @@ func Class(kind string, at *time.Time, clock string, now time.Time) (class strin
 
 // Pick is one date per memory to review, in the rows' order: the memory's
 // first row that a review judges and has not judged in its class for this
-// memory version.
+// memory version. Future dated rows that share a normalized title with another
+// open memory are picked under class "duplicate" so repeated reminders (such as
+// multiple subscription notices) are deduplicated before expiry.
 func Pick(rows []Open, now time.Time) []Due {
+	titleClaims := map[string]map[string]bool{}
+	for _, r := range rows {
+		title := strings.ToLower(strings.TrimSpace(r.Entry.Title))
+		if title == "" {
+			continue
+		}
+		if titleClaims[title] == nil {
+			titleClaims[title] = map[string]bool{}
+		}
+		titleClaims[title][r.Claim] = true
+	}
 	out := []Due{}
 	seen := map[string]bool{}
 	for _, r := range rows {
@@ -52,6 +69,12 @@ func Pick(rows []Open, now time.Time) []Due {
 			continue
 		}
 		class, ok := Class(r.Kind, r.At, r.Clock, now)
+		if !ok && (r.Kind == "deadline" || r.Kind == "appointment") {
+			title := strings.ToLower(strings.TrimSpace(r.Entry.Title))
+			if r.HasSameTitle || (title != "" && len(titleClaims[title]) >= 2) {
+				class, ok = "duplicate", true
+			}
+		}
 		if !ok || slices.Contains(r.Judged, class) {
 			continue
 		}

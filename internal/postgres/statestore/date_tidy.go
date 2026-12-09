@@ -45,6 +45,13 @@ type dateTidySame = datereview.Same
 // dateTidyOpen lists the open dates of the current memories, each with the
 // classes already judged for its memory version; datereview.Pick chooses.
 const dateTidyOpen = `SELECT d.claim_id::text,d.claim_version,d.kind,d.at,coalesce(d.schedule_rule->>'clock',''),
+ EXISTS(SELECT 1 FROM deadlines d2
+  JOIN memory_records r2 ON(r2.owner_id,r2.id,r2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
+  JOIN claim_revisions c2 ON(c2.owner_id,c2.claim_id,c2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
+  JOIN claims cl2 ON(cl2.owner_id,cl2.id)=(d2.owner_id,d2.claim_id)
+  WHERE d2.owner_id=d.owner_id AND d2.claim_id<>d.claim_id AND r2.state='active' AND cl2.retired=''
+  AND NOT(coalesce(c2.scope->>'deadline_completed','false')='true' AND c2.scope->>'deadline_completed_version'=c2.version::text)
+  AND lower(btrim(d2.title))=lower(btrim(d.title)) AND btrim(d.title)<>''),
  ARRAY(SELECT k.class FROM date_tidy_checks k WHERE(k.owner_id,k.claim_id,k.claim_version)=(d.owner_id,d.claim_id,d.claim_version)),
  d.title,coalesce(to_char(d.at AT TIME ZONE $2,'YYYY-MM-DD HH24:MI'),''),d.recurrence,d.time_note,d.original_text,
  c.value #>> '{}',coalesce(to_char(rv.expressed_at AT TIME ZONE $2,'YYYY-MM-DD'),''),coalesce(c.acquisition,'')
@@ -76,7 +83,7 @@ func dateTidyRowsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, now time.Ti
 	var open []datereview.Open
 	for rows.Next() {
 		var r datereview.Open
-		if err = rows.Scan(&r.Claim, &r.Version, &r.Kind, &r.At, &r.Clock, &r.Judged, &r.Entry.Title, &r.Entry.At, &r.Entry.Recurrence, &r.Entry.TimeNote, &r.Entry.OriginalText, &r.Entry.Memory, &r.Entry.SaidOn, &r.Entry.Acquisition); err != nil {
+		if err = rows.Scan(&r.Claim, &r.Version, &r.Kind, &r.At, &r.Clock, &r.HasSameTitle, &r.Judged, &r.Entry.Title, &r.Entry.At, &r.Entry.Recurrence, &r.Entry.TimeNote, &r.Entry.OriginalText, &r.Entry.Memory, &r.Entry.SaidOn, &r.Entry.Acquisition); err != nil {
 			return nil, "", err
 		}
 		r.Entry.Kind = r.Kind

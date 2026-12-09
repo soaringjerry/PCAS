@@ -420,7 +420,7 @@ func (u sourceUnit) CandidateExists(ctx context.Context, kind, text string) (boo
 
 func (u sourceUnit) Remember(ctx context.Context, decision extraction.Decision, source memory.SourceResult, project string, newAtQuote bool) (memory.ID, error) {
 	item := decision.Item
-	ref, err := u.store.RememberTx(ctx, u.tx, u.scope, claimstore.Statement{ProjectID: project, Text: item.Text, Nature: item.Nature, Subject: decision.Subject, SubjectType: decision.SubjectType, Predicate: item.Predicate, Confirmation: decision.Confirmation, Acquisition: item.Acquisition, Actor: "ai", Quote: item.Quote, Source: u.job.Record, Structured: true, ExpressedAt: extraction.ExpressedAt(source),
+	ref, err := u.store.RememberTx(ctx, u.tx, u.scope, claimstore.Statement{ProjectID: project, Text: item.Text, Nature: item.Nature, MemoryLayer: item.MemoryLayer, Subject: decision.Subject, SubjectType: decision.SubjectType, Predicate: item.Predicate, Confirmation: decision.Confirmation, Acquisition: item.Acquisition, Actor: "ai", Quote: item.Quote, Source: u.job.Record, Structured: true, ExpressedAt: extraction.ExpressedAt(source),
 		EventFrom: decision.EventFrom, EventTo: decision.EventTo, EventPrecision: decision.EventPrecision, Mentions: decision.Mentions, AllowNewAtQuote: newAtQuote})
 	return ref.ID, err
 }

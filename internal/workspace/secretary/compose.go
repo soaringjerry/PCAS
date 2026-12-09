@@ -57,6 +57,9 @@ type Context struct {
 	Plan              memory.QueryPlan
 	Use               contextbuilder.UseContext
 	Tier              string
+	// CachePrefixBytes is the byte length of the Static-First L1+L2 prefix in
+	// the rendered model input, used to place explicit cache_control breakpoints.
+	CachePrefixBytes int
 }
 
 // ContextUnit is the storage of the reads of one turn, in its transaction.
@@ -265,12 +268,9 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if err != nil {
 		return "", nil, err
 	}
-	prompt.WriteString(catalog)
 	view := WorkspaceView{City: c.Settings.City, Location: loc, Projects: c.Projects, OpenCounts: c.Counts, Tasks: c.Tasks, Ideas: c.Ideas, Recent: c.Recent}
-	earlier := ""
 	for _, t := range c.History {
 		turn := HistoryTurn{Text: t.Text, Reply: t.Reply, Outdated: t.Outdated}
-		earlier += t.Text + " "
 		for _, receipt := range t.Receipts {
 			line := HistoryReceipt{Text: receipt.Text, Undone: receipt.Undone}
 			// A receipt of an item that the agent may not read now is hidden.
@@ -290,13 +290,13 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		view.History = append(view.History, turn)
 	}
-	workspaceText, clipped := RenderWorkspace(view)
+	workspaceStable, clipped := RenderWorkspaceStable(view)
 	for _, characters := range clipped {
 		if err := u.Overflow(ctx, "project_evidence_characters", characters); err != nil {
 			return "", nil, err
 		}
 	}
-	prompt.WriteString(workspaceText)
+	workspaceHistory := RenderWorkspaceHistory(view)
 	c.Tier = u.Tier(ctx)
 	if c.Tier == "" {
 		c.Tier = "light"
@@ -310,9 +310,10 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	budget := memory.Budget{Candidates: 15, Tokens: 4000, Edges: 15, Hops: 1}
 	if c.Use.Ready {
-		budget.Candidates, budget.Tokens = 40, 12000
+		budget.Candidates, budget.Tokens = 20, 6000
 	}
-	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: contextbuilder.Tail(earlier+req.Text, recallQueryBytes), Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
+	recallQuery := buildRecallQuery(req.Text, c.History)
+	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
 	if err != nil {
 		return "", nil, err
 	}
@@ -353,9 +354,27 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 	}
 	shown := RenderMemories(given)
-	prompt.WriteString(shown.Text)
 	sent := shown.Sent
 	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
+
+	// Assemble in strict Static-First, Dynamic-Last order for Prefix Caching:
+	// L1+L2 (Stable Prefix): Rules, Handovers, Merged Deadlines, Resident
+	// Directory, Workspace (City/TZ, P*, T*, I*), and Document Catalog.
+	var stableBuf strings.Builder
+	stableBuf.WriteString(shown.StableText)
+	stableBuf.WriteString(workspaceStable)
+	stableBuf.WriteString(catalog)
+	stableRendered := HideIdentifiers(stableBuf.String())
+	prompt.WriteString(stableRendered)
+	c.CachePrefixBytes = len(stableRendered)
+
+	// L3 (Append-Only Conversation History): 本对话历史 + 本对话的事项 (R*).
+	prompt.WriteString(workspaceHistory)
+
+	// L4 (Per-Turn Dynamic Tail): Candidate fine-grained G*, Supplemental
+	// memories, Source excerpts, Source evidence + single-line gap notice,
+	// Handover evidence, Context anchor, and THIS.
+	prompt.WriteString(shown.DynamicText)
 	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
 	if err != nil {
 		return "", nil, err
@@ -401,6 +420,36 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	prompt.WriteString(RenderRequest(request))
 	return HideIdentifiers(prompt.String()), sent, nil
+}
+
+// buildRecallQuery keeps the retrieval query focused on the owner's current
+// sentence so earlier unrelated turns do not pollute recall. Only when the
+// current sentence is a short or deictic follow-up is the immediately preceding
+// user turn appended as disambiguation context.
+func buildRecallQuery(text string, history []workspace.SecretaryTurn) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return ""
+	}
+	runes := []rune(trimmed)
+	needsPrev := len(runes) < 8 || memory.ContextDependent(trimmed)
+	if !needsPrev {
+		for _, prefix := range []string{"那", "这", "它", "他", "她", "继续", "还有", "展开", "具体", "为什么", "怎么", "补充", "改一下", "去掉"} {
+			if strings.HasPrefix(trimmed, prefix) && len(runes) < 18 {
+				needsPrev = true
+				break
+			}
+		}
+	}
+	if !needsPrev || len(history) == 0 {
+		return contextbuilder.Tail(trimmed, recallQueryBytes)
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		if prev := strings.TrimSpace(history[i].Text); prev != "" {
+			return contextbuilder.Tail(prev+" "+trimmed, recallQueryBytes)
+		}
+	}
+	return contextbuilder.Tail(trimmed, recallQueryBytes)
 }
 
 // documentCatalog is the list of the documents in the scope of the turn,

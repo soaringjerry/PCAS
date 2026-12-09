@@ -41,6 +41,9 @@ func (c Caller) Call(ctx, persist context.Context, scope memory.Scope, agent, st
 	request.ContextBuilderVersion = "memory-use-v1"
 	record, _ := json.Marshal(map[string]string{"rawPrompt": prompt})
 	request.Prompt, request.ModelInput = record, prompt
+	if prefix := modelcall.CachePrefix(ctx); prefix > 0 && prefix < len(prompt) {
+		request.CachePrefixBytes = prefix
+	}
 	request.Refs = uniqueRefs(usage.MemoryRefs)
 	type returned struct {
 		paid *modelcall.PaidResult

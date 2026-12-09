@@ -1246,6 +1246,8 @@ type GmailFetchResult struct {
 	ListedIDs          []string
 	TotalListed        int
 	SkippedExisting    int
+	SkippedNoise       int
+	FoldedCI           int
 	FetchErrors        int
 	NextPageToken      string
 	HasMore            bool
@@ -1449,6 +1451,7 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 
 	type fetchedItem struct {
 		ok          bool
+		noise       bool
 		errMsg      string
 		parsed      ParsedEmail
 		rec         Record
@@ -1491,8 +1494,12 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 				notify("fetching", len(stubs), out.SkippedExisting, int(fetchedCount.Load()), ec, resultEstimate)
 				return
 			}
-			parsed, rec, atts := gmailRespToParsedWithAccount(gm, opts.AccountEmail)
-			results[idx] = fetchedItem{ok: true, parsed: parsed, rec: rec, attachments: atts}
+			parsed, rec, atts, isNoise := gmailRespToParsedWithAccountChecked(gm, opts.AccountEmail)
+			if isNoise {
+				results[idx] = fetchedItem{noise: true}
+			} else {
+				results[idx] = fetchedItem{ok: true, parsed: parsed, rec: rec, attachments: atts}
+			}
 			fc := int(fetchedCount.Add(1))
 			if fc == len(toFetch) || fc%5 == 0 {
 				notify("fetching", len(stubs), out.SkippedExisting, fc, int(errCount.Load()), resultEstimate)
@@ -1504,6 +1511,10 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 	out.Emails = make([]ParsedEmail, 0, len(results))
 	out.Records = make([]Record, 0, len(results))
 	for _, r := range results {
+		if r.noise {
+			out.SkippedNoise++
+			continue
+		}
 		if r.ok {
 			out.Emails = append(out.Emails, r.parsed)
 			out.Records = append(out.Records, r.rec)
@@ -1517,6 +1528,7 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 			}
 		}
 	}
+	out.Emails, out.Records, out.FoldedCI = FoldCIMachineEmails(out.Emails, out.Records)
 	if out.FetchErrors > 20 {
 		out.Gaps = append(out.Gaps, fmt.Sprintf("...and %d more message fetch errors", out.FetchErrors-20))
 	}
@@ -1593,6 +1605,11 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 }
 
 func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (ParsedEmail, Record, []GmailAttachmentRef) {
+	parsed, rec, atts, _ := gmailRespToParsedWithAccountChecked(gm, accountEmail)
+	return parsed, rec, atts
+}
+
+func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail string) (ParsedEmail, Record, []GmailAttachmentRef, bool) {
 	header := func(name string) string {
 		for _, h := range gm.Payload.Headers {
 			if strings.EqualFold(h.Name, name) {
@@ -1607,6 +1624,7 @@ func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (Par
 	}
 	from := header("From")
 	to := header("To")
+	isNoise := IsAutomatedSocialNoise(from, subject, header("Auto-Submitted"), header("Precedence"), header("List-Id"))
 
 	var sentAt time.Time
 	if rawDate := header("Date"); rawDate != "" {
@@ -1678,6 +1696,7 @@ func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (Par
 	if bodyText == "" {
 		bodyText = "[邮件正文为空]"
 	}
+	bodyText = CleanEmailBodyURLs(bodyText)
 	if r := []rune(bodyText); len(r) > 12000 {
 		bodyText = string(r[:12000]) + "\n…(已截断)"
 	}
@@ -1724,7 +1743,7 @@ func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (Par
 		EpisodeTitle:       cleanSubjectForEpisode(subject),
 		MissingAttachments: unsupportedAtts,
 	}
-	return parsed, rec, attRefs
+	return parsed, rec, attRefs, isNoise
 }
 
 func decodeGmailBase64Bytes(data string) ([]byte, error) {

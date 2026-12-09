@@ -103,11 +103,15 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 	for _, m := range batch.Memories {
 		refs = append(refs, m.Ref)
 	}
+	modelPayload, err := json.Marshal(map[string]any{"memories": batch.Memories, "groups": batch.Groups, "timezone": batch.Timezone, "rule": s.Version})
+	if err != nil {
+		return err
+	}
 	record, err := json.Marshal(map[string]any{"memories": batch.Memories, "groups": batch.Groups, "timezone": batch.Timezone, "refs": refs, "rule": s.Version})
 	if err != nil {
 		return err
 	}
-	record, output, err := s.Generator.GenerateForJob(ctx, job, "organize", prompts.Must("organize"), "", record, refs)
+	record, output, err := s.Generator.GenerateForJob(ctx, job, "organize", prompts.Must("organize"), string(modelPayload), record, refs)
 	if err != nil {
 		return err
 	}
@@ -142,10 +146,12 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 	return nil
 }
 
-// RuleVersion is the version of the organize rules. Version 3 reprocesses
-// previously organized rule memories only; other version-2 classifications
-// remain valid without relabeling. A test may set another version.
-var RuleVersion = 3
+// RuleVersion is the version of the organize rules. Version 3 reprocessed
+// previously organized rule memories; Version 4 upgrades active memories with
+// memory_layer classification (semantic/episodic/reference) and safe,
+// reversible hygiene screening for legacy noise (third-party social broadcasts,
+// CI spam fragments, and ephemeral one-turn prompt directives).
+var RuleVersion = 4
 
 // BatchLimit is the count of statements that one organize call labels.
 const BatchLimit = 40

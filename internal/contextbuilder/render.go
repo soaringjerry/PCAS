@@ -45,6 +45,7 @@ type UseContext struct {
 	Location               *time.Location
 	Handover               workspace.Handover
 	Index                  []workspace.StatusCardRef // Compatibility DTO; populated from the live directory, never cards.
+	ResidentIndexCount     int                       // Number of leading Index entries belonging to the L2 stable resident directory (0 means all).
 	Cards                  []workspace.StatusCard    // Retained for old offline fixtures only.
 	Rules                  []workspace.Memory
 	RequirementScopes      map[string]string
@@ -86,49 +87,130 @@ var RecallTimeRelaxed = prompts.Must("context-recall-relaxed").Text()
 // EvidenceInstructions introduce the source context of memories.
 var EvidenceInstructions = prompts.Must("context-evidence").Text()
 
-// WriteUse writes the current state and the memories of a turn. write is
-// called for each memory, so that the caller gives it its alias.
+// WriteUse writes the current state and the memories of a turn in Static-First,
+// Dynamic-Last order (L1/L2 stable context followed by L4 per-turn dynamic
+// supplemental memories and candidate fine-grained groups). write is called for
+// each memory, so that the caller gives it its alias.
 func WriteUse(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) {
-	WriteProjectHandover(b, u.ProjectHandover)
-	if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
+	if !u.Ready && u.ProjectHandover == nil && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
 		for _, m := range u.Supplemental {
 			write(m)
 		}
 		return
 	}
-	if u.Handover.Body != "" {
-		fmt.Fprintf(b, "\n交接说明（写于 %s，过期=%t；重写期间照常参考上一份）：\n%s\n", u.Handover.BuiltAt, u.Handover.Stale, u.Handover.Body)
+	WriteUseStable(b, u, loc, write)
+	WriteUseDynamic(b, u, loc, write)
+}
+
+// WriteUseStable writes the L1/L2 prefix-cache-friendly portion of memory use:
+// unrestricted assistant rules, project/global handovers (with conflict
+// precedence), entity-merged deadlines, and the resident top-level directory.
+func WriteUseStable(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) {
+	if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
+		WriteProjectHandover(b, u.ProjectHandover)
+		return
 	}
-	if u.Coverage != nil && len(u.Coverage.Skipped) > 0 {
-		fmt.Fprintln(b, "这几组没来得及看："+strings.Join(u.Coverage.Skipped, "、"))
-	}
-	// A requirement shapes how this sentence is answered. Left unsaid, the model
-	// carried out old one-off requests filed as requirements and edited unrelated items.
+	// L1 Static Prefix: long-standing assistant rules come first so they stay
+	// pinned at the start of the prompt and maximize prefix cache hits.
 	fmt.Fprintln(b, "\n对助手的要求（每轮都落实）：")
 	fmt.Fprintln(b, requirementsInstructions)
 	for _, m := range u.Rules {
 		fmt.Fprintln(b, u.RequirementScopes[m.ID])
 		write(m)
 	}
+	// L2 Session-Stable Layer: project handover, global handover (with explicit
+	// precedence over stale prose), deduplicated deadlines, and resident directory.
+	WriteProjectHandover(b, u.ProjectHandover)
+	if u.Handover.Body != "" {
+		fmt.Fprintf(b, "\n交接说明（写于 %s，过期=%t；重写期间照常参考上一份；若与下方带时间戳的结构化记录冲突，以最新 M*/P*/T* 为准）：\n%s\n", u.Handover.BuiltAt, u.Handover.Stale, u.Handover.Body)
+	}
 	fmt.Fprintln(b, "\n"+datesInstructions)
-	for _, d := range u.Deadlines {
-		at := ""
-		if d.At != nil {
-			at = *d.At
+	writeMergedDeadlines(b, u, write)
+	if u.Ready {
+		residentCount := residentIndexCount(u)
+		fmt.Fprintln(b, "\n"+groupsInstructions)
+		for i := 0; i < residentCount; i++ {
+			g := u.Index[i]
+			fmt.Fprintf(b, "G%d：%s（%s，%d条）\n", i+1, g.Name, g.Kind, g.Count)
 		}
-		fmt.Fprintf(b, "%s：%s %s %s %s（%s）\n", u.DeadlineStates[d.ID], d.Kind, at, d.Recurrence, d.Title, d.TimeNote)
-		if m, ok := u.DeadlineMemories[d.MemoryID]; ok {
+	}
+}
+
+// WriteUseDynamic writes the L4 per-turn dynamic tail: recall-matched candidate
+// fine-grained groups (continuing G* numbering), supplemental recalled memories,
+// and any skipped-group coverage notice.
+func WriteUseDynamic(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) {
+	if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
+		for _, m := range u.Supplemental {
 			write(m)
 		}
+		return
+	}
+	if u.Ready {
+		residentCount := residentIndexCount(u)
+		if residentCount < len(u.Index) {
+			fmt.Fprintln(b, "\n本轮候选细粒度分组（供 memoryPlan 按需选用）：")
+			for i := residentCount; i < len(u.Index); i++ {
+				g := u.Index[i]
+				fmt.Fprintf(b, "G%d：%s（%s，%d条）\n", i+1, g.Name, g.Kind, g.Count)
+			}
+		}
+	}
+	if u.Coverage != nil && len(u.Coverage.Skipped) > 0 {
+		fmt.Fprintln(b, "\n这几组没来得及看："+strings.Join(u.Coverage.Skipped, "、"))
 	}
 	fmt.Fprintln(b, "\n补充记忆：")
 	for _, m := range u.Supplemental {
 		write(m)
 	}
-	if u.Ready {
-		fmt.Fprintln(b, "\n"+groupsInstructions)
-		for i, g := range u.Index {
-			fmt.Fprintf(b, "G%d：%s（%s，%d条）\n", i+1, g.Name, g.Kind, g.Count)
+}
+
+func residentIndexCount(u UseContext) int {
+	if u.ResidentIndexCount > 0 && u.ResidentIndexCount <= len(u.Index) {
+		return u.ResidentIndexCount
+	}
+	return len(u.Index)
+}
+
+// writeMergedDeadlines merges duplicate objective deadline entries that share
+// the same normalized (kind, at, recurrence, title) into one header line while
+// preserving every underlying evidence memory for close_date references.
+func writeMergedDeadlines(b *strings.Builder, u UseContext, write func(workspace.Memory)) {
+	type mergedGroup struct {
+		first     workspace.Deadline
+		state     string
+		at        string
+		memories  []workspace.Memory
+		seenMemID map[string]bool
+	}
+	groups := make([]*mergedGroup, 0, len(u.Deadlines))
+	byKey := make(map[string]*mergedGroup, len(u.Deadlines))
+	for _, d := range u.Deadlines {
+		at := ""
+		if d.At != nil {
+			at = *d.At
+		}
+		key := strings.ToLower(strings.TrimSpace(d.Kind)) + "|" + strings.TrimSpace(at) + "|" + strings.ToLower(strings.TrimSpace(d.Recurrence)) + "|" + strings.ToLower(strings.TrimSpace(d.Title))
+		g, exists := byKey[key]
+		if !exists {
+			g = &mergedGroup{first: d, state: u.DeadlineStates[d.ID], at: at, seenMemID: map[string]bool{}}
+			byKey[key] = g
+			groups = append(groups, g)
+		}
+		if m, ok := u.DeadlineMemories[d.MemoryID]; ok && !g.seenMemID[m.ID] {
+			g.seenMemID[m.ID] = true
+			g.memories = append(g.memories, m)
+		}
+	}
+	for _, g := range groups {
+		d := g.first
+		suffix := ""
+		if len(g.memories) > 1 {
+			suffix = fmt.Sprintf(" [合并%d条证据]", len(g.memories))
+		}
+		fmt.Fprintf(b, "%s：%s %s %s %s（%s）%s\n", g.state, d.Kind, g.at, d.Recurrence, d.Title, d.TimeNote, suffix)
+		for _, m := range g.memories {
+			write(m)
 		}
 	}
 }
@@ -205,7 +287,7 @@ func MessageLine(label string, m memory.ConversationMessage, loc *time.Location)
 	if m.Anchor {
 		marker = "引用原话"
 	}
-	return fmt.Sprintf("[%s / %s / %s %s / %s] %s\n", label, contextRole(m.Role), dateLabel, at.In(loc).Format("2006-01-02 15:04"), marker, m.Text)
+	return fmt.Sprintf("[%s / %s / %s %s / %s] %s\n", label, contextRole(m.Role), dateLabel, at.In(loc).Format("2006-01-02 15:04"), marker, FoldLongURLs(m.Text))
 }
 
 // WriteGaps writes what the context does not cover.

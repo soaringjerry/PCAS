@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
@@ -118,6 +119,7 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	request.Search, request.ModeFallback, request.ContextBuilderVersion = true, true, "secretary-answer-v1"
 	record, _ := json.Marshal(map[string]string{"rawPrompt": state.Input})
 	request.Prompt, request.ModelInput = record, state.Input
+	request.CachePrefixBytes = state.CachePrefixBytes
 	request.Refs = uniqueRefs(state.Dependencies)
 	stage, attempt := "model", 0
 	var accountingErr error
@@ -194,7 +196,13 @@ func (m Asker) Check(ctx context.Context, timeout time.Duration, state *Asking, 
 		return before, err
 	}
 	draft, _ := json.Marshal(before)
-	raw, err := m.Stages.Call(checkCtx, ctx, m.Scope, m.Store.Agent().ID, "selfcheck", prompts.Must("secretary-selfcheck"), state.Input+"\n待自查的草稿：\n"+string(draft), prompts.MustSchema("secretary-check"), modelcall.Usage{Purpose: "selfcheck", Tier: state.Tier, TurnID: m.TurnID, MemoryRefs: state.Dependencies, Plan: usePlan(state.Use.Groups)})
+	// Reuse the exact same system instructions as the answer call and place the
+	// self-check directive at the tail after state.Input + draft so the entire
+	// system + context prefix hits prompt cache on OpenAI, Codex, and Anthropic
+	// while keeping the "secretary-selfcheck" audit identity and context prefix.
+	checkCtx = modelcall.WithCachePrefix(checkCtx, len(state.Input))
+	selfcheckPrompt := state.Input + "\n待自查的草稿：\n" + string(draft) + "\n\n" + strings.TrimSpace(prompts.Part("secretary-selfcheck"))
+	raw, err := m.Stages.Call(checkCtx, ctx, m.Scope, m.Store.Agent().ID, "selfcheck", prompts.SharedPrefix("secretary-selfcheck", "secretary"), selfcheckPrompt, prompts.MustSchema("secretary-check"), modelcall.Usage{Purpose: "selfcheck", Tier: state.Tier, TurnID: m.TurnID, MemoryRefs: state.Dependencies, Plan: usePlan(state.Use.Groups)})
 	if err == nil {
 		var after Output
 		after, err = ParseOutput(raw.Text)

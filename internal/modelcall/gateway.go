@@ -66,8 +66,11 @@ type Request struct {
 	// ModelInput is the text that the provider receives. When it is empty the
 	// provider receives Prompt.
 	ModelInput string
-	Refs       []memory.Ref
-	Policy     Policy
+	// CachePrefixBytes is the optional byte offset in ModelInput separating
+	// the stable prefix from the dynamic tail for explicit block caching.
+	CachePrefixBytes int
+	Refs             []memory.Ref
+	Policy           Policy
 	// ModeFallback states that the caller validates the output itself.
 	// When the selected provider lacks schema or search, the gateway submits
 	// ordinary generation and names the missing capabilities in Unsupported.
@@ -316,7 +319,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				}
 			}
 		}
-		mode := ai.GenerationMode{Search: request.Search, Schema: request.Schema.Bytes()}
+		mode := ai.GenerationMode{Search: request.Search, Schema: request.Schema.Bytes(), CachePrefixBytes: request.CachePrefixBytes}
 		request.Unsupported = nil
 		if request.ModeFallback {
 			if len(mode.Schema) > 0 && errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Schema: mode.Schema}), ai.ErrUnsupportedCapability) {

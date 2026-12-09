@@ -83,12 +83,15 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 	readCtx, cancel := context.WithTimeout(ctx, Budget)
 	defer cancel()
 	var catalog strings.Builder
-	fmt.Fprintf(&catalog, "这件事：%s\n交接说明：%s\n分组目录（只选这些 key，上限12）：\n", text, u.Handover.Body)
-	for _, g := range u.Index {
-		fmt.Fprintf(&catalog, "%s：%s（%s，%d条；%s的当前情况）\n", g.Key, g.Name, g.Kind, g.Count, g.Name)
+	fmt.Fprintf(&catalog, "这件事：%s\n交接说明：%s\n分组目录（只选这些编号，上限12）：\n", text, u.Handover.Body)
+	aliasToKey := make(map[string]string, len(u.Index))
+	for i, g := range u.Index {
+		alias := fmt.Sprintf("G%d", i+1)
+		aliasToKey[alias] = g.Key
+		fmt.Fprintf(&catalog, "%s：%s（%s，%d条）\n", alias, g.Name, g.Kind, g.Count)
 	}
 	contextbuilder.WriteProjectHandover(&catalog, u.ProjectHandover)
-	catalog.WriteString(`只输出 JSON：{"groups":["目录里的key"]}。` + "\n")
+	catalog.WriteString(`只输出 JSON：{"groups":["目录里的G编号"]}。` + "\n")
 	selectionID := memory.NewID()
 	keys := []string{}
 	requested := append([]string{}, u.RequiredGroups...)
@@ -102,7 +105,13 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 		if err == nil {
 			var p groups
 			err = json.Unmarshal([]byte(choice.Text), &p)
-			requested = append(requested, p.Groups...)
+			for _, g := range p.Groups {
+				if key, ok := aliasToKey[strings.TrimSpace(g)]; ok {
+					requested = append(requested, key)
+				} else {
+					requested = append(requested, g)
+				}
+			}
 		}
 	}
 	if err != nil || len(requested) == 0 {

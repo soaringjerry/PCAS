@@ -115,7 +115,7 @@ type Service struct {
 // Process handles one date review job.
 func (s Service) Process(ctx context.Context, job worker.Job) error {
 	parts := strings.Split(job.Stage, ":")
-	if len(parts) != 2 || (parts[1] != "unclear" && parts[1] != "habit" && parts[1] != "past") {
+	if len(parts) != 2 || (parts[1] != "unclear" && parts[1] != "habit" && parts[1] != "past" && parts[1] != "duplicate") {
 		return memory.ErrInvalid
 	}
 	class := parts[1]

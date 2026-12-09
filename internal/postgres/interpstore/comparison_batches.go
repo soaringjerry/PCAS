@@ -14,7 +14,12 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 )
 
-const comparisonBlockSize = comparison.BatchLimit / 2
+const (
+	comparisonBlockSize        = comparison.BatchLimit / 2
+	comparisonCircuitThreshold = 3
+	comparisonCircuitPause     = 24 * time.Hour
+	areaSemanticMaxDistance    = 0.28 // cosine similarity >= 0.72 across non-adjacent area blocks
+)
 
 type ComparisonBatch struct {
 	Rule        int             `json:"rule"`
@@ -37,7 +42,7 @@ func SyncComparisonMembersTx(ctx context.Context, tx pgx.Tx, owner memory.ID) er
  + row_number() OVER(PARTITION BY m.key ORDER BY rv.expressed_at NULLS FIRST,m.claim_id)-1
  FROM status_current_members m JOIN claims cl ON(cl.owner_id,cl.id)=(m.owner_id,m.claim_id)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(m.owner_id,m.claim_id,m.claim_version)
- WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeRequiredSQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+` AND NOT EXISTS(
+ WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeComparisonReadySQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+` AND NOT EXISTS(
  SELECT 1 FROM memory_comparison_members p WHERE (p.owner_id,p.group_key,p.claim_id)=(m.owner_id,m.key,m.claim_id))
  ON CONFLICT(owner_id,group_key,claim_id) DO NOTHING`, string(owner), organize.RuleVersion)
 	return err
@@ -51,7 +56,7 @@ func ComparisonPlanTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version i
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(m.owner_id,m.claim_id,m.claim_version)
- WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeRequiredSQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+`
+ WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeComparisonReadySQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+`
  ORDER BY CASE WHEN m.key='self:rule' THEN 0 WHEN m.kind='self' THEN 1 ELSE 2 END,m.key,p.position`, string(owner), organize.RuleVersion, comparisonBlockSize, version)
 	if err != nil {
 		return nil, err
@@ -85,41 +90,134 @@ func ComparisonPlanTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version i
 	for _, g := range groups {
 		list := blockIDs[g.Key]
 		for i, a := range list {
-			for _, b := range list[i:] {
-				batch := ComparisonBatch{Rule: version, Group: g, A: a, B: b, Memories: append([]CompareMemory{}, blocks[g.Key][a]...)}
-				if a != b {
-					batch.Memories = append(batch.Memories, blocks[g.Key][b]...)
-				}
-				if len(batch.Memories) < 2 {
+			for j, b := range list[i:] {
+				// Avoid O(B^2) cross-month empty comparisons on broad top-level
+				// areas (e.g. 885-claim "学业"): compare intra-block and adjacent
+				// time blocks linearly; cross-month matches in broad areas are
+				// covered by fine-grained topic/project/person groups plus
+				// semantic neighbor buckets below.
+				if g.Kind == "area" && j > 1 {
 					continue
 				}
-				sort.SliceStable(batch.Memories, func(i, j int) bool {
-					a, b := batch.Memories[i], batch.Memories[j]
-					if a.ExpressedAt == nil {
-						return b.ExpressedAt != nil
-					}
-					if b.ExpressedAt == nil {
-						return false
-					}
-					if !a.ExpressedAt.Equal(*b.ExpressedAt) {
-						return a.ExpressedAt.Before(*b.ExpressedAt)
-					}
-					return a.Ref.ID < b.Ref.ID
-				})
-				if len(batch.Memories) < 2 {
-					continue
+				batch := buildComparisonBatch(version, g, a, b, blocks[g.Key][a], blocks[g.Key][b])
+				if batch != nil {
+					out = append(out, *batch)
 				}
-				for i := range batch.Memories {
-					batch.Memories[i].N = i + 1
-					batch.Refs = append(batch.Refs, batch.Memories[i].Ref)
-				}
-				hash := sha256.Sum256(kernel.JSON([]any{batch.Refs, batch.Memories}))
-				batch.Fingerprint = fmt.Sprintf("%x", hash)
-				out = append(out, batch)
 			}
+		}
+		if g.Kind == "area" && len(list) > 2 {
+			semBatches, err := areaSemanticBatchesTx(ctx, tx, owner, version, g, blocks[g.Key])
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, semBatches...)
 		}
 	}
 	return out, nil
+}
+
+func buildComparisonBatch(version int, g CompareGroup, a, b int64, listA, listB []CompareMemory) *ComparisonBatch {
+	batch := ComparisonBatch{Rule: version, Group: g, A: a, B: b, Memories: append([]CompareMemory{}, listA...)}
+	if a != b {
+		batch.Memories = append(batch.Memories, listB...)
+	}
+	if len(batch.Memories) < 2 {
+		return nil
+	}
+	sort.SliceStable(batch.Memories, func(i, j int) bool {
+		x, y := batch.Memories[i], batch.Memories[j]
+		if x.ExpressedAt == nil {
+			return y.ExpressedAt != nil
+		}
+		if y.ExpressedAt == nil {
+			return false
+		}
+		if !x.ExpressedAt.Equal(*y.ExpressedAt) {
+			return x.ExpressedAt.Before(*y.ExpressedAt)
+		}
+		return x.Ref.ID < y.Ref.ID
+	})
+	for i := range batch.Memories {
+		batch.Memories[i].N = i + 1
+		batch.Refs = append(batch.Refs, batch.Memories[i].Ref)
+	}
+	hash := sha256.Sum256(kernel.JSON([]any{batch.Refs, batch.Memories}))
+	batch.Fingerprint = fmt.Sprintf("%x", hash)
+	return &batch
+}
+
+// areaSemanticBatchesTx builds bounded cross-block semantic neighbor batches
+// for broad top-level areas using existing claim embeddings, capturing genuine
+// cross-month duplicates or state progressions in O(N) instead of O(B^2).
+func areaSemanticBatchesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version int, g CompareGroup, byBlock map[int64][]CompareMemory) ([]ComparisonBatch, error) {
+	byID := map[memory.ID]CompareMemory{}
+	blockOf := map[memory.ID]int64{}
+	ids := make([]string, 0, len(byBlock)*comparisonBlockSize)
+	for blk, ms := range byBlock {
+		for _, m := range ms {
+			byID[m.Ref.ID] = m
+			blockOf[m.Ref.ID] = blk
+			ids = append(ids, string(m.Ref.ID))
+		}
+	}
+	if len(ids) < 2 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `
+WITH area_emb AS (
+	SELECT DISTINCT ON (e.record_id) e.record_id, e.model, e.dimensions, e.embedding
+	FROM embeddings e
+	JOIN memory_records r ON (r.owner_id, r.id, r.version) = (e.owner_id, e.record_id, e.record_version)
+	WHERE e.owner_id = $1 AND e.record_id = ANY($2::uuid[]) AND r.state = 'active'
+	ORDER BY e.record_id, e.model
+)
+SELECT a.record_id::text, b.record_id::text
+FROM area_emb a
+JOIN area_emb b ON a.model = b.model AND a.dimensions = b.dimensions AND a.record_id < b.record_id
+WHERE (a.embedding <=> b.embedding) < $3
+ORDER BY (a.embedding <=> b.embedding) ASC, a.record_id, b.record_id
+LIMIT 400`, string(owner), ids, areaSemanticMaxDistance)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	// Collect claims that have a high-similarity semantic neighbor in a
+	// non-adjacent block (|blkA - blkB| > 1).
+	seen := map[memory.ID]bool{}
+	clustered := []CompareMemory{}
+	for rows.Next() {
+		var aID, bID memory.ID
+		if err := rows.Scan(&aID, &bID); err != nil {
+			return nil, err
+		}
+		diff := blockOf[aID] - blockOf[bID]
+		if diff >= -1 && diff <= 1 {
+			continue
+		}
+		for _, id := range []memory.ID{aID, bID} {
+			if !seen[id] {
+				if m, ok := byID[id]; ok {
+					seen[id] = true
+					clustered = append(clustered, m)
+				}
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if len(clustered) < 2 {
+		return nil, nil
+	}
+	batches := []ComparisonBatch{}
+	for idx, start := 0, 0; start < len(clustered); idx, start = idx+1, start+comparison.BatchLimit {
+		end := min(start+comparison.BatchLimit, len(clustered))
+		if b := buildComparisonBatch(version, g, -1, int64(idx+1), clustered[start:end], nil); b != nil {
+			batches = append(batches, *b)
+		}
+	}
+	return batches, nil
 }
 
 func nextComparisonBatchTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version int) (*ComparisonBatch, error) {
@@ -169,7 +267,7 @@ func nextComparisonBatchTx(ctx context.Context, tx pgx.Tx, owner memory.ID, vers
 		}
 	}
 	rows, err = tx.Query(ctx, `SELECT m.key,m.claim_id::text,m.claim_version FROM status_current_members m
- JOIN claims cl ON(cl.owner_id,cl.id)=(m.owner_id,m.claim_id) WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeRequiredSQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+``, string(owner), organize.RuleVersion)
+ JOIN claims cl ON(cl.owner_id,cl.id)=(m.owner_id,m.claim_id) WHERE m.owner_id=$1 AND cl.organized>=`+kernel.OrganizeComparisonReadySQL("(SELECT ov.category FROM claim_revisions ov WHERE (ov.owner_id,ov.claim_id,ov.version)=(m.owner_id,m.claim_id,m.claim_version))", "$2")+``, string(owner), organize.RuleVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -215,10 +313,20 @@ func writeComparisonReceiptTx(ctx context.Context, tx pgx.Tx, owner memory.ID, v
 		var attempts int
 		if err := tx.QueryRow(ctx, `INSERT INTO memory_comparison_batches(owner_id,group_key,block_a,block_b,fingerprint,rule,attempts,retry_after)
  VALUES($1,$2,$3,$4,$5,$6,1,now()+interval '1 minute')
- ON CONFLICT(owner_id,group_key,block_a,block_b) DO UPDATE SET fingerprint=excluded.fingerprint,rule=excluded.rule,attempts=memory_comparison_batches.attempts+1,completed_at=NULL RETURNING attempts`, string(owner), b.Group.Key, b.A, b.B, b.Fingerprint, version).Scan(&attempts); err != nil {
+ ON CONFLICT(owner_id,group_key,block_a,block_b) DO UPDATE SET fingerprint=excluded.fingerprint,rule=excluded.rule,
+ attempts=CASE WHEN memory_comparison_batches.fingerprint=excluded.fingerprint THEN memory_comparison_batches.attempts+1 ELSE 1 END,
+ completed_at=NULL RETURNING attempts`, string(owner), b.Group.Key, b.A, b.B, b.Fingerprint, version).Scan(&attempts); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, "UPDATE memory_comparison_batches SET retry_after=clock_timestamp()+$5*interval '1 second' WHERE owner_id=$1 AND group_key=$2 AND block_a=$3 AND block_b=$4", string(owner), b.Group.Key, b.A, b.B, kernel.RetryDelay(attempts).Seconds())
+		delay := kernel.RetryDelay(attempts)
+		if attempts >= comparisonCircuitThreshold {
+			extra := min(attempts-comparisonCircuitThreshold+1, 7)
+			delay = time.Duration(extra) * comparisonCircuitPause
+			if err := kernel.StageEvent(ctx, tx, owner, comparison.Stage, "deferred", "compare_circuit_open", 1); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, "UPDATE memory_comparison_batches SET retry_after=clock_timestamp()+$5*interval '1 second' WHERE owner_id=$1 AND group_key=$2 AND block_a=$3 AND block_b=$4", string(owner), b.Group.Key, b.A, b.B, delay.Seconds())
 		return err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO memory_comparison_batches(owner_id,group_key,block_a,block_b,fingerprint,rule,completed_at)

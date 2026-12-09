@@ -61,14 +61,19 @@ func AnswerRequest(owner memory.ID, token string, snapshot Snapshot) modelcall.R
 }
 
 // SelfcheckRequest is the request of the call that checks the draft of a run.
+// It reuses the exact same system instructions as AnswerRequest and appends the
+// self-check directive after run.Brief so the entire system + brief prefix hits
+// prompt cache across OpenAI, Codex, and Anthropic.
 func SelfcheckRequest(owner memory.ID, token string, run workspace.Run, draft string) modelcall.Request {
-	input := SelfcheckInput(run.Brief, draft)
+	baseInstruction, _ := Instructions(run.Kind)
+	input := SelfcheckPrompt(run.Brief, draft)
 	return modelcall.Request{
 		OwnerID: owner, ExecutionID: memory.ID(run.ID), RootExecutionID: memory.ID(run.ID),
 		Function: "deputy", Stage: "selfcheck", ProviderID: run.AgentID,
-		Instructions: prompts.Must("deputy-selfcheck"), ContextBuilderVersion: "deputy-selfcheck-v1",
+		Instructions: prompts.SharedPrefix("deputy-selfcheck", baseInstruction.Name()), ContextBuilderVersion: "deputy-selfcheck-v1",
 		Prompt: asJSON(map[string]string{"rawPrompt": input}), ModelInput: input,
-		Refs: run.ContextVersions,
+		CachePrefixBytes: len(run.Brief),
+		Refs:             run.ContextVersions,
 		Policy: modelcall.InteractivePolicy{
 			Kind: "deputy", Token: token, Origin: run.CreatedAt,
 			AgentID: run.AgentID, ThingID: run.ThingID,

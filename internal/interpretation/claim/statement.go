@@ -33,6 +33,7 @@ type Statement struct {
 	EventPrecision  string
 	Text            string
 	Nature          string
+	MemoryLayer     string
 	ProjectID       string
 	Subject         string
 	Predicate       string
@@ -57,6 +58,9 @@ func Normalize(in Statement) (Statement, error) {
 	}
 	if !oneOf(in.Nature, "fact", "preference", "intention", "plan", "decision") {
 		return in, memory.ErrInvalid
+	}
+	if !oneOf(in.MemoryLayer, "semantic", "episodic", "reference") {
+		in.MemoryLayer = "semantic"
 	}
 	if in.Subject == "" {
 		in.Subject = "未解析主体"

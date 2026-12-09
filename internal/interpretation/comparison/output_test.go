@@ -52,3 +52,16 @@ func TestCompareGraphRejectsCyclesResolvesChainsAndProtectsRows(t *testing.T) {
 		t.Fatal("changed intermediate accepted", got)
 	}
 }
+
+func TestCompareOutputParsesEpisodeFoldAndProtectsShieldedMembers(t *testing.T) {
+	edges, ok := ParseOutput(`{"duplicates":[],"superseded":[],"folded":[{"keep":3,"members":[1,2,3]}]}`, 3)
+	want := []Edge{{Old: 1, New: 3, Kind: "folded"}, {Old: 2, New: 3, Kind: "folded"}}
+	if !ok || !reflect.DeepEqual(edges, want) {
+		t.Fatalf("edges=%+v ok=%v", edges, ok)
+	}
+	eligible := map[int]bool{1: true, 2: true, 3: true}
+	resolved := ResolveEdges(edges, eligible, map[int]bool{2: true})
+	if len(resolved) != 1 || resolved[0] != (Edge{Old: 1, New: 3, Kind: "folded"}) {
+		t.Fatalf("protected member must not be folded: %+v", resolved)
+	}
+}

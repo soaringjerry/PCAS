@@ -2,6 +2,7 @@ package interpstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -355,6 +356,82 @@ func (u organizeUnit) Label(ctx context.Context, ref memory.Ref, category string
 	return err
 }
 
+func (u organizeUnit) SetLayer(ctx context.Context, ref memory.Ref, layer string) error {
+	if !organize.ValidMemoryLayer(layer) {
+		return nil
+	}
+	var supported bool
+	if err := u.tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='claim_revisions'::regclass AND attname='memory_layer' AND NOT attisdropped)").Scan(&supported); err != nil || !supported {
+		return err
+	}
+	_, err := u.tx.Exec(ctx, "UPDATE claim_revisions SET memory_layer=$4 WHERE owner_id=$1 AND claim_id=$2 AND version=$3", u.owner(), string(ref.ID), ref.Version, layer)
+	return err
+}
+
+func (u organizeUnit) RetireNoise(ctx context.Context, ref memory.Ref, reason string, version int) (bool, error) {
+	// Re-verify all three protection shields inside the locked transaction:
+	// never auto-retire confirmed, owner-edited, pinned, repeated, or
+	// previously restored memories.
+	var protected bool
+	err := u.tx.QueryRow(ctx, `SELECT
+		c.confirmation='confirmed'
+		OR EXISTS(SELECT 1 FROM record_versions ed WHERE ed.owner_id=r.owner_id AND ed.record_id=r.id AND ed.version>1 AND ed.actor='user')
+		OR EXISTS(SELECT 1 FROM activity a WHERE a.owner_id=r.owner_id AND a.record_id=r.id AND a.pinned)
+		OR EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=r.owner_id AND ue.record_id=r.id AND ue.kind IN ('user_mention','confirmation','adoption'))
+		OR EXISTS(SELECT 1 FROM background_markers bm WHERE bm.owner_id=r.owner_id AND bm.record_id=r.id AND bm.stage LIKE 'memory.organize:%:restored:%')
+		OR (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text)) FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=r.owner_id AND e.target_id=r.id AND e.target_version=r.version AND e.stance='supports')>=2
+	 FROM memory_records r
+	 JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+	 WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3`, u.owner(), string(ref.ID), ref.Version).Scan(&protected)
+	if err != nil || protected {
+		return false, err
+	}
+	var hasReasonCol bool
+	if err := u.tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='claims'::regclass AND attname='retired_reason' AND NOT attisdropped)").Scan(&hasReasonCol); err != nil || !hasReasonCol {
+		return false, err
+	}
+	type snapshot struct {
+		Retired  string     `json:"retired"`
+		Reason   string     `json:"reason,omitempty"`
+		By       *string    `json:"by"`
+		At       *time.Time `json:"at"`
+		Compared int        `json:"compared"`
+		Version  int        `json:"version"`
+	}
+	var before snapshot
+	if err := u.tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
+	 FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+	 WHERE cl.owner_id=$1 AND cl.id=$2`, u.owner(), string(ref.ID)).Scan(&before.Retired, &before.Reason, &before.By, &before.At, &before.Compared, &before.Version); err != nil {
+		return false, err
+	}
+	if before.Retired != "" {
+		return false, nil
+	}
+	if _, err := u.tx.Exec(ctx, `UPDATE claims SET retired='noise',retired_reason=$3,retired_by=NULL,retired_at=now() WHERE owner_id=$1 AND id=$2`, u.owner(), string(ref.ID), reason); err != nil {
+		return false, err
+	}
+	if _, err := u.tx.Exec(ctx, `DELETE FROM deadlines WHERE owner_id=$1 AND claim_id=$2`, u.owner(), string(ref.ID)); err != nil {
+		return false, err
+	}
+	if _, err := u.tx.Exec(ctx, `DELETE FROM assistant_requirements WHERE owner_id=$1 AND claim_id=$2`, u.owner(), string(ref.ID)); err != nil {
+		return false, err
+	}
+	var after snapshot
+	if err := u.tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
+	 FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+	 WHERE cl.owner_id=$1 AND cl.id=$2`, u.owner(), string(ref.ID)).Scan(&after.Retired, &after.Reason, &after.By, &after.At, &after.Compared, &after.Version); err != nil {
+		return false, err
+	}
+	afterHash := fmt.Sprintf("%x", sha256.Sum256(kernel.JSON(after)))
+	actionID := string(memory.NewID())
+	changes := kernel.JSON([]map[string]any{{"table": "claim_retirement", "id": string(ref.ID), "before": before, "afterHash": afterHash, "rule": version}})
+	summary := organize.HygieneSummary(reason)
+	if _, err := u.tx.Exec(ctx, "INSERT INTO action_log(owner_id,id,source,summary,changes) VALUES($1,$2,'background_tidy',$3,$4)", u.owner(), actionID, summary, changes); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 func (u organizeUnit) SetGroups(ctx context.Context, ref memory.Ref, groups []organize.Group) error {
 	if _, err := u.tx.Exec(ctx, "DELETE FROM claim_mentions WHERE owner_id=$1 AND claim_id=$2 AND claim_version=$3 AND role IN('project','topic','area')", u.owner(), string(ref.ID), ref.Version); err != nil {
 		return err
@@ -487,8 +564,9 @@ func enrichOrganizeContextTx(ctx context.Context, tx pgx.Tx, owner memory.ID, me
 		idxByClaim[id] = i
 	}
 	rows, err := tx.Query(ctx, `
-SELECT DISTINCT ON (e.target_id) e.target_id::text, coalesce(sv.title, ''), coalesce(sc.conversation_key, '')
+SELECT DISTINCT ON (e.target_id) e.target_id::text, coalesce(sv.title, ''), coalesce(sc.conversation_key, ''), coalesce(s.connector, '')
 FROM evidence e
+LEFT JOIN sources s ON (s.owner_id, s.id) = (e.owner_id, e.source_id)
 LEFT JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (e.owner_id, e.source_id, e.source_version)
 LEFT JOIN source_contexts sc ON (sc.owner_id, sc.source_id, sc.source_version) = (e.owner_id, e.source_id, e.source_version)
 WHERE e.owner_id = $1 AND e.target_id = ANY($2::uuid[])
@@ -500,13 +578,18 @@ ORDER BY e.target_id, (coalesce(sc.conversation_key, '') = ''), e.id`, string(ow
 	convKeys := []string{}
 	seenConv := map[string]bool{}
 	for rows.Next() {
-		var cid, title, ckey string
-		if err := rows.Scan(&cid, &title, &ckey); err != nil {
+		var cid, title, ckey, connector string
+		if err := rows.Scan(&cid, &title, &ckey, &connector); err != nil {
 			rows.Close()
 			return err
 		}
-		if idx, ok := idxByClaim[cid]; ok && strings.TrimSpace(title) != "" {
-			memories[idx].SourceTitle = strings.TrimSpace(title)
+		if idx, ok := idxByClaim[cid]; ok {
+			if strings.TrimSpace(title) != "" {
+				memories[idx].SourceTitle = strings.TrimSpace(title)
+			}
+			if strings.TrimSpace(connector) != "" {
+				memories[idx].SourceConnector = strings.TrimSpace(connector)
+			}
 		}
 		if ckey != "" {
 			convByClaim[cid] = ckey
@@ -521,6 +604,39 @@ ORDER BY e.target_id, (coalesce(sc.conversation_key, '') = ''), e.id`, string(ow
 		return err
 	}
 	rows.Close()
+
+	// Populate protection shields so the model and Apply know which claims are
+	// owner-confirmed, edited, pinned, user-adopted, repeated, or user-restored.
+	protRows, err := tx.Query(ctx, `
+SELECT r.id::text,
+	(c.confirmation='confirmed'
+	 OR EXISTS(SELECT 1 FROM record_versions ed WHERE ed.owner_id=r.owner_id AND ed.record_id=r.id AND ed.version>1 AND ed.actor='user')
+	 OR EXISTS(SELECT 1 FROM activity a WHERE a.owner_id=r.owner_id AND a.record_id=r.id AND a.pinned)
+	 OR EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=r.owner_id AND ue.record_id=r.id AND ue.kind IN ('user_mention','confirmation','adoption'))
+	 OR EXISTS(SELECT 1 FROM background_markers bm WHERE bm.owner_id=r.owner_id AND bm.record_id=r.id AND bm.stage LIKE 'memory.organize:%:restored:%')
+	 OR (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text)) FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=r.owner_id AND e.target_id=r.id AND e.target_version=r.version AND e.stance='supports')>=2)
+FROM memory_records r
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[])`, string(owner), claimIDs)
+	if err != nil {
+		return err
+	}
+	for protRows.Next() {
+		var cid string
+		var prot bool
+		if err := protRows.Scan(&cid, &prot); err != nil {
+			protRows.Close()
+			return err
+		}
+		if idx, ok := idxByClaim[cid]; ok {
+			memories[idx].Protected = prot
+		}
+	}
+	if err := protRows.Err(); err != nil {
+		protRows.Close()
+		return err
+	}
+	protRows.Close()
 
 	if len(convKeys) == 0 {
 		return nil

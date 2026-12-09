@@ -12,6 +12,11 @@ import (
 type GenerationMode struct {
 	Search bool
 	Schema json.RawMessage
+	// CachePrefixBytes marks the byte boundary separating the stable prefix
+	// from the per-turn dynamic tail of the user prompt. Providers that require
+	// explicit cache breakpoints (Anthropic) emit a cache_control block at this
+	// split; other providers receive the single prompt string untouched.
+	CachePrefixBytes int
 }
 
 var ErrUnsupportedCapability = errors.New("provider_capability_unsupported")

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -194,7 +195,43 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, out)
 	}))
-	mux.HandleFunc("POST /v1/models/search/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	mux.HandleFunc("POST /v1/models/search/providers", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in ai.SearchConfig
+		if !decode(w, r, &in) {
+			return
+		}
+		out, err := s.options.Models.UpsertSearchProvider(in)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("DELETE /v1/models/search/providers/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		out, err := s.options.Models.DeleteSearchProvider(r.PathValue("id"))
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("POST /v1/models/search/providers/{id}/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {
 			s.fail(w, memory.ErrForbidden)
 			return
@@ -206,11 +243,48 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		var in struct {
 			Query string `json:"query"`
 		}
+		if r.Body != nil && r.ContentLength != 0 {
+			if !decode(w, r, &in) {
+				return
+			}
+		}
+		if in.Query == "" {
+			in.Query = "OpenAI"
+		}
+		hits, name, latencyMs, err := s.options.Models.TestSearchProvider(r.Context(), r.PathValue("id"), in.Query, 3)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, map[string]any{"ok": true, "provider": name, "latency_ms": latencyMs, "count": len(hits), "hits": hits})
+	}))
+	mux.HandleFunc("POST /v1/models/search/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var in struct {
+			ID    string `json:"id"`
+			Query string `json:"query"`
+		}
 		if !decode(w, r, &in) {
 			return
 		}
 		if in.Query == "" {
 			in.Query = "OpenAI"
+		}
+		if strings.TrimSpace(in.ID) != "" {
+			hits, name, latencyMs, err := s.options.Models.TestSearchProvider(r.Context(), in.ID, in.Query, 3)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			writeJSON(w, 200, map[string]any{"ok": true, "provider": name, "latency_ms": latencyMs, "count": len(hits), "hits": hits})
+			return
 		}
 		hits, err := s.options.Models.WebSearch(r.Context(), in.Query, 3)
 		if err != nil {

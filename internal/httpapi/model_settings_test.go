@@ -33,6 +33,12 @@ func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
 		{"PUT", "/v1/models/search", `{"provider":"tavily","base_url":"https://api.tavily.com/search","api_key":"SECRET_VALUE","enabled":true}`, true, 200},
 		{"GET", "/v1/models/search", "", true, 200},
 		{"POST", "/v1/models/search/test", `{"query":"test"}`, false, 403},
+		{"POST", "/v1/models/search/providers", `{"provider":"parallel","base_url":"https://api.parallel.ai/v1/search","api_key":"SECRET_VALUE","enabled":true}`, false, 403},
+		{"POST", "/v1/models/search/providers", `{"provider":"parallel","base_url":"https://api.parallel.ai/v1/search","api_key":"SECRET_VALUE","enabled":true}`, true, 200},
+		{"POST", "/v1/models/search/providers/parallel/test", `{"query":"test"}`, false, 403},
+		{"DELETE", "/v1/models/search/providers/parallel", "", false, 403},
+		{"DELETE", "/v1/models/search/providers/parallel", "", true, 200},
+		{"DELETE", "/v1/models/search/providers/nonexistent", "", true, 404},
 		{"POST", "/v1/models/pool/openai-api/test", `{}`, false, 403},
 		{"POST", "/v1/models/pool/nonexistent-model/test", `{}`, true, 404},
 	} {

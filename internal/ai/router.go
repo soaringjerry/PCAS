@@ -403,8 +403,11 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	if req.RequireUncensored {
 		filter(func(p Provider) bool { return p.Uncensored || p.Local })
 	}
+	hasExtSearch := r.HasExternalWebSearch()
 	if req.RequireSearch {
-		filter(func(p Provider) bool { return p.Search || p.Protocol == "codex" })
+		filter(func(p Provider) bool {
+			return p.Search || p.Protocol == "codex" || (hasExtSearch && p.Protocol != "siwc")
+		})
 	}
 	if req.RequireVision {
 		filter(func(p Provider) bool {

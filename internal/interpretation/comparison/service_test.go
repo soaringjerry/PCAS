@@ -18,6 +18,7 @@ type fake struct {
 	saved             json.RawMessage
 	output            string
 	calls             int
+	lastModelInput    string
 	edges             []Edge
 	valid             *bool
 	log               []string
@@ -49,7 +50,7 @@ func (f *fake) NextBatch(context.Context, worker.Job, int) (json.RawMessage, []m
 	if f.noBatch {
 		return nil, nil, false, nil
 	}
-	return json.RawMessage(`{"rule":2,"memories":[{"n":1},{"n":2},{"n":3}],"refs":[{"id":"a"},{"id":"b"},{"id":"c"}]}`), nil, true, nil
+	return json.RawMessage(`{"rule":2,"fingerprint":"deadbeef123456","memories":[{"n":1},{"n":2},{"n":3}],"refs":[{"id":"a"},{"id":"b"},{"id":"c"}]}`), nil, true, nil
 }
 func (f *fake) Apply(_ context.Context, _ worker.Job, _ json.RawMessage, edges []Edge, valid bool) error {
 	f.edges, f.valid = edges, &valid
@@ -57,11 +58,12 @@ func (f *fake) Apply(_ context.Context, _ worker.Job, _ json.RawMessage, edges [
 	return nil
 }
 func (f *fake) HasSavedResult(context.Context, worker.Job) (bool, error) { return f.saved != nil, nil }
-func (f *fake) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ prompts.Definition, _ string, record json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
+func (f *fake) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ prompts.Definition, modelInput string, record json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
 	if f.saved != nil {
 		return f.saved, f.output, nil
 	}
 	f.calls++
+	f.lastModelInput = modelInput
 	return record, f.output, nil
 }
 
@@ -76,6 +78,16 @@ func TestComparisonAppliesTheAcceptedEdgesAndQueuesTheNextBatch(t *testing.T) {
 	}
 	if f.calls != 1 || f.valid == nil || !*f.valid || !reflect.DeepEqual(f.edges, []Edge{{Old: 2, New: 1, Kind: "duplicate"}}) || !reflect.DeepEqual(f.log, []string{"applied", "rescheduled", "released"}) {
 		t.Fatal(f.calls, f.edges, f.log)
+	}
+	var sent map[string]any
+	if err := json.Unmarshal([]byte(f.lastModelInput), &sent); err != nil {
+		t.Fatalf("modelInput was not JSON: %q %v", f.lastModelInput, err)
+	}
+	if _, hasRefs := sent["refs"]; hasRefs {
+		t.Fatalf("modelInput leaked refs: %s", f.lastModelInput)
+	}
+	if _, hasFP := sent["fingerprint"]; hasFP {
+		t.Fatalf("modelInput leaked fingerprint: %s", f.lastModelInput)
 	}
 }
 

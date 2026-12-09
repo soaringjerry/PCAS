@@ -71,6 +71,13 @@ type WorkspaceView struct {
 // holds, for each project whose goal and evidence were cut, the count of
 // characters that were left out. The caller records each count.
 func RenderWorkspace(v WorkspaceView) (text string, clipped []int) {
+	stable, clipped := RenderWorkspaceStable(v)
+	return stable + RenderWorkspaceHistory(v), clipped
+}
+
+// RenderWorkspaceStable writes the session-stable workspace portion (L2):
+// city/timezone, projects (P*), open tasks (T*), and ideas (I*).
+func RenderWorkspaceStable(v WorkspaceView) (text string, clipped []int) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "用户所在城市：%s\n时区：%s\n\n项目列表：\n", v.City, v.Location)
 	projectNames := map[string]string{}
@@ -103,6 +110,13 @@ func RenderWorkspace(v WorkspaceView) (text string, clipped []int) {
 	for i, t := range v.Ideas {
 		fmt.Fprintf(&out, "I%d：%s（%s）\n", i+1, t.Title, t.Status)
 	}
+	return out.String(), clipped
+}
+
+// RenderWorkspaceHistory writes the append-only conversation layer (L3):
+// conversation turns and recent items (R*).
+func RenderWorkspaceHistory(v WorkspaceView) string {
+	var out strings.Builder
 	fmt.Fprintln(&out, "\n本对话历史：")
 	for _, t := range v.History {
 		reply := t.Reply
@@ -129,7 +143,7 @@ func RenderWorkspace(v WorkspaceView) (text string, clipped []int) {
 	for i, t := range v.Recent {
 		fmt.Fprintf(&out, "R%d：%s（%s；截止 %s）\n", i+1, t.Title, t.Status, t.Due)
 	}
-	return out.String(), clipped
+	return out.String()
 }
 
 // Notes is the free text of an item: the body of an idea, the goal of a

@@ -39,6 +39,14 @@ func (s *applyStore) Label(_ context.Context, ref memory.Ref, category string, _
 	s.log = append(s.log, "label "+string(ref.ID)+" "+category)
 	return nil
 }
+func (s *applyStore) SetLayer(_ context.Context, ref memory.Ref, layer string) error {
+	s.log = append(s.log, "layer "+string(ref.ID)+" "+layer)
+	return nil
+}
+func (s *applyStore) RetireNoise(_ context.Context, ref memory.Ref, reason string, _ int) (bool, error) {
+	s.log = append(s.log, "retire "+string(ref.ID)+" "+reason)
+	return true, nil
+}
 func (s *applyStore) SetGroups(context.Context, memory.Ref, []Group) error { return nil }
 func (s *applyStore) Dates(context.Context, Memory, []Deadline, string) (int, error) {
 	return s.withdrawn, nil
@@ -63,8 +71,38 @@ func TestABatchLabelsCurrentStatementsAndDefersTheOnesWithoutAnAnswer(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"label a taste", "success reorganize_requirements_withdrawn 1", "organized a", "defer b", "failure organize_invalid_output 1", "finish"}
+	want := []string{"label a taste", "layer a semantic", "success reorganize_requirements_withdrawn 1", "organized a", "defer b", "failure organize_invalid_output 1", "finish"}
 	if !reflect.DeepEqual(s.log, want) || len(applied.Deferred) != 1 || applied.Deferred[0] != "b" {
 		t.Fatalf("%q %v", s.log, applied)
+	}
+}
+
+func TestHygieneRetiresUnprotectedNoiseAndShieldsProtectedMemories(t *testing.T) {
+	s := &applyStore{stale: map[memory.ID]bool{}}
+	tr := true
+	result := Result{
+		Version: 4,
+		Memories: []Memory{
+			{N: 1, Ref: memory.Ref{ID: "noise"}, Protected: false},
+			{N: 2, Ref: memory.Ref{ID: "shielded"}, Protected: true},
+			{N: 3, Ref: memory.Ref{ID: "refnote"}, Protected: false},
+		},
+		Items: map[int]Item{
+			1: {Category: "other_person", Durable: &tr, MemoryLayer: "episodic", Hygiene: "noise_third_party"},
+			2: {Category: "other_person", Durable: &tr, MemoryLayer: "semantic", Hygiene: "noise_third_party"},
+			3: {Category: "unknown", Durable: &tr, MemoryLayer: "reference", Hygiene: "keep"},
+		},
+	}
+	if _, err := Apply(context.Background(), s, result); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"label noise other_person", "layer noise episodic", "retire noise noise_third_party", "success organize_hygiene_retired 1", "organized noise",
+		"label shielded other_person", "layer shielded semantic", "organized shielded",
+		"label refnote unknown", "layer refnote reference", "organized refnote",
+		"finish",
+	}
+	if !reflect.DeepEqual(s.log, want) {
+		t.Fatalf("got %q\nwant %q", s.log, want)
 	}
 }

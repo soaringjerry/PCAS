@@ -42,6 +42,12 @@ type Memories struct {
 // that the answer and the actions use.
 type RenderedMemories struct {
 	Text string
+	// StableText holds the L1/L2 prefix-cache-friendly portion (rules,
+	// handovers, merged deadlines, resident directory).
+	StableText string
+	// DynamicText holds the L4 per-turn dynamic portion (candidate fine-grained
+	// groups, supplemental recalled memories, coverage notes).
+	DynamicText string
 	// Sent are the memories that the turn showed, by their alias M1, M2, and so on.
 	Sent map[string]workspace.Memory
 	// Claims are the shown memories in the order of their aliases.
@@ -54,33 +60,41 @@ func claim(alias string, m workspace.Memory) contextbuilder.Claim {
 }
 
 // RenderMemories writes the memory part of the model input. With current
-// state it writes the handover, the requirements, the dates, and the selected
-// memories. Without it, it writes the recalled memories with their source
-// labels. A memory gets one alias, also when it occurs twice.
+// state it writes the rules, handovers, dates, resident directory (L1/L2),
+// and the dynamic candidate groups and supplemental memories (L4). Without it,
+// it writes the recalled memories with their source labels. A memory gets one
+// alias, also when it occurs twice.
 func RenderMemories(in Memories) RenderedMemories {
-	var out strings.Builder
 	r := RenderedMemories{Sent: map[string]workspace.Memory{}}
 	u, loc := in.Use, in.Location
 	if u.Ready || u.ProjectHandover != nil || len(u.Rules) > 0 || len(u.Deadlines) > 0 {
-		contextbuilder.WriteUse(&out, u, loc, func(m workspace.Memory) {
-			alias := ""
-			for k, v := range r.Sent {
-				if v.ID == m.ID {
-					alias = k
-					break
+		var stable, dynamic strings.Builder
+		writeTo := func(dst *strings.Builder) func(workspace.Memory) {
+			return func(m workspace.Memory) {
+				alias := ""
+				for k, v := range r.Sent {
+					if v.ID == m.ID {
+						alias = k
+						break
+					}
 				}
+				if alias == "" {
+					alias = fmt.Sprintf("M%d", len(r.Sent)+1)
+					r.Sent[alias] = m
+					r.Claims = append(r.Claims, claim(alias, m))
+				}
+				fmt.Fprintf(dst, "[%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
 			}
-			if alias == "" {
-				alias = fmt.Sprintf("M%d", len(r.Sent)+1)
-				r.Sent[alias] = m
-				r.Claims = append(r.Claims, claim(alias, m))
-			}
-			fmt.Fprintf(&out, "[%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
-		})
+		}
+		contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
+		contextbuilder.WriteUseDynamic(&dynamic, u, loc, writeTo(&dynamic))
 		r.Dependencies = append(r.Dependencies, u.Dependencies...)
-		r.Text = out.String()
+		r.StableText = stable.String()
+		r.DynamicText = dynamic.String()
+		r.Text = r.StableText + r.DynamicText
 		return r
 	}
+	var out strings.Builder
 	fmt.Fprintln(&out, "\n召回的记忆（引用短别名）：")
 	if in.TimeRelaxed {
 		fmt.Fprintln(&out, contextbuilder.RecallTimeRelaxed)
@@ -103,7 +117,8 @@ func RenderMemories(in Memories) RenderedMemories {
 	if len(r.Sent) == 0 {
 		fmt.Fprintln(&out, "（没有）")
 	}
-	r.Text = out.String()
+	r.DynamicText = out.String()
+	r.Text = r.DynamicText
 	return r
 }
 
@@ -129,15 +144,15 @@ func RenderExcerpts(excerpts []memory.RecallExcerpt, loc *time.Location, sources
 		case "assistant":
 			role = "AI"
 		case "":
-			if oneOf(excerpt.Connector, "desk", "capture", "desk-incomplete") {
+			if oneOf(excerpt.Connector, "desk", "capture", "telegram", "desk-incomplete") {
 				role = "用户"
 			}
 		}
 		if role != "" {
 			role = " / " + role
 		}
-		// The prompt's UUID redaction must also be reflected in its cited text.
-		excerpt.Text = HideIdentifiers(excerpt.Text)
+		// The prompt's UUID redaction and long-URL folding must also be reflected in cited text.
+		excerpt.Text = contextbuilder.FoldLongURLs(HideIdentifiers(excerpt.Text))
 		fmt.Fprintf(&out, "[%s / %s / %s %s%s] %s\n", alias, excerpt.Title, label, at.In(loc).Format("2006-01-02"), role, excerpt.Text)
 		sources[alias] = sourceItem(excerpt.ID, excerpt.Version, excerpt.Text, at)
 		deps = append(deps, excerpt.Ref)

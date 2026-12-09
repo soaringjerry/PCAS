@@ -275,7 +275,6 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	if err := u.Overflow(ctx, "delegate_history_bytes", len(historyText)-len(contextbuilder.Tail(historyText, HistoryBytes))); err != nil {
 		return err
 	}
-	brief.WriteString(contextbuilder.Tail(historyText, HistoryBytes))
 	ranked := OrderMemories(memories, recall.Structured, preparedRefs, recall.Memories)
 	tier := u.Tier(ctx)
 	if tier == "" {
@@ -293,6 +292,8 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		run.ProjectHandoverWrittenAt = use.ProjectHandover.WrittenAt
 	}
 	run.MemoryGroups = use.Groups
+	// Static-First, Dynamic-Last: place the stable item/docs/memory prefix
+	// before per-turn conversation history and dynamic source excerpts.
 	memoryStart := brief.Len()
 	if err := u.Overflow(ctx, "memory_char_budget", brief.Memories(use, agent, loc)); err != nil {
 		return err
@@ -300,6 +301,7 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	if use.Ready {
 		run.MemoryContextRange = &[2]int{memoryStart, brief.Len()}
 	}
+	brief.WriteString(contextbuilder.Tail(historyText, HistoryBytes))
 	contextbuilder.OrderExcerpts(excerpts, plan)
 	sources, err := u.Sources(ctx, agent.ID, item.ID, excerpts, historyRequests, sourceSegments, sourceCharacters)
 	if err != nil {

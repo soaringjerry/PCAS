@@ -99,7 +99,7 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 			return err
 		}
 	}
-	record, output, err := s.Generator.GenerateForJob(ctx, job, "compare", prompts.Must("compare"), "", record, refs)
+	record, output, err := s.Generator.GenerateForJob(ctx, job, "compare", prompts.Must("compare"), compareModelInput(record), record, refs)
 	if err != nil {
 		return err
 	}
@@ -131,3 +131,22 @@ const (
 
 // BatchLimit is the count of statements that one comparison plan holds.
 const BatchLimit = 200
+
+// compareModelInput strips persistence-only OCC metadata (UUID refs and batch
+// fingerprint) from the saved record before sending it to the model.
+func compareModelInput(record json.RawMessage) string {
+	if len(record) == 0 {
+		return ""
+	}
+	var payload map[string]json.RawMessage
+	if err := json.Unmarshal(record, &payload); err != nil || payload == nil {
+		return ""
+	}
+	delete(payload, "refs")
+	delete(payload, "fingerprint")
+	stripped, err := json.Marshal(payload)
+	if err != nil {
+		return ""
+	}
+	return string(stripped)
+}

@@ -15,7 +15,7 @@ import (
 // These expressions are also valid in pre-037 migration fixtures. No database
 // functions or changes to the frozen migration are required.
 func CurrentMemorySQL(owner, id string) string {
-	return fmt.Sprintf(`EXISTS(SELECT 1 FROM claims status WHERE status.owner_id=%s AND status.id=%s AND coalesce(to_jsonb(status)->>'retired','') NOT IN ('superseded','duplicate'))`, owner, id)
+	return fmt.Sprintf(`EXISTS(SELECT 1 FROM claims status WHERE status.owner_id=%s AND status.id=%s AND coalesce(to_jsonb(status)->>'retired','') NOT IN ('superseded','duplicate','noise','folded'))`, owner, id)
 }
 func HumanMemorySQL(claim string) string {
 	return fmt.Sprintf(`(%[1]s.acquisition<>'inferred' AND NOT EXISTS(
@@ -113,7 +113,7 @@ func FillMemoryStatusesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, memor
 
 func DependencyMemorySQL(owner, id string) string {
 	return fmt.Sprintf(`EXISTS(SELECT 1 FROM claims status WHERE status.owner_id=%[1]s AND status.id=%[2]s
- AND (coalesce(to_jsonb(status)->>'retired','')='' OR to_jsonb(status)->>'retired'='duplicate' AND EXISTS(
+ AND (coalesce(to_jsonb(status)->>'retired','')='' OR to_jsonb(status)->>'retired' IN ('duplicate','folded') AND EXISTS(
  SELECT 1 FROM claims keeper JOIN memory_records kr ON(kr.owner_id,kr.id)=(keeper.owner_id,keeper.id)
  WHERE keeper.owner_id=status.owner_id AND keeper.id=(to_jsonb(status)->>'retired_by')::uuid AND kr.state='active'
  AND coalesce(to_jsonb(keeper)->>'retired','')='' AND EXISTS(SELECT 1 FROM applicable_claim_versions(status.owner_id,now(),now()) kv WHERE kv.claim_id=keeper.id AND kv.version=kr.version))))`, owner, id)

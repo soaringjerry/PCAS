@@ -170,6 +170,11 @@ func (u rememberUnit) Create(ctx context.Context, in Statement, subject memory.I
 		VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,'initial')`, u.owner(), string(id), string(subject), in.Predicate, value, scopeJSON, in.Nature, in.Acquisition, in.Confirmation); err != nil {
 		return ref, err
 	}
+	if in.MemoryLayer == "episodic" || in.MemoryLayer == "reference" {
+		if _, err := u.tx.Exec(ctx, `UPDATE claim_revisions SET memory_layer=$4 WHERE owner_id=$1 AND claim_id=$2 AND version=1`, u.owner(), string(id), 1, in.MemoryLayer); err != nil {
+			return ref, err
+		}
+	}
 	if err := supplementClaimTx(ctx, u.tx, u.scope.OwnerID, ref, in); err != nil {
 		return ref, err
 	}

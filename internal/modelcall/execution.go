@@ -91,3 +91,20 @@ func Timed(ctx context.Context, purpose string) context.Context {
 	}
 	return ai.WithInvocationObserver(ctx, func(ms int64) { timer.AddModelTime(purpose, ms) })
 }
+
+type cachePrefixKey struct{}
+
+// WithCachePrefix attaches the stable user-prompt prefix byte offset to ctx so
+// child stage calls (such as self-checks) reuse the exact same cache boundary.
+func WithCachePrefix(ctx context.Context, prefixBytes int) context.Context {
+	if prefixBytes <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, cachePrefixKey{}, prefixBytes)
+}
+
+// CachePrefix returns the stable prefix byte offset attached to ctx, or 0.
+func CachePrefix(ctx context.Context) int {
+	n, _ := ctx.Value(cachePrefixKey{}).(int)
+	return n
+}

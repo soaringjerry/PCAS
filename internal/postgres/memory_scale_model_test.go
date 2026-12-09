@@ -109,30 +109,53 @@ func (m *phase26Model) calls(stage string) []phase26Call {
 	}
 	return out
 }
+func (m *phase26Model) resolveCorpusIndex(text string, expressedAt *time.Time, used map[int]bool) (int, bool) {
+	var fallback int
+	hasFallback := false
+	for i, seed := range m.f.Corpus.Memories {
+		if seed.Text != text || used[i] {
+			continue
+		}
+		if expressedAt != nil && seed.SaidAt.UTC().Truncate(time.Second).Equal(expressedAt.UTC().Truncate(time.Second)) {
+			return i, true
+		}
+		if !hasFallback {
+			fallback = i
+			hasFallback = true
+		}
+	}
+	return fallback, hasFallback
+}
 func (m *phase26Model) goldReply(call phase26Call) string {
 	switch call.Stage {
 	case organize.Stage:
 		var prompt struct {
 			Memories []struct {
-				N    int
-				Text string
-			}
-			Refs []memory.Ref
+				N           int        `json:"n"`
+				Text        string     `json:"text"`
+				ExpressedAt *time.Time `json:"expressedAt"`
+			} `json:"memories"`
+			Refs []memory.Ref `json:"refs"`
 		}
 		_ = json.Unmarshal([]byte(call.Prompt), &prompt)
 		index := map[string]int{}
 		for i, id := range m.f.Claims {
 			index[string(id)] = i
 		}
+		used := map[int]bool{}
 		items := []any{}
 		for j, input := range prompt.Memories {
-			if j >= len(prompt.Refs) {
-				continue
+			var i int
+			var ok bool
+			if j < len(prompt.Refs) {
+				i, ok = index[string(prompt.Refs[j].ID)]
+			} else {
+				i, ok = m.resolveCorpusIndex(input.Text, input.ExpressedAt, used)
 			}
-			i, ok := index[string(prompt.Refs[j].ID)]
 			if !ok {
 				continue
 			}
+			used[i] = true
 			seed := m.f.Corpus.Memories[i]
 			deadlines := []any{}
 			for _, d := range m.f.Corpus.Deadlines {
@@ -181,14 +204,22 @@ func (m *phase26Model) goldReply(call phase26Call) string {
 		return string(b)
 	case comparison.Stage:
 		var prompt struct {
-			Memories []struct{ N int }
-			Refs     []memory.Ref
+			Memories []struct {
+				N           int        `json:"n"`
+				Text        string     `json:"text"`
+				ExpressedAt *time.Time `json:"expressedAt"`
+			} `json:"memories"`
+			Refs []memory.Ref `json:"refs"`
 		}
 		_ = json.Unmarshal([]byte(call.Prompt), &prompt)
 		positions := map[memory.ID]int{}
-		for i, r := range prompt.Refs {
-			if i < len(prompt.Memories) {
-				positions[r.ID] = prompt.Memories[i].N
+		used := map[int]bool{}
+		for j, mem := range prompt.Memories {
+			if j < len(prompt.Refs) {
+				positions[prompt.Refs[j].ID] = mem.N
+			} else if idx, ok := m.resolveCorpusIndex(mem.Text, mem.ExpressedAt, used); ok {
+				used[idx] = true
+				positions[m.f.Claims[idx]] = mem.N
 			}
 		}
 		duplicates, superseded := []any{}, []any{}

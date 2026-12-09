@@ -74,11 +74,13 @@ func TestSecretaryModelRetrySharesDeadline(t *testing.T) {
 
 // fakeAsk is the storage and the stage calls of one asking.
 type fakeAsk struct {
-	stale  error
-	answer string
-	fail   error
-	calls  []string
-	usage  modelcall.Usage
+	stale            error
+	answer           string
+	fail             error
+	calls            []string
+	instructions     []string
+	instructionTexts []string
+	usage            modelcall.Usage
 }
 
 func (f *fakeAsk) Agent() workspace.Agent                       { return workspace.Agent{ID: "secretary"} }
@@ -87,8 +89,11 @@ func (f *fakeAsk) VerifyCurrent(context.Context, *Asking) error { return f.stale
 func (f *fakeAsk) Prepared()                                    {}
 func (f *fakeAsk) Reading(time.Duration)                        {}
 func (f *fakeAsk) SetTier(context.Context, string) error        { return nil }
-func (f *fakeAsk) Call(_, _ context.Context, _ memory.Scope, agent, stage string, _ prompts.Definition, prompt string, _ prompts.Schema, usage modelcall.Usage) (ai.Result, error) {
-	f.calls, f.usage = append(f.calls, agent+" "+stage+" "+prompt), usage
+func (f *fakeAsk) Call(_, _ context.Context, _ memory.Scope, agent, stage string, inst prompts.Definition, prompt string, _ prompts.Schema, usage modelcall.Usage) (ai.Result, error) {
+	f.calls = append(f.calls, agent+" "+stage+" "+prompt)
+	f.instructions = append(f.instructions, inst.Name())
+	f.instructionTexts = append(f.instructionTexts, inst.Text())
+	f.usage = usage
 	return ai.Result{Text: f.answer}, f.fail
 }
 
@@ -106,8 +111,11 @@ func TestSelfcheckCanDropAnActionOfTheDraftAndIsRecordedWithTheTurn(t *testing.T
 	if err != nil || len(out.Actions) != 1 || !out.Actions[0].SelfcheckDropped {
 		t.Fatal(err, out)
 	}
-	if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "secretary selfcheck 虚构输入\n待自查的草稿：\n{") {
+	if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "secretary selfcheck 虚构输入\n待自查的草稿：\n{") || !strings.Contains(f.calls[0], "\n\n这是自查：") {
 		t.Fatal(f.calls)
+	}
+	if len(f.instructions) != 1 || f.instructions[0] != "secretary-selfcheck" || f.instructionTexts[0] != prompts.Must("secretary").Text() {
+		t.Fatalf("selfcheck must keep audit name while reusing exact secretary system text, got %v", f.instructions)
 	}
 	if f.usage.Purpose != "selfcheck" || f.usage.Tier != "medium" || f.usage.TurnID != "t1" || len(f.usage.MemoryRefs) != 1 || string(f.usage.Plan) != `{"groups":["self:goal"]}` {
 		t.Fatal(f.usage, string(f.usage.Plan))

@@ -5,12 +5,13 @@ package comparison
 
 import (
 	"encoding/json"
+	"fmt"
 
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 )
 
 // Edge proposes that statement Old is retired in favor of statement New.
-// Kind is "duplicate" or "superseded". The numbers are local to one batch.
+// Kind is "duplicate", "superseded", or "folded". The numbers are local to one batch.
 type Edge struct {
 	Old, New int
 	Kind     string
@@ -24,14 +25,20 @@ func ParseOutput(text string, count int) ([]Edge, bool) {
 	var envelope struct {
 		Duplicates json.RawMessage `json:"duplicates"`
 		Superseded json.RawMessage `json:"superseded"`
+		Folded     json.RawMessage `json:"folded,omitempty"`
 	}
 	if modelcall.DecodeStrict([]byte(text), &envelope) != nil {
 		return nil, false
 	}
-	var duplicates, superseded []json.RawMessage
+	var duplicates, superseded, folded []json.RawMessage
 	if len(envelope.Duplicates) == 0 || len(envelope.Superseded) == 0 || string(envelope.Duplicates) == "null" || string(envelope.Superseded) == "null" ||
 		json.Unmarshal(envelope.Duplicates, &duplicates) != nil || json.Unmarshal(envelope.Superseded, &superseded) != nil {
 		return nil, false
+	}
+	if len(envelope.Folded) > 0 && string(envelope.Folded) != "null" {
+		if json.Unmarshal(envelope.Folded, &folded) != nil {
+			return nil, false
+		}
 	}
 	valid := func(n int) bool { return n > 0 && n <= count }
 	seen := map[int]bool{}
@@ -99,6 +106,36 @@ func ParseOutput(text string, count int) ([]Edge, bool) {
 		}
 		add(old, new, "superseded")
 	}
+	for _, raw := range folded {
+		var group struct {
+			Keep    json.RawMessage   `json:"keep"`
+			Members []json.RawMessage `json:"members"`
+		}
+		if json.Unmarshal(raw, &group) != nil {
+			continue
+		}
+		var keep int
+		good := modelcall.DecodeStrict(raw, &group) == nil && json.Unmarshal(group.Keep, &keep) == nil && valid(keep)
+		members := []int{}
+		for _, member := range group.Members {
+			var old int
+			if json.Unmarshal(member, &old) != nil {
+				good = false
+				continue
+			}
+			members = append(members, old)
+		}
+		for _, old := range members {
+			if old == keep {
+				continue
+			}
+			if good {
+				add(old, keep, "folded")
+			} else {
+				add(old, 0, "folded")
+			}
+		}
+	}
 
 	return edges, true
 }
@@ -164,3 +201,9 @@ const (
 	RestoreSummary = "恢复退出的记忆"
 	MergeSummary   = "合并同一实体的叫法"
 )
+
+// BatchSummary formats the owner-visible action_log summary for one background
+// compaction batch so all retirements in that batch can be undone atomically.
+func BatchSummary(count int) string {
+	return fmt.Sprintf("后台归并整理了 %d 条记忆", count)
+}

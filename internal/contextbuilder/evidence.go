@@ -3,7 +3,10 @@ package contextbuilder
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -67,6 +70,8 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 	characters := 0
 	seen := map[memory.Ref]int{}
 	clippedQuote := map[int]bool{}
+	unexpandedLabels := []string{}
+	overBudgetLabels := []string{}
 	for _, claim := range claims {
 		anchor, ok, err := src.Anchor(ctx, claim.Ref)
 		if err != nil {
@@ -83,7 +88,7 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 			continue
 		}
 		if len(groups) >= evidenceGroups {
-			gaps = append(gaps, claim.Label+" 的来源上下文尚未补齐；涉及对象、原因或限定时请说明资料不足。")
+			unexpandedLabels = append(unexpandedLabels, claim.Label)
 			continue
 		}
 		window, err := src.Window(ctx, anchor.Source)
@@ -116,7 +121,7 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 			count += len([]rune(m.Text))
 		}
 		if characters+count > evidenceRunes {
-			gaps = append(gaps, claim.Label+" 的来源上下文超过本次预算；不要根据摘要补猜。")
+			overBudgetLabels = append(overBudgetLabels, claim.Label)
 			continue
 		}
 		characters += count
@@ -124,5 +129,62 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 		clippedQuote[len(groups)] = clipped
 		groups = append(groups, EvidenceGroup{Label: claim.Label, Window: window})
 	}
+	if len(unexpandedLabels) > 0 {
+		gaps = append(gaps, formatLabelRange(unexpandedLabels)+" 的来源上下文尚未补齐；涉及对象、原因或限定时请说明资料不足。")
+	}
+	if len(overBudgetLabels) > 0 {
+		gaps = append(gaps, formatLabelRange(overBudgetLabels)+" 的来源上下文超过本次预算；不要根据摘要补猜。")
+	}
 	return groups, gaps, nil
+}
+
+// formatLabelRange collapses consecutive M-numbered labels (e.g. M4, M5, M6 -> M4–M6)
+// while preserving non-numeric or single labels verbatim so one summary line replaces
+// dozens of repetitive per-claim boilerplate warnings.
+func formatLabelRange(labels []string) string {
+	if len(labels) <= 1 {
+		return strings.Join(labels, "、")
+	}
+	parseM := func(s string) (int, bool) {
+		if len(s) < 2 || s[0] != 'M' {
+			return 0, false
+		}
+		n, err := strconv.Atoi(s[1:])
+		return n, err == nil && n > 0
+	}
+	nums := make([]int, 0, len(labels))
+	others := make([]string, 0)
+	seenNum := map[int]bool{}
+	seenOther := map[string]bool{}
+	for _, lbl := range labels {
+		if n, ok := parseM(lbl); ok {
+			if !seenNum[n] {
+				seenNum[n] = true
+				nums = append(nums, n)
+			}
+		} else if lbl != "" && !seenOther[lbl] {
+			seenOther[lbl] = true
+			others = append(others, lbl)
+		}
+	}
+	slices.Sort(nums)
+	parts := make([]string, 0, len(others)+4)
+	for i := 0; i < len(nums); {
+		start := nums[i]
+		end := start
+		for i+1 < len(nums) && nums[i+1] == end+1 {
+			i++
+			end = nums[i]
+		}
+		if end > start+1 {
+			parts = append(parts, fmt.Sprintf("M%d–M%d", start, end))
+		} else if end == start+1 {
+			parts = append(parts, fmt.Sprintf("M%d", start), fmt.Sprintf("M%d", end))
+		} else {
+			parts = append(parts, fmt.Sprintf("M%d", start))
+		}
+		i++
+	}
+	parts = append(parts, others...)
+	return strings.Join(parts, "、")
 }

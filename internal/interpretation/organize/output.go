@@ -17,7 +17,9 @@ type Memory struct {
 	Text            string     `json:"text"`
 	ExpressedAt     *time.Time `json:"expressedAt"`
 	SourceTitle     string     `json:"sourceTitle,omitempty"`
+	SourceConnector string     `json:"sourceConnector,omitempty"`
 	ContextEntities []string   `json:"contextEntities,omitempty"`
+	Protected       bool       `json:"protected,omitempty"`
 	Ref             memory.Ref `json:"-"`
 }
 
@@ -34,6 +36,8 @@ type Group struct {
 type Item struct {
 	Category     string
 	Durable      *bool
+	MemoryLayer  string
+	Hygiene      string
 	Groups       []Group
 	Deadlines    []Deadline
 	Unrestricted bool
@@ -43,6 +47,24 @@ type Item struct {
 // ValidCategory reports whether category is a statement category.
 func ValidCategory(category string) bool {
 	return oneOf(category, "identity", "taste", "rule", "goal", "progress", "event", "opinion", "other_person", "unknown")
+}
+
+// ValidMemoryLayer reports whether layer is a valid claim_revisions.memory_layer value.
+func ValidMemoryLayer(layer string) bool {
+	return oneOf(layer, "semantic", "episodic", "reference")
+}
+
+// ValidHygiene reports whether hygiene is a valid quality-screening verdict.
+func ValidHygiene(hygiene string) bool {
+	return oneOf(hygiene, "keep", "noise_third_party", "noise_ephemeral", "noise_machine", "noise_promo")
+}
+
+// DefaultMemoryLayer infers the storage layer when an older rule output omits it.
+func DefaultMemoryLayer(category string, durable *bool) string {
+	if oneOf(category, "event", "progress") || (durable != nil && !*durable) {
+		return "episodic"
+	}
+	return "semantic"
 }
 
 // ValidName reports whether a group name can be used.
@@ -78,6 +100,30 @@ func ParseOutput(text string, size int) (map[int]Item, []Group) {
 		}
 		if json.Unmarshal(fields["durable"], &item.Durable) != nil || item.Durable == nil {
 			continue
+		}
+		if rawLayer := fields["layer"]; len(rawLayer) > 0 && string(rawLayer) != "null" {
+			if json.Unmarshal(rawLayer, &item.MemoryLayer) != nil {
+				continue
+			}
+			item.MemoryLayer = strings.TrimSpace(item.MemoryLayer)
+			if item.MemoryLayer != "" && !ValidMemoryLayer(item.MemoryLayer) {
+				continue
+			}
+		}
+		if item.MemoryLayer == "" {
+			item.MemoryLayer = DefaultMemoryLayer(item.Category, item.Durable)
+		}
+		item.Hygiene = "keep"
+		if rawHygiene := fields["hygiene"]; len(rawHygiene) > 0 && string(rawHygiene) != "null" {
+			if json.Unmarshal(rawHygiene, &item.Hygiene) != nil {
+				continue
+			}
+			item.Hygiene = strings.TrimSpace(item.Hygiene)
+			if item.Hygiene == "" {
+				item.Hygiene = "keep"
+			} else if !ValidHygiene(item.Hygiene) {
+				continue
+			}
 		}
 		validGroups := true
 		for _, kind := range []string{"project", "area"} {

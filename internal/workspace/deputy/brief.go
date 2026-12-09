@@ -29,6 +29,8 @@ type Brief struct {
 	Versions  []memory.Ref
 	// Claims are the memories whose source context can be added.
 	Claims []contextbuilder.Claim
+	// CachePrefixBytes is the byte length of the Static-First L1+L2 prefix.
+	CachePrefixBytes int
 	// annotation is the count of bytes of metadata on memory lines.
 	annotation int
 }
@@ -107,11 +109,14 @@ func (b *Brief) Memories(u contextbuilder.UseContext, agent workspace.Agent, loc
 	if u.Ready || u.ProjectHandover != nil || len(u.Rules) > 0 || len(u.Deadlines) > 0 {
 		// Keep handoff discussion outside the replaceable memory section.
 		fmt.Fprintln(b, "相关记忆（引用 ID 与版本；长期约束继续适用）：")
-		contextbuilder.WriteUse(&b.Builder, u, loc, func(m workspace.Memory) {
+		writeMem := func(m workspace.Memory) {
 			fmt.Fprintf(b, "[%s@%d / trust=%s] %s%s\n", m.ID, m.Version, m.Trust, m.Text, contextbuilder.MemorySuffix(m, loc))
 			b.MemoryIDs = append(b.MemoryIDs, m.ID)
 			b.Claims = append(b.Claims, contextbuilder.Claim{Label: m.ID, Ref: claimRef(m), Text: m.Text})
-		})
+		}
+		contextbuilder.WriteUseStable(&b.Builder, u, loc, writeMem)
+		b.CachePrefixBytes = b.Len()
+		contextbuilder.WriteUseDynamic(&b.Builder, u, loc, writeMem)
 		b.Versions = append(b.Versions, u.Dependencies...)
 		return 0
 	}
@@ -140,7 +145,7 @@ func (b *Brief) Excerpts(sources []memory.RecallExcerpt, loc *time.Location) (om
 	fmt.Fprintln(b, "\n相关原话：")
 	for _, source := range sources {
 		at, label := contextbuilder.ExcerptTime(source)
-		line := fmt.Sprintf("[source:%s@%d / %s / %s %s] %s\n", source.ID, source.Version, source.Title, label, at.In(loc).Format("2006-01-02"), source.Text)
+		line := fmt.Sprintf("[source:%s@%d / %s / %s %s] %s\n", source.ID, source.Version, source.Title, label, at.In(loc).Format("2006-01-02"), contextbuilder.FoldLongURLs(source.Text))
 		if !b.fits(len(line)) {
 			omitted++
 			continue

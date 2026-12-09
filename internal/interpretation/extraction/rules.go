@@ -56,6 +56,7 @@ type Item struct {
 	Kind          string   `json:"kind"`
 	Text          string   `json:"text"`
 	Nature        string   `json:"nature"`
+	MemoryLayer   string   `json:"memory_layer,omitempty"`
 	Subject       string   `json:"subject"`
 	Predicate     string   `json:"predicate"`
 	Quote         string   `json:"quote"`
@@ -99,6 +100,9 @@ func ParseOutput(text string) (Output, bool) {
 func Normalize(item Item, context *memory.SourceContext) Item {
 	if !oneOf(item.Acquisition, "direct", "reported", "inferred") {
 		item.Acquisition = "inferred"
+	}
+	if !oneOf(item.MemoryLayer, "semantic", "episodic", "reference") {
+		item.MemoryLayer = ""
 	}
 	if context != nil && (context.Role == "assistant" || context.Role == "system" || context.Role == "tool" || context.Branch == "historical") {
 		item.Explicit = false

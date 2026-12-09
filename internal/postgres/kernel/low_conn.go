@@ -40,9 +40,18 @@ func (s *DB) OrganizeCallConnection(ctx context.Context, busy string, wait time.
 }
 
 // Preserve the classifications unaffected by v3; v1 still owes the v2 deadline
-// extraction. This comparison is used by scheduling, progress and consumers.
+// extraction. This comparison is used by organize scheduling and progress.
 func OrganizeRequiredSQL(category, version string) string {
 	return "(CASE WHEN " + version + "::int=3 AND " + category + "<>'rule' THEN 2 ELSE " + version + "::int END)"
+}
+
+// OrganizeComparisonReadySQL returns the minimum organize rule version needed
+// for a claim to participate in memory comparison. Basic categorization and
+// group membership are complete at version 2 (version 3 for rule scopes);
+// version 4+ hygiene and memory_layer upgrades run asynchronously without
+// stalling comparison on already-organized memories.
+func OrganizeComparisonReadySQL(category, version string) string {
+	return "LEAST(" + version + "::int, CASE WHEN " + category + "='rule' AND " + version + "::int>=3 THEN 3 ELSE 2 END)"
 }
 
 func StatusCallLock(ctx context.Context, s *DB) (func(), error) {

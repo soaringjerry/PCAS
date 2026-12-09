@@ -2,6 +2,7 @@ package interpstore
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -37,7 +38,7 @@ var compareCurrent = ` FROM claims cl
  JOIN memory_records r ON (r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
- WHERE r.state='active' AND rv.state='active' AND cl.retired='' AND cl.organized >= ` + kernel.OrganizeRequiredSQL("c.category", "$1") + `
+ WHERE r.state='active' AND rv.state='active' AND cl.retired='' AND cl.organized >= ` + kernel.OrganizeComparisonReadySQL("c.category", "$1") + `
  AND claim_source_is_current(cl.owner_id,cl.id,r.version,now())`
 
 const compareGroupKeys = `SELECT key,kind,name FROM status_current_members
@@ -341,9 +342,39 @@ func (s *Interp) WriteComparisonTx(ctx context.Context, tx pgx.Tx, owner memory.
 		return err
 	}
 	if valid {
+		type retirementSnap struct {
+			Retired  string     `json:"retired"`
+			Reason   string     `json:"reason,omitempty"`
+			By       *string    `json:"by"`
+			At       *time.Time `json:"at"`
+			Compared int        `json:"compared"`
+			Version  int        `json:"version"`
+		}
+		batchAudit := []map[string]any{}
+		var hasReasonCol bool
+		_ = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='claims'::regclass AND attname='retired_reason' AND NOT attisdropped)").Scan(&hasReasonCol)
+		readSnap := func(id string) (retirementSnap, error) {
+			var snap retirementSnap
+			var err error
+			if hasReasonCol {
+				err = tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
+ FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ WHERE cl.owner_id=$1 AND cl.id=$2`, string(owner), id).Scan(&snap.Retired, &snap.Reason, &snap.By, &snap.At, &snap.Compared, &snap.Version)
+			} else {
+				err = tx.QueryRow(ctx, `SELECT cl.retired,cl.retired_by::text,cl.retired_at,cl.compared,r.version
+ FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ WHERE cl.owner_id=$1 AND cl.id=$2`, string(owner), id).Scan(&snap.Retired, &snap.By, &snap.At, &snap.Compared, &snap.Version)
+			}
+			return snap, err
+		}
+		foldedCount := 0
 		for _, edge := range resolveCompareEdges(edges, eligible, protected) {
 			old, new := batch[edge.Old-1], batch[edge.New-1]
-			if edge.Kind == "duplicate" {
+			beforeSnap, err := readSnap(string(old.Ref.ID))
+			if err != nil {
+				return err
+			}
+			if edge.Kind == "duplicate" || edge.Kind == "folded" {
 				if _, err := tx.Exec(ctx, `INSERT INTO evidence(owner_id,id,source_id,source_version,target_id,target_version,locator,acquisition,stance)
  SELECT DISTINCT ON(e.source_id) e.owner_id,gen_random_uuid(),e.source_id,e.source_version,$3,$4,e.locator,e.acquisition,e.stance
  FROM evidence e WHERE e.owner_id=$1 AND e.target_id=$2 AND e.target_version=$5
@@ -358,9 +389,30 @@ func (s *Interp) WriteComparisonTx(ctx context.Context, tx pgx.Tx, owner memory.
 			if _, err := tx.Exec(ctx, "SELECT status_invalidate($1,$2)", string(owner), string(old.Ref.ID)); err != nil {
 				return err
 			}
-			if _, err := tx.Exec(ctx, "UPDATE claims SET retired=$3,retired_by=$4,retired_at=now() WHERE owner_id=$1 AND id=$2", string(owner), string(old.Ref.ID), edge.Kind, string(new.Ref.ID)); err != nil {
+			if edge.Kind == "folded" && hasReasonCol {
+				if _, err := tx.Exec(ctx, "UPDATE claims SET retired='folded',retired_reason='episode_fold',retired_by=$3,retired_at=now() WHERE owner_id=$1 AND id=$2", string(owner), string(old.Ref.ID), string(new.Ref.ID)); err != nil {
+					return err
+				}
+				foldedCount++
+			} else {
+				if _, err := tx.Exec(ctx, "UPDATE claims SET retired=$3,retired_by=$4,retired_at=now() WHERE owner_id=$1 AND id=$2", string(owner), string(old.Ref.ID), edge.Kind, string(new.Ref.ID)); err != nil {
+					return err
+				}
+			}
+			afterSnap, err := readSnap(string(old.Ref.ID))
+			if err != nil {
 				return err
 			}
+			// After the bulk compared=$version update below, compared becomes version.
+			afterSnap.Compared = version
+			afterHash := fmt.Sprintf("%x", sha256.Sum256(kernel.JSON(afterSnap)))
+			batchAudit = append(batchAudit, map[string]any{
+				"table":     "claim_retirement",
+				"id":        string(old.Ref.ID),
+				"before":    beforeSnap,
+				"afterHash": afterHash,
+				"rule":      version,
+			})
 			// Keep older pointers terminal too. Supersession of a keeper also
 			// supersedes its earlier duplicates rather than silently preserving
 			// their old answers against the changed assertion.
@@ -370,12 +422,23 @@ func (s *Interp) WriteComparisonTx(ctx context.Context, tx pgx.Tx, owner memory.
 			if err != nil {
 				return err
 			}
-			if edge.Kind == "superseded" {
+			if edge.Kind == "superseded" || edge.Kind == "folded" {
 				for _, id := range append(ancestors, string(old.Ref.ID)) {
 					if err := sourcestore.InvalidateTx(ctx, tx, memory.Scope{OwnerID: owner, IsOwner: true}, id); err != nil {
 						return err
 					}
 				}
+			}
+		}
+		if foldedCount > 0 {
+			if err := kernel.StageEvent(ctx, tx, owner, comparison.Stage, "success", "compare_episode_folded", foldedCount); err != nil {
+				return err
+			}
+		}
+		if len(batchAudit) > 0 {
+			actionID := string(memory.NewID())
+			if _, err := tx.Exec(ctx, "INSERT INTO action_log(owner_id,id,source,summary,changes) VALUES($1,$2,'background_tidy',$3,$4)", string(owner), actionID, comparison.BatchSummary(len(batchAudit)), kernel.JSON(batchAudit)); err != nil {
+				return err
 			}
 		}
 	}

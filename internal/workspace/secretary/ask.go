@@ -32,8 +32,10 @@ type Asking struct {
 	// Sent are the memories that the turn showed, by their alias.
 	Sent map[string]workspace.Memory
 	// Input is the model input.
-	Input        string
-	Dependencies []memory.Ref
+	Input string
+	// CachePrefixBytes is the byte length of the stable prefix in Input.
+	CachePrefixBytes int
+	Dependencies     []memory.Ref
 	// Text is the owner's sentence, and This is the open item or nil.
 	Text     string
 	This     *workspace.Item

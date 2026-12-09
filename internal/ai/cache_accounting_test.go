@@ -175,3 +175,49 @@ func TestCacheAccountingClampsExtremeAndMalformedValues(t *testing.T) {
 		t.Fatalf("exact cost drift: got %.20f want %.20f", exactOut.Cost, 0.00014)
 	}
 }
+
+func TestAnthropicUserPrefixCacheControlSplit(t *testing.T) {
+	t.Setenv("PCAS_TEST_CACHE_KEY", "test-cache-key")
+	prefix := strings.Repeat("固定前缀内容", 400) // > 1024 bytes
+	tail := "\n这句话：今天新闻"
+	var sawBlocks []any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode: %v", err)
+		}
+		msgs, _ := body["messages"].([]any)
+		if len(msgs) > 0 {
+			if m, ok := msgs[0].(map[string]any); ok {
+				sawBlocks, _ = m["content"].([]any)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":50,"cache_read_input_tokens":2000,"output_tokens":10}}`)
+	}))
+	defer srv.Close()
+
+	p := Provider{
+		ID:               "anth-prefix",
+		Protocol:         "anthropic",
+		BaseURL:          srv.URL + "/v1",
+		Model:            "claude-test",
+		KeyEnv:           "PCAS_TEST_CACHE_KEY",
+		MaxOutput:        1024,
+		InputPerMillion:  10,
+		OutputPerMillion: 20,
+	}
+	reg := &Registry{HTTP: srv.Client(), Config: Configuration{Providers: []Provider{p}}}
+	_, err := reg.GenerateProvider(context.Background(), p, "sys", prefix+tail, GenerationMode{CachePrefixBytes: len(prefix)})
+	if err != nil {
+		t.Fatalf("generate: %v", err)
+	}
+	if len(sawBlocks) != 2 {
+		t.Fatalf("expected 2 content blocks for Anthropic prefix split, got %d: %#v", len(sawBlocks), sawBlocks)
+	}
+	first, _ := sawBlocks[0].(map[string]any)
+	second, _ := sawBlocks[1].(map[string]any)
+	if first["text"] != prefix || first["cache_control"] == nil || second["text"] != tail || second["cache_control"] != nil {
+		t.Fatalf("unexpected Anthropic content blocks: %#v", sawBlocks)
+	}
+}

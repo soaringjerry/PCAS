@@ -93,3 +93,25 @@ func TestEvidenceBeyondItsLimitsIsSaidNotGuessed(t *testing.T) {
 		t.Fatalf("%v", gaps)
 	}
 }
+
+func TestManyUnexpandedClaimsFoldIntoSingleRangeGapLine(t *testing.T) {
+	s := &evidenceStore{anchors: map[memory.ID]EvidenceAnchor{}, windows: map[memory.ID][]memory.ConversationMessage{}}
+	claims := make([]Claim, 0, 20)
+	for i := 1; i <= 20; i++ {
+		id := memory.ID(strings.Repeat("x", i))
+		s.anchors[id] = EvidenceAnchor{Source: source(string(id))}
+		s.windows[id] = []memory.ConversationMessage{{Text: "短", Anchor: true}}
+		claims = append(claims, Claim{Label: "M" + string(rune('0'+i/10)) + string(rune('0'+i%10)), Ref: memory.Ref{ID: id}})
+	}
+	// Use standard M1..M20 labels.
+	for i := range claims {
+		claims[i].Label = "M" + []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "19", "20"}[i]
+	}
+	groups, gaps, err := Evidence(context.Background(), s, claims)
+	if err != nil || len(groups) != evidenceGroups {
+		t.Fatalf("%d %v", len(groups), err)
+	}
+	if len(gaps) != 1 || gaps[0] != "M5–M20 的来源上下文尚未补齐；涉及对象、原因或限定时请说明资料不足。" {
+		t.Fatalf("expected single folded range line, got: %v", gaps)
+	}
+}

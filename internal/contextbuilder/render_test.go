@@ -66,17 +66,20 @@ func TestUseContextIsWrittenInOneOrderWithEachMemoryGivenToTheCaller(t *testing.
 		t.Fatal(order)
 	}
 	for _, part := range []string{
-		"\n交接说明（写于 2026-03-01T00:00:00Z，过期=false；重写期间照常参考上一份）：\n虚构的交接\n",
-		"这几组没来得及看：虚构组\n",
 		"\n对助手的要求（每轮都落实）：\n",
 		"适用范围：所有回答\n[r1] 回答要短\n",
+		"\n交接说明（写于 2026-03-01T00:00:00Z，过期=false；重写期间照常参考上一份；若与下方带时间戳的结构化记录冲突，以最新 M*/P*/T* 为准）：\n虚构的交接\n",
 		"未到：deadline 2026-03-05  交虚构的报告（下午）\n[m1] 三月五日交报告\n",
-		"\n补充记忆：\n[s1] 喜欢茶\n",
 		"G1：虚构项目（project，3条）\n",
+		"\n这几组没来得及看：虚构组\n",
+		"\n补充记忆：\n[s1] 喜欢茶\n",
 	} {
 		if !strings.Contains(text, part) {
 			t.Fatalf("missing %q in:\n%s", part, text)
 		}
+	}
+	if strings.Index(text, "G1：虚构项目") > strings.Index(text, "补充记忆：") {
+		t.Fatalf("resident directory must precede dynamic supplemental memories:\n%s", text)
 	}
 	// Without a handover, a requirement, or a date, only the memories are written.
 	out.Reset()
@@ -125,9 +128,70 @@ func TestInstructionSentencesKeepTheirBytes(t *testing.T) {
 	WriteUse(&out, UseContext{Ready: true}, zone, func(workspace.Memory) {})
 	want := "\n对助手的要求（每轮都落实）：\n" + "这些要求只约束你怎么回应「这句话」，本身不是这一轮要办的事：不得因为某条要求去新建、修改或完成任何事项。要求里如果是过去某一次的具体请求（例如某天几点提醒做某事），已不适用，忽略。" + "\n" +
 		"\n" + "期限和固定安排（仅供参考，不是这一轮要办的事；已过期不代表完成，日期没说清保留原话。用户这句话要了结其中一条时，用 close_date 引用它下面那条记忆的 M*）：" + "\n" +
-		"\n补充记忆：\n" +
-		"\n" + "分组目录（在本次输出 memoryPlan 判断点名分组、所需深度和用户主动提及的记忆；不要凭字面匹配）：" + "\n"
+		"\n" + "分组目录（在本次输出 memoryPlan 判断点名分组、所需深度和用户主动提及的记忆；不要凭字面匹配）：" + "\n" +
+		"\n补充记忆：\n"
 	if out.String() != want {
 		t.Fatalf("got:\n%q\nwant:\n%q", out.String(), want)
+	}
+}
+
+func TestWriteUseMergesDuplicateDeadlinesAndPartitionsLargeDirectory(t *testing.T) {
+	at := "2026-12-20"
+	index := []workspace.StatusCardRef{
+		{Key: "area:study", Name: "学业", Kind: "area", Count: 120},
+		{Key: "project:pcas", Name: "PCAS", Kind: "project", Count: 40},
+	}
+	for i := 0; i < 40; i++ {
+		index = append(index, workspace.StatusCardRef{
+			Key:   "entity:tail-" + string(rune('a'+(i%26))) + string(rune('0'+(i/26))),
+			Name:  "长尾标签",
+			Kind:  "topic",
+			Count: 1,
+		})
+	}
+	targetKey := index[5].Key
+	partitioned, residentCount := PartitionDirectory(index, []string{targetKey}, "")
+	if residentCount != 2 || len(partitioned) != 3 || partitioned[2].Key != targetKey {
+		t.Fatalf("resident=%d total=%d partitioned=%+v", residentCount, len(partitioned), partitioned)
+	}
+	u := UseContext{
+		Ready:              true,
+		Index:              partitioned,
+		ResidentIndexCount: residentCount,
+		Deadlines: []workspace.Deadline{
+			{ID: "d1", Kind: "deadline", At: &at, Title: "Claude Pro 本期服务结束", MemoryID: "m1"},
+			{ID: "d2", Kind: "deadline", At: &at, Title: "Claude Pro 本期服务结束", MemoryID: "m2"},
+			{ID: "d3", Kind: "deadline", At: &at, Title: "Claude Pro 本期服务结束", MemoryID: "m3"},
+		},
+		DeadlineStates: map[string]string{"d1": "未到", "d2": "未到", "d3": "未到"},
+		DeadlineMemories: map[string]workspace.Memory{
+			"m1": {ID: "m1", Text: "账单1"},
+			"m2": {ID: "m2", Text: "账单2"},
+			"m3": {ID: "m3", Text: "账单3"},
+		},
+	}
+	var stable, dynamic strings.Builder
+	WriteUseStable(&stable, u, zone, func(m workspace.Memory) { stable.WriteString("[" + m.ID + "] " + m.Text + "\n") })
+	WriteUseDynamic(&dynamic, u, zone, func(m workspace.Memory) { dynamic.WriteString("[" + m.ID + "] " + m.Text + "\n") })
+	if strings.Count(stable.String(), "Claude Pro 本期服务结束") != 1 || !strings.Contains(stable.String(), "[合并3条证据]") {
+		t.Fatalf("duplicate deadlines were not merged:\n%s", stable.String())
+	}
+	if !strings.Contains(stable.String(), "G1：学业") || !strings.Contains(stable.String(), "G2：PCAS") || strings.Contains(stable.String(), "G3：") {
+		t.Fatalf("L2 stable directory leaked fine-grained groups:\n%s", stable.String())
+	}
+	if !strings.Contains(dynamic.String(), "G3：长尾标签") {
+		t.Fatalf("L4 dynamic directory missing recalled fine-grained group:\n%s", dynamic.String())
+	}
+}
+
+func TestFoldLongURLsShortensOAuthAndPreservesShortLinks(t *testing.T) {
+	oauth := "回调地址 https://app.example.com/oauth/callback?code=4/0AeanS0abcdefghijklmnopqrstuvwxyz1234567890&state=xyz987654321098765432109876543210&scope=email+profile。"
+	got := FoldLongURLs(oauth)
+	if !strings.Contains(got, "https://app.example.com/oauth/callback…[长链接已折叠]。") {
+		t.Fatalf("expected folded OAuth URL, got: %q", got)
+	}
+	short := "详见 https://example.com/docs/guide 页面"
+	if FoldLongURLs(short) != short {
+		t.Fatalf("short URL was unexpectedly modified: %q", FoldLongURLs(short))
 	}
 }

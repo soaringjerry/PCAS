@@ -157,3 +157,13 @@ func TestWhatATurnLeavesOutIsCounted(t *testing.T) {
 		t.Fatalf("the reads and the counts use other limits: %v", s.limits)
 	}
 }
+
+func TestRecallQueryAvoidsHistoryPollutionForSelfContainedTurns(t *testing.T) {
+	hist := []workspace.SecretaryTurn{{Text: "帮我检查 SCI1000 防晒信息图的字数要求"}}
+	if got := buildRecallQuery("联网搜 2 条今天最新的国际新闻，不改记录", hist); got != "联网搜 2 条今天最新的国际新闻，不改记录" {
+		t.Fatalf("self-contained query polluted with earlier turn: %q", got)
+	}
+	if got := buildRecallQuery("那这个呢", hist); got != "帮我检查 SCI1000 防晒信息图的字数要求 那这个呢" {
+		t.Fatalf("deictic follow-up lost previous turn context: %q", got)
+	}
+}

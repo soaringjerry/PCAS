@@ -415,10 +415,10 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 		return Result{}, err
 	}
 	if r.shouldUseExternalSearchTool(p, mode) {
-		return r.generateWithExternalSearch(ctx, p, system, prompt)
+		return r.generateWithExternalSearch(ctx, p, system, prompt, mode.CachePrefixBytes)
 	}
 	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
-		return r.generateProvider(ctx, p, system, prompt, nil)
+		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes)
 	}
 	defer measureInvocation(ctx, &outcome)()
 	r.prepareCodexCall()
@@ -428,6 +428,45 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 }
 
 func (r *Registry) generateProvider(ctx context.Context, p Provider, system, prompt string, image *Image) (outcome Result, callErr error) {
+	return r.generateProviderWithCache(ctx, p, system, prompt, image, 0)
+}
+
+func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any {
+	split := cachePrefixBytes
+	canSplit := split >= 1024 && split < len(prompt) && utf8.ValidString(prompt[:split])
+	if !canSplit && image == nil {
+		return prompt
+	}
+	blocks := make([]any, 0, 3)
+	if canSplit {
+		blocks = append(blocks,
+			map[string]any{
+				"type":          "text",
+				"text":          prompt[:split],
+				"cache_control": map[string]string{"type": "ephemeral"},
+			},
+			map[string]any{
+				"type": "text",
+				"text": prompt[split:],
+			},
+		)
+	} else {
+		blocks = append(blocks, map[string]string{"type": "text", "text": prompt})
+	}
+	if image != nil {
+		blocks = append(blocks, map[string]any{
+			"type": "image",
+			"source": map[string]string{
+				"type":       "base64",
+				"media_type": image.MediaType,
+				"data":       strings.TrimPrefix(image.DataURL(), "data:"+image.MediaType+";base64,"),
+			},
+		})
+	}
+	return blocks
+}
+
+func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, system, prompt string, image *Image, cachePrefixBytes int) (outcome Result, callErr error) {
 	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
 		return Result{}, memory.ErrUnavailable
 	}
@@ -465,14 +504,14 @@ func (r *Registry) generateProvider(ctx context.Context, p Provider, system, pro
 				"cache_control": map[string]string{"type": "ephemeral"},
 			}}
 		}
-		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]string{"role": "user", "content": prompt}}, "max_tokens": p.MaxOutput}
+		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": anthropicUserContent(prompt, cachePrefixBytes, image)}}, "max_tokens": p.MaxOutput}
 	}
 	if image != nil {
 		switch p.Protocol {
 		case "responses":
 			body["input"] = []any{map[string]any{"role": "user", "content": visionContent(prompt, *image, true)}}
 		case "anthropic":
-			body["messages"] = []any{map[string]any{"role": "user", "content": []any{map[string]string{"type": "text", "text": prompt}, map[string]any{"type": "image", "source": map[string]string{"type": "base64", "media_type": image.MediaType, "data": strings.TrimPrefix(image.DataURL(), "data:"+image.MediaType+";base64,")}}}}}
+			// Handled above in anthropicUserContent to preserve any cache_control split.
 		default:
 			body["messages"] = []any{map[string]string{"role": "system", "content": system}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
 		}

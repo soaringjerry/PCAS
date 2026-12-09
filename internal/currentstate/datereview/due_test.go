@@ -47,3 +47,18 @@ func TestOneDatePerMemoryIsReviewedOncePerVersionAndClass(t *testing.T) {
 		t.Fatalf("due = %+v", due)
 	}
 }
+
+func TestFutureDuplicateDeadlinesArePickedForDeduplication(t *testing.T) {
+	now := time.Now()
+	future := now.Add(7 * 24 * time.Hour)
+	rows := []Open{
+		{Claim: "m1", Version: 1, Kind: "deadline", At: &future, Entry: Entry{Title: "Claude Pro 本期服务结束"}},
+		{Claim: "m2", Version: 1, Kind: "deadline", At: &future, Entry: Entry{Title: "claude pro 本期服务结束 "}},
+		{Claim: "m3", Version: 1, Kind: "deadline", At: &future, Entry: Entry{Title: "独立截止日"}},
+		{Claim: "m4", Version: 1, Kind: "deadline", At: &future, HasSameTitle: true, Judged: []string{"duplicate"}, Entry: Entry{Title: "已审过的重复截止"}},
+	}
+	due := Pick(rows, now)
+	if len(due) != 2 || due[0].Claim != "m1" || due[0].Class != "duplicate" || due[1].Claim != "m2" || due[1].Class != "duplicate" {
+		t.Fatalf("unexpected duplicate picks: %+v", due)
+	}
+}

@@ -292,7 +292,7 @@ func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall) (
 	if err := s.store.checkSecretaryUseContextTx(ctx, s.tx, s.scope, *c); err != nil {
 		return nil, "verify", err
 	}
-	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Input: prompt, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
+	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
 	if item, ok := c.Aliases["THIS"]; ok {
 		state.This = &item
 	}

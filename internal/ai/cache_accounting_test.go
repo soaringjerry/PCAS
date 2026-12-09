@@ -167,4 +167,11 @@ func TestCacheAccountingClampsExtremeAndMalformedValues(t *testing.T) {
 	if freeOut.Cost != 0 || freeOut.CacheSavings != 0 {
 		t.Fatalf("free provider should have 0 cost and 0 savings, got %+v", freeOut)
 	}
+
+	// Guard against split-division float64 drift (0.0001 + 0.00004 = 0.00014000000000000001 != 0.00014).
+	exact := Provider{Protocol: "openai", InputPerMillion: 1, OutputPerMillion: 2}
+	exactOut := exact.account(Result{Text: "ok", InputTokens: 100, OutputTokens: 20}, "x", nil)
+	if exactOut.Cost != 0.00014 {
+		t.Fatalf("exact cost drift: got %.20f want %.20f", exactOut.Cost, 0.00014)
+	}
 }

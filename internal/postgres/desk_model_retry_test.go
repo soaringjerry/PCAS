@@ -94,6 +94,7 @@ func TestSecretaryModelRetryOutcomeAndIdempotency(t *testing.T) {
 	}{
 		{"recovers", "serverOverloaded", 1, 2, true},
 		{"exhausted", "rateLimitExceeded", -1, 2, false},
+		{"exhausted overloaded", "serverOverloaded", -1, 2, false},
 		{"login expired", "unauthorized", 1, 1, false},
 		{"content refused", "cyberPolicy", 1, 1, false},
 		{"unknown", "other", 1, 1, false},
@@ -112,7 +113,11 @@ func TestSecretaryModelRetryOutcomeAndIdempotency(t *testing.T) {
 			if len(calls) == 2 && !bytes.Equal(calls[0], calls[1]) {
 				t.Fatal("retry changed instructions, context or schema")
 			}
+			rateLimited := tt.category == "rateLimitExceeded"
 			connector, tasks, actions, usage := "capture", 0, 0, tt.calls
+			if rateLimited {
+				usage = 0
+			}
 			if tt.success {
 				connector, tasks, actions = "desk", 1, 1
 				if out.Turn.Reply != "安排好了。" || len(out.Turn.Receipts) != 1 || out.Turn.Receipts[0].Op != "create_task" || strings.Contains(logs.String(), "secretary capture fallback") {
@@ -147,6 +152,19 @@ func TestSecretaryModelRetryOutcomeAndIdempotency(t *testing.T) {
 				}
 				var cost float64
 				var measured float64
+				if rateLimited {
+					if err := s.Pool.QueryRow(context.Background(), "SELECT coalesce(sum(reserved_cost),0) FROM background_usage WHERE owner_id=$1", string(scope.OwnerID)).Scan(&cost); err != nil || cost != 0 {
+						t.Fatal("zero-usage rate-limit rejection retained reserved cost", cost, err)
+					}
+					if err := s.Pool.QueryRow(context.Background(), "SELECT coalesce(sum(cost),0) FROM model_usage WHERE owner_id=$1", string(scope.OwnerID)).Scan(&measured); err != nil || measured != 0 {
+						t.Fatal("zero-usage rate-limit rejection fabricated usage cost", measured, err)
+					}
+					var linked int
+					if err := s.Pool.QueryRow(context.Background(), `SELECT count(*) FROM model_calls c JOIN background_usage b ON (b.owner_id,b.id)=(c.owner_id,c.reservation_id) WHERE c.owner_id=$1 AND c.execution_id=$2 AND c.root_execution_id=c.execution_id AND c.stage='answer' AND c.outcome='failed' AND c.error_code='provider_rate_limited' AND c.accounting_state='settled' AND c.usage_id IS NULL`, string(scope.OwnerID), req.RequestID).Scan(&linked); err != nil || linked != tt.calls {
+						t.Fatal("rate-limited secretary invocation lost its execution/reservation links", linked, tt.calls, err)
+					}
+					return
+				}
 				if err := s.Pool.QueryRow(context.Background(), "SELECT sum(reserved_cost) FROM background_usage WHERE owner_id=$1", string(scope.OwnerID)).Scan(&cost); err != nil || cost <= 0 {
 					t.Fatal("subscription calls bypassed daily accounting", cost, err)
 				}

@@ -37,7 +37,7 @@ func largeEmbeddingJob(t *testing.T, s *Store, scope memory.Scope, price float64
 	t.Cleanup(server.Close)
 	s.SetModels(&ai.Registry{HTTP: server.Client(), Config: ai.Configuration{Embedding: "vector", Providers: []ai.Provider{{ID: "vector", Protocol: "openai", BaseURL: server.URL, Model: "synthetic", Embedding: true, InputPerMillion: price}}}})
 	in := input()
-	in.Text = strings.Repeat("a", 35000)
+	in.Text = strings.Repeat("z", 35000)
 	ref := mustIngest(t, s, scope, in).Ref
 	if err := s.ProcessChunks(ctx, leaseStage(t, s, scope, ref, "source.chunk")); err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestBackgroundEmbeddingRecordsOneSettledCallForAJob(t *testing.T) {
 		t.Fatal(calls.Load(), requests, vectors, chunks, journal, usage, tokens, settled)
 	}
 	var journalText string
-	if err := s.Pool.QueryRow(ctx, `SELECT to_jsonb(c)::text FROM model_calls c WHERE owner_id=$1`, string(scope.OwnerID)).Scan(&journalText); err != nil || strings.Contains(journalText, "aaaa") {
+	if err := s.Pool.QueryRow(ctx, `SELECT to_jsonb(c)::text FROM model_calls c WHERE owner_id=$1`, string(scope.OwnerID)).Scan(&journalText); err != nil || strings.Contains(journalText, "zzzz") {
 		t.Fatal("journal stored source text", err)
 	}
 }

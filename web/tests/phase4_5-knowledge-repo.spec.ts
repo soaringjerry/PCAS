@@ -350,9 +350,9 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
   await page.waitForTimeout(200)
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
 
-  // 2. Switch to Knowledge Repo view on desktop and verify all tree & dossier flows
+  // 2. Switch from Graph to Directory List view on desktop and verify all tree & dossier flows
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.getByRole('radio', { name: '知识目录' }).click()
+  await page.getByRole('radiogroup', { name: '目录呈现方式' }).getByRole('radio', { name: '列表' }).click()
 
   // Verify visual overview + tree + default project dossier + studio link
   await expect(page.getByRole('region', { name: '知识仓库概览' })).toBeVisible()

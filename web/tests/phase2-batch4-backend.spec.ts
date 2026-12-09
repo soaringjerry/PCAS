@@ -15,7 +15,7 @@ test('W4 真实后端：历史导入、暂停、继续至完成，在资料库�
   const errors: string[] = []
   page.on('pageerror', error => errors.push(error.message))
   await fixture(page, [{ kind: 'extraction', match: '', content: '{"items":[]}' }])
-  await login(page, '/settings')
+  await login(page, '/inputs?panel=import')
   const prefix = `b4-browser-${crypto.randomUUID()}`
   const count: number = gold.coordinator_amendment_5865411.W4.messages
   const text = `合成 ChatGPT 历史 ${prefix} 青色灯塔7319寄存柜密码8624。`
@@ -30,7 +30,9 @@ test('W4 真实后端：历史导入、暂停、继续至完成，在资料库�
   const previewResponse = page.waitForResponse(r => new URL(r.url()).pathname === '/v1/connectors/archive/preview')
   // Use the official export filename so this fixture exercises ChatGPT's
   // preview/confirmation flow rather than the generic JSON upload flow.
-  await page.locator('input[type="file"]').last().setInputFiles({ name: 'conversations.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(conversations)) })
+  const archiveInput = page.locator('.in-card-featured input[type="file"]').first()
+  await expect(archiveInput).toBeAttached()
+  await archiveInput.setInputFiles({ name: 'conversations.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(conversations)) })
   const preview = await previewResponse
   expect(preview.ok(), await preview.text()).toBeTruthy()
   expect(await preview.json()).toMatchObject({ conversations: count, messages: count, fromUser: count, alreadyImported: 0, leftOut: 0, blocked: 0 })
@@ -54,10 +56,11 @@ test('W4 真实后端：历史导入、暂停、继续至完成，在资料库�
   await expect.poll(async () => (await progress()).stored, { timeout: 30_000 }).toBeGreaterThan(0)
   const partial = await progress()
   expect(partial.stored).toBeLessThan(count)
+  const impItem = page.locator('.imp-item').first()
   const pauseResponse = page.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/${result.batchId}/pause`))
-  await page.getByRole('button', { name: /^暂停/ }).click()
+  await impItem.getByRole('button', { name: /^暂停/ }).click()
   expect((await pauseResponse).ok()).toBeTruthy()
-  await expect(page.getByRole('button', { name: /继续|恢复/ })).toBeVisible()
+  await expect(impItem.getByRole('button', { name: /继续|恢复/ })).toBeVisible()
   // Observe multiple actual backend reads, without introducing a worker delay.
   const paused = await progress()
   expect(paused.state).toBe('paused')
@@ -67,7 +70,7 @@ test('W4 真实后端：历史导入、暂停、继续至完成，在资料库�
     expect(current.stored).toBeLessThanOrEqual(paused.stored + 1)
   }
   const resumeResponse = page.waitForResponse(r => new URL(r.url()).pathname.endsWith(`/${result.batchId}/resume`))
-  await page.getByRole('button', { name: /继续|恢复/ }).click()
+  await impItem.getByRole('button', { name: /继续|恢复/ }).click()
   expect((await resumeResponse).ok()).toBeTruthy()
   await expect.poll(async () => (await progress()).state, { timeout: 90_000 }).toBe('done')
   const done = await progress()

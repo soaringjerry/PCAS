@@ -115,7 +115,7 @@ test('可信度、已退出的记忆和合并读真实后端：列表、恢复�
   await expect(card(friday.Text).locator('.tag')).toHaveText([label[kept.trust!]])
   await expect(card(maybe.Text).locator('.tag')).toHaveText([label[hedged.trust!]])
   for (const c of [wednesday, ...merged]) await expect(page.getByText(c.Text, { exact: true })).toHaveCount(0)
-  await expect(page.locator('main.page')).not.toContainText(/待确认|原话有据|推测/)
+  await expect(page.locator('main .page')).not.toContainText(/待确认|原话有据|推测/)
 
   // Narrowing by trust is answered by the server.
   const filter = page.getByRole('radiogroup', { name: '可信度' })

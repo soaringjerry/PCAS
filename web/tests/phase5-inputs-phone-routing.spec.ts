@@ -197,44 +197,53 @@ async function mountPhase5(page: Page) {
   })
 }
 
-test('Home shows library arrival suggestion & calendar conflict pill; /inputs has 3 clean tabs and /inputs?tab=models redirects to /settings?tab=models', async ({ page }) => {
+test('Home shows library arrival suggestion; /inputs opens Gmail, Import, Calendar & Sensors drawers and /inputs?tab=models redirects to /settings?tab=models', async ({ page }) => {
   await mountPhase5(page)
   await page.setViewportSize({ width: 1440, height: 900 })
 
-  // 1. Home page shows proactive Library arrival suggestion + Calendar conflict pill.
+  // 1. Home page shows proactive Library arrival suggestion (max 1 quiet line).
   await page.goto('/')
   await expect(page.getByText('已到达「图书馆」')).toBeVisible()
-  await expect(page.getByText('日历冲突提醒')).toBeVisible()
 
-  // 2. Navigate to /inputs via top nav — 3 clean tabs (no duplicated model tab!).
-  await page.getByRole('link', { name: '接入', exact: true }).click()
-  await expect(page.getByRole('heading', { name: '接入中心' })).toBeVisible()
-  await expect(page.getByRole('tab')).toHaveCount(3)
+  // 2. Navigate to Settings -> 接入 (/inputs).
+  await page.getByRole('link', { name: '设置', exact: true }).click()
+  await page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '接入' }).click()
+  await expect(page).toHaveURL(/\/inputs$/)
+  await expect(page.getByRole('heading', { name: '外部接入' })).toBeVisible()
 
-  // Verify Sign in with Google Gmail card under 实时连接: save OAuth credentials and enable Google Sign-in button.
-  await expect(page.getByRole('heading', { name: /Gmail 一键授权接入/ })).toBeVisible()
-  await expect(page.getByText('同步 Google 日历', { exact: true })).toBeVisible()
-  await expect(page.getByText('作业邮件自动建工作室', { exact: true })).toBeVisible()
-  const googleSignInBtn = page.getByRole('button', { name: /使用 Google 登录并连接 Gmail/ })
+  // Open Gmail Settings drawer: save OAuth credentials and enable Google Sign-in button.
+  await page.getByRole('button', { name: '配置并连接' }).click()
+  const gmSheet = page.getByRole('dialog')
+  await expect(gmSheet.getByText('同步 Google 日历', { exact: true })).toBeVisible()
+  await expect(gmSheet.getByText('作业邮件自动建项目', { exact: true })).toBeVisible()
+  const googleSignInBtn = gmSheet.getByRole('button', { name: /使用 Google 登录并连接 Gmail/ })
   await expect(googleSignInBtn).toBeDisabled()
-  await page.getByPlaceholder(/apps\.googleusercontent\.com/).fill('123456-demo.apps.googleusercontent.com')
-  await page.getByPlaceholder('GOCSPX-...').fill('GOCSPX-demo-secret')
-  await page.getByRole('button', { name: '保存 Google 配置' }).click()
+  await gmSheet.getByPlaceholder(/apps\.googleusercontent\.com/).fill('123456-demo.apps.googleusercontent.com')
+  await gmSheet.getByPlaceholder('GOCSPX-...').fill('GOCSPX-demo-secret')
+  await gmSheet.getByRole('button', { name: '保存 Google 配置' }).click()
   await expect(googleSignInBtn).toBeEnabled()
+  await page.keyboard.press('Escape')
 
-  // 3. Switch to 文件导入 tab and test School Email -> Auto-Studio creation flow.
-  await page.getByRole('tab', { name: /文件导入/ }).click()
-  await page.getByPlaceholder(/COMP3121 Assignment 2/).fill('COMP3121 Assignment 2 — due in 7 days')
-  await page.getByPlaceholder(/粘贴课程作业/).fill('Due in 7 days, 2000 words report.')
-  await page.getByRole('button', { name: '导入并自动准备' }).click()
-  await expect(page.getByRole('link', { name: /打开自动建好的工作室/ })).toBeVisible()
+  // 3. Open global Import drawer and test School Email -> Auto-Studio creation flow.
+  await page.getByRole('button', { name: '导入文件' }).click()
+  const impSheet = page.getByRole('dialog')
+  await impSheet.getByPlaceholder(/COMP3121 Assignment 2/).fill('COMP3121 Assignment 2 — due in 7 days')
+  await impSheet.getByPlaceholder(/粘贴课程作业/).fill('Due in 7 days, 2000 words report.')
+  await impSheet.getByRole('button', { name: '导入并自动准备' }).click()
+  await expect(impSheet.getByRole('link', { name: /打开自动建好的工作室/ })).toBeVisible()
+  await page.keyboard.press('Escape')
 
-  // 4. Switch to 日历与感知 tab: verify geofence arrival simulation + 0-LLM timeline + Calendar conflict radar.
-  await page.getByRole('tab', { name: /日历与感知/ }).click()
-  await expect(page.getByText('图书馆').first()).toBeVisible()
-  await page.getByRole('button', { name: '模拟到达' }).click()
-  await expect(page.getByText('0-LLM 多模态信号时间轴')).toBeVisible()
-  await expect(page.getByText('《COMP3121 Lecture》与《导师 1-on-1》时间重叠 60 分钟')).toBeVisible()
+  // 4. Open Calendar drawer & Sensors drawer: verify conflict radar, geofence arrival simulation, and 0-LLM signal timeline.
+  await page.getByRole('button', { name: '查看日历与选择' }).click()
+  await expect(page.getByRole('dialog').getByText('《COMP3121 Lecture》与《导师 1-on-1》时间重叠 60 分钟')).toBeVisible()
+  await page.keyboard.press('Escape')
+
+  await page.getByRole('button', { name: '管理地点与信号' }).click()
+  const sensorsSheet = page.getByRole('dialog')
+  await expect(sensorsSheet.getByText('图书馆').first()).toBeVisible()
+  await sensorsSheet.getByRole('button', { name: /测试一下/ }).click()
+  await expect(sensorsSheet.getByText('最近信号')).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // Check zero horizontal overflow on /inputs desktop and mobile 390px.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)

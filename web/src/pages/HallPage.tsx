@@ -579,7 +579,6 @@ function Desk({
 
   const lead = leadOf(full)
   const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])
-  const hasDraft = draft('desk').trim().length > 0
   const frontDoorSpeaker: RoleBadgeData | undefined = roster?.frontDoor
     ? {
         key: roster.frontDoor.key,
@@ -595,10 +594,19 @@ function Desk({
         <div className="hall-launchpad-top">
           {lead ? (
             <section className={`hall-lead ${lead.kind}`} aria-label="最要紧">
-              <span className="h-day">
-                <span className="hall-lead-pill">最要紧</span>
-                <span>先搞定这件</span>
-              </span>
+              <div className="hall-lead-head">
+                <span className="h-day">
+                  <span className="hall-lead-pill">最要紧</span>
+                  <span>先搞定这件</span>
+                </span>
+                <button
+                  type="button"
+                  className="hall-focus-plan"
+                  onClick={() => prefill('desk', `帮我拆一下「${lead.title}」今天准备怎么一步步推进：`)}
+                >
+                  拆步骤
+                </button>
+              </div>
               {lead.to ? (
                 <Link to={lead.to} className="h-body">
                   <span className="h-title">{lead.title}</span>
@@ -675,29 +683,27 @@ function Desk({
 
         <Secretary variant={compact ? 'latest' : undefined} speaker={frontDoorSpeaker} />
 
-        {!hasDraft && (
-          <div className="hall-starters" role="group" aria-label="快捷开场">
-            <span className="hall-starters-hint">
-              <Sparkles size={12} aria-hidden="true" />
-              快捷开工
+        <div className="hall-starters" role="group" aria-label="快捷开场">
+          <span className="hall-starters-hint">
+            <Sparkles size={12} aria-hidden="true" />
+            快捷开工
+          </span>
+          {LAUNCH_PROMPTS.map((q) => (
+            <button
+              key={q.label}
+              type="button"
+              className="hall-starter"
+              onClick={() => prefill('desk', q.fill)}
+            >
+              {q.label}
+            </button>
+          ))}
+          {!compact && (
+            <span className="hall-kbd-tip">
+              按 <kbd>/</kbd> 聚焦
             </span>
-            {LAUNCH_PROMPTS.map((q) => (
-              <button
-                key={q.label}
-                type="button"
-                className="hall-starter"
-                onClick={() => prefill('desk', q.fill)}
-              >
-                {q.label}
-              </button>
-            ))}
-            {!compact && (
-              <span className="hall-kbd-tip">
-                按 <kbd>/</kbd> 聚焦
-              </span>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
     </section>
   )

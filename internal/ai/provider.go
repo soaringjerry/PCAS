@@ -300,14 +300,13 @@ func (p Provider) account(result Result, input string, image *Image) Result {
 	uncached := result.InputTokens - result.CachedInputTokens - result.CacheWriteTokens
 	in, out, estimate := p.accountingRates()
 	readFactor, writeFactor := p.cachePricingFactors()
-	inputCost := (float64(uncached)*in + float64(result.CachedInputTokens)*in*readFactor + float64(result.CacheWriteTokens)*in*writeFactor) / 1e6
-	grossInputCost := (float64(result.InputTokens) * in) / 1e6
-	savings := grossInputCost - inputCost
+	inputWeighted := float64(uncached)*in + float64(result.CachedInputTokens)*in*readFactor + float64(result.CacheWriteTokens)*in*writeFactor
+	savings := (float64(result.InputTokens)*in - inputWeighted) / 1e6
 	if savings < 0 {
 		savings = 0
 	}
 	result.CacheSavings = savings
-	result.Cost = inputCost + (float64(result.OutputTokens)*out)/1e6
+	result.Cost = (inputWeighted + float64(result.OutputTokens)*out) / 1e6
 	result.CostEstimated = estimate || in+out > 0 && (result.InputEstimated || result.OutputEstimated)
 	return result
 }

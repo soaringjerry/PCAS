@@ -225,6 +225,8 @@ export function ObserveUsageTab({
     let totalCost = 0
     let totalCalls = 0
     let totalInput = 0
+    let totalCachedInput = 0
+    let totalCacheSavings = 0
     let totalOutput = 0
     let estimatedCostCalls = 0
     let activeDays = 0
@@ -234,6 +236,8 @@ export function ObserveUsageTab({
       let dCost = 0
       let dCalls = 0
       let dIn = 0
+      let dCached = 0
+      let dSavings = 0
       let dOut = 0
       let dEst = 0
       if (day) {
@@ -241,6 +245,8 @@ export function ObserveUsageTab({
           dCost += p.cost
           dCalls += p.calls
           dIn += p.inputTokens
+          dCached += p.cachedInputTokens ?? 0
+          dSavings += p.cacheSavings ?? 0
           dOut += p.outputTokens
           dEst += p.estimatedCostCalls
 
@@ -272,6 +278,8 @@ export function ObserveUsageTab({
       totalCost += dCost
       totalCalls += dCalls
       totalInput += dIn
+      totalCachedInput += dCached
+      totalCacheSavings += dSavings
       totalOutput += dOut
       estimatedCostCalls += dEst
       points.push({ date, cost: dCost, calls: dCalls, inputTokens: dIn, outputTokens: dOut, estimatedCalls: dEst })
@@ -307,6 +315,8 @@ export function ObserveUsageTab({
       totalCost,
       totalCalls,
       totalInput,
+      totalCachedInput,
+      totalCacheSavings,
       totalOutput,
       estimatedCostCalls,
     }
@@ -382,7 +392,11 @@ export function ObserveUsageTab({
               <span className="k">近 {range} 天总花费</span>
               <span className="v">{formatCost(aggregated.totalCost)}</span>
               <span className="d">
-                {aggregated.estimatedCostCalls > 0 ? `含 ${aggregated.estimatedCostCalls} 次单价估算` : '按记录单价汇总'}
+                {aggregated.totalCacheSavings > 0
+                  ? `缓存省 ${formatCost(aggregated.totalCacheSavings)}${aggregated.estimatedCostCalls > 0 ? ` · 含 ${aggregated.estimatedCostCalls} 次估算` : ''}`
+                  : aggregated.estimatedCostCalls > 0
+                    ? `含 ${aggregated.estimatedCostCalls} 次单价估算`
+                    : '按记录单价汇总'}
               </span>
             </div>
             <div className="obs-tile">
@@ -395,7 +409,11 @@ export function ObserveUsageTab({
             <div className="obs-tile">
               <span className="k">输入 Token</span>
               <span className="v">{formatTokens(aggregated.totalInput)}</span>
-              <span className="d">累计上下文读取</span>
+              <span className="d">
+                {aggregated.totalCachedInput > 0
+                  ? `含缓存命中 ${formatTokens(aggregated.totalCachedInput)}`
+                  : '累计上下文读取'}
+              </span>
             </div>
             <div className="obs-tile">
               <span className="k">输出 Token</span>

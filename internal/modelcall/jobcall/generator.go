@@ -79,6 +79,14 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 	if errors.Is(err, modelcall.ErrNotAvailable) {
 		return nil, &worker.JobError{Code: "provider_unavailable", Until: time.Now().Add(time.Minute), NoAttempt: true}
 	}
+	var rateLimited *modelcall.RateLimitError
+	if errors.As(err, &rateLimited) {
+		until := rateLimited.Until
+		if until.IsZero() {
+			until = time.Now().Add(time.Minute)
+		}
+		return nil, &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
+	}
 	if errors.Is(err, modelcall.ErrRetryExhausted) || errors.Is(err, modelcall.ErrRecoveryBudgetExhausted) {
 		code := modelcall.ErrRetryExhausted.Error()
 		if errors.Is(err, modelcall.ErrRecoveryBudgetExhausted) {
@@ -91,6 +99,22 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 	}
 	var failed *modelcall.Failure
 	if errors.As(err, &failed) {
+		if failed.Code == modelcall.ErrRateLimited.Error() {
+			if failed.Reservation != "" {
+				if err := g.Store.ReleaseUnavailable(ctx, job, failed.Reservation); err != nil {
+					return nil, err
+				}
+			}
+			until := failed.RetryUntil
+			if until.IsZero() {
+				delay := time.Minute
+				if failed.Details != nil && failed.Details.RetryAfterSec > 0 {
+					delay = time.Duration(failed.Details.RetryAfterSec) * time.Second
+				}
+				until = time.Now().Add(delay)
+			}
+			return nil, &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
+		}
 		if !g.Store.HourlyLimited(job.Stage) {
 			if failed.Code == "provider_unavailable" {
 				// The gateway settled this invocation before returning its failure.

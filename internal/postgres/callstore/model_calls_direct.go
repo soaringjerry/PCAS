@@ -55,7 +55,9 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		if errors.Is(callErr, memory.ErrUnavailable) {
 			code = "provider_unavailable"
 		}
-		if modelcall.OutcomeUnknown(callErr) {
+		if ai.IsRateLimited(callErr) {
+			code = modelcall.ErrRateLimited.Error()
+		} else if modelcall.OutcomeUnknown(callErr) {
 			outcome, code = "unknown", modelcall.ErrOutcomeUnknown.Error()
 		}
 	}
@@ -63,7 +65,7 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		var usageID any
 		var reservation any = call.Reservation
 		switch {
-		case code == "provider_unavailable" && usage.InputTokens+usage.OutputTokens == 0:
+		case (code == "provider_unavailable" || code == modelcall.ErrRateLimited.Error()) && usage.InputTokens+usage.OutputTokens == 0:
 			// The provider received nothing. Remove the reservation so that a
 			// later attempt of the same job is not refused as a second paid call.
 			accounting, reservation = "not_reserved", nil

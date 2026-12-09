@@ -4,6 +4,7 @@ import { Plus, Sparkles, Trash2 } from 'lucide-react'
 import type { PoolStatus, RoutingPolicy, SelectionDecision } from '../../domain/inputs'
 import { memoryKindLabel } from '../../domain/labels'
 import { spentToday } from '../../domain/lines'
+import { formatCost } from '../../domain/observe'
 import type { Agent, MemoryKind } from '../../domain/types'
 import { api } from '../../store/api'
 import { useStore } from '../../store/context'
@@ -14,7 +15,7 @@ import { OpenAIConnection } from '../OpenAIConnection'
 import { Stepper } from '../controls'
 import { Button, Fold, Progress, SaveMark, Sheet, Spinner, Switch, Tag, type SaveState } from '../ui'
 
-const money = (n: number) => `¥${Number.isInteger(n) ? n : n.toFixed(2)}`
+const money = (n: number) => (n === 0 ? '¥0' : formatCost(n))
 const channelText = { mcp: 'MCP', api: '按量计费', manual: '不调用模型' } as const
 
 const ROLE_LABELS: Record<string, string> = {
@@ -52,21 +53,29 @@ function BudgetCard() {
   const [mark, run] = useSaving()
   const s = state.settings
   const spent = spentToday(state)
+  const breakdown = state.budgetBreakdown
   return (
     <div className="budget">
       <div className="setting">
         <div className="setting-text">
           <div className="ink">
-            按量计费每天最多用
+            每日模型额度上限
             <SaveMark state={mark} />
           </div>
           <div className="small muted">今天已用和已预留 {money(spent)}，按你填的单价估算，不是供应商账单。</div>
+          {breakdown && (breakdown.total > 0 || breakdown.cacheSavings > 0) && (
+            <div className="tiny muted">
+              按量 API {money(breakdown.apiSettled)} · 订阅折算 {money(breakdown.subscriptionEst)}
+              {breakdown.held > 0 ? ` · 预留未结算 ${money(breakdown.held)}` : ''}
+              {breakdown.cacheSavings > 0 ? ` · 缓存省 ${money(breakdown.cacheSavings)}` : ''}
+            </div>
+          )}
         </div>
         <Stepper label="每日额度" prefix="¥" value={s.dailyBudget} onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))} />
       </div>
       <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
       <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <p className="tiny muted">每天 0 点（{s.timezone ?? 'UTC'}）重置。ChatGPT 订阅额度独立计算，不计入此处。</p>
+        <p className="tiny muted">每天 0 点（{s.timezone ?? 'UTC'}）重置。按量 API 与订阅通道折算值均计入此保护上限，防止后台任务刷爆额度。</p>
         <Link className="tiny" to="/observe?tab=usage">
           查看花费趋势与调用明细 →
         </Link>

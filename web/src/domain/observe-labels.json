@@ -67,6 +67,7 @@
     "schedule_background_write_busy": "调度让行：正在等待你的操作写入提交",
     "provider_not_configured": "尚未配置对应模型通道",
     "provider_unavailable": "模型通道当前不可用",
+    "provider_rate_limited": "触发模型限流或配额保护，已自动冷却等待",
     "model_provider_not_available": "模型通道当前不可用",
     "provider_not_started": "请求尚未发出到模型通道",
     "provider_outcome_unknown": "模型响应中断，实际结果未知",

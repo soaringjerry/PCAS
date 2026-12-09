@@ -172,6 +172,17 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	if out.BudgetUsage, err = budgetstore.SpentSinceTx(ctx, tx, scope.OwnerID, start); err != nil {
 		return out, err
 	}
+	subIDs := []string{"chatgpt", "chatgpt-direct"}
+	subSeen := map[string]bool{"chatgpt": true, "chatgpt-direct": true}
+	for _, a := range out.Agents {
+		if (a.Protocol == "codex" || a.Protocol == "siwc") && !subSeen[a.ID] {
+			subSeen[a.ID] = true
+			subIDs = append(subIDs, a.ID)
+		}
+	}
+	if out.BudgetBreakdown, err = budgetstore.BreakdownSinceTx(ctx, tx, scope.OwnerID, start, out.BudgetUsage, subIDs); err != nil {
+		return out, err
+	}
 	if out.Candidates, err = kernel.QueryDocuments[workspace.Candidate](ctx, tx, "SELECT document FROM capture_candidates WHERE owner_id=$1 ORDER BY document->>'createdAt' DESC,id", string(scope.OwnerID)); err != nil {
 		return out, err
 	}

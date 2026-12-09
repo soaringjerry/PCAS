@@ -109,7 +109,10 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	models.ReloadSubscription = command == "worker"
+	if command == "worker" {
+		models.ReloadSubscriptionOnChange = true
+		models.BackgroundPacing = true
+	}
 	composed := app.Compose(db, models)
 	blobDir := os.Getenv("PCAS_BLOB_DIR")
 	if blobDir == "" {

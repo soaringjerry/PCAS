@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/ai/siwc"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -67,13 +68,16 @@ type Result struct {
 	CostEstimated     bool
 }
 type Registry struct {
-	SettingsPath       string
-	settingsMu         sync.Mutex
-	ReloadSubscription bool // Sequential background workers reload the shared managed login per job.
-	Config             Configuration
-	HTTP               *http.Client
-	Codex              *Codex
-	ChatGPT            *siwc.Manager
+	SettingsPath               string
+	settingsMu                 sync.Mutex
+	ReloadSubscription         bool // Force-close Codex after every call (used by process-reaping tests).
+	ReloadSubscriptionOnChange bool // Restart Codex only when auth.json changes on disk or auth fails.
+	BackgroundPacing           bool // Enable proactive quota headroom & gentle spacing for background calls.
+	Config                     Configuration
+	HTTP                       *http.Client
+	Codex                      *Codex
+	ChatGPT                    *siwc.Manager
+	limiter                    *rateLimiter
 }
 
 func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error) {
@@ -236,8 +240,19 @@ func (p Provider) accountingRates() (float64, float64, bool) {
 }
 func (p Provider) Reserve(input string) float64 {
 	in, out, _ := p.accountingRates()
-	// UTF-8 bytes bound text tokens conservatively, including request framing.
-	return (float64(len(input)+4096)*in + float64(p.MaxOutput)*out) / 1e6
+	// Estimate input tokens from rune count (avoiding 3x UTF-8 byte inflation
+	// on CJK text) plus protocol framing overhead, and reserve a realistic
+	// output budget instead of assuming every call saturates MaxOutput.
+	framing := 512
+	if p.Protocol == "codex" || p.Protocol == "siwc" {
+		framing = 4096
+	}
+	estInput := utf8.RuneCountInString(input) + framing
+	estOutput := p.MaxOutput
+	if estOutput > 1024 {
+		estOutput = max(1024, estOutput/4)
+	}
+	return (float64(estInput)*in + float64(estOutput)*out) / 1e6
 }
 
 // cachePricingFactors returns the input-rate multiplier for cached reads and
@@ -297,6 +312,52 @@ func (p Provider) account(result Result, input string, image *Image) Result {
 	return result
 }
 
+func (p Provider) accountWithError(result Result, input string, image *Image, err error) Result {
+	// An upstream rate-limit rejection (HTTP 429 / quota limit) that returned
+	// zero usage was rejected before inference: do not fabricate phantom token
+	// counts or cost in model_usage.
+	if err != nil && IsRateLimited(err) && result.InputTokens == 0 && result.OutputTokens == 0 {
+		result.Cost = 0
+		result.CacheSavings = 0
+		result.InputEstimated = false
+		result.OutputEstimated = false
+		result.CostEstimated = false
+		return result
+	}
+	return p.account(result, input, image)
+}
+
+func isCodexAuthError(err error) bool {
+	var codexErr *CodexError
+	if !errors.As(err, &codexErr) {
+		return false
+	}
+	switch codexErr.Category {
+	case "unauthorized", "sign_in_required", "refresh_token_reused", "refresh_token_expired", "refresh_token_invalidated":
+		return true
+	}
+	return false
+}
+
+func (r *Registry) finishCodexCall(err error) {
+	if r.Codex == nil {
+		return
+	}
+	if r.ReloadSubscription {
+		r.Codex.Close()
+		return
+	}
+	if isCodexAuthError(err) {
+		r.Codex.Close()
+	}
+}
+
+func (r *Registry) prepareCodexCall() {
+	if r.ReloadSubscriptionOnChange && !r.ReloadSubscription && r.Codex != nil {
+		r.Codex.RefreshAuthIfChanged()
+	}
+}
+
 // GenerateWithSearch is Generate with web search where the provider offers it
 // (the ChatGPT subscription through Codex); other providers answer offline.
 func (r *Registry) GenerateWithSearch(ctx context.Context, id, system, prompt string) (Result, error) {
@@ -311,11 +372,10 @@ func (r *Registry) GenerateWithSearchSchema(ctx context.Context, id, system, pro
 		return r.Generate(ctx, id, system, prompt)
 	}
 	defer measureInvocation(ctx, &outcome)()
-	if r.ReloadSubscription {
-		defer r.Codex.Close()
-	}
+	r.prepareCodexCall()
 	result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, true, schema, nil)
-	return p.account(result, system+prompt, nil), err
+	r.finishCodexCall(err)
+	return p.accountWithError(result, system+prompt, nil, err), err
 }
 
 // GenerateSchema keeps readers and selfchecks on the supplied context only.
@@ -325,8 +385,10 @@ func (r *Registry) GenerateSchema(ctx context.Context, id, system, prompt string
 		return r.Generate(ctx, id, system, prompt)
 	}
 	defer measureInvocation(ctx, &outcome)()
+	r.prepareCodexCall()
 	result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, false, schema, nil)
-	return p.account(result, system+prompt, nil), err
+	r.finishCodexCall(err)
+	return p.accountWithError(result, system+prompt, nil, err), err
 }
 
 func (r *Registry) Generate(ctx context.Context, id, system, prompt string) (Result, error) {
@@ -357,11 +419,10 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 		return r.generateProvider(ctx, p, system, prompt, nil)
 	}
 	defer measureInvocation(ctx, &outcome)()
-	if r.ReloadSubscription {
-		defer r.Codex.Close()
-	}
+	r.prepareCodexCall()
 	result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, mode.Search, mode.Schema, nil)
-	return p.account(result, system+prompt, nil), err
+	r.finishCodexCall(err)
+	return p.accountWithError(result, system+prompt, nil, err), err
 }
 
 func (r *Registry) generateProvider(ctx context.Context, p Provider, system, prompt string, image *Image) (outcome Result, callErr error) {
@@ -377,14 +438,13 @@ func (r *Registry) generateProvider(ctx context.Context, p Provider, system, pro
 		} else {
 			result, err = r.ChatGPT.Generate(ctx, p.Model, system, prompt)
 		}
-		return p.account(Result{Text: result.Text, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}, system+prompt, image), err
+		return p.accountWithError(Result{Text: result.Text, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}, system+prompt, image, err), err
 	}
 	if p.Protocol == "codex" {
-		if r.ReloadSubscription {
-			defer r.Codex.Close()
-		}
+		r.prepareCodexCall()
 		result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, false, nil, image)
-		return p.account(result, system+prompt, image), err
+		r.finishCodexCall(err)
+		return p.accountWithError(result, system+prompt, image, err), err
 	}
 
 	path := "/chat/completions"
@@ -447,7 +507,7 @@ func (r *Registry) generateProvider(ctx context.Context, p Provider, system, pro
 		} `json:"usage"`
 	}
 	if err := r.call(ctx, p, path, body, &result); err != nil {
-		return p.account(Result{}, system+prompt, image), err
+		return p.accountWithError(Result{}, system+prompt, image, err), err
 	}
 	inputTokens := max(result.Usage.Input, result.Usage.Prompt)
 	cachedTokens := max(result.Usage.PromptTokensDetails.CachedTokens, result.Usage.InputTokensDetails.CachedTokens)
@@ -523,7 +583,7 @@ func (r *Registry) EmbedProviderUsage(ctx context.Context, p Provider, texts []s
 	if usage.InputTokens == 0 {
 		usage.InputTokens = result.Usage.Total
 	}
-	if usage.InputTokens == 0 {
+	if usage.InputTokens == 0 && !(generationErr != nil && IsRateLimited(generationErr)) {
 		for _, text := range texts {
 			usage.InputTokens += len([]rune(text))
 		}
@@ -595,7 +655,11 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return &ProviderError{HTTPStatus: response.StatusCode}
+		var retryAfter time.Duration
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusServiceUnavailable {
+			retryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+		}
+		return &ProviderError{HTTPStatus: response.StatusCode, RetryAfter: retryAfter}
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(out); err != nil {
 		return &ProviderError{OutcomeUnknown: true, Cause: err}

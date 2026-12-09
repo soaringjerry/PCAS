@@ -103,6 +103,9 @@ export interface UsagePurpose {
   purpose: string
   calls: number
   inputTokens: number
+  cachedInputTokens?: number
+  cacheWriteTokens?: number
+  cacheSavings?: number
   outputTokens: number
   cost: number
   estimatedTokenCalls: number

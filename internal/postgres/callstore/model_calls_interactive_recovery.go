@@ -122,7 +122,7 @@ func (a Journal) recoverAccountingReceipt(ctx context.Context) (bool, error) {
 		expectedUsage = memory.ID(row.Reservation)
 	}
 	valid := paid != nil && row.OwnerID.Valid() && row.ExecutionID.Valid() && row.RootExecutionID.Valid() && row.Receipt.Kind == "interactive_invocation" && row.Receipt.InvocationID == row.ID && paid.InvocationID == row.ID && paid.Reservation == row.Reservation && paid.Provider == row.Provider && paid.Model == row.Model && paid.CallErrorCode == row.ErrorCode && bytes.Equal(kernel.JSON(kernel.UniqueRefs(paid.Refs)), kernel.JSON(kernel.UniqueRefs(row.Manifest.Refs)))
-	if paid != nil && paid.CallErrorCode != "provider_unavailable" {
+	if paid != nil && paid.CallErrorCode != "provider_unavailable" && !(paid.CallErrorCode == modelcall.ErrRateLimited.Error() && paid.InputTokens == 0 && paid.OutputTokens == 0) {
 		valid = valid && row.UsageID == expectedUsage
 	}
 	if !valid {

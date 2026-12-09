@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -17,6 +17,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react'
+import { NowSheet } from '../components/NowPanel'
 import { SideSheet } from '../components/Overlay'
 import { RoleBadge } from '../components/RoleBadge'
 import { Secretary } from '../components/Secretary'
@@ -314,7 +315,17 @@ const ROWS_SHOWN = 5
  * 今天. On a phone it is the short version: what rang, who is waiting and
  * today's timeline, at most five rows; the rest is one tap away.
  */
-function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Read<Schedule>; full: TodayColumn }) {
+function TodayWall({
+  compact,
+  schedule,
+  full,
+  onOpenNow,
+}: {
+  compact: boolean
+  schedule: Read<Schedule>
+  full: TodayColumn
+  onOpenNow: () => void
+}) {
   const { state } = useStore()
   const timezone = state.settings.timezone ?? 'UTC'
   const [all, setAll] = useState(false)
@@ -409,6 +420,11 @@ function TodayWall({ compact, schedule, full }: { compact: boolean; schedule: Re
         ) : (
           !compact && <p className="hall-foot">{total === 0 ? '今天没有要你动手的事。' : '更远的事临近时会自己进来。'}</p>
         )}
+        <div className="hall-today-now-row">
+          <button type="button" className="link-btn hall-now-trigger" onClick={onOpenNow}>
+            全部日程与交接 ›
+          </button>
+        </div>
       </div>
       {open && <DateSheet row={open} onClose={() => setOpen(undefined)} />}
     </section>
@@ -480,7 +496,7 @@ function ProactiveLine() {
   )
 }
 
-function HallGreeting() {
+function HallGreeting({ onOpenNow }: { onOpenNow: () => void }) {
   const timezone = useStore().state.settings.timezone ?? 'UTC'
   const { situation, openSituation, refreshSituation } = useShell()
   const [now, setNow] = useState(() => Date.now())
@@ -506,18 +522,24 @@ function HallGreeting() {
         {greeting}
         <span className="hall-greeting-date"> · {date}</span>
       </h1>
-      {situation && (
-        <button
-          type="button"
-          className={`hall-sit-pill${situation.where.pinned || situation.what.pinned ? ' pinned' : ''}`}
-          onClick={openSituation}
-          title="查看或固定此刻地点与专注事项"
-        >
-          <MapPin size={13} aria-hidden="true" />
-          <span className="hall-sit-pill-text">{pillParts.length > 0 ? pillParts.join(' · ') : '此刻现场'}</span>
+      <div className="hall-greeting-pills">
+        {situation && (
+          <button
+            type="button"
+            className={`hall-sit-pill${situation.where.pinned || situation.what.pinned ? ' pinned' : ''}`}
+            onClick={openSituation}
+            title="查看或固定此刻地点与专注事项"
+          >
+            <MapPin size={13} aria-hidden="true" />
+            <span className="hall-sit-pill-text">{pillParts.length > 0 ? pillParts.join(' · ') : '此刻现场'}</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" className="hall-sit-pill" onClick={onOpenNow} title="查看全局交接说明与全部期限">
+          <span>交接与日程</span>
           <ChevronRight size={13} aria-hidden="true" />
         </button>
-      )}
+      </div>
     </header>
   )
 }
@@ -960,9 +982,11 @@ function useStacked(): boolean {
 
 export function HallPage() {
   const stacked = useStacked()
+  const navigate = useNavigate()
   const { state } = useStore()
   const schedule = useSchedule()
   const inProgress = useInProgress()
+  const [nowOpen, setNowOpen] = useState(false)
   const full = todayColumn(state, schedule.value)
   const openInProgress = useMemo(
     () => (inProgress.value?.items ?? []).filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)),
@@ -972,12 +996,12 @@ export function HallPage() {
   return (
     <div className="hall">
       <TimezoneHint />
-      <HallGreeting />
+      <HallGreeting onOpenNow={() => setNowOpen(true)} />
       <Desk compact={stacked} full={full} inProgressTasks={openInProgress} />
       <TeamActivity />
       <div className="hall-below">
         <div className="hall-left">
-          <TodayWall compact={stacked} schedule={schedule} full={full} />
+          <TodayWall compact={stacked} schedule={schedule} full={full} onOpenNow={() => setNowOpen(true)} />
           <ProgressWall read={inProgress} />
         </div>
         <div className="hall-right">
@@ -985,6 +1009,15 @@ export function HallPage() {
           <IdeaWall />
         </div>
       </div>
+      {nowOpen && (
+        <NowSheet
+          onClose={() => setNowOpen(false)}
+          onOpen={(memoryId) => {
+            setNowOpen(false)
+            navigate(`/library?m=${encodeURIComponent(memoryId)}`)
+          }}
+        />
+      )}
     </div>
   )
 }

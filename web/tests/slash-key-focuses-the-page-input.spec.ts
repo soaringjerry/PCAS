@@ -91,10 +91,11 @@ test('"/" focuses the active page input and falls back to command palette when n
   // Library memory tab: "/" focuses memory search input
   await page.goto('/library')
   await page.keyboard.press('/')
-  await expect(page.locator('.mem-search input')).toBeFocused()
+  await expect(page.getByRole('textbox', { name: '搜索记忆' })).toBeFocused()
 
-  // Library graph view: no memory search box -> "/" opens CommandPalette cleanly
+  // Library graph view (via legacy ?tab=graph -> ?tab=repo&view=graph): "/" opens CommandPalette cleanly
   await page.goto('/library?tab=graph')
+  await expect(page).toHaveURL(/\/library\?tab=repo&view=graph/)
   await page.keyboard.press('/')
   await expect(page.getByRole('dialog')).toBeVisible()
 

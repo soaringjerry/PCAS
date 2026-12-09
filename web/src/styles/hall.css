@@ -1829,3 +1829,24 @@ button.hall-task-body {
     max-width: 180px;
   }
 }
+
+
+.hall-greeting-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.hall-today-now-row {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 8px;
+  border-top: 1px solid var(--sep);
+  margin-top: 6px;
+}
+
+.hall-now-trigger {
+  font-size: 12.5px;
+  font-weight: 550;
+}

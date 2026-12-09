@@ -29,6 +29,37 @@ export const CANONICAL_RULES: CanonicalRule[] = [
       return { path: '/settings', params: next }
     },
   },
+  {
+    source: 'frontend legacy /library?tab=memory',
+    path: '/library',
+    match: (p) => p.get('tab') === 'memory',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.delete('tab')
+      return { path: '/library', params: next }
+    },
+  },
+  {
+    source: 'backend roles.go:224,639 + legacy top bar /library?tab=graph',
+    path: '/library',
+    match: (p) => p.get('tab') === 'graph',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.set('tab', 'repo')
+      next.set('view', 'graph')
+      return { path: '/library', params: next }
+    },
+  },
+  {
+    source: 'frontend legacy /library?tab=training',
+    path: '/library',
+    match: (p) => p.get('tab') === 'training',
+    rewrite: (p) => {
+      const next = cloneParams(p)
+      next.set('tab', 'data')
+      return { path: '/settings', params: next }
+    },
+  },
 ]
 
 /**

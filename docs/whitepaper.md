@@ -1,6 +1,6 @@
 # PCAS Product Whitepaper
 
-Current product specification. Updated 2026-12-08.
+Current product specification. Updated 2026-12-09.
 
 PCAS is a personal support team that works at all times. A shared memory core supplies information to each team member.
 The user gives a request. The team finds the necessary information, does the permitted work, and shows the result.
@@ -235,7 +235,8 @@ flowchart LR
     I --> E[4 Observation panel]
     E --> K[4.5 Knowledge Graph & Ontology Engine]
     K --> F[5 Multimodal inputs, Google OAuth, Telegram Super-Bot & Auto-Router]
-    F --> G[6 Butler]
+    F --> M[5.5+ Named Team Playbooks, Prompt Cache, UI Launchpad, 429 Guard & Model/Search Hub]
+    M --> G[6 Butler]
     G --> H[7 Training and model feedback]
 ```
 
@@ -255,6 +256,7 @@ flowchart LR
 | 4 Observation panel | Visual `/observe` panel with daily activity drill-down, cost/call inspection, folded evidence, cross-day tidy review, background stage health with batch retry, input coverage gaps, and memory-activity/agent access controls. | Show yesterday's work, cost, and reasons. Trace a result to its source and model call. | Delivered and verified live (`2026-12-06`, [Phase 4 rollout](evaluations/2026-12-06-phase4-rollout.md)). |
 | 4.5 Knowledge Graph & Memory Ontology Engine | Interactive global constellation graph (`/library?tab=graph`), virtual Markdown repository + `.zip` export (`/library?tab=repo`), explicit `entity_relations` hierarchy, 3-tier edges, 0-LLM ontology audit + single-call production AI semantic audit (`/audit/ai`), and 1-click reversible curation. | Eliminate generic cross-course label pollution (e.g. `A1`), resolve cross-type duplicates, and keep every graph edit 1-click undoable. | Delivered and verified live (`PR #417–#425`, migrations `065` & `067`). |
 | 5 Multimodal inputs, companion & auto-router | `/inputs` hub with Sign in with Google (OAuth 2.0 + PKCE Gmail & optional Google Calendar), IMAP/`.eml` auto-studio, ICS calendar + conflict radar, Yufolo/Telegram/WhatsApp adapters, 0-LLM `/v1/signals` + geofence arrival suggestions, Telegram Super-Bot (0-Token slash workbench, live typing, Location check-in, `.ics`/`.eml` drop), and budget-aware multi-model auto-router. | A school email creates a workspace with materials and a start suggestion. Library arrival produces an applicable study suggestion. | Delivered and verified live (`PR #419`, `PR #426–#428`, migration `066`). Native iOS/Android background GPS app remains a future platform target. |
+| 5.5+ Named Team Playbooks, Situational Cache, UI Launchpad, 429 Hardening & Unified Model/Search Hub | Decoupled named subagent Playbooks (`《岗位说明书》`), 3-layer (`L1`/`L2`/`L3`) situational anchor & real OpenAI/Anthropic/Codex prompt-cache accounting (`069`), full call payload inspection (`068`), delivery order logistics & 6-element task dossier with undo, site-wide UI/UX launchpad overhaul & inline Library profile summary, exact `budgetBreakdown` & 5-layer HTTP 429 / Codex quota headroom protection, and unified Model & Multi-Search Provider Pool with curated presets, live connectivity probes, and live `web_search` tool execution across all HTTP models. | Open Home and start work immediately; trace any task through its 6-element dossier and full call payload; configure and live-test any LLM or multiple search providers from one hub and execute real-time web searches from any model; keep interactive chat responsive under background load. | Delivered and verified live (`f7692d97` through `5ded532b`, migrations `068`–`069`). |
 
 Phase 2.0 was rolled back. It is not Phase 2 query planning in this roadmap.
 Recorded phase scopes explain delivered work. Current product rules apply to future changes.

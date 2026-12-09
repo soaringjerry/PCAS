@@ -1,6 +1,6 @@
 # PCAS Open Issues
 
-Recorded findings, reviewed and synced on 2026-12-08 (Phase 5 complete).
+Recorded findings, reviewed and synced on 2026-12-09 (Phase 5.5+, UI/UX launchpad overhaul, 429 hardening, and unified model/multi-search hub with live `web_search` tool execution live at `5ded532b`).
 
 This list does not claim a fresh reproduction of each defect.
 An assigned task, passing CI, or implemented hook is not a closure record.
@@ -34,14 +34,14 @@ Examine the current code path and recorded result before assigning or closing an
 | 36 | Imported conversation media is not fully parsed. | Record the scope of selective attachment parsing. Test that scope. | Archive input decision. |
 | 37 | Deferred bulk imports can slow job selection. | Measure queue selection with many deferred records. | Import queue review. |
 | 38 | Document removal uses undo while the general deletion policy calls for confirmation. | Resolve the scope of the recorded document-removal exception. | [Phase 3 decision](phase3/README.md). |
-| 39 | Recall scoring can scan large record sets. | Measure current retrieval at representative scale before changing its ranking. | [Retrieval path](../../internal/postgres/retrieval.go). |
-| 40 | Web search is channel-dependent. | Establish which configured providers supply search and show capability gaps. | Search task. |
+| 39 | Recall scoring can scan large record sets. | Measure current retrieval at representative scale before changing its ranking. | [Retrieval path](../../internal/postgres/intakestore/retrieval.go). |
+| 40 | Web search is channel-dependent. | Resolved for all HTTP protocols (`openai`, `responses`, `anthropic`) via multi-search provider pool + bounded native `web_search` tool execution (`5ded532b`, top-2 parallel fan-out, URL dedup, sequential fallback across Tavily/Parallel/Exa/Bocha/Brave/Serper/Jina/SearXNG/custom); only `siwc` (direct ChatGPT) lacks custom tool calling. Ready for closure review after sustained live monitoring. | Search task. |
 | 41, 48 | Evaluation coverage and human review are insufficient in some categories. | Review current datasets and discriminatory value. Do not reuse early experiment claims as a baseline. | [Memory evaluation](../evaluations/2026-10-04-phase2_5-v2-doing.md). |
 | 43 | Public and team retrieval use different lexical/vector ranking paths. | Examine rank fusion and fallback behavior before making a unified ranking claim. | [Service reference](../memory-service.md). |
 | 44 | A historical import still had unprocessed messages. | Examine current progress by import/source identity. The previous count is not a current count. | Import progress record. |
 | 45 | Common conversation-branch content can be extracted more than once. | Test shared-message identity and duplicate evidence handling. | Import evaluation. |
 | 47 | Bulk extraction can delay memory organization. | Test progress for new input and existing background work under sustained import. | Organization review. |
-| 49 | Concurrent secretary and background model use had failures. | Examine current retry behavior and real-channel failure evidence before treating the previous report as current. | [Q5 task](improvements/Q5-secretary-model-error-under-background-load.md). |
+| 49 | Concurrent secretary and background model use had failures. | 5-layer HTTP 429 protection (`internal/ai/ratelimit.go`), proactive Codex 5h (85%) / 7d (92%) quota headroom guard preserving interactive turns, queue-wide LLM deferral, and zero-usage 429 settlement shipped in `0b444fd1` (0 HTTP 429s across consecutive post-deploy calls); continue monitoring under heavy archive imports before final closure. | [Q5 task](improvements/Q5-secretary-model-error-under-background-load.md). |
 | 51 | A first request timed out during startup. | Reproduce and inspect the provider process if this recurs. | Startup rollout record. |
 | 52 | Snapshot organization statistics were slow. | Measure the current query and dataset. | Turn-speed review. |
 | 56 | The classification distribution was dominated by opinions. | Review labeled samples with the current rule version. | Memory audit. |
@@ -61,4 +61,4 @@ The [Phase 3.6 rollout](../evaluations/2026-10-08-phase3_6-rollout.md) keeps the
 - Correct the check-mode reply when the memory action is skipped.
 - Do a check of the date-review activity row through the actual live interface.
 
-The requests to change date times and review historic intentions remain additional work; the Phase 4 observation panel (`/observe`), Phase 4.5 Knowledge Graph & Memory Ontology Engine (`/library`), and Phase 5 multimodal inputs (`/inputs`, Sign in with Google Gmail/Calendar, Telegram Super-Bot) are delivered and deployed.
+The requests to change date times and review historic intentions remain additional work; Phase 4 (`/observe`), Phase 4.5 (Knowledge Graph & Memory Ontology Engine at `/library`), Phase 5 (multimodal inputs at `/inputs`, multi-account Sign in with Google Gmail/Calendar, Telegram Super-Bot), and Phase 5.5+ (Named Team Playbooks, Situational Anchor, Prompt Cache Accounting, UI/UX Launchpad Overhaul, Budget/429 Hardening, and Unified Model & Multi-Search Pool with Live `web_search` Tool Execution) are delivered and deployed (`5ded532b`).

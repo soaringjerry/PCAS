@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5 delivery).
+Current implementation reference. Updated 2026-12-09 (through migration `069_roles_situation_and_cache_metrics.sql` and Phase 5.5+ delivery at `5ded532b`).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -15,13 +15,13 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`069`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`069`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
 | Named roles, playbooks, orders, shops, and 6-element dossiers | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), and [Task Dossier](../internal/workspace/dossier/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary and deputy domain orchestration | [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/). |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
-| Unified model gateway, prompt registry, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), and [Multi-model router](../internal/ai/router.go). |
+| Unified model gateway, prompt registry, rate-limit governor, multi-search pool/tool loop, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-model router](../internal/ai/router.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
 | Date closure, date review, effort, and topic projects | [Date review](../internal/currentstate/datereview/), [Effort](../internal/workspace/effort/), and [Topic projects](../internal/workspace/topicproject/). |
 | Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), and [Telegram Super-Bot](../internal/telegram/commands.go). |
 
@@ -90,6 +90,7 @@ The queue uses its existing backoff. Repeating a call within the same active lea
 
 Unknown calls retain their estimated budget reservations with accounting state `held`.
 Partial usage is recorded separately. It does not establish complete actual spending.
+When a provider rejects a request with HTTP 429 and zero token usage (`provider_rate_limited`), the gateway settles the reservation to `0` without fabricating a `model_usage` row, triggers per-provider cooldown (`ratelimit.go`), and allows the worker to defer queued LLM jobs cleanly without exhausting attempts.
 
 After the attempt limit, the job returns `provider_recovery_exhausted` and pauses.
 If a budget cannot cover recovery, it returns `provider_recovery_budget_exhausted` and pauses.
@@ -110,7 +111,7 @@ Connector tokens can write only to their connector.
 | Interface | Purpose |
 |---|---|
 | `POST /v1/session`, `DELETE /v1/session` | Start or end an owner session. |
-| `GET /v1/workspace` | Read workspace state, revisions, processing status, and budget. |
+| `GET /v1/workspace` | Read workspace state, revisions, processing status, daily budget total, and `budgetBreakdown` (`total`, `settled`, `held`, `apiSettled`, `subscriptionEst`, `cacheSavings`). |
 | `POST /v1/workspace/commands` | Execute a command with `requestId` and applicable revision checks. |
 | `POST /v1/desk/turn`, `GET /v1/desk/turns` | Execute a secretary turn or read conversation history. |
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
@@ -140,14 +141,14 @@ Connector tokens can write only to their connector.
 | `POST /v1/memory/recall`, `/expand` | Retrieve references or expand their data and evidence. |
 | `POST /v1/memory/summary`, `/activity` | Request a dependent summary or set activity parameters. |
 | `GET /v1/memory/capabilities` | Read available capabilities and configuration gaps. |
-| `GET`, `POST /v1/connectors` | Read or configure native & generic input channels (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`, `webhook`, `poll`, `folder`). |
-| `GET /v1/connectors/google/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../sync`, `DELETE .../connection` | Manage Sign in with Google OAuth 2.0 + PKCE direct Gmail & optional Google Calendar sync. |
+| `GET`, `POST /v1/connectors`, `DELETE /v1/connectors/{id}`, `POST /v1/connectors/test`, `GET .../items`, `POST .../sync` | Read, configure, live-test, manually sync, inspect synced items, or delete native & generic input channels (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`, `webhook`, `poll`, `folder`). |
+| `GET /v1/connectors/google/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../sync`, `GET .../sync-progress`, `GET .../messages`, `GET .../calendars`, `DELETE .../connection` | Manage multi-account Sign in with Google OAuth 2.0 + PKCE direct Gmail & multi-calendar sync, live progress, and synced inbox inspection. |
 | `POST /v1/connectors/email/import`, `POST /v1/connectors/calendar/import` | Directly import `.eml`/text emails (with assignment Studio detection) or `.ics` calendars into Conflict Radar. |
 | `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
 | `GET /v1/workspace/suggestions`, `POST .../suggestions/{id}/{accept\|dismiss}`, `GET /v1/workspace/calendar` | Manage proactive arrival/assignment suggestions and view external calendar events + schedule conflicts. |
 | `GET /v1/workspace/knowledge/tree`, `.../node`, `.../graph`, `.../export.zip` | Read virtual Markdown knowledge repository, node dossiers, global constellation graph, or Obsidian/GitHub `.zip` archive. |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
-| `GET /v1/models`, `GET /v1/models/pool`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview` | Inspect models, configure multi-model pool providers/tiers, and configure/preview budget-aware automatic routing. |
+| `GET /v1/models`, `GET/POST /v1/models/openai`, `POST /v1/models/embeddings/rebuild`, `GET/POST /v1/models/pool`, `DELETE /v1/models/pool/{id}`, `POST /v1/models/pool/{id}/test`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview`, `GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test` | Inspect models, configure built-in/custom pool providers (cleaning up `workspace_agents` via `CleanupDeletedAgent` on delete), run live model connectivity probes, configure/preview budget-aware automatic routing, rebuild embeddings, and manage/test multiple concurrent external web search providers wired into live `web_search` tool calling. |
 | `/v1/chatgpt/account`, `/login`, `/logout`, `/limits`, `/models` | Manage the Codex channel. |
 | `/v1/chatgpt/direct/account`, `/login`, `/callback`, `/select`, `/logout` | Manage the optional direct channel. |
 | `/v1/notify/config`, `/push-subscriptions`, `/telegram`, `/test`, `/notices/{id}/dismiss` | Manage notification delivery. |
@@ -172,7 +173,7 @@ Model evidence expansion reads up to four source windows in 10,000 characters.
 Each message excerpt is limited to 900 characters.
 Clipped or unavailable context supplies a coverage gap.
 
-These values are implemented in [Evidence Context](../internal/postgres/evidence_context.go).
+These values are implemented in [Evidence Context](../internal/postgres/evidencestore/evidence_context.go).
 The model must not treat an excerpt as the complete conversation.
 
 The source write and work event share a transaction.
@@ -198,7 +199,7 @@ The values below come from code. They are not a new performance or model-quality
 | Topic project judgment | 2 |
 | Date review | 30 |
 
-[Background Budgets](../internal/postgres/background_budget.go) gives these limits.
+[Background Budgets](../internal/postgres/budgetstore/budget.go) and [Stage Limits](../internal/app/stagelimits/) give these limits.
 Unused capacity is not transferred between stages. Excess work is deferred.
 Do not copy a previous phase's total as the current total.
 This reference does not establish the rationale or complete omission accounting for each limit.
@@ -209,12 +210,12 @@ It shows up to forty task titles and twenty idea titles to the model.
 It clips source and memory text at 1,200 characters and counts clipping.
 
 The prompt contains age-based guidance. Its decision quality is under review.
-See [Date Review](../internal/postgres/date_tidy.go).
+See [Date Review](../internal/postgres/statestore/date_tidy.go) and [Date Review Domain](../internal/currentstate/datereview/).
 
 Automatic topic projects use a minimum of ten current memories, a goal, and a date.
 The model checks existing project meaning before creation.
 The daily creation limit is four. Excess work can continue on a subsequent day.
-See [Topic Projects](../internal/postgres/topic_projects.go).
+See [Topic Projects](../internal/postgres/workspacestore/topic_projects.go) and [Topic Project Domain](../internal/workspace/topicproject/).
 
 Start-date calculation uses four work hours per day and excludes weekends.
 The user estimate is kept. See [Effort](../internal/postgres/effort.go).

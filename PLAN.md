@@ -1,7 +1,11 @@
 # PCAS Implementation Plan: Named Subagent Roles, Playbooks, Situational Anchor, Delivery Orders & Six-Element Task Dossier
 
-Branch: `feat/named-roles-orders-dossier-ux`
-Base: `main` (`06e55020`)
+> **Status: Completed & Archived (Merged into `main` at `f7692d97` on 2026-12-09).**
+> All milestones below were delivered, verified, and deployed live. Subsequent releases (`11689b2f`–`7b33dfce` and later) refactored the daily UI/UX (replacing `OrderTrackerStrip`, `ShopDirectory`, and inline `TaskDossierCard` with `TeamActivity`, unified Home project cards, header `OriginLine`, and on-demand `DossierSheet`) and added budget/429 hardening plus the unified Model & Multi-Search Provider Hub.
+> See [docs/status.md](docs/status.md) and [docs/design/principles.md](docs/design/principles.md) for current live behavior.
+
+Original branch: `feat/named-roles-orders-dossier-ux`
+Original base: `main` (`06e55020`)
 
 ## Product & Architectural Goals
 

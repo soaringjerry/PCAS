@@ -1,6 +1,9 @@
 # MORNING REPORT — PCAS 具名子角色、岗位说明书、现场锚点、订单物流与六要素案卷
 
-分支：`feat/named-roles-orders-dossier-ux`（基于 `main` `06e55020`，主分支未改动，所有工作按里程碑拆分为干净提交）
+> **历史交付快照（2026-12-09，`f7692d97` 已合入 `main` 并上线）**
+> 本报告保留 `feat/named-roles-orders-dossier-ux` 当次交付的实测与验收记录。后续版本已在此基础上完成全站 UI/UX 动线重构（`11689b2f`，将 `OrderTrackerStrip` / `ShopDirectory` / 页面展开式 `TaskDossierCard` 演进为 `TeamActivity`、统一项目墙、页头 `OriginLine` 与按需 `DossierSheet`）、预算精确拆分与 5 层 429 限流加固（`0b444fd1`）、统一模型与多联网搜索供应商池及实时连通测试（`a92f854b`–`aba09487` 及后续），以及 UX 控件与知识库人物画像摘要恢复（`7b33dfce`）。最新线上状态请以 [docs/status.md](docs/status.md) 为准。
+
+原始分支：`feat/named-roles-orders-dossier-ux`（基于 `main` `06e55020`，现已合入 `main`）
 
 ---
 

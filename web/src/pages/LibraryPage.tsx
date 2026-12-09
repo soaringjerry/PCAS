@@ -16,6 +16,7 @@ import { memoryCategoryLabel, memoryKindLabel, memoryTrustLabel, trustOf, sample
 import { formatAgo, formatShortWhen } from '../domain/time'
 import type { Memory, MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust, Source, TrainingSample } from '../domain/types'
 import { useStore } from '../store/context'
+import { useShell } from '../store/shell'
 import { type MemoryList, useMemory, useMemoryFacets, useMemoryGroups, useMemoryList, useMergedInto, useRequirements, useWholeGroups } from '../store/memories'
 import { useToast } from '../store/toast'
 
@@ -423,18 +424,9 @@ function MemoryTab() {
   const typing = useRef<number | undefined>(undefined)
   useEffect(() => () => window.clearTimeout(typing.current), [])
 
+  const { registerSlash } = useShell()
   // Pressing "/" outside inputs focuses the memory search box immediately.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey) return
-      const el = e.target as HTMLElement | null
-      if (!el || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName) || el.isContentEditable) return
-      e.preventDefault()
-      searchRef.current?.focus()
-    }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [])
+  useEffect(() => registerSlash(() => searchRef.current?.focus()), [registerSlash])
   const type = (text: string) => {
     setTyped((t) => ({ ...t, text }))
     window.clearTimeout(typing.current)
@@ -993,7 +985,7 @@ export function LibraryPage() {
   const primaryTab: 'graph' | 'repo' | 'memory' = tab === 'graph' ? 'graph' : tab === 'repo' ? 'repo' : 'memory'
 
   return (
-    <main className={tab === 'graph' ? 'page page-graph-wide' : 'page page-narrow'}>
+    <div className={tab === 'graph' ? 'page page-graph-wide' : 'page page-narrow'}>
       <div className="page-head">
         <div>
           <h1>知识库</h1>
@@ -1141,6 +1133,6 @@ export function LibraryPage() {
       {tab === 'sources' && <SourcesTab />}
       {tab === 'training' && <TrainingTab />}
       {sorting && <UnsureSheet onClose={() => setSorting(false)} />}
-    </main>
+    </div>
   )
 }

@@ -104,7 +104,7 @@ export function ObservePage() {
   }
 
   return (
-    <main className="page page-narrow observe">
+    <div className="page page-narrow observe">
       <div className="page-head">
         <div>
           <h1>观察面板</h1>
@@ -149,6 +149,6 @@ export function ObservePage() {
       {tab === 'tidy' && <ObserveTidyTab />}
       {tab === 'background' && <ObserveBackgroundTab />}
       {tab === 'memory' && <ObserveMemoryTab />}
-    </main>
+    </div>
   )
 }

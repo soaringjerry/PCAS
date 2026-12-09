@@ -3,6 +3,7 @@ package secretary
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -97,6 +98,44 @@ func TestFailureClasses(t *testing.T) {
 	}
 	if ErrorType("budget", memory.ErrUnavailable) != "budget_exceeded" {
 		t.Fatal("an unavailable budget is an exceeded budget")
+	}
+}
+
+func TestCaptureDiagnosticProvidesSafeErrorCodesAndReasons(t *testing.T) {
+	cases := []struct {
+		name     string
+		stage    string
+		err      error
+		wantCode string
+	}{
+		{"model timeout", "model", context.DeadlineExceeded, "timeout"},
+		{"budget timeout", "budget", context.DeadlineExceeded, "timeout"},
+		{"http 400", "model", &ai.ProviderError{HTTPStatus: 400}, "http_400"},
+		{"http 401", "model", &ai.ProviderError{HTTPStatus: 401}, "http_401"},
+		{"http 429", "model", &ai.ProviderError{HTTPStatus: 429}, "http_429"},
+		{"http 502", "model", &ai.ProviderError{HTTPStatus: 502}, "http_502"},
+		{"rate limited cooldown", "model", &modelcall.RateLimitError{}, "rate_limited"},
+		{"codex auth expired", "model", &ai.CodexError{Operation: "turn/start", Category: "refresh_token_expired"}, "codex_refresh_token_expired"},
+		{"outcome unknown", "model", modelcall.ErrOutcomeUnknown, "provider_outcome_unknown"},
+		{"network error", "model", &ai.ProviderError{Cause: errors.New("secret-url.internal: dial refused")}, "provider_network_error"},
+		{"budget exceeded", "budget", workspace.ErrBudget, "budget_exceeded"},
+		{"provider unavailable", "context", memory.ErrUnavailable, "provider_unavailable"},
+		{"unsupported capability", "model", ai.ErrUnsupportedCapability, "unsupported_capability"},
+		{"unordered turn", "order", errUnordered, "turn_unordered"},
+		{"no json", "parse", ErrNoObject, "no_json_object"},
+	}
+	for _, tc := range cases {
+		code, reason := CaptureDiagnostic(tc.stage, tc.err)
+		if code != tc.wantCode {
+			t.Errorf("%s: got code %q, want %q", tc.name, code, tc.wantCode)
+		}
+		if reason == "" {
+			t.Errorf("%s: expected non-empty diagnostic reason", tc.name)
+		}
+		// Ensure raw error details (such as private URLs) are never leaked to the UI.
+		if tc.name == "network error" && (strings.Contains(code, "secret-url") || strings.Contains(reason, "secret-url")) {
+			t.Errorf("%s: leaked raw error detail into %q / %q", tc.name, code, reason)
+		}
 	}
 }
 

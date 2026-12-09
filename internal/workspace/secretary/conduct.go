@@ -137,7 +137,14 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 		if err := s.KeepSentence(ctx, in.Unordered); err != nil {
 			return out, err
 		}
-		out.Receipts = append(out.Receipts, workspace.DeskReceipt{Op: "capture", Text: CaptureReceipt(stage, failure, in.Unordered, in.HasText), Status: "done"})
+		code, reason := CaptureDiagnostic(stage, failure)
+		out.Receipts = append(out.Receipts, workspace.DeskReceipt{
+			Op:        "capture",
+			Text:      CaptureReceipt(stage, failure, in.Unordered, in.HasText),
+			Status:    "done",
+			ErrorCode: code,
+			Reason:    reason,
+		})
 		return out, nil
 	}
 	if err := s.SaveSentence(ctx); err != nil {

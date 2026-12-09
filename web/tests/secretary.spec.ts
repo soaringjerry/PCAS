@@ -455,3 +455,27 @@ test('a long conversation fades at its top edge instead of cutting a line in hal
   await list.evaluate((el) => el.scrollTo(0, 0))
   await expect(list).not.toHaveClass(/faded/)
 })
+
+test('a failed capture turn shows its error code, reason, and call-log link while keeping exact receipt text', async ({ page }) => {
+  await mockBackend(page, () => ({
+    reply: '',
+    receipts: [
+      {
+        op: 'capture',
+        text: '已记下原话；模型响应超时，稍后会自动整理',
+        status: 'done',
+        errorCode: 'timeout',
+        reason: '模型在 90 秒内未返回结果（思考型模型或多轮联网搜索耗时较长，或上游接口响应缓慢）',
+      },
+    ],
+  }))
+  await page.goto('/')
+  await say(page, '帮我查一下今天的世界新闻')
+  // Preserve G9's exact text contract on the main receipt text span.
+  await expect(page.getByText('已记下原话；模型响应超时，稍后会自动整理', { exact: true })).toBeVisible()
+  const diag = page.locator('.sec-receipt .r-diag')
+  await expect(diag).toBeVisible()
+  await expect(diag).toContainText('错误代码：timeout')
+  await expect(diag).toContainText('模型在 90 秒内未返回结果')
+  await expect(diag.getByRole('link', { name: /查看调用日志/ })).toHaveAttribute('href', '/observe?tab=usage')
+})

@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -564,6 +563,8 @@ func (r *Registry) WebSearch(ctx context.Context, query string, maxResults int) 
 	}
 
 	// Query up to top 2 enabled providers in parallel for speed + diversity.
+	// Cap per-provider latency to 8s and allow at most a 3.5s grace window after
+	// the first provider returns hits so a slow secondary engine never stalls a turn.
 	fanout := active
 	var fallback []SearchConfig
 	if len(fanout) > 2 {
@@ -571,29 +572,57 @@ func (r *Registry) WebSearch(ctx context.Context, query string, maxResults int) 
 		fallback = active[2:]
 	}
 	type searchOutcome struct {
+		idx  int
 		hits []SearchHit
 		err  error
 	}
-	results := make([]searchOutcome, len(fanout))
-	var wg sync.WaitGroup
+	fanCtx, fanCancel := context.WithTimeout(ctx, 8*time.Second)
+	defer fanCancel()
+	ch := make(chan searchOutcome, len(fanout))
 	for i, cfg := range fanout {
-		wg.Add(1)
 		go func(idx int, c SearchConfig) {
-			defer wg.Done()
-			h, e := r.runWebSearch(ctx, c, query, maxResults)
+			h, e := r.runWebSearch(fanCtx, c, query, maxResults)
 			for j := range h {
 				h[j].Source = c.Name
 			}
-			results[idx] = searchOutcome{hits: h, err: e}
+			ch <- searchOutcome{idx: idx, hits: h, err: e}
 		}(i, cfg)
 	}
-	wg.Wait()
+	results := make([]searchOutcome, len(fanout))
+	received := make([]bool, len(fanout))
+	gotHits := false
+	var graceTimer *time.Timer
+	var graceC <-chan time.Time
+	defer func() {
+		if graceTimer != nil {
+			graceTimer.Stop()
+		}
+	}()
+	for done := 0; done < len(fanout); {
+		select {
+		case res := <-ch:
+			results[res.idx] = res
+			received[res.idx] = true
+			done++
+			if res.err == nil && len(res.hits) > 0 && !gotHits && done < len(fanout) {
+				gotHits = true
+				graceTimer = time.NewTimer(3500 * time.Millisecond)
+				graceC = graceTimer.C
+			}
+		case <-graceC:
+			fanCancel()
+			done = len(fanout)
+		}
+	}
 
 	merged := make([]SearchHit, 0, maxResults)
 	seenURL := make(map[string]bool, maxResults*2)
 	var firstErr error
 	anySuccess := false
-	for _, res := range results {
+	for i, res := range results {
+		if !received[i] {
+			continue
+		}
 		if res.err != nil {
 			if firstErr == nil {
 				firstErr = res.err

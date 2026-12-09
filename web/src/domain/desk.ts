@@ -47,6 +47,7 @@ export interface Receipt {
   undone?: boolean
   status: 'done' | 'skipped'
   reason?: string
+  errorCode?: string
 }
 
 export interface DeskAsk {

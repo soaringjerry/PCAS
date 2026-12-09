@@ -459,10 +459,45 @@
   padding-bottom: 12px;
 }
 
+.provider-filter-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.provider-cat-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.provider-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.provider-search-wrap > svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+}
+
+.provider-search-input {
+  padding-left: 30px;
+  width: 100%;
+}
+
 .provider-preset-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
+}
+
+.provider-preset-scroll {
+  max-height: 248px;
+  overflow-y: auto;
+  padding-right: 2px;
 }
 
 .provider-preset-card {

@@ -15,6 +15,7 @@ import { OpenAIConnection } from '../OpenAIConnection'
 import { Stepper } from '../controls'
 import { Button, Fold, Progress, SaveMark, Sheet, Spinner, Switch, Tag, type SaveState } from '../ui'
 import { ModelProviderSheet } from './ModelProviderSheet'
+import { SearchProviderCard } from './SearchProviderCard'
 
 const money = (n: number) => (n === 0 ? '¥0' : formatCost(n))
 const channelText = { mcp: 'MCP', api: '按量计费', manual: '不调用模型' } as const
@@ -158,6 +159,7 @@ function CustomProviderRow({
             <Tag tone={provider.available ? 'success' : 'warning'}>{provider.available ? '可用' : '未就绪'}</Tag>
             <Tag tone="info">{TIER_LABELS[provider.tier] ?? provider.tier}</Tag>
             {provider.local && <Tag tone="neutral">本地</Tag>}
+            {provider.search && <Tag tone="neutral">联网</Tag>}
             {provider.vision && <Tag tone="neutral">视觉</Tag>}
             {provider.uncensored && <Tag tone="neutral">隐私</Tag>}
           </div>
@@ -375,6 +377,7 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
           )}
           <ChatGPTConnection />
           <OpenAIConnection />
+          <SearchProviderCard />
         </Sheet>
       </section>
 

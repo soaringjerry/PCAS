@@ -37,7 +37,7 @@ func (r *Registry) CheckGeneration(p Provider, mode GenerationMode) error {
 	if len(mode.Schema) > 0 && p.Protocol != "codex" {
 		return &CapabilityError{Capability: "output_schema"}
 	}
-	if mode.Search && p.Protocol != "codex" {
+	if mode.Search && p.Protocol != "codex" && !p.Search {
 		return &CapabilityError{Capability: "web_search"}
 	}
 	return nil

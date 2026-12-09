@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react'
-import { Check, Cpu, Globe, KeyRound, Server, Sparkles } from 'lucide-react'
+import { Check, Cpu, Globe, KeyRound, Search, Server, Sparkles } from 'lucide-react'
 import type { PoolProviderView, PoolStatus } from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
 import { SideSheet } from '../Overlay'
 import { Button, Fold, Tag } from '../ui'
 
+type PresetCategory = 'all' | 'cn' | 'global' | 'search' | 'aggregator' | 'local'
+
 interface ProviderPreset {
   key: string
+  category: Exclude<PresetCategory, 'all'>
   label: string
   desc: string
+  keywords: string
   name: string
   protocol: 'openai' | 'responses' | 'anthropic'
   baseURL: string
@@ -17,17 +21,30 @@ interface ProviderPreset {
   tier: 'local' | 'fast' | 'balanced' | 'reasoning'
   local: boolean
   vision: boolean
+  search?: boolean
   uncensored?: boolean
   inputPrice: number
   outputPrice: number
   free?: boolean
 }
 
+const CATEGORY_TABS: Array<{ key: PresetCategory; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'cn', label: '国内' },
+  { key: 'global', label: '国际' },
+  { key: 'search', label: '联网' },
+  { key: 'aggregator', label: '聚合' },
+  { key: 'local', label: '本地' },
+]
+
 const PRESETS: ProviderPreset[] = [
+  // 国内主流大模型
   {
     key: 'deepseek',
+    category: 'cn',
     label: 'DeepSeek',
-    desc: '高性价比主力 / 推理',
+    desc: '高性价比主力 / R1 推理',
+    keywords: 'deepseek 深度求索 r1 v3 chat reasoner',
     name: 'DeepSeek',
     protocol: 'openai',
     baseURL: 'https://api.deepseek.com/v1',
@@ -39,13 +56,129 @@ const PRESETS: ProviderPreset[] = [
     outputPrice: 8,
   },
   {
+    key: 'qwen',
+    category: 'cn',
+    label: '阿里通义千问',
+    desc: '阿里云百炼 DashScope',
+    keywords: 'alibaba aliyun qwen dashscope 通义 千问 百炼 qwq',
+    name: '阿里通义千问',
+    protocol: 'openai',
+    baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+    models: ['qwen-plus', 'qwen-max', 'qwen-turbo', 'qwq-plus'],
+    tier: 'balanced',
+    local: false,
+    vision: true,
+    inputPrice: 0.8,
+    outputPrice: 2,
+  },
+  {
+    key: 'volcengine',
+    category: 'cn',
+    label: '火山引擎豆包',
+    desc: '字节方舟 Ark / 豆包',
+    keywords: 'bytedance volcengine ark doubao 豆包 火山 方舟',
+    name: '火山引擎豆包',
+    protocol: 'openai',
+    baseURL: 'https://ark.cn-beijing.volces.com/api/v3',
+    models: ['doubao-1-5-pro-32k-250115', 'doubao-1-5-thinking-pro-250415', 'deepseek-v3-250324'],
+    tier: 'balanced',
+    local: false,
+    vision: true,
+    inputPrice: 0.8,
+    outputPrice: 2,
+  },
+  {
+    key: 'moonshot',
+    category: 'cn',
+    label: '月之暗面 Kimi',
+    desc: 'Kimi K2 / 长上下文',
+    keywords: 'moonshot kimi 月之暗面 k2',
+    name: '月之暗面 Kimi',
+    protocol: 'openai',
+    baseURL: 'https://api.moonshot.cn/v1',
+    models: ['kimi-k2-0711-preview', 'moonshot-v1-auto', 'moonshot-v1-32k'],
+    tier: 'balanced',
+    local: false,
+    vision: false,
+    inputPrice: 4,
+    outputPrice: 16,
+  },
+  {
+    key: 'zhipu',
+    category: 'cn',
+    label: '智谱 GLM',
+    desc: 'BigModel / GLM-4 / Z1',
+    keywords: 'zhipu bigmodel glm 智谱 清言',
+    name: '智谱 GLM',
+    protocol: 'openai',
+    baseURL: 'https://open.bigmodel.cn/api/paas/v4',
+    models: ['glm-4-plus', 'glm-4-air', 'glm-z1-air'],
+    tier: 'balanced',
+    local: false,
+    vision: true,
+    inputPrice: 5,
+    outputPrice: 5,
+  },
+  {
+    key: 'minimax',
+    category: 'cn',
+    label: 'MiniMax',
+    desc: 'MiniMax-M1 / Text-01',
+    keywords: 'minimax 海螺 稀宇',
+    name: 'MiniMax',
+    protocol: 'openai',
+    baseURL: 'https://api.minimax.chat/v1',
+    models: ['MiniMax-M1', 'MiniMax-Text-01'],
+    tier: 'balanced',
+    local: false,
+    vision: false,
+    inputPrice: 1,
+    outputPrice: 8,
+  },
+  {
+    key: 'hunyuan',
+    category: 'cn',
+    label: '腾讯混元',
+    desc: 'Hunyuan TurboS / T1',
+    keywords: 'tencent hunyuan 腾讯 混元',
+    name: '腾讯混元',
+    protocol: 'openai',
+    baseURL: 'https://api.hunyuan.cloud.tencent.com/v1',
+    models: ['hunyuan-turbos-latest', 'hunyuan-t1-latest'],
+    tier: 'fast',
+    local: false,
+    vision: false,
+    inputPrice: 0.8,
+    outputPrice: 2,
+  },
+  {
+    key: 'qianfan',
+    category: 'cn',
+    label: '百度千帆',
+    desc: '文心 ERNIE 4.5 / X1',
+    keywords: 'baidu qianfan ernie 百度 千帆 文心',
+    name: '百度千帆',
+    protocol: 'openai',
+    baseURL: 'https://qianfan.baidubce.com/v2',
+    models: ['ernie-4.5-turbo-128k', 'ernie-x1-turbo-32k'],
+    tier: 'fast',
+    local: false,
+    vision: false,
+    inputPrice: 0.8,
+    outputPrice: 3.2,
+  },
+
+  // 国际主流大模型
+  {
     key: 'openai',
+    category: 'global',
     label: 'OpenAI',
-    desc: 'GPT-4.1 / o4 系列',
+    desc: 'GPT-4.1 / o4 / 联网版',
+    keywords: 'openai gpt chatgpt o4 o3',
     name: 'OpenAI',
     protocol: 'openai',
     baseURL: 'https://api.openai.com/v1',
-    models: ['gpt-4.1', 'gpt-4.1-mini', 'o4-mini'],
+    models: ['gpt-4.1', 'gpt-4.1-mini', 'o4-mini', 'gpt-4o-search-preview'],
     tier: 'balanced',
     local: false,
     vision: true,
@@ -54,8 +187,10 @@ const PRESETS: ProviderPreset[] = [
   },
   {
     key: 'anthropic',
-    label: 'Claude',
-    desc: 'Anthropic 官方接口',
+    category: 'global',
+    label: 'Anthropic Claude',
+    desc: 'Claude 4 Sonnet / Opus',
+    keywords: 'anthropic claude sonnet opus haiku',
     name: 'Anthropic Claude',
     protocol: 'anthropic',
     baseURL: 'https://api.anthropic.com/v1',
@@ -68,12 +203,14 @@ const PRESETS: ProviderPreset[] = [
   },
   {
     key: 'gemini',
-    label: 'Gemini',
-    desc: 'Google 兼容接口',
+    category: 'global',
+    label: 'Google Gemini',
+    desc: 'Gemini 2.5 Flash / Pro',
+    keywords: 'google gemini flash pro',
     name: 'Google Gemini',
     protocol: 'openai',
     baseURL: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    models: ['gemini-2.5-flash', 'gemini-2.5-pro'],
+    models: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.5-flash-lite'],
     tier: 'fast',
     local: false,
     vision: true,
@@ -81,13 +218,84 @@ const PRESETS: ProviderPreset[] = [
     outputPrice: 18,
   },
   {
+    key: 'xai',
+    category: 'global',
+    label: 'xAI Grok',
+    desc: 'Grok 3 / Grok 3 Mini',
+    keywords: 'xai grok 马斯克',
+    name: 'xAI Grok',
+    protocol: 'openai',
+    baseURL: 'https://api.x.ai/v1',
+    models: ['grok-3', 'grok-3-mini', 'grok-3-fast'],
+    tier: 'reasoning',
+    local: false,
+    vision: true,
+    inputPrice: 22,
+    outputPrice: 110,
+  },
+  {
+    key: 'mistral',
+    category: 'global',
+    label: 'Mistral AI',
+    desc: 'Mistral Large / Small',
+    keywords: 'mistral codestral pixtral',
+    name: 'Mistral AI',
+    protocol: 'openai',
+    baseURL: 'https://api.mistral.ai/v1',
+    models: ['mistral-large-latest', 'mistral-small-latest'],
+    tier: 'balanced',
+    local: false,
+    vision: false,
+    inputPrice: 14,
+    outputPrice: 42,
+  },
+  {
+    key: 'groq',
+    category: 'global',
+    label: 'Groq',
+    desc: '极速推理 Llama / R1',
+    keywords: 'groq llama 极速',
+    name: 'Groq',
+    protocol: 'openai',
+    baseURL: 'https://api.groq.com/openai/v1',
+    models: ['llama-3.3-70b-versatile', 'deepseek-r1-distill-llama-70b'],
+    tier: 'fast',
+    local: false,
+    vision: false,
+    inputPrice: 4,
+    outputPrice: 6,
+  },
+
+  // 联网搜索大模型
+  {
+    key: 'perplexity',
+    category: 'search',
+    label: 'Perplexity Sonar',
+    desc: '自带实时联网搜索引用',
+    keywords: 'perplexity sonar 联网 搜索 search',
+    name: 'Perplexity Sonar',
+    protocol: 'openai',
+    baseURL: 'https://api.perplexity.ai',
+    models: ['sonar', 'sonar-pro', 'sonar-reasoning-pro'],
+    tier: 'balanced',
+    local: false,
+    vision: false,
+    search: true,
+    inputPrice: 7,
+    outputPrice: 7,
+  },
+
+  // 聚合与中转平台
+  {
     key: 'openrouter',
+    category: 'aggregator',
     label: 'OpenRouter',
-    desc: '一站式聚合多家模型',
+    desc: '一站式聚合全球主流模型',
+    keywords: 'openrouter 聚合 中转',
     name: 'OpenRouter',
     protocol: 'openai',
     baseURL: 'https://openrouter.ai/api/v1',
-    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4', 'google/gemini-2.5-flash'],
+    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4', 'perplexity/sonar-pro', 'google/gemini-2.5-flash'],
     tier: 'balanced',
     local: false,
     vision: true,
@@ -96,8 +304,10 @@ const PRESETS: ProviderPreset[] = [
   },
   {
     key: 'siliconflow',
+    category: 'aggregator',
     label: '硅基流动',
-    desc: '国内直连开源模型',
+    desc: '国内直连开源 / 免费额度',
+    keywords: 'siliconflow 硅基流动 开源 qwen deepseek',
     name: '硅基流动',
     protocol: 'openai',
     baseURL: 'https://api.siliconflow.cn/v1',
@@ -109,9 +319,29 @@ const PRESETS: ProviderPreset[] = [
     outputPrice: 4,
   },
   {
+    key: 'together',
+    category: 'aggregator',
+    label: 'Together AI',
+    desc: '海外开源模型推理云',
+    keywords: 'together llama qwen deepseek',
+    name: 'Together AI',
+    protocol: 'openai',
+    baseURL: 'https://api.together.xyz/v1',
+    models: ['meta-llama/Llama-3.3-70B-Instruct-Turbo', 'deepseek-ai/DeepSeek-R1'],
+    tier: 'fast',
+    local: false,
+    vision: false,
+    inputPrice: 6,
+    outputPrice: 6,
+  },
+
+  // 本地私有
+  {
     key: 'ollama',
+    category: 'local',
     label: '本地 Ollama',
-    desc: '本地零费 · 隐私优先',
+    desc: '本机零费 · 隐私优先',
+    keywords: 'ollama 本地 local 免费 私有',
     name: '本地 Ollama',
     protocol: 'openai',
     baseURL: 'http://127.0.0.1:11434/v1',
@@ -125,9 +355,49 @@ const PRESETS: ProviderPreset[] = [
     free: true,
   },
   {
+    key: 'lmstudio',
+    category: 'local',
+    label: 'LM Studio',
+    desc: '桌面本地模型服务',
+    keywords: 'lmstudio lm studio 本地 桌面',
+    name: 'LM Studio',
+    protocol: 'openai',
+    baseURL: 'http://127.0.0.1:1234/v1',
+    models: ['local-model'],
+    tier: 'local',
+    local: true,
+    vision: false,
+    uncensored: true,
+    inputPrice: 0,
+    outputPrice: 0,
+    free: true,
+  },
+  {
+    key: 'vllm',
+    category: 'local',
+    label: '本地 vLLM',
+    desc: '自建 GPU 推理集群',
+    keywords: 'vllm sglang localai 自建 本地',
+    name: '本地 vLLM',
+    protocol: 'openai',
+    baseURL: 'http://127.0.0.1:8000/v1',
+    models: ['Qwen/Qwen2.5-14B-Instruct'],
+    tier: 'local',
+    local: true,
+    vision: false,
+    uncensored: true,
+    inputPrice: 0,
+    outputPrice: 0,
+    free: true,
+  },
+
+  // 自定义兼容
+  {
     key: 'custom',
+    category: 'aggregator',
     label: '自定义兼容',
-    desc: '中转站 / 自建服务',
+    desc: '任意 OpenAI / Claude 中转',
+    keywords: 'custom 自定义 中转 代理 oneapi newapi',
     name: '',
     protocol: 'openai',
     baseURL: '',
@@ -204,6 +474,8 @@ export function ModelProviderSheet({
   const existingSet = useMemo(() => new Set(existingIds.map((x) => x.toLowerCase())), [existingIds])
 
   const initialPreset = PRESETS[0]
+  const [category, setCategory] = useState<PresetCategory>('all')
+  const [presetQuery, setPresetQuery] = useState('')
   const [presetKey, setPresetKey] = useState<string>(isEdit ? 'custom' : initialPreset.key)
   const [name, setName] = useState(editing?.name ?? initialPreset.name)
   const [model, setModel] = useState(editing?.model ?? initialPreset.models[0])
@@ -224,6 +496,7 @@ export function ModelProviderSheet({
   )
   const [local, setLocal] = useState(editing ? editing.local : initialPreset.local)
   const [vision, setVision] = useState(editing ? editing.vision : initialPreset.vision)
+  const [searchCapable, setSearchCapable] = useState(editing ? editing.search : Boolean(initialPreset.search))
   const [uncensored, setUncensored] = useState(editing ? editing.uncensored : Boolean(initialPreset.uncensored))
   const [isFree, setIsFree] = useState(editing ? editing.cost_mode === 'free' : Boolean(initialPreset.free))
   const [inputPrice, setInputPrice] = useState(String(editing ? editing.input_cny_per_million : initialPreset.inputPrice))
@@ -232,6 +505,20 @@ export function ModelProviderSheet({
   const [idTouched, setIdTouched] = useState(isEdit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+
+  const filteredPresets = useMemo(() => {
+    const q = presetQuery.trim().toLowerCase()
+    return PRESETS.filter((p) => {
+      if (category !== 'all' && p.category !== category && p.key !== 'custom') return false
+      if (!q) return true
+      return (
+        p.label.toLowerCase().includes(q) ||
+        p.desc.toLowerCase().includes(q) ||
+        p.keywords.toLowerCase().includes(q) ||
+        p.models.some((m) => m.toLowerCase().includes(q))
+      )
+    })
+  }, [category, presetQuery])
 
   const activePreset = useMemo(() => PRESETS.find((p) => p.key === presetKey) ?? null, [presetKey])
   const resolvedId = useMemo(() => {
@@ -249,6 +536,7 @@ export function ModelProviderSheet({
     setTier(preset.tier)
     setLocal(preset.local)
     setVision(preset.vision)
+    setSearchCapable(Boolean(preset.search))
     setUncensored(Boolean(preset.uncensored))
     setIsFree(Boolean(preset.free))
     setInputPrice(String(preset.inputPrice))
@@ -338,6 +626,7 @@ export function ModelProviderSheet({
         local,
         uncensored,
         vision,
+        search: searchCapable,
         input_cny_per_million: inNum,
         output_cny_per_million: outNum,
         cost_mode: isFree || (local && inNum + outNum === 0) ? 'free' : 'paid',
@@ -361,9 +650,36 @@ export function ModelProviderSheet({
       <form className="stack" onSubmit={(e) => void submit(e)}>
         {!isEdit && (
           <div className="stack-sm">
-            <div className="tiny muted">第一步：选一个常用供应商（自动填好地址、协议与参考单价）</div>
-            <div className="provider-preset-grid" role="group" aria-label="常用模型供应商模板">
-              {PRESETS.map((preset) => {
+            <div className="tiny muted">第一步：选一个常用厂家（已内置 {PRESETS.length - 1} 个海内外与本地模板，点选自动填好地址与协议）</div>
+
+            <div className="provider-filter-bar">
+              <div className="provider-cat-row" role="group" aria-label="按类别筛选厂家">
+                {CATEGORY_TABS.map((tab) => (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    className={`provider-model-chip${category === tab.key ? ' on' : ''}`}
+                    aria-pressed={category === tab.key}
+                    onClick={() => setCategory(tab.key)}
+                  >
+                    {tab.label}
+                  </button>
+                ))}
+              </div>
+              <div className="provider-search-wrap">
+                <Search size={13} className="muted" aria-hidden />
+                <input
+                  className="input provider-search-input"
+                  aria-label="筛选模型厂家"
+                  placeholder="搜厂家或模型，如 通义 / Kimi / Claude / Perplexity…"
+                  value={presetQuery}
+                  onChange={(e) => setPresetQuery(e.target.value)}
+                />
+              </div>
+            </div>
+
+            <div className="provider-preset-grid provider-preset-scroll" role="group" aria-label="常用模型供应商模板">
+              {filteredPresets.map((preset) => {
                 const selected = preset.key === presetKey
                 return (
                   <button
@@ -377,6 +693,8 @@ export function ModelProviderSheet({
                       <strong className="small">{preset.label}</strong>
                       {selected ? (
                         <Check size={14} className="provider-preset-check" aria-hidden />
+                      ) : preset.search ? (
+                        <Tag tone="info">联网</Tag>
                       ) : preset.local ? (
                         <Server size={13} className="muted" aria-hidden />
                       ) : (
@@ -387,6 +705,11 @@ export function ModelProviderSheet({
                   </button>
                 )
               })}
+              {filteredPresets.length === 0 && (
+                <div className="tiny muted" style={{ gridColumn: '1 / -1', padding: '8px 4px' }}>
+                  没找到匹配的预设，可清空搜索词或选「自定义兼容」。
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -399,7 +722,7 @@ export function ModelProviderSheet({
             <input
               className="input"
               aria-label="供应商显示名称"
-              placeholder="例如 DeepSeek、公司中转站、本地 Ollama"
+              placeholder="例如 DeepSeek、阿里通义千问、本地 Ollama"
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
@@ -412,7 +735,7 @@ export function ModelProviderSheet({
             <input
               className="input"
               aria-label="供应商模型名"
-              placeholder="例如 deepseek-chat / gpt-4.1 / qwen2.5:14b"
+              placeholder="例如 deepseek-chat / qwen-plus / sonar-pro"
               value={model}
               onChange={(e) => setModel(e.target.value)}
               required
@@ -427,7 +750,10 @@ export function ModelProviderSheet({
                   key={m}
                   type="button"
                   className={`provider-model-chip${model === m ? ' on' : ''}`}
-                  onClick={() => setModel(m)}
+                  onClick={() => {
+                    setModel(m)
+                    if (m.includes('search') || m.includes('sonar')) setSearchCapable(true)
+                  }}
                 >
                   {m}
                 </button>
@@ -450,7 +776,7 @@ export function ModelProviderSheet({
               aria-label="供应商 API Key"
               type="password"
               autoComplete="new-password"
-              placeholder={local ? '本地 Ollama 可留空' : isEdit ? '留空保留原密钥，改地址时需重填' : 'sk-...'}
+              placeholder={local ? '本地模型可留空' : isEdit ? '留空保留原密钥，改地址时需重填' : 'sk-...'}
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               disabled={busy}
@@ -590,6 +916,10 @@ export function ModelProviderSheet({
                     disabled={busy}
                   />
                   <span className="small">本地私有模型</span>
+                </label>
+                <label className="hub-check-inline">
+                  <input type="checkbox" checked={searchCapable} onChange={(e) => setSearchCapable(e.target.checked)} disabled={busy} />
+                  <span className="small">支持联网搜索 (Search)</span>
                 </label>
                 <label className="hub-check-inline">
                   <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} disabled={busy} />

@@ -28,6 +28,11 @@ func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
 		{"POST", "/v1/models/openai/unknown", `{}`, true, 400},
 		{"POST", "/v1/models/openai/text", `{"base_url":"https://user:pass@example.invalid/v1","model":"test","api_key":"SECRET_VALUE","input_cny_per_million":1}`, true, 400},
 		{"POST", "/v1/models/embeddings/rebuild", `{}`, false, 403},
+		{"GET", "/v1/models/search", "", false, 403},
+		{"PUT", "/v1/models/search", `{"provider":"tavily","base_url":"https://api.tavily.com/search","api_key":"SECRET_VALUE","enabled":true}`, false, 403},
+		{"PUT", "/v1/models/search", `{"provider":"tavily","base_url":"https://api.tavily.com/search","api_key":"SECRET_VALUE","enabled":true}`, true, 200},
+		{"GET", "/v1/models/search", "", true, 200},
+		{"POST", "/v1/models/search/test", `{"query":"test"}`, false, 403},
 	} {
 		handler := New(&sourceStub{}, nil, scopedAuth{memory.Scope{OwnerID: memory.NewID(), PrincipalID: "test", IsOwner: tc.owner}}, func(context.Context) error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{Models: models})
 		r := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

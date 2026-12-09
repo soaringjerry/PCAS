@@ -415,7 +415,7 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	if err := r.CheckGeneration(p, mode); err != nil {
 		return Result{}, err
 	}
-	if !mode.Search && len(mode.Schema) == 0 {
+	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
 		return r.generateProvider(ctx, p, system, prompt, nil)
 	}
 	defer measureInvocation(ctx, &outcome)()

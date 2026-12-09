@@ -5,6 +5,7 @@ import {
   CalendarDays,
   Compass,
   Eye,
+  FlaskConical,
   Mail,
   MessageCircle,
   Pencil,
@@ -25,7 +26,7 @@ import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
 import { ConfirmModal } from '../components/Overlay'
 import { SettingsShell } from '../components/settings/SettingsShell'
 import { Button, Tag } from '../components/ui'
-import type { CalendarView, ConnectionItem, GeofenceEntry, SignalTimeline } from '../domain/inputs'
+import type { CalendarView, ConnectionItem, ConnectorTestResult, GeofenceEntry, SignalTimeline } from '../domain/inputs'
 import { formatTimestamp } from '../domain/time'
 import { api } from '../store/api'
 import { useStore } from '../store/context'
@@ -76,6 +77,8 @@ export function InputsPage() {
   const [modalConn, setModalConn] = useState<{ open: boolean; editing: ConnectionItem | null }>({ open: false, editing: null })
   const [deleteConn, setDeleteConn] = useState<ConnectionItem | null>(null)
   const [webhookCred, setWebhookCred] = useState<{ id: string; token: string } | null>(null)
+  const [testingConnId, setTestingConnId] = useState('')
+  const [connTestResults, setConnTestResults] = useState<Record<string, ConnectorTestResult>>({})
 
   const refreshOverview = useCallback(async () => {
     const [connRes, calRes, geoRes, sigRes] = await Promise.allSettled([
@@ -169,6 +172,38 @@ export function InputsPage() {
       },
       { replace: true },
     )
+  }
+
+  const testConnector = async (c: ConnectionItem) => {
+    setTestingConnId(c.id)
+    try {
+      const res = await api<ConnectorTestResult>('/v1/connectors/test', {
+        id: c.id,
+        expected_version: c.version,
+        enabled: c.enabled,
+        name: c.name,
+        kind: c.kind,
+        url: c.url ?? '',
+        token_env: c.token_env ?? '',
+        interval_seconds: c.interval_seconds || 600,
+        config: c.config ?? {},
+      })
+      setConnTestResults((prev) => ({ ...prev, [c.id]: res }))
+      toast.show(
+        res.ok
+          ? `「${c.name}」连通正常${res.latencyMs > 0 ? `（${res.latencyMs}ms）` : ''}`
+          : `「${c.name}」连通未通过：${res.message}`,
+      )
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '测试连通失败'
+      setConnTestResults((prev) => ({
+        ...prev,
+        [c.id]: { ok: false, kind: c.kind, latencyMs: 0, message: msg },
+      }))
+      toast.show(`「${c.name}」${msg}`)
+    } finally {
+      setTestingConnId('')
+    }
   }
 
   const syncConnector = async (c: ConnectionItem) => {
@@ -437,6 +472,8 @@ export function InputsPage() {
                 c.kind === 'email_imap' ||
                 c.kind === 'calendar_ics' ||
                 (c.kind === 'yufolo' && Boolean(c.url))
+              const testRes = connTestResults[c.id]
+              const isTesting = testingConnId === c.id
               return (
                 <div key={c.id} className="in-conn-row">
                   <div className="grow" style={{ minWidth: 0 }}>
@@ -458,6 +495,15 @@ export function InputsPage() {
                     <Button size="sm" variant="quiet" onClick={() => setInspectConn(c)}>
                       <Eye size={12} /> 查看已同步
                     </Button>
+                    <Button
+                      size="sm"
+                      variant="quiet"
+                      disabled={connBusy || isTesting}
+                      aria-label={`测试连通 ${c.name}`}
+                      onClick={() => void testConnector(c)}
+                    >
+                      <FlaskConical size={12} /> {isTesting ? '测试中…' : '测试连通'}
+                    </Button>
                     {isPullable && c.enabled && (
                       <Button size="sm" disabled={connBusy || c.status === 'syncing'} onClick={() => void syncConnector(c)}>
                         <RefreshCw size={12} /> 同步
@@ -473,6 +519,36 @@ export function InputsPage() {
                       <Trash2 size={12} />
                     </Button>
                   </div>
+                  {testRes && (
+                    <div
+                      className={testRes.ok ? 'in-status-note in-conn-test-result' : 'callout callout-danger in-conn-test-result'}
+                      role="status"
+                    >
+                      <div className="spread" style={{ gap: 8, alignItems: 'flex-start' }}>
+                        <div className="tiny">
+                          <strong>{testRes.ok ? '连通正常' : '连通未通过'}</strong>
+                          {testRes.latencyMs > 0 ? `（${testRes.latencyMs} ms）` : ''}：{testRes.message}
+                          {testRes.samples && testRes.samples.length > 0 && (
+                            <div style={{ marginTop: 3 }}>示例：{testRes.samples.join(' / ')}</div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          className="link-btn tiny"
+                          aria-label={`关闭 ${c.name} 测试结果`}
+                          onClick={() =>
+                            setConnTestResults((prev) => {
+                              const next = { ...prev }
+                              delete next[c.id]
+                              return next
+                            })
+                          }
+                        >
+                          收起
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )
             })}

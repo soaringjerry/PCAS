@@ -8,6 +8,7 @@ import {
   Check,
   ChevronRight,
   CircleAlert,
+  CircleHelp,
   FolderKanban,
   Lightbulb,
   ListChecks,
@@ -340,6 +341,7 @@ function TodayWall({
   const total = full.rang.length + full.waiting.length + full.late.length + full.urgent.length + full.timeline.length + full.soon.length
   const hidden = total - (rang.length + waiting.length + late.length + urgent.length + ahead.length + passed.length + soon.length)
   const todayConflictCount = full.timeline.filter(isConflictRow).length
+  const unclearCount = schedule.value?.unclear?.length ?? 0
 
   const renderTimeRow = (r: TimeRow, withTime?: boolean) => {
     if (isConflictRow(r)) return <ConflictRowView key={`conflict-${r.conflict.id}`} row={r} withTime={withTime} />
@@ -421,6 +423,17 @@ function TodayWall({
           !compact && <p className="hall-foot">{total === 0 ? '今天没有要你动手的事。' : '更远的事临近时会自己进来。'}</p>
         )}
         <div className="hall-today-now-row">
+          {unclearCount > 0 && (
+            <button
+              type="button"
+              className="hall-unclear-pill"
+              onClick={onOpenNow}
+              title="查看日期还没定下来的安排"
+            >
+              <CircleHelp size={13} aria-hidden="true" />
+              <span>{unclearCount} 条日期未定</span>
+            </button>
+          )}
           <button type="button" className="link-btn hall-now-trigger" onClick={onOpenNow}>
             全部日程与交接 ›
           </button>
@@ -451,47 +464,53 @@ interface HallSuggestion {
 }
 
 function ProactiveLine() {
-  const [item, setItem] = useState<HallSuggestion | null>(null)
+  const [items, setItems] = useState<HallSuggestion[]>([])
   useEffect(() => {
     let alive = true
     api<{ items?: HallSuggestion[] }>('/v1/workspace/suggestions?status=active')
       .then((res) => {
-        if (alive && Array.isArray(res?.items) && res.items.length > 0) setItem(res.items[0])
+        if (alive && Array.isArray(res?.items)) setItems(res.items.slice(0, 3))
       })
       .catch(() => {})
     return () => {
       alive = false
     }
   }, [])
-  if (!item) return null
-  const target = item.projectId ? `/t/${item.projectId}` : item.taskId ? `/t/${item.taskId}` : ''
+  if (items.length === 0) return null
   return (
-    <div className="hall-proactive-line" role="region" aria-label="主动场景建议">
-      <span className="hall-proactive-icon" aria-hidden="true">
-        {item.kind === 'arrival' ? <MapPin size={14} /> : <Sparkles size={14} />}
-      </span>
-      <span className="hall-proactive-copy">
-        <strong>{item.title}</strong>
-        {item.reason && <span className="muted"> · {item.reason}</span>}
-      </span>
-      <span className="hall-proactive-line-acts">
-        {target && (
-          <Link className="hall-btn solid" to={target}>
-            打开
-          </Link>
-        )}
-        <button
-          type="button"
-          className="hall-btn quiet"
-          onClick={() => {
-            const id = item.id
-            setItem(null)
-            void api(`/v1/workspace/suggestions/${id}/dismiss`, {}).catch(() => {})
-          }}
-        >
-          知道了
-        </button>
-      </span>
+    <div className="hall-proactive-stack" role="region" aria-label="主动场景建议">
+      {items.map((item) => {
+        const target = item.projectId ? `/t/${item.projectId}` : item.taskId ? `/t/${item.taskId}` : ''
+        return (
+          <div key={item.id} className="hall-proactive-line">
+            <span className="hall-proactive-icon" aria-hidden="true">
+              {item.kind === 'arrival' ? <MapPin size={14} /> : <Sparkles size={14} />}
+            </span>
+            <span className="hall-proactive-copy">
+              <strong>{item.title}</strong>
+              {item.reason && <span className="muted"> · {item.reason}</span>}
+            </span>
+            <span className="hall-proactive-line-acts">
+              {target && (
+                <Link className="hall-btn solid" to={target}>
+                  打开
+                </Link>
+              )}
+              <button
+                type="button"
+                className="hall-btn quiet"
+                onClick={() => {
+                  const id = item.id
+                  setItems((prev) => prev.filter((x) => x.id !== id))
+                  void api(`/v1/workspace/suggestions/${encodeURIComponent(id)}/dismiss`, {}).catch(() => {})
+                }}
+              >
+                知道了
+              </button>
+            </span>
+          </div>
+        )
+      })}
     </div>
   )
 }

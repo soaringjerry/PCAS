@@ -330,6 +330,11 @@
   border-left: 3px solid var(--purple);
 }
 
+.in-conn-test-result {
+  flex: 1 0 100%;
+  margin: 2px 0 0;
+}
+
 .in-conflict-item {
   display: flex;
   align-items: flex-start;

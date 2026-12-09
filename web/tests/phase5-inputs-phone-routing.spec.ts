@@ -241,8 +241,12 @@ test('Home shows library arrival suggestion; /inputs opens Gmail, Import, Calend
   await page.getByRole('button', { name: '管理地点与信号' }).click()
   const sensorsSheet = page.getByRole('dialog')
   await expect(sensorsSheet.getByText('图书馆').first()).toBeVisible()
+  await expect(sensorsSheet.getByText('当前主动建议（1）')).toBeVisible()
+  await expect(sensorsSheet.getByText(/已到达「图书馆」/)).toBeVisible()
   await sensorsSheet.getByRole('button', { name: /测试一下/ }).click()
   await expect(sensorsSheet.getByText('最近信号')).toBeVisible()
+  await sensorsSheet.getByRole('button', { name: '忽略' }).click()
+  await expect(sensorsSheet.getByText('当前主动建议')).toHaveCount(0)
   await page.keyboard.press('Escape')
 
   // Check zero horizontal overflow on /inputs desktop and mobile 390px.

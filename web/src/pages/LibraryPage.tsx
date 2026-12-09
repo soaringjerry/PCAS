@@ -2,6 +2,7 @@ import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { KnowledgeRepoView, type KnowledgeTreeEntry } from '../components/KnowledgeRepoView'
 import { GlobalKnowledgeGraph } from '../components/GlobalKnowledgeGraph'
+import { HandoverSummaryCard, NowSheet } from '../components/NowPanel'
 import { api } from '../store/api'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useSearchParams } from 'react-router'
@@ -393,7 +394,7 @@ function FacetRow({ label, entries, active, find, onPick }: { label: string; ent
 const facetEntries = (facets: MemoryFacet[]): FacetEntry[] => facets.map((f) => ({ id: f.entityId, name: f.name, count: f.count }))
 const groupEntries = (groups: MemoryGroupEntry[]): FacetEntry[] => groups.map((g) => ({ id: g.key, name: g.name, count: g.count }))
 
-function MemoryTab() {
+function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const [params, setParams] = useSearchParams()
   // The filters live in the address, so a reload or the back button keeps them.
   const q = params.get('q') ?? ''
@@ -528,6 +529,7 @@ function MemoryTab() {
   return (
     <>
       {recalling && <RecallSheet query={typed.text} onClose={() => setRecalling(false)} />}
+      {!retired && <HandoverSummaryCard onOpenSchedule={onOpenSchedule} />}
       <div className="mem-controls">
         <div className="toolbar">
           <label className="search">
@@ -869,6 +871,7 @@ export function LibraryPage() {
   const { state } = useStore()
   const { openImport } = useShell()
   const [params, setParams] = useSearchParams()
+  const [nowOpen, setNowOpen] = useState(false)
   const rawTab = params.get('tab')
   const tab: Tab = rawTab === 'sources' ? 'sources' : rawTab === 'repo' ? 'repo' : 'memory'
   const dirView: DirectoryView = params.get('view') === 'graph' ? 'graph' : 'list'
@@ -932,9 +935,14 @@ export function LibraryPage() {
           <h1>知识库</h1>
           <p>PCAS 记住了什么：按关键词快速检索记忆、核对原始来源，或从目录与星图总览全局知识结构。</p>
         </div>
-        <Button size="sm" variant="quiet" icon={<Upload size={13} />} onClick={openImport}>
-          导入资料
-        </Button>
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <Button size="sm" variant="quiet" onClick={() => setNowOpen(true)}>
+            画像与日程
+          </Button>
+          <Button size="sm" variant="quiet" icon={<Upload size={13} />} onClick={openImport}>
+            导入资料
+          </Button>
+        </div>
       </div>
       {pending > 0 && (
         <div className="sheet" style={{ marginBottom: 18 }}>
@@ -972,7 +980,7 @@ export function LibraryPage() {
           />
         )}
       </div>
-      {tab === 'memory' && <MemoryTab />}
+      {tab === 'memory' && <MemoryTab onOpenSchedule={() => setNowOpen(true)} />}
       {tab === 'sources' && <SourcesTab />}
       {tab === 'repo' && (
         <>
@@ -1042,6 +1050,15 @@ export function LibraryPage() {
         </>
       )}
       {sorting && <UnsureSheet onClose={() => setSorting(false)} />}
+      {nowOpen && (
+        <NowSheet
+          onOpen={(id) => {
+            setNowOpen(false)
+            setParams({ m: id })
+          }}
+          onClose={() => setNowOpen(false)}
+        />
+      )}
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { CalendarClock, CircleAlert, CircleHelp, Repeat, RotateCw } from 'lucide-react'
+import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, CircleHelp, Repeat, RotateCw, Sparkles } from 'lucide-react'
 import { deadlineGroups, deadlineKindLabel, groupDeadlines, handoverSections, type DeadlineGroup } from '../domain/now'
 import type { Deadline, Handover } from '../domain/status'
 import { formatDateTime } from '../domain/time'
@@ -162,5 +162,79 @@ function NowBody({ onOpen }: { onOpen: (memoryId: string) => void }) {
       <Part read={handover} what="交接说明">{(value) => <HandoverNote handover={value} />}</Part>
       <Part read={deadlines} what="期限和固定安排">{(items) => <Dates items={items} onOpen={onOpen} />}</Part>
     </div>
+  )
+}
+
+/**
+ * Inline personal profile & memory summary card for the Knowledge Library (/library),
+ * restoring direct visibility of the synthesized global handover ("他是谁和现在的处境" / "怎么跟他配合")
+ * without re-adding the heavy legacy "眼下" schedule wall.
+ */
+export function HandoverSummaryCard({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
+  const timeZone = useStore().state.settings.timezone ?? 'UTC'
+  const handover = useHandover()
+  const [collapsed, setCollapsed] = useState(false)
+  const [expandedAll, setExpandedAll] = useState(false)
+
+  if (!handover.value) return null
+  const sections = handoverSections(handover.value.body)
+  if (sections.length === 0) return null
+
+  const written = handover.value.builtAt ? formatDateTime(handover.value.builtAt, timeZone) : ''
+  const shown = expandedAll ? sections : sections.slice(0, PARTS_SHOWN)
+
+  return (
+    <section className="sheet lib-handover-card" aria-labelledby="lib-handover-title">
+      <div className="lib-handover-head">
+        <div className="lib-handover-title-row">
+          <Sparkles size={15} className="lib-handover-icon" aria-hidden="true" />
+          <h2 id="lib-handover-title">我的记忆总结</h2>
+          <span className="tiny muted">人物画像与近况摘要</span>
+        </div>
+        <div className="lib-handover-actions">
+          {written && (
+            <span className="now-written">
+              {handover.value.stale ? '正在更新，下面是上一份，' : ''}
+              写于 {written}
+            </span>
+          )}
+          {onOpenSchedule && (
+            <button type="button" className="link-btn tiny" onClick={onOpenSchedule}>
+              全部日程与交接 ›
+            </button>
+          )}
+          <button
+            type="button"
+            className="link-btn tiny"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed((v) => !v)}
+          >
+            {collapsed ? <><ChevronRight size={13} /> 展开</> : <><ChevronDown size={13} /> 收起</>}
+          </button>
+        </div>
+      </div>
+      {!collapsed && (
+        <div className="lib-handover-body">
+          <div className="now-handover">
+            {shown.map((s, i) => (
+              <div key={i} className="now-part">
+                {s.title && <h4>{s.title}</h4>}
+                {s.text && <p>{s.text}</p>}
+              </div>
+            ))}
+          </div>
+          {sections.length > PARTS_SHOWN && (
+            <button
+              type="button"
+              className="link-btn now-more"
+              aria-expanded={expandedAll}
+              onClick={() => setExpandedAll((v) => !v)}
+            >
+              {expandedAll ? '收起其余章节' : `看全文（还有 ${sections.length - PARTS_SHOWN} 节）`}
+            </button>
+          )}
+        </div>
+      )}
+    </section>
   )
 }

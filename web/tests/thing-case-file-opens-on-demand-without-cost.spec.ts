@@ -83,13 +83,25 @@ test('thing page puts project handover on top, opens case file on demand with ze
         hasPayload: true,
       },
     ],
-    outcome: { status: 'doing', statusLabel: '进行中', summary: '已完成 0/1 步', checklistDone: 0, checklistTotal: 1, documents: [] },
+    outcome: { status: 'doing', statusLabel: '进行中', summary: '已完成 0/1 步', checklistDone: 0, checklistTotal: 1, undoableActionId: 'act-undo-1', documents: [] },
   }
 
+  let undoneId = ''
   await page.route('**/v1/**', async (route) => {
     const p = new URL(route.request().url()).pathname
     if (p === '/v1/workspace') return route.fulfill({ json: state })
-    if (p === `/v1/workspace/items/${TASK_ID}/dossier`) return route.fulfill({ json: dossier })
+    if (p === `/v1/workspace/items/${TASK_ID}/dossier`) {
+      return route.fulfill({
+        json: undoneId ? { ...dossier, outcome: { ...dossier.outcome, undoableActionId: '' } } : dossier,
+      })
+    }
+    if (p === '/v1/workspace/commands') {
+      const body = route.request().postDataJSON() as { type?: string; id?: string }
+      if (body?.type === 'undoAction') {
+        undoneId = body.id || ''
+      }
+      return route.fulfill({ json: { ...state, revision: state.revision + 1 } })
+    }
     if (p === '/v1/workspace/roles') return route.fulfill({ status: 404, json: {} })
     if (p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     if (p === '/v1/desk/turns') return route.fulfill({ json: { conversationId: '', turns: [] } })
@@ -114,6 +126,11 @@ test('thing page puts project handover on top, opens case file on demand with ze
   await expect(dialog).not.toContainText('缓存')
   await expect(dialog).not.toContainText('¥')
   await expect(dialog.getByRole('link', { name: /看调用内容/ })).toHaveAttribute('href', '/observe?tab=usage&call=usage-1')
+  const undoBtn = dialog.getByRole('button', { name: /撤销最近改动/ })
+  await expect(undoBtn).toBeVisible()
+  await undoBtn.click()
+  await expect.poll(() => undoneId).toBe('act-undo-1')
+  await expect(dialog.getByRole('button', { name: /撤销最近改动/ })).toHaveCount(0)
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
 

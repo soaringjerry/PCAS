@@ -33,13 +33,14 @@ type Provider struct {
 	BaseURL              string  `json:"base_url,omitempty"`
 	KeyEnv               string  `json:"key_env,omitempty"`
 	Model                string  `json:"model"`
-	InputPerMillion      float64 `json:"input_cny_per_million"`
-	OutputPerMillion     float64 `json:"output_cny_per_million"`
+	InputPerMillion      float64 `json:"input_usd_per_million"`
+	OutputPerMillion     float64 `json:"output_usd_per_million"`
 	MaxOutput            int     `json:"max_output_tokens"`
 	Embedding            bool    `json:"embedding,omitempty"`
 	CostMode             string  `json:"cost_mode,omitempty"` // free must be explicitly configured
 	Transcription        bool    `json:"transcription,omitempty"`
-	AudioPerMinute       float64 `json:"audio_cny_per_minute,omitempty"`
+	AudioPerMinute       float64 `json:"audio_usd_per_minute,omitempty"`
+	Language             string  `json:"language,omitempty"`
 	Tier                 string  `json:"tier,omitempty"` // fast, balanced, reasoning, local
 	Local                bool    `json:"local,omitempty"`
 	Uncensored           bool    `json:"uncensored,omitempty"`
@@ -47,6 +48,76 @@ type Provider struct {
 	Search               bool    `json:"search,omitempty"`
 	Disabled             bool    `json:"disabled,omitempty"`
 }
+
+func (p *Provider) UnmarshalJSON(data []byte) error {
+	type alias struct {
+		EmbeddingQueryPrefix string   `json:"embedding_query_prefix,omitempty"`
+		ID                   string   `json:"id"`
+		Name                 string   `json:"name"`
+		Protocol             string   `json:"protocol"`
+		BaseURL              string   `json:"base_url,omitempty"`
+		KeyEnv               string   `json:"key_env,omitempty"`
+		Model                string   `json:"model"`
+		InputUSD             *float64 `json:"input_usd_per_million"`
+		OutputUSD            *float64 `json:"output_usd_per_million"`
+		AudioUSD             *float64 `json:"audio_usd_per_minute"`
+		InputCNY             *float64 `json:"input_cny_per_million"`
+		OutputCNY            *float64 `json:"output_cny_per_million"`
+		AudioCNY             *float64 `json:"audio_cny_per_minute"`
+		MaxOutput            int      `json:"max_output_tokens"`
+		Embedding            bool     `json:"embedding,omitempty"`
+		CostMode             string   `json:"cost_mode,omitempty"`
+		Transcription        bool     `json:"transcription,omitempty"`
+		Language             string   `json:"language,omitempty"`
+		Tier                 string   `json:"tier,omitempty"`
+		Local                bool     `json:"local,omitempty"`
+		Uncensored           bool     `json:"uncensored,omitempty"`
+		Vision               bool     `json:"vision,omitempty"`
+		Search               bool     `json:"search,omitempty"`
+		Disabled             bool     `json:"disabled,omitempty"`
+	}
+	var raw alias
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	p.EmbeddingQueryPrefix = raw.EmbeddingQueryPrefix
+	p.ID = raw.ID
+	p.Name = raw.Name
+	p.Protocol = raw.Protocol
+	p.BaseURL = raw.BaseURL
+	p.KeyEnv = raw.KeyEnv
+	p.Model = raw.Model
+	p.MaxOutput = raw.MaxOutput
+	p.Embedding = raw.Embedding
+	p.CostMode = raw.CostMode
+	p.Transcription = raw.Transcription
+	p.Language = raw.Language
+	p.Tier = raw.Tier
+	p.Local = raw.Local
+	p.Uncensored = raw.Uncensored
+	p.Vision = raw.Vision
+	p.Search = raw.Search
+	p.Disabled = raw.Disabled
+	if raw.InputUSD != nil {
+		p.InputPerMillion = *raw.InputUSD
+	} else if raw.InputCNY != nil {
+		p.InputPerMillion = *raw.InputCNY
+	}
+	if raw.OutputUSD != nil {
+		p.OutputPerMillion = *raw.OutputUSD
+	} else if raw.OutputCNY != nil {
+		p.OutputPerMillion = *raw.OutputCNY
+	}
+	if raw.AudioUSD != nil {
+		p.AudioPerMinute = *raw.AudioUSD
+	} else if raw.AudioCNY != nil {
+		p.AudioPerMinute = *raw.AudioCNY
+	}
+	return nil
+}
+
 type Configuration struct {
 	Providers     []Provider `json:"providers"`
 	Extraction    string     `json:"extraction_provider"`
@@ -70,6 +141,8 @@ type Result struct {
 type Registry struct {
 	SettingsPath               string
 	settingsMu                 sync.Mutex
+	catalogMu                  sync.Mutex
+	catalogCache               map[string]openRouterCatalogCache
 	ReloadSubscription         bool // Force-close Codex after every call (used by process-reaping tests).
 	ReloadSubscriptionOnChange bool // Restart Codex only when auth.json changes on disk or auth fails.
 	BackgroundPacing           bool // Enable proactive quota headroom & gentle spacing for background calls.
@@ -120,7 +193,7 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 			return nil, fmt.Errorf("embedding/transcription requires openai protocol")
 		}
 		if p.Transcription && p.AudioPerMinute == 0 && p.CostMode != "free" {
-			return nil, fmt.Errorf("configure audio_cny_per_minute or cost_mode=free")
+			return nil, fmt.Errorf("configure audio_usd_per_minute or cost_mode=free")
 		}
 		switch p.Protocol {
 		case "openai", "responses", "anthropic":
@@ -260,7 +333,7 @@ func (p Provider) Reserve(input string) float64 {
 // 1.25x for cache creation; OpenAI/Responses/Codex discount cached reads by 75%
 // (0.25x) with 1.0x writes.
 func (p Provider) cachePricingFactors() (readFactor, writeFactor float64) {
-	if p.Protocol == "anthropic" {
+	if p.Protocol == "anthropic" || (isOpenRouterURL(p.BaseURL) && strings.HasPrefix(strings.ToLower(p.Model), "anthropic/")) {
 		return 0.10, 1.25
 	}
 	return 0.25, 1.0
@@ -418,7 +491,7 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 		return r.generateWithExternalSearch(ctx, p, system, prompt, mode.CachePrefixBytes)
 	}
 	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
-		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes)
+		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
 	}
 	defer measureInvocation(ctx, &outcome)()
 	r.prepareCodexCall()
@@ -428,7 +501,38 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 }
 
 func (r *Registry) generateProvider(ctx context.Context, p Provider, system, prompt string, image *Image) (outcome Result, callErr error) {
-	return r.generateProviderWithCache(ctx, p, system, prompt, image, 0)
+	return r.generateProviderWithCache(ctx, p, system, prompt, image, 0, false)
+}
+
+func openRouterUserContent(prompt string, cachePrefixBytes int, image *Image) any {
+	split := cachePrefixBytes
+	canSplit := split >= 1024 && split < len(prompt) && utf8.ValidString(prompt[:split])
+	if !canSplit && image == nil {
+		return prompt
+	}
+	blocks := make([]any, 0, 3)
+	if canSplit {
+		blocks = append(blocks,
+			map[string]any{
+				"type":          "text",
+				"text":          prompt[:split],
+				"cache_control": map[string]string{"type": "ephemeral"},
+			},
+			map[string]any{
+				"type": "text",
+				"text": prompt[split:],
+			},
+		)
+	} else {
+		blocks = append(blocks, map[string]string{"type": "text", "text": prompt})
+	}
+	if image != nil {
+		blocks = append(blocks, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": image.DataURL()},
+		})
+	}
+	return blocks
 }
 
 func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any {
@@ -466,7 +570,7 @@ func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any
 	return blocks
 }
 
-func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, system, prompt string, image *Image, cachePrefixBytes int) (outcome Result, callErr error) {
+func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, system, prompt string, image *Image, cachePrefixBytes int, searchRequested bool) (outcome Result, callErr error) {
 	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
 		return Result{}, memory.ErrUnavailable
 	}
@@ -488,8 +592,32 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		return p.accountWithError(result, system+prompt, image, err), err
 	}
 
+	isOR := isOpenRouterURL(p.BaseURL)
 	path := "/chat/completions"
-	body := map[string]any{"model": p.Model, "messages": []any{map[string]string{"role": "system", "content": system}, map[string]string{"role": "user", "content": prompt}}, "max_completion_tokens": p.MaxOutput, "stream": false}
+	var sysMsgContent any = system
+	var userMsgContent any = prompt
+	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
+		if len(system) >= 2048 {
+			sysMsgContent = []any{map[string]any{
+				"type":          "text",
+				"text":          system,
+				"cache_control": map[string]string{"type": "ephemeral"},
+			}}
+		}
+		userMsgContent = openRouterUserContent(prompt, cachePrefixBytes, image)
+	}
+	body := map[string]any{
+		"model":                 p.Model,
+		"messages":              []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": userMsgContent}},
+		"max_completion_tokens": p.MaxOutput,
+		"stream":                false,
+	}
+	if isOR && p.Protocol == "openai" && searchRequested && p.Search {
+		lowModel := strings.ToLower(strings.TrimSpace(p.Model))
+		if !strings.HasSuffix(lowModel, ":online") && !strings.HasPrefix(lowModel, "perplexity/") {
+			body["plugins"] = []any{map[string]any{"id": "web"}}
+		}
+	}
 	if p.Protocol == "responses" {
 		path = "/responses"
 		body = map[string]any{"model": p.Model, "instructions": system, "input": prompt, "max_output_tokens": p.MaxOutput, "store": false}
@@ -513,7 +641,9 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		case "anthropic":
 			// Handled above in anthropicUserContent to preserve any cache_control split.
 		default:
-			body["messages"] = []any{map[string]string{"role": "system", "content": system}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
+			if !(isOR && isOpenRouterCacheableModel(p.Model)) {
+				body["messages"] = []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
+			}
 		}
 	}
 	var result struct {
@@ -533,17 +663,20 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 			Text string `json:"text"`
 		} `json:"content"`
 		Usage struct {
-			Prompt              int `json:"prompt_tokens"`
-			Completion          int `json:"completion_tokens"`
-			Input               int `json:"input_tokens"`
-			Output              int `json:"output_tokens"`
-			CacheReadInput      int `json:"cache_read_input_tokens"`
-			CacheCreationInput  int `json:"cache_creation_input_tokens"`
+			Prompt              int     `json:"prompt_tokens"`
+			Completion          int     `json:"completion_tokens"`
+			Input               int     `json:"input_tokens"`
+			Output              int     `json:"output_tokens"`
+			Cost                float64 `json:"cost"`
+			CacheReadInput      int     `json:"cache_read_input_tokens"`
+			CacheCreationInput  int     `json:"cache_creation_input_tokens"`
 			PromptTokensDetails struct {
-				CachedTokens int `json:"cached_tokens"`
+				CachedTokens     int `json:"cached_tokens"`
+				CacheWriteTokens int `json:"cache_write_tokens"`
 			} `json:"prompt_tokens_details"`
 			InputTokensDetails struct {
-				CachedTokens int `json:"cached_tokens"`
+				CachedTokens     int `json:"cached_tokens"`
+				CacheWriteTokens int `json:"cache_write_tokens"`
 			} `json:"input_tokens_details"`
 		} `json:"usage"`
 	}
@@ -552,10 +685,10 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	}
 	inputTokens := max(result.Usage.Input, result.Usage.Prompt)
 	cachedTokens := max(result.Usage.PromptTokensDetails.CachedTokens, result.Usage.InputTokensDetails.CachedTokens)
-	cacheWriteTokens := 0
+	cacheWriteTokens := max(result.Usage.PromptTokensDetails.CacheWriteTokens, result.Usage.InputTokensDetails.CacheWriteTokens)
 	if p.Protocol == "anthropic" {
 		cachedTokens = max(cachedTokens, result.Usage.CacheReadInput)
-		cacheWriteTokens = max(0, result.Usage.CacheCreationInput)
+		cacheWriteTokens = max(cacheWriteTokens, max(0, result.Usage.CacheCreationInput))
 		// Anthropic reports uncached input_tokens separately from cache read/write tokens.
 		inputTokens = max(0, result.Usage.Input) + max(0, cachedTokens) + cacheWriteTokens
 	}
@@ -583,7 +716,14 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	if strings.TrimSpace(out.Text) == "" {
 		return p.account(out, system+prompt, image), fmt.Errorf("provider returned no text")
 	}
-	return p.account(out, system+prompt, image), nil
+	accounted := p.account(out, system+prompt, image)
+	// OpenRouter reports exact settled USD billing in usage.cost; adopt it when
+	// present so tracked USD spend aligns with the OpenRouter dashboard.
+	if isOR && result.Usage.Cost > 0 && !math.IsNaN(result.Usage.Cost) && !math.IsInf(result.Usage.Cost, 0) {
+		accounted.Cost = result.Usage.Cost
+		accounted.CostEstimated = false
+	}
+	return accounted, nil
 }
 func (r *Registry) EmbedQuery(ctx context.Context, query string) ([]memory.Embedding, error) {
 	p, _ := r.Get(r.EmbeddingID())
@@ -676,6 +816,9 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 	if key != "" {
 		if p.Protocol == "anthropic" {
 			req.Header.Set("x-api-key", key)
+			if isOpenRouterURL(p.BaseURL) {
+				req.Header.Set("Authorization", "Bearer "+key)
+			}
 		} else {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
@@ -683,6 +826,7 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 	if p.Protocol == "anthropic" {
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
+	r.applyOpenRouterHeaders(req, p.BaseURL)
 	response, err := r.HTTP.Do(req)
 	if err != nil {
 		var networkErr net.Error

@@ -25,7 +25,7 @@ func (t Transcriber) TranscribeVoice(ctx context.Context, scope memory.Scope, au
 	if t.Models == nil || t.Calls == nil {
 		return "", memory.ErrUnavailable
 	}
-	provider, ok := t.Models.Get(t.Models.Config.Transcription)
+	provider, ok := t.Models.Get(t.Models.TranscriptionID())
 	if !ok {
 		return "", memory.ErrUnavailable
 	}

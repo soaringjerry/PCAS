@@ -99,14 +99,15 @@ func (s *Server) capabilities(w http.ResponseWriter, r *http.Request, scope memo
 		}
 		return "not_configured"
 	}
-	extraction, embedding := false, false
+	extraction, embedding, transcription := false, false, false
 	if s.options.Models != nil {
 		extraction = s.options.Models.Available(s.options.Models.ExtractionID())
 		embedding = s.options.Models.Available(s.options.Models.EmbeddingID())
+		transcription = s.options.Models.Available(s.options.Models.TranscriptionID())
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"architecture": "1.0", "stage": "service", "capabilities": map[string]string{
 		"text_ingestion": "available", "source_versions": "available", "source_read": "available", "transactional_queue": "available", "text_chunking": "available",
-		"recall": available(s.retriever != nil), "expand": available(s.retriever != nil), "structured_write": available(s.options.Writer != nil), "extraction": available(extraction), "embedding": available(embedding), "tokenization": available(s.retriever != nil), "attachments": available(s.options.Attachments != nil),
+		"recall": available(s.retriever != nil), "expand": available(s.retriever != nil), "structured_write": available(s.options.Writer != nil), "extraction": available(extraction), "embedding": available(embedding), "transcription": available(transcription), "tokenization": available(s.retriever != nil), "attachments": available(s.options.Attachments != nil),
 		"correction": available(s.options.Editor != nil), "deletion": available(s.options.Editor != nil), "activity": available(s.options.Activity != nil), "connectors": available(s.options.Connectors != nil), "derived_summaries": available(s.options.Continuity != nil), "wakeups": available(s.options.Workspace != nil), "agent_credentials": "available",
 	}})
 }

@@ -1,0 +1,346 @@
+import { expect, test } from '@playwright/test'
+import type { State } from '../src/domain/types'
+
+function baseState(): State {
+  return {
+    version: 1,
+    revision: 1,
+    budgetUsage: 1.25,
+    budgetBreakdown: {
+      total: 1.25,
+      settled: 1.0,
+      held: 0.25,
+      apiSettled: 0.85,
+      subscriptionEst: 0.15,
+      cacheSavings: 0.18,
+    },
+    memoryTotal: 0,
+    notices: [],
+    settings: {
+      timezone: 'Asia/Shanghai',
+      city: '上海',
+      dailyBudget: 10,
+      autoAccept: false,
+      wakeIdeas: true,
+      followUps: true,
+      dailyReviewAt: '21:00',
+    },
+    projects: [],
+    tasks: [],
+    ideas: [],
+    docs: [],
+    runs: [],
+    candidates: [],
+    memories: [],
+    sources: [],
+    jobs: [],
+    activity: [],
+    excludedMemories: {},
+    agents: [],
+    samples: [],
+  }
+}
+
+test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR Flash, adds catalog chat/embedding models, and displays USD everywhere', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const state = baseState()
+  const requests: Array<{ path: string; method: string; body: unknown }> = []
+
+  let openRouter = {
+    editable: true,
+    configured: false,
+    base_url: 'https://openrouter.ai/api/v1',
+    site_url: 'https://github.com/soaringjerry/PCAS',
+    app_name: 'PCAS',
+    chat_models_count: 0,
+    embedding_using_openrouter: false,
+    embedding_model: '',
+    transcription_using_openrouter: false,
+    transcription_model: '',
+  }
+
+  let transcription = {
+    editable: true,
+    configured: false,
+    available: false,
+    managed: false,
+    provider: 'openrouter',
+    name: 'OpenRouter · Qwen-Audio-3.1-ASR Flash',
+    base_url: 'https://openrouter.ai/api/v1',
+    model: 'qwen/qwen-audio-3.1-asr-flash',
+    language: '',
+    audio_usd_per_minute: 0.0015,
+    cost_mode: 'paid',
+    local: false,
+    enabled: false,
+    key_configured: false,
+    openrouter_key_available: false,
+  }
+
+  let poolProviders: Array<Record<string, unknown>> = []
+  let embeddingConn = {
+    base_url: '',
+    model: '',
+    input_usd_per_million: 0.02,
+    output_usd_per_million: 0,
+    default: false,
+    key_configured: false,
+  }
+
+  await page.route('**/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    const method = route.request().method()
+
+    if (path === '/v1/workspace') return route.fulfill({ json: state })
+    if (path === '/v1/models') return route.fulfill({ json: { chatgptEnabled: false, chatgptDirectEnabled: false } })
+    if (path === '/v1/chatgpt/account') return route.fulfill({ json: { account: null } })
+    if (path === '/v1/chatgpt/direct/account') return route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } })
+    if (path === '/v1/models/search') {
+      return route.fulfill({
+        json: { editable: true, provider: 'tavily', name: 'Tavily', base_url: 'https://api.tavily.com/search', local: false, enabled: false, key_configured: false, providers: [], active_count: 0 },
+      })
+    }
+
+    if (path === '/v1/models/openrouter' && method === 'GET') {
+      const check = url.searchParams.get('check') === '1'
+      return route.fulfill({
+        json: check
+          ? {
+              ...openRouter,
+              key_checked: true,
+              key_valid: true,
+              key_label: 'pcas-prod',
+              is_free_tier: false,
+              limit_usd: 50,
+              limit_remaining_usd: 42.75,
+              usage_usd: 7.25,
+              usage_daily_usd: 0.35,
+            }
+          : openRouter,
+      })
+    }
+    if (path === '/v1/models/openrouter' && method === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      requests.push({ path, method, body })
+      openRouter = {
+        ...openRouter,
+        configured: true,
+        base_url: String(body.base_url || 'https://openrouter.ai/api/v1'),
+        app_name: String(body.app_name || 'PCAS'),
+      }
+      transcription = { ...transcription, openrouter_key_available: true }
+      return route.fulfill({ json: openRouter })
+    }
+
+    if (path === '/v1/models/openrouter/catalog' && method === 'GET') {
+      const kind = url.searchParams.get('kind') || 'chat'
+      if (kind === 'embedding') {
+        return route.fulfill({
+          json: {
+            kind: 'embedding',
+            total: 2,
+            cached: false,
+            updated_at: '2026-12-09T17:00:00Z',
+            items: [
+              { id: 'qwen/qwen3-embedding-8b', name: 'Qwen3 Embedding 8B', kind: 'embedding', input_usd_per_million: 0.01, output_usd_per_million: 0, free: false, recommended: true },
+              { id: 'nvidia/nemotron-3.5-embed-8b:free', name: 'Nemotron 3.5 Embed 8B Free', kind: 'embedding', input_usd_per_million: 0, output_usd_per_million: 0, free: true },
+            ],
+          },
+        })
+      }
+      if (kind === 'transcription') {
+        return route.fulfill({
+          json: {
+            kind: 'transcription',
+            total: 1,
+            cached: true,
+            updated_at: '2026-12-09T17:00:00Z',
+            items: [
+              { id: 'qwen/qwen-audio-3.1-asr-flash', name: 'Qwen Audio 3.1 ASR Flash', kind: 'transcription', input_usd_per_million: 0.15, output_usd_per_million: 0.47, audio_usd_per_minute: 0.0015, free: false, audio_input: true, recommended: true },
+            ],
+          },
+        })
+      }
+      return route.fulfill({
+        json: {
+          kind: 'chat',
+          total: 2,
+          cached: false,
+          updated_at: '2026-12-09T17:00:00Z',
+          items: [
+            { id: 'anthropic/claude-sonnet-4.6', name: 'Claude Sonnet 4.6', kind: 'chat', context_length: 200000, input_usd_per_million: 3, output_usd_per_million: 15, free: false, vision: true, reasoning: true, tier: 'reasoning', recommended: true },
+            { id: 'deepseek/deepseek-r1:free', name: 'DeepSeek R1 Free', kind: 'chat', context_length: 128000, input_usd_per_million: 0, output_usd_per_million: 0, free: true, reasoning: true, tier: 'reasoning' },
+          ],
+        },
+      })
+    }
+
+    if (path === '/v1/models/transcription' && method === 'GET') {
+      return route.fulfill({ json: transcription })
+    }
+    if (path === '/v1/models/transcription' && method === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      requests.push({ path, method, body })
+      transcription = {
+        ...transcription,
+        configured: true,
+        available: true,
+        managed: true,
+        provider: String(body.provider || 'openrouter'),
+        name: String(body.name || 'OpenRouter · Qwen-Audio-3.1-ASR Flash'),
+        base_url: String(body.base_url || 'https://openrouter.ai/api/v1'),
+        model: String(body.model || 'qwen/qwen-audio-3.1-asr-flash'),
+        audio_usd_per_minute: Number(body.audio_usd_per_minute ?? 0.0015),
+        cost_mode: String(body.cost_mode || 'paid'),
+        enabled: Boolean(body.enabled),
+        key_configured: true,
+      }
+      openRouter = {
+        ...openRouter,
+        transcription_using_openrouter: true,
+        transcription_model: transcription.model,
+      }
+      return route.fulfill({ json: transcription })
+    }
+    if (path === '/v1/models/transcription/test' && method === 'POST') {
+      requests.push({ path, method, body: {} })
+      return route.fulfill({
+        json: {
+          ok: true,
+          provider: transcription.name,
+          model: transcription.model,
+          protocol: 'openrouter_json',
+          latency_ms: 312,
+          text_preview: '静音测试音频已正常识别（空文本）',
+        },
+      })
+    }
+
+    if (path === '/v1/models/pool' && method === 'GET') {
+      return route.fulfill({
+        json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] },
+      })
+    }
+    if (path === '/v1/models/pool' && method === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      requests.push({ path, method, body })
+      poolProviders = [
+        ...poolProviders.filter((p) => p.id !== body.id),
+        { ...body, available: true, key_configured: true, managed: true },
+      ]
+      openRouter = { ...openRouter, chat_models_count: poolProviders.length }
+      return route.fulfill({
+        json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] },
+      })
+    }
+
+    if (path === '/v1/models/openai' && method === 'GET') {
+      return route.fulfill({
+        json: {
+          editable: true,
+          text: { base_url: '', model: '', input_usd_per_million: 0.25, output_usd_per_million: 1, default: false, key_configured: false },
+          embedding: embeddingConn,
+          decision: { key_configured: false, saved: false },
+        },
+      })
+    }
+    if (path === '/v1/models/openai/embedding' && method === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      requests.push({ path, method, body })
+      embeddingConn = {
+        base_url: String(body.base_url || ''),
+        model: String(body.model || ''),
+        input_usd_per_million: Number(body.input_usd_per_million ?? 0),
+        output_usd_per_million: Number(body.output_usd_per_million ?? 0),
+        default: false,
+        key_configured: true,
+      }
+      openRouter = {
+        ...openRouter,
+        embedding_using_openrouter: true,
+        embedding_model: embeddingConn.model,
+      }
+      return route.fulfill({ json: embeddingConn })
+    }
+
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto('/settings?tab=models')
+
+  // 1. USD currency formatting everywhere on Models page (zero ¥ characters).
+  const budget = page.locator('.budget')
+  await expect(budget).toContainText('今天已用和已预留 $1.25')
+  await expect(budget).toContainText('按量 API $0.85 · 订阅折算 $0.15 · 预留未结算 $0.25 · 缓存省 $0.18')
+  await expect(page.locator('main')).not.toContainText('¥')
+
+  // 2. Configure OpenRouter master key and verify live USD key credit telemetry.
+  await page.getByRole('button', { name: /^OpenRouter 全量接入中心/ }).click()
+  await page.getByLabel('OpenRouter 主 API Key').fill('sk-or-v1-test-key')
+  await page.getByRole('button', { name: '保存 OpenRouter 主密钥' }).click()
+  await expect(page.getByText('已保存（全局复用）')).toBeVisible()
+  expect(requests.at(-1)).toMatchObject({
+    path: '/v1/models/openrouter',
+    method: 'PUT',
+    body: { base_url: 'https://openrouter.ai/api/v1', api_key: 'sk-or-v1-test-key' },
+  })
+
+  await page.getByRole('button', { name: '检查密钥与余额' }).click()
+  await expect(page.getByText(/密钥有效（pcas-prod）.*累计已用 \$7\.25.*今日 \$0\.35.*剩余额度 \$42\.75/)).toBeVisible()
+
+  // 3. One-click enable Qwen-Audio-3.1-ASR Flash inheriting OpenRouter master key, then test live ASR probe.
+  await page.getByRole('button', { name: '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别' }).click()
+  await expect.poll(() => requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')).toMatchObject({
+    body: {
+      provider: 'openrouter',
+      base_url: 'https://openrouter.ai/api/v1',
+      model: 'qwen/qwen-audio-3.1-asr-flash',
+      audio_usd_per_minute: 0.0015,
+      enabled: true,
+    },
+  })
+  const asrReq = requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')
+  expect((asrReq?.body as Record<string, unknown>)?.api_key ?? '').toBe('')
+
+  await page.getByRole('button', { name: /^语音识别（ASR）/ }).click()
+  await expect(page.getByRole('button', { name: '测试语音转写' })).toBeVisible()
+  await page.getByRole('button', { name: '测试语音转写' }).click()
+  await expect(page.getByText(/语音接口连通正常 · 312ms · qwen\/qwen-audio-3\.1-asr-flash（OpenRouter JSON）/)).toBeVisible()
+
+  // 4. Open live OpenRouter 3-modality catalog, add a chat model and apply a :free embedding model.
+  await page.getByRole('button', { name: '浏览并一键添加全部模型' }).click()
+  await expect(page.getByText('Claude Sonnet 4.6')).toBeVisible()
+  await page.getByRole('button', { name: '加入模型池' }).first().click()
+  await expect.poll(() => requests.find((r) => r.path === '/v1/models/pool' && r.method === 'POST')).toMatchObject({
+    body: {
+      base_url: 'https://openrouter.ai/api/v1',
+      api_key: '',
+      model: 'anthropic/claude-sonnet-4.6',
+      input_usd_per_million: 3,
+      output_usd_per_million: 15,
+    },
+  })
+  await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'anthropic/claude-sonnet-4.6' })).toContainText('$3/$15 /1M')
+
+  await page.getByRole('button', { name: '向量模型' }).click()
+  await page.getByRole('button', { name: '仅看免费' }).click()
+  await expect(page.getByText('Nemotron 3.5 Embed 8B Free')).toBeVisible()
+  await page.getByRole('button', { name: '设为向量模型' }).click()
+  await expect.poll(() => requests.find((r) => r.path === '/v1/models/openai/embedding' && r.method === 'POST')).toMatchObject({
+    body: {
+      base_url: 'https://openrouter.ai/api/v1',
+      api_key: '',
+      model: 'nvidia/nemotron-3.5-embed-8b:free',
+      input_usd_per_million: 0,
+    },
+  })
+
+  // 5. Mobile 390px layout stays within viewport width with zero errors.
+  await page.setViewportSize({ width: 390, height: 844 })
+  const noOverflow = await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)
+  expect(noOverflow).toBe(true)
+  expect(errors).toEqual([])
+})

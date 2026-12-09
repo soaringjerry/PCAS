@@ -69,13 +69,15 @@ export function useVoiceMemo(onText: (text: string) => void) {
           await api('/v1/signals', { kind: 'audio_session', payload: { bytes: blob.size } }).catch(() => undefined)
           const fd = new FormData()
           fd.append('audio', blob, `voice-memo.${ext}`)
-          const tr = await apiUpload<{ text?: string }>('/v1/workspace/transcribe', fd)
+          const tr = await apiUpload<{ text?: string; configured?: boolean }>('/v1/workspace/transcribe', fd)
           if (!mountedRef.current) return
           if (tr.text?.trim()) {
             onTextRef.current(tr.text.trim())
             toast.show('语音已转写到输入框')
-          } else {
+          } else if (tr.configured === false) {
             toast.show('已记录语音片段（未配置转写模型）')
+          } else {
+            toast.show('未识别到清晰语音，请再试一次')
           }
         } catch (e) {
           if (mountedRef.current) toast.show(e instanceof Error ? e.message : '语音转写失败')

@@ -49,7 +49,7 @@ interface Mock {
 
 async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock, 'telegram' | 'chatgpt'>> = {}): Promise<Mock> {
   const m: Mock = { state, commands: [], posts: [], errors: [], refuse: new Set(), delay: 0, telegram: false, chatgpt: false, ...options }
-  const text = { base_url: 'https://models.example.test/v1', model: 'gpt-fake', input_cny_per_million: 2, output_cny_per_million: 8, default: true, key_configured: true }
+  const text = { base_url: 'https://models.example.test/v1', model: 'gpt-fake', input_usd_per_million: 2, output_usd_per_million: 8, default: true, key_configured: true }
   page.on('pageerror', (e) => m.errors.push(e.message))
   await page.route('**/v1/**', (route) => route.fulfill({ status: 500, json: { error: 'unexpected_mock_request' } }))
   const on = (path: string, handler: Parameters<Page['route']>[1]) => page.route((url) => url.pathname === path, handler)
@@ -130,6 +130,8 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
     return route.fulfill({ json: { ok: true, count: 2, hits: [{ title: '示例搜索结果', url: 'https://example.test' }] } })
   })
   await on('/v1/models/openai', (route) => route.fulfill({ json: { editable: true, text, embedding: { ...text, model: 'embed-fake', default: false, key_configured: false }, decision: { key_configured: false, saved: false } } }))
+  await on('/v1/models/openrouter', (route) => route.fulfill({ json: { editable: true, configured: false, base_url: 'https://openrouter.ai/api/v1', app_name: 'PCAS', site_url: '' } }))
+  await on('/v1/models/transcription', (route) => route.fulfill({ json: { editable: true, configured: false, available: false, managed: false, provider: 'openrouter', name: '', base_url: '', model: '', language: '', audio_usd_per_minute: 0, cost_mode: 'paid', local: false, enabled: false, key_configured: false, openrouter_key_available: false } }))
   let poolProviders: Array<Record<string, unknown>> = []
   await on('/v1/models/pool', (route) => {
     if (route.request().method() === 'POST') {
@@ -352,8 +354,8 @@ test('the budget and the daily count save where they are changed', async ({ page
   })
   await page.goto('/settings?tab=models')
   const budget = page.locator('.budget')
-  await expect(budget).toContainText('今天已用和已预留 ¥3.40，按你填的单价估算，不是供应商账单。')
-  await expect(budget).toContainText('按量 API ¥0.40 · 订阅折算 ¥2.50 · 预留未结算 ¥0.50 · 缓存省 ¥0.12')
+  await expect(budget).toContainText('今天已用和已预留 $3.40，按你填的单价估算，不是供应商账单。')
+  await expect(budget).toContainText('按量 API $0.40 · 订阅折算 $2.50 · 预留未结算 $0.50 · 缓存省 $0.12')
   await expect(budget).toContainText('按量 API 与订阅通道折算值均计入此保护上限')
   await budget.getByRole('button', { name: '增加' }).click()
   await expect(budget.getByRole('status')).toHaveText('已保存')
@@ -463,8 +465,8 @@ test('adding, editing, and removing a model provider works through the single un
       base_url: 'https://api.deepseek.com/v1',
       api_key: 'sk-deepseek-fake',
       model: 'deepseek-reasoner',
-      input_cny_per_million: 2,
-      output_cny_per_million: 8,
+      input_usd_per_million: 0.28,
+      output_usd_per_million: 1.1,
     },
   })
 

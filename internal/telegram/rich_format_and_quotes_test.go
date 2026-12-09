@@ -207,7 +207,7 @@ func TestSendHTMLFallsBackOnlyOnParseRejectionAndEditIgnoresNotModified(t *testi
 	}
 	// /status shows BudgetBreakdown including cache savings.
 	statusText := decode[string](sent[3].body["text"])
-	if !strings.Contains(statusText, "API 1.50") || !strings.Contains(statusText, "缓存已省 0.45") {
+	if !strings.Contains(statusText, "API $1.50") || !strings.Contains(statusText, "缓存已省 $0.45") {
 		t.Fatalf("expected itemized budget breakdown in /status, got:\n%s", statusText)
 	}
 

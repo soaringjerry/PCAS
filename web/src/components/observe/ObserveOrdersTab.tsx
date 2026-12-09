@@ -3,7 +3,7 @@ import { Link } from 'react-router'
 import { Briefcase, ClipboardList, FileSearch, GitCommitHorizontal, RefreshCw, RotateCcw } from 'lucide-react'
 import { latestUndoable } from '../../domain/hall'
 import { formatDurationMs, formatTokens } from '../../domain/observe'
-import { formatHitPct, formatYuan, type DeliveryOrder, type OrdersResponse } from '../../domain/team'
+import { formatHitPct, formatUSD, type DeliveryOrder, type OrdersResponse } from '../../domain/team'
 import { formatTimestamp } from '../../domain/time'
 import { api } from '../../store/api'
 import { useStore } from '../../store/context'
@@ -98,11 +98,11 @@ export function ObserveOrdersTab() {
           </div>
           <div className="playbook-stat">
             <div className="playbook-stat-k">缓存已省成本</div>
-            <div className="playbook-stat-v saved">{formatYuan(data.summary.totalCacheSavings)}</div>
+            <div className="playbook-stat-v saved">{formatUSD(data.summary.totalCacheSavings)}</div>
           </div>
           <div className="playbook-stat">
             <div className="playbook-stat-k">实付总计</div>
-            <div className="playbook-stat-v">{formatYuan(data.summary.totalNetCost)}</div>
+            <div className="playbook-stat-v">{formatUSD(data.summary.totalNetCost)}</div>
           </div>
         </div>
       )}
@@ -252,10 +252,10 @@ export function ObserveOrdersTab() {
                                 {hitPct > 0 ? `（缓存命中 ${formatHitPct(hitPct)}）` : ''}
                               </span>
                             ) : null}
-                            {hop.cost ? <span>实付 {formatYuan(hop.cost)}</span> : null}
+                            {hop.cost ? <span>实付 {formatUSD(hop.cost)}</span> : null}
                             {hop.cacheSavings ? (
                               <span style={{ color: 'var(--green)', fontWeight: 600 }}>
-                                省 {formatYuan(hop.cacheSavings)}
+                                省 {formatUSD(hop.cacheSavings)}
                               </span>
                             ) : null}
                             {hop.usageId && (
@@ -321,15 +321,15 @@ export function ObserveOrdersTab() {
                     </div>
                     <div className="cost-receipt-line">
                       <span>未缓存原价</span>
-                      <span>{formatYuan(ord.receipt.grossCost)}</span>
+                      <span>{formatUSD(ord.receipt.grossCost)}</span>
                     </div>
                     <div className="cost-receipt-line discount">
                       <span>Prompt 缓存减免</span>
-                      <span>-{formatYuan(ord.receipt.cacheSavings)}</span>
+                      <span>-{formatUSD(ord.receipt.cacheSavings)}</span>
                     </div>
                     <div className="cost-receipt-line total">
                       <span>本次实付</span>
-                      <span>{formatYuan(ord.receipt.netCost)}</span>
+                      <span>{formatUSD(ord.receipt.netCost)}</span>
                     </div>
                   </aside>
                 </div>

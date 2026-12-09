@@ -178,7 +178,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	notifier := postgres.NewNotifier(db, notify.Settings{Path: notify.SettingsPath()}, cfg.PublicURL)
 	googleMgr := connectors.NewGoogleGmailManager("")
 	memSvc := memory.NewService(db)
-	apiOpts := httpapi.Options{Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

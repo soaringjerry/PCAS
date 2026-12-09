@@ -73,6 +73,14 @@ func envFloat(key string) (float64, error) {
 	}
 	return n, nil
 }
+func envFloatAny(keys ...string) (float64, error) {
+	for _, key := range keys {
+		if os.Getenv(key) != "" {
+			return envFloat(key)
+		}
+	}
+	return 0, nil
+}
 func run() error {
 	if args, ok := doingFreezeArgs(os.Args[1:]); ok {
 		return runDoingFreeze(args)
@@ -159,11 +167,11 @@ func run() error {
 		if *maxInput <= 0 {
 			return fmt.Errorf("eval_model_input_allowance_required: pass -max-input-tokens from the provider context limit minus output allowance")
 		}
-		provider.InputPerMillion, err = envFloat("PCAS_EVAL_INPUT_CNY_PER_MILLION")
+		provider.InputPerMillion, err = envFloatAny("PCAS_EVAL_INPUT_USD_PER_MILLION", "PCAS_EVAL_INPUT_CNY_PER_MILLION")
 		if err != nil {
 			return err
 		}
-		provider.OutputPerMillion, err = envFloat("PCAS_EVAL_OUTPUT_CNY_PER_MILLION")
+		provider.OutputPerMillion, err = envFloatAny("PCAS_EVAL_OUTPUT_USD_PER_MILLION", "PCAS_EVAL_OUTPUT_CNY_PER_MILLION")
 		if err != nil {
 			return err
 		}
@@ -178,7 +186,7 @@ func run() error {
 	if *fakeEmbedding && !*fake {
 		return fmt.Errorf("fake-embedding requires -fake")
 	}
-	vectorPrice, err := envFloat("PCAS_EVAL_EMBEDDING_INPUT_CNY_PER_MILLION")
+	vectorPrice, err := envFloatAny("PCAS_EVAL_EMBEDDING_INPUT_USD_PER_MILLION", "PCAS_EVAL_EMBEDDING_INPUT_CNY_PER_MILLION")
 	if err != nil {
 		return err
 	}
@@ -190,7 +198,7 @@ func run() error {
 			embeddingModel = "synthetic-hash64"
 			vectorPrice = 0
 		} else if vectorPrice <= 0 {
-			return fmt.Errorf("eval_embedding_price_required: set PCAS_EVAL_EMBEDDING_INPUT_CNY_PER_MILLION")
+			return fmt.Errorf("eval_embedding_price_required: set PCAS_EVAL_EMBEDDING_INPUT_USD_PER_MILLION")
 		}
 		base := os.Getenv("PCAS_EVAL_EMBEDDING_BASE_URL")
 		if base == "" {
@@ -221,7 +229,7 @@ func run() error {
 	}
 	report := Report{SchemaVersion: 1, Revision: *revision, CorpusSHA256: fmt.Sprintf("%x", sha256.Sum256(raw)), Anchor: anchor.Format("2006-01-02"), Fake: *fake, Model: provider.Model, VectorMode: vectorMode, EmbeddingModel: embeddingModel, NativeStructuredSchema: seeded.NativeStructuredSchema, MaxInputTokens: *maxInput, TokenBound: "UTF-8 bytes <= input tokens allowance (conservative); provider usage used for measured token counts", Baseline: baseline, Notes: []string{
 		"All answer methods use the same model and captured secretary system/framing. All gold facts are scoring-only.",
-		"Cost is CNY from explicit per-million token prices; answer query embedding costs are included; shared corpus embedding costs are reported separately.",
+		"Cost is USD from explicit per-million token prices; answer query embedding costs are included; shared corpus embedding costs are reported separately.",
 		"Extraction uses the tool's R1 schema prompt, not the product extractor prompt; measures model extraction against frozen source gold.",
 		"People/places use set micro-F1; time/nature use quote-aligned item accuracy, charging extra/missing items.",
 		"String/alias answer matching does not check negation or reasoning; repeated-context fake results only test plumbing.",
@@ -448,11 +456,11 @@ func writeReport(prefix string, r Report) error {
 	}
 	b.WriteString("\n")
 	if r.Mode == "comparison" {
-		fmt.Fprintf(&b, "Vector baseline: **%s**. %s; input allowance %d.\n\n| Method | Fact hits | Fact rate | Input tokens | Cost CNY | Total ms | Truncated queries |\n|---|---:|---:|---:|---:|---:|---:|\n", r.VectorMode, r.TokenBound, r.MaxInputTokens)
+		fmt.Fprintf(&b, "Vector baseline: **%s**. %s; input allowance %d.\n\n| Method | Fact hits | Fact rate | Input tokens | Cost USD | Total ms | Truncated queries |\n|---|---:|---:|---:|---:|---:|---:|\n", r.VectorMode, r.TokenBound, r.MaxInputTokens)
 		for _, s := range r.Summaries {
 			fmt.Fprintf(&b, "| %s | %d/%d | %.4f | %d | %.6f | %.2f | %d |\n", s.Method, s.FactsHit, s.FactsTotal, s.FactRate, s.InputTokens, s.Cost, s.Milliseconds, s.TruncatedQueries)
 		}
-		fmt.Fprintf(&b, "\nShared embedding precompute: %d input tokens, CNY %.6f. Answer costs include query embeddings.\n", r.EmbeddingPrecomputeTokens, r.EmbeddingPrecomputeCost)
+		fmt.Fprintf(&b, "\nShared embedding precompute: %d input tokens, USD %.6f. Answer costs include query embeddings.\n", r.EmbeddingPrecomputeTokens, r.EmbeddingPrecomputeCost)
 		e := r.ExtractionTotals
 		fmt.Fprintf(&b, "\n| Extraction dimension | Correct/total | Accuracy |\n|---|---:|---:|\n")
 		for _, d := range []struct {
@@ -461,7 +469,7 @@ func writeReport(prefix string, r Report) error {
 		}{{"People (micro-F1)", e.People}, {"Places (micro-F1)", e.Places}, {"Time", e.Time}, {"Nature", e.Nature}} {
 			fmt.Fprintf(&b, "| %s | %d/%d | %.4f |\n", d.name, d.c.Correct, d.c.Total, d.c.Accuracy())
 		}
-		fmt.Fprintf(&b, "\nExtraction input tokens %d; cost CNY %.6f; total ms %.2f.\n\n| Question | Method | Fact rate | Input tokens | Cost CNY | ms | Truncated |\n|---|---|---:|---:|---:|---:|---|\n", r.ExtractionInputTokens, r.ExtractionCost, r.ExtractionMilliseconds)
+		fmt.Fprintf(&b, "\nExtraction input tokens %d; cost USD %.6f; total ms %.2f.\n\n| Question | Method | Fact rate | Input tokens | Cost USD | ms | Truncated |\n|---|---|---:|---:|---:|---:|---|\n", r.ExtractionInputTokens, r.ExtractionCost, r.ExtractionMilliseconds)
 		for _, row := range r.Answers {
 			fmt.Fprintf(&b, "| %s | %s | %.4f | %d | %.6f | %.2f | %t |\n", row.Query, row.Method, row.FactRate, row.InputTokens, row.Cost, row.Milliseconds, row.Truncated)
 		}

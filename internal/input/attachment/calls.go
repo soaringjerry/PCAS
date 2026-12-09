@@ -60,7 +60,7 @@ func (a modelCalls) SavedTranscript(ctx context.Context) (string, bool, error) {
 	if err != nil || found {
 		return saved, found, err
 	}
-	if _, ok := models.Get(models.Config.Transcription); !ok {
+	if _, ok := models.Get(models.TranscriptionID()); !ok {
 		return "", false, memory.ErrUnavailable
 	}
 	return "", false, nil
@@ -68,7 +68,7 @@ func (a modelCalls) SavedTranscript(ctx context.Context) (string, bool, error) {
 
 func (a modelCalls) Transcribe(ctx context.Context, audio io.Reader, title string, seconds float64) (string, error) {
 	models := a.reader.Models
-	provider, ok := models.Get(models.Config.Transcription)
+	provider, ok := models.Get(models.TranscriptionID())
 	if !ok {
 		return "", memory.ErrUnavailable
 	}

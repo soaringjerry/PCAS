@@ -1,7 +1,9 @@
 package ai
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -29,10 +31,62 @@ type PoolProvider struct {
 	Uncensored  bool    `json:"uncensored"`
 	Vision      bool    `json:"vision"`
 	Search      bool    `json:"search"`
-	InputPrice  float64 `json:"input_cny_per_million"`
-	OutputPrice float64 `json:"output_cny_per_million"`
+	InputPrice  float64 `json:"input_usd_per_million"`
+	OutputPrice float64 `json:"output_usd_per_million"`
 	CostMode    string  `json:"cost_mode,omitempty"` // paid or free
 	Enabled     bool    `json:"enabled"`
+}
+
+func (p *PoolProvider) UnmarshalJSON(data []byte) error {
+	type alias struct {
+		ID         string   `json:"id"`
+		Name       string   `json:"name"`
+		Protocol   string   `json:"protocol"`
+		BaseURL    string   `json:"base_url"`
+		APIKey     string   `json:"api_key,omitempty"`
+		Model      string   `json:"model"`
+		Tier       string   `json:"tier"`
+		Local      bool     `json:"local"`
+		Uncensored bool     `json:"uncensored"`
+		Vision     bool     `json:"vision"`
+		Search     bool     `json:"search"`
+		InputUSD   *float64 `json:"input_usd_per_million"`
+		OutputUSD  *float64 `json:"output_usd_per_million"`
+		InputCNY   *float64 `json:"input_cny_per_million"`
+		OutputCNY  *float64 `json:"output_cny_per_million"`
+		CostMode   string   `json:"cost_mode,omitempty"`
+		Enabled    bool     `json:"enabled"`
+	}
+	var raw alias
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&raw); err != nil {
+		return err
+	}
+	p.ID = raw.ID
+	p.Name = raw.Name
+	p.Protocol = raw.Protocol
+	p.BaseURL = raw.BaseURL
+	p.APIKey = raw.APIKey
+	p.Model = raw.Model
+	p.Tier = raw.Tier
+	p.Local = raw.Local
+	p.Uncensored = raw.Uncensored
+	p.Vision = raw.Vision
+	p.Search = raw.Search
+	p.CostMode = raw.CostMode
+	p.Enabled = raw.Enabled
+	if raw.InputUSD != nil {
+		p.InputPrice = *raw.InputUSD
+	} else if raw.InputCNY != nil {
+		p.InputPrice = *raw.InputCNY
+	}
+	if raw.OutputUSD != nil {
+		p.OutputPrice = *raw.OutputUSD
+	} else if raw.OutputCNY != nil {
+		p.OutputPrice = *raw.OutputCNY
+	}
+	return nil
 }
 
 // PoolProviderView is the safe public view of any configured provider (built-in or custom pool).
@@ -47,8 +101,8 @@ type PoolProviderView struct {
 	Uncensored    bool    `json:"uncensored"`
 	Vision        bool    `json:"vision"`
 	Search        bool    `json:"search"`
-	InputPrice    float64 `json:"input_cny_per_million"`
-	OutputPrice   float64 `json:"output_cny_per_million"`
+	InputPrice    float64 `json:"input_usd_per_million"`
+	OutputPrice   float64 `json:"output_usd_per_million"`
 	CostMode      string  `json:"cost_mode"`
 	Enabled       bool    `json:"enabled"`
 	Available     bool    `json:"available"`
@@ -226,7 +280,11 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 			continue
 		}
 		c := entry.connection
-		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: c.APIKey, managed: true}
+		apiKey := c.APIKey
+		if apiKey == "" && isOpenRouterURL(c.BaseURL) {
+			apiKey = openRouterSharedKey(settings)
+		}
+		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: apiKey, managed: true}
 		if p.Embedding {
 			p.Name = "OpenAI 向量索引"
 		}
@@ -244,6 +302,9 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 	}
 	for _, cp := range settings.Pool {
 		apiKey := cp.APIKey
+		if apiKey == "" && isOpenRouterURL(cp.BaseURL) {
+			apiKey = openRouterSharedKey(settings)
+		}
 		if cp.Local && apiKey == "" {
 			apiKey = "local"
 		}
@@ -276,6 +337,19 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 		}
 		if !found {
 			out = append(out, p)
+		}
+	}
+	if tr, ok := transcriptionProviderFromConfig(settings.Transcription, settings); ok {
+		found := false
+		for i := range out {
+			if out[i].ID == tr.ID {
+				out[i] = tr
+				found = true
+				break
+			}
+		}
+		if !found {
+			out = append(out, tr)
 		}
 	}
 	return out
@@ -659,7 +733,7 @@ func roleLabel(role string) string {
 
 func validPoolProvider(p PoolProvider) bool {
 	id := strings.TrimSpace(p.ID)
-	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" || id == "openai-embedding" {
+	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" || id == "openai-embedding" || id == managedTranscriptionID {
 		return false
 	}
 	for _, r := range id {
@@ -733,7 +807,8 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 	if err != nil {
 		return PoolStatus{}, err
 	}
-	// Preserve existing key if editing the same provider with blank key.
+	// Preserve existing key if editing the same provider with blank key,
+	// or inherit the saved OpenRouter master key when targeting OpenRouter.
 	found := -1
 	for i, existing := range settings.Pool {
 		if existing.ID == p.ID {
@@ -743,6 +818,9 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 			}
 			break
 		}
+	}
+	if !p.Local && p.APIKey == "" && isOpenRouterURL(p.BaseURL) {
+		p.APIKey = openRouterSharedKey(settings)
 	}
 	if !p.Local && p.APIKey == "" {
 		return PoolStatus{}, memory.ErrInvalid

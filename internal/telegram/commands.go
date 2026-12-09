@@ -931,23 +931,23 @@ func (p *poller) renderStatusCard(ctx context.Context) (string, [][]button, erro
 
 	var budgetLines []string
 	if budget > 0 {
-		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日预算</b>：<code>%s</code> <b>%.2f</b> / %.2f (%d%%)", bar, spent, budget, pct))
+		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日预算</b>：<code>%s</code> <b>$%.2f</b> / $%.2f (%d%%)", bar, spent, budget, pct))
 	} else {
-		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日模型消耗</b>：<b>%.2f</b>", spent))
+		budgetLines = append(budgetLines, fmt.Sprintf("💰 <b>今日模型消耗</b>：<b>$%.2f</b>", spent))
 	}
 	if bd := snap.BudgetBreakdown; bd != nil {
 		var parts []string
 		if bd.APISettled > 0 {
-			parts = append(parts, fmt.Sprintf("API %.2f", bd.APISettled))
+			parts = append(parts, fmt.Sprintf("API $%.2f", bd.APISettled))
 		}
 		if bd.SubscriptionEst > 0 {
-			parts = append(parts, fmt.Sprintf("订阅折算 %.2f", bd.SubscriptionEst))
+			parts = append(parts, fmt.Sprintf("订阅折算 $%.2f", bd.SubscriptionEst))
 		}
 		if bd.Held > 0 {
-			parts = append(parts, fmt.Sprintf("预留 %.2f", bd.Held))
+			parts = append(parts, fmt.Sprintf("预留 $%.2f", bd.Held))
 		}
 		if bd.CacheSavings > 0 {
-			parts = append(parts, fmt.Sprintf("缓存已省 %.2f", bd.CacheSavings))
+			parts = append(parts, fmt.Sprintf("缓存已省 $%.2f", bd.CacheSavings))
 		}
 		if len(parts) > 0 {
 			budgetLines = append(budgetLines, "<i>"+strings.Join(parts, " · ")+"</i>")

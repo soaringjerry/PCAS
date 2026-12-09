@@ -184,7 +184,7 @@ func newStore(db *kernel.DB) *Store {
 	activityPart := &activitystore.Activity{DB: db}
 	ownersPart := &ownerstore.Owners{DB: db}
 	budgetsPart := &budgetstore.Budgets{DB: db, Owners: ownersPart}
-	usagePart := &usagelog.Usage{DB: db}
+	usagePart := &usagelog.Usage{DB: db, CallLinks: callstore.CallLinksForUsageTx}
 	callsPart := &callstore.Calls{DB: db, Usage: usagePart, Budgets: budgetsPart}
 	sourcesPart := &sourcestore.Sources{DB: db}
 	claimsPart := &claimstore.Claims{DB: db, Sources: sourcesPart}

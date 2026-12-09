@@ -899,8 +899,10 @@ test('UX polish: long call references fold by default, activity date bar stays s
   await expect(page.getByRole('button', { name: '功能：秘书 ×' })).toBeVisible()
   await page.getByRole('button', { name: '功能：秘书 ×' }).click()
 
-  // 2. Heavy call refs (> 3) collapse by default and expand in bounded batches.
+  // 2. Usage tab keeps the redundant call list folded by default and expands on demand with bounded ref batches.
   await page.goto('/observe?tab=usage')
+  await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
+  await page.getByRole('button', { name: '在此展开近期调用明细' }).click()
   await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: /引用了 18 条依据/ }).click()
   await expect(page.getByText('交接依据条目 1', { exact: true })).toBeVisible()
@@ -1136,6 +1138,7 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
     }),
   )
   await page.goto('/observe?tab=usage')
+  await page.getByRole('button', { name: '在此展开近期调用明细' }).click()
   await page.getByRole('button', { name: '全过程流程图' }).first().click()
   const flow = page.getByRole('region', { name: '模型调用全过程流程图' })
   await expect(flow).toBeVisible()
@@ -1199,11 +1202,54 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
   await dialog.getByRole('button', { name: '关闭' }).click()
   await expect(dialog).toHaveCount(0)
 
-  // Also verify opening payload directly from Activity tab call row (works for background & failed calls too!).
+  // Also verify opening payload & inline refs/flow directly from Activity tab call row (no tab jump needed!).
+  await page.route((url) => url.pathname === '/v1/workspace/usage/calls/usage-sec-1', (route) =>
+    route.fulfill({
+      json: {
+        id: 'usage-sec-1',
+        callId: 'call-sec',
+        hasPayload: true,
+        at: '2026-11-26T01:10:00Z',
+        purpose: 'secretary',
+        agentId: 'api',
+        model: 'gpt-fake',
+        inputTokens: 1200,
+        outputTokens: 240,
+        cost: 0.015,
+        turnId: 'turn-1',
+        runId: null,
+        jobId: null,
+        tier: 'light',
+        inputEstimated: false,
+        outputEstimated: false,
+        costEstimated: false,
+        durationMs: 1450,
+        refs: [
+          {
+            id: 'chunk-live-1',
+            version: 1,
+            kind: 'chunk',
+            text: '活跃的原文切片预览内容',
+            deleted: false,
+            sourceId: 'src-orig-1',
+            sourceVersion: 1,
+          },
+        ],
+      },
+    }),
+  )
   await page.goto('/observe?date=' + dayOne)
   await page.getByRole('button', { name: '查看请求体' }).first().click()
   await expect(page.getByRole('dialog')).toContainText('周五前把周报发给张组长')
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
+
+  await page.getByRole('button', { name: '依据与流程图' }).first().click()
+  await expect(page.getByText('原文切片', { exact: true })).toBeVisible()
+  await expect(page.getByText('活跃的原文切片预览内容')).toBeVisible()
+  await expect(page.getByText('当前已删除')).toHaveCount(0)
+  await page.getByRole('button', { name: '看所属原文' }).click()
+  await expect(page.getByRole('dialog')).toContainText('周五前把周报发给组长')
+  await page.keyboard.press('Escape')
 
   expect(m.errors).toEqual([])
 })

@@ -7,7 +7,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -202,5 +204,141 @@ func TestUsageSummaryRangeMedianAndUsageCallByID(t *testing.T) {
 	}
 	if _, err := s.UsageCallByID(ctx, scope, "not-a-uuid"); !errors.Is(err, memory.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for malformed UUID, got %v", err)
+	}
+}
+
+func TestUsageCallRefsResolveChunkEpisodeSummaryEntityAndDayActivityOrdersNewestFirst(t *testing.T) {
+	s, scope, ctx := testStore(t), owner(), context.Background()
+	workspaceCommand(t, s, scope, workspace.Command{Type: "updateSettings", Patch: kernel.JSON(map[string]string{"timezone": "UTC"})})
+
+	// Seed an active source + chunk + episode + summary + entity + one genuinely missing ref.
+	src := mustIngest(t, s, scope, memory.IngestRequest{
+		Connector:       "manual",
+		ExternalID:      "chunk-parent",
+		ExternalVersion: "1",
+		Title:           "Chunk parent source",
+		Text:            "原文切片所在文档正文内容",
+		MediaType:       "text/plain",
+	})
+	chunkID := memory.NewID()
+	episodeID := memory.NewID()
+	summaryID := memory.NewID()
+	entityID := memory.NewID()
+	missingID := memory.NewID()
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		for _, rec := range []struct {
+			id   memory.ID
+			kind memory.Kind
+		}{
+			{chunkID, memory.ChunkKind},
+			{episodeID, memory.EpisodeKind},
+			{summaryID, memory.SummaryKind},
+			{entityID, memory.EntityKind},
+		} {
+			if err := claimstore.CreateRecord(ctx, tx, scope.OwnerID, rec.id, rec.kind, "system"); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO chunks(owner_id,id,version,source_id,source_version,ordinal,start_rune,end_rune,body,search_text) VALUES($1,$2,1,$3,1,0,0,12,'这是活跃的原文切片内容','这是活跃的原文切片内容')`,
+			string(scope.OwnerID), string(chunkID), string(src.Ref.ID)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO episodes(owner_id,id,version,title) VALUES($1,$2,1,'十月墨尔本出行情景')`,
+			string(scope.OwnerID), string(episodeID)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO derived_views(owner_id,id,version,purpose,body) VALUES($1,$2,1,'summary','学业阶段摘要预览')`,
+			string(scope.OwnerID), string(summaryID)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO entities(owner_id,id) VALUES($1,$2)`, string(scope.OwnerID), string(entityID)); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES($1,$2,1,'project','PSY2042')`,
+			string(scope.OwnerID), string(entityID))
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	usageID := string(memory.NewID())
+	callID := string(memory.NewID())
+	refs := kernel.JSON([]memory.Ref{
+		{ID: chunkID, Version: 1, Kind: memory.ChunkKind},
+		{ID: episodeID, Version: 1, Kind: memory.EpisodeKind},
+		{ID: summaryID, Version: 1, Kind: memory.SummaryKind},
+		{ID: entityID, Version: 1, Kind: memory.EntityKind},
+		{ID: missingID, Version: 1, Kind: memory.ClaimKind},
+	})
+	now := time.Now().UTC()
+	earlier := now.Add(-10 * time.Minute)
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO model_usage(owner_id,id,at,purpose,agent_id,model,input_tokens,output_tokens,cost,memory_refs) VALUES($1,$2,$3,'embedding','embed','text-embedding-3-small',25,0,0.0001,$4)`,
+		string(scope.OwnerID), usageID, now, refs); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,input_manifest,outcome,accounting_state,recovery_state,usage_id,created_at,started_at,finished_at)
+	 VALUES($1,$2,$2,$2,1,1,'embedding','index','embed','text-embedding-3-small','{}'::jsonb,'returned','settled','active',$3,$4,$4,$4)`,
+		string(scope.OwnerID), callID, usageID, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO model_call_payloads(owner_id,call_id,instructions,model_input,raw_output) VALUES($1,$2,'sys','in','out')`,
+		string(scope.OwnerID), callID); err != nil {
+		t.Fatal(err)
+	}
+	// Insert an earlier stage event to verify DayActivity sorts newest-first (DESC).
+	if _, err := s.Pool.Exec(ctx, `INSERT INTO background_stage_events(owner_id,stage,outcome,reason,count,at) VALUES($1,'memory.organize','success','',1,$2)`,
+		string(scope.OwnerID), earlier); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := s.UsageCallByID(ctx, scope, usageID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got struct {
+		CallID     string `json:"callId"`
+		HasPayload bool   `json:"hasPayload"`
+		Refs       []struct {
+			ID            string `json:"id"`
+			Kind          string `json:"kind"`
+			Text          string `json:"text"`
+			Deleted       bool   `json:"deleted"`
+			SourceID      string `json:"sourceId"`
+			SourceVersion int    `json:"sourceVersion"`
+		} `json:"refs"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.CallID != callID || !got.HasPayload {
+		t.Fatalf("expected callId=%s hasPayload=true, got %+v", callID, got)
+	}
+	if len(got.Refs) != 5 {
+		t.Fatalf("expected 5 refs, got %d", len(got.Refs))
+	}
+	if got.Refs[0].Deleted || got.Refs[0].Text != "这是活跃的原文切片内容" || got.Refs[0].SourceID != string(src.Ref.ID) || got.Refs[0].SourceVersion != 1 {
+		t.Fatalf("active chunk was falsely marked deleted or lost parent source: %+v", got.Refs[0])
+	}
+	if got.Refs[1].Deleted || got.Refs[1].Text != "十月墨尔本出行情景" {
+		t.Fatalf("active episode failed resolution: %+v", got.Refs[1])
+	}
+	if got.Refs[2].Deleted || got.Refs[2].Text != "学业阶段摘要预览" {
+		t.Fatalf("active summary failed resolution: %+v", got.Refs[2])
+	}
+	if got.Refs[3].Deleted || got.Refs[3].Text != "PSY2042" {
+		t.Fatalf("active entity failed resolution: %+v", got.Refs[3])
+	}
+	if !got.Refs[4].Deleted {
+		t.Fatalf("genuinely missing ref must remain deleted=true: %+v", got.Refs[4])
+	}
+
+	// Verify DayActivity orders newest event first (DESC).
+	day := readDayActivity(t, s, scope, now.Format(time.DateOnly), 20, 0)
+	if len(day.Events) < 2 {
+		t.Fatalf("expected >=2 events, got %d", len(day.Events))
+	}
+	if day.Events[0].Kind != "call" || day.Events[0].EventID != callID {
+		t.Fatalf("expected newest call event first (DESC), got first=%+v second=%+v", day.Events[0], day.Events[1])
 	}
 }

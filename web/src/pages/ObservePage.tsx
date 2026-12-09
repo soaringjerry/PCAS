@@ -28,8 +28,8 @@ const validViews: Record<string, ActivityView> = {
 }
 
 const ACTIVITY_VIEWS: Array<{ key: ActivityView; label: string }> = [
-  { key: 'all', label: '全部' },
-  { key: 'orders', label: '交办' },
+  { key: 'all', label: '按时间流水' },
+  { key: 'orders', label: '按交办聚合' },
   { key: 'tidy', label: '自动收拾' },
 ]
 
@@ -190,6 +190,7 @@ export function ObservePage() {
           highlightedCallId={highlightedCallId}
           highlightedRunId={highlightedRunId}
           onSelectDate={setDate}
+          onGoActivity={() => setTab('activity')}
           onClearHighlight={clearHighlight}
         />
       )}

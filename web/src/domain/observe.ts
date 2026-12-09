@@ -141,20 +141,27 @@ export interface UsageSummary {
 export interface UsageCallRef {
   id: string
   version: number
-  kind: 'claim' | 'source' | string
+  kind: 'claim' | 'source' | 'chunk' | 'episode' | 'summary' | 'entity' | string
   text: string
   deleted: boolean
+  sourceId?: string
+  sourceVersion?: number
 }
 
 export interface UsageCall {
   id: string
+  callId?: string | null
+  hasPayload?: boolean
   at: string
   purpose: string
   agentId: string | null
   model: string
   inputTokens: number
+  cachedInputTokens?: number
+  cacheWriteTokens?: number
   outputTokens: number
   cost: number
+  cacheSavings?: number
   turnId: string | null
   runId: string | null
   jobId: string | null
@@ -176,6 +183,50 @@ export interface UsageCall {
     totalMs: number
     otherMs: number
   }
+}
+
+export function refKindLabel(kind: string): string {
+  switch (kind) {
+    case 'claim':
+      return '记忆'
+    case 'source':
+      return '来源原文'
+    case 'chunk':
+      return '原文切片'
+    case 'episode':
+      return '情景摘要'
+    case 'summary':
+      return '摘要'
+    case 'entity':
+      return '实体'
+    default:
+      return kind || '记录'
+  }
+}
+
+export function summarizeUsageRefs(refs: UsageCallRef[]): string {
+  const counts = new Map<string, number>()
+  const order = ['claim', 'source', 'chunk', 'episode', 'summary', 'entity']
+  for (const r of refs) {
+    const key = r.kind || 'claim'
+    counts.set(key, (counts.get(key) ?? 0) + 1)
+  }
+  const parts: string[] = []
+  for (const k of order) {
+    const n = counts.get(k)
+    if (n && n > 0) {
+      parts.push(`${n} 条${refKindLabel(k)}`)
+      counts.delete(k)
+    }
+  }
+  for (const [k, n] of counts.entries()) {
+    parts.push(`${n} 条${refKindLabel(k)}`)
+  }
+  return parts.join(' · ')
+}
+
+export function isEmbeddingFunction(fn: string): boolean {
+  return fn === 'embedding' || fn === 'query_embedding'
 }
 
 export interface UsageCallsPage {

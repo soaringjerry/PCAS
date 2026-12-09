@@ -346,12 +346,15 @@ func TestGenerateProviderExecutesExternalWebSearchToolAcrossProtocols(t *testing
 				if body["tools"] == nil {
 					t.Errorf("expected tools on round 1")
 				}
-				fmt.Fprint(w, `{"choices":[{"message":{"content":"","tool_calls":[{"id":"tc_1","type":"function","function":{"name":"web_search","arguments":"{\"query\":\"today news 2026\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`)
+				fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"","tool_calls":[{"id":"tc_1","type":"function","extra_content":{"google":{"thought_signature":"sig-abc-123"}},"function":{"name":"web_search","arguments":"{\"query\":\"today news 2026\"}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":20}}`)
 				return
 			}
 			raw, _ := json.Marshal(body["messages"])
 			if !strings.Contains(string(raw), "Live headline from Exa") {
 				t.Errorf("expected search snippet in round 2 messages, got %s", raw)
+			}
+			if !strings.Contains(string(raw), "sig-abc-123") {
+				t.Errorf("expected Gemini extra_content thought_signature preserved in round 2 messages, got %s", raw)
 			}
 			fmt.Fprint(w, `{"choices":[{"message":{"content":"Today's headline: Live headline from Exa"}}],"usage":{"prompt_tokens":220,"completion_tokens":35}}`)
 		}))

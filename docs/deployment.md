@@ -1,6 +1,6 @@
 # PCAS Deployment
 
-Current operating instructions. Updated 2026-12-08.
+Current operating instructions. Updated 2026-12-09.
 
 The Compose deployment contains PostgreSQL, migration, API, and worker services.
 The image includes the frontend, Go program, Codex CLI, PDF tools, OCR, and audio tools.
@@ -61,20 +61,28 @@ Compose uses `/var/lib/pcas/codex` in the persistent file volume.
 The model thread is temporary and read-only. Shell and local file tools stay disabled.
 
 Explicit search-capable turns can use web search. Background generation uses the applicable generation path.
+The Codex adapter reuses loaded subscription credentials unless the credential file changes (`ReloadSubscriptionOnChange`).
+A proactive Codex quota headroom guard ([ratelimit.go](../internal/ai/ratelimit.go)) pauses background worker LLM jobs when 5-hour utilization reaches 85% or 7-day utilization reaches 92%, preserving remaining subscription headroom for interactive secretary and deputy turns.
 See [Codex Adapter](../internal/ai/codex.go).
 Subscription login does not configure vector or audio APIs.
 
-## 3 API Models and Embeddings
+## 3 API Models, Embeddings, and Web Search
 
-Configure the text URL, key, model, and accounting prices in the API settings.
+Manage all subscription, pay-per-use API, local Ollama/free, embedding, and external web search providers from `/settings?tab=models` (legacy `/inputs?tab=models` redirects there automatically).
+Use the single `+ 添加模型供应商` drawer (`ModelProviderSheet`) with 22 built-in LLM presets (domestic, international, search-native, aggregators, and local engines) or custom OpenAI/Anthropic parameters, and verify credentials immediately with the inline `测试连通` probe (`POST /v1/models/pool/{id}/test`).
 If the protocol uses a `/v1` path, include that path in the text URL.
-Select the default text provider separately from the embedding provider.
-Configured prices are inputs to budget estimates. They are not provider quotations.
+Select the default text provider separately from the embedding provider (7 built-in embedding presets are available under the embedding fold).
+Configured prices are inputs to budget estimates and daily budget protection; they are not provider quotations.
+The workspace UI breaks daily spending down into pay-per-use API spend (`apiSettled`), subscription channel estimates (`subscriptionEst`), active reservations (`held`), and prompt-cache savings (`cacheSavings`).
 
-Compose stores settings in `/var/lib/pcas/model-api.json` with mode `0600`.
+Compose stores settings in `/var/lib/pcas/model-api.json` with mode `0600`, covering `text`, `embedding`, `pool`, `routing`, `search`, and `search_providers` (ordered multi-search provider pool).
 Native deployments use `PCAS_MODEL_SETTINGS_FILE`.
 The API and worker read updated settings without a service restart.
 A blank key keeps the previous key only when the provider address is unchanged.
+
+Multiple external web search providers can be configured and enabled simultaneously under `/settings?tab=models` (`GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test`, implemented in [search_provider.go](../internal/ai/search_provider.go) and [search_tool.go](../internal/ai/search_tool.go)): Tavily, Parallel Search (`POST https://api.parallel.ai/v1/search`), Bocha, Brave Search, Serper, Exa (with `contents.highlights`/`text` extraction), Jina Search, local SearXNG, and custom endpoints.
+When multiple search providers are enabled, PCAS fans out across the top two in parallel (deduplicating by URL) and falls back sequentially across remaining providers, exposing the search pool as a native `web_search` tool to OpenAI/Gemini, Responses, and Anthropic secretary and deputy turns.
+Cloud search endpoints pass through SSRF protections; local SearXNG targets loopback/private hosts explicitly.
 
 File-based provider definitions use `PCAS_MODELS_PATH` in Compose.
 See [Model Configuration Example](../config/models.example.json).
@@ -151,8 +159,8 @@ Configure reminders and channels in settings (`/settings`) and multimodal inputs
 
 - **Web Push**: Configure HTTPS (`PCAS_PUBLIC_URL`) and grant browser notification permission.
 - **Telegram Super-Bot**: Pair your BotFather token in settings (`/settings`); PCAS automatically registers the native Telegram command menu (`/today`, `/inbox`, `/todo`, `/idea`, `/cal`, `/mem`, `/runs`, `/status`, `/new`, `/help`), supports live `typing` heartbeats, in-place task completion buttons, voice transcription (when an audio provider is configured), native Location geofence check-in, reply/forward context, and `.ics`/`.eml` file drop. Notification credentials are stored at `notify.json` (`0600`); `PCAS_NOTIFY_SETTINGS_FILE` selects a custom private path.
-- **Sign in with Google (Gmail & Optional Google Calendar)**: Set `PCAS_GOOGLE_CLIENT_ID` and `PCAS_GOOGLE_CLIENT_SECRET` in `.env` (or enter them directly in `/inputs` under **Gmail 一键授权接入**). Credentials and OAuth refresh tokens are stored atomically at `0600` in `/var/lib/pcas/google-oauth.json` (`PCAS_GOOGLE_OAUTH_FILE`) inside the persistent volume and are never exposed to the browser. Configure `PCAS_PUBLIC_URL` when running behind a reverse proxy (callback URIs do not trust spoofable `X-Forwarded-*` headers) and add `<PCAS_PUBLIC_URL>/v1/connectors/google/callback` as an Authorized Redirect URI in Google Cloud Console.
-- **Multi-Model Pool & Auto-Router**: Manage subscriptions, pay-per-use API keys, local Ollama/free, fast, balanced, reasoning, and uncensored providers, and real daily budget-utilization auto-downgrade rules in one place at `/settings?tab=models` (persisted in `model-api.json`; legacy `/inputs?tab=models` redirects there automatically).
+- **Sign in with Google (Gmail & Optional Google Calendar)**: Set `PCAS_GOOGLE_CLIENT_ID` and `PCAS_GOOGLE_CLIENT_SECRET` in `.env` (or enter them directly in `/inputs` inside the **Gmail 同步设置** drawer). Supports multi-account OAuth 2.0 + PKCE, paginated incremental sync, attachment ingestion, multi-calendar selection, and background auto-sync (`RunGoogleAutoSync`). Credentials and OAuth refresh tokens are stored atomically at `0600` in `/var/lib/pcas/google-oauth.json` (`PCAS_GOOGLE_OAUTH_FILE`) inside the persistent volume and are never exposed to the browser. Configure `PCAS_PUBLIC_URL` when running behind a reverse proxy (callback URIs do not trust spoofable `X-Forwarded-*` headers) and add `<PCAS_PUBLIC_URL>/v1/connectors/google/callback` as an Authorized Redirect URI in Google Cloud Console.
+- **Multi-Model Pool, Web Search & Auto-Router**: Manage subscriptions, pay-per-use API keys, 22 curated LLM presets, 7 embedding presets, live provider connectivity probes, 9 external web search providers, role/shop tiers, 24-hour Prompt Cache stickiness, and daily budget-utilization auto-downgrade rules in one place at `/settings?tab=models` (persisted in `model-api.json`; legacy `/inputs?tab=models` redirects there automatically).
 
 A server send result is not evidence of phone display.
 
@@ -206,6 +214,8 @@ Its last turn delegates the check task to the deputy. The script waits for that 
 It fails if a call is unfinished, a receipt failed, or a record count differs after cleanup.
 
 For token rotation, change `PCAS_API_TOKEN` and recreate the API service.
+Monitor host disk usage across releases: each `release.py deploy` saves a validated backup (~500–600 MiB) under `/root/pcas-backups/` and a pinned Docker release image.
+Keep the latest local backups on-host and archive older backups off-host (for example, checksum-verified `rclone copy` + `rclone check` to Google Drive before removing the local copy) so the root filesystem stays healthy.
 
 ## 7 Live Checks
 

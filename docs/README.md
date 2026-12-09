@@ -1,6 +1,6 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-09 (Phase 5.5 live on `main` through migration `069`).
+Current documentation index. Updated 2026-12-09 (Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool with Live `web_search` Tool Execution, and UX Restorations live on `main` at `5ded532b` through migration `069`).
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.
@@ -10,14 +10,14 @@ Historical tasks, research, and evaluations are evidence. They do not assign new
 
 | Document | Purpose |
 |---|---|
-| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap) (Phases 1–5 delivered; Phases 6–7 planned), and acceptance. |
+| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap) (Phases 1–5.5 delivered; Phases 6–7 planned), and acceptance. |
 | [System Architecture](architecture.md) | Domain ownership, model gateway, prompt registry, events, activity, Knowledge Graph & Phase 5 boundaries, and five test layers. |
 | [Memory Architecture](memory-architecture.md) | Memory objects, retrieval, current state, Knowledge Graph & Ontology Engine, correction, and recovery. |
 | [Interface Principles](design/principles.md) | Daily presentation and observation controls. |
 | [Development Workflow](tasks/process.md) | Direction, execution, checks, merge, release, and history. |
 | [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
-| [Project Status](status.md) | Delivered capabilities through Phase 5, recorded deployments, targets, and known boundaries. |
+| [Project Status](status.md) | Delivered capabilities through Phase 5.5+, recorded deployments, targets, and known boundaries. |
 | [Service Reference](memory-service.md) | Current HTTP interfaces, storage/domain boundaries, migrations (`001`–`069`), and processing values. |
 | [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
 | [Input Reference](connectors.md) | Sign in with Google (Gmail/Calendar), Telegram Super-Bot, Phase 5 native adapters, archives, webhooks, and implemented limits. |
@@ -53,6 +53,7 @@ Keep Phase 2.0 archived.
 - [Frontend development and browser checks](../web/README.md).
 - [Memory and workspace code](../internal/).
 - [Configuration example](../config/models.example.json).
+- [Phase 5.5 delivery report (historical snapshot)](../MORNING_REPORT.md) and [completed Phase 5.5 plan](../PLAN.md).
 
 <details>
 <summary>Test and evaluation references outside docs/</summary>

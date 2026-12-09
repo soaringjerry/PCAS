@@ -34,9 +34,9 @@ Show the save status of an edit. Keep the draft when saving fails.
 Make the home page a daily launchpad so the user immediately sees what matters today and can start acting:
 
 1. Greeting with a compact situational pill (location/focus) opening the Situation sheet, plus a shortcut to the full handover and schedule drawer.
-2. Launchpad desk: today's focus (`最要紧` / `接下来准备做` with direct completion and step breakdown), at most one proactive suggestion above the secretary input, and the unified secretary input with voice memo and two quick launch prompts.
+2. Launchpad desk: today's focus (`最要紧` / `接下来准备做` with direct completion and step breakdown), up to three simultaneous proactive suggestions above the secretary input (each individually dismissible), and the unified secretary input with voice memo and two quick launch prompts.
 3. Unified team activity strip below the input: pending decisions first, active in-flight deputy runs (never repeating ordinary secretary replies, with zero cost/cache/token figures), and automatic background work summary (`你不在的时候`) with undo.
-4. Schedule timeline (`今天和接下来`): put only applicable timed entries on the timeline, insert calendar conflict rows directly at their overlap time, show overdue work without making each previous entry an urgent warning, and keep the full schedule and current handover accessible via the `NowSheet` drawer (`全部日程与交接`).
+4. Schedule timeline (`今天和接下来`): put only applicable timed entries on the timeline, insert calendar conflict rows directly at their overlap time, show overdue work without making each previous entry an urgent warning, surface an unclear-date count pill (`N 条日期未定`) at the footer when ambiguous dates exist (without cluttering timeline rows), and keep the full schedule and current handover accessible via the `NowSheet` drawer (`全部日程与交接`).
 5. Single unified project list (`进行中的项目`) merging project status, health signal, and shopkeeper badge (grouped by area only when at least two areas exist), followed by quiet collapsible ideas.
 
 Remove empty sections from the daily view. Never show duplicate project lists or cost/cache receipts on the home page.
@@ -50,7 +50,7 @@ If there is no handover, show that the handover is unavailable.
 Correct underlying information through the secretary.
 
 Use one inline property bar (`.info-line`) whose pills open focused popovers (bottom sheet on mobile) to edit status, schedule/deferral, project membership, priority, or additional fields; never duplicate those controls in a second toolbar.
-Show a concise one-line origin summary (`OriginLine`) in the header and open the full case file (`DossierSheet`) on demand via `?panel=dossier`, keeping cost, token, and raw payload inspection linked to `/observe` rather than printed on the daily workspace surface.
+Show a concise one-line origin summary (`OriginLine`) in the header and open the full case file (`DossierSheet`) on demand via `?panel=dossier` (including one-click `撤销最近改动` when `undoableActionId` is available), keeping cost, token, and raw payload inspection linked to `/observe` rather than printed on the daily workspace surface.
 Keep the plan timeline, files, document versions, quick delegation, and deputy results in the workspace.
 Show additions and removals when comparing versions.
 Show processing and upload failures beside the file.
@@ -84,11 +84,11 @@ Keep warm team-role identity (`前台总管`, `掌门人`, `区域经理`, `交�
 - **Role Playbooks**: put the person first (name, title, badge color, charter, responsibilities, guardrails, and standing rules). Fold `preferredTier`, context assembly details, 7-day call stats, and raw embedded prompts (with SHA-256) inside a default-collapsed `高级：算力档位与底层说明书` section.
 - **Situational Anchor**: keep everyday fields (`我是谁`, `我在哪`, `我在干什么`) free of cache-layer jargon; fold the L1/L2/L3 cache layout inside a default-collapsed technical disclosure.
 - **Model Routing Precedence**: per-role `preferredTier` takes precedence over the coarse scenario pins in `模型与预算` (unset shopkeepers inherit the deputy tier); surface an explicit notice when role overrides exist.
-- **Settings & Inputs**: organize Settings into five grouped destinations (`通用`, `团队与岗位`, `模型与预算`, `接入`, `数据`) with no duplicate overview tiles. External inputs (`/inputs`) present status cards with single-purpose drawers (`Gmail 设置`, `Gmail 邮件`, `日历`, `常用地点与信号`) and share the global file import drawer (`openImport`) reachable from Library, Inputs, and the command palette.
+- **Settings, Unified Model/Search Hub & Inputs**: organize Settings into five grouped destinations (`通用`, `团队与岗位`, `模型与预算`, `接入`, `数据`) with no duplicate overview tiles. Under `模型与预算`, provide ONE `+ 添加模型供应商` drawer with curated LLM presets, inline `测试连通` / `编辑` / `移除` controls on every provider row (including custom providers synced to `workspace_agents`), separate embedding and multi-provider external web search pool folds below (supporting multiple simultaneous search services with per-provider `测试连通` / `启用|停用` / `编辑` / `移除` and aggregated testing) without competing text-provider add buttons, and an itemized daily budget breakdown separating pay-per-use API spend, subscription estimates, active reservations, and cache savings. External inputs (`/inputs`) present status cards with single-purpose drawers (`Gmail 设置`, `Gmail 邮件`, `日历`, `常用地点与信号` including live active arrival suggestions), inline per-connector `测试连通`, and share the global file import drawer (`openImport`) reachable from Library, Inputs, and the command palette.
 
 ## 8 Navigation, Canonical Links, and Shortcuts
 
 Keep top-bar navigation compact with four items: Search (`⌘K` / `Ctrl K`), Library (`/library`), Observe (`/observe`), and Settings (`/settings`, active on both `/settings` and `/inputs`).
-Flatten Library into three single-level tabs (`记忆 · 来源 · 目录`, with `列表 | 星图` view switch inside `目录`) and keep training data under Settings (`数据`).
+Flatten Library into three single-level tabs (`记忆 · 来源 · 目录`, with `列表 | 星图` view switch inside `目录`), keep the personal profile & handover summary (`我的记忆总结`) directly visible at the top of `记忆` alongside a `画像与日程` drawer trigger, and keep training data under Settings (`数据`).
 Normalize all legacy and backend-emitted deep links through `web/src/routes/canonical.ts` using replace redirects that preserve unrelated query parameters and hash fragments.
 Expose a single `<main>` landmark per route, zero horizontal overflow down to 390px viewports, keyboard arrow navigation on segmented controls, and one unified `/` shortcut handler that focuses the active page's primary input (or opens search) without leaking through open modals or IME composition.

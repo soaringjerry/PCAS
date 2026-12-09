@@ -10,7 +10,7 @@ See [Project Status](status.md) for current delivery status and upcoming Phase 6
 
 ## 1 Webhook Input
 
-Create the connector in the Inputs Center (`/inputs`, Live Connections tab). The interface supplies its write-only Bearer token once.
+Create the connector in External Inputs (`/inputs`, embedded inside Settings, via **添加连接器**). The interface supplies its write-only Bearer token once.
 A paused connector rejects writes. The token cannot read memory or manage the workspace.
 
 ```http
@@ -119,9 +119,9 @@ These values come from current code paths. Measure capacity and speed through th
 | Decoded archive content | 512 MiB | Return an archive-size error. | [Archive reader](../internal/connectors/archive_stream.go). |
 | Kept archive messages | 200,000 | Keep newer entries and report `LeftOut`. | [Archive reader](../internal/connectors/archive_stream.go). |
 | Upload piece | 8 MiB | Reject an oversized piece. | [Upload routes](../internal/httpapi/archive_uploads.go). |
-| Connector record batch | 100 records | Reject an oversized batch. | [Connector write](../internal/postgres/connectors.go). |
+| Connector record batch | 100 records | Reject an oversized batch. | [Connector write](../internal/postgres/intakestore/connectors.go). |
 | One record's text | 1 MiB | Reject invalid content. | [Record validation](../internal/connectors/archive.go). |
-| Parsed PDF | 100 pages | Keep the source and report a parsing failure. | [Attachment processing](../internal/postgres/attachments.go). |
+| Parsed PDF | 100 pages | Keep the source and report a parsing failure. | [Attachment processing](../internal/postgres/intakestore/attachments.go). |
 
 The former 20 MiB archive and 10,000-message values are obsolete.
 Ordinary attachment limits still apply to ordinary attachment uploads.
@@ -160,7 +160,8 @@ Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` wi
 - **Calendar (ICS / `webcal://` + `RRULE` + Conflict Radar)**: [ics.go](../internal/connectors/ics.go) fetches feeds through the SSRF-guarded HTTP client using the owner's configured timezone, expands RFC 5545 `RRULE` recurrences (`DAILY`/`WEEKLY`/`MONTHLY`/`YEARLY`, `BYDAY`, `BYMONTHDAY`, `COUNT`, `UNTIL`, `EXDATE`, `RECURRENCE-ID`, bounded to 250 instances per series) alongside `VALARM` isolation and Windows TZID resolution via `POST /v1/connectors/calendar/import`, and surfaces schedule overlaps and deadline conflicts via `GET /v1/workspace/calendar` (capped at 366 days) and `GET /v1/workspace/schedule`.
 - **Yufolo & IM Archives**: [yufolo_im.go](../internal/connectors/yufolo_im.go) imports Yufolo transcripts (JSON, SRT, VTT), Telegram `result.json` (preserving 64-bit integer IDs), and WhatsApp `_chat.txt` (preserving multi-line messages) into canonical versioned sources.
 - **0-LLM Companion Signals & Geofences**: `POST /v1/signals` requires an owner session or a valid `Bearer` connector token (returning `401` on invalid tokens) for GPS, battery, activity, and voice-note signals. Haversine matching against configured geofences (`GET/POST /v1/places/geofences`, `DELETE /v1/places/geofences/{id}`, with browser GPS autofill and rename/edit support) generates deduplicated proactive arrival suggestions (`GET /v1/workspace/suggestions`) with zero LLM calls.
-- **Multi-Model Pool & Automatic Router**: [router.go](../internal/ai/router.go) and `/v1/models/pool`, `/v1/models/routing`, `/v1/models/routing/preview` manage local Ollama/free, fast, balanced, reasoning, and uncensored tiers with role-based selection and real daily budget-utilization auto-downgrade. Multimodal inputs are organized into three tabs at `/inputs` (`Live Connections`, `File Import`, `Calendar & Sensors`, [InputsPage](../web/src/pages/InputsPage.tsx)); all model and routing configuration lives solely at `/settings?tab=models` ([ModelsRoutingHub](../web/src/components/settings/ModelsRoutingHub.tsx), with `/inputs?tab=models` redirecting there).
+- **Multi-Model Pool, Multi-Search Pool & Automatic Router**: [router.go](../internal/ai/router.go), [search_provider.go](../internal/ai/search_provider.go), [search_tool.go](../internal/ai/search_tool.go), `/v1/models/pool`, `/v1/models/pool/{id}/test`, `/v1/models/routing`, `/v1/models/routing/preview`, `/v1/models/search`, `/v1/models/search/providers`, `/v1/models/search/providers/{id}`, `/v1/models/search/providers/{id}/test`, and `/v1/models/search/test` manage 22 curated LLM presets, 7 embedding presets, live provider connectivity probes, multiple simultaneous external web search providers (Tavily, Parallel Search, Bocha, Brave, Serper, Exa, Jina, local SearXNG, custom) wired via native `web_search` tool calling into all HTTP models, per-role/shop tiers, 24-hour cache stickiness, and daily budget-utilization auto-downgrade.
+- **Unified Inputs & Drawers UI**: External inputs at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)) are organized into clean channel status cards with single-purpose drawers (`GmailSettingsSheet`, `GmailInboxSheet`, `CalendarDrawer`, `SensorsDrawer` with live active arrival suggestions & dismiss, and `ConnectorModal`), inline per-connector connectivity testing (`测试连通`), and a shared global file import drawer (`ImportCenterTab`) opened from Library, Inputs, and `⌘K`. Voice memos record directly inside the Secretary composer (`useVoiceMemo`). Legacy `/inputs?tab=*` query parameters redirect cleanly via [canonical.ts](../web/src/routes/canonical.ts); all model, embedding, routing, and web search settings live solely at `/settings?tab=models` ([ModelsRoutingHub](../web/src/components/settings/ModelsRoutingHub.tsx)).
 
 ## 9 Derived Summaries and Activity
 

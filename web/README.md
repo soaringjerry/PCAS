@@ -1,6 +1,6 @@
 # PCAS Web
 
-Frontend implementation reference. Updated 2026-10-08.
+Frontend implementation reference. Updated 2026-12-09 (React 19 + TypeScript + Vite 7 + React Router 7).
 
 React and TypeScript provide the interface. The Go API stores business data in PostgreSQL.
 Login uses an HttpOnly session cookie.
@@ -25,8 +25,13 @@ See [Deployment](../docs/deployment.md) for credentials and model settings.
 
 | Area | Reference |
 |---|---|
-| Home sections and time calculations | [Hall model](src/domain/hall.ts). |
-| Workspace memory, files, and documents | [Workspace store](src/store/studio.ts). |
+| Canonical route normalizer | [Canonical routes](src/routes/canonical.ts) (normalizes legacy `/inputs?tab=*`, `/library?tab=graph\|training`, `/observe?tab=orders\|tidy`). |
+| Home daily launchpad & time calculations | [HallPage](src/pages/HallPage.tsx), [Hall model](src/domain/hall.ts), [TeamActivity](src/components/TeamActivity.tsx), and [NowSheet / HandoverSummaryCard](src/components/NowPanel.tsx). |
+| Workspace, inline properties & 6-element dossier | [ThingPage](src/pages/ThingPage.tsx), [FactPopover](src/components/FactPopover.tsx), [DossierSheet](src/components/DossierSheet.tsx), and [Workspace store](src/store/studio.ts). |
+| Knowledge Library, profile summary, graph & ontology | [LibraryPage](src/pages/LibraryPage.tsx), [KnowledgeRepoView](src/components/KnowledgeRepoView.tsx), [GlobalKnowledgeGraph](src/components/GlobalKnowledgeGraph.tsx), and [OntologyCuratorModal](src/components/OntologyCuratorModal.tsx). |
+| Observation panel & full call payloads | [ObservePage](src/pages/ObservePage.tsx), [ObserveOrdersTab](src/components/observe/ObserveOrdersTab.tsx), and [CallPayloadSheet](src/components/observe/CallPayloadSheet.tsx). |
+| Settings, Team Playbooks, Model & Multi-Search Hub | [SettingsPage](src/pages/SettingsPage.tsx), [ModelsRoutingHub](src/components/settings/ModelsRoutingHub.tsx), [ModelProviderSheet](src/components/settings/ModelProviderSheet.tsx), [SearchProviderCard](src/components/settings/SearchProviderCard.tsx), [RolePlaybookSheet](src/components/RolePlaybookSheet.tsx), and [SituationSheet](src/components/SituationSheet.tsx). |
+| External Inputs & single-purpose drawers | [InputsPage](src/pages/InputsPage.tsx), [GmailDrawers](src/components/inputs/GmailDrawers.tsx), [CalendarDrawer](src/components/inputs/CalendarDrawer.tsx), [SensorsDrawer](src/components/inputs/SensorsDrawer.tsx), [ConnectorModal](src/components/inputs/ConnectorModal.tsx), and global [ImportCenterTab](src/components/inputs/ImportCenterTab.tsx). |
 | Commands and persisted state | [Store code](src/store/). |
 | Interface preview data | [Agent preview](src/domain/agent.ts). Server context and access checks apply to executed work. |
 | Browser notifications | [Service worker](public/sw.js). It handles notifications without a page cache. |

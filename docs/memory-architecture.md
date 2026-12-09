@@ -1,6 +1,6 @@
 # PCAS Memory Architecture
 
-Current memory specification. Updated 2026-12-08.
+Current memory specification. Updated 2026-12-09.
 
 The core keeps sources, interprets changes, retrieves information, and supplies current context to the team.
 Product requirements are in the [Whitepaper](whitepaper.md#3-memory-core).
@@ -153,7 +153,7 @@ An unrelated change must not invalidate the complete request without a related d
 
 Each model stage has its own call budget.
 The system records deferred work and the reason for deferral.
-Interactive and background work must continue to make progress.
+Interactive and background work must continue to make progress: when upstream subscription quota windows approach saturation (85% 5h / 92% 7d on Codex) or return HTTP 429 with zero usage (`provider_rate_limited`), background jobs defer cleanly without burning attempts or fabricating usage charges so interactive turns retain headroom.
 Failed calls or invalid output must not overwrite accepted data or mark unfinished work as complete.
 Saved model results can be retried for storage without a new model call.
 

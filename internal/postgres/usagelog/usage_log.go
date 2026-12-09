@@ -228,8 +228,10 @@ type UsageCursor struct {
 
 type usageCallRef struct {
 	memory.Ref
-	Text    string `json:"text"`
-	Deleted bool   `json:"deleted"`
+	Text          string  `json:"text"`
+	Deleted       bool    `json:"deleted"`
+	SourceID      *string `json:"sourceId,omitempty"`
+	SourceVersion *int    `json:"sourceVersion,omitempty"`
 }
 
 type usageCall struct {
@@ -241,6 +243,8 @@ type usageCall struct {
 	Tier              string          `json:"tier"`
 	Plan              json.RawMessage `json:"plan,omitempty"`
 	ID                memory.ID       `json:"id"`
+	CallID            *string         `json:"callId,omitempty"`
+	HasPayload        bool            `json:"hasPayload,omitempty"`
 	At                time.Time       `json:"at"`
 	Purpose           string          `json:"purpose"`
 	AgentID           *string         `json:"agentId"`
@@ -309,6 +313,9 @@ func (s *Usage) UsageCallByID(ctx context.Context, scope memory.Scope, id string
 		if err := resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids); err != nil {
 			return err
 		}
+		if err := s.attachCallLinksTx(ctx, tx, scope.OwnerID, items); err != nil {
+			return err
+		}
 		call = items[0]
 		return nil
 	})
@@ -364,7 +371,10 @@ func (s *Usage) UsageCallsByRun(ctx context.Context, scope memory.Scope, runID s
 		if err != nil {
 			return err
 		}
-		return resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids)
+		if err := resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids); err != nil {
+			return err
+		}
+		return s.attachCallLinksTx(ctx, tx, scope.OwnerID, items)
 	})
 	if err != nil {
 		return nil, err
@@ -436,7 +446,10 @@ func (s *Usage) UsageCalls(ctx context.Context, scope memory.Scope, limit int, b
 			last := items[len(items)-1]
 			next = base64.RawURLEncoding.EncodeToString(kernel.JSON(UsageCursor{At: last.At, ID: last.ID}))
 		}
-		return resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids)
+		if err := resolveUsageCallRefsTx(ctx, tx, scope.OwnerID, items, ids); err != nil {
+			return err
+		}
+		return s.attachCallLinksTx(ctx, tx, scope.OwnerID, items)
 	})
 	if err != nil {
 		return nil, err
@@ -452,26 +465,48 @@ func resolveUsageCallRefsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ite
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,
-   CASE r.kind WHEN 'claim' THEN left(c.value #>> '{}',80) WHEN 'source' THEN left(sv.body,80) END
+   CASE r.kind
+     WHEN 'claim' THEN left(c.value #>> '{}',80)
+     WHEN 'source' THEN left(sv.body,80)
+     WHEN 'chunk' THEN left(ch.body,80)
+     WHEN 'episode' THEN left(ep.title,80)
+     WHEN 'summary' THEN left(dv.body,80)
+     WHEN 'entity' THEN left(ev.name,80)
+   END,
+   ch.source_id::text,
+   ch.source_version
    FROM memory_records r
    JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version) AND v.state='active'
-   LEFT JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
-   LEFT JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
-   WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND r.kind IN ('claim','source')`, string(owner), ids)
+   LEFT JOIN claim_revisions c ON r.kind='claim' AND (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+   LEFT JOIN source_versions sv ON r.kind='source' AND (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
+   LEFT JOIN chunks ch ON r.kind='chunk' AND (ch.owner_id,ch.id,ch.version)=(r.owner_id,r.id,r.version)
+   LEFT JOIN episodes ep ON r.kind='episode' AND (ep.owner_id,ep.id,ep.version)=(r.owner_id,r.id,r.version)
+   LEFT JOIN derived_views dv ON r.kind='summary' AND (dv.owner_id,dv.id,dv.version)=(r.owner_id,r.id,r.version)
+   LEFT JOIN entity_versions ev ON r.kind='entity' AND (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+   WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active'
+     AND r.kind IN ('claim','source','chunk','episode','summary','entity')`, string(owner), ids)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	texts := map[string]string{}
+	type resolvedRef struct {
+		text          string
+		sourceID      *string
+		sourceVersion *int
+	}
+	resolved := map[string]resolvedRef{}
 	for rows.Next() {
 		var id, kind string
-		var text *string
-		if err := rows.Scan(&id, &kind, &text); err != nil {
+		var text, sourceID *string
+		var sourceVersion *int
+		if err := rows.Scan(&id, &kind, &text, &sourceID, &sourceVersion); err != nil {
 			return err
 		}
+		entry := resolvedRef{sourceID: sourceID, sourceVersion: sourceVersion}
 		if text != nil {
-			texts[id+":"+kind] = *text
+			entry.text = *text
 		}
+		resolved[id+":"+kind] = entry
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -479,10 +514,34 @@ func resolveUsageCallRefsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ite
 	for i := range items {
 		for j := range items[i].Refs {
 			ref := &items[i].Refs[j]
-			if text, ok := texts[string(ref.ID)+":"+string(ref.Kind)]; ok {
-				ref.Text = text
+			if entry, ok := resolved[string(ref.ID)+":"+string(ref.Kind)]; ok {
+				ref.Text = entry.text
+				ref.SourceID = entry.sourceID
+				ref.SourceVersion = entry.sourceVersion
 				ref.Deleted = false
 			}
+		}
+	}
+	return nil
+}
+
+func (s *Usage) attachCallLinksTx(ctx context.Context, tx pgx.Tx, owner memory.ID, items []usageCall) error {
+	if s.CallLinks == nil || len(items) == 0 {
+		return nil
+	}
+	usageIDs := make([]string, 0, len(items))
+	for _, it := range items {
+		usageIDs = append(usageIDs, string(it.ID))
+	}
+	links, err := s.CallLinks(ctx, tx, owner, usageIDs)
+	if err != nil {
+		return err
+	}
+	for i := range items {
+		if link, ok := links[string(items[i].ID)]; ok && link.CallID != "" {
+			cid := link.CallID
+			items[i].CallID = &cid
+			items[i].HasPayload = link.HasPayload
 		}
 	}
 	return nil

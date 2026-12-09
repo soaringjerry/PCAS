@@ -39,7 +39,7 @@ No production code outside `internal/modelcall` invokes a model provider directl
 
 `GET /v1/workspace/activity/day?date=YYYY-MM-DD` answers what the system did for the owner on one local day, what it cost, and the recorded reasons.
 Only the owner can read it. Without `date` it reads the current local day. `limit` and `offset` page the events.
-One SQL statement, `activityDaySQL` in [the activity storage package](../internal/postgres/activitystore/activity_day.go), reads the authoritative records. It writes nothing.
+One SQL statement, `activityDaySQL` in [the activity storage package](../internal/postgres/activitystore/activity_day.go), reads the authoritative records in newest-first (`DESC`) order. It writes nothing.
 
 | Kind | Source | Content |
 |---|---|---|

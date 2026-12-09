@@ -104,11 +104,11 @@ const activityDaySQL = `WITH calls AS (
  SELECT function_name AS function,outcome,cost,cost_estimated,held,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM calls
  UNION ALL SELECT purpose,'recorded',cost,cost_estimated,NULL,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM unlinked
 ), page AS (
- SELECT * FROM events ORDER BY at,kind,event_id LIMIT $4 OFFSET $5
+ SELECT * FROM events ORDER BY at DESC,kind DESC,event_id DESC LIMIT $4 OFFSET $5
 )
 SELECT jsonb_build_object(
  'events',coalesce((SELECT jsonb_agg(jsonb_build_object('at',at,'kind',kind,'eventId',event_id,'executionId',execution_id,'rootExecutionId',root_execution_id,'function',function,
-   'outcome',outcome,'summary',summary,'reason',reason,'cost',cost,'costKnown',cost_known,'evidence',evidence) ORDER BY at,kind,event_id) FROM page),'[]'::jsonb),
+   'outcome',outcome,'summary',summary,'reason',reason,'cost',cost,'costKnown',cost_known,'evidence',evidence) ORDER BY at DESC,kind DESC,event_id DESC) FROM page),'[]'::jsonb),
  'eventCount',(SELECT count(*) FROM events),
  'summary',jsonb_build_object(
    'failures',(SELECT count(*) FROM events WHERE

@@ -27,6 +27,7 @@ import {
   planGroupLabel,
   reasonLabel,
   recallDepthLabel,
+  refKindLabel,
   type UsageCall,
   type UsageCallRef,
   type UsageTracePlanGroup,
@@ -362,13 +363,15 @@ export function CallTraceFlow({
                 <div className="obs-refs">
                   {shownRefs.map((ref) => {
                     const isSource = ref.kind === 'source'
+                    const isChunk = ref.kind === 'chunk'
+                    const isClaim = ref.kind === 'claim'
                     const isDirect = depSet.has(refKey(ref))
                     return (
                       <div key={refKey(ref)} className={`obs-ref-card${isDirect ? ' direct' : ''}`}>
                         <div className="grow stack-sm" style={{ gap: 2 }}>
                           <div className="row" style={{ gap: 6 }}>
                             {isDirect && <Tag tone="success">回答直接依赖</Tag>}
-                            <Tag tone={isSource ? 'info' : 'neutral'}>{isSource ? '来源原文' : '记忆'}</Tag>
+                            <Tag tone={isSource || isChunk ? 'info' : 'neutral'}>{refKindLabel(ref.kind)}</Tag>
                             <span className="tiny muted">调用时第 {ref.version} 版</span>
                             {ref.deleted && <Tag tone="danger">当前已删除</Tag>}
                           </div>
@@ -386,12 +389,21 @@ export function CallTraceFlow({
                               <FileText size={12} />
                               看原文
                             </button>
-                          ) : (
+                          ) : isChunk && ref.sourceId ? (
+                            <button
+                              type="button"
+                              className="obs-link-pill"
+                              onClick={() => onOpenSource(ref.sourceId!, ref.sourceVersion ?? 1)}
+                            >
+                              <FileText size={12} />
+                              看所属原文
+                            </button>
+                          ) : isClaim ? (
                             <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(ref.id)}`}>
                               看记忆
                               <ArrowUpRight size={12} />
                             </Link>
-                          ))}
+                          ) : null)}
                       </div>
                     )
                   })}

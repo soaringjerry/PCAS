@@ -1,21 +1,26 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
-import { ArrowUpRight, ChevronDown, ChevronRight, FileText, GitCommitHorizontal, RotateCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Code2, GitCommitHorizontal, RotateCw } from 'lucide-react'
 import { formatShortWhen } from '../../domain/time'
-import { formatCost, formatDurationMs, formatTokens, functionLabel, shiftCivilDate, type UsageCall, type UsageCallRef } from '../../domain/observe'
+import {
+  formatCost,
+  formatDurationMs,
+  formatTokens,
+  functionLabel,
+  isEmbeddingFunction,
+  shiftCivilDate,
+  type UsageCall,
+} from '../../domain/observe'
 import { useStore } from '../../store/context'
 import { useUsageCallById, useUsageCalls, useUsageCallsByRun, useUsageSummary } from '../../store/observe'
 import { Chip } from '../controls'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../ui'
+import { CallPayloadSheet } from './CallPayloadSheet'
+import { CallRefList, REF_INLINE_LIMIT } from './CallRefList'
 import { CallTraceFlow } from './CallTraceFlow'
 import { DailyCostChart, ExecutionTimingSheet, PurposeBreakdownChart, type DailyCostPoint, type PurposeAggregate } from './ObserveCharts'
 
 type RangeDays = '7' | '14' | '30'
-
-const REF_INLINE_LIMIT = 3
-const REF_EXPAND_INITIAL = 12
-const REF_EXPAND_STEP = 30
 
 function buildDateRange(from: string, to: string): string[] {
   if (!from || !to || from > to) return []
@@ -28,40 +33,22 @@ function buildDateRange(from: string, to: string): string[] {
   return out
 }
 
-function summarizeRefs(refs: UsageCallRef[]): string {
-  let sources = 0
-  let memories = 0
-  for (const r of refs) {
-    if (r.kind === 'source') sources++
-    else memories++
-  }
-  const parts: string[] = []
-  if (memories > 0) parts.push(`${memories} 条记忆`)
-  if (sources > 0) parts.push(`${sources} 条原文`)
-  return parts.join(' · ')
-}
-
 function UsageCallCard({
   call,
   tz,
   focused,
   cardRef,
   onOpenSource,
+  onInspectPayload,
 }: {
   call: UsageCall
   tz: string
   focused: boolean
   cardRef?: React.Ref<HTMLDivElement>
   onOpenSource: (id: string, version: number) => void
+  onInspectPayload: (callId: string) => void
 }) {
-  const defaultOpen = focused || call.refs.length <= REF_INLINE_LIMIT
-  const [manualOpen, setManualOpen] = useState<boolean | null>(null)
   const [flowOpen, setFlowOpen] = useState(false)
-  const [visibleCount, setVisibleCount] = useState(REF_EXPAND_INITIAL)
-  const refsOpen = manualOpen ?? defaultOpen
-
-  const shownRefs = refsOpen ? call.refs.slice(0, Math.max(REF_INLINE_LIMIT, visibleCount)) : []
-  const remainingRefs = call.refs.length - shownRefs.length
 
   return (
     <div ref={cardRef} className={`item${focused ? ' obs-call-highlight' : ''}`}>
@@ -79,7 +66,7 @@ function UsageCallCard({
           </div>
         </div>
 
-        {/* Mini pipeline strip: instant at-a-glance flow + 1-click full visual flowchart */}
+        {/* Mini pipeline strip: instant at-a-glance flow + 1-click full visual flowchart + raw payload */}
         <div className="obs-mini-pipe">
           <span className={`obs-pipe-chip${call.refs.length > 0 ? ' grounded' : ''}`}>
             ① {call.refs.length > 0 ? `拉取 ${call.refs.length} 条依据` : '未引用记忆'}
@@ -105,12 +92,23 @@ function UsageCallCard({
             <GitCommitHorizontal size={13} />
             {flowOpen ? '收起全过程流程图' : '全过程流程图'}
           </button>
+          {call.callId && (
+            <button
+              type="button"
+              className={`obs-link-pill${call.hasPayload ? ' obs-payload-pill' : ''}`}
+              onClick={() => onInspectPayload(call.callId!)}
+            >
+              <Code2 size={12} />
+              查看请求体
+            </button>
+          )}
         </div>
 
         <div className="meta" style={{ marginTop: 0 }}>
           <span>
             Token：{formatTokens(call.inputTokens)} / {formatTokens(call.outputTokens)}
           </span>
+          {(call.cachedInputTokens ?? 0) > 0 && <span>缓存命中：{formatTokens(call.cachedInputTokens)}</span>}
           {call.durationMs !== null && <span>耗时：{formatDurationMs(call.durationMs)}</span>}
           {call.executionTiming && (
             <span>
@@ -125,47 +123,11 @@ function UsageCallCard({
           <CallTraceFlow call={call} onOpenSource={onOpenSource} />
         ) : (
           call.refs.length > 0 && (
-            <div className="obs-refs-block">
-              {call.refs.length > REF_INLINE_LIMIT && (
-                <button
-                  type="button"
-                  className="obs-refs-toggle"
-                  aria-expanded={refsOpen}
-                  onClick={() => setManualOpen(!refsOpen)}
-                >
-                  {refsOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                  <span>
-                    引用了 {call.refs.length} 条依据（{summarizeRefs(call.refs)}）
-                  </span>
-                  <span className="obs-refs-action">{refsOpen ? '收起' : '展开查看'}</span>
-                </button>
-              )}
-              {refsOpen && (
-                <div className="obs-refs">
-                  {shownRefs.map((ref) => (
-                    <CallRefRow
-                      key={`${ref.kind}:${ref.id}:${ref.version}`}
-                      refItem={ref}
-                      onOpenSource={onOpenSource}
-                    />
-                  ))}
-                  {remainingRefs > 0 && (
-                    <div className="obs-refs-more row">
-                      <button
-                        type="button"
-                        className="link-btn"
-                        onClick={() => setVisibleCount((n) => n + REF_EXPAND_STEP)}
-                      >
-                        再显示 {Math.min(REF_EXPAND_STEP, remainingRefs)} 条（还剩 {remainingRefs} 条）
-                      </button>
-                      <button type="button" className="link-btn muted" onClick={() => setManualOpen(false)}>
-                        收起依据
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+            <CallRefList
+              refs={call.refs}
+              defaultOpen={focused || call.refs.length <= REF_INLINE_LIMIT}
+              onOpenSource={onOpenSource}
+            />
           )
         )}
       </div>
@@ -177,22 +139,30 @@ export function ObserveUsageTab({
   highlightedCallId,
   highlightedRunId,
   onSelectDate,
+  onGoActivity,
   onClearHighlight,
 }: {
   highlightedCallId: string
   highlightedRunId: string
   onSelectDate: (date: string) => void
+  onGoActivity: () => void
   onClearHighlight: () => void
 }) {
   const { state } = useStore()
   const tz = state.settings.timezone ?? 'UTC'
   const [range, setRange] = useState<RangeDays>('14')
   const [purposeFilter, setPurposeFilter] = useState<string>('all')
+  const [includeEmbeddings, setIncludeEmbeddings] = useState(false)
+  const [showRawFeed, setShowRawFeed] = useState(false)
   const [sourceRef, setSourceRef] = useState<{ id: string; version: number } | null>(null)
+  const [payloadCallId, setPayloadCallId] = useState<string | null>(null)
   const focusedRef = useRef<HTMLDivElement | null>(null)
 
+  const hasDeepLink = Boolean(highlightedCallId || highlightedRunId)
+  const feedOpen = hasDeepLink || showRawFeed
+
   const summary = useUsageSummary(Number(range), tz, true)
-  const calls = useUsageCalls(true)
+  const calls = useUsageCalls(feedOpen && !highlightedRunId)
   const runCalls = useUsageCallsByRun(highlightedRunId, Boolean(highlightedRunId))
 
   const inLoadedPage = useMemo(
@@ -322,14 +292,38 @@ export function ObserveUsageTab({
     }
   }, [summary.data, summary.from, summary.to])
 
+  const embeddingCallCount = useMemo(
+    () => calls.items.filter((c) => isEmbeddingFunction(c.purpose)).length,
+    [calls.items],
+  )
+  const hasNonEmbeddingCalls = calls.items.length > embeddingCallCount
+
   const displayCalls = useMemo(() => {
     if (highlightedRunId) {
       return locatedRunCalls
     }
     const base = locatedCall && !inLoadedPage ? [locatedCall, ...calls.items] : calls.items
-    if (purposeFilter === 'all') return base
-    return base.filter((c) => c.purpose === purposeFilter || c.id === highlightedCallId)
-  }, [calls.items, highlightedCallId, highlightedRunId, inLoadedPage, locatedCall, locatedRunCalls, purposeFilter])
+    const hideEmbedding =
+      !includeEmbeddings &&
+      hasNonEmbeddingCalls &&
+      purposeFilter === 'all'
+    return base.filter((c) => {
+      if (c.id === highlightedCallId) return true
+      if (purposeFilter !== 'all' && c.purpose !== purposeFilter) return false
+      if (hideEmbedding && isEmbeddingFunction(c.purpose)) return false
+      return true
+    })
+  }, [
+    calls.items,
+    hasNonEmbeddingCalls,
+    highlightedCallId,
+    highlightedRunId,
+    inLoadedPage,
+    includeEmbeddings,
+    locatedCall,
+    locatedRunCalls,
+    purposeFilter,
+  ])
 
   const callPurposeCounts = useMemo(() => {
     const counts = new Map<string, number>()
@@ -482,112 +476,115 @@ export function ObserveUsageTab({
         </div>
       )}
 
-      <Sheet
-        title={<h3>{highlightedRunId ? '本次副手任务的模型调用与依据' : '模型调用与引用依据'}</h3>}
-        aside={<span className="tiny muted">点任意记录的「全过程流程图」可回放拉记忆、推理、自查与落地全链路</span>}
-      >
-        {!highlightedRunId && callPurposeCounts.length > 1 && (
-          <div className="obs-sheet-filters" role="group" aria-label="按功能筛选调用">
-            <Chip on={purposeFilter === 'all'} onToggle={() => setPurposeFilter('all')}>
-              全部（{calls.items.length + (locatedCall && !inLoadedPage ? 1 : 0)}）
-            </Chip>
-            {callPurposeCounts.map(([purpose, count]) => (
-              <Chip
-                key={purpose}
-                on={purposeFilter === purpose}
-                onToggle={() => setPurposeFilter(purposeFilter === purpose ? 'all' : purpose)}
-              >
-                {functionLabel(purpose)}（{count}）
-              </Chip>
-            ))}
-          </div>
-        )}
-        {calls.phase === 'failed' && (
-          <div className="sheet-pad">
-            <div className="obs-problem" role="alert">
-              <span>{calls.problem}</span>
-              <Button size="sm" onClick={calls.reload}>
-                重试
+      {!feedOpen ? (
+        <Sheet
+          title={<h3>模型调用与引用依据</h3>}
+          aside={<span className="tiny muted">已合并到「动态」流水与交办卡片内原地查看</span>}
+        >
+          <div className="sheet-pad spread" style={{ gap: 12, flexWrap: 'wrap' }}>
+            <span className="small muted">
+              每条对话、副手和后台调用都可以在「动态」中直接展开引用依据、全过程流程图与原始请求体，无需在此重复翻查。
+            </span>
+            <div className="row" style={{ gap: 8 }}>
+              <Button size="sm" variant="primary" onClick={onGoActivity}>
+                去动态查看流水
+                <ArrowUpRight size={13} />
+              </Button>
+              <Button size="sm" variant="quiet" onClick={() => setShowRawFeed(true)}>
+                <ChevronRight size={13} />
+                在此展开近期调用明细
               </Button>
             </div>
           </div>
-        )}
-        {calls.phase === 'loading' && displayCalls.length === 0 && (
-          <div className="sheet-pad">
-            <p className="row muted">
-              <Spinner /> 正在读取调用明细…
-            </p>
-          </div>
-        )}
-        {calls.phase === 'ready' && displayCalls.length === 0 && <Empty>还没有记录到模型调用。</Empty>}
-        {displayCalls.length > 0 && (
-          <div className="list">
-            {displayCalls.map((call, idx) => {
-              const focused = highlightedCallId === call.id || Boolean(highlightedRunId)
-              return (
-                <UsageCallCard
-                  key={call.id}
-                  call={call}
-                  tz={tz}
-                  focused={focused}
-                  cardRef={(highlightedCallId === call.id || (highlightedRunId && idx === 0)) ? focusedRef : undefined}
-                  onOpenSource={(id, version) => setSourceRef({ id, version })}
-                />
-              )
-            })}
-          </div>
-        )}
-        {!highlightedRunId && calls.hasMore && (
-          <div className="obs-page-footer row">
-            <Button size="sm" disabled={calls.more === 'loading'} onClick={calls.loadMore}>
-              {calls.more === 'loading' ? '正在加载…' : '再看 50 条'}
-            </Button>
-            {calls.more === 'failed' && (
-              <span className="small warn-text" role="alert">
-                {calls.moreProblem}
-              </span>
-            )}
-          </div>
-        )}
-      </Sheet>
+        </Sheet>
+      ) : (
+        <Sheet
+          title={<h3>{highlightedRunId ? '本次副手任务的模型调用与依据' : '模型调用与引用依据'}</h3>}
+          aside={
+            <div className="row" style={{ gap: 8 }}>
+              <span className="tiny muted">支持原地看依据、流程图与原始请求体</span>
+              {!hasDeepLink && (
+                <button type="button" className="link-btn muted" onClick={() => setShowRawFeed(false)}>
+                  <ChevronDown size={13} style={{ verticalAlign: '-2px' }} /> 收起列表
+                </button>
+              )}
+            </div>
+          }
+        >
+          {!highlightedRunId && (callPurposeCounts.length > 1 || (embeddingCallCount > 0 && hasNonEmbeddingCalls)) && (
+            <div className="obs-sheet-filters" role="group" aria-label="按功能筛选调用">
+              <Chip on={purposeFilter === 'all'} onToggle={() => setPurposeFilter('all')}>
+                全部（{calls.items.length + (locatedCall && !inLoadedPage ? 1 : 0)}）
+              </Chip>
+              {callPurposeCounts.map(([purpose, count]) => (
+                <Chip
+                  key={purpose}
+                  on={purposeFilter === purpose}
+                  onToggle={() => setPurposeFilter(purposeFilter === purpose ? 'all' : purpose)}
+                >
+                  {functionLabel(purpose)}（{count}）
+                </Chip>
+              ))}
+              {embeddingCallCount > 0 && hasNonEmbeddingCalls && purposeFilter === 'all' && (
+                <Chip on={includeEmbeddings} onToggle={() => setIncludeEmbeddings((v) => !v)}>
+                  含向量索引（{embeddingCallCount}）
+                </Chip>
+              )}
+            </div>
+          )}
+          {calls.phase === 'failed' && (
+            <div className="sheet-pad">
+              <div className="obs-problem" role="alert">
+                <span>{calls.problem}</span>
+                <Button size="sm" onClick={calls.reload}>
+                  重试
+                </Button>
+              </div>
+            </div>
+          )}
+          {calls.phase === 'loading' && displayCalls.length === 0 && (
+            <div className="sheet-pad">
+              <p className="row muted">
+                <Spinner /> 正在读取调用明细…
+              </p>
+            </div>
+          )}
+          {calls.phase === 'ready' && displayCalls.length === 0 && <Empty>还没有记录到模型调用。</Empty>}
+          {displayCalls.length > 0 && (
+            <div className="list">
+              {displayCalls.map((call, idx) => {
+                const focused = highlightedCallId === call.id || Boolean(highlightedRunId)
+                return (
+                  <UsageCallCard
+                    key={call.id}
+                    call={call}
+                    tz={tz}
+                    focused={focused}
+                    cardRef={(highlightedCallId === call.id || (highlightedRunId && idx === 0)) ? focusedRef : undefined}
+                    onOpenSource={(id, version) => setSourceRef({ id, version })}
+                    onInspectPayload={(cid) => setPayloadCallId(cid)}
+                  />
+                )
+              })}
+            </div>
+          )}
+          {!highlightedRunId && calls.hasMore && (
+            <div className="obs-page-footer row">
+              <Button size="sm" disabled={calls.more === 'loading'} onClick={calls.loadMore}>
+                {calls.more === 'loading' ? '正在加载…' : '再看 50 条'}
+              </Button>
+              {calls.more === 'failed' && (
+                <span className="small warn-text" role="alert">
+                  {calls.moreProblem}
+                </span>
+              )}
+            </div>
+          )}
+        </Sheet>
+      )}
 
       {sourceRef && <SourceSheet id={sourceRef.id} version={sourceRef.version} onClose={() => setSourceRef(null)} />}
-    </div>
-  )
-}
-
-function CallRefRow({
-  refItem,
-  onOpenSource,
-}: {
-  refItem: UsageCallRef
-  onOpenSource: (id: string, version: number) => void
-}) {
-  const isSource = refItem.kind === 'source'
-  return (
-    <div className="obs-ref-card">
-      <div className="grow stack-sm" style={{ gap: 2 }}>
-        <div className="row" style={{ gap: 6 }}>
-          <Tag tone={isSource ? 'info' : 'neutral'}>{isSource ? '来源原文' : '记忆'}</Tag>
-          <span className="tiny muted">调用时第 {refItem.version} 版</span>
-          {refItem.deleted && <Tag tone="danger">当前已删除</Tag>}
-        </div>
-        <div className="obs-ref-text">
-          {refItem.deleted ? '原记录已删除，仅保留当时引用编号。' : refItem.text || '（当前无预览文本）'}
-        </div>
-      </div>
-      {!refItem.deleted &&
-        (isSource ? (
-          <button type="button" className="obs-link-pill" onClick={() => onOpenSource(refItem.id, refItem.version)}>
-            <FileText size={12} />
-            看原文
-          </button>
-        ) : (
-          <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(refItem.id)}`}>
-            看记忆
-            <ArrowUpRight size={12} />
-          </Link>
-        ))}
+      {payloadCallId && <CallPayloadSheet callId={payloadCallId} onClose={() => setPayloadCallId(null)} />}
     </div>
   )
 }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
-import { Briefcase, ClipboardList, FileSearch, RefreshCw, RotateCcw } from 'lucide-react'
+import { Briefcase, ClipboardList, FileSearch, GitCommitHorizontal, RefreshCw, RotateCcw } from 'lucide-react'
 import { latestUndoable } from '../../domain/hall'
 import { formatDurationMs, formatTokens } from '../../domain/observe'
 import { formatHitPct, formatYuan, type DeliveryOrder, type OrdersResponse } from '../../domain/team'
@@ -10,8 +10,10 @@ import { useStore } from '../../store/context'
 import { useShell } from '../../store/shell'
 import { useToast } from '../../store/toast'
 import { RoleBadge } from '../RoleBadge'
+import { SourceSheet } from '../SourceSheet'
 import { Button, Spinner } from '../ui'
 import { CallPayloadSheet } from './CallPayloadSheet'
+import { InlineCallInspector } from './CallRefList'
 
 const STATUS_FILTERS = [
   { key: '', label: '全部交办' },
@@ -36,6 +38,8 @@ export function ObserveOrdersTab() {
   const [data, setData] = useState<OrdersResponse | null>(null)
   const [error, setError] = useState('')
   const [payloadCallId, setPayloadCallId] = useState('')
+  const [sourceRef, setSourceRef] = useState<{ id: string; version: number } | null>(null)
+  const [expandedHops, setExpandedHops] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     let alive = true
@@ -254,6 +258,22 @@ export function ObserveOrdersTab() {
                                 省 {formatYuan(hop.cacheSavings)}
                               </span>
                             ) : null}
+                            {hop.usageId && (
+                              <button
+                                type="button"
+                                className="order-foot-btn"
+                                aria-expanded={Boolean(expandedHops[`${ord.id}:${idx}`])}
+                                onClick={() =>
+                                  setExpandedHops((cur) => ({
+                                    ...cur,
+                                    [`${ord.id}:${idx}`]: !cur[`${ord.id}:${idx}`],
+                                  }))
+                                }
+                              >
+                                <GitCommitHorizontal size={12} style={{ verticalAlign: '-2px', marginRight: 2 }} />
+                                {expandedHops[`${ord.id}:${idx}`] ? '收起依据与流程图' : '依据与流程图'}
+                              </button>
+                            )}
                             {hop.callId && hop.hasPayload && (
                               <button
                                 type="button"
@@ -269,6 +289,14 @@ export function ObserveOrdersTab() {
                             <div className="small muted" style={{ marginTop: 2 }}>
                               路由决策：{hop.routingReason}
                             </div>
+                          )}
+                          {hop.usageId && expandedHops[`${ord.id}:${idx}`] && (
+                            <InlineCallInspector
+                              usageId={hop.usageId}
+                              callId={hop.callId}
+                              onOpenSource={(id, version) => setSourceRef({ id, version })}
+                              onInspectPayload={(cid) => setPayloadCallId(cid)}
+                            />
                           )}
                         </li>
                       )
@@ -312,6 +340,7 @@ export function ObserveOrdersTab() {
       )}
 
       {payloadCallId && <CallPayloadSheet callId={payloadCallId} onClose={() => setPayloadCallId('')} />}
+      {sourceRef && <SourceSheet id={sourceRef.id} version={sourceRef.version} onClose={() => setSourceRef(null)} />}
     </div>
   )
 }

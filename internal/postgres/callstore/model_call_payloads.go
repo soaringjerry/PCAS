@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 )
 
 // maxPayloadFieldBytes bounds individual stored text fields so extreme
@@ -148,4 +149,33 @@ func (s *Calls) PruneCallPayloads(ctx context.Context, retention time.Duration) 
 		return 0, err
 	}
 	return tag.RowsAffected(), nil
+}
+
+// CallLinksForUsageTx resolves the latest model_calls identity and payload
+// availability for a set of model_usage IDs owned by owner.
+func CallLinksForUsageTx(ctx context.Context, tx pgx.Tx, owner memory.ID, usageIDs []string) (map[string]usagelog.CallLink, error) {
+	if len(usageIDs) == 0 {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT DISTINCT ON (c.usage_id)
+ c.usage_id::text,
+ c.id::text,
+ EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id)
+ FROM model_calls c
+ WHERE c.owner_id=$1 AND c.usage_id = ANY($2::uuid[])
+ ORDER BY c.usage_id, c.created_at DESC, c.id DESC`, string(owner), usageIDs)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]usagelog.CallLink, len(usageIDs))
+	for rows.Next() {
+		var usageID, callID string
+		var hasPayload bool
+		if err := rows.Scan(&usageID, &callID, &hasPayload); err != nil {
+			return nil, err
+		}
+		out[usageID] = usagelog.CallLink{CallID: callID, HasPayload: hasPayload}
+	}
+	return out, rows.Err()
 }

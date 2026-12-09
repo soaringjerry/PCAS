@@ -1,0 +1,126 @@
+import { expect, test } from '@playwright/test'
+import type { TaskDossier } from '../src/domain/team'
+import type { State } from '../src/domain/types'
+import { noSidewaysScroll, singleMainLandmark } from './support/layout'
+
+const PROJ_ID = '11111111-1111-4111-8111-111111111111'
+const TASK_ID = '22222222-2222-4222-8222-222222222222'
+
+test('thing page puts project handover on top, opens case file on demand with zero cost clutter, and fits 390px mobile', async ({ page }) => {
+  const now = '2026-12-09T02:00:00Z'
+  const state: State = {
+    version: 1,
+    revision: 2,
+    budgetUsage: 0,
+    memoryTotal: 0,
+    notices: [],
+    settings: {
+      timezone: 'Asia/Shanghai',
+      city: '上海',
+      dailyBudget: 20,
+      autoAccept: false,
+      wakeIdeas: true,
+      followUps: true,
+      dailyReviewAt: '21:00',
+    },
+    projects: [{ id: PROJ_ID, name: 'CS101 编译器', goal: '交付词法分析器', status: 'active', createdAt: now, updatedAt: now }],
+    tasks: [
+      {
+        id: TASK_ID,
+        title: '提交实验报告',
+        notes: '补齐性能图',
+        status: 'doing',
+        projectId: PROJ_ID,
+        due: '2026-12-10T10:00:00Z',
+        urgent: true,
+        dependsOn: [],
+        checklist: [{ id: 'c1', text: '跑通单测', done: false }],
+        triggers: [],
+        sources: [],
+        history: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    ],
+    ideas: [],
+    docs: [],
+    runs: [],
+    candidates: [],
+    memories: [],
+    sources: [],
+    jobs: [],
+    activity: [],
+    excludedMemories: {},
+    agents: [],
+    samples: [],
+  }
+
+  const dossier: TaskDossier = {
+    itemId: TASK_ID,
+    kind: 'task',
+    title: '提交实验报告',
+    shopkeeper: { key: `shop:${PROJ_ID}`, name: 'CS101 掌门', title: '项目掌门人', color: '#7c3aed' },
+    when: { createdAt: now, urgent: true, overdue: false, summary: '明天 18:00 截止' },
+    where: { shopId: PROJ_ID, shopName: 'CS101 编译器', areaName: '学业', places: ['图书馆'], summary: '项目：CS101 编译器' },
+    who: {
+      realPeople: [{ name: '王教授', relation: '授课老师' }],
+      aiTeam: [{ key: 'secretary', name: '阿序', title: '前台总管', color: '#2563eb' }],
+      summary: '王教授',
+    },
+    origin: { turnQuestion: '记得周五前交 CS101 报告', summary: '来自你的口头交代' },
+    journey: [
+      {
+        at: now,
+        kind: 'call',
+        title: '整理大纲',
+        status: 'done',
+        inputTokens: 2000,
+        cachedInputTokens: 1600,
+        cost: 0.08,
+        cacheSavings: 0.04,
+        callId: 'call-1',
+        usageId: 'usage-1',
+        hasPayload: true,
+      },
+    ],
+    outcome: { status: 'doing', statusLabel: '进行中', summary: '已完成 0/1 步', checklistDone: 0, checklistTotal: 1, documents: [] },
+  }
+
+  await page.route('**/v1/**', async (route) => {
+    const p = new URL(route.request().url()).pathname
+    if (p === '/v1/workspace') return route.fulfill({ json: state })
+    if (p === `/v1/workspace/items/${TASK_ID}/dossier`) return route.fulfill({ json: dossier })
+    if (p === '/v1/workspace/roles') return route.fulfill({ status: 404, json: {} })
+    if (p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
+    if (p === '/v1/desk/turns') return route.fulfill({ json: { conversationId: '', turns: [] } })
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto(`/t/${TASK_ID}`)
+  await singleMainLandmark(page)
+
+  // Compact origin line visible in header; full dossier is NOT sprawled across page by default
+  await expect(page.locator('.origin-line')).toContainText('记得周五前交 CS101 报告')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('.thing-page')).not.toContainText('缓存')
+  await expect(page.locator('.thing-page')).not.toContainText('¥')
+
+  // Opening the case file drawer via "案卷 ›" displays 6 elements with zero cost/cache clutter and links to /observe
+  await page.getByRole('button', { name: '案卷 ›' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('王教授')
+  await expect(dialog).toContainText('整理大纲')
+  await expect(dialog).not.toContainText('缓存')
+  await expect(dialog).not.toContainText('¥')
+  await expect(dialog.getByRole('link', { name: /看调用内容/ })).toHaveAttribute('href', '/observe?tab=usage&call=usage-1')
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+
+  // Mobile 390px: property pill opens bottom drawer with zero horizontal overflow
+  await page.setViewportSize({ width: 390, height: 844 })
+  await noSidewaysScroll(page, 'thing 390px')
+  await page.locator('.info-line').getByRole('button', { name: '进行中' }).click()
+  await expect(page.locator('.fact-sheet')).toBeVisible()
+  await noSidewaysScroll(page, 'thing mobile property sheet 390px')
+})

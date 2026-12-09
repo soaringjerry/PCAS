@@ -561,7 +561,7 @@ test('editing again while a save is on its way ends on the newer text, and an ol
   expect(m.errors).toEqual([])
 })
 
-test('a task with nothing set offers what can be set, and each fact starts its own sentence', async ({ page }) => {
+test('a task property bar opens direct controls with a secretary fallback and folds unset options into ＋ 设置', async ({ page }) => {
   const due = new Date(Date.now() + 26 * 3600_000).toISOString()
   const state = workspace({
     projects: [{ id: 'project', name: 'A 项目', goal: '', status: 'active', progress: '', nextSteps: [], updatedAt: at }],
@@ -570,17 +570,30 @@ test('a task with nothing set offers what can be set, and each fact starts its o
   const m = await mock(page, state)
   await page.goto('/t/task')
   const info = page.locator('.info-line')
-  await expect(info.getByRole('button')).toHaveText(['待办', '定个截止时间', '加个提醒', '归到项目', '标成尽快'])
-  for (const [name, sentence] of [['定个截止时间', '截止时间定在：'], ['加个提醒', '到这个时间提醒我：'], ['归到项目', '把这件事归到项目：'], ['标成尽快', '这件事要尽快'], ['待办', '把状态改成：']]) {
-    await info.getByRole('button', { name, exact: true }).click()
-    await expect(secretary(page)).toHaveValue(sentence)
-    await expect(secretary(page)).toBeFocused()
-  }
+  await expect(info.getByRole('button')).toHaveText(['待办', '＋ 设置'])
+
+  // Clicking status opens unified popover with direct pills AND "或者跟秘书说 ›" fallback.
+  await info.getByRole('button', { name: '待办', exact: true }).click()
+  await expect(page.getByRole('button', { name: '进行中', exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '或者跟秘书说 ›' }).click()
+  await expect(secretary(page)).toHaveValue('把状态改成：')
+  await expect(secretary(page)).toBeFocused()
+
+  // Unset options live cleanly inside "＋ 设置" menu.
+  await info.getByRole('button', { name: '＋ 设置', exact: true }).click()
+  await expect(page.getByRole('button', { name: '定个截止时间' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '归到项目' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '标成尽快' })).toBeVisible()
+  await page.getByRole('button', { name: '加个提醒（跟秘书说）' }).click()
+  await expect(secretary(page)).toHaveValue('到这个时间提醒我：')
+
   await page.goto('/t/full')
   await expect(info.getByRole('button', { name: /^(定个截止时间|加个提醒|归到项目)$/ })).toHaveCount(0)
   await info.getByRole('button', { name: /提醒$/ }).click()
+  await page.getByRole('button', { name: '跟秘书说 ›' }).click()
   await expect(secretary(page)).toHaveValue('把提醒改到：')
   await info.getByRole('button', { name: 'A 项目' }).click()
+  await page.getByRole('button', { name: '或者跟秘书说 ›' }).click()
   await expect(secretary(page)).toHaveValue('把这件事挪到项目：')
   // Nothing was sent: the sentence is the user's to finish.
   expect(m.commands).toEqual([])

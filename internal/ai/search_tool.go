@@ -27,7 +27,7 @@ func isNativeServerSearchProvider(p Provider) bool {
 	}
 	base := strings.ToLower(p.BaseURL)
 	model := strings.ToLower(p.Model)
-	return strings.Contains(base, "perplexity.ai") || strings.HasPrefix(model, "sonar") || strings.HasPrefix(model, "perplexity/")
+	return strings.Contains(base, "perplexity.ai") || strings.HasPrefix(model, "sonar") || strings.HasPrefix(model, "perplexity/") || strings.HasSuffix(model, ":online")
 }
 
 func (r *Registry) shouldUseExternalSearchTool(p Provider, mode GenerationMode) bool {
@@ -196,17 +196,31 @@ func (r *Registry) generateWithExternalSearch(ctx context.Context, p Provider, s
 	case "responses":
 		return r.generateResponsesWithSearch(ctx, p, system, prompt)
 	default:
-		return r.generateOpenAIChatWithSearch(ctx, p, system, prompt)
+		return r.generateOpenAIChatWithSearch(ctx, p, system, prompt, cachePrefixBytes)
 	}
 }
 
-func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider, system, prompt string) (outcome Result, callErr error) {
+func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider, system, prompt string, cachePrefixBytes int) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
+	isOR := isOpenRouterURL(p.BaseURL)
+	var sysMsg any = system
+	var userMsg any = prompt
+	if isOR && isOpenRouterCacheableModel(p.Model) {
+		if len(system) >= 2048 {
+			sysMsg = []any{map[string]any{
+				"type":          "text",
+				"text":          system,
+				"cache_control": map[string]string{"type": "ephemeral"},
+			}}
+		}
+		userMsg = openRouterUserContent(prompt, cachePrefixBytes, nil)
+	}
 	messages := []any{
-		map[string]any{"role": "system", "content": system},
-		map[string]any{"role": "user", "content": prompt},
+		map[string]any{"role": "system", "content": sysMsg},
+		map[string]any{"role": "user", "content": userMsg},
 	}
 	var total Result
+	var openRouterCostUSD float64
 	var searches []string
 	seenQueries := map[string]bool{}
 	tools := openAIChatSearchTools()
@@ -227,15 +241,18 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 				Message json.RawMessage `json:"message"`
 			} `json:"choices"`
 			Usage struct {
-				Prompt              int `json:"prompt_tokens"`
-				Completion          int `json:"completion_tokens"`
-				Input               int `json:"input_tokens"`
-				Output              int `json:"output_tokens"`
+				Prompt              int     `json:"prompt_tokens"`
+				Completion          int     `json:"completion_tokens"`
+				Input               int     `json:"input_tokens"`
+				Output              int     `json:"output_tokens"`
+				Cost                float64 `json:"cost"`
 				PromptTokensDetails struct {
-					CachedTokens int `json:"cached_tokens"`
+					CachedTokens     int `json:"cached_tokens"`
+					CacheWriteTokens int `json:"cache_write_tokens"`
 				} `json:"prompt_tokens_details"`
 				InputTokensDetails struct {
-					CachedTokens int `json:"cached_tokens"`
+					CachedTokens     int `json:"cached_tokens"`
+					CacheWriteTokens int `json:"cache_write_tokens"`
 				} `json:"input_tokens_details"`
 			} `json:"usage"`
 		}
@@ -243,13 +260,17 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 			// If the upstream OpenAI-compatible proxy rejects tool parameters on round 0,
 			// degrade gracefully to a standard non-tool call instead of failing the turn.
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProvider(ctx, p, system, prompt, nil)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes, false)
 			}
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
 		total.InputTokens += max(resp.Usage.Input, resp.Usage.Prompt)
 		total.OutputTokens += max(resp.Usage.Output, resp.Usage.Completion)
 		total.CachedInputTokens += max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens)
+		total.CacheWriteTokens += max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)
+		if isOR && resp.Usage.Cost > 0 {
+			openRouterCostUSD += resp.Usage.Cost
+		}
 
 		if len(resp.Choices) == 0 || len(resp.Choices[0].Message) == 0 {
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
@@ -308,7 +329,12 @@ func (r *Registry) generateOpenAIChatWithSearch(ctx context.Context, p Provider,
 		if strings.TrimSpace(total.Text) == "" {
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
 		}
-		return p.account(total, system+prompt, nil), nil
+		accounted := p.account(total, system+prompt, nil)
+		if isOR && openRouterCostUSD > 0 {
+			accounted.Cost = openRouterCostUSD
+			accounted.CostEstimated = false
+		}
+		return accounted, nil
 	}
 	return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
 }
@@ -445,7 +471,7 @@ func (r *Registry) generateAnthropicWithSearch(ctx context.Context, p Provider, 
 		}
 		if err := r.call(ctx, p, "/messages", body, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes, false)
 			}
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}

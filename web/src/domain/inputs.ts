@@ -98,13 +98,100 @@ export interface PoolProviderView {
   uncensored: boolean
   vision: boolean
   search: boolean
-  input_cny_per_million: number
-  output_cny_per_million: number
+  input_usd_per_million: number
+  output_usd_per_million: number
+  input_cny_per_million?: number
+  output_cny_per_million?: number
   cost_mode: string
   enabled: boolean
   available: boolean
   key_configured: boolean
   managed: boolean
+}
+
+export function providerInputPrice(p: { input_usd_per_million?: number; input_cny_per_million?: number }): number {
+  return p.input_usd_per_million ?? p.input_cny_per_million ?? 0
+}
+
+export function providerOutputPrice(p: { output_usd_per_million?: number; output_cny_per_million?: number }): number {
+  return p.output_usd_per_million ?? p.output_cny_per_million ?? 0
+}
+
+export interface TranscriptionConfigStatus {
+  editable: boolean
+  configured: boolean
+  available: boolean
+  managed: boolean
+  provider: string
+  name: string
+  base_url: string
+  model: string
+  language?: string
+  audio_usd_per_minute: number
+  cost_mode: string
+  local: boolean
+  enabled: boolean
+  key_configured: boolean
+  openrouter_key_available: boolean
+}
+
+export interface TranscriptionTestResult {
+  ok: boolean
+  provider: string
+  model: string
+  protocol: string
+  latency_ms: number
+  text_preview?: string
+  error?: string
+}
+
+export interface OpenRouterStatus {
+  editable: boolean
+  configured: boolean
+  base_url: string
+  site_url: string
+  app_name: string
+  key_checked?: boolean
+  key_valid?: boolean
+  key_label?: string
+  is_free_tier?: boolean
+  limit_usd?: number | null
+  limit_remaining_usd?: number | null
+  usage_usd?: number
+  usage_daily_usd?: number
+  key_error?: string
+  chat_models_count: number
+  embedding_using_openrouter: boolean
+  embedding_model?: string
+  transcription_using_openrouter: boolean
+  transcription_model?: string
+}
+
+export interface OpenRouterCatalogItem {
+  id: string
+  name: string
+  description?: string
+  kind: 'chat' | 'embedding' | 'transcription' | string
+  context_length?: number
+  input_usd_per_million: number
+  output_usd_per_million: number
+  audio_usd_per_minute?: number
+  free: boolean
+  vision?: boolean
+  audio_input?: boolean
+  reasoning?: boolean
+  search?: boolean
+  tier?: string
+  providers?: string[]
+  recommended?: boolean
+}
+
+export interface OpenRouterCatalogResult {
+  kind: string
+  total: number
+  cached: boolean
+  updated_at: string
+  items: OpenRouterCatalogItem[]
 }
 
 export interface RoutingPolicy {

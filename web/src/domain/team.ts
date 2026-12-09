@@ -297,10 +297,10 @@ export interface TaskDossier {
   }
 }
 
-export function formatYuan(v: number): string {
-  if (!Number.isFinite(v) || v <= 0) return '¥0.00'
-  if (v < 0.01) return `¥${v.toFixed(4)}`
-  return `¥${v.toFixed(2)}`
+export function formatUSD(v: number): string {
+  if (!Number.isFinite(v) || v <= 0) return '$0.00'
+  if (v < 0.01) return `$${v.toFixed(4)}`
+  return `$${v.toFixed(2)}`
 }
 
 export function formatHitPct(pct: number): string {

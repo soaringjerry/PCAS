@@ -53,7 +53,7 @@ async function mock(page: Page, initial: Batch[] = [], failure?: { error: string
     if (path === '/v1/chatgpt/account') return route.fulfill({ json: { account: null } })
     if (path === '/v1/chatgpt/direct/account') return route.fulfill({ json: { accounts: [], active_client_id: '', pending: false, default_ready: false } })
     if (path === '/v1/models/openai') {
-      const model = { base_url: '', model: '', input_cny_per_million: 2, output_cny_per_million: 4, default: false, key_configured: false }
+      const model = { base_url: '', model: '', input_usd_per_million: 2, output_usd_per_million: 4, default: false, key_configured: false }
       return route.fulfill({ json: { editable: true, text: model, embedding: model, decision: { key_configured: false, saved: false } } })
     }
     if (path === '/v1/connectors/archive/preview' && method === 'POST') {

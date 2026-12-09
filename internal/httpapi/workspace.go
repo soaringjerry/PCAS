@@ -1,12 +1,16 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +22,11 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
+// VoiceTranscriber routes web voice-memo audio through the unified model gateway.
+type VoiceTranscriber interface {
+	TranscribeVoice(ctx context.Context, scope memory.Scope, audio io.Reader, name string, seconds float64) (string, error)
+}
+
 type Options struct {
 	Continuity  memory.Continuity
 	Connectors  connectors.API
@@ -25,6 +34,7 @@ type Options struct {
 	Attachments memory.Attachments
 	Writer      memory.Writer
 	Workspace   workspace.API
+	Voice       VoiceTranscriber
 	Editor      memory.Editor
 	Activity    memory.Activity
 	Models      *ai.Registry
@@ -390,6 +400,85 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, out)
 	}))
+	mux.HandleFunc("POST /v1/workspace/transcribe", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Voice == nil {
+			writeJSON(w, 200, map[string]any{"text": "", "configured": false})
+			return
+		}
+		const maxVoiceBytes = 20 << 20
+		r.Body = http.MaxBytesReader(w, r.Body, maxVoiceBytes+(1<<20))
+		if err := r.ParseMultipartForm(1 << 20); err != nil {
+			var maxErr *http.MaxBytesError
+			if errors.As(err, &maxErr) {
+				s.fail(w, workspace.ErrFileTooLarge)
+				return
+			}
+			s.fail(w, memory.ErrInvalid)
+			return
+		}
+		defer r.MultipartForm.RemoveAll()
+		files := r.MultipartForm.File["audio"]
+		if len(files) == 0 {
+			files = r.MultipartForm.File["file"]
+		}
+		if len(files) != 1 {
+			s.fail(w, memory.ErrInvalid)
+			return
+		}
+		fh := files[0]
+		f, err := fh.Open()
+		if err != nil {
+			s.fail(w, memory.ErrInvalid)
+			return
+		}
+		data, err := io.ReadAll(io.LimitReader(f, maxVoiceBytes+1))
+		_ = f.Close()
+		if err != nil {
+			s.fail(w, memory.ErrInvalid)
+			return
+		}
+		if len(data) == 0 {
+			s.fail(w, workspace.ErrFileEmpty)
+			return
+		}
+		if len(data) > maxVoiceBytes {
+			s.fail(w, workspace.ErrFileTooLarge)
+			return
+		}
+		filename := strings.TrimSpace(fh.Filename)
+		if filename == "" {
+			filename = "voice-memo.webm"
+		}
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
+		workCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 90*time.Second)
+		defer cancel()
+		seconds := probeVoiceDurationSeconds(workCtx, data, filename)
+		text, err := s.options.Voice.TranscribeVoice(workCtx, scope, bytes.NewReader(data), filename, seconds)
+		if errors.Is(err, memory.ErrUnavailable) {
+			writeJSON(w, 200, map[string]any{"text": "", "configured": false})
+			return
+		}
+		if errors.Is(err, workspace.ErrBudget) {
+			s.fail(w, err)
+			return
+		}
+		if err != nil {
+			writeJSON(w, http.StatusBadGateway, map[string]any{
+				"error":   "transcription_failed",
+				"message": "语音转写失败，请检查语音识别模型配置、余额或网络连接后重试",
+			})
+			return
+		}
+		writeJSON(w, 200, map[string]any{
+			"text":             strings.TrimSpace(text),
+			"configured":       true,
+			"duration_seconds": math.Round(seconds*10) / 10,
+		})
+	}))
 	for _, route := range []string{"GET /v1/chatgpt/account", "POST /v1/chatgpt/login", "POST /v1/chatgpt/logout", "GET /v1/chatgpt/limits", "GET /v1/chatgpt/models"} {
 		mux.HandleFunc(route, s.authorize(s.chatgpt))
 	}
@@ -463,4 +552,51 @@ func (s *Server) chatgpt(w http.ResponseWriter, r *http.Request, scope memory.Sc
 		}
 		writeJSON(w, 200, result)
 	}
+}
+
+// probeVoiceDurationSeconds measures uploaded audio length with ffprobe when
+// available, falling back to a conservative bitrate estimate for streaming
+// MediaRecorder blobs (such as Chrome audio/webm) that omit a duration header.
+func probeVoiceDurationSeconds(ctx context.Context, data []byte, filename string) float64 {
+	fallback := math.Max(1.0, float64(len(data))/8000.0)
+	if fallback > 4*3600 {
+		fallback = 4 * 3600
+	}
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		return fallback
+	}
+	dir, err := os.MkdirTemp("", "pcas-voice-probe-")
+	if err != nil {
+		return fallback
+	}
+	defer os.RemoveAll(dir)
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
+	if len(ext) > 8 || strings.ContainsAny(ext, `/\ `) {
+		ext = ".webm"
+	}
+	if ext == "" {
+		ext = ".webm"
+	}
+	path := filepath.Join(dir, "clip"+ext)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		return fallback
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(probeCtx, ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", path).Output()
+	if err != nil {
+		return fallback
+	}
+	sec, err := strconv.ParseFloat(strings.TrimSpace(string(out)), 64)
+	if err != nil || math.IsNaN(sec) || math.IsInf(sec, 0) || sec <= 0 {
+		return fallback
+	}
+	if sec < 0.5 {
+		sec = 0.5
+	}
+	if sec > 4*3600 {
+		sec = 4 * 3600
+	}
+	return sec
 }

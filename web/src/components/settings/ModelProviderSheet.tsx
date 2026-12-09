@@ -1,10 +1,17 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Check, Cpu, Globe, KeyRound, Search, Server, Sparkles } from 'lucide-react'
-import type { PoolProviderView, PoolStatus } from '../../domain/inputs'
+import {
+  providerInputPrice,
+  providerOutputPrice,
+  type OpenRouterCatalogItem,
+  type OpenRouterCatalogResult,
+  type PoolProviderView,
+  type PoolStatus,
+} from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
 import { SideSheet } from '../Overlay'
-import { Button, Fold, Tag } from '../ui'
+import { Button, Fold, Spinner, Tag } from '../ui'
 
 type PresetCategory = 'all' | 'cn' | 'global' | 'search' | 'aggregator' | 'local'
 
@@ -52,8 +59,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: false,
-    inputPrice: 2,
-    outputPrice: 8,
+    inputPrice: 0.28,
+    outputPrice: 1.1,
   },
   {
     key: 'qwen',
@@ -68,8 +75,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: true,
-    inputPrice: 0.8,
-    outputPrice: 2,
+    inputPrice: 0.12,
+    outputPrice: 0.3,
   },
   {
     key: 'volcengine',
@@ -84,8 +91,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: true,
-    inputPrice: 0.8,
-    outputPrice: 2,
+    inputPrice: 0.12,
+    outputPrice: 0.3,
   },
   {
     key: 'moonshot',
@@ -100,8 +107,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: false,
-    inputPrice: 4,
-    outputPrice: 16,
+    inputPrice: 0.6,
+    outputPrice: 2.5,
   },
   {
     key: 'zhipu',
@@ -116,8 +123,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: true,
-    inputPrice: 5,
-    outputPrice: 5,
+    inputPrice: 0.7,
+    outputPrice: 0.7,
   },
   {
     key: 'minimax',
@@ -132,8 +139,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: false,
-    inputPrice: 1,
-    outputPrice: 8,
+    inputPrice: 0.15,
+    outputPrice: 1.1,
   },
   {
     key: 'hunyuan',
@@ -148,8 +155,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: false,
-    inputPrice: 0.8,
-    outputPrice: 2,
+    inputPrice: 0.12,
+    outputPrice: 0.3,
   },
   {
     key: 'qianfan',
@@ -164,8 +171,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: false,
-    inputPrice: 0.8,
-    outputPrice: 3.2,
+    inputPrice: 0.12,
+    outputPrice: 0.45,
   },
 
   // 国际主流大模型
@@ -182,8 +189,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: true,
-    inputPrice: 14,
-    outputPrice: 56,
+    inputPrice: 2,
+    outputPrice: 8,
   },
   {
     key: 'anthropic',
@@ -198,8 +205,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'reasoning',
     local: false,
     vision: true,
-    inputPrice: 22,
-    outputPrice: 110,
+    inputPrice: 3,
+    outputPrice: 15,
   },
   {
     key: 'gemini',
@@ -214,8 +221,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: true,
-    inputPrice: 2,
-    outputPrice: 18,
+    inputPrice: 0.3,
+    outputPrice: 2.5,
   },
   {
     key: 'xai',
@@ -230,8 +237,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'reasoning',
     local: false,
     vision: true,
-    inputPrice: 22,
-    outputPrice: 110,
+    inputPrice: 3,
+    outputPrice: 15,
   },
   {
     key: 'mistral',
@@ -246,8 +253,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: false,
-    inputPrice: 14,
-    outputPrice: 42,
+    inputPrice: 2,
+    outputPrice: 6,
   },
   {
     key: 'groq',
@@ -262,8 +269,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: false,
-    inputPrice: 4,
-    outputPrice: 6,
+    inputPrice: 0.59,
+    outputPrice: 0.79,
   },
 
   // 联网搜索大模型
@@ -281,8 +288,8 @@ const PRESETS: ProviderPreset[] = [
     local: false,
     vision: false,
     search: true,
-    inputPrice: 7,
-    outputPrice: 7,
+    inputPrice: 1,
+    outputPrice: 1,
   },
 
   // 聚合与中转平台
@@ -290,17 +297,17 @@ const PRESETS: ProviderPreset[] = [
     key: 'openrouter',
     category: 'aggregator',
     label: 'OpenRouter',
-    desc: '一站式聚合全球主流模型',
-    keywords: 'openrouter 聚合 中转',
+    desc: '全量 475+ 模型 · 自动美元计费与缓存',
+    keywords: 'openrouter 聚合 中转 online free claude gemini gpt qwen',
     name: 'OpenRouter',
     protocol: 'openai',
     baseURL: 'https://openrouter.ai/api/v1',
-    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4', 'perplexity/sonar-pro', 'google/gemini-2.5-flash'],
+    models: ['openai/gpt-4.1-mini', 'anthropic/claude-sonnet-4', 'google/gemini-2.5-flash', 'perplexity/sonar-pro', 'openai/gpt-4.1-mini:online', 'deepseek/deepseek-r1'],
     tier: 'balanced',
     local: false,
     vision: true,
-    inputPrice: 3,
-    outputPrice: 12,
+    inputPrice: 0.4,
+    outputPrice: 1.6,
   },
   {
     key: 'siliconflow',
@@ -315,8 +322,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: false,
-    inputPrice: 4,
-    outputPrice: 4,
+    inputPrice: 0.55,
+    outputPrice: 0.55,
   },
   {
     key: 'together',
@@ -331,8 +338,8 @@ const PRESETS: ProviderPreset[] = [
     tier: 'fast',
     local: false,
     vision: false,
-    inputPrice: 6,
-    outputPrice: 6,
+    inputPrice: 0.88,
+    outputPrice: 0.88,
   },
 
   // 本地私有
@@ -405,12 +412,21 @@ const PRESETS: ProviderPreset[] = [
     tier: 'balanced',
     local: false,
     vision: false,
-    inputPrice: 2,
-    outputPrice: 8,
+    inputPrice: 0.3,
+    outputPrice: 1.2,
   },
 ]
 
-const RESERVED_IDS = new Set(['manual', 'auto', 'chatgpt', 'chatgpt-direct', 'openai-api', 'openai-embedding'])
+const RESERVED_IDS = new Set(['manual', 'auto', 'chatgpt', 'chatgpt-direct', 'openai-api', 'openai-embedding', 'transcription-api'])
+
+function isOpenRouterHost(rawURL: string): boolean {
+  try {
+    const h = new URL(rawURL).hostname.toLowerCase()
+    return h === 'openrouter.ai' || h.endsWith('.openrouter.ai')
+  } catch {
+    return false
+  }
+}
 
 function slugifyId(raw: string): string {
   return raw
@@ -461,11 +477,13 @@ function looksLocalHost(rawURL: string): boolean {
 export function ModelProviderSheet({
   editing,
   existingIds,
+  openRouterKeyAvailable = false,
   onSaved,
   onClose,
 }: {
   editing: PoolProviderView | null
   existingIds: string[]
+  openRouterKeyAvailable?: boolean
   onSaved: (updated: PoolStatus) => void
   onClose: () => void
 }) {
@@ -499,12 +517,43 @@ export function ModelProviderSheet({
   const [searchCapable, setSearchCapable] = useState(editing ? editing.search : Boolean(initialPreset.search))
   const [uncensored, setUncensored] = useState(editing ? editing.uncensored : Boolean(initialPreset.uncensored))
   const [isFree, setIsFree] = useState(editing ? editing.cost_mode === 'free' : Boolean(initialPreset.free))
-  const [inputPrice, setInputPrice] = useState(String(editing ? editing.input_cny_per_million : initialPreset.inputPrice))
-  const [outputPrice, setOutputPrice] = useState(String(editing ? editing.output_cny_per_million : initialPreset.outputPrice))
+  const [inputPrice, setInputPrice] = useState(String(editing ? providerInputPrice(editing) : initialPreset.inputPrice))
+  const [outputPrice, setOutputPrice] = useState(String(editing ? providerOutputPrice(editing) : initialPreset.outputPrice))
   const [customId, setCustomId] = useState(editing?.id ?? '')
   const [idTouched, setIdTouched] = useState(isEdit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [orSearch, setOrSearch] = useState('')
+  const [orPickerOpen, setOrPickerOpen] = useState(false)
+  const [orLoading, setOrLoading] = useState(false)
+  const [orItems, setOrItems] = useState<OpenRouterCatalogItem[]>([])
+
+  const usingOpenRouter = isOpenRouterHost(baseURL)
+  const canInheritOpenRouterKey = usingOpenRouter && openRouterKeyAvailable
+
+  useEffect(() => {
+    if (!orPickerOpen || !usingOpenRouter) return
+    let alive = true
+    const timer = window.setTimeout(() => {
+      setOrLoading(true)
+      const qs = new URLSearchParams({ kind: 'chat', limit: '30' })
+      if (orSearch.trim()) qs.set('q', orSearch.trim())
+      api<OpenRouterCatalogResult>(`/v1/models/openrouter/catalog?${qs.toString()}`)
+        .then((res) => {
+          if (alive) setOrItems(Array.isArray(res?.items) ? res.items : [])
+        })
+        .catch(() => {
+          if (alive) setOrItems([])
+        })
+        .finally(() => {
+          if (alive) setOrLoading(false)
+        })
+    }, 180)
+    return () => {
+      alive = false
+      window.clearTimeout(timer)
+    }
+  }, [orPickerOpen, orSearch, usingOpenRouter])
 
   const filteredPresets = useMemo(() => {
     const q = presetQuery.trim().toLowerCase()
@@ -594,7 +643,7 @@ export function ModelProviderSheet({
       return
     }
     const urlChangedOnEdit = isEdit && editing && trimmedURL !== (editing.base_url ?? '').replace(/\/+$/, '')
-    if (!local && !trimmedKey && (!isEdit || urlChangedOnEdit)) {
+    if (!local && !trimmedKey && !canInheritOpenRouterKey && (!isEdit || urlChangedOnEdit)) {
       setError(
         urlChangedOnEdit
           ? '更换了接口地址，需要重新填写对应的 API Key'
@@ -627,8 +676,8 @@ export function ModelProviderSheet({
         uncensored,
         vision,
         search: searchCapable,
-        input_cny_per_million: inNum,
-        output_cny_per_million: outNum,
+        input_usd_per_million: inNum,
+        output_usd_per_million: outNum,
         cost_mode: isFree || (local && inNum + outNum === 0) ? 'free' : 'paid',
         enabled: true,
       })
@@ -752,12 +801,67 @@ export function ModelProviderSheet({
                   className={`provider-model-chip${model === m ? ' on' : ''}`}
                   onClick={() => {
                     setModel(m)
-                    if (m.includes('search') || m.includes('sonar')) setSearchCapable(true)
+                    if (m.includes('search') || m.includes('sonar') || m.endsWith(':online')) setSearchCapable(true)
                   }}
                 >
                   {m}
                 </button>
               ))}
+            </div>
+          )}
+
+          {usingOpenRouter && (
+            <div className="stack-sm">
+              <div className="spread" style={{ gap: 6 }}>
+                <span className="tiny muted">OpenRouter 支持 475+ 全球实时模型（自动带入美元原价、视觉与联网标记）</span>
+                <button type="button" className="link-btn tiny" onClick={() => setOrPickerOpen((v) => !v)}>
+                  {orPickerOpen ? '收起实时目录' : '搜索全部 OpenRouter 模型'}
+                </button>
+              </div>
+              {orPickerOpen && (
+                <div className="stack-sm" style={{ padding: 8, border: '1px solid var(--sep)', borderRadius: 'var(--r)', background: 'var(--elevated-2)' }}>
+                  <input
+                    className="input"
+                    aria-label="在抽屉中搜索 OpenRouter 模型"
+                    placeholder="搜索如 claude / gemini / qwen / deepseek / :free / :online…"
+                    value={orSearch}
+                    onChange={(e) => setOrSearch(e.target.value)}
+                  />
+                  {orLoading ? (
+                    <div className="tiny muted row" style={{ gap: 6 }}>
+                      <Spinner /> 正在搜索…
+                    </div>
+                  ) : (
+                    <div className="provider-preset-scroll stack-sm" style={{ gap: 5, maxHeight: 180 }}>
+                      {orItems.map((it) => (
+                        <button
+                          key={it.id}
+                          type="button"
+                          className={`provider-preset-card${model === it.id ? ' active' : ''}`}
+                          onClick={() => {
+                            setModel(it.id)
+                            if (!isEdit) setName(`OR · ${it.name.replace(/^[^:]+:\s*/, '').slice(0, 48)}`)
+                            setVision(Boolean(it.vision))
+                            setSearchCapable(Boolean(it.search))
+                            if (it.tier === 'fast' || it.tier === 'balanced' || it.tier === 'reasoning') setTier(it.tier)
+                            setIsFree(it.free)
+                            setInputPrice(String(it.free ? 0 : it.input_usd_per_million))
+                            setOutputPrice(String(it.free ? 0 : it.output_usd_per_million))
+                            setOrPickerOpen(false)
+                          }}
+                        >
+                          <div className="spread" style={{ gap: 6 }}>
+                            <strong className="tiny">{it.id}</strong>
+                            <span className="tiny muted">
+                              {it.free ? '免费' : `$${it.input_usd_per_million}/$${it.output_usd_per_million}`}
+                            </span>
+                          </div>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -767,6 +871,8 @@ export function ModelProviderSheet({
               <span>API Key</span>
               {local ? (
                 <Tag tone="success">本地免填</Tag>
+              ) : canInheritOpenRouterKey ? (
+                <Tag tone="success">已自动关联 OpenRouter 主密钥，可留空</Tag>
               ) : isEdit ? (
                 <span className="tiny muted">（留空保留当前密钥）</span>
               ) : null}
@@ -776,7 +882,17 @@ export function ModelProviderSheet({
               aria-label="供应商 API Key"
               type="password"
               autoComplete="new-password"
-              placeholder={local ? '本地模型可留空' : isEdit ? '留空保留原密钥，改地址时需重填' : 'sk-...'}
+              placeholder={
+                local
+                  ? '本地模型可留空'
+                  : canInheritOpenRouterKey
+                    ? '留空自动复用 OpenRouter 主密钥，也可单独覆盖'
+                    : isEdit
+                      ? '留空保留原密钥，改地址时需重填'
+                      : usingOpenRouter
+                        ? 'sk-or-v1-...'
+                        : 'sk-...'
+              }
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
               disabled={busy}
@@ -820,7 +936,7 @@ export function ModelProviderSheet({
         <div className="sheet">
           <Fold
             title="高级选项（协议、参考单价、标识 ID 与能力标签）"
-            summary={`${protocol} · ${isFree ? '免费' : `¥${inputPrice}/¥${outputPrice} /1M`} · ID: ${resolvedId || '自动生成'}`}
+            summary={`${protocol} · ${isFree ? '免费' : `$${inputPrice}/$${outputPrice} /1M`} · ID: ${resolvedId || '自动生成'}`}
             defaultOpen={presetKey === 'custom' || isEdit}
           >
             <div className="stack-sm" style={{ paddingTop: 4 }}>
@@ -857,7 +973,7 @@ export function ModelProviderSheet({
 
               <div className="row" style={{ gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
                 <label className="field grow">
-                  <span className="tiny muted">输入预算单价 (¥ / 1M token)</span>
+                  <span className="tiny muted">输入预算单价 ($ / 1M token)</span>
                   <input
                     className="input"
                     aria-label="供应商输入单价"
@@ -870,7 +986,7 @@ export function ModelProviderSheet({
                   />
                 </label>
                 <label className="field grow">
-                  <span className="tiny muted">输出预算单价 (¥ / 1M token)</span>
+                  <span className="tiny muted">输出预算单价 ($ / 1M token)</span>
                   <input
                     className="input"
                     aria-label="供应商输出单价"

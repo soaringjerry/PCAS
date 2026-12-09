@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { CheckCircle2, FlaskConical, Pencil, Plus, Sparkles, Trash2, XCircle } from 'lucide-react'
-import type { PoolProviderView, PoolStatus, ProviderTestResult, RoutingPolicy, SelectionDecision } from '../../domain/inputs'
+import {
+  providerInputPrice,
+  providerOutputPrice,
+  type OpenRouterStatus,
+  type PoolProviderView,
+  type PoolStatus,
+  type ProviderTestResult,
+  type RoutingPolicy,
+  type SelectionDecision,
+} from '../../domain/inputs'
 import { memoryKindLabel } from '../../domain/labels'
 import { spentToday } from '../../domain/lines'
 import { formatCost } from '../../domain/observe'
@@ -15,9 +24,11 @@ import { OpenAIConnection } from '../OpenAIConnection'
 import { Stepper } from '../controls'
 import { Button, Fold, Progress, SaveMark, Sheet, Spinner, Switch, Tag, type SaveState } from '../ui'
 import { ModelProviderSheet } from './ModelProviderSheet'
+import { OpenRouterHubCard } from './OpenRouterHubCard'
 import { SearchProviderCard } from './SearchProviderCard'
+import { TranscriptionProviderCard } from './TranscriptionProviderCard'
 
-const money = (n: number) => (n === 0 ? '¥0' : formatCost(n))
+const money = (n: number) => (n === 0 ? '$0' : formatCost(n))
 const channelText = { mcp: 'MCP', api: '按量计费', manual: '不调用模型' } as const
 
 const ROLE_LABELS: Record<string, string> = {
@@ -51,13 +62,15 @@ function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void
 }
 
 function priceLabel(p: PoolProviderView): string {
+  const inPrice = providerInputPrice(p)
+  const outPrice = providerOutputPrice(p)
   if (p.cost_mode === 'subscription') {
-    return p.input_cny_per_million > 0 ? `订阅 · 折算 ¥${p.input_cny_per_million}/¥${p.output_cny_per_million} /1M` : '订阅制'
+    return inPrice > 0 ? `订阅 · 折算 $${inPrice}/$${outPrice} /1M` : '订阅制'
   }
-  if (p.cost_mode === 'free' || (p.local && p.input_cny_per_million + p.output_cny_per_million === 0)) {
+  if (p.cost_mode === 'free' || (p.local && inPrice + outPrice === 0)) {
     return '免费'
   }
-  return `¥${p.input_cny_per_million}/¥${p.output_cny_per_million} /1M`
+  return `$${inPrice}/$${outPrice} /1M`
 }
 
 function BudgetCard() {
@@ -83,7 +96,7 @@ function BudgetCard() {
             </div>
           )}
         </div>
-        <Stepper label="每日额度" prefix="¥" value={s.dailyBudget} onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))} />
+        <Stepper label="每日额度" prefix="$" value={s.dailyBudget} onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))} />
       </div>
       <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
       <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
@@ -281,6 +294,8 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
   const [drawer, setDrawer] = useState<'add' | PoolProviderView | null>(null)
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})
+  const [modalitySignal, setModalitySignal] = useState(0)
+  const [openRouterConfigured, setOpenRouterConfigured] = useState(false)
 
   // Local slider value with debounce to prevent racing PUT storms while dragging.
   const [sliderPct, setSliderPct] = useState<number>(80)
@@ -335,6 +350,18 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
       window.clearTimeout(sliderTimer.current)
     }
   }, [])
+
+  useEffect(() => {
+    let alive = true
+    api<OpenRouterStatus>('/v1/models/openrouter')
+      .then((st) => {
+        if (alive && st && typeof st.configured === 'boolean') setOpenRouterConfigured(st.configured)
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [modalitySignal, pool])
 
   useEffect(() => {
     if (!simHighBudget) return
@@ -505,15 +532,35 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
         )}
       </section>
 
-      {/* 3. Built-in Subscription Accounts, Embedding Vector Model & Web Search */}
+      {/* 3. Built-in Subscription Accounts, OpenRouter Hub, Embedding Vector Model, Speech Recognition & Web Search */}
       <section className="stack-sm">
-        <div className="set-sub">订阅账号、向量模型与联网搜索</div>
+        <div className="set-sub">账号连接、OpenRouter、向量、语音识别与联网搜索</div>
         <Sheet>
           {visibleAgents.length === 0 && customProviders.length === 0 && (
             <p className="set-next">还没有模型。点上方「添加模型供应商」，或连接下方任意一种即可开始。</p>
           )}
+          <OpenRouterHubCard
+            existingProviderIds={existingProviderIds}
+            onPoolUpdated={(updated) => {
+              setPool(updated)
+              setSliderPct(updated.routing.budget_downgrade_pct ?? 80)
+              setModalitySignal((n) => n + 1)
+              void refresh()
+            }}
+            onModalityUpdated={() => {
+              setModalitySignal((n) => n + 1)
+              void refresh()
+            }}
+          />
           <ChatGPTConnection />
-          <OpenAIConnection />
+          <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
+          <TranscriptionProviderCard
+            refreshSignal={modalitySignal}
+            onChanged={() => {
+              setModalitySignal((n) => n + 1)
+              void refresh()
+            }}
+          />
           <SearchProviderCard />
         </Sheet>
       </section>
@@ -686,9 +733,11 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
         <ModelProviderSheet
           editing={drawer === 'add' ? null : drawer}
           existingIds={existingProviderIds}
+          openRouterKeyAvailable={openRouterConfigured}
           onSaved={(updated) => {
             setPool(updated)
             setSliderPct(updated.routing.budget_downgrade_pct ?? 80)
+            setModalitySignal((n) => n + 1)
             void refresh()
           }}
           onClose={() => setDrawer(null)}

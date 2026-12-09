@@ -116,6 +116,7 @@ test('thing page puts project handover on top, opens case file on demand with ze
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.locator('.thing-page')).not.toContainText('缓存')
   await expect(page.locator('.thing-page')).not.toContainText('¥')
+  await expect(page.locator('.thing-page')).not.toContainText('$')
 
   // Opening the case file drawer via "案卷 ›" displays 6 elements with zero cost/cache clutter and links to /observe
   await page.getByRole('button', { name: '案卷 ›' }).click()
@@ -125,6 +126,7 @@ test('thing page puts project handover on top, opens case file on demand with ze
   await expect(dialog).toContainText('整理大纲')
   await expect(dialog).not.toContainText('缓存')
   await expect(dialog).not.toContainText('¥')
+  await expect(dialog).not.toContainText('$')
   await expect(dialog.getByRole('link', { name: /看调用内容/ })).toHaveAttribute('href', '/observe?tab=usage&call=usage-1')
   const undoBtn = dialog.getByRole('button', { name: /撤销最近改动/ })
   await expect(undoBtn).toBeVisible()

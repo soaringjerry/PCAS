@@ -104,7 +104,7 @@ export function DailyCostChart({
           value={metric}
           onChange={setMetric}
           items={[
-            { value: 'cost', label: '花费 ¥' },
+            { value: 'cost', label: '花费 $' },
             { value: 'calls', label: '调用次数' },
             { value: 'tokens', label: 'Token' },
           ]}

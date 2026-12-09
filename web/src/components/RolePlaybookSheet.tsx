@@ -194,7 +194,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
             <input
               value={newRule}
               maxLength={240}
-              placeholder="贴一条新便签，例如：回复控制在三行以内、预算超 200 元先问我"
+              placeholder="贴一条新便签，例如：回复控制在三行以内、预算超 $30 先问我"
               onChange={(e) => setNewRule(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {

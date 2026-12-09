@@ -76,8 +76,8 @@ async function mountPhase5(page: Page) {
   let pool = {
     editable: true,
     providers: [
-      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', protocol: 'codex', model: 'gpt-6.1-sol', tier: 'balanced', local: false, uncensored: false, vision: true, search: true, input_cny_per_million: 0, output_cny_per_million: 0, cost_mode: 'subscription', enabled: true, available: true, key_configured: true, managed: false },
-      { id: 'ollama-local', name: 'Ollama 本地模型', protocol: 'openai', base_url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', tier: 'local', local: true, uncensored: true, vision: false, search: false, input_cny_per_million: 0, output_cny_per_million: 0, cost_mode: 'free', enabled: true, available: true, key_configured: true, managed: true },
+      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', protocol: 'codex', model: 'gpt-6.1-sol', tier: 'balanced', local: false, uncensored: false, vision: true, search: true, input_usd_per_million: 0, output_usd_per_million: 0, cost_mode: 'subscription', enabled: true, available: true, key_configured: true, managed: false },
+      { id: 'ollama-local', name: 'Ollama 本地模型', protocol: 'openai', base_url: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:14b', tier: 'local', local: true, uncensored: true, vision: false, search: false, input_usd_per_million: 0, output_usd_per_million: 0, cost_mode: 'free', enabled: true, available: true, key_configured: true, managed: true },
     ],
     routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true },
     previews: [
@@ -178,8 +178,8 @@ async function mountPhase5(page: Page) {
       return route.fulfill({
         json: {
           editable: true,
-          text: { base_url: '', model: '', input_cny_per_million: 0, output_cny_per_million: 0, default: false, key_configured: false },
-          embedding: { base_url: '', model: '', input_cny_per_million: 0, output_cny_per_million: 0, default: false, key_configured: false },
+          text: { base_url: '', model: '', input_usd_per_million: 0, output_usd_per_million: 0, default: false, key_configured: false },
+          embedding: { base_url: '', model: '', input_usd_per_million: 0, output_usd_per_million: 0, default: false, key_configured: false },
           decision: { key_configured: false, saved: false },
         },
       })

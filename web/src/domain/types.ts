@@ -377,7 +377,7 @@ export interface Run {
   projectHandoverWrittenAt?: string | null
   /** A memory it used changed or was deleted afterwards. */
   staleContext: boolean
-  /** Estimated cost in CNY, charged against the daily budget. */
+  /** Estimated cost in USD, charged against the daily budget. */
   cost: number
   createdAt: string
   finishedAt?: string
@@ -410,7 +410,7 @@ export interface Settings {
   followUps: boolean
   /** Local time of the daily review, "HH:MM". */
   dailyReviewAt: string
-  /** Daily spend limit for button-triggered AI work, in CNY. */
+  /** Daily spend limit for button-triggered AI work, in USD. */
   dailyBudget: number
   /** Where the owner usually is; the desk uses it for weather and "nearby". */
   city?: string

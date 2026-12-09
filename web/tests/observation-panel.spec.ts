@@ -610,9 +610,9 @@ test('top navigation and command palette open the Observation Panel, and daily a
   // Overview tiles reflect settled cost, unknown cost honesty, held reservation, and distinct failure vs deferral counts.
   const overview = page.getByRole('group', { name: '当日概览' })
   await expect(overview).toContainText('5 条')
-  await expect(overview).toContainText('¥0.0150')
+  await expect(overview).toContainText('$0.0150')
   await expect(overview).toContainText('1 次花费未知')
-  await expect(overview).toContainText('¥0.02')
+  await expect(overview).toContainText('$0.02')
   await expect(overview).toContainText('失败/未知 1 · 延后等待 1')
 
   // Execution cross-filtering links secretary call and its created action without fabricating links for other rows.
@@ -654,7 +654,7 @@ test('top navigation and command palette open the Observation Panel, and daily a
   // Clicking a bar in the daily cost chart navigates straight to that day's activity stream.
   await page.getByRole('button', { name: new RegExp(`^${dayZero}`) }).click()
   await expect(page).toHaveURL(new RegExp(`date=${dayZero}`))
-  await expect(page.getByRole('group', { name: '当日概览' })).toContainText('¥0.0042')
+  await expect(page.getByRole('group', { name: '当日概览' })).toContainText('$0.0042')
 
   // Command palette includes the Observation Panel entry.
   await page.keyboard.press('Control+k')
@@ -980,7 +980,7 @@ test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing
   await page.goto('/t/task-1')
   await page.getByRole('link', { name: '看调用' }).click()
   await expect(page).toHaveURL(/\/observe\?tab=usage&run=run-trace-1/)
-  await expect(page.locator('.obs-trace-banner')).toContainText('已定位副手任务 run-trac：1 次调用 · 合计花费 ¥0.0048')
+  await expect(page.locator('.obs-trace-banner')).toContainText('已定位副手任务 run-trac：1 次调用 · 合计花费 $0.0048')
   await expect(page.getByText('周五前把周报发给组长')).toBeVisible()
 
   expect(m.errors).toEqual([])

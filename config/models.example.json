@@ -15,8 +15,8 @@
       "key_env": "PCAS_MODEL_API_KEY",
       "model": "gpt-6.1-sol",
       "max_output_tokens": 4096,
-      "input_cny_per_million": 1,
-      "output_cny_per_million": 4
+      "input_usd_per_million": 0.25,
+      "output_usd_per_million": 1
     },
     {
       "id": "openai-embedding",
@@ -26,7 +26,7 @@
       "key_env": "OPENAI_API_KEY",
       "model": "text-embedding-3-small",
       "embedding": true,
-      "input_cny_per_million": 0.2
+      "input_usd_per_million": 0.02
     }
   ],
   "extraction_provider": "chatgpt",

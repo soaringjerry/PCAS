@@ -107,7 +107,11 @@ docker compose --profile local-embeddings up -d embeddings
 ```
 
 Then select that service in the private embedding configuration.
-Audio transcription must have its own configured provider.
+
+**OpenRouter Full-Platform Hub & Managed Audio Transcription (ASR)**:
+- Under `/settings?tab=models`, the **OpenRouter 全量接入中心** (`GET/PUT/DELETE /v1/models/openrouter`, `GET /v1/models/openrouter/catalog`, [openrouter.go](../internal/ai/openrouter.go)) stores a single shared OpenRouter API key (`sk-or-v1-...`, persisted in `model-api.json` with mode `0600`, never returned to clients) and automatically attaches attribution headers (`HTTP-Referer`, `X-Title`, `X-OpenRouter-Title`), checks live USD credit/limit telemetry (`/api/v1/key`), browses OpenRouter's live 3-modality catalog (475+ chat/vision/reasoning models, 42+ embedding models including `:free` $0 models, and 36+ speech-to-text models), passes through `cache_control` prefix breakpoints for `anthropic/*` and `google/gemini*` with `cache_write_tokens` accounting, adopts OpenRouter's exact settled USD `usage.cost`, and supports both native OpenRouter `:online` / `plugins: [{id: "web"}]` search and PCAS's external `web_search` tool loop.
+- Managed speech-to-text (**语音识别（ASR）**, `GET/PUT/DELETE /v1/models/transcription`, `POST /v1/models/transcription/test`, [transcription.go](../internal/ai/transcription.go)) takes precedence over static `config/models.json` without restarting containers, serving the Web secretary mic button (`POST /v1/workspace/transcribe`), Telegram voice messages, and audio attachments via `voice.Transcriber` → `modelcall.Gateway.CallTranscription`. When targeting OpenRouter (default preset `qwen/qwen-audio-3.1-asr-flash`), PCAS uses OpenRouter's native JSON `POST /audio/transcriptions` (`input_audio` base64 + magic-byte/extension format sniffing, with automatic `ffmpeg` 16 kHz mono WAV fallback on HTTP 400/415/422); OpenAI/Groq/SiliconFlow/local Whisper endpoints use standard `multipart/form-data`.
+- **Unified USD Pricing (`$`)**: All model token prices (`input_usd_per_million`, `output_usd_per_million`), audio prices (`audio_usd_per_minute`), daily budgets, Observe charts/waybills, Telegram `/status` summaries, and `pcas-eval` reports use USD (`$`). Legacy `*_cny_*` JSON fields and `PCAS_EVAL_*_CNY_PER_MILLION` env vars remain accepted on read for backward compatibility.
 
 ## 4 ChatGPT Direct Channel
 

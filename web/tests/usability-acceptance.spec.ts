@@ -49,7 +49,7 @@ async function mock(page: Page, initial = workspace()) {
     }
     if (path === '/v1/connectors' && method === 'GET') return route.fulfill({ json: [] })
     if (path === '/v1/notify/config' && method === 'GET') return route.fulfill({ json: { webPush: { publicKey: '', subscriptions: 0 }, telegram: { configured: false, chatId: '' } } })
-    if (path === '/v1/models/openai' && method === 'GET') return route.fulfill({ json: { editable: true, text: { base_url: '', model: '', input_cny_per_million: 3, output_cny_per_million: 7, default: false, key_configured: false }, embedding: { base_url: '', model: '', input_cny_per_million: 0.2, output_cny_per_million: 0, default: false, key_configured: false }, decision: { key_configured: false, saved: false } } })
+    if (path === '/v1/models/openai' && method === 'GET') return route.fulfill({ json: { editable: true, text: { base_url: '', model: '', input_usd_per_million: 3, output_usd_per_million: 7, default: false, key_configured: false }, embedding: { base_url: '', model: '', input_usd_per_million: 0.2, output_usd_per_million: 0, default: false, key_configured: false }, decision: { key_configured: false, saved: false } } })
     if (path === '/v1/chatgpt/account' && method === 'GET') return route.fulfill({ json: { enabled: false, authenticated: false, models: [] } })
     if (path === '/v1/chatgpt/direct/account' && method === 'GET') return route.fulfill({ json: { accounts: [], default_ready: false, pending: false } })
     if (path !== '/v1/workspace/commands') return route.fulfill({ status: method === 'GET' ? 200 : 500, json: method === 'GET' ? {} : { error: 'unexpected_acceptance_write' } })

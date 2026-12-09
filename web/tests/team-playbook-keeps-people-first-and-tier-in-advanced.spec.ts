@@ -114,7 +114,7 @@ test('role playbook puts people first, folds tier & prompts into advanced, and m
       return route.fulfill({
         json: {
           editable: false,
-          providers: [{ id: 'codex', name: 'Codex', protocol: 'openai', model: 'gpt-5', tier: 'balanced', local: false, uncensored: false, vision: true, search: false, input_cny_per_million: 10, output_cny_per_million: 20, cost_mode: 'paid', enabled: true, available: true, key_configured: true, managed: false }],
+          providers: [{ id: 'codex', name: 'Codex', protocol: 'openai', model: 'gpt-5', tier: 'balanced', local: false, uncensored: false, vision: true, search: false, input_usd_per_million: 10, output_usd_per_million: 20, cost_mode: 'paid', enabled: true, available: true, key_configured: true, managed: false }],
           routing: { auto_enabled: true, prefer_local_background: true, budget_downgrade_pct: 80 },
           previews: [],
         },

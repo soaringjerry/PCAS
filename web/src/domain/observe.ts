@@ -573,14 +573,14 @@ export function gapLabel(gap: string): string {
   return gapLabels[gap] ?? gap
 }
 
-/** Formats currency without rounding small sub-cent costs down to zero or losing fractional cents. */
+/** Formats USD currency without rounding small sub-cent costs down to zero or losing fractional cents. */
 export function formatCost(amount: number | null | undefined, known = true): string {
   if (!known || amount === null || amount === undefined || Number.isNaN(amount)) return '未知'
-  if (amount === 0) return '¥0'
+  if (amount === 0) return '$0'
   const abs = Math.abs(amount)
-  if (abs < 0.01) return `¥${amount.toFixed(4)}`
-  if (abs < 0.1 && Math.abs(abs * 100 - Math.round(abs * 100)) > 1e-6) return `¥${amount.toFixed(4)}`
-  return `¥${amount.toFixed(2)}`
+  if (abs < 0.01) return `$${amount.toFixed(4)}`
+  if (abs < 0.1 && Math.abs(abs * 100 - Math.round(abs * 100)) > 1e-6) return `$${amount.toFixed(4)}`
+  return `$${amount.toFixed(2)}`
 }
 
 export function formatTokens(n: number | null | undefined): string {

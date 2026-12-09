@@ -161,7 +161,7 @@ test('observe delegation view shows routing, cache breakdown, payload sheet, and
   await expect(page.getByText('费用与缓存明细')).toBeVisible()
   await expect(page.getByText('balanced · 缓存粘性')).toBeVisible()
   await expect(page.getByText(/路由决策：按角色档位/)).toBeVisible()
-  await expect(page.getByText('-¥0.07')).toBeVisible()
+  await expect(page.getByText('-$0.07')).toBeVisible()
 
   // Inspect payload sheet via 看调用内容
   await page.getByRole('button', { name: '看调用内容' }).click()

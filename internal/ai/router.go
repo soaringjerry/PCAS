@@ -807,22 +807,27 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 	if err != nil {
 		return PoolStatus{}, err
 	}
+	masterKey := openRouterMasterKey(settings)
 	// Preserve existing key if editing the same provider with blank key,
-	// or inherit the saved OpenRouter master key when targeting OpenRouter.
+	// or inherit the live OpenRouter master key dynamically when targeting OpenRouter.
 	found := -1
 	for i, existing := range settings.Pool {
 		if existing.ID == p.ID {
 			found = i
-			if p.APIKey == "" && existing.BaseURL == p.BaseURL {
+			if p.APIKey == "" && existing.BaseURL == p.BaseURL && !(isOpenRouterURL(p.BaseURL) && masterKey != "") {
 				p.APIKey = existing.APIKey
 			}
 			break
 		}
 	}
-	if !p.Local && p.APIKey == "" && isOpenRouterURL(p.BaseURL) {
-		p.APIKey = openRouterSharedKey(settings)
+	if isOpenRouterURL(p.BaseURL) && masterKey != "" && p.APIKey == masterKey {
+		p.APIKey = ""
 	}
-	if !p.Local && p.APIKey == "" {
+	effectiveKey := p.APIKey
+	if effectiveKey == "" && isOpenRouterURL(p.BaseURL) {
+		effectiveKey = openRouterSharedKey(settings)
+	}
+	if !p.Local && effectiveKey == "" {
 		return PoolStatus{}, memory.ErrInvalid
 	}
 	if found >= 0 {

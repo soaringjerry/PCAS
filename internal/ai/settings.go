@@ -272,18 +272,24 @@ func (r *Registry) SaveConnection(role string, c Connection) error {
 	if err != nil {
 		return err
 	}
-	if c.APIKey == "" {
+	masterKey := openRouterMasterKey(settings)
+	if isOpenRouterURL(c.BaseURL) && masterKey != "" {
+		if c.APIKey == masterKey {
+			c.APIKey = ""
+		}
+	} else if c.APIKey == "" {
 		if p, ok := r.Get(roleID(role)); ok && p.BaseURL == c.BaseURL {
 			c.APIKey = p.apiKey
 			if !p.managed {
 				c.APIKey = os.Getenv(p.KeyEnv)
 			}
 		}
-		if c.APIKey == "" && isOpenRouterURL(c.BaseURL) {
-			c.APIKey = openRouterSharedKey(settings)
-		}
 	}
-	if c.APIKey == "" {
+	effectiveKey := c.APIKey
+	if effectiveKey == "" && isOpenRouterURL(c.BaseURL) {
+		effectiveKey = openRouterSharedKey(settings)
+	}
+	if effectiveKey == "" {
 		return memory.ErrInvalid
 	}
 	if role == "text" {

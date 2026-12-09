@@ -97,6 +97,7 @@ export function OpenAIConnection() {
   return <Fold title="按量计费接口" summary={summary} tone={error ? 'danger' : undefined}>
     <div className="stack-sm">
       <h3 className="fold-name">API 与向量接入</h3>
+      <p className="tiny muted">用于配置默认按量对话接口与语义搜索向量模型；如需添加 DeepSeek、Claude、Gemini、Ollama 等更多供应商，直接点本页上方「添加模型供应商」。</p>
       {error && <p className="form-error" role="alert">{error}</p>}
       {configuration && <>
         <ConnectionForm role="text" value={configuration.text} editable={configuration.editable} onSaved={refresh} />

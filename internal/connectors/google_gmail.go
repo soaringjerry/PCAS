@@ -14,14 +14,22 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
 const (
-	DefaultGmailQuery = "newer_than:30d -category:promotions -category:social"
+	DefaultGmailQuery               = "newer_than:30d -category:promotions -category:social"
+	DefaultGmailMaxResults          = 100
+	MaxGmailMaxResults              = 1000
+	DefaultGmailSyncIntervalMinutes = 15
+	MinGmailSyncIntervalMinutes     = 5
+	MaxGmailSyncIntervalMinutes     = 1440
+	MaxGmailAttachmentBytes         = 15 << 20
 
 	googleScopeEmail    = "https://www.googleapis.com/auth/userinfo.email"
 	googleScopeGmailRO  = "https://www.googleapis.com/auth/gmail.readonly"
@@ -38,6 +46,9 @@ var (
 	ErrGoogleNotConfigured = errors.New("google_oauth_not_configured")
 	ErrGoogleNotConnected  = errors.New("google_not_connected")
 	ErrGoogleInvalidState  = errors.New("google_invalid_oauth_state")
+	ErrGoogleSyncRunning   = errors.New("google_sync_already_running")
+
+	reReplyPrefix = regexp.MustCompile(`(?i)^\s*((re|fwd?|aw|sv|回复|答复|转发)\s*[:：]\s*)+`)
 )
 
 // GoogleSettingsPath returns the server-side 0600 file path storing Google OAuth
@@ -55,49 +66,183 @@ func GoogleSettingsPath() string {
 
 // GoogleConfigInput updates OAuth client credentials and Gmail sync preferences.
 type GoogleConfigInput struct {
-	ClientID         string `json:"clientId"`
-	ClientSecret     string `json:"clientSecret,omitempty"`
-	GmailQuery       string `json:"gmailQuery,omitempty"`
-	SyncCalendar     *bool  `json:"syncCalendar,omitempty"`
-	AutoCreateStudio *bool  `json:"autoCreateStudio,omitempty"`
+	ClientID            string   `json:"clientId"`
+	ClientSecret        string   `json:"clientSecret,omitempty"`
+	GmailQuery          string   `json:"gmailQuery,omitempty"`
+	MaxResults          *int     `json:"maxResults,omitempty"`
+	AutoSync            *bool    `json:"autoSync,omitempty"`
+	SyncIntervalMinutes *int     `json:"syncIntervalMinutes,omitempty"`
+	SyncAttachments     *bool    `json:"syncAttachments,omitempty"`
+	SyncCalendar        *bool    `json:"syncCalendar,omitempty"`
+	CalendarIDs         []string `json:"calendarIds,omitempty"`
+	AutoCreateStudio    *bool    `json:"autoCreateStudio,omitempty"`
+}
+
+// GoogleAccountSummary is a secret-free per-account summary returned in GoogleStatusView.
+type GoogleAccountSummary struct {
+	Email              string   `json:"email"`
+	Connected          bool     `json:"connected"`
+	Primary            bool     `json:"primary"`
+	Scopes             []string `json:"scopes,omitempty"`
+	LastSyncAt         string   `json:"lastSyncAt,omitempty"`
+	NextSyncAt         string   `json:"nextSyncAt,omitempty"`
+	LastSyncFetched    int      `json:"lastSyncFetched"`
+	LastSyncImported   int      `json:"lastSyncImported"`
+	LastSyncDuplicates int      `json:"lastSyncDuplicates"`
+	LastSyncFailed     int      `json:"lastSyncFailed"`
+	LastSyncDurationMs int64    `json:"lastSyncDurationMs"`
+	LastError          string   `json:"lastError,omitempty"`
 }
 
 // GoogleStatusView is the safe, secret-free view returned to the UI.
 type GoogleStatusView struct {
-	Configured       bool     `json:"configured"`
-	EnvConfigured    bool     `json:"envConfigured"`
-	ClientID         string   `json:"clientId,omitempty"`
-	SecretConfigured bool     `json:"secretConfigured"`
-	Connected        bool     `json:"connected"`
-	Email            string   `json:"email,omitempty"`
-	Scopes           []string `json:"scopes,omitempty"`
-	GmailQuery       string   `json:"gmailQuery"`
-	SyncCalendar     bool     `json:"syncCalendar"`
-	AutoCreateStudio bool     `json:"autoCreateStudio"`
-	LastSyncAt       string   `json:"lastSyncAt,omitempty"`
-	LastSyncImported int      `json:"lastSyncImported"`
-	LastError        string   `json:"lastError,omitempty"`
-	RedirectURI      string   `json:"redirectUri"`
+	Configured          bool                   `json:"configured"`
+	EnvConfigured       bool                   `json:"envConfigured"`
+	ClientID            string                 `json:"clientId,omitempty"`
+	SecretConfigured    bool                   `json:"secretConfigured"`
+	Connected           bool                   `json:"connected"`
+	Email               string                 `json:"email,omitempty"`
+	Scopes              []string               `json:"scopes,omitempty"`
+	GmailQuery          string                 `json:"gmailQuery"`
+	MaxResults          int                    `json:"maxResults"`
+	AutoSync            bool                   `json:"autoSync"`
+	SyncIntervalMinutes int                    `json:"syncIntervalMinutes"`
+	SyncAttachments     bool                   `json:"syncAttachments"`
+	SyncCalendar        bool                   `json:"syncCalendar"`
+	CalendarIDs         []string               `json:"calendarIds,omitempty"`
+	AutoCreateStudio    bool                   `json:"autoCreateStudio"`
+	LastSyncAt          string                 `json:"lastSyncAt,omitempty"`
+	NextSyncAt          string                 `json:"nextSyncAt,omitempty"`
+	LastSyncFetched     int                    `json:"lastSyncFetched"`
+	LastSyncImported    int                    `json:"lastSyncImported"`
+	LastSyncDuplicates  int                    `json:"lastSyncDuplicates"`
+	LastSyncFailed      int                    `json:"lastSyncFailed"`
+	LastSyncDurationMs  int64                  `json:"lastSyncDurationMs"`
+	LastError           string                 `json:"lastError,omitempty"`
+	RedirectURI         string                 `json:"redirectUri"`
+	Accounts            []GoogleAccountSummary `json:"accounts,omitempty"`
+}
+
+// GoogleSyncStats holds observability counters persisted after each Gmail sync.
+type GoogleSyncStats struct {
+	Fetched    int
+	Imported   int
+	Duplicates int
+	Failed     int
+	DurationMs int64
+	Error      string
+}
+
+// GmailSyncProgress represents live in-flight progress of a Gmail sync.
+type GmailSyncProgress struct {
+	Running       bool   `json:"running"`
+	AccountEmail  string `json:"accountEmail,omitempty"`
+	Phase         string `json:"phase,omitempty"`
+	Listed        int    `json:"listed"`
+	Skipped       int    `json:"skipped"`
+	Fetched       int    `json:"fetched"`
+	Imported      int    `json:"imported"`
+	Duplicates    int    `json:"duplicates"`
+	Attachments   int    `json:"attachments"`
+	Errors        int    `json:"errors"`
+	TotalEstimate int    `json:"totalEstimate"`
+	StartedAt     string `json:"startedAt,omitempty"`
+	UpdatedAt     string `json:"updatedAt,omitempty"`
+	Message       string `json:"message,omitempty"`
+}
+
+// DueGoogleAccount identifies a connected account that is due for background auto-sync.
+type DueGoogleAccount struct {
+	OwnerID string
+	Email   string
+}
+
+// GoogleAuthOptions customizes BeginAuth behavior.
+type GoogleAuthOptions struct {
+	IncludeCalendar bool
+	AddAccount      bool
 }
 
 type GoogleAccount struct {
-	Email            string    `json:"email,omitempty"`
-	AccessToken      string    `json:"access_token,omitempty"`
-	RefreshToken     string    `json:"refresh_token,omitempty"`
-	ExpiresAt        time.Time `json:"expires_at,omitempty"`
-	Scopes           []string  `json:"scopes,omitempty"`
-	GmailQuery       string    `json:"gmail_query,omitempty"`
-	SyncCalendar     bool      `json:"sync_calendar"`
-	AutoCreateStudio bool      `json:"auto_create_studio"`
-	LastSyncAt       string    `json:"last_sync_at,omitempty"`
-	LastSyncImported int       `json:"last_sync_imported"`
-	LastError        string    `json:"last_error,omitempty"`
+	Email               string    `json:"email,omitempty"`
+	AccessToken         string    `json:"access_token,omitempty"`
+	RefreshToken        string    `json:"refresh_token,omitempty"`
+	ExpiresAt           time.Time `json:"expires_at,omitempty"`
+	Scopes              []string  `json:"scopes,omitempty"`
+	GmailQuery          string    `json:"gmail_query,omitempty"`
+	MaxResults          int       `json:"max_results,omitempty"`
+	AutoSync            *bool     `json:"auto_sync,omitempty"`
+	SyncIntervalMinutes int       `json:"sync_interval_minutes,omitempty"`
+	SyncAttachments     *bool     `json:"sync_attachments,omitempty"`
+	SyncCalendar        bool      `json:"sync_calendar"`
+	CalendarIDs         []string  `json:"calendar_ids,omitempty"`
+	AutoCreateStudio    bool      `json:"auto_create_studio"`
+	LastSyncAt          string    `json:"last_sync_at,omitempty"`
+	NextSyncAt          time.Time `json:"next_sync_at,omitempty"`
+	LastSyncFetched     int       `json:"last_sync_fetched,omitempty"`
+	LastSyncImported    int       `json:"last_sync_imported"`
+	LastSyncDuplicates  int       `json:"last_sync_duplicates,omitempty"`
+	LastSyncFailed      int       `json:"last_sync_failed,omitempty"`
+	LastSyncDurationMs  int64     `json:"last_sync_duration_ms,omitempty"`
+	LastError           string    `json:"last_error,omitempty"`
+}
+
+func (a GoogleAccount) isConnected() bool {
+	return a.RefreshToken != "" || (a.AccessToken != "" && time.Now().Before(a.ExpiresAt))
+}
+
+func (a GoogleAccount) EffectiveMaxResults() int {
+	return ClampGmailMaxResults(a.MaxResults)
+}
+
+func (a GoogleAccount) EffectiveAutoSync() bool {
+	if a.AutoSync == nil {
+		return true
+	}
+	return *a.AutoSync
+}
+
+func (a GoogleAccount) EffectiveSyncIntervalMinutes() int {
+	return ClampGmailSyncInterval(a.SyncIntervalMinutes)
+}
+
+func (a GoogleAccount) EffectiveSyncAttachments() bool {
+	if a.SyncAttachments == nil {
+		return true
+	}
+	return *a.SyncAttachments
+}
+
+// ClampGmailMaxResults normalizes the requested batch size into [1, MaxGmailMaxResults].
+func ClampGmailMaxResults(v int) int {
+	if v <= 0 {
+		return DefaultGmailMaxResults
+	}
+	if v > MaxGmailMaxResults {
+		return MaxGmailMaxResults
+	}
+	return v
+}
+
+// ClampGmailSyncInterval normalizes auto-sync interval minutes into [5, 1440].
+func ClampGmailSyncInterval(v int) int {
+	if v <= 0 {
+		return DefaultGmailSyncIntervalMinutes
+	}
+	if v < MinGmailSyncIntervalMinutes {
+		return MinGmailSyncIntervalMinutes
+	}
+	if v > MaxGmailSyncIntervalMinutes {
+		return MaxGmailSyncIntervalMinutes
+	}
+	return v
 }
 
 type googleOAuthFile struct {
-	ClientID     string                   `json:"client_id,omitempty"`
-	ClientSecret string                   `json:"client_secret,omitempty"`
-	Accounts     map[string]GoogleAccount `json:"accounts,omitempty"`
+	ClientID      string                     `json:"client_id,omitempty"`
+	ClientSecret  string                     `json:"client_secret,omitempty"`
+	Accounts      map[string]GoogleAccount   `json:"accounts,omitempty"`
+	ExtraAccounts map[string][]GoogleAccount `json:"extra_accounts,omitempty"`
 }
 
 type pendingGoogleAuth struct {
@@ -105,6 +250,7 @@ type pendingGoogleAuth struct {
 	RedirectURI     string
 	CodeVerifier    string
 	IncludeCalendar bool
+	AddAccount      bool
 	ExpiresAt       time.Time
 }
 
@@ -121,9 +267,12 @@ type GoogleGmailManager struct {
 	GmailBase   string
 	CalBase     string
 
-	mu        sync.Mutex
-	refreshMu sync.Mutex
-	pending   map[string]pendingGoogleAuth
+	mu         sync.Mutex
+	refreshMu  sync.Mutex
+	pending    map[string]pendingGoogleAuth
+	progressMu sync.Mutex
+	progress   map[string]GmailSyncProgress
+	activeSync map[string]bool
 }
 
 func NewGoogleGmailManager(path string) *GoogleGmailManager {
@@ -132,7 +281,7 @@ func NewGoogleGmailManager(path string) *GoogleGmailManager {
 	}
 	return &GoogleGmailManager{
 		Path:        path,
-		HTTP:        &http.Client{Timeout: 25 * time.Second},
+		HTTP:        &http.Client{Timeout: 30 * time.Second},
 		AuthURL:     googleDefaultAuth,
 		TokenURL:    googleDefaultToken,
 		RevokeURL:   googleDefaultRevoke,
@@ -140,6 +289,8 @@ func NewGoogleGmailManager(path string) *GoogleGmailManager {
 		GmailBase:   googleDefaultGmail,
 		CalBase:     googleDefaultCal,
 		pending:     map[string]pendingGoogleAuth{},
+		progress:    map[string]GmailSyncProgress{},
+		activeSync:  map[string]bool{},
 	}
 }
 
@@ -147,7 +298,7 @@ func (m *GoogleGmailManager) httpClient() *http.Client {
 	if m.HTTP != nil {
 		return m.HTTP
 	}
-	return &http.Client{Timeout: 25 * time.Second}
+	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func (m *GoogleGmailManager) authURL() string {
@@ -193,7 +344,10 @@ func (m *GoogleGmailManager) calBase() string {
 }
 
 func (m *GoogleGmailManager) readFileLocked() (googleOAuthFile, error) {
-	f := googleOAuthFile{Accounts: map[string]GoogleAccount{}}
+	f := googleOAuthFile{
+		Accounts:      map[string]GoogleAccount{},
+		ExtraAccounts: map[string][]GoogleAccount{},
+	}
 	if m.Path == "" {
 		return f, nil
 	}
@@ -211,6 +365,9 @@ func (m *GoogleGmailManager) readFileLocked() (googleOAuthFile, error) {
 	}
 	if f.Accounts == nil {
 		f.Accounts = map[string]GoogleAccount{}
+	}
+	if f.ExtraAccounts == nil {
+		f.ExtraAccounts = map[string][]GoogleAccount{}
 	}
 	return f, nil
 }
@@ -272,6 +429,27 @@ func (m *GoogleGmailManager) resolveCredentialsLocked(f googleOAuthFile) (client
 	return cid, sec, false
 }
 
+func accountSummary(a GoogleAccount, primary bool) GoogleAccountSummary {
+	nextAt := ""
+	if !a.NextSyncAt.IsZero() {
+		nextAt = a.NextSyncAt.UTC().Format(time.RFC3339)
+	}
+	return GoogleAccountSummary{
+		Email:              a.Email,
+		Connected:          a.isConnected(),
+		Primary:            primary,
+		Scopes:             a.Scopes,
+		LastSyncAt:         a.LastSyncAt,
+		NextSyncAt:         nextAt,
+		LastSyncFetched:    a.LastSyncFetched,
+		LastSyncImported:   a.LastSyncImported,
+		LastSyncDuplicates: a.LastSyncDuplicates,
+		LastSyncFailed:     a.LastSyncFailed,
+		LastSyncDurationMs: a.LastSyncDurationMs,
+		LastError:          a.LastError,
+	}
+}
+
 func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, redirectURI string) GoogleStatusView {
 	cid, sec, fromEnv := m.resolveCredentialsLocked(f)
 	acc := f.Accounts[ownerID]
@@ -279,22 +457,49 @@ func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, r
 	if query == "" {
 		query = DefaultGmailQuery
 	}
-	connected := acc.RefreshToken != "" || (acc.AccessToken != "" && time.Now().Before(acc.ExpiresAt))
+	connected := acc.isConnected()
+	var accounts []GoogleAccountSummary
+	if connected || acc.Email != "" {
+		accounts = append(accounts, accountSummary(acc, true))
+	}
+	for _, extra := range f.ExtraAccounts[ownerID] {
+		if extra.isConnected() || extra.Email != "" {
+			if extra.isConnected() {
+				connected = true
+			}
+			accounts = append(accounts, accountSummary(extra, false))
+		}
+	}
+	nextSyncAt := ""
+	if !acc.NextSyncAt.IsZero() {
+		nextSyncAt = acc.NextSyncAt.UTC().Format(time.RFC3339)
+	}
 	return GoogleStatusView{
-		Configured:       cid != "" && sec != "",
-		EnvConfigured:    fromEnv,
-		ClientID:         cid,
-		SecretConfigured: sec != "",
-		Connected:        connected,
-		Email:            acc.Email,
-		Scopes:           acc.Scopes,
-		GmailQuery:       query,
-		SyncCalendar:     acc.SyncCalendar,
-		AutoCreateStudio: acc.AutoCreateStudio,
-		LastSyncAt:       acc.LastSyncAt,
-		LastSyncImported: acc.LastSyncImported,
-		LastError:        acc.LastError,
-		RedirectURI:      redirectURI,
+		Configured:          cid != "" && sec != "",
+		EnvConfigured:       fromEnv,
+		ClientID:            cid,
+		SecretConfigured:    sec != "",
+		Connected:           connected,
+		Email:               acc.Email,
+		Scopes:              acc.Scopes,
+		GmailQuery:          query,
+		MaxResults:          acc.EffectiveMaxResults(),
+		AutoSync:            acc.EffectiveAutoSync(),
+		SyncIntervalMinutes: acc.EffectiveSyncIntervalMinutes(),
+		SyncAttachments:     acc.EffectiveSyncAttachments(),
+		SyncCalendar:        acc.SyncCalendar,
+		CalendarIDs:         acc.CalendarIDs,
+		AutoCreateStudio:    acc.AutoCreateStudio,
+		LastSyncAt:          acc.LastSyncAt,
+		NextSyncAt:          nextSyncAt,
+		LastSyncFetched:     acc.LastSyncFetched,
+		LastSyncImported:    acc.LastSyncImported,
+		LastSyncDuplicates:  acc.LastSyncDuplicates,
+		LastSyncFailed:      acc.LastSyncFailed,
+		LastSyncDurationMs:  acc.LastSyncDurationMs,
+		LastError:           acc.LastError,
+		RedirectURI:         redirectURI,
+		Accounts:            accounts,
 	}
 }
 
@@ -323,17 +528,61 @@ func (m *GoogleGmailManager) SaveConfig(ownerID, redirectURI string, in GoogleCo
 	if strings.TrimSpace(in.ClientSecret) != "" {
 		f.ClientSecret = strings.TrimSpace(in.ClientSecret)
 	}
+	applyPrefs := func(acc *GoogleAccount) {
+		if strings.TrimSpace(in.GmailQuery) != "" {
+			acc.GmailQuery = strings.TrimSpace(in.GmailQuery)
+		}
+		if in.MaxResults != nil {
+			acc.MaxResults = ClampGmailMaxResults(*in.MaxResults)
+		}
+		if in.AutoSync != nil {
+			v := *in.AutoSync
+			acc.AutoSync = &v
+			if v && acc.isConnected() && acc.NextSyncAt.IsZero() {
+				acc.NextSyncAt = time.Now().UTC().Add(time.Duration(acc.EffectiveSyncIntervalMinutes()) * time.Minute)
+			}
+		}
+		if in.SyncIntervalMinutes != nil {
+			acc.SyncIntervalMinutes = ClampGmailSyncInterval(*in.SyncIntervalMinutes)
+			if acc.EffectiveAutoSync() && acc.isConnected() {
+				acc.NextSyncAt = time.Now().UTC().Add(time.Duration(acc.SyncIntervalMinutes) * time.Minute)
+			}
+		}
+		if in.SyncAttachments != nil {
+			v := *in.SyncAttachments
+			acc.SyncAttachments = &v
+		}
+		if in.SyncCalendar != nil {
+			acc.SyncCalendar = *in.SyncCalendar
+		}
+		if in.CalendarIDs != nil {
+			clean := make([]string, 0, len(in.CalendarIDs))
+			seen := map[string]bool{}
+			for _, id := range in.CalendarIDs {
+				id = strings.TrimSpace(id)
+				if id != "" && !seen[id] {
+					seen[id] = true
+					clean = append(clean, id)
+				}
+			}
+			acc.CalendarIDs = clean
+		}
+		if in.AutoCreateStudio != nil {
+			acc.AutoCreateStudio = *in.AutoCreateStudio
+		}
+	}
+
 	acc := f.Accounts[ownerID]
-	if strings.TrimSpace(in.GmailQuery) != "" {
-		acc.GmailQuery = strings.TrimSpace(in.GmailQuery)
-	}
-	if in.SyncCalendar != nil {
-		acc.SyncCalendar = *in.SyncCalendar
-	}
-	if in.AutoCreateStudio != nil {
-		acc.AutoCreateStudio = *in.AutoCreateStudio
-	}
+	applyPrefs(&acc)
 	f.Accounts[ownerID] = acc
+
+	if extras := f.ExtraAccounts[ownerID]; len(extras) > 0 {
+		for i := range extras {
+			applyPrefs(&extras[i])
+		}
+		f.ExtraAccounts[ownerID] = extras
+	}
+
 	if err := m.writeFileLocked(f); err != nil {
 		return GoogleStatusView{}, err
 	}
@@ -350,6 +599,11 @@ func randomURLToken(nBytes int) (string, error) {
 
 // BeginAuth creates a single-use PKCE + CSRF state and returns the Google consent URL.
 func (m *GoogleGmailManager) BeginAuth(ownerID, redirectURI string, includeCalendar bool) (string, string, error) {
+	return m.BeginAuthWithOptions(ownerID, redirectURI, GoogleAuthOptions{IncludeCalendar: includeCalendar})
+}
+
+// BeginAuthWithOptions creates a single-use PKCE + CSRF state with optional multi-account mode.
+func (m *GoogleGmailManager) BeginAuthWithOptions(ownerID, redirectURI string, opts GoogleAuthOptions) (string, string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f, err := m.readFileLocked()
@@ -372,8 +626,10 @@ func (m *GoogleGmailManager) BeginAuth(ownerID, redirectURI string, includeCalen
 	sum := sha256.Sum256([]byte(verifier))
 	challenge := base64.RawURLEncoding.EncodeToString(sum[:])
 
-	// Prune expired pending states and cap map size against unbounded growth.
 	now := time.Now()
+	if m.pending == nil {
+		m.pending = map[string]pendingGoogleAuth{}
+	}
 	for k, v := range m.pending {
 		if now.After(v.ExpiresAt) {
 			delete(m.pending, k)
@@ -396,12 +652,13 @@ func (m *GoogleGmailManager) BeginAuth(ownerID, redirectURI string, includeCalen
 		OwnerID:         ownerID,
 		RedirectURI:     redirectURI,
 		CodeVerifier:    verifier,
-		IncludeCalendar: includeCalendar,
+		IncludeCalendar: opts.IncludeCalendar,
+		AddAccount:      opts.AddAccount,
 		ExpiresAt:       now.Add(15 * time.Minute),
 	}
 
 	scopes := []string{googleScopeEmail, googleScopeGmailRO}
-	if includeCalendar {
+	if opts.IncludeCalendar {
 		scopes = append(scopes, googleScopeCalRO)
 	}
 	q := url.Values{}
@@ -410,7 +667,11 @@ func (m *GoogleGmailManager) BeginAuth(ownerID, redirectURI string, includeCalen
 	q.Set("response_type", "code")
 	q.Set("scope", strings.Join(scopes, " "))
 	q.Set("access_type", "offline")
-	q.Set("prompt", "consent")
+	if opts.AddAccount {
+		q.Set("prompt", "select_account consent")
+	} else {
+		q.Set("prompt", "consent")
+	}
 	q.Set("include_granted_scopes", "true")
 	q.Set("state", state)
 	q.Set("code_challenge", challenge)
@@ -486,6 +747,11 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 			hasCal = true
 		}
 	}
+	ttl := tok.ExpiresIn
+	if ttl <= 0 {
+		ttl = 3600
+	}
+	expiresAt := time.Now().Add(time.Duration(ttl) * time.Second)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -493,28 +759,86 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 	if err != nil {
 		return "", "", err
 	}
-	acc := f.Accounts[pend.OwnerID]
-	switchingAccount := emailAddr != "" && acc.Email != "" && !strings.EqualFold(acc.Email, emailAddr)
-	acc.Email = emailAddr
-	acc.AccessToken = tok.AccessToken
-	if tok.RefreshToken != "" {
-		acc.RefreshToken = tok.RefreshToken
-	} else if switchingAccount {
-		// Never keep the previous Google account's refresh token when switching accounts.
-		acc.RefreshToken = ""
+
+	primary := f.Accounts[pend.OwnerID]
+	addAsExtra := pend.AddAccount && primary.isConnected() && emailAddr != "" && !strings.EqualFold(primary.Email, emailAddr)
+
+	if addAsExtra {
+		extras := f.ExtraAccounts[pend.OwnerID]
+		idx := -1
+		for i := range extras {
+			if strings.EqualFold(extras[i].Email, emailAddr) {
+				idx = i
+				break
+			}
+		}
+		var extra GoogleAccount
+		if idx >= 0 {
+			extra = extras[idx]
+		} else {
+			// Inherit owner sync preferences from primary account.
+			extra.GmailQuery = primary.GmailQuery
+			extra.MaxResults = primary.MaxResults
+			extra.AutoSync = primary.AutoSync
+			extra.SyncIntervalMinutes = primary.SyncIntervalMinutes
+			extra.SyncAttachments = primary.SyncAttachments
+			extra.AutoCreateStudio = primary.AutoCreateStudio
+		}
+		extra.Email = emailAddr
+		extra.AccessToken = tok.AccessToken
+		if tok.RefreshToken != "" {
+			extra.RefreshToken = tok.RefreshToken
+		}
+		extra.ExpiresAt = expiresAt
+		extra.Scopes = scopes
+		extra.SyncCalendar = hasCal
+		if strings.TrimSpace(extra.GmailQuery) == "" {
+			extra.GmailQuery = DefaultGmailQuery
+		}
+		extra.LastError = ""
+		if extra.EffectiveAutoSync() {
+			extra.NextSyncAt = time.Now().UTC().Add(time.Duration(extra.EffectiveSyncIntervalMinutes()) * time.Minute)
+		}
+		if idx >= 0 {
+			extras[idx] = extra
+		} else {
+			extras = append(extras, extra)
+		}
+		f.ExtraAccounts[pend.OwnerID] = extras
+	} else {
+		switchingAccount := emailAddr != "" && primary.Email != "" && !strings.EqualFold(primary.Email, emailAddr)
+		primary.Email = emailAddr
+		primary.AccessToken = tok.AccessToken
+		if tok.RefreshToken != "" {
+			primary.RefreshToken = tok.RefreshToken
+		} else if switchingAccount {
+			// Never keep the previous Google account's refresh token when switching accounts.
+			primary.RefreshToken = ""
+		}
+		primary.ExpiresAt = expiresAt
+		primary.Scopes = scopes
+		primary.SyncCalendar = hasCal
+		if strings.TrimSpace(primary.GmailQuery) == "" {
+			primary.GmailQuery = DefaultGmailQuery
+		}
+		primary.LastError = ""
+		if primary.EffectiveAutoSync() {
+			primary.NextSyncAt = time.Now().UTC().Add(time.Duration(primary.EffectiveSyncIntervalMinutes()) * time.Minute)
+		}
+		f.Accounts[pend.OwnerID] = primary
+
+		// Deduplicate if the same email previously lived in ExtraAccounts.
+		if emailAddr != "" && len(f.ExtraAccounts[pend.OwnerID]) > 0 {
+			kept := f.ExtraAccounts[pend.OwnerID][:0]
+			for _, ex := range f.ExtraAccounts[pend.OwnerID] {
+				if !strings.EqualFold(ex.Email, emailAddr) {
+					kept = append(kept, ex)
+				}
+			}
+			f.ExtraAccounts[pend.OwnerID] = kept
+		}
 	}
-	ttl := tok.ExpiresIn
-	if ttl <= 0 {
-		ttl = 3600
-	}
-	acc.ExpiresAt = time.Now().Add(time.Duration(ttl) * time.Second)
-	acc.Scopes = scopes
-	acc.SyncCalendar = hasCal
-	if strings.TrimSpace(acc.GmailQuery) == "" {
-		acc.GmailQuery = DefaultGmailQuery
-	}
-	acc.LastError = ""
-	f.Accounts[pend.OwnerID] = acc
+
 	if err := m.writeFileLocked(f); err != nil {
 		return "", "", err
 	}
@@ -544,9 +868,28 @@ func (m *GoogleGmailManager) fetchUserEmail(ctx context.Context, accessToken str
 	return strings.TrimSpace(out.Email), nil
 }
 
-// ValidAccessToken returns a fresh Bearer access token, automatically refreshing via
-// refresh_token when near expiry.
+func findAccountLocked(f googleOAuthFile, ownerID, email string) (GoogleAccount, int, bool) {
+	primary := f.Accounts[ownerID]
+	email = strings.TrimSpace(email)
+	if email == "" || strings.EqualFold(primary.Email, email) {
+		return primary, -1, true
+	}
+	for i, ex := range f.ExtraAccounts[ownerID] {
+		if strings.EqualFold(ex.Email, email) {
+			return ex, i, true
+		}
+	}
+	return GoogleAccount{}, -1, false
+}
+
+// ValidAccessToken returns a fresh Bearer access token for the owner's primary account.
 func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID string) (string, GoogleAccount, error) {
+	return m.ValidAccessTokenForAccount(ctx, ownerID, "")
+}
+
+// ValidAccessTokenForAccount returns a fresh Bearer access token for the given account
+// (empty email selects the owner's primary connected account).
+func (m *GoogleGmailManager) ValidAccessTokenForAccount(ctx context.Context, ownerID, email string) (string, GoogleAccount, error) {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
 
@@ -556,11 +899,11 @@ func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID strin
 		m.mu.Unlock()
 		return "", GoogleAccount{}, err
 	}
-	acc := f.Accounts[ownerID]
+	acc, extraIdx, found := findAccountLocked(f, ownerID, email)
 	cid, sec, _ := m.resolveCredentialsLocked(f)
 	m.mu.Unlock()
 
-	if acc.AccessToken == "" && acc.RefreshToken == "" {
+	if !found || (acc.AccessToken == "" && acc.RefreshToken == "") {
 		return "", acc, ErrGoogleNotConnected
 	}
 	if acc.AccessToken != "" && time.Now().Add(90*time.Second).Before(acc.ExpiresAt) {
@@ -611,67 +954,253 @@ func (m *GoogleGmailManager) ValidAccessToken(ctx context.Context, ownerID strin
 	if err != nil {
 		return "", acc, err
 	}
-	acc = f.Accounts[ownerID]
-	// If the account was disconnected or switched while we were refreshing, do not resurrect old tokens.
-	if acc.RefreshToken == "" || acc.RefreshToken != origRefresh {
-		return "", acc, ErrGoogleNotConnected
+	cur, curIdx, curFound := findAccountLocked(f, ownerID, email)
+	if !curFound || cur.RefreshToken == "" || cur.RefreshToken != origRefresh {
+		return "", cur, ErrGoogleNotConnected
 	}
-	acc.AccessToken = refreshed.AccessToken
+	cur.AccessToken = refreshed.AccessToken
 	ttl := refreshed.ExpiresIn
 	if ttl <= 0 {
 		ttl = 3600
 	}
-	acc.ExpiresAt = time.Now().Add(time.Duration(ttl) * time.Second)
-	f.Accounts[ownerID] = acc
-	if err := m.writeFileLocked(f); err != nil {
-		return "", acc, err
+	cur.ExpiresAt = time.Now().Add(time.Duration(ttl) * time.Second)
+	if curIdx < 0 {
+		f.Accounts[ownerID] = cur
+	} else {
+		_ = extraIdx
+		f.ExtraAccounts[ownerID][curIdx] = cur
 	}
-	return acc.AccessToken, acc, nil
+	if err := m.writeFileLocked(f); err != nil {
+		return "", cur, err
+	}
+	return cur.AccessToken, cur, nil
 }
 
 // RecordSyncResult persists the last Gmail sync status for UI observability.
 func (m *GoogleGmailManager) RecordSyncResult(ownerID string, imported int, syncErr string) {
+	m.RecordAccountSyncStats(ownerID, "", GoogleSyncStats{
+		Imported: imported,
+		Error:    syncErr,
+	})
+}
+
+// RecordAccountSyncStats persists detailed sync metrics and schedules the next auto-sync.
+func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats GoogleSyncStats) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f, err := m.readFileLocked()
 	if err != nil {
 		return
 	}
-	acc := f.Accounts[ownerID]
-	acc.LastSyncAt = time.Now().UTC().Format(time.RFC3339)
-	acc.LastSyncImported = imported
-	acc.LastError = syncErr
-	f.Accounts[ownerID] = acc
+	acc, idx, found := findAccountLocked(f, ownerID, email)
+	if !found && email != "" {
+		return
+	}
+	now := time.Now().UTC()
+	acc.LastSyncAt = now.Format(time.RFC3339)
+	acc.LastSyncFetched = stats.Fetched
+	acc.LastSyncImported = stats.Imported
+	acc.LastSyncDuplicates = stats.Duplicates
+	acc.LastSyncFailed = stats.Failed
+	acc.LastSyncDurationMs = stats.DurationMs
+	acc.LastError = stats.Error
+	if acc.EffectiveAutoSync() && acc.isConnected() {
+		acc.NextSyncAt = now.Add(time.Duration(acc.EffectiveSyncIntervalMinutes()) * time.Minute)
+	}
+	if idx < 0 {
+		f.Accounts[ownerID] = acc
+	} else {
+		f.ExtraAccounts[ownerID][idx] = acc
+	}
 	_ = m.writeFileLocked(f)
 }
 
-// Disconnect revokes the Google token and removes stored tokens for ownerID
-// without touching already-imported memories or OAuth client configuration.
+// DueAutoSyncAccounts returns all connected accounts across owners whose auto-sync is due.
+func (m *GoogleGmailManager) DueAutoSyncAccounts(now time.Time) []DueGoogleAccount {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, err := m.readFileLocked()
+	if err != nil {
+		return nil
+	}
+	var due []DueGoogleAccount
+	check := func(ownerID string, acc GoogleAccount) {
+		if !acc.isConnected() || !acc.EffectiveAutoSync() {
+			return
+		}
+		if acc.NextSyncAt.IsZero() || !now.Before(acc.NextSyncAt) {
+			due = append(due, DueGoogleAccount{OwnerID: ownerID, Email: acc.Email})
+		}
+	}
+	for ownerID, acc := range f.Accounts {
+		check(ownerID, acc)
+	}
+	for ownerID, extras := range f.ExtraAccounts {
+		for _, acc := range extras {
+			check(ownerID, acc)
+		}
+	}
+	return due
+}
+
+// ConnectedAccountEmails returns all connected emails for ownerID (primary first).
+func (m *GoogleGmailManager) ConnectedAccountEmails(ownerID string) []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, err := m.readFileLocked()
+	if err != nil {
+		return nil
+	}
+	var out []string
+	if acc := f.Accounts[ownerID]; acc.isConnected() {
+		out = append(out, acc.Email)
+	}
+	for _, ex := range f.ExtraAccounts[ownerID] {
+		if ex.isConnected() {
+			out = append(out, ex.Email)
+		}
+	}
+	return out
+}
+
+// TryBeginSync acquires an exclusive sync slot for ownerID and initializes live progress.
+func (m *GoogleGmailManager) TryBeginSync(ownerID, accountEmail string) (func(), bool) {
+	m.progressMu.Lock()
+	defer m.progressMu.Unlock()
+	if m.activeSync == nil {
+		m.activeSync = map[string]bool{}
+	}
+	if m.progress == nil {
+		m.progress = map[string]GmailSyncProgress{}
+	}
+	if m.activeSync[ownerID] {
+		return nil, false
+	}
+	m.activeSync[ownerID] = true
+	now := time.Now().UTC().Format(time.RFC3339)
+	m.progress[ownerID] = GmailSyncProgress{
+		Running:      true,
+		AccountEmail: accountEmail,
+		Phase:        "listing",
+		StartedAt:    now,
+		UpdatedAt:    now,
+		Message:      "正在连接 Gmail 并扫描邮件列表…",
+	}
+	return func() {
+		m.progressMu.Lock()
+		delete(m.activeSync, ownerID)
+		p := m.progress[ownerID]
+		p.Running = false
+		p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+		m.progress[ownerID] = p
+		m.progressMu.Unlock()
+	}, true
+}
+
+// UpdateSyncProgress updates the in-memory live progress snapshot for ownerID.
+func (m *GoogleGmailManager) UpdateSyncProgress(ownerID string, fn func(*GmailSyncProgress)) {
+	m.progressMu.Lock()
+	defer m.progressMu.Unlock()
+	if m.progress == nil {
+		m.progress = map[string]GmailSyncProgress{}
+	}
+	p := m.progress[ownerID]
+	fn(&p)
+	p.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	m.progress[ownerID] = p
+}
+
+// GetSyncProgress returns the latest live progress snapshot for ownerID.
+func (m *GoogleGmailManager) GetSyncProgress(ownerID string) GmailSyncProgress {
+	m.progressMu.Lock()
+	defer m.progressMu.Unlock()
+	if m.progress == nil {
+		return GmailSyncProgress{}
+	}
+	return m.progress[ownerID]
+}
+
+// Disconnect revokes all stored Google tokens for ownerID without touching imported memories.
 func (m *GoogleGmailManager) Disconnect(ctx context.Context, ownerID string) error {
+	return m.DisconnectAccount(ctx, ownerID, "")
+}
+
+// DisconnectAccount revokes and removes either one specified account (when email != "")
+// or all accounts for ownerID (when email == "").
+func (m *GoogleGmailManager) DisconnectAccount(ctx context.Context, ownerID, email string) error {
+	email = strings.TrimSpace(email)
 	m.mu.Lock()
 	f, err := m.readFileLocked()
 	if err != nil {
 		m.mu.Unlock()
 		return err
 	}
-	acc := f.Accounts[ownerID]
-	tok := acc.RefreshToken
-	if tok == "" {
-		tok = acc.AccessToken
+	var tokensToRevoke []string
+	collectTok := func(a GoogleAccount) {
+		if a.RefreshToken != "" {
+			tokensToRevoke = append(tokensToRevoke, a.RefreshToken)
+		} else if a.AccessToken != "" {
+			tokensToRevoke = append(tokensToRevoke, a.AccessToken)
+		}
 	}
-	acc.AccessToken = ""
-	acc.RefreshToken = ""
-	acc.Email = ""
-	acc.Scopes = nil
-	acc.ExpiresAt = time.Time{}
-	acc.LastError = ""
-	f.Accounts[ownerID] = acc
+
+	if email == "" {
+		acc := f.Accounts[ownerID]
+		collectTok(acc)
+		acc.AccessToken = ""
+		acc.RefreshToken = ""
+		acc.Email = ""
+		acc.Scopes = nil
+		acc.ExpiresAt = time.Time{}
+		acc.NextSyncAt = time.Time{}
+		acc.LastError = ""
+		f.Accounts[ownerID] = acc
+
+		for _, ex := range f.ExtraAccounts[ownerID] {
+			collectTok(ex)
+		}
+		delete(f.ExtraAccounts, ownerID)
+	} else {
+		primary := f.Accounts[ownerID]
+		extras := f.ExtraAccounts[ownerID]
+		if strings.EqualFold(primary.Email, email) {
+			collectTok(primary)
+			if len(extras) > 0 {
+				promoted := extras[0]
+				if promoted.GmailQuery == "" {
+					promoted.GmailQuery = primary.GmailQuery
+				}
+				f.Accounts[ownerID] = promoted
+				f.ExtraAccounts[ownerID] = extras[1:]
+			} else {
+				primary.AccessToken = ""
+				primary.RefreshToken = ""
+				primary.Email = ""
+				primary.Scopes = nil
+				primary.ExpiresAt = time.Time{}
+				primary.NextSyncAt = time.Time{}
+				primary.LastError = ""
+				f.Accounts[ownerID] = primary
+			}
+		} else {
+			kept := make([]GoogleAccount, 0, len(extras))
+			for _, ex := range extras {
+				if strings.EqualFold(ex.Email, email) {
+					collectTok(ex)
+					continue
+				}
+				kept = append(kept, ex)
+			}
+			f.ExtraAccounts[ownerID] = kept
+		}
+	}
 	err = m.writeFileLocked(f)
 	m.mu.Unlock()
 	if err != nil {
 		return err
 	}
-	if tok != "" {
+
+	for _, tok := range tokensToRevoke {
 		form := url.Values{}
 		form.Set("token", tok)
 		req, rerr := http.NewRequestWithContext(ctx, http.MethodPost, m.revokeURL(), strings.NewReader(form.Encode()))
@@ -686,8 +1215,43 @@ func (m *GoogleGmailManager) Disconnect(ctx context.Context, ownerID string) err
 }
 
 // -----------------------------------------------------------------------------
-// Gmail REST API v1 Message Fetcher
+// Gmail REST API v1 Message Fetcher (Paginated, Pre-Deduped, Resilient)
 // -----------------------------------------------------------------------------
+
+// GmailAttachmentRef describes a downloadable Gmail MIME attachment part.
+type GmailAttachmentRef struct {
+	MessageID    string `json:"messageId"`
+	AttachmentID string `json:"attachmentId"`
+	Filename     string `json:"filename"`
+	MimeType     string `json:"mimeType"`
+	Size         int    `json:"size"`
+}
+
+// GmailFetchOptions configures paginated, incremental Gmail retrieval.
+type GmailFetchOptions struct {
+	Query          string
+	MaxResults     int
+	PageToken      string
+	AccountEmail   string
+	SkipIDs        map[string]bool
+	FilterExisting func(ctx context.Context, externalIDs []string) (map[string]bool, error)
+	OnProgress     func(phase string, listed, skipped, fetched, errs, totalEstimate int)
+}
+
+// GmailFetchResult reports both newly fetched emails and pagination/dedup/error counters.
+type GmailFetchResult struct {
+	Emails             []ParsedEmail
+	Records            []Record
+	Attachments        map[string][]GmailAttachmentRef
+	ListedIDs          []string
+	TotalListed        int
+	SkippedExisting    int
+	FetchErrors        int
+	NextPageToken      string
+	HasMore            bool
+	ResultSizeEstimate int
+	Gaps               []string
+}
 
 type gmailMessagePart struct {
 	MimeType string `json:"mimeType"`
@@ -697,7 +1261,9 @@ type gmailMessagePart struct {
 		Value string `json:"value"`
 	} `json:"headers"`
 	Body struct {
-		Data string `json:"data"`
+		AttachmentID string `json:"attachmentId"`
+		Size         int    `json:"size"`
+		Data         string `json:"data"`
 	} `json:"body"`
 	Parts []gmailMessagePart `json:"parts"`
 }
@@ -710,53 +1276,191 @@ type gmailMessageResp struct {
 	Payload      gmailMessagePart `json:"payload"`
 }
 
+func (m *GoogleGmailManager) doGoogleGetWithRetry(ctx context.Context, accessToken, rawURL string, maxBytes int64) ([]byte, int, error) {
+	backoffs := []time.Duration{300 * time.Millisecond, 900 * time.Millisecond}
+	var lastStatus int
+	var lastErr error
+	for attempt := 0; attempt <= len(backoffs); attempt++ {
+		if attempt > 0 {
+			timer := time.NewTimer(backoffs[attempt-1])
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return nil, lastStatus, ctx.Err()
+			case <-timer.C:
+			}
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, 0, err
+		}
+		req.Header.Set("Authorization", "Bearer "+accessToken)
+		resp, err := m.httpClient().Do(req)
+		if err != nil {
+			lastErr = err
+			continue
+		}
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBytes))
+		_ = resp.Body.Close()
+		lastStatus = resp.StatusCode
+		if rerr != nil {
+			lastErr = rerr
+			continue
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return body, resp.StatusCode, nil
+		}
+		lastErr = fmt.Errorf("google_api_status_%d", resp.StatusCode)
+		if resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode < 500 {
+			return body, resp.StatusCode, lastErr
+		}
+	}
+	return nil, lastStatus, lastErr
+}
+
 // FetchGmailMessages reads matching messages from Gmail REST API v1 and converts
 // each into a structured ParsedEmail and canonical connector Record.
 func (m *GoogleGmailManager) FetchGmailMessages(ctx context.Context, accessToken, query string, maxResults int) ([]ParsedEmail, []Record, error) {
-	if strings.TrimSpace(query) == "" {
+	res, err := m.FetchGmailMessagesPaged(ctx, accessToken, GmailFetchOptions{
+		Query:      query,
+		MaxResults: maxResults,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	return res.Emails, res.Records, nil
+}
+
+// FetchGmailMessagesPaged paginates Gmail list API via nextPageToken up to MaxResults (up to 1000),
+// pre-filters already-imported message IDs to skip redundant format=full calls, fetches new emails
+// concurrently with retry, and tracks every fetch error transparently.
+func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, accessToken string, opts GmailFetchOptions) (GmailFetchResult, error) {
+	query := strings.TrimSpace(opts.Query)
+	if query == "" {
 		query = DefaultGmailQuery
 	}
-	if maxResults <= 0 || maxResults > 100 {
-		maxResults = 25
+	limit := ClampGmailMaxResults(opts.MaxResults)
+	notify := func(phase string, listed, skipped, fetched, errs, est int) {
+		if opts.OnProgress != nil {
+			opts.OnProgress(phase, listed, skipped, fetched, errs, est)
+		}
 	}
 
-	listURL := fmt.Sprintf("%s/gmail/v1/users/me/messages?maxResults=%d&q=%s",
-		m.gmailBase(), maxResults, url.QueryEscape(query))
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, listURL, nil)
-	if err != nil {
-		return nil, nil, err
+	type msgStub struct {
+		ID       string `json:"id"`
+		ThreadID string `json:"threadId"`
 	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return nil, nil, err
+	var stubs []msgStub
+	seenStub := map[string]bool{}
+	pageToken := strings.TrimSpace(opts.PageToken)
+	resultEstimate := 0
+
+	for len(stubs) < limit {
+		remaining := limit - len(stubs)
+		perPage := 100
+		if remaining < perPage {
+			perPage = remaining
+		}
+		listURL := fmt.Sprintf("%s/gmail/v1/users/me/messages?maxResults=%d&q=%s",
+			m.gmailBase(), perPage, url.QueryEscape(query))
+		if pageToken != "" {
+			listURL += "&pageToken=" + url.QueryEscape(pageToken)
+		}
+		body, status, err := m.doGoogleGetWithRetry(ctx, accessToken, listURL, 4<<20)
+		if err != nil {
+			if status > 0 {
+				return GmailFetchResult{}, fmt.Errorf("gmail_list_failed: status=%d", status)
+			}
+			return GmailFetchResult{}, err
+		}
+		var page struct {
+			Messages           []msgStub `json:"messages"`
+			NextPageToken      string    `json:"nextPageToken"`
+			ResultSizeEstimate int       `json:"resultSizeEstimate"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return GmailFetchResult{}, err
+		}
+		if resultEstimate == 0 && page.ResultSizeEstimate > 0 {
+			resultEstimate = page.ResultSizeEstimate
+		}
+		for _, st := range page.Messages {
+			if st.ID == "" || seenStub[st.ID] {
+				continue
+			}
+			seenStub[st.ID] = true
+			stubs = append(stubs, st)
+			if len(stubs) >= limit {
+				break
+			}
+		}
+		pageToken = strings.TrimSpace(page.NextPageToken)
+		notify("listing", len(stubs), 0, 0, 0, resultEstimate)
+		if pageToken == "" || len(page.Messages) == 0 {
+			break
+		}
 	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, nil, fmt.Errorf("gmail_list_failed: status=%d", resp.StatusCode)
+
+	out := GmailFetchResult{
+		Attachments:        map[string][]GmailAttachmentRef{},
+		ListedIDs:          make([]string, 0, len(stubs)),
+		TotalListed:        len(stubs),
+		NextPageToken:      pageToken,
+		HasMore:            pageToken != "",
+		ResultSizeEstimate: resultEstimate,
 	}
-	var list struct {
-		Messages []struct {
-			ID       string `json:"id"`
-			ThreadID string `json:"threadId"`
-		} `json:"messages"`
+	if len(stubs) == 0 {
+		return out, nil
 	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&list); err != nil {
-		return nil, nil, err
+
+	for _, st := range stubs {
+		out.ListedIDs = append(out.ListedIDs, "gmail:"+st.ID)
+	}
+
+	skipSet := map[string]bool{}
+	for k, v := range opts.SkipIDs {
+		if v {
+			skipSet[k] = true
+		}
+	}
+	if opts.FilterExisting != nil {
+		notify("deduping", len(stubs), 0, 0, 0, resultEstimate)
+		if existing, err := opts.FilterExisting(ctx, out.ListedIDs); err == nil {
+			for k, v := range existing {
+				if v {
+					skipSet[k] = true
+				}
+			}
+		}
+	}
+
+	toFetch := make([]msgStub, 0, len(stubs))
+	for _, st := range stubs {
+		if skipSet["gmail:"+st.ID] {
+			out.SkippedExisting++
+			continue
+		}
+		toFetch = append(toFetch, st)
+	}
+	notify("fetching", len(stubs), out.SkippedExisting, 0, 0, resultEstimate)
+	if len(toFetch) == 0 {
+		return out, nil
 	}
 
 	type fetchedItem struct {
-		ok     bool
-		parsed ParsedEmail
-		rec    Record
+		ok          bool
+		errMsg      string
+		parsed      ParsedEmail
+		rec         Record
+		attachments []GmailAttachmentRef
 	}
-	results := make([]fetchedItem, len(list.Messages))
-	sem := make(chan struct{}, 5)
+	results := make([]fetchedItem, len(toFetch))
+	sem := make(chan struct{}, 6)
 	var wg sync.WaitGroup
-	for i, stub := range list.Messages {
-		if stub.ID == "" {
-			continue
-		}
+	var fetchedCount atomic.Int64
+	var errCount atomic.Int64
+
+	for i, stub := range toFetch {
 		wg.Add(1)
 		go func(idx int, msgID string) {
 			defer wg.Done()
@@ -764,42 +1468,131 @@ func (m *GoogleGmailManager) FetchGmailMessages(ctx context.Context, accessToken
 			case sem <- struct{}{}:
 				defer func() { <-sem }()
 			case <-ctx.Done():
+				results[idx] = fetchedItem{errMsg: fmt.Sprintf("gmail %s: cancelled", msgID)}
+				errCount.Add(1)
 				return
 			}
 			msgURL := fmt.Sprintf("%s/gmail/v1/users/me/messages/%s?format=full", m.gmailBase(), url.PathEscape(msgID))
-			mReq, err := http.NewRequestWithContext(ctx, http.MethodGet, msgURL, nil)
+			body, status, err := m.doGoogleGetWithRetry(ctx, accessToken, msgURL, 8<<20)
 			if err != nil {
-				return
-			}
-			mReq.Header.Set("Authorization", "Bearer "+accessToken)
-			mResp, err := m.httpClient().Do(mReq)
-			if err != nil {
+				ec := int(errCount.Add(1))
+				if status > 0 {
+					results[idx] = fetchedItem{errMsg: fmt.Sprintf("gmail %s: http %d", msgID, status)}
+				} else {
+					results[idx] = fetchedItem{errMsg: fmt.Sprintf("gmail %s: %v", msgID, err)}
+				}
+				notify("fetching", len(stubs), out.SkippedExisting, int(fetchedCount.Load()), ec, resultEstimate)
 				return
 			}
 			var gm gmailMessageResp
-			decErr := json.NewDecoder(io.LimitReader(mResp.Body, 4<<20)).Decode(&gm)
-			_ = mResp.Body.Close()
-			if mResp.StatusCode < 200 || mResp.StatusCode >= 300 || decErr != nil {
+			if err := json.Unmarshal(body, &gm); err != nil {
+				ec := int(errCount.Add(1))
+				results[idx] = fetchedItem{errMsg: fmt.Sprintf("gmail %s: decode failed", msgID)}
+				notify("fetching", len(stubs), out.SkippedExisting, int(fetchedCount.Load()), ec, resultEstimate)
 				return
 			}
-			parsed, rec := gmailRespToParsed(gm)
-			results[idx] = fetchedItem{ok: true, parsed: parsed, rec: rec}
+			parsed, rec, atts := gmailRespToParsedWithAccount(gm, opts.AccountEmail)
+			results[idx] = fetchedItem{ok: true, parsed: parsed, rec: rec, attachments: atts}
+			fc := int(fetchedCount.Add(1))
+			if fc == len(toFetch) || fc%5 == 0 {
+				notify("fetching", len(stubs), out.SkippedExisting, fc, int(errCount.Load()), resultEstimate)
+			}
 		}(i, stub.ID)
 	}
 	wg.Wait()
 
-	emails := make([]ParsedEmail, 0, len(results))
-	records := make([]Record, 0, len(results))
+	out.Emails = make([]ParsedEmail, 0, len(results))
+	out.Records = make([]Record, 0, len(results))
 	for _, r := range results {
 		if r.ok {
-			emails = append(emails, r.parsed)
-			records = append(records, r.rec)
+			out.Emails = append(out.Emails, r.parsed)
+			out.Records = append(out.Records, r.rec)
+			if len(r.attachments) > 0 {
+				out.Attachments[r.rec.ID] = r.attachments
+			}
+		} else if r.errMsg != "" {
+			out.FetchErrors++
+			if len(out.Gaps) < 20 {
+				out.Gaps = append(out.Gaps, r.errMsg)
+			}
 		}
 	}
-	return emails, records, nil
+	if out.FetchErrors > 20 {
+		out.Gaps = append(out.Gaps, fmt.Sprintf("...and %d more message fetch errors", out.FetchErrors-20))
+	}
+	return out, nil
+}
+
+// FetchGmailAttachment downloads a single Gmail attachment payload (bounded to MaxGmailAttachmentBytes).
+func (m *GoogleGmailManager) FetchGmailAttachment(ctx context.Context, accessToken, msgID, attachmentID string) ([]byte, error) {
+	if strings.TrimSpace(msgID) == "" || strings.TrimSpace(attachmentID) == "" {
+		return nil, errors.New("gmail_attachment_invalid_id")
+	}
+	attURL := fmt.Sprintf("%s/gmail/v1/users/me/messages/%s/attachments/%s",
+		m.gmailBase(), url.PathEscape(msgID), url.PathEscape(attachmentID))
+	// Base64 expands raw bytes by ~4/3, so cap JSON response around 21 MiB.
+	body, status, err := m.doGoogleGetWithRetry(ctx, accessToken, attURL, 21<<20)
+	if err != nil {
+		if status > 0 {
+			return nil, fmt.Errorf("gmail_attachment_failed: status=%d", status)
+		}
+		return nil, err
+	}
+	var payload struct {
+		Size int    `json:"size"`
+		Data string `json:"data"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return nil, err
+	}
+	if payload.Data == "" {
+		return nil, errors.New("gmail_attachment_empty")
+	}
+	raw, err := decodeGmailBase64Bytes(payload.Data)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) > MaxGmailAttachmentBytes {
+		return nil, fmt.Errorf("gmail_attachment_too_large: %d bytes", len(raw))
+	}
+	return raw, nil
+}
+
+// IsSupportedGmailAttachment returns true when the attachment can be parsed into memories
+// (PDF, images, audio, calendar ICS, or plain/markdown/CSV documents).
+func IsSupportedGmailAttachment(filename, mimeType string) bool {
+	mt := strings.ToLower(strings.TrimSpace(strings.Split(mimeType, ";")[0]))
+	ext := strings.ToLower(filepath.Ext(strings.TrimSpace(filename)))
+	switch {
+	case mt == "application/pdf" || ext == ".pdf":
+		return true
+	case strings.HasPrefix(mt, "image/") || ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".gif":
+		return true
+	case strings.HasPrefix(mt, "audio/") || ext == ".mp3" || ext == ".wav" || ext == ".m4a" || ext == ".ogg" || ext == ".webm" || ext == ".aac" || ext == ".flac":
+		return true
+	case mt == "text/calendar" || ext == ".ics":
+		return true
+	case mt == "text/plain" || mt == "text/markdown" || mt == "text/csv" || ext == ".txt" || ext == ".md" || ext == ".csv":
+		return true
+	default:
+		return false
+	}
+}
+
+func cleanSubjectForEpisode(subject string) string {
+	s := strings.TrimSpace(reReplyPrefix.ReplaceAllString(strings.TrimSpace(subject), ""))
+	if s == "" {
+		return strings.TrimSpace(subject)
+	}
+	return s
 }
 
 func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
+	parsed, rec, _ := gmailRespToParsedWithAccount(gm, "")
+	return parsed, rec
+}
+
+func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (ParsedEmail, Record, []GmailAttachmentRef) {
 	header := func(name string) string {
 		for _, h := range gm.Payload.Headers {
 			if strings.EqualFold(h.Name, name) {
@@ -814,32 +1607,57 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 	}
 	from := header("From")
 	to := header("To")
-	sentAt := time.Now().UTC()
+
+	var sentAt time.Time
 	if rawDate := header("Date"); rawDate != "" {
 		if parsedDate, err := mail.ParseDate(rawDate); err == nil {
 			sentAt = parsedDate.UTC()
 		}
-	} else if ms, err := strconv.ParseInt(strings.TrimSpace(gm.InternalDate), 10, 64); err == nil && ms > 0 {
-		sentAt = time.UnixMilli(ms).UTC()
+	}
+	if sentAt.IsZero() {
+		if ms, err := strconv.ParseInt(strings.TrimSpace(gm.InternalDate), 10, 64); err == nil && ms > 0 {
+			sentAt = time.UnixMilli(ms).UTC()
+		}
+	}
+	if sentAt.IsZero() {
+		sentAt = time.Now().UTC()
 	}
 
-	var plainText, htmlText string
+	var plainParts []string
+	var htmlParts []string
 	var attachments []string
+	var attRefs []GmailAttachmentRef
+	var unsupportedAtts []string
+
 	var walk func(part gmailMessagePart)
 	walk = func(part gmailMessagePart) {
 		if part.Filename != "" {
 			attachments = append(attachments, part.Filename)
+			if part.Body.AttachmentID != "" {
+				if part.Body.Size > MaxGmailAttachmentBytes {
+					unsupportedAtts = append(unsupportedAtts, fmt.Sprintf("%s (exceeds 15MB)", part.Filename))
+				} else if IsSupportedGmailAttachment(part.Filename, part.MimeType) {
+					attRefs = append(attRefs, GmailAttachmentRef{
+						MessageID:    gm.ID,
+						AttachmentID: part.Body.AttachmentID,
+						Filename:     part.Filename,
+						MimeType:     part.MimeType,
+						Size:         part.Body.Size,
+					})
+				} else {
+					unsupportedAtts = append(unsupportedAtts, part.Filename)
+				}
+			}
 		}
-		if part.Body.Data != "" {
+		if part.Body.Data != "" && part.Filename == "" {
 			if decoded, err := decodeGmailBase64(part.Body.Data); err == nil {
-				switch strings.ToLower(part.MimeType) {
-				case "text/plain", "":
-					if plainText == "" {
-						plainText = decoded
-					}
-				case "text/html":
-					if htmlText == "" {
-						htmlText = decoded
+				trimmed := strings.TrimSpace(decoded)
+				if trimmed != "" {
+					switch strings.ToLower(strings.TrimSpace(strings.Split(part.MimeType, ";")[0])) {
+					case "text/plain", "":
+						plainParts = append(plainParts, trimmed)
+					case "text/html":
+						htmlParts = append(htmlParts, trimmed)
 					}
 				}
 			}
@@ -850,9 +1668,9 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 	}
 	walk(gm.Payload)
 
-	bodyText := strings.TrimSpace(plainText)
-	if bodyText == "" && htmlText != "" {
-		bodyText = stripHTMLClean(htmlText)
+	bodyText := strings.TrimSpace(strings.Join(plainParts, "\n\n"))
+	if bodyText == "" && len(htmlParts) > 0 {
+		bodyText = stripHTMLClean(strings.Join(htmlParts, "\n"))
 	}
 	if bodyText == "" {
 		bodyText = strings.TrimSpace(gm.Snippet)
@@ -887,23 +1705,40 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 	formatted.WriteString("\n")
 	formatted.WriteString(bodyText)
 
-	rec := Record{
-		ID:             "gmail:" + gm.ID,
-		Title:          subject,
-		Text:           formatted.String(),
-		MediaType:      "message/rfc822",
-		ExpressedAt:    &sentAt,
-		ConversationID: "gmail-thread:" + gm.ThreadID,
-		Role:           "email",
+	convID := ""
+	episodeKey := ""
+	if strings.TrimSpace(gm.ThreadID) != "" {
+		convID = "gmail-thread:" + gm.ThreadID
+		episodeKey = convID
 	}
-	return parsed, rec
+	rec := Record{
+		ID:                 "gmail:" + gm.ID,
+		Title:              subject,
+		Text:               formatted.String(),
+		MediaType:          "message/rfc822",
+		ExpressedAt:        &sentAt,
+		ConversationID:     convID,
+		Role:               "email",
+		Branch:             strings.TrimSpace(accountEmail),
+		EpisodeKey:         episodeKey,
+		EpisodeTitle:       cleanSubjectForEpisode(subject),
+		MissingAttachments: unsupportedAtts,
+	}
+	return parsed, rec, attRefs
+}
+
+func decodeGmailBase64Bytes(data string) ([]byte, error) {
+	if b, err := base64.RawURLEncoding.DecodeString(data); err == nil {
+		return b, nil
+	}
+	if b, err := base64.URLEncoding.DecodeString(data); err == nil {
+		return b, nil
+	}
+	return base64.StdEncoding.DecodeString(data)
 }
 
 func decodeGmailBase64(data string) (string, error) {
-	if b, err := base64.RawURLEncoding.DecodeString(data); err == nil {
-		return string(b), nil
-	}
-	b, err := base64.URLEncoding.DecodeString(data)
+	b, err := decodeGmailBase64Bytes(data)
 	if err != nil {
 		return "", err
 	}
@@ -911,111 +1746,231 @@ func decodeGmailBase64(data string) (string, error) {
 }
 
 // -----------------------------------------------------------------------------
-// Google Calendar REST API v3 Event Fetcher (Optional 1-Click Sync)
+// Google Calendar REST API v3 Event Fetcher (Multi-Calendar + Paginated)
 // -----------------------------------------------------------------------------
+
+// GoogleCalendarInfo describes one calendar from the user's Google Calendar list.
+type GoogleCalendarInfo struct {
+	ID              string `json:"id"`
+	Summary         string `json:"summary"`
+	Description     string `json:"description,omitempty"`
+	Primary         bool   `json:"primary"`
+	BackgroundColor string `json:"backgroundColor,omitempty"`
+	AccessRole      string `json:"accessRole,omitempty"`
+	TimeZone        string `json:"timeZone,omitempty"`
+	Selected        bool   `json:"selected"`
+}
+
+// ListGoogleCalendars lists all calendars visible to the authorized Google account.
+func (m *GoogleGmailManager) ListGoogleCalendars(ctx context.Context, accessToken string) ([]GoogleCalendarInfo, error) {
+	var all []GoogleCalendarInfo
+	pageToken := ""
+	for page := 0; page < 5; page++ {
+		calListURL := fmt.Sprintf("%s/calendar/v3/users/me/calendarList?maxResults=100", m.calBase())
+		if pageToken != "" {
+			calListURL += "&pageToken=" + url.QueryEscape(pageToken)
+		}
+		body, status, err := m.doGoogleGetWithRetry(ctx, accessToken, calListURL, 4<<20)
+		if err != nil {
+			if status > 0 {
+				return nil, fmt.Errorf("google_calendar_list_failed: status=%d", status)
+			}
+			return nil, err
+		}
+		var payload struct {
+			NextPageToken string `json:"nextPageToken"`
+			Items         []struct {
+				ID              string `json:"id"`
+				Summary         string `json:"summary"`
+				Description     string `json:"description"`
+				Primary         bool   `json:"primary"`
+				BackgroundColor string `json:"backgroundColor"`
+				AccessRole      string `json:"accessRole"`
+				TimeZone        string `json:"timeZone"`
+				Hidden          bool   `json:"hidden"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(body, &payload); err != nil {
+			return nil, err
+		}
+		for _, it := range payload.Items {
+			if it.ID == "" || it.Hidden {
+				continue
+			}
+			summary := strings.TrimSpace(it.Summary)
+			if summary == "" {
+				summary = it.ID
+			}
+			all = append(all, GoogleCalendarInfo{
+				ID:              it.ID,
+				Summary:         summary,
+				Description:     strings.TrimSpace(it.Description),
+				Primary:         it.Primary,
+				BackgroundColor: it.BackgroundColor,
+				AccessRole:      it.AccessRole,
+				TimeZone:        it.TimeZone,
+			})
+		}
+		pageToken = strings.TrimSpace(payload.NextPageToken)
+		if pageToken == "" {
+			break
+		}
+	}
+	return all, nil
+}
 
 // FetchGoogleCalendarEvents reads upcoming events from the user's primary Google Calendar.
 func (m *GoogleGmailManager) FetchGoogleCalendarEvents(ctx context.Context, accessToken string, days int) ([]CalendarEvent, error) {
-	if days <= 0 || days > 90 {
-		days = 30
+	return m.FetchGoogleCalendarEventsForCalendars(ctx, accessToken, nil, days)
+}
+
+// FetchGoogleCalendarEventsForCalendars reads upcoming events across one or more Google Calendars
+// with full nextPageToken pagination.
+func (m *GoogleGmailManager) FetchGoogleCalendarEventsForCalendars(ctx context.Context, accessToken string, calendarIDs []string, days int) ([]CalendarEvent, error) {
+	if days <= 0 {
+		days = 60
 	}
+	if days > 180 {
+		days = 180
+	}
+	targets := make([]string, 0, len(calendarIDs))
+	seenCal := map[string]bool{}
+	for _, cid := range calendarIDs {
+		cid = strings.TrimSpace(cid)
+		if cid != "" && !seenCal[cid] {
+			seenCal[cid] = true
+			targets = append(targets, cid)
+		}
+	}
+	if len(targets) == 0 {
+		targets = []string{"primary"}
+	}
+
 	now := time.Now().UTC()
-	timeMin := now.Add(-24 * time.Hour).Format(time.RFC3339)
+	timeMin := now.Add(-7 * 24 * time.Hour).Format(time.RFC3339)
 	timeMax := now.Add(time.Duration(days) * 24 * time.Hour).Format(time.RFC3339)
-	calURL := fmt.Sprintf("%s/calendar/v3/calendars/primary/events?singleEvents=true&orderBy=startTime&maxResults=100&timeMin=%s&timeMax=%s",
-		m.calBase(), url.QueryEscape(timeMin), url.QueryEscape(timeMax))
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, calURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := m.httpClient().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("google_calendar_failed: status=%d", resp.StatusCode)
-	}
-	var payload struct {
-		Items []struct {
-			ID          string `json:"id"`
-			Summary     string `json:"summary"`
-			Location    string `json:"location"`
-			Description string `json:"description"`
-			Status      string `json:"status"`
-			Start       struct {
-				DateTime string `json:"dateTime"`
-				Date     string `json:"date"`
-			} `json:"start"`
-			End struct {
-				DateTime string `json:"dateTime"`
-				Date     string `json:"date"`
-			} `json:"end"`
-		} `json:"items"`
-	}
-	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&payload); err != nil {
-		return nil, err
-	}
+	var allEvents []CalendarEvent
+	var firstErr error
+	succeeded := 0
 
-	events := make([]CalendarEvent, 0, len(payload.Items))
-	for _, it := range payload.Items {
-		if it.ID == "" {
-			continue
-		}
-		var startT, endT time.Time
-		allDay := false
-		if it.Start.DateTime != "" {
-			t, err := time.Parse(time.RFC3339, it.Start.DateTime)
+	for _, calID := range targets {
+		pageToken := ""
+		calOK := false
+		for page := 0; page < 5; page++ {
+			calURL := fmt.Sprintf("%s/calendar/v3/calendars/%s/events?singleEvents=true&orderBy=startTime&maxResults=100&timeMin=%s&timeMax=%s",
+				m.calBase(), url.PathEscape(calID), url.QueryEscape(timeMin), url.QueryEscape(timeMax))
+			if pageToken != "" {
+				calURL += "&pageToken=" + url.QueryEscape(pageToken)
+			}
+			body, status, err := m.doGoogleGetWithRetry(ctx, accessToken, calURL, 4<<20)
 			if err != nil {
-				continue
-			}
-			startT = t.UTC()
-			if it.End.DateTime != "" {
-				if et, err := time.Parse(time.RFC3339, it.End.DateTime); err == nil {
-					endT = et.UTC()
+				if firstErr == nil {
+					if status > 0 {
+						firstErr = fmt.Errorf("google_calendar_failed: status=%d", status)
+					} else {
+						firstErr = err
+					}
 				}
+				break
 			}
-			if endT.IsZero() || !endT.After(startT) {
-				endT = startT.Add(time.Hour)
+			var payload struct {
+				NextPageToken string `json:"nextPageToken"`
+				Items         []struct {
+					ID          string `json:"id"`
+					Summary     string `json:"summary"`
+					Location    string `json:"location"`
+					Description string `json:"description"`
+					Status      string `json:"status"`
+					Start       struct {
+						DateTime string `json:"dateTime"`
+						Date     string `json:"date"`
+					} `json:"start"`
+					End struct {
+						DateTime string `json:"dateTime"`
+						Date     string `json:"date"`
+					} `json:"end"`
+				} `json:"items"`
 			}
-		} else if it.Start.Date != "" {
-			t, err := time.Parse("2006-01-02", it.Start.Date)
-			if err != nil {
-				continue
-			}
-			allDay = true
-			startT = t.UTC()
-			if it.End.Date != "" {
-				if et, err := time.Parse("2006-01-02", it.End.Date); err == nil {
-					endT = et.UTC()
+			if err := json.Unmarshal(body, &payload); err != nil {
+				if firstErr == nil {
+					firstErr = err
 				}
+				break
 			}
-			if endT.IsZero() || !endT.After(startT) {
-				endT = startT.Add(24 * time.Hour)
+			calOK = true
+			for _, it := range payload.Items {
+				if it.ID == "" {
+					continue
+				}
+				var startT, endT time.Time
+				allDay := false
+				if it.Start.DateTime != "" {
+					t, err := time.Parse(time.RFC3339, it.Start.DateTime)
+					if err != nil {
+						continue
+					}
+					startT = t.UTC()
+					if it.End.DateTime != "" {
+						if et, err := time.Parse(time.RFC3339, it.End.DateTime); err == nil {
+							endT = et.UTC()
+						}
+					}
+					if endT.IsZero() || !endT.After(startT) {
+						endT = startT.Add(time.Hour)
+					}
+				} else if it.Start.Date != "" {
+					t, err := time.Parse("2006-01-02", it.Start.Date)
+					if err != nil {
+						continue
+					}
+					allDay = true
+					startT = t.UTC()
+					if it.End.Date != "" {
+						if et, err := time.Parse("2006-01-02", it.End.Date); err == nil {
+							endT = et.UTC()
+						}
+					}
+					if endT.IsZero() || !endT.After(startT) {
+						endT = startT.Add(24 * time.Hour)
+					}
+				} else {
+					continue
+				}
+				statusVal := it.Status
+				if statusVal != "confirmed" && statusVal != "tentative" && statusVal != "cancelled" {
+					statusVal = "confirmed"
+				}
+				title := strings.TrimSpace(it.Summary)
+				if title == "" {
+					title = "(未命名日程)"
+				}
+				uid := "gcal:" + it.ID
+				if calID != "primary" {
+					uid = "gcal:" + calID + ":" + it.ID
+				}
+				allEvents = append(allEvents, CalendarEvent{
+					UID:         uid,
+					Title:       title,
+					Location:    strings.TrimSpace(it.Location),
+					Description: strings.TrimSpace(it.Description),
+					StartsAt:    startT,
+					EndsAt:      endT,
+					AllDay:      allDay,
+					Status:      statusVal,
+				})
 			}
-		} else {
-			continue
+			pageToken = strings.TrimSpace(payload.NextPageToken)
+			if pageToken == "" {
+				break
+			}
 		}
-		status := it.Status
-		if status != "confirmed" && status != "tentative" && status != "cancelled" {
-			status = "confirmed"
+		if calOK {
+			succeeded++
 		}
-		title := strings.TrimSpace(it.Summary)
-		if title == "" {
-			title = "(未命名日程)"
-		}
-		events = append(events, CalendarEvent{
-			UID:         "gcal:" + it.ID,
-			Title:       title,
-			Location:    strings.TrimSpace(it.Location),
-			Description: strings.TrimSpace(it.Description),
-			StartsAt:    startT,
-			EndsAt:      endT,
-			AllDay:      allDay,
-			Status:      status,
-		})
 	}
-	return events, nil
+	if succeeded == 0 && firstErr != nil {
+		return nil, firstErr
+	}
+	return allEvents, nil
 }

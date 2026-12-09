@@ -352,14 +352,15 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 	}
 	sort.Slice(uids, func(i, j int) bool { return uids[i] < uids[j] })
 
-	// Cap at 25 emails per poll cycle; HasMore=true immediately continues on next tick.
+	// Cap at 50 emails per poll cycle; HasMore=true immediately continues on next tick.
 	hasMore := false
-	if len(uids) > 25 {
-		uids = uids[:25]
+	if len(uids) > 50 {
+		uids = uids[:50]
 		hasMore = true
 	}
 
 	batch := Batch{Records: []Record{}, Gaps: []string{}, HasMore: hasMore}
+	var parsedEmails []ParsedEmail
 	maxUID := lastUID
 	advanceCursor := true
 	for _, uid := range uids {
@@ -369,7 +370,7 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 			advanceCursor = false
 			continue
 		}
-		_, rec, err := ParseEmail(rawMsg)
+		parsed, rec, err := ParseEmail(rawMsg)
 		if err != nil {
 			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 格式解析失败", uid))
 			if advanceCursor && uid > maxUID {
@@ -377,7 +378,9 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 			}
 			continue
 		}
+		rec.Branch = username
 		batch.Records = append(batch.Records, rec)
+		parsedEmails = append(parsedEmails, parsed)
 		if advanceCursor && uid > maxUID {
 			maxUID = uid
 		}
@@ -391,7 +394,25 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 			return memory.ErrInvalid
 		}
 	}
-	return store.Finish(ctx, l, batch, "", nil)
+	if err := store.Finish(ctx, l, batch, "", nil); err != nil {
+		return err
+	}
+	if propStore, ok := store.(EmailProposalStore); ok && len(parsedEmails) > 0 {
+		now := time.Now().UTC()
+		for _, em := range parsedEmails {
+			prop := AnalyzeEmailForStudio(em, now)
+			if prop.Detected {
+				_ = propStore.RecordEmailProposal(ctx, l, em, prop)
+			}
+		}
+	}
+	return nil
+}
+
+// EmailProposalStore is an optional SyncStore extension allowing IMAP connectors
+// to emit proactive assignment suggestions when new emails match deliverable cues.
+type EmailProposalStore interface {
+	RecordEmailProposal(ctx context.Context, l Lease, em ParsedEmail, proposal StudioProposal) error
 }
 
 const maxIMAPLineBytes = 64 << 10

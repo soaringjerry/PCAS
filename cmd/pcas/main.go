@@ -18,6 +18,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/app/stagelimits"
 	"github.com/soaringjerry/PCAS/internal/blob"
 	"github.com/soaringjerry/PCAS/internal/config"
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/httpapi"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/notify"
@@ -172,7 +173,10 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	application := app.New(composed)
 	notifier := postgres.NewNotifier(db, notify.Settings{Path: notify.SettingsPath()}, cfg.PublicURL)
-	api := httpapi.New(memory.NewService(db), application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, httpapi.Options{Continuity: db, Connectors: db, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL})
+	googleMgr := connectors.NewGoogleGmailManager("")
+	memSvc := memory.NewService(db)
+	apiOpts := httpapi.Options{Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
+	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	go func() { _ = application.RunAgents(workCtx, logger) }()
@@ -180,6 +184,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	go func() { _ = db.RunNotify(workCtx, logger, notifier.Channels) }()
 	go telegram.Run(workCtx, application, app.Voice(composed), notifier.Settings, cfg.OwnerID, logger)
 	go func() { _ = db.RunConnectors(workCtx, logger) }()
+	go httpapi.RunGoogleAutoSync(workCtx, memSvc, apiOpts, logger)
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ListenAndServe() }()

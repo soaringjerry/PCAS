@@ -37,6 +37,7 @@ type Lease struct {
 	Connection   Connection
 	Token        memory.ID
 	Cursor, ETag string
+	Timezone     string
 }
 
 // SyncStore is the storage of one sync.
@@ -113,7 +114,7 @@ func syncHTTP(ctx context.Context, store SyncStore, l Lease) error {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	client := &http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	client := pollHTTPClient(30 * time.Second)
 	response, err := client.Do(req)
 	if err != nil {
 		return err

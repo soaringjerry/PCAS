@@ -295,10 +295,11 @@ func (s *State) UpsertGeofence(ctx context.Context, scope memory.Scope, in works
 				return memory.ErrInvalid
 			}
 			var existingName string
+			var existingVer int
 			err := tx.QueryRow(ctx, `
-SELECT ev.name FROM memory_records er
+SELECT ev.name, er.version FROM memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
-WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid).Scan(&existingName)
+WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid).Scan(&existingName, &existingVer)
 			if errors.Is(err, pgx.ErrNoRows) {
 				return memory.ErrNotFound
 			}
@@ -307,6 +308,21 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid
 			}
 			if name == "" {
 				name = existingName
+			} else if name != existingName {
+				nextVer := existingVer + 1
+				for _, stmt := range []struct {
+					sql  string
+					args []any
+				}{
+					{`INSERT INTO record_versions(owner_id, record_id, version, actor) VALUES($1, $2::uuid, $3, 'user')`, []any{owner, eid, nextVer}},
+					{`INSERT INTO entity_versions(owner_id, entity_id, version, entity_type, name) VALUES($1, $2::uuid, $3, 'place', $4)`, []any{owner, eid, nextVer, name}},
+					{`INSERT INTO aliases(owner_id, entity_id, entity_version, alias) VALUES($1, $2::uuid, $3, $4) ON CONFLICT DO NOTHING`, []any{owner, eid, nextVer, name}},
+					{`UPDATE memory_records SET version=$3, updated_at=now() WHERE owner_id=$1 AND id=$2::uuid`, []any{owner, eid, nextVer}},
+				} {
+					if _, err := tx.Exec(ctx, stmt.sql, stmt.args...); err != nil {
+						return err
+					}
+				}
 			}
 		} else {
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
@@ -362,6 +378,60 @@ SET geo_lat = excluded.geo_lat, geo_lng = excluded.geo_lng, geo_radius_m = exclu
 		return nil
 	})
 	return out, err
+}
+
+// DeleteGeofence removes geofence coordinates for an owner's place entity.
+func (s *State) DeleteGeofence(ctx context.Context, scope memory.Scope, entityID string) error {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return err
+	}
+	entityID = strings.TrimSpace(entityID)
+	if !memory.ID(entityID).Valid() {
+		return memory.ErrInvalid
+	}
+	tag, err := s.Pool.Exec(ctx, `DELETE FROM entity_places WHERE owner_id=$1 AND entity_id=$2::uuid`, string(scope.OwnerID), entityID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return memory.ErrNotFound
+	}
+	return nil
+}
+
+// ListConnectorCalendarEvents lists active synced calendar events belonging to a specific connector.
+func (s *State) ListConnectorCalendarEvents(ctx context.Context, scope memory.Scope, connectorID string, limit int) ([]workspace.CalendarEventView, error) {
+	out := []workspace.CalendarEventView{}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	if !memory.ID(connectorID).Valid() {
+		return out, memory.ErrInvalid
+	}
+	if limit <= 0 || limit > 200 {
+		limit = 100
+	}
+	rows, err := s.Pool.Query(ctx, `
+SELECT id::text, coalesce(connector_id::text,''), external_uid, title, location, description, starts_at, ends_at, all_day, status
+FROM calendar_events
+WHERE owner_id = $1 AND connector_id = $2::uuid AND status <> 'cancelled'
+ORDER BY starts_at DESC, title
+LIMIT $3`, string(scope.OwnerID), connectorID, limit)
+	if err != nil {
+		return out, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ev workspace.CalendarEventView
+		var st, en time.Time
+		if err := rows.Scan(&ev.ID, &ev.ConnectorID, &ev.UID, &ev.Title, &ev.Location, &ev.Description, &st, &en, &ev.AllDay, &ev.Status); err != nil {
+			return out, err
+		}
+		ev.StartsAt = st.UTC().Format(time.RFC3339)
+		ev.EndsAt = en.UTC().Format(time.RFC3339)
+		out = append(out, ev)
+	}
+	return out, rows.Err()
 }
 
 func createSuggestionTx(ctx context.Context, tx pgx.Tx, owner string, in workspace.ProactiveSuggestion) (workspace.ProactiveSuggestion, bool, error) {

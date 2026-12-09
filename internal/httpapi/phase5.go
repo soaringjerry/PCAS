@@ -20,6 +20,21 @@ func (s *Server) phase5Store() (workspace.Phase5Store, bool) {
 	return p5, ok
 }
 
+type geofenceDeleter interface {
+	DeleteGeofence(context.Context, memory.Scope, string) error
+}
+
+func (s *Server) ownerTimezone(ctx context.Context, scope memory.Scope) string {
+	if s.options.Workspace != nil {
+		if snap, err := s.options.Workspace.Snapshot(ctx, scope); err == nil {
+			if tz := strings.TrimSpace(snap.Settings.Timezone); tz != "" {
+				return tz
+			}
+		}
+	}
+	return "UTC"
+}
+
 func (s *Server) phase5Routes(mux *http.ServeMux) {
 	// 1. 0-LLM Multimodal Signals (accepts Owner session OR connector Bearer token via X-Connector-Id).
 	mux.HandleFunc("POST /v1/signals", func(w http.ResponseWriter, r *http.Request) {
@@ -108,6 +123,23 @@ func (s *Server) phase5Routes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
+	}))
+	mux.HandleFunc("DELETE /v1/places/geofences/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		del, ok := s.options.Workspace.(geofenceDeleter)
+		if !ok {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		entityID := strings.TrimSpace(r.PathValue("id"))
+		if err := del.DeleteGeofence(r.Context(), scope, entityID); err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"deleted": true, "entityId": entityID})
 	}))
 
 	// 3. Proactive Suggestions (Geofence arrivals, Email auto-studios, Calendar conflicts).
@@ -240,7 +272,7 @@ func (s *Server) handleCalendarImport(w http.ResponseWriter, r *http.Request, sc
 	}
 
 	var icsBytes []byte
-	tz := "UTC"
+	tz := ""
 	ct := r.Header.Get("Content-Type")
 	if strings.HasPrefix(ct, "multipart/form-data") {
 		r.Body = http.MaxBytesReader(w, r.Body, 10<<20)
@@ -278,6 +310,9 @@ func (s *Server) handleCalendarImport(w http.ResponseWriter, r *http.Request, sc
 	if len(icsBytes) == 0 {
 		s.fail(w, memory.ErrInvalid)
 		return
+	}
+	if tz == "" {
+		tz = s.ownerTimezone(r.Context(), scope)
 	}
 	events, _, err := connectors.ParseICS(icsBytes, tz)
 	if err != nil || len(events) == 0 {
@@ -395,15 +430,8 @@ func (s *Server) handleEmailImport(w http.ResponseWriter, r *http.Request, scope
 		}
 	}
 
-	// 1. Ingest the email into canonical memory sources.
-	srcRes, err := s.sources.Ingest(r.Context(), scope, memory.IngestRequest{
-		Connector:   "email-import",
-		ExternalID:  rec.ID,
-		Title:       rec.Title,
-		Text:        rec.Text,
-		MediaType:   rec.MediaType,
-		ExpressedAt: rec.ExpressedAt,
-	})
+	// 1. Ingest the email into canonical memory sources with thread context & episode linking.
+	srcRes, err := s.ingestConnectorRecord(r.Context(), scope, "email-import", rec)
 	if err != nil {
 		s.fail(w, err)
 		return

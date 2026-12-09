@@ -43,6 +43,40 @@ func (s *Intake) IngestAttachment(ctx context.Context, scope memory.Scope, in me
 	return result, err
 }
 
+// IngestDerivedAttachment stores a binary attachment linked to a parent source
+// (e.g. a PDF or image attached to a synced Gmail email) and enqueues source.parse.
+func (s *Intake) IngestDerivedAttachment(ctx context.Context, scope memory.Scope, in memory.IngestRequest, parent memory.Ref, r io.Reader) (memory.IngestResult, error) {
+	res, err := s.IngestAttachment(ctx, scope, in, r)
+	if err != nil || res.Duplicate || parent.ID == "" {
+		return res, err
+	}
+	_, err = s.Pool.Exec(ctx, `UPDATE source_versions SET derived_from_id=$4, derived_from_version=$5
+		WHERE owner_id=$1 AND source_id=$2 AND version=$3 AND derived_from_id IS NULL`,
+		string(scope.OwnerID), string(res.ID), res.Version, string(parent.ID), parent.Version)
+	return res, err
+}
+
+// IngestDerivedText stores a text attachment (e.g. .txt/.md/.csv from an email)
+// linked to its parent source and enqueues normal chunking & extraction.
+func (s *Intake) IngestDerivedText(ctx context.Context, scope memory.Scope, in memory.IngestRequest, parent memory.Ref) (memory.IngestResult, error) {
+	var res memory.IngestResult
+	if err := kernel.RequireOwner(scope); err != nil {
+		return res, err
+	}
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		res, err = s.IngestTx(ctx, tx, scope, in)
+		if err != nil || res.Duplicate || parent.ID == "" {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE source_versions SET derived_from_id=$4, derived_from_version=$5
+			WHERE owner_id=$1 AND source_id=$2 AND version=$3 AND derived_from_id IS NULL`,
+			string(scope.OwnerID), string(res.ID), res.Version, string(parent.ID), parent.Version)
+		return err
+	})
+	return res, err
+}
+
 // ingestAttachmentTx lets archive creation and its batch share one transaction.
 func (s *Intake) IngestAttachmentTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.IngestRequest, key string) (memory.IngestResult, error) {
 	result, err := s.IngestTx(ctx, tx, scope, in)

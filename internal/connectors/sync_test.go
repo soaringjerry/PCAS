@@ -29,6 +29,7 @@ func (s *syncStore) IngestArchive(context.Context, memory.Scope, string, []byte,
 
 func poll(t *testing.T, handler http.HandlerFunc, l Lease) (*syncStore, error) {
 	t.Helper()
+	t.Setenv("PCAS_ALLOW_LOCAL_POLL", "true")
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
 	l.Connection.URL, l.Connection.Kind = server.URL, "poll"

@@ -8,11 +8,13 @@ import {
   Plus,
   RotateCcw,
   Save,
+  Search,
   Shield,
   Sliders,
   Snowflake,
   Sun,
   Trash2,
+  X,
 } from 'lucide-react'
 import { memoryKindLabel } from '../../domain/labels'
 import {
@@ -378,6 +380,8 @@ export function ObserveMemoryTab() {
   const [newGroupDays, setNewGroupDays] = useState(365)
   const [newGroupPinned, setNewGroupPinned] = useState(false)
   const [customSensitiveGroup, setCustomSensitiveGroup] = useState('')
+  const [groupQuery, setGroupQuery] = useState('')
+  const [showAllSensitiveGroups, setShowAllSensitiveGroups] = useState(false)
 
   const dirty = !policyEqual(draft, serverPolicy)
 
@@ -428,6 +432,17 @@ export function ObserveMemoryTab() {
   }
 
   const groupOptions = useMemo(() => (Array.isArray(snapshot?.groups) ? snapshot.groups : []), [snapshot])
+  const visibleSensitiveGroups = useMemo(() => {
+    const q = groupQuery.trim().toLowerCase()
+    const filtered = q
+      ? groupOptions.filter((g) => g.name.toLowerCase().includes(q) || g.key.toLowerCase().includes(q))
+      : groupOptions
+    if (q || showAllSensitiveGroups || filtered.length <= 12) return filtered
+    const selectedSet = new Set(draft.sensitivity.sensitiveGroups)
+    const selected = filtered.filter((g) => selectedSet.has(g.key))
+    const rest = filtered.filter((g) => !selectedSet.has(g.key))
+    return [...selected, ...rest].slice(0, Math.max(12, selected.length))
+  }, [draft.sensitivity.sensitiveGroups, groupOptions, groupQuery, showAllSensitiveGroups])
   const connectorOptions = useMemo(() => {
     const map = new Map<string, number>()
     for (const c of polState.data?.connectors ?? []) map.set(c.connector, c.count)
@@ -528,11 +543,9 @@ export function ObserveMemoryTab() {
         </div>
         <div className="obs-tile">
           <span className="k">当前活跃度分布</span>
-          <span className="v">
-            🔥 {liveHeat.hot} · 🧊 {liveHeat.dormant}
-          </span>
+          <span className="v">热门 {liveHeat.hot}</span>
           <span className="d">
-            热门 {liveHeat.hot} · 变淡 {liveHeat.fading} · 沉睡 {liveHeat.dormant} · 置顶 {liveHeat.pinned}
+            变淡 {liveHeat.fading} · 沉睡 {liveHeat.dormant} · 置顶 {liveHeat.pinned}
           </span>
         </div>
         <div className={`obs-tile${state.organize ? ' obs-tile-ring' : ''}`}>
@@ -581,7 +594,7 @@ export function ObserveMemoryTab() {
             保存时同步更新主力模型的「是否参考 AI 推测」开关（不用再去每个模型单独点）
           </label>
         </div>
-        <div className="row" style={{ gap: 8 }}>
+        <div className="obs-policy-actions">
           {dirty && (
             <Button
               size="sm"
@@ -1048,8 +1061,30 @@ export function ObserveMemoryTab() {
               <p className="tiny muted" style={{ margin: 0 }}>
                 选中的分组在调用受限模型（及未放行的云端模型）时，会被强制挡在 Prompt 之外。
               </p>
+              {groupOptions.length > 12 && (
+                <label className="search obs-group-filter">
+                  <Search size={13} />
+                  <input
+                    type="search"
+                    placeholder={`筛选分组（共 ${groupOptions.length} 个）…`}
+                    aria-label="筛选敏感记忆分组"
+                    value={groupQuery}
+                    onChange={(e) => setGroupQuery(e.target.value)}
+                  />
+                  {groupQuery && (
+                    <button
+                      type="button"
+                      className="obs-clear-btn"
+                      aria-label="清空分组筛选"
+                      onClick={() => setGroupQuery('')}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </label>
+              )}
               <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {groupOptions.map((g) => {
+                {visibleSensitiveGroups.map((g) => {
                   const on = draft.sensitivity.sensitiveGroups.includes(g.key)
                   return (
                     <Chip key={g.key} on={on} onToggle={() => toggleSensitiveGroup(g.key)}>
@@ -1066,6 +1101,19 @@ export function ObserveMemoryTab() {
                     </Chip>
                   ))}
               </div>
+              {!groupQuery.trim() && groupOptions.length > 12 && (
+                <div>
+                  <button
+                    type="button"
+                    className="obs-refs-toggle"
+                    onClick={() => setShowAllSensitiveGroups((v) => !v)}
+                  >
+                    {showAllSensitiveGroups
+                      ? '收起分组列表（仅显示前 12 个）'
+                      : `展开全部 ${groupOptions.length} 个分组`}
+                  </button>
+                </div>
+              )}
               <div className="row" style={{ gap: 6 }}>
                 <input
                   type="text"

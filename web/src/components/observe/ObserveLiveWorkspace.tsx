@@ -94,12 +94,39 @@ export function ObserveLiveWorkspace({
   const [orderRole, setOrderRole] = useState('')
   const [search, setSearch] = useState('')
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [detailScope, setDetailScope] = useState<string | null>(null)
 
   const mode: WorkspaceMode = tracedExecId ? 'raw' : manualMode
 
   // Effective audience filter synced cleanly with URL ?view=orders / ?view=tidy.
   const audience: AudienceFilter =
     view === 'orders' ? 'orders' : view === 'tidy' ? 'tidy' : subFilter
+
+  const scopeKey = `${date}:${audience}:${mode}`
+  const mobileDetailOpen = detailScope === scopeKey
+
+  const scrollMainToTop = () => {
+    const main = document.querySelector<HTMLElement>('.main')
+    if (main) main.scrollTo({ top: 0, behavior: 'auto' })
+    else window.scrollTo({ top: 0, behavior: 'auto' })
+  }
+
+  const openStoryItem = (id: string, isMobileTap = true) => {
+    setSelectedId(id)
+    if (isMobileTap) {
+      setDetailScope(scopeKey)
+      if (window.matchMedia('(max-width: 900px)').matches) {
+        scrollMainToTop()
+      }
+    }
+  }
+
+  const closeMobileDetail = () => {
+    setDetailScope(null)
+    if (window.matchMedia('(max-width: 900px)').matches) {
+      scrollMainToTop()
+    }
+  }
 
   const selectAudience = (next: AudienceFilter) => {
     if (next === 'orders') {
@@ -234,6 +261,16 @@ export function ObserveLiveWorkspace({
     return visibleStories[0]
   }, [selectedId, visibleStories])
 
+  const selectedIndex = selectedStory ? visibleStories.findIndex((s) => s.id === selectedStory.id) : -1
+
+  const stepSelectedStory = (delta: -1 | 1) => {
+    if (selectedIndex < 0) return
+    const next = visibleStories[selectedIndex + delta]
+    if (!next) return
+    setSelectedId(next.id)
+    scrollMainToTop()
+  }
+
   const reloadAll = () => {
     day.reload()
     orders.reload()
@@ -248,9 +285,9 @@ export function ObserveLiveWorkspace({
       : 0
 
   return (
-    <div className="stack">
+    <div className={`stack obs-live-root${mobileDetailOpen ? ' mobile-detail-open' : ''}`}>
       {/* 1. Single Unified Toolbar: Date Nav + Story/Raw Switch + Refresh */}
-      <div className="obs-toolbar">
+      <div className="obs-toolbar obs-mobile-hide-in-detail">
         <div className="obs-date-nav">
           <Button
             size="sm"
@@ -291,8 +328,8 @@ export function ObserveLiveWorkspace({
           </Button>
         </div>
 
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <span className="tiny muted">
+        <div className="obs-toolbar-controls">
+          <span className="tiny muted obs-desktop-only">
             {formatCivil(date, tz)} · 时区 {day.data?.timezone ?? tz}
           </span>
           {audience !== 'tidy' && (
@@ -324,18 +361,19 @@ export function ObserveLiveWorkspace({
           <Button
             size="sm"
             variant="quiet"
+            aria-label={day.phase === 'loading' ? '刷新中' : '刷新'}
             disabled={day.phase === 'loading'}
             icon={<RotateCw size={13} className={day.phase === 'loading' ? 'obs-spin' : undefined} />}
             onClick={reloadAll}
           >
-            {day.phase === 'loading' ? '刷新中…' : '刷新'}
+            <span className="obs-desktop-only">{day.phase === 'loading' ? '刷新中…' : '刷新'}</span>
           </Button>
         </div>
       </div>
 
       {/* 2. Single Unified Filter Strip (No Duplicate Sub-Tabs!) */}
       {mode === 'story' && (
-        <div className="obs-story-toolbar">
+        <div className="obs-story-toolbar obs-mobile-hide-in-detail">
           <div className="obs-audience-pills" role="group" aria-label="按来源筛选动态">
             {(
               [
@@ -386,7 +424,7 @@ export function ObserveLiveWorkspace({
 
       {/* Extra lightweight filter bar ONLY when viewing cross-day "你交代的" delegations */}
       {mode === 'story' && audience === 'orders' && (
-        <div className="obs-orders-subbar">
+        <div className="obs-orders-subbar obs-mobile-hide-in-detail">
           <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
             {ORDER_STATUS_FILTERS.map((f) => (
               <button
@@ -463,7 +501,7 @@ export function ObserveLiveWorkspace({
 
           {/* Compact 4-tile Day Pulse (shown on daily views; omitted on cross-day Orders to avoid conflicting totals) */}
           {day.data && audience !== 'orders' && (
-            <div className="obs-overview" role="group" aria-label="当日概览">
+            <div className="obs-overview obs-mobile-hide-in-detail" role="group" aria-label="当日概览">
               <div className="obs-tile">
                 <span className="k">当日动态</span>
                 <span className="v">{dayStories.length} 件事</span>
@@ -515,7 +553,7 @@ export function ObserveLiveWorkspace({
 
           {/* Master-Detail Split Workspace */}
           {(day.data || audience === 'orders') && (
-            <div className="obs-split">
+            <div className={`obs-split${mobileDetailOpen ? ' mobile-detail-open' : ''}`}>
               <div className="obs-story-col" role="region" aria-label="动态故事列表">
                 {audience === 'orders' && orders.phase === 'loading' && visibleStories.length === 0 ? (
                   <div className="obs-story-empty">
@@ -545,7 +583,7 @@ export function ObserveLiveWorkspace({
                           role="option"
                           aria-selected={isSelected}
                           className={`obs-story-card cat-${item.category}${isSelected ? ' active' : ''}`}
-                          onClick={() => setSelectedId(item.id)}
+                          onClick={() => openStoryItem(item.id, true)}
                         >
                           <div className="obs-story-card-top">
                             <span className={`obs-story-cat-icon cat-${item.category}`} aria-hidden="true">
@@ -574,7 +612,10 @@ export function ObserveLiveWorkspace({
 
                           <div className="obs-story-foot">
                             <Tag tone={item.verdictTone}>{item.verdictLabel}</Tag>
-                            {metaLine && <span className="obs-story-meta obs-mono">{metaLine}</span>}
+                            <span className="obs-story-foot-right">
+                              {metaLine && <span className="obs-story-meta obs-mono">{metaLine}</span>}
+                              <ChevronRight size={14} className="obs-story-chevron obs-mobile-only" aria-hidden="true" />
+                            </span>
                           </div>
                         </button>
                       )
@@ -594,6 +635,39 @@ export function ObserveLiveWorkspace({
               </div>
 
               <div className="obs-xray-col">
+                <div className="obs-mobile-back-bar" role="navigation" aria-label="移动端详情返回栏">
+                  <button
+                    type="button"
+                    className="obs-mobile-back-btn"
+                    onClick={closeMobileDetail}
+                  >
+                    <ChevronLeft size={16} />
+                    <span>返回动态列表</span>
+                  </button>
+                  {visibleStories.length > 1 && selectedIndex >= 0 && (
+                    <div className="obs-mobile-stepper">
+                      <span className="tiny muted obs-mono">
+                        {selectedIndex + 1} / {visibleStories.length}
+                      </span>
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        aria-label="上一条动态"
+                        disabled={selectedIndex <= 0}
+                        icon={<ChevronLeft size={14} />}
+                        onClick={() => stepSelectedStory(-1)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="quiet"
+                        aria-label="下一条动态"
+                        disabled={selectedIndex >= visibleStories.length - 1}
+                        icon={<ChevronRight size={14} />}
+                        onClick={() => stepSelectedStory(1)}
+                      />
+                    </div>
+                  )}
+                </div>
                 <ExecutionXRay
                   story={selectedStory}
                   onReload={reloadAll}
@@ -606,7 +680,7 @@ export function ObserveLiveWorkspace({
           )}
 
           {audience !== 'orders' && Array.isArray(day.data?.gaps) && day.data.gaps.length > 0 && (
-            <div className="obs-story-footer-note">
+            <div className="obs-story-footer-note obs-mobile-hide-in-detail">
               <GitBranch size={13} />
               <span>
                 本页已将零散调用与动作合并为易读故事，后台同步与自动收拾均完整保留。需要查底层逐行流水或 {day.data.gaps.length} 条记录关联说明？

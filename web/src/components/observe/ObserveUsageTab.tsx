@@ -227,7 +227,7 @@ export function ObserveUsageTab({
       )}
 
       {/* Time Range Toolbar */}
-      <div className="obs-toolbar">
+      <div className="obs-toolbar obs-usage-toolbar">
         <div className="row" style={{ gap: 10, flexWrap: 'wrap' }}>
           <Seg<RangeDays>
             label="统计时间范围"
@@ -239,11 +239,12 @@ export function ObserveUsageTab({
               { value: '30', label: '近 30 天' },
             ]}
           />
-          <span className="tiny muted">点击每日柱状图任意一天，直接跳到「今天干了啥」看当天每笔执行与 Prompt 解剖</span>
+          <span className="tiny muted obs-desktop-only">点击每日柱状图任意一天，直接跳到「今天干了啥」看当天每笔执行与 Prompt 解剖</span>
         </div>
         <Button
           size="sm"
           variant="quiet"
+          aria-label={refreshing ? '刷新中' : '刷新'}
           disabled={refreshing}
           icon={<RotateCw size={13} className={refreshing ? 'obs-spin' : undefined} />}
           onClick={() => {
@@ -252,7 +253,7 @@ export function ObserveUsageTab({
             if (highlightedRunId) runCalls.reload()
           }}
         >
-          {refreshing ? '刷新中…' : '刷新'}
+          <span className="obs-desktop-only">{refreshing ? '刷新中…' : '刷新'}</span>
         </Button>
       </div>
 

@@ -86,7 +86,7 @@ export function DailyCostChart({
   const width = Math.max(520, points.length * 36 + 64)
   const height = 192
   const padLeft = 58
-  const padRight = 14
+  const padRight = 26
   const padTop = 18
   const padBottom = 30
   const plotW = width - padLeft - padRight

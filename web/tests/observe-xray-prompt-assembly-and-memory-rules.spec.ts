@@ -547,8 +547,19 @@ test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ru
   await xray.getByRole('listbox', { name: 'Prompt 组装分层列表' }).getByRole('option', { name: /任务输入/ }).click()
   await expect(xray).toContainText('Gmail 航旅纵横年度账单')
 
-  // 9. Mobile 390px viewport check: zero horizontal overflow.
+  // 9. Mobile 390px viewport check: Master->Detail drill-in with sticky back bar & zero horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 })
+  const backBtn = page.getByRole('button', { name: '返回动态列表' })
+  await expect(backBtn).toBeVisible()
+  await expect(xray).toBeVisible()
+  await noSidewaysScroll(page)
+  await backBtn.click()
+  await expect(storyList).toBeVisible()
+  await expect(xray).toBeHidden()
+  await noSidewaysScroll(page)
+  await storyList.getByRole('option', { name: /后台自动处理/ }).click()
+  await expect(backBtn).toBeVisible()
+  await expect(xray).toBeVisible()
   await noSidewaysScroll(page)
   expect(errors).toEqual([])
 })

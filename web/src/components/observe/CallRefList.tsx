@@ -138,11 +138,15 @@ export function CallRefList({
 export function InlineCallInspector({
   usageId,
   callId,
+  toolCalls,
+  toolRounds,
   onOpenSource,
   onInspectPayload,
 }: {
   usageId: string
   callId?: string
+  toolCalls?: number
+  toolRounds?: number
   onOpenSource: (id: string, version: number) => void
   onInspectPayload?: (callId: string) => void
 }) {
@@ -190,7 +194,11 @@ export function InlineCallInspector({
         </span>
         <span className="obs-pipe-arrow" aria-hidden="true">→</span>
         <span className="obs-pipe-chip">
-          ② 推理 {data.durationMs !== null ? formatDurationMs(data.durationMs) : formatTokens(data.inputTokens + data.outputTokens)}
+          ②{' '}
+          {toolCalls && toolCalls > 0
+            ? `多轮推理 ${toolRounds || 1}轮·${toolCalls}步 · `
+            : '推理 '}
+          {data.durationMs !== null ? formatDurationMs(data.durationMs) : formatTokens(data.inputTokens + data.outputTokens)}
         </span>
         {data.executionTiming && (
           <>

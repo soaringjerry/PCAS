@@ -545,14 +545,53 @@ func (r *Registry) providerAPIKey(p Provider) string {
 	return os.Getenv(p.KeyEnv)
 }
 
-func (r *Registry) submitTranscription(ctx context.Context, p Provider, data []byte, name, format string, allowEmpty bool) (text string, statusCode int, err error) {
-	if isOpenRouterURL(p.BaseURL) {
-		return r.submitOpenRouterTranscription(ctx, p, data, format, allowEmpty)
+type transcriptionHintContextKey struct{}
+
+// WithTranscriptionHint attaches compact recent conversation context / proper-noun
+// hints to ctx so voice transcription providers (Whisper, Qwen-Audio, etc.)
+// disambiguate domain terms and brand names (e.g. "AirAsia" vs "A2A").
+func WithTranscriptionHint(ctx context.Context, hint string) context.Context {
+	clean := normalizeTranscriptionHint(hint)
+	if clean == "" {
+		return ctx
 	}
-	return r.submitMultipartTranscription(ctx, p, data, name, format, allowEmpty)
+	return context.WithValue(ctx, transcriptionHintContextKey{}, clean)
 }
 
-func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider, data []byte, format string, allowEmpty bool) (string, int, error) {
+func withoutTranscriptionHint(ctx context.Context) context.Context {
+	return context.WithValue(ctx, transcriptionHintContextKey{}, "")
+}
+
+func transcriptionHintFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	v, _ := ctx.Value(transcriptionHintContextKey{}).(string)
+	return normalizeTranscriptionHint(v)
+}
+
+func normalizeTranscriptionHint(raw string) string {
+	fields := strings.Fields(strings.TrimSpace(raw))
+	if len(fields) == 0 {
+		return ""
+	}
+	joined := strings.Join(fields, " ")
+	runes := []rune(joined)
+	if len(runes) > 220 {
+		return string(runes[:220])
+	}
+	return joined
+}
+
+func (r *Registry) submitTranscription(ctx context.Context, p Provider, data []byte, name, format string, allowEmpty bool) (text string, statusCode int, err error) {
+	hint := transcriptionHintFromContext(ctx)
+	if isOpenRouterURL(p.BaseURL) {
+		return r.submitOpenRouterTranscription(ctx, p, data, format, hint, allowEmpty)
+	}
+	return r.submitMultipartTranscription(ctx, p, data, name, format, hint, allowEmpty)
+}
+
+func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider, data []byte, format, hint string, allowEmpty bool) (string, int, error) {
 	payload := map[string]any{
 		"model": p.Model,
 		"input_audio": map[string]string{
@@ -562,6 +601,9 @@ func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider
 	}
 	if lang := strings.TrimSpace(p.Language); lang != "" {
 		payload["language"] = lang
+	}
+	if hint != "" {
+		payload["prompt"] = hint
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
@@ -579,7 +621,7 @@ func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider
 	return r.executeTranscriptionRequest(req, allowEmpty)
 }
 
-func (r *Registry) submitMultipartTranscription(ctx context.Context, p Provider, data []byte, name, format string, allowEmpty bool) (string, int, error) {
+func (r *Registry) submitMultipartTranscription(ctx context.Context, p Provider, data []byte, name, format, hint string, allowEmpty bool) (string, int, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormFile("file", normalizedAudioFilename(name, format))
@@ -594,6 +636,11 @@ func (r *Registry) submitMultipartTranscription(ctx context.Context, p Provider,
 	}
 	if lang := strings.TrimSpace(p.Language); lang != "" {
 		if err := form.WriteField("language", lang); err != nil {
+			return "", 0, err
+		}
+	}
+	if hint != "" {
+		if err := form.WriteField("prompt", hint); err != nil {
 			return "", 0, err
 		}
 	}
@@ -698,14 +745,33 @@ func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name str
 	}
 
 	format := sniffAudioFormat(name, data)
-	text, status, err := r.submitTranscription(ctx, p, data, name, format, false)
+	activeCtx := ctx
+	text, status, err := r.submitTranscription(activeCtx, p, data, name, format, false)
+	// If an upstream ASR endpoint rejects the optional prompt hint with 400/422,
+	// immediately retry without the hint so compatibility never regresses.
+	if err != nil && !errors.Is(err, errEmptyTranscription) && transcriptionHintFromContext(activeCtx) != "" && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
+		noHintCtx := withoutTranscriptionHint(activeCtx)
+		if retryText, retryStatus, retryErr := r.submitTranscription(noHintCtx, p, data, name, format, false); retryErr == nil {
+			return retryText, durationMS, nil
+		} else {
+			activeCtx = noHintCtx
+			status = retryStatus
+			err = retryErr
+		}
+	}
 	// Some upstream ASR engines (e.g. Alibaba/DashScope behind OpenRouter) reject
 	// WebM/OGG Opus blobs with 400/415/422. Automatically transcode to 16kHz mono
 	// PCM WAV via ffmpeg and retry once when available.
 	if err != nil && !errors.Is(err, errEmptyTranscription) && format != "wav" && (status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity) {
-		if wavData, convErr := transcodeAudioToWAV(ctx, data, format); convErr == nil {
-			if retryText, _, retryErr := r.submitTranscription(ctx, p, wavData, "audio.wav", "wav", false); retryErr == nil {
+		if wavData, convErr := transcodeAudioToWAV(activeCtx, data, format); convErr == nil {
+			if retryText, retryStatus, retryErr := r.submitTranscription(activeCtx, p, wavData, "audio.wav", "wav", false); retryErr == nil {
 				return retryText, durationMS, nil
+			} else if !errors.Is(retryErr, errEmptyTranscription) && transcriptionHintFromContext(activeCtx) != "" && (retryStatus == http.StatusBadRequest || retryStatus == http.StatusUnprocessableEntity) {
+				if plainText, _, plainErr := r.submitTranscription(withoutTranscriptionHint(activeCtx), p, wavData, "audio.wav", "wav", false); plainErr == nil {
+					return plainText, durationMS, nil
+				} else {
+					err = plainErr
+				}
 			} else {
 				err = retryErr
 			}

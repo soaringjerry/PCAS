@@ -435,6 +435,39 @@ func (p *poller) sayReply(ctx context.Context, c notify.Credentials, replyToID i
 	return err
 }
 
+func (p *poller) recentVoiceHint(ctx context.Context, conversationID string) string {
+	if p.store == nil || strings.TrimSpace(conversationID) == "" {
+		return ""
+	}
+	hintCtx, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+	defer cancel()
+	resp, err := p.store.DeskTurns(hintCtx, p.scope, conversationID)
+	if err != nil || len(resp.Turns) == 0 {
+		return ""
+	}
+	start := max(0, len(resp.Turns)-2)
+	var parts []string
+	for _, t := range resp.Turns[start:] {
+		q := strings.TrimSpace(t.Text)
+		if q != "" {
+			parts = append(parts, q)
+		}
+		if !t.Outdated {
+			a := strings.TrimSpace(t.Reply)
+			if a != "" {
+				if r := []rune(a); len(r) > 60 {
+					a = string(r[:60])
+				}
+				parts = append(parts, a)
+			}
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "最近对话：" + strings.Join(parts, "；")
+}
+
 func (p *poller) conversation(c *notify.Credentials) error {
 	if c.TelegramConversation != "" {
 		return nil
@@ -567,7 +600,8 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 				err = memory.ErrUnavailable
 			} else {
 				stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
-				transcript, err = p.models.TranscribeVoice(ctx, p.scope, bytes.NewReader(data), name, float64(f.Duration))
+				asrCtx := ai.WithTranscriptionHint(ctx, p.recentVoiceHint(ctx, c.TelegramConversation))
+				transcript, err = p.models.TranscribeVoice(asrCtx, p.scope, bytes.NewReader(data), name, float64(f.Duration))
 				stopTyping()
 			}
 			if err == nil {

@@ -606,3 +606,53 @@ func TestOpenRouterMasterKeyRotationUpdatesChildrenAndASRSilenceAndZDRDiagnostic
 		t.Fatalf("expected safe ZDR diagnostic, got %+v err=%v", res, err)
 	}
 }
+
+func TestTranscriptionContextHintSentAndGracefullyFallsBackOnHTTP400(t *testing.T) {
+	var seenPrompts []string
+	var calls atomic.Int32
+	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		var body map[string]any
+		_ = json.NewDecoder(req.Body).Decode(&body)
+		p, _ := body["prompt"].(string)
+		seenPrompts = append(seenPrompts, p)
+		n := calls.Add(1)
+		if n == 1 && p != "" {
+			// Simulate an upstream rejecting the optional prompt field with HTTP 400.
+			return jsonResponse(400, `{"error":{"message":"unknown parameter: prompt"}}`), nil
+		}
+		return jsonResponse(200, `{"text":"我坐过 AirAsia 去过哪里？"}`), nil
+	})}
+
+	r := &Registry{
+		SettingsPath: filepath.Join(t.TempDir(), "model-api.json"),
+		HTTP:         client,
+	}
+	if _, err := r.SaveOpenRouterConfig(OpenRouterConfig{
+		BaseURL: DefaultOpenRouterBaseURL,
+		APIKey:  "sk-or-v1-hint-test",
+	}); err != nil {
+		t.Fatalf("save openrouter: %v", err)
+	}
+	if _, err := r.SaveTranscriptionConfig(TranscriptionConfig{
+		Provider:       "openrouter",
+		BaseURL:        DefaultOpenRouterBaseURL,
+		Model:          "qwen/qwen-audio-3.1-asr-flash",
+		AudioPerMinute: 0.0015,
+		CostMode:       "paid",
+		Enabled:        true,
+	}); err != nil {
+		t.Fatalf("save transcription: %v", err)
+	}
+
+	ctx := WithTranscriptionHint(context.Background(), "最近对话：我的AirAsia会员号是多少？")
+	text, _, err := r.TranscribeUsage(ctx, bytes.NewReader(buildProbeWAV()), "voice.wav")
+	if err != nil {
+		t.Fatalf("TranscribeUsage with hint fallback: %v", err)
+	}
+	if text != "我坐过 AirAsia 去过哪里？" {
+		t.Fatalf("unexpected text: %q", text)
+	}
+	if len(seenPrompts) != 2 || !strings.Contains(seenPrompts[0], "AirAsia") || seenPrompts[1] != "" {
+		t.Fatalf("expected first attempt with hint and fallback without hint, got %#v", seenPrompts)
+	}
+}

@@ -125,7 +125,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			verbatim["role"] = "assistant"
 			rawToolCalls, _ := verbatim["tool_calls"].([]any)
 
-			limit := min(len(msg.ToolCalls), MaxToolsPerRound)
+			limit := min(len(msg.ToolCalls), rt.maxBatchSize())
 			batch := make([]ToolCall, 0, limit)
 			callIDs := make([]string, 0, limit)
 			for idx := 0; idx < limit; idx++ {

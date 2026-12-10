@@ -424,7 +424,19 @@ func ValidateUpdate(roleKey string, in UpdateInput) (StoredOverride, error) {
 // FunctionToRoleKey maps any model_calls function_name or model_usage purpose to its owning role key.
 func FunctionToRoleKey(function, stage string) string {
 	fn := strings.ToLower(strings.TrimSpace(function))
-	st := strings.ToLower(strings.TrimSpace(stage))
+	rawStage := strings.TrimSpace(stage)
+	st := strings.ToLower(rawStage)
+	if strings.HasPrefix(st, "specialist:") {
+		target := strings.TrimSpace(rawStage[len("specialist:"):])
+		if strings.HasPrefix(strings.ToLower(target), "shop:") {
+			target = "shop:" + strings.TrimSpace(target[len("shop:"):])
+		} else {
+			target = strings.ToLower(target)
+		}
+		if ValidRoleKey(target) {
+			return target
+		}
+	}
 	if st == "selfcheck" || strings.Contains(fn, "selfcheck") || strings.Contains(fn, "review") {
 		return "auditor"
 	}

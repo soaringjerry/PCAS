@@ -234,6 +234,17 @@ export interface UsageCallsPage {
   next?: string
 }
 
+export interface ToolTraceItem {
+  round: number
+  role?: string
+  tool: string
+  summary?: string
+  query?: string
+  count?: number
+  durationMs?: number
+  error?: string
+}
+
 export interface UsageTraceInvocation {
   id: string
   executionId: string
@@ -242,6 +253,7 @@ export interface UsageTraceInvocation {
   stage: string
   provider: string
   model: string
+  routingRole?: string
   promptName: string
   schemaName: string
   outcome: string
@@ -255,6 +267,8 @@ export interface UsageTraceInvocation {
   coverage?: string
   gaps: string[]
   hasPayload?: boolean
+  toolTraces?: ToolTraceItem[]
+  searches?: string[]
 }
 
 export interface UsageTraceChainCall {
@@ -264,6 +278,7 @@ export interface UsageTraceChainCall {
   stage: string
   provider: string
   model: string
+  routingRole?: string
   promptName: string
   outcome: string
   errorCode: string
@@ -276,6 +291,8 @@ export interface UsageTraceChainCall {
   at: string
   isCurrent: boolean
   hasPayload?: boolean
+  toolTraces?: ToolTraceItem[]
+  searches?: string[]
 }
 
 export interface ModelCallPayload {
@@ -705,4 +722,50 @@ const depthLabels: Record<string, string> = {
 export function recallDepthLabel(depth: string | undefined): string {
   if (!depth) return ''
   return depthLabels[depth] ?? depth
+}
+
+const traceRoleLabels: Record<string, string> = {
+  secretary: '阿序·前台',
+  archivist: '司卷·档案',
+  scout: '驿使·情报',
+  butler: '度支·管家',
+  deputy: '执笔·副手',
+  auditor: '明察·审校',
+  shopkeeper: '项目掌门',
+  specialist: '团队专家',
+}
+
+export function traceRoleLabel(role: string | undefined): string {
+  if (!role) return ''
+  const key = role.trim().toLowerCase()
+  if (key.startsWith('shop:')) return '项目掌门'
+  return traceRoleLabels[key] ?? role
+}
+
+const toolActionLabels: Record<string, string> = {
+  archivist_deep_research: '档案深度研判',
+  archivist_read_evidence: '顺指针翻看原文',
+  archivist_search_memories: '检索记忆库',
+  archivist_browse_group: '翻阅记忆分组',
+  archivist_search_sources: '全文搜原始资料',
+  scout_check_gmail: '核查 Gmail 邮箱',
+  scout_web_search: '联网检索公开资料',
+  web_search: '联网检索',
+  butler_check_schedule: '核对日程与冲突',
+  butler_check_context: '核查位置与现场信号',
+  shopkeeper_inspect: '调取项目全貌',
+  consult_specialist: '专家模型会诊',
+}
+
+export function toolActionLabel(tool: string): string {
+  return toolActionLabels[tool] ?? tool
+}
+
+export function formatProviderModel(provider: string | undefined, model: string | undefined): string {
+  const p = (provider ?? '').trim()
+  const m = (model ?? '').trim()
+  if (!p) return m || '未记录模型'
+  if (!m) return p
+  if (p.toLowerCase() === m.toLowerCase()) return m
+  return `${p} / ${m}`
 }

@@ -131,3 +131,39 @@ func TestBuildShopsGroupsByAreaAndComputesHealth(t *testing.T) {
 		t.Fatalf("expected unassigned group last, got %+v", res.Areas[1])
 	}
 }
+
+func TestBuildOrdersMapsSpecialistStageAndToolLoopCounts(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 20, 0, 0, time.UTC)
+	reqID := string(memory.NewID())
+	turnID := string(memory.NewID())
+	dur1, dur2 := int64(4200), int64(2100)
+	res := BuildOrders(RawData{
+		Turns: []RawTurn{{
+			ID: turnID, RequestID: reqID, Question: "我坐过 AirAsia 去哪里？", Answer: "去过吉隆坡。", CreatedAt: now,
+		}},
+		Calls: []RawCall{
+			{
+				ID: string(memory.NewID()), ExecutionID: reqID, RootExecutionID: reqID,
+				Function: "secretary", Stage: "answer", Provider: "gemini-4-neon", Model: "gemini-4-neon",
+				Outcome: "returned", DurationMS: &dur1, ToolCalls: 3, ToolRounds: 2, At: now.Add(time.Second),
+			},
+			{
+				ID: string(memory.NewID()), ExecutionID: reqID, RootExecutionID: reqID,
+				Function: "specialist", Stage: "specialist:archivist", Provider: "chatgpt", Model: "gpt-6.1-sol",
+				Outcome: "returned", DurationMS: &dur2, At: now.Add(2 * time.Second),
+			},
+		},
+		Items:     map[string]RawShopMeta{},
+		Overrides: map[string]roles.StoredOverride{},
+	}, Filter{Limit: 10})
+	if len(res.Orders) != 1 || len(res.Orders[0].Hops) != 2 {
+		t.Fatalf("unexpected orders/hops: %+v", res.Orders)
+	}
+	h0, h1 := res.Orders[0].Hops[0], res.Orders[0].Hops[1]
+	if h0.ToolCalls != 3 || h0.ToolRounds != 2 {
+		t.Fatalf("expected tool counts preserved on hop 0, got %+v", h0)
+	}
+	if h1.Role.Key != "archivist" || h1.Label != "司卷档案深度检索与研判" || h1.Model != "gpt-6.1-sol" {
+		t.Fatalf("expected specialist:archivist hop mapped to archivist role, got %+v", h1)
+	}
+}

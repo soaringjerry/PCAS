@@ -146,10 +146,10 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 	query := strings.TrimSpace(args.Query)
 	limit := args.Limit
 	if limit <= 0 {
-		limit = 15
+		limit = 10
 	}
-	if limit > 30 {
-		limit = 30
+	if limit > 18 {
+		limit = 18
 	}
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_search_memories", Query: query}
 
@@ -248,10 +248,10 @@ func (s *Session) execArchivistBrowseGroup(ctx context.Context, rawArgs json.Raw
 	_ = json.Unmarshal(rawArgs, &args)
 	limit := args.Limit
 	if limit <= 0 {
-		limit = 25
+		limit = 12
 	}
-	if limit > 50 {
-		limit = 50
+	if limit > 24 {
+		limit = 24
 	}
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_browse_group", Query: strings.TrimSpace(args.Group)}
 	groupKey, groupName, ok := s.resolveGroup(args.Group)
@@ -305,10 +305,10 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 	connector := strings.TrimSpace(args.Connector)
 	limit := args.Limit
 	if limit <= 0 {
-		limit = 8
+		limit = 5
 	}
-	if limit > 15 {
-		limit = 15
+	if limit > 8 {
+		limit = 8
 	}
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_search_sources", Query: query}
 	sources, err := s.cfg.Deps.Store.SearchSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, limit)
@@ -319,7 +319,7 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 	items := make([]map[string]any, 0, len(sources))
 	for _, src := range sources {
 		alias := s.registerSource(src)
-		excerpt, clipped := formatSourceBody(src.Body, query, 900)
+		excerpt, clipped := formatSourceBody(src.Body, query, 480)
 		at := src.RecordedAt
 		if src.ExpressedAt != nil {
 			at = *src.ExpressedAt

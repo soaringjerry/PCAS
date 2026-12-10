@@ -50,6 +50,8 @@ type LogisticsHop struct {
 	RoutingTier       string    `json:"routingTier,omitempty"`
 	RoutingReason     string    `json:"routingReason,omitempty"`
 	RoutingSticky     bool      `json:"routingSticky,omitempty"`
+	ToolCalls         int       `json:"toolCalls,omitempty"`
+	ToolRounds        int       `json:"toolRounds,omitempty"`
 }
 
 // CostReceipt is the itemized billing and prompt-cache savings receipt for one order.
@@ -167,6 +169,8 @@ type RawCall struct {
 	RoutingTier       string
 	RoutingReason     string
 	RoutingSticky     bool
+	ToolCalls         int
+	ToolRounds        int
 	At                time.Time
 }
 
@@ -253,6 +257,24 @@ func hopLabel(function, stage string) string {
 	fn := strings.ToLower(function)
 	st := strings.ToLower(stage)
 	switch {
+	case strings.HasPrefix(st, "specialist:") || fn == "specialist":
+		target := strings.TrimPrefix(st, "specialist:")
+		switch {
+		case target == "archivist":
+			return "司卷档案深度检索与研判"
+		case target == "butler":
+			return "度支日程与管家会诊"
+		case target == "scout":
+			return "驿使情报会诊"
+		case target == "deputy":
+			return "执笔方案深度评估"
+		case strings.HasPrefix(target, "shop:"):
+			return "项目掌门专题研判"
+		default:
+			return "团队专家同步会诊"
+		}
+	case fn == "query_embedding":
+		return "问题检索向量化"
 	case st == "reader" || fn == "memory_reader":
 		return "档案调档与记忆检索"
 	case st == "selfcheck" || strings.Contains(fn, "selfcheck"):
@@ -476,6 +498,8 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				RoutingTier:       c.RoutingTier,
 				RoutingReason:     c.RoutingReason,
 				RoutingSticky:     c.RoutingSticky,
+				ToolCalls:         c.ToolCalls,
+				ToolRounds:        c.ToolRounds,
 			})
 		}
 
@@ -623,6 +647,8 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				RoutingTier:       c.RoutingTier,
 				RoutingReason:     c.RoutingReason,
 				RoutingSticky:     c.RoutingSticky,
+				ToolCalls:         c.ToolCalls,
+				ToolRounds:        c.ToolRounds,
 			})
 		}
 

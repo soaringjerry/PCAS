@@ -433,3 +433,144 @@ func TestEmptyProviderResponseReportsFinishReason(t *testing.T) {
 		t.Fatalf("expected finish_reason=content_filter diagnostic, got %v", err)
 	}
 }
+
+func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
+	var roundNum atomic.Int32
+	var toolsOfferedOnRound3 atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		cur := roundNum.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if cur <= 2 {
+			// Two consecutive distinct search queries that both return 0 hits.
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role": "assistant",
+						"tool_calls": []map[string]any{{
+							"id":   "call_zero_" + string(rune('0'+cur)),
+							"type": "function",
+							"function": map[string]any{
+								"name":      "archivist_search_memories",
+								"arguments": `{"query":"A2A_` + string(rune('0'+cur)) + `"}`,
+							},
+						}},
+					},
+				}},
+			})
+			return
+		}
+		if _, hasTools := body["tools"]; hasTools {
+			toolsOfferedOnRound3.Store(true)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"reply":"未找到 A2A，您刚才是不是指 AirAsia？"}`},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "gemini",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "gemini-test",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("gemini")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "我坐过A2A去哪里？", GenerationMode{
+		Tools:     []ToolDef{{Name: "archivist_search_memories", Description: "search"}},
+		MaxRounds: 6,
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			return `{"count":0,"items":[]}`, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "检出 0 条相关记忆", Count: 0}
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateProvider: %v", err)
+	}
+	if toolsOfferedOnRound3.Load() {
+		t.Fatalf("expected stagnation breaker to stop offering tools after 2 zero-hit rounds")
+	}
+	if roundNum.Load() != 3 || len(res.ToolTraces) != 2 {
+		t.Fatalf("expected 3 HTTP turns and 2 tool traces, got turns=%d traces=%d", roundNum.Load(), len(res.ToolTraces))
+	}
+}
+
+func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
+	var roundNum atomic.Int32
+	var toolsOfferedOnRound3 atomic.Bool
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		cur := roundNum.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		if cur <= 2 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role": "assistant",
+						"tool_calls": []map[string]any{{
+							"id":   "call_big_" + string(rune('0'+cur)),
+							"type": "function",
+							"function": map[string]any{
+								"name":      "archivist_search_sources",
+								"arguments": `{"query":"q` + string(rune('0'+cur)) + `"}`,
+							},
+						}},
+					},
+				}},
+			})
+			return
+		}
+		if _, hasTools := body["tools"]; hasTools {
+			toolsOfferedOnRound3.Store(true)
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": `{"reply":"已按预算上限直接汇总答复。"}`},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "gemini",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "gemini-test",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("gemini")
+	bigPayload := `{"body":"` + strings.Repeat("x", MaxCumulativeToolBytes/2+500) + `"}`
+	_, err := reg.GenerateProvider(context.Background(), p, "sys", "查档案", GenerationMode{
+		Tools:     []ToolDef{{Name: "archivist_search_sources", Description: "search sources"}},
+		MaxRounds: 6,
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			return bigPayload, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "搜到 2 份原文", Count: 2}
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateProvider: %v", err)
+	}
+	if toolsOfferedOnRound3.Load() {
+		t.Fatalf("expected cumulative tool byte cap to stop offering tools on round 3")
+	}
+}

@@ -395,19 +395,19 @@ func TestConsultSpecialistHonorsRoleProfileAndCaps(t *testing.T) {
 		Policy:          modelcall.InteractivePolicy{Kind: "secretary", Token: "tok-1"},
 	})
 
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= maxSpecialistConsults+1; i++ {
 		out, tr := sess.Execute(execCtx, ai.ToolCall{
 			Name:      "consult_specialist",
 			Arguments: json.RawMessage(`{"role":"archivist","question":"核对最近的玩具订单"}`),
 		})
-		if i <= 2 && tr.Error != "" {
+		if i <= maxSpecialistConsults && tr.Error != "" {
 			t.Fatalf("consult #%d unexpected error: %+v %s", i, tr, out)
 		}
-		if i == 3 && tr.Error == "" {
-			t.Fatalf("expected 3rd consult to hit cap, got %+v %s", tr, out)
+		if i == maxSpecialistConsults+1 && tr.Error == "" {
+			t.Fatalf("expected consult #%d to hit cap, got %+v %s", i, tr, out)
 		}
 	}
-	if len(seenRequests) != 2 {
+	if len(seenRequests) != maxSpecialistConsults {
 		t.Fatalf("expected 2 gateway calls, got %d", len(seenRequests))
 	}
 	if seenRequests[0].Function != "specialist" || seenRequests[0].Stage != "specialist:archivist" || len(seenRequests[0].Tools) != 0 {
@@ -450,6 +450,104 @@ func TestProgressFormattingAndTeamSummary(t *testing.T) {
 	}
 	if !strings.Contains(summary, "司卷翻看了 2 份原文") || !strings.Contains(summary, "驿使实时查了 Gmail（新入库 1 封）") {
 		t.Fatalf("unexpected team summary: %q", summary)
+	}
+}
+
+func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	owner := memory.NewID()
+	memID := string(memory.NewID())
+	srcID := string(memory.NewID())
+
+	fs := &fakeToolsStore{
+		memories: []workspace.Memory{{
+			ID:      memID,
+			Version: 1,
+			Text:    "2025年乘坐 AirAsia 航班从悉尼飞往吉隆坡（AK123）",
+			Trust:   "stated",
+		}},
+		searchSrc: []SourceDetail{
+			{
+				ID:         srcID,
+				Version:    1,
+				Connector:  "gmail",
+				Title:      "AirAsia Travel Itinerary SYD-KUL",
+				Body:       "Booking Reference ABC123. Flight D7 223 Sydney (SYD) to Kuala Lumpur (KUL) on 2025-07-14.",
+				RecordedAt: now,
+			},
+		},
+		roles: map[string]RoleConsultContext{
+			"archivist": {RoleKey: "archivist", Name: "司卷", StandingRules: []string{"列出所有航班与订单号"}},
+		},
+	}
+
+	var prepared []modelcall.Request
+	gw := modelcall.New(&stubProviders{}, &stubAccounting{}, &stubResults{}, &stubJournal{onPrepare: func(r modelcall.Request) {
+		prepared = append(prepared, r)
+	}})
+
+	sent := map[string]workspace.Memory{}
+	sources := map[string]workspace.DeskSourceItem{}
+	deps := []memory.Ref{}
+	sess := NewSession(SessionConfig{
+		Deps:         Dependencies{Store: fs, Gateway: gw},
+		Scope:        memory.Scope{OwnerID: owner, PrincipalID: "secretary", IsOwner: true},
+		Agent:        workspace.Agent{ID: "secretary"},
+		Location:     time.UTC,
+		TurnID:       string(memory.NewID()),
+		Sent:         sent,
+		Sources:      sources,
+		Dependencies: &deps,
+		AllowConsult: true,
+	})
+
+	execCtx := modelcall.WithExecution(context.Background(), modelcall.Request{
+		OwnerID:         owner,
+		ExecutionID:     memory.NewID(),
+		RootExecutionID: memory.NewID(),
+		Function:        "secretary",
+		Policy:          modelcall.InteractivePolicy{Kind: "secretary"},
+	})
+
+	// 1. Multi-query hit offloads bulky archive synthesis to specialist:archivist (no recursive tools).
+	out, tr := sess.Execute(execCtx, ai.ToolCall{
+		Name:      "archivist_deep_research",
+		Arguments: json.RawMessage(`{"question":"我坐过 AirAsia 去过哪些地方？","queries":["AirAsia","亚航"]}`),
+	})
+	if tr.Error != "" || tr.Role != "archivist" || tr.Count < 2 {
+		t.Fatalf("unexpected trace: %+v out=%s", tr, out)
+	}
+	if len(prepared) != 1 {
+		t.Fatalf("expected 1 specialist model call, got %d", len(prepared))
+	}
+	if prepared[0].Function != "specialist" || prepared[0].Stage != "specialist:archivist" || len(prepared[0].Tools) != 0 {
+		t.Fatalf("unexpected specialist call routing: fn=%q stage=%q tools=%d", prepared[0].Function, prepared[0].Stage, len(prepared[0].Tools))
+	}
+	if !strings.Contains(prepared[0].ModelInput, "M1") || !strings.Contains(prepared[0].ModelInput, "S1") {
+		t.Fatalf("expected registered M1/S1 aliases in archivist model input: %s", prepared[0].ModelInput)
+	}
+	if len(sent) != 1 || len(sources) != 1 || len(deps) != 2 {
+		t.Fatalf("expected M* and S* registered back into turn session, got sent=%d sources=%d deps=%d", len(sent), len(sources), len(deps))
+	}
+	if !strings.Contains(out, `"specialist":"司卷"`) || !strings.Contains(out, `"report"`) {
+		t.Fatalf("expected structured deep research report JSON, got %s", out)
+	}
+
+	// 2. Zero-hit query exits immediately without wasting a specialist LLM call.
+	emptyFS := &fakeToolsStore{}
+	emptySess := NewSession(SessionConfig{
+		Deps:         Dependencies{Store: emptyFS, Gateway: gw},
+		Scope:        memory.Scope{OwnerID: owner, PrincipalID: "secretary", IsOwner: true},
+		Agent:        workspace.Agent{ID: "secretary"},
+		Location:     time.UTC,
+		AllowConsult: true,
+	})
+	_, emptyTr := emptySess.Execute(execCtx, ai.ToolCall{
+		Name:      "archivist_deep_research",
+		Arguments: json.RawMessage(`{"question":"A2A","queries":["A2A"]}`),
+	})
+	if emptyTr.Count != 0 || len(prepared) != 1 {
+		t.Fatalf("expected 0-hit deep research to skip specialist LLM call, got count=%d calls=%d", emptyTr.Count, len(prepared))
 	}
 }
 

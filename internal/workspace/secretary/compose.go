@@ -312,7 +312,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if c.Use.Ready {
 		budget.Candidates, budget.Tokens = 20, 6000
 	}
-	recallQuery := buildRecallQuery(req.Text, c.History)
+	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
 	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
 	if err != nil {
 		return "", nil, err
@@ -399,7 +399,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		return "", nil, err
 	}
 	c.Dependencies = uniqueRefs(c.Dependencies)
-	request := Request{Now: business, Location: loc, Text: req.Text, Attachments: c.AttachmentContext}
+	request := Request{Now: business, Location: loc, Text: req.Text, Attachments: c.AttachmentContext, RecentTopic: buildRecentTopicCue(c.History, business)}
 	anchorProjectID := ""
 	if t, ok := c.Aliases["THIS"]; ok {
 		request.This = &t
@@ -424,12 +424,29 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 
 // buildRecallQuery keeps the retrieval query focused on the owner's current
 // sentence so earlier unrelated turns do not pollute recall. Only when the
-// current sentence is a short or deictic follow-up is the immediately preceding
-// user turn appended as disambiguation context.
+// current sentence is a short, deictic, or rapid follow-up is the immediately
+// preceding user turn prepended as disambiguation context.
 func buildRecallQuery(text string, history []workspace.SecretaryTurn) string {
+	return buildRecallQueryAt(text, history, time.Time{})
+}
+
+func buildRecallQueryAt(text string, history []workspace.SecretaryTurn, now time.Time) string {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return ""
+	}
+	if len(history) == 0 {
+		return contextbuilder.Tail(trimmed, recallQueryBytes)
+	}
+	var lastTurn *workspace.SecretaryTurn
+	for i := len(history) - 1; i >= 0; i-- {
+		if strings.TrimSpace(history[i].Text) != "" {
+			lastTurn = &history[i]
+			break
+		}
+	}
+	if lastTurn == nil {
+		return contextbuilder.Tail(trimmed, recallQueryBytes)
 	}
 	runes := []rune(trimmed)
 	needsPrev := len(runes) < 8 || memory.ContextDependent(trimmed)
@@ -441,15 +458,118 @@ func buildRecallQuery(text string, history []workspace.SecretaryTurn) string {
 			}
 		}
 	}
-	if !needsPrev || len(history) == 0 {
-		return contextbuilder.Tail(trimmed, recallQueryBytes)
-	}
-	for i := len(history) - 1; i >= 0; i-- {
-		if prev := strings.TrimSpace(history[i].Text); prev != "" {
-			return contextbuilder.Tail(prev+" "+trimmed, recallQueryBytes)
+	// When the user sends a short follow-up within 15 minutes of the previous
+	// turn in the same conversation (e.g. voice follow-up "我坐过A2A去哪里？" right
+	// after "我的AirAsia会员号是多少？"), include the preceding turn so vector recall
+	// does not miss the active entity due to ASR homophones or implied context.
+	if !needsPrev && len(runes) <= 26 && !isStandaloneCommand(trimmed) {
+		if isRecentTurn(lastTurn.CreatedAt, now, 15*time.Minute) {
+			needsPrev = true
+		} else if hasShortAlnumToken(trimmed) && hasLatinWord(lastTurn.Text) {
+			needsPrev = true
 		}
 	}
-	return contextbuilder.Tail(trimmed, recallQueryBytes)
+	if !needsPrev {
+		return contextbuilder.Tail(trimmed, recallQueryBytes)
+	}
+	return contextbuilder.Tail(strings.TrimSpace(lastTurn.Text)+" "+trimmed, recallQueryBytes)
+}
+
+func isStandaloneCommand(s string) bool {
+	for _, p := range []string{"联网搜", "帮我联网", "新建项目", "创建项目", "帮我建一个", "取消提醒", "帮我提醒"} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
+}
+
+func isRecentTurn(createdAt string, now time.Time, window time.Duration) bool {
+	if now.IsZero() || strings.TrimSpace(createdAt) == "" {
+		return false
+	}
+	ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(createdAt))
+	if err != nil {
+		ts, err = time.Parse(time.RFC3339, strings.TrimSpace(createdAt))
+		if err != nil {
+			return false
+		}
+	}
+	delta := now.Sub(ts)
+	return delta >= -2*time.Minute && delta <= window
+}
+
+func hasShortAlnumToken(s string) bool {
+	cur := 0
+	hasAlpha := false
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			cur++
+			hasAlpha = true
+		} else if r >= '0' && r <= '9' {
+			cur++
+		} else {
+			if hasAlpha && cur >= 2 && cur <= 5 {
+				return true
+			}
+			cur = 0
+			hasAlpha = false
+		}
+	}
+	return hasAlpha && cur >= 2 && cur <= 5
+}
+
+func hasLatinWord(s string) bool {
+	cur := 0
+	for _, r := range s {
+		if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			cur++
+			if cur >= 4 {
+				return true
+			}
+		} else {
+			cur = 0
+		}
+	}
+	return false
+}
+
+func buildRecentTopicCue(history []workspace.SecretaryTurn, now time.Time) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		t := history[i]
+		q := strings.TrimSpace(t.Text)
+		if q == "" {
+			continue
+		}
+		if r := []rune(q); len(r) > 60 {
+			q = string(r[:60]) + "…"
+		}
+		a := ""
+		if !t.Outdated {
+			a = strings.TrimSpace(strings.ReplaceAll(t.Reply, "\n", " "))
+			if r := []rune(a); len(r) > 70 {
+				a = string(r[:70]) + "…"
+			}
+		}
+		age := ""
+		if !now.IsZero() && strings.TrimSpace(t.CreatedAt) != "" {
+			if ts, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(t.CreatedAt)); err == nil {
+				mins := int(now.Sub(ts).Minutes())
+				if mins >= 0 && mins <= 120 {
+					if mins == 0 {
+						age = "（刚刚）"
+					} else {
+						age = fmt.Sprintf("（%d分钟前）", mins)
+					}
+				}
+			}
+		}
+		if a != "" {
+			return fmt.Sprintf("%s问「%s」→ 答「%s」（若本句承接上文或含疑似语音同音误差，优先结合该主题核对）", age, q, a)
+		}
+		return fmt.Sprintf("%s问「%s」（若本句承接上文或含疑似语音同音误差，优先结合该主题核对）", age, q)
+	}
+	return ""
 }
 
 // documentCatalog is the list of the documents in the scope of the turn,

@@ -177,3 +177,282 @@ test('observe delegation view shows routing, cache breakdown, payload sheet, and
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page)
 })
+
+test('observe call flowchart renders multi-turn tool timeline, specialist sub-calls, and selfcheck model badge', async ({ page }) => {
+  const st = baseState()
+  const usageId = 'usage-multi-1'
+  const specCallId = '66666666-6666-4666-8666-666666666661'
+  const checkCallId = '66666666-6666-4666-8666-666666666662'
+
+  await page.route('**/v1/**', async (route) => {
+    const url = new URL(route.request().url())
+    const p = url.pathname
+    if (p === '/v1/workspace') return route.fulfill({ json: st })
+    if (p === '/v1/workspace/roles') return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    if (p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    if (p === '/v1/workspace/orders') {
+      return route.fulfill({
+        json: {
+          orders: [
+            {
+              id: 'ord-multi',
+              orderCode: 'ORD-D75123',
+              kind: 'turn',
+              status: 'delivered',
+              statusLabel: '已送达签收',
+              title: '我坐过 AirAsia 去哪里？',
+              summary: '去过吉隆坡。',
+              createdAt: '2026-12-10T10:17:00Z',
+              updatedAt: '2026-12-10T10:17:12Z',
+              frontDoor: { key: 'secretary', name: '阿序', title: '前台总管', color: '#2563eb' },
+              roles: [{ key: 'secretary', name: '阿序', title: '前台总管', color: '#2563eb' }],
+              stepper: [
+                { key: 'accepted', label: '前台接单', state: 'done' },
+                { key: 'delivered', label: '送达签收', state: 'done' },
+              ],
+              hops: [
+                {
+                  at: '2026-12-10T10:17:01Z',
+                  role: { key: 'secretary', name: '阿序', title: '前台总管', color: '#2563eb' },
+                  label: '前台总管接单与拆解',
+                  stage: 'answer',
+                  provider: 'gemini-4-neon',
+                  model: 'gemini-4-neon',
+                  outcome: 'returned',
+                  durationMs: 8400,
+                  inputTokens: 48000,
+                  cachedInputTokens: 32000,
+                  outputTokens: 320,
+                  cost: 0.08,
+                  cacheSavings: 0.04,
+                  callId: CALL_ID,
+                  usageId,
+                  hasPayload: true,
+                  toolCalls: 2,
+                  toolRounds: 2,
+                },
+              ],
+              receipt: {
+                calls: 3,
+                totalInputTokens: 78000,
+                cachedInputTokens: 32000,
+                cacheHitRatePct: 41,
+                outputTokens: 600,
+                grossCost: 0.12,
+                cacheSavings: 0.04,
+                netCost: 0.08,
+              },
+              actions: [],
+              itemIds: [],
+            },
+          ],
+          summary: {
+            totalOrders: 1,
+            activeOrders: 0,
+            deliveredOrders: 1,
+            failedOrders: 0,
+            undoneOrders: 0,
+            totalNetCost: 0.08,
+            totalCacheSavings: 0.04,
+            overallCacheHitRatePct: 41,
+          },
+        },
+      })
+    }
+    if (p === `/v1/workspace/usage/calls/${usageId}`) {
+      return route.fulfill({
+        json: {
+          id: usageId,
+          callId: CALL_ID,
+          hasPayload: true,
+          at: '2026-12-10T10:17:01Z',
+          purpose: 'secretary',
+          agentId: 'gemini-4-neon',
+          model: 'gemini-4-neon',
+          inputTokens: 48000,
+          outputTokens: 320,
+          cost: 0.08,
+          turnId: 'turn-multi-1',
+          runId: null,
+          jobId: null,
+          refs: [],
+          tier: 'medium',
+          inputEstimated: false,
+          outputEstimated: false,
+          costEstimated: false,
+          durationMs: 8400,
+          executionTiming: {
+            kind: 'secretary',
+            tier: 'medium',
+            prepareMs: 400,
+            answerMs: 8400,
+            selfcheckMs: 3200,
+            writebackMs: 120,
+            modelMs: 11600,
+            totalMs: 12120,
+            otherMs: 0,
+          },
+        },
+      })
+    }
+    if (p === `/v1/workspace/usage/calls/${usageId}/trace`) {
+      return route.fulfill({
+        json: {
+          call: {
+            id: usageId,
+            callId: CALL_ID,
+            hasPayload: true,
+            at: '2026-12-10T10:17:01Z',
+            purpose: 'secretary',
+            agentId: 'gemini-4-neon',
+            model: 'gemini-4-neon',
+            inputTokens: 48000,
+            outputTokens: 320,
+            cost: 0.08,
+            turnId: 'turn-multi-1',
+            runId: null,
+            jobId: null,
+            refs: [],
+            tier: 'medium',
+            inputEstimated: false,
+            outputEstimated: false,
+            costEstimated: false,
+            durationMs: 8400,
+          },
+          invocation: {
+            id: CALL_ID,
+            executionId: 'exec-1',
+            rootExecutionId: 'exec-1',
+            function: 'secretary',
+            stage: 'answer',
+            provider: 'gemini-4-neon',
+            model: 'gemini-4-neon',
+            routingRole: 'secretary',
+            promptName: 'secretary',
+            schemaName: 'secretary-output',
+            outcome: 'returned',
+            errorCode: '',
+            accountingState: 'settled',
+            attempt: 1,
+            attemptLimit: 2,
+            recoveryState: 'none',
+            gaps: [],
+            hasPayload: true,
+            toolTraces: [
+              {
+                round: 1,
+                role: 'archivist',
+                tool: 'archivist_deep_research',
+                query: 'AirAsia / 亚航',
+                summary: '司卷(gpt-6.1-sol)深查 4 条记忆·2 份原件并完成研判',
+                count: 6,
+                durationMs: 2800,
+              },
+              {
+                round: 2,
+                role: 'archivist',
+                tool: 'archivist_read_evidence',
+                query: 'S1',
+                summary: '翻看了原件《AirAsia Travel Itinerary》',
+                count: 1,
+                durationMs: 95,
+              },
+            ],
+          },
+          chain: [
+            {
+              id: CALL_ID,
+              usageId,
+              function: 'secretary',
+              stage: 'answer',
+              provider: 'gemini-4-neon',
+              model: 'gemini-4-neon',
+              routingRole: 'secretary',
+              promptName: 'secretary',
+              outcome: 'returned',
+              errorCode: '',
+              accountingState: 'settled',
+              durationMs: 8400,
+              inputTokens: 48000,
+              outputTokens: 320,
+              cost: 0.08,
+              refCount: 6,
+              at: '2026-12-10T10:17:01Z',
+              isCurrent: true,
+              hasPayload: true,
+            },
+            {
+              id: specCallId,
+              usageId: 'usage-spec-1',
+              function: 'specialist',
+              stage: 'specialist:archivist',
+              provider: 'chatgpt',
+              model: 'gpt-6.1-sol',
+              routingRole: 'archivist',
+              promptName: 'specialist-consult',
+              outcome: 'returned',
+              errorCode: '',
+              accountingState: 'settled',
+              durationMs: 2600,
+              inputTokens: 12000,
+              outputTokens: 210,
+              cost: 0,
+              refCount: 0,
+              at: '2026-12-10T10:17:04Z',
+              isCurrent: false,
+              hasPayload: true,
+            },
+            {
+              id: checkCallId,
+              usageId: 'usage-check-1',
+              function: 'secretary',
+              stage: 'selfcheck',
+              provider: 'chatgpt',
+              model: 'gpt-6.1-sol',
+              routingRole: 'auditor',
+              promptName: 'secretary-selfcheck',
+              outcome: 'returned',
+              errorCode: '',
+              accountingState: 'settled',
+              durationMs: 3200,
+              inputTokens: 18000,
+              outputTokens: 120,
+              cost: 0,
+              refCount: 6,
+              at: '2026-12-10T10:17:09Z',
+              isCurrent: false,
+              hasPayload: true,
+            },
+          ],
+          planGroups: [],
+          turn: {
+            id: 'turn-multi-1',
+            thingId: null,
+            question: '我坐过 AirAsia 去哪里？',
+            answer: '你坐过 AirAsia 从悉尼飞往吉隆坡。',
+            createdAt: '2026-12-10T10:17:00Z',
+            dependencyKeys: [],
+          },
+          run: null,
+          actions: [],
+        },
+      })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto('/observe?view=orders')
+  await expect(page.getByText('多轮 2 轮 · 2 步')).toBeVisible()
+  await page.getByRole('button', { name: '依据与流程图' }).click()
+  await expect(page.getByText(/多轮推理 2轮·2步/)).toBeVisible()
+  await page.getByRole('button', { name: '全过程流程图' }).click()
+
+  await expect(page.getByText('3. 多轮思考与团队查证')).toBeVisible()
+  await expect(page.getByText('多轮工具查证轨迹')).toBeVisible()
+  await expect(page.getByText('第 1 轮')).toBeVisible()
+  await expect(page.getByText('档案深度研判')).toBeVisible()
+  await expect(page.getByText('司卷(gpt-6.1-sol)深查 4 条记忆·2 份原件并完成研判')).toBeVisible()
+  await expect(page.getByText('团队专家模型协同：')).toBeVisible()
+  await expect(page.getByText('chatgpt / gpt-6.1-sol').first()).toBeVisible()
+  await expect(page.getByText(/多模型协同：gemini-4-neon \+ chatgpt \/ gpt-6\.1-sol/)).toBeVisible()
+})

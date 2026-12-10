@@ -15,11 +15,17 @@ import (
 const (
 	// DefaultMaxToolRounds is the default dynamic round ceiling for multi-turn
 	// tool-calling loops (e.g. Secretary & Deputy investigation).
-	DefaultMaxToolRounds = 10
+	DefaultMaxToolRounds = 6
 	// HardMaxToolRounds bounds caller-supplied MaxRounds to prevent runaway loops.
-	HardMaxToolRounds = 12
+	HardMaxToolRounds = 8
 	// MaxToolsPerRound caps parallel tool executions in a single model turn.
-	MaxToolsPerRound = 6
+	MaxToolsPerRound = 4
+	// MaxTotalToolCalls bounds total tool executions across all rounds of a
+	// single turn so runaway blind searches cannot explode latency or cost.
+	MaxTotalToolCalls = 14
+	// MaxCumulativeToolBytes bounds cumulative tool output size fed back into
+	// the front-door model's conversation history within one turn.
+	MaxCumulativeToolBytes = 28000
 	// toolLoopWrapupMargin stops offering new tools when remaining deadline is
 	// short so the model always gets a finalization turn to deliver its answer.
 	toolLoopWrapupMargin = 18 * time.Second
@@ -161,12 +167,14 @@ type toolLoopRuntime struct {
 	onProgress ToolProgressFunc
 	maxRounds  int
 
-	mu             sync.Mutex
-	searches       []string
-	seenQueries    map[string]bool
-	seenCallKeys   map[string]bool
-	traces         []ToolTrace
-	stagnantRounds int
+	mu              sync.Mutex
+	searches        []string
+	seenQueries     map[string]bool
+	seenCallKeys    map[string]bool
+	traces          []ToolTrace
+	stagnantRounds  int
+	totalToolCalls  int
+	cumulativeBytes int
 }
 
 func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
@@ -203,17 +211,53 @@ func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 	}
 }
 
+func (rt *toolLoopRuntime) maxBatchSize() int {
+	rt.mu.Lock()
+	remaining := MaxTotalToolCalls - rt.totalToolCalls
+	rt.mu.Unlock()
+	if remaining <= 0 {
+		return 1
+	}
+	return min(MaxToolsPerRound, remaining)
+}
+
 func (rt *toolLoopRuntime) shouldStopOfferingTools(ctx context.Context, nextRound int) bool {
 	if nextRound >= rt.maxRounds {
 		return true
 	}
-	if rt.stagnantRounds >= 2 {
+	rt.mu.Lock()
+	stagnant := rt.stagnantRounds
+	totalCalls := rt.totalToolCalls
+	cumBytes := rt.cumulativeBytes
+	rt.mu.Unlock()
+	if stagnant >= 2 {
+		return true
+	}
+	if totalCalls >= MaxTotalToolCalls {
+		return true
+	}
+	if cumBytes >= MaxCumulativeToolBytes {
 		return true
 	}
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < toolLoopWrapupMargin {
 		return true
 	}
 	return false
+}
+
+func traceMadeProgress(tr ToolTrace) bool {
+	if tr.Error != "" || tr.Summary == "跳过重复查询" {
+		return false
+	}
+	if tr.Count > 0 {
+		return true
+	}
+	switch tr.Tool {
+	case "butler_check_context", "shopkeeper_inspect", "consult_specialist":
+		return tr.Summary != ""
+	default:
+		return false
+	}
 }
 
 func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) []string {
@@ -290,8 +334,10 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 	wg.Wait()
 
 	anyProgress := false
-	for _, tr := range traces {
-		if tr.Error == "" && (tr.Count > 0 || (tr.Summary != "" && tr.Summary != "跳过重复查询")) {
+	batchBytes := 0
+	for i, tr := range traces {
+		batchBytes += len(outputs[i])
+		if traceMadeProgress(tr) {
 			anyProgress = true
 		}
 	}
@@ -301,6 +347,10 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 	} else {
 		rt.stagnantRounds = 0
 	}
+	rt.totalToolCalls += len(calls)
+	rt.cumulativeBytes += batchBytes
+	nearLimit := rt.totalToolCalls >= MaxTotalToolCalls-4 || rt.cumulativeBytes >= (MaxCumulativeToolBytes*3)/4
+	stagnant := rt.stagnantRounds
 	rt.traces = append(rt.traces, traces...)
 	for _, tr := range traces {
 		if (tr.Tool == webSearchToolName || tr.Tool == "scout_web_search") && tr.Query != "" {
@@ -311,6 +361,14 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 		}
 	}
 	rt.mu.Unlock()
+
+	if len(outputs) > 0 {
+		if stagnant == 1 && !allDuplicate {
+			outputs[len(outputs)-1] += "\n[提示：本轮检索未命中有效记录。请先对照上轮对话话题检查是否属于语音同音/拼写误差，或直接简短向用户确认，勿反复空搜。]"
+		} else if nearLimit {
+			outputs[len(outputs)-1] += "\n[提示：本轮查证额度即将达到上限，请直接综合已有证据给出答复，或在缺少关键信息时简短向用户确认。]"
+		}
+	}
 
 	if rt.onProgress != nil {
 		rt.onProgress(ToolProgress{

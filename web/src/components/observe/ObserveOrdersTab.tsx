@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { Briefcase, ClipboardList, FileSearch, GitCommitHorizontal, RefreshCw, RotateCcw } from 'lucide-react'
 import { latestUndoable } from '../../domain/hall'
-import { formatDurationMs, formatTokens } from '../../domain/observe'
+import { formatDurationMs, formatProviderModel, formatTokens } from '../../domain/observe'
 import { formatHitPct, formatUSD, type DeliveryOrder, type OrdersResponse } from '../../domain/team'
 import { formatTimestamp } from '../../domain/time'
 import { api } from '../../store/api'
@@ -229,7 +229,19 @@ export function ObserveOrdersTab() {
                           </div>
                           <div className="waybill-hop-meta">
                             <span>{formatTimestamp(hop.at, tz)}</span>
-                            {hop.model && <code>{hop.model}</code>}
+                            {(hop.provider || hop.model) && <code>{formatProviderModel(hop.provider, hop.model)}</code>}
+                            {hop.toolCalls && hop.toolCalls > 0 ? (
+                              <span
+                                className="order-cache-tag"
+                                style={{
+                                  background: 'color-mix(in srgb, var(--chart-2) 14%, transparent)',
+                                  color: 'var(--chart-2)',
+                                  fontWeight: 600,
+                                }}
+                              >
+                                多轮 {hop.toolRounds || 1} 轮 · {hop.toolCalls} 步
+                              </span>
+                            ) : null}
                             {hop.routingTier && (
                               <span
                                 className="order-cache-tag"
@@ -294,6 +306,8 @@ export function ObserveOrdersTab() {
                             <InlineCallInspector
                               usageId={hop.usageId}
                               callId={hop.callId}
+                              toolCalls={hop.toolCalls}
+                              toolRounds={hop.toolRounds}
                               onOpenSource={(id, version) => setSourceRef({ id, version })}
                               onInspectPayload={(cid) => setPayloadCallId(cid)}
                             />

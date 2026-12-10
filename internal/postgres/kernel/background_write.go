@@ -25,7 +25,7 @@ func BackgroundWriteTx(ctx context.Context, db interface {
 	writeCtx, cancel := context.WithTimeout(ctx, BackgroundWriteTimeout)
 	defer cancel()
 	err := pgx.BeginFunc(writeCtx, db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(writeCtx, "SET LOCAL lock_timeout='100ms'; SET LOCAL statement_timeout='1500ms'"); err != nil {
+		if _, err := tx.Exec(writeCtx, "SET LOCAL lock_timeout='100ms'; SET LOCAL statement_timeout='1500ms'; SET LOCAL jit=off"); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(writeCtx, "SELECT 1 FROM workspace_owners WHERE owner_id=$1 FOR KEY SHARE", string(owner)); err != nil {
@@ -82,7 +82,7 @@ func BackgroundMergeResultTx(ctx context.Context, db interface {
 	writeCtx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	err := pgx.BeginFunc(writeCtx, db, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(writeCtx, "SET LOCAL lock_timeout='100ms'; SET LOCAL statement_timeout='50s'"); err != nil {
+		if _, err := tx.Exec(writeCtx, "SET LOCAL lock_timeout='100ms'; SET LOCAL statement_timeout='50s'; SET LOCAL jit=off"); err != nil {
 			return err
 		}
 		return write(writeCtx, tx)

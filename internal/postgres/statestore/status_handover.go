@@ -70,10 +70,15 @@ type handoverScheduleUnit struct {
 
 func (u handoverScheduleUnit) Written(ctx context.Context) (handover.Written, error) {
 	var w handover.Written
-	err := u.tx.QueryRow(ctx, `SELECT library_handover_hash($1),
+	// Skip the full-library handover hash when a handover job is already queued
+	// or running; handover.Schedule returns immediately on Pending=true.
+	err := u.tx.QueryRow(ctx, `WITH p AS (
+ SELECT EXISTS(SELECT 1 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.handover:%' AND state IN('queued','leased')) AS pending
+)
+SELECT CASE WHEN p.pending THEN '' ELSE library_handover_hash($1) END,
  (SELECT input_hash FROM handovers WHERE owner_id=$1 AND rule>=$2),
  (SELECT built_at FROM handovers WHERE owner_id=$1),
- EXISTS(SELECT 1 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.handover:%' AND state IN('queued','leased'))`, string(u.owner), HandoverVersion).Scan(&w.Hash, &w.InputHash, &w.BuiltAt, &w.Pending)
+ p.pending FROM p`, string(u.owner), HandoverVersion).Scan(&w.Hash, &w.InputHash, &w.BuiltAt, &w.Pending)
 	return w, err
 }
 

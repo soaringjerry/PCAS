@@ -157,7 +157,7 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     cost: ord.receipt.netCost,
     costKnown: true,
     cacheSavings: ord.receipt.cacheSavings,
-    cacheHitPct: ord.receipt.cacheHitRatePct,
+    cacheHitPct: Math.round(ord.receipt.cacheHitRatePct || 0),
     durationMs: totalDuration > 0 ? totalDuration : null,
     hasIssue: isFailed,
     hasDeferral: false,
@@ -293,6 +293,10 @@ export function buildObserveStories({
 
   for (const ev of events) {
     if (consumedEventKeys.has(evKey(ev))) continue
+    // Budget/context overflow stage notices (e.g. recall_budget, history_context_limit)
+    // are telemetry annotations rather than standalone conversations; they stay fully
+    // inspectable in 原始流水 & 后台健康 without spawning noisy pseudo-chat cards.
+    if (ev.kind === 'stage' && ev.outcome === 'overflow') continue
     if (ev.kind === 'decision' || ev.function === 'date_tidy') {
       remainingDecisions.push(ev)
       continue
@@ -894,7 +898,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
 export function storyMetaLine(item: ObserveStoryItem): string {
   const parts: string[] = []
   if (item.durationMs) parts.push(formatDurationMs(item.durationMs))
-  if (item.cacheHitPct > 0) parts.push(`缓存 ${item.cacheHitPct}%`)
+  if (item.cacheHitPct > 0) parts.push(`缓存 ${Math.round(item.cacheHitPct)}%`)
   if (item.costKnown && item.cost !== null && item.cost > 0) parts.push(formatCost(item.cost))
   else if (!item.costKnown && item.kind === 'turn') parts.push('花费未知')
   if (item.cacheSavings > 0.0001) parts.push(`省 ${formatCost(item.cacheSavings)}`)

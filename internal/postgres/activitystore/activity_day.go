@@ -112,9 +112,11 @@ SELECT jsonb_build_object(
  'eventCount',(SELECT count(*) FROM events),
  'summary',jsonb_build_object(
    'failures',(SELECT count(*) FROM events WHERE
-     (outcome IN ('failed','failure','unknown') AND NOT (kind='call' AND coalesce(evidence->>'recoveryState','')='replaced'))
+     (outcome IN ('failed','failure','unknown')
+       AND NOT (kind='call' AND coalesce(evidence->>'recoveryState','')='replaced')
+       AND NOT (kind='stage' AND reason='schedule_background_write_busy'))
      OR (kind='call' AND coalesce(evidence->>'recoveryState','') IN ('exhausted','budget_exhausted'))),
-   'deferrals',(SELECT count(*) FROM events WHERE outcome IN ('deferred','waiting')),
+   'deferrals',(SELECT count(*) FROM events WHERE outcome IN ('deferred','waiting') OR (kind='stage' AND reason='schedule_background_write_busy')),
    'overflows',(SELECT count(*) FROM events WHERE outcome='overflow')),
  'kinds',coalesce((SELECT jsonb_object_agg(kind,n) FROM (SELECT kind,count(*) AS n FROM events GROUP BY kind) k),'{}'::jsonb),
  'cost',jsonb_build_object(

@@ -878,7 +878,7 @@ test('background health separates deferrals from failures, keeps normal overflow
 
   await expect(page.getByText('延后等待 3')).toBeVisible()
   await expect(page.getByText('失败 1')).toBeVisible()
-  await expect(page.getByText('近 1 小时最近失败：调度让行：正在等待你的操作写入提交')).toBeVisible()
+  await expect(page.getByText('近 1 小时最近失败：调度让行：数据库写入短暂繁忙，已自动延后重排')).toBeVisible()
   await expect(page.getByText('小时调用 2 / 2')).toBeVisible()
 
   // Completed jobs stay collapsed until requested; failed job retries via retryJob command.

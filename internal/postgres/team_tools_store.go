@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
@@ -153,6 +154,18 @@ func (t teamToolsStore) GroupMemoriesForAgent(ctx context.Context, scope memory.
 	return out, nil
 }
 
+func blockedSensitiveConnectorsTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, agent workspace.Agent) []string {
+	pol, configured, err := memoryread.ReadMemoryPolicyTx(ctx, tx, ownerID)
+	if err != nil || !configured || len(pol.Sensitivity.SensitiveConnectors) == 0 {
+		return []string{}
+	}
+	tier := pol.ResolveModelTrustTier(agent.ID, agent.Channel, agent.Channel == "local")
+	if pol.CanReadSensitive(tier) {
+		return []string{}
+	}
+	return pol.Sensitivity.SensitiveConnectors
+}
+
 func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, claimID string, claimVersion int) ([]teamtools.SourceDetail, error) {
 	if !memory.ID(claimID).Valid() {
 		return []teamtools.SourceDetail{}, nil
@@ -160,6 +173,7 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
 	var out []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5")
+		blocked := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (s.id)
  s.id::text, v.version, s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
@@ -172,9 +186,10 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
  LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(v.owner_id,v.source_id,v.version)
  WHERE e.owner_id=$1 AND e.target_id=$2::uuid AND ($3=0 OR e.target_version=$3)
    AND r.state='active' AND rv.state='active'
+   AND (cardinality($6::text[]) = 0 OR NOT (s.connector = ANY($6::text[])))
    AND `+vis+`
  ORDER BY s.id, e.id DESC
- LIMIT 4`, string(scope.OwnerID), claimID, claimVersion, agent.ID, thing)
+ LIMIT 4`, string(scope.OwnerID), claimID, claimVersion, agent.ID, thing, blocked)
 		if err != nil {
 			return err
 		}
@@ -199,6 +214,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 	var siblings []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5")
+		blocked := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		err := tx.QueryRow(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
@@ -209,7 +225,8 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
  LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(v.owner_id,v.source_id,v.version)
  WHERE r.owner_id=$1 AND r.id=$2::uuid AND r.state='active' AND rv.state='active'
    AND v.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
-   AND `+vis, string(scope.OwnerID), sourceID, version, agent.ID, thing).Scan(
+   AND (cardinality($6::text[]) = 0 OR NOT (s.connector = ANY($6::text[])))
+   AND `+vis, string(scope.OwnerID), sourceID, version, agent.ID, thing, blocked).Scan(
 			&primary.ID, &primary.Version, &primary.Connector, &primary.Title, &primary.Body,
 			&primary.Role, &primary.Branch, &primary.ConversationKey, &primary.ExpressedAt, &primary.RecordedAt)
 		if err == pgx.ErrNoRows {
@@ -281,6 +298,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 	var out []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		blocked := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at,
@@ -294,13 +312,14 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
  LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.kind='source' AND r.state='active' AND rv.state='active'
    AND s.connector NOT IN ('actions','corrections')
+   AND (cardinality($7::text[]) = 0 OR NOT (s.connector = ANY($7::text[])))
    AND ($2='' OR s.connector=$2)
    AND `+vis+`
    AND (cardinality($5::text[]) = 0 OR EXISTS (
      SELECT 1 FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\'
    ))
  ORDER BY match_score DESC, coalesce(rv.expressed_at, rv.recorded_at) DESC, r.id DESC
- LIMIT $6`, string(scope.OwnerID), connector, agent.ID, thing, patterns, limit)
+ LIMIT $6`, string(scope.OwnerID), connector, agent.ID, thing, patterns, limit, blocked)
 		if err != nil {
 			return err
 		}
@@ -377,8 +396,10 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 	}
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		blocked := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		whereClause := `WHERE r.owner_id=$1 AND r.kind='source' AND r.state='active' AND rv.state='active'
    AND s.connector NOT IN ('actions','corrections')
+   AND (cardinality($8::text[]) = 0 OR NOT (s.connector = ANY($8::text[])))
    AND (
      $2=''
      OR ($2='files' AND s.connector IN ('attachment-text','gmail-attachment','file-import','archive-attachment','telegram'))
@@ -398,7 +419,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  `+whereClause+`
- GROUP BY s.connector`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime)
+ GROUP BY s.connector`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime, blocked)
 		if err != nil {
 			return err
 		}
@@ -435,7 +456,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
  LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(r.owner_id,r.id,r.version)
  `+whereClause+`
  ORDER BY match_score DESC, coalesce(rv.expressed_at, rv.recorded_at) DESC, r.id DESC
- LIMIT $8`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime, limit)
+ LIMIT $9`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime, blocked, limit)
 		if err != nil {
 			return err
 		}

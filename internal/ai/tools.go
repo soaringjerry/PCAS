@@ -48,14 +48,15 @@ type ToolCall struct {
 // ToolTrace records one executed tool invocation for live progress, compact
 // user collaboration summaries, and Observation Panel auditing.
 type ToolTrace struct {
-	Round      int    `json:"round"`
-	Role       string `json:"role,omitempty"`
-	Tool       string `json:"tool"`
-	Summary    string `json:"summary,omitempty"`
-	Query      string `json:"query,omitempty"`
-	Count      int    `json:"count,omitempty"`
-	DurationMS int64  `json:"durationMs,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Round           int    `json:"round"`
+	Role            string `json:"role,omitempty"`
+	Tool            string `json:"tool"`
+	Summary         string `json:"summary,omitempty"`
+	Query           string `json:"query,omitempty"`
+	Count           int    `json:"count,omitempty"`
+	StartedOffsetMS int64  `json:"startedOffsetMs,omitempty"`
+	DurationMS      int64  `json:"durationMs,omitempty"`
+	Error           string `json:"error,omitempty"`
 }
 
 // ToolProgress notifies callers (Telegram, Web) in real time as a multi-turn
@@ -166,6 +167,7 @@ type toolLoopRuntime struct {
 	execute    ToolExecutor
 	onProgress ToolProgressFunc
 	maxRounds  int
+	loopStart  time.Time
 
 	mu              sync.Mutex
 	searches        []string
@@ -206,6 +208,7 @@ func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 		execute:      mode.Execute,
 		onProgress:   mode.OnProgress,
 		maxRounds:    maxRounds,
+		loopStart:    time.Now(),
 		seenQueries:  map[string]bool{},
 		seenCallKeys: map[string]bool{},
 	}
@@ -316,6 +319,10 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 		go func(idx int, call ToolCall) {
 			defer wg.Done()
 			started := time.Now()
+			offsetMS := int64(0)
+			if !rt.loopStart.IsZero() {
+				offsetMS = max(int64(0), started.Sub(rt.loopStart).Milliseconds())
+			}
 			out, tr := rt.runOne(ctx, call)
 			tr.Round = round + 1
 			if tr.Tool == "" {
@@ -323,6 +330,9 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 			}
 			if tr.Role == "" {
 				tr.Role = inferRoleFromToolName(call.Name)
+			}
+			if tr.StartedOffsetMS == 0 {
+				tr.StartedOffsetMS = offsetMS
 			}
 			if tr.DurationMS == 0 {
 				tr.DurationMS = time.Since(started).Milliseconds()

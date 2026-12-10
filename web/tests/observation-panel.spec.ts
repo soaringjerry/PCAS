@@ -116,6 +116,82 @@ async function setupObserveMock(page: Page, state = baseState()) {
   const on = (path: string, handler: Parameters<Page['route']>[1]) => page.route((url) => url.pathname === path, handler)
   await on('/v1/workspace', (route) => route.fulfill({ json: current }))
 
+  await on('/v1/workspace/orders', (route) =>
+    route.fulfill({
+      json: {
+        orders: [],
+        summary: {
+          totalOrders: 0,
+          activeOrders: 0,
+          deliveredOrders: 0,
+          failedOrders: 0,
+          undoneOrders: 0,
+          totalNetCost: 0,
+          totalCacheSavings: 0,
+          overallCacheHitRatePct: 0,
+        },
+      },
+    }),
+  )
+
+  await on('/v1/workspace/memory-policy', (route) => {
+    if (route.request().method() === 'PUT') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      return route.fulfill({
+        json: {
+          policy: { ...body, updatedAt: at },
+          heat: { total: 2, hot: 2, fading: 0, dormant: 0, pinned: 0 },
+          layers: { semantic: 1, episodic: 1, reference: 0 },
+          trust: { stated: 2, tentative: 0, reported: 0, inferred: 0 },
+          samples: [
+            { layer: 'semantic', ageDays: 5, stability: 1 },
+            { layer: 'episodic', ageDays: 2, stability: 1 },
+          ],
+          sampleScale: 1,
+          groups: [{ key: 'self:taste', kind: 'self', name: '个人偏好', count: 1 }],
+          connectors: [{ connector: 'desk', count: 2 }],
+          excludedThings: 0,
+          excludedMemories: 0,
+        },
+      })
+    }
+    return route.fulfill({
+      json: {
+        policy: {
+          decay: {
+            semanticHalfLifeDays: 180,
+            episodicHalfLifeDays: 30,
+            referenceHalfLifeDays: 7,
+            reinforcementCap: 8,
+            reinforcementStep: 1.1,
+            groupOverrides: [],
+          },
+          trust: { chatMode: 'balanced', autoActionMode: 'strict', noiseCleanupLevel: 'standard' },
+          sensitivity: {
+            sensitiveGroups: [],
+            sensitiveConnectors: [],
+            allowTrustedCloudSensitive: false,
+            blockSensitiveWebSearch: true,
+            modelTrustTiers: {},
+          },
+          updatedAt: null,
+        },
+        heat: { total: 2, hot: 2, fading: 0, dormant: 0, pinned: 0 },
+        layers: { semantic: 1, episodic: 1, reference: 0 },
+        trust: { stated: 2, tentative: 0, reported: 0, inferred: 0 },
+        samples: [
+          { layer: 'semantic', ageDays: 5, stability: 1 },
+          { layer: 'episodic', ageDays: 2, stability: 1 },
+        ],
+        sampleScale: 1,
+        groups: [{ key: 'self:taste', kind: 'self', name: '个人偏好', count: 1 }],
+        connectors: [{ connector: 'desk', count: 2 }],
+        excludedThings: 0,
+        excludedMemories: 0,
+      },
+    })
+  })
+
   await on('/v1/workspace/activity/day', (route) => {
     const url = new URL(route.request().url())
     const date = url.searchParams.get('date') ?? dayOne
@@ -615,6 +691,9 @@ test('top navigation and command palette open the Observation Panel, and daily a
   await expect(overview).toContainText('$0.02')
   await expect(overview).toContainText('失败/未知 1 · 延后等待 1')
 
+  // Switch to the geek raw stream view to verify per-row execution tracing, inline undo, pagination, and gaps.
+  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
+
   // Execution cross-filtering links secretary call and its created action without fabricating links for other rows.
   await page.getByRole('button', { name: '追踪同次执行' }).first().click()
   await expect(page.getByRole('status')).toContainText('正在按执行 ID 关联查看')
@@ -744,6 +823,8 @@ test('daily activity keeps normal overflow, replaced retries, and deleted things
   await expect(overview).toContainText('1 项延后')
   await expect(overview).toContainText('失败/未知 0 · 延后等待 1 · 预算裁剪 48')
   await expect(overview.locator('.obs-tile.danger')).toHaveCount(0)
+  // Switch to raw stream to inspect underlying retried/overflow/deleted-ref rows.
+  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
   // Real backend reason labels render in Chinese.
   await expect(page.getByText('已重试替换')).toBeVisible()
   await expect(page.getByText('秘书遇到临时错误，已自动重试一次')).toBeVisible()
@@ -784,6 +865,9 @@ test('background health separates deferrals from failures, keeps normal overflow
 test('memory and access tab debounces server-side memory search, paginates, and saves activity and agent access settings', async ({ page }) => {
   const m = await setupObserveMock(page)
   await page.goto('/observe?tab=memory')
+
+  // Legacy per-model and single-memory controls live calmly inside the collapsed advanced geek fold.
+  await page.getByRole('button', { name: /高级：按单个模型细粒度覆盖/ }).click()
 
   // Pagination loads beyond the initial slice.
   await expect(page.getByRole('option', { name: /喜欢无糖乌龙茶/ })).toBeVisible()
@@ -895,6 +979,7 @@ test('UX polish: long call references fold by default, activity date bar stays s
   expect(Math.abs(prevBox!.y - dateBox!.y)).toBeLessThan(8)
   expect(Math.abs(nextBox!.y - dateBox!.y)).toBeLessThan(8)
 
+  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
   await page.getByRole('button', { name: /秘书.*8 次|秘书.*1 次调用/ }).click()
   await expect(page.getByRole('button', { name: '功能：秘书 ×' })).toBeVisible()
   await page.getByRole('button', { name: '功能：秘书 ×' }).click()
@@ -989,8 +1074,9 @@ test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing
 test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy donut filter, organize ring, and theme switcher', async ({ page }) => {
   const m = await setupObserveMock(page)
 
-  // 1. Activity tab shows 24h stacked bar rhythm chart.
+  // 1. Activity raw view shows 24h stacked bar rhythm chart.
   await page.goto('/observe?date=' + dayOne)
+  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
   await expect(page.getByRole('img', { name: '24 小时活动分布堆叠柱状图' })).toBeVisible()
   await expect(page.getByText('24 小时活动节律')).toBeVisible()
 
@@ -1239,6 +1325,7 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
     }),
   )
   await page.goto('/observe?date=' + dayOne)
+  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
   await page.getByRole('button', { name: '查看请求体' }).first().click()
   await expect(page.getByRole('dialog')).toContainText('周五前把周报发给张组长')
   await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()

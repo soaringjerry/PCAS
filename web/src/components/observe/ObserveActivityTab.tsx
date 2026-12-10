@@ -41,12 +41,14 @@ export function ObserveActivityTab({
   onDateChange,
   onTraceExecChange,
   onInspectCall,
+  hideDateToolbar = false,
 }: {
   date: string
   tracedExecId: string
   onDateChange: (nextDate: string) => void
   onTraceExecChange: (execId: string | null) => void
   onInspectCall: (usageId: string) => void
+  hideDateToolbar?: boolean
 }) {
   const { state, undo } = useStore()
   const toast = useToast()
@@ -158,61 +160,63 @@ export function ObserveActivityTab({
 
   return (
     <div className="stack">
-      <div className="obs-toolbar">
-        <div className="obs-date-nav">
-          <Button
-            size="sm"
-            aria-label="前一天"
-            icon={<ChevronLeft size={14} />}
-            onClick={() => changeDate(shiftCivilDate(date, -1))}
-          />
-          <input
-            type="date"
-            className="input obs-date-input"
-            aria-label="选择观察日期"
-            value={date}
-            max={today}
-            onChange={(e) => {
-              if (e.target.value) changeDate(e.target.value)
-            }}
-          />
-          <Button
-            size="sm"
-            aria-label="后一天"
-            disabled={date >= today}
-            icon={<ChevronRight size={14} />}
-            onClick={() => changeDate(shiftCivilDate(date, 1))}
-          />
-          <Button
-            size="sm"
-            variant={date === yesterday ? 'primary' : 'default'}
-            onClick={() => changeDate(yesterday)}
-          >
-            昨天
-          </Button>
-          <Button
-            size="sm"
-            variant={date === today ? 'primary' : 'default'}
-            onClick={() => changeDate(today)}
-          >
-            今天
-          </Button>
+      {!hideDateToolbar && (
+        <div className="obs-toolbar">
+          <div className="obs-date-nav">
+            <Button
+              size="sm"
+              aria-label="前一天"
+              icon={<ChevronLeft size={14} />}
+              onClick={() => changeDate(shiftCivilDate(date, -1))}
+            />
+            <input
+              type="date"
+              className="input obs-date-input"
+              aria-label="选择观察日期"
+              value={date}
+              max={today}
+              onChange={(e) => {
+                if (e.target.value) changeDate(e.target.value)
+              }}
+            />
+            <Button
+              size="sm"
+              aria-label="后一天"
+              disabled={date >= today}
+              icon={<ChevronRight size={14} />}
+              onClick={() => changeDate(shiftCivilDate(date, 1))}
+            />
+            <Button
+              size="sm"
+              variant={date === yesterday ? 'primary' : 'default'}
+              onClick={() => changeDate(yesterday)}
+            >
+              昨天
+            </Button>
+            <Button
+              size="sm"
+              variant={date === today ? 'primary' : 'default'}
+              onClick={() => changeDate(today)}
+            >
+              今天
+            </Button>
+          </div>
+          <div className="row">
+            <span className="tiny muted">
+              {formatCivil(date, tz)} · 时区 {data?.timezone ?? tz}
+            </span>
+            <Button
+              size="sm"
+              variant="quiet"
+              disabled={phase === 'loading'}
+              icon={<RotateCw size={13} className={phase === 'loading' ? 'obs-spin' : undefined} />}
+              onClick={reload}
+            >
+              {phase === 'loading' ? '刷新中…' : '刷新'}
+            </Button>
+          </div>
         </div>
-        <div className="row">
-          <span className="tiny muted">
-            {formatCivil(date, tz)} · 时区 {data?.timezone ?? tz}
-          </span>
-          <Button
-            size="sm"
-            variant="quiet"
-            disabled={phase === 'loading'}
-            icon={<RotateCw size={13} className={phase === 'loading' ? 'obs-spin' : undefined} />}
-            onClick={reload}
-          >
-            {phase === 'loading' ? '刷新中…' : '刷新'}
-          </Button>
-        </div>
-      </div>
+      )}
 
       {phase === 'failed' && (
         <div className="obs-problem" role="alert">

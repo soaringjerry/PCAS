@@ -51,17 +51,21 @@ export function ObserveTidyTab() {
 
   return (
     <div className="stack">
-      <div className="obs-toolbar">
-        <span className="small muted">跨日期集中复核后台日程清理判定与系统自动建项；每条都保留理由、来源记忆与一键放回。</span>
+      <div className="obs-raw-summary-line">
+        <span>
+          已复查日程 <strong>{counts ? counts.total : '—'}</strong> 条 · 移出{' '}
+          <strong>{counts ? counts.drop : '—'}</strong> · 转为待办/想法{' '}
+          <strong>{counts ? convertedCount : '—'}</strong> · 自动建项 <strong>{autoThings.length}</strong> 项
+          {counts && counts.undone > 0 ? ` · 已放回 ${counts.undone} 条` : ''}
+        </span>
         <Button
           size="sm"
           variant="quiet"
+          aria-label={tidy.phase === 'loading' ? '刷新中' : '刷新'}
           disabled={tidy.phase === 'loading'}
-          icon={<RotateCw size={13} className={tidy.phase === 'loading' ? 'obs-spin' : undefined} />}
+          icon={<RotateCw size={14} className={tidy.phase === 'loading' ? 'obs-spin' : undefined} />}
           onClick={tidy.reload}
-        >
-          {tidy.phase === 'loading' ? '刷新中…' : '刷新'}
-        </Button>
+        />
       </div>
 
       {tidy.phase === 'failed' && (
@@ -72,29 +76,6 @@ export function ObserveTidyTab() {
           </Button>
         </div>
       )}
-
-      <div className="obs-overview" role="group" aria-label="自动收拾概览">
-        <div className="obs-tile">
-          <span className="k">已复查日程</span>
-          <span className="v">{counts ? `${counts.total} 条` : '—'}</span>
-          <span className="d">{counts ? `留着观察 ${counts.keep} 条` : '读取中…'}</span>
-        </div>
-        <div className="obs-tile">
-          <span className="k">已移出日程</span>
-          <span className="v">{counts ? `${counts.drop} 条` : '—'}</span>
-          <span className="d">底下的原始记忆始终保留</span>
-        </div>
-        <div className="obs-tile">
-          <span className="k">转为待办 / 想法</span>
-          <span className="v">{counts ? `${convertedCount} 条` : '—'}</span>
-          <span className="d">{counts ? `待办 ${counts.task} · 想法 ${counts.idea}` : ''}</span>
-        </div>
-        <div className="obs-tile">
-          <span className="k">自动建项 / 已放回</span>
-          <span className="v">{autoThings.length} 项</span>
-          <span className="d">{counts ? `已放回或撤销 ${counts.undone} 条` : ''}</span>
-        </div>
-      </div>
 
       <TidyDonutChart counts={counts} activeFilter={filter} onSelectFilter={(next) => setFilter(next)} />
 
@@ -120,10 +101,7 @@ export function ObserveTidyTab() {
       </div>
 
       {filter === 'auto' ? (
-        <Sheet
-          title={<h3>系统自动产生的事项</h3>}
-          aside={<span className="tiny muted">后台提取、主题建项目或日程清理自动建立的待办、想法与项目</span>}
-        >
+        <Sheet title={<h3>系统自动产生的事项</h3>} aside={<span className="obs-meta-text">{autoThings.length} 项</span>}>
           {autoThings.length === 0 ? (
             <Empty>当前没有由后台自动产生的待办、想法或项目。</Empty>
           ) : (
@@ -134,27 +112,27 @@ export function ObserveTidyTab() {
                 const kindText = thing.kind === 'project' ? '项目' : thing.kind === 'idea' ? '想法' : '待办'
                 return (
                   <div key={thing.id} className="item">
-                    <div className="grow stack-sm" style={{ gap: 4 }}>
+                    <div className="grow stack-sm" style={{ gap: 6 }}>
                       <div className="obs-event-head">
                         <div className="obs-event-title">
                           <Tag tone="info">{kindText}</Tag>
-                          <Tag>{creationByLabel[creation.by] ?? creation.by}</Tag>
+                          <span className="obs-meta-text">{creationByLabel[creation.by] ?? creation.by}</span>
                           <Link className="item-title" to={`/t/${thing.id}`}>
                             {thingTitle(thing)}
                           </Link>
                         </div>
-                        <span className="obs-event-time">{formatShortWhen(thing.item.updatedAt, tz)}</span>
+                        <span className="obs-row-time obs-row-when">{formatShortWhen(thing.item.updatedAt, tz)}</span>
                       </div>
-                      {creation.source?.excerpt && <div className="small muted">依据：{creation.source.excerpt}</div>}
+                      {creation.source?.excerpt && <div className="obs-row-meta">依据：{creation.source.excerpt}</div>}
                       <div className="obs-event-actions">
-                        <Link className="obs-link-pill" to={`/t/${thing.id}`}>
-                          打开事项
-                          <ArrowUpRight size={12} />
+                        <Link className="obs-action-link" to={`/t/${thing.id}`}>
+                          <span>打开事项</span>
+                          <ArrowUpRight size={13} />
                         </Link>
                         {creation.memoryIds && creation.memoryIds.length > 0 && (
-                          <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(creation.memoryIds[0])}`}>
-                            查看依据记忆
-                            <ArrowUpRight size={12} />
+                          <Link className="obs-action-link" to={`/library?m=${encodeURIComponent(creation.memoryIds[0])}`}>
+                            <span>查看依据记忆</span>
+                            <ArrowUpRight size={13} />
                           </Link>
                         )}
                         {actionId && (
@@ -179,11 +157,11 @@ export function ObserveTidyTab() {
       ) : (
         <Sheet
           title={<h3>后台日程收拾记录</h3>}
-          aside={<span className="tiny muted">显示 {tidy.items.length} / {tidy.total} 条</span>}
+          aside={<span className="obs-meta-text">显示 {tidy.items.length} / {tidy.total} 条</span>}
         >
           {tidy.phase === 'loading' && tidy.items.length === 0 && (
             <div className="sheet-pad">
-              <p className="row muted">
+              <p className="row obs-meta-text">
                 <Spinner /> 正在读取日程收拾记录…
               </p>
             </div>
@@ -199,33 +177,33 @@ export function ObserveTidyTab() {
                 const heading = item.entryTitle || item.title || item.claimText || '未命名日程'
                 return (
                   <div key={item.id} className="item">
-                    <div className="grow stack-sm" style={{ gap: 4 }}>
+                    <div className="grow stack-sm" style={{ gap: 6 }}>
                       <div className="obs-event-head">
                         <div className="obs-event-title">
                           <Tag tone={badge.tone}>{badge.text}</Tag>
-                          <Tag>{tidyClassLabel[item.class] ?? item.class}</Tag>
+                          <span className="obs-meta-text">{tidyClassLabel[item.class] ?? item.class}</span>
                           {item.undone && <Tag tone="warning">已放回</Tag>}
                           <span className="item-title">{heading}</span>
                         </div>
-                        <span className="obs-event-time">{formatShortWhen(item.at, tz)}</span>
+                        <span className="obs-row-time obs-row-when">{formatShortWhen(item.at, tz)}</span>
                       </div>
-                      {item.reason && <div className="small muted">判断理由：{item.reason}</div>}
+                      {item.reason && <div className="obs-row-meta">理由：{item.reason}</div>}
                       {item.claimText && item.claimText !== heading && (
-                        <div className="tiny muted">原记忆：{item.claimText}</div>
+                        <div className="obs-row-meta">原记忆：{item.claimText}</div>
                       )}
                       <div className="obs-event-actions">
-                        <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(item.claimId)}`}>
-                          查看原记忆（v{item.claimVersion}）
-                          <ArrowUpRight size={12} />
+                        <Link className="obs-action-link" to={`/library?m=${encodeURIComponent(item.claimId)}`}>
+                          <span>查看原记忆（v{item.claimVersion}）</span>
+                          <ArrowUpRight size={13} />
                         </Link>
                         {item.itemId &&
                           (linkedThing ? (
-                            <Link className="obs-link-pill" to={`/t/${item.itemId}`}>
-                              事项：{thingTitle(linkedThing)}
-                              <ArrowUpRight size={12} />
+                            <Link className="obs-action-link" to={`/t/${item.itemId}`}>
+                              <span>事项：{thingTitle(linkedThing)}</span>
+                              <ArrowUpRight size={13} />
                             </Link>
                           ) : (
-                            <span className="obs-dead-ref">原事项已删除（{item.itemId.slice(0, 6)}）</span>
+                            <span className="obs-meta-text">原事项已删除（{item.itemId.slice(0, 6)}）</span>
                           ))}
                         {item.undoable && item.actionId && (
                           <Button
@@ -251,7 +229,7 @@ export function ObserveTidyTab() {
                 {tidy.more === 'loading' ? '正在加载…' : `再看更多（共 ${tidy.total} 条）`}
               </Button>
               {tidy.more === 'failed' && (
-                <span className="small warn-text" role="alert">
+                <span className="obs-warn-text" role="alert">
                   {tidy.moreProblem}
                 </span>
               )}

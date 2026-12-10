@@ -304,7 +304,9 @@ for (const permission of [
   if(permission.field==='includeInferred') initial.agents[0].enabled=true
   const backend=await mock(page,initial),before=structuredClone(backend.state)
   await page.route((url)=>url.pathname==='/v1/workspace/memories',(route)=>route.fulfill({json:{items:[],total:0,next:''}}))
+  await page.route((url)=>url.pathname==='/v1/workspace/memory-policy',(route)=>route.fulfill({json:{policy:{decay:{semanticHalfLifeDays:180,episodicHalfLifeDays:30,referenceHalfLifeDays:7,reinforcementCap:8,reinforcementStep:1.1,groupOverrides:[]},trust:{chatMode:'balanced',autoActionMode:'strict',noiseCleanupLevel:'standard'},sensitivity:{sensitiveGroups:[],sensitiveConnectors:[],allowTrustedCloudSensitive:false,blockSensitiveWebSearch:true,modelTrustTiers:{}}},heat:{total:0,hot:0,fading:0,dormant:0,pinned:0},layers:{semantic:0,episodic:0,reference:0},trust:{stated:0,tentative:0,reported:0,inferred:0},samples:[],sampleScale:1,groups:[],connectors:[],excludedThings:0,excludedMemories:0}}))
   await page.goto(permission.path)
+  if(permission.field==='includeInferred') await page.getByRole('button',{name:/高级：单模型细粒度覆写/}).click()
   const control=page.getByRole('switch',{name:permission.name})
   await expect(control).toHaveAttribute('aria-checked','false')
   expect(backend.writes).toEqual([])

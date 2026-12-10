@@ -37,7 +37,7 @@ No production code outside `internal/modelcall` invokes a model provider directl
 
 ### Day Activity
 
-`GET /v1/workspace/activity/day?date=YYYY-MM-DD` answers what the system did for the owner on one local day, what it cost, and the recorded reasons.
+`GET /v1/workspace/activity/day?date=YYYY-MM-DD[&hour=N]` answers what the system did for the owner on one local day (or one DST-safe elapsed hour offset `hour` from local midnight), what it cost, per-hour `hourly` function/kind rollups, and the recorded reasons.
 Only the owner can read it. Without `date` it reads the current local day. `limit` and `offset` page the events.
 One SQL statement, `activityDaySQL` in [the activity storage package](../internal/postgres/activitystore/activity_day.go), reads the authoritative records in newest-first (`DESC`) order. It writes nothing.
 

@@ -123,28 +123,28 @@ test('top bar stays at four items, settings uses grouped nav with inputs inside,
   await expect(topNav.getByRole('link', { name: '设置' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '接入' })).toHaveAttribute('aria-current', 'page')
 
-  // Observe consolidates to 4 tabs and supports keyboard arrow navigation on Seg
+  // Observe consolidates to 3 top tabs (今天动态 / 花费与健康 / 记忆规则) and supports keyboard arrow navigation on Seg
   await page.goto('/observe')
   const seg = page.getByRole('radiogroup', { name: '观察面板分区' })
   const radios = seg.getByRole('radio')
-  await expect(radios).toHaveCount(4)
+  await expect(radios).toHaveCount(3)
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true')
 
   await radios.nth(0).focus()
   await page.keyboard.press('ArrowRight')
-  await expect(page).toHaveURL(/\/observe\?tab=usage/)
+  await expect(page).toHaveURL(/\/observe\?tab=health/)
   await expect(radios.nth(1)).toHaveAttribute('aria-checked', 'true')
 
   await page.keyboard.press('ArrowLeft')
   await expect(page).toHaveURL(/\/observe$/)
 
-  // Activity subview pills switch cleanly between 全部 / 交办 / 自动收拾
-  const sub = page.getByRole('group', { name: '动态筛选' })
-  await sub.getByRole('button', { name: '交办' }).click()
+  // Single 3-choice sub-switcher navigates cleanly between 今天时间轴 / 全部交办 / 自动收拾
+  const sub = page.getByRole('tablist', { name: '动态视角切换' })
+  await sub.getByRole('tab', { name: /全部交办/ }).click()
   await expect(page).toHaveURL(/\/observe\?view=orders/)
-  await expect(page.getByText('暂无匹配的交办记录')).toBeVisible()
+  await expect(page.getByText(/暂无交办记录|暂无匹配的交办记录/)).toBeVisible()
 
-  await sub.getByRole('button', { name: '自动收拾' }).click()
+  await sub.getByRole('tab', { name: /自动收拾/ }).click()
   await expect(page).toHaveURL(/\/observe\?view=tidy/)
 
   // Verify 390px mobile zero overflow on Settings, Inputs, and Observe

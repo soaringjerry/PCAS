@@ -8,6 +8,21 @@
     "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", "WenQuanYi Zen Hei", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
 
+  /* 5-tier Chinese-friendly type scale (14px floor for body/meta; 12px mono/axes only) */
+  --text-xs: 12px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 30px;
+
+  /* 8pt spacing rhythm */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
   /* Surface hierarchy: calm neutral canvas -> elevated white cards -> subtle nested recesses */
   --bg-canvas: #f3f5f8;
   --bg: #ffffff;

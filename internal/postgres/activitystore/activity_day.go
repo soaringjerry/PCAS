@@ -23,7 +23,7 @@ const activityDayPage = 500
 // did, what it cost, and the recorded reasons. It reads the authoritative
 // records and writes nothing.
 //
-//	$1 owner   $2 day start   $3 day end   $4 limit   $5 offset
+//	$1 owner   $2 window start   $3 window end   $4 limit   $5 offset   $6 local day start
 //
 // Kinds of event:
 //
@@ -103,6 +103,21 @@ const activityDaySQL = `WITH calls AS (
 ), invocations AS (
  SELECT function_name AS function,outcome,cost,cost_estimated,held,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM calls
  UNION ALL SELECT purpose,'recorded',cost,cost_estimated,NULL,input_tokens,cached_input_tokens,cache_savings,output_tokens FROM unlinked
+), hourly_rows AS (
+ SELECT floor(extract(epoch FROM at - $6)/3600)::int AS hour,
+        kind,
+        function,
+        coalesce(sum(CASE WHEN kind='stage' THEN coalesce((evidence->>'count')::int,1) ELSE 1 END),0)::int AS count,
+        coalesce(sum(CASE WHEN kind IN ('call','usage') THEN coalesce(cost,0) ELSE 0 END),0) AS cost,
+        coalesce(sum(CASE WHEN kind IN ('call','usage') THEN coalesce((evidence->>'cacheSavings')::numeric,0) ELSE 0 END),0) AS cache_savings,
+        count(*) FILTER(WHERE
+          (outcome IN ('failed','failure','unknown')
+            AND NOT (kind='call' AND coalesce(evidence->>'recoveryState','')='replaced')
+            AND NOT (kind='stage' AND reason='schedule_background_write_busy'))
+          OR (kind='call' AND coalesce(evidence->>'recoveryState','') IN ('exhausted','budget_exhausted')))::int AS failures,
+        count(*) FILTER(WHERE outcome IN ('deferred','waiting') OR (kind='stage' AND reason='schedule_background_write_busy'))::int AS deferrals
+ FROM events
+ GROUP BY 1,2,3
 ), page AS (
  SELECT * FROM events ORDER BY at DESC,kind DESC,event_id DESC LIMIT $4 OFFSET $5
 )
@@ -119,6 +134,7 @@ SELECT jsonb_build_object(
    'deferrals',(SELECT count(*) FROM events WHERE outcome IN ('deferred','waiting') OR (kind='stage' AND reason='schedule_background_write_busy')),
    'overflows',(SELECT count(*) FROM events WHERE outcome='overflow')),
  'kinds',coalesce((SELECT jsonb_object_agg(kind,n) FROM (SELECT kind,count(*) AS n FROM events GROUP BY kind) k),'{}'::jsonb),
+ 'hourly',coalesce((SELECT jsonb_agg(jsonb_build_object('hour',hour,'kind',kind,'function',function,'count',count,'cost',cost,'cacheSavings',cache_savings,'failures',failures,'deferrals',deferrals) ORDER BY hour DESC,cost DESC,count DESC,function) FROM hourly_rows),'[]'::jsonb),
  'cost',jsonb_build_object(
    'settled',coalesce((SELECT sum(cost) FROM invocations),0),
    'cacheSavings',coalesce((SELECT sum(cache_savings) FROM invocations),0),
@@ -135,13 +151,19 @@ SELECT jsonb_build_object(
 // DayActivity returns one local day of the owner's recorded work. An empty
 // date selects the current local day.
 func (s *Activity) DayActivity(ctx context.Context, scope memory.Scope, date string, limit, offset int) (json.RawMessage, error) {
+	return s.DayActivityHour(ctx, scope, date, -1, limit, offset)
+}
+
+// DayActivityHour returns one local day (hour < 0) or one elapsed hour offset
+// since local midnight (0 <= hour < dayHours, DST-safe) of the owner's work.
+func (s *Activity) DayActivityHour(ctx context.Context, scope memory.Scope, date string, hour, limit, offset int) (json.RawMessage, error) {
 	if err := kernel.RequireOwner(scope); err != nil {
 		return nil, err
 	}
 	if limit <= 0 {
 		limit = activityDayPage
 	}
-	if offset < 0 {
+	if offset < 0 || hour < -1 {
 		return nil, memory.ErrInvalid
 	}
 	var out json.RawMessage
@@ -157,14 +179,27 @@ func (s *Activity) DayActivity(ctx context.Context, scope memory.Scope, date str
 			return workspace.ErrTimezone
 		}
 		now := time.Now().In(loc)
-		start := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
+		dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, loc)
 		if date != "" {
-			if start, err = time.ParseInLocation(time.DateOnly, date, loc); err != nil {
+			if dayStart, err = time.ParseInLocation(time.DateOnly, date, loc); err != nil {
 				return memory.ErrInvalid
 			}
 		}
+		dayEnd := dayStart.AddDate(0, 0, 1)
+		dayHours := max(int(dayEnd.Sub(dayStart)/time.Hour), 1)
+		winStart, winEnd := dayStart, dayEnd
+		if hour >= 0 {
+			if hour >= dayHours {
+				return memory.ErrInvalid
+			}
+			winStart = dayStart.Add(time.Duration(hour) * time.Hour)
+			winEnd = winStart.Add(time.Hour)
+			if winEnd.After(dayEnd) {
+				winEnd = dayEnd
+			}
+		}
 		var body []byte
-		if err := tx.QueryRow(ctx, activityDaySQL, string(scope.OwnerID), start, start.AddDate(0, 0, 1), limit, offset).Scan(&body); err != nil {
+		if err := tx.QueryRow(ctx, activityDaySQL, string(scope.OwnerID), winStart, winEnd, limit, offset, dayStart).Scan(&body); err != nil {
 			return err
 		}
 		var result map[string]json.RawMessage
@@ -179,7 +214,11 @@ func (s *Activity) DayActivity(ctx context.Context, scope memory.Scope, date str
 		if err := json.Unmarshal(result["events"], &events); err != nil {
 			return err
 		}
-		result["date"], result["timezone"] = kernel.JSON(start.Format(time.DateOnly)), kernel.JSON(settings.Timezone)
+		result["date"], result["timezone"] = kernel.JSON(dayStart.Format(time.DateOnly)), kernel.JSON(settings.Timezone)
+		result["dayStart"], result["dayHours"] = kernel.JSON(dayStart.Format(time.RFC3339)), kernel.JSON(dayHours)
+		if hour >= 0 {
+			result["hour"] = kernel.JSON(hour)
+		}
 		result["omittedEvents"] = kernel.JSON(max(count-offset-len(events), 0))
 		// These records have no link that the system wrote. The query does not
 		// invent one from similar times.

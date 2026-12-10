@@ -34,6 +34,10 @@ type dayActivityReader interface {
 	DayActivity(context.Context, memory.Scope, string, int, int) (json.RawMessage, error)
 }
 
+type dayActivityHourReader interface {
+	DayActivityHour(context.Context, memory.Scope, string, int, int, int) (json.RawMessage, error)
+}
+
 type tidyDecisionsReader interface {
 	TidyDecisions(context.Context, memory.Scope, string, int, int) (json.RawMessage, error)
 }
@@ -107,7 +111,7 @@ func (s *Server) usageRoutes(mux *http.ServeMux) {
 			s.fail(w, memory.ErrUnavailable)
 			return
 		}
-		limit, offset := 0, 0
+		limit, offset, hour := 0, 0, -1
 		for name, target := range map[string]*int{"limit": &limit, "offset": &offset} {
 			if raw := r.URL.Query().Get(name); raw != "" {
 				value, err := strconv.Atoi(raw)
@@ -118,10 +122,29 @@ func (s *Server) usageRoutes(mux *http.ServeMux) {
 				*target = value
 			}
 		}
+		if raw := r.URL.Query().Get("hour"); raw != "" {
+			value, err := strconv.Atoi(raw)
+			if err != nil || value < 0 || value > 24 {
+				s.fail(w, memory.ErrInvalid)
+				return
+			}
+			hour = value
+		}
 		// One response holds at most 2000 events. The response reports the
 		// number that it leaves out, and offset reads them.
 		limit = min(limit, 2000)
-		out, err := reader.DayActivity(r.Context(), scope, r.URL.Query().Get("date"), limit, offset)
+		var out json.RawMessage
+		var err error
+		if hour >= 0 {
+			hr, ok := s.options.Workspace.(dayActivityHourReader)
+			if !ok {
+				s.fail(w, memory.ErrUnavailable)
+				return
+			}
+			out, err = hr.DayActivityHour(r.Context(), scope, r.URL.Query().Get("date"), hour, limit, offset)
+		} else {
+			out, err = reader.DayActivity(r.Context(), scope, r.URL.Query().Get("date"), limit, offset)
+		}
 		if err != nil {
 			s.fail(w, err)
 			return

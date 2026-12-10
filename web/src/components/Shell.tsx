@@ -167,7 +167,11 @@ export function Shell() {
   const thingId = pathname.match(/^\/t\/(.+)$/)?.[1]
   const thing = thingId ? findThing(state, thingId) : undefined
   // The hall needs no title; everywhere else says where you are.
-  const title = thing ? thingTitle(thing) : titles[pathname]
+  const title = thing
+    ? thingTitle(thing)
+    : pathname.startsWith('/observe/trace')
+      ? '执行解剖'
+      : titles[pathname]
   const tab = ({ isActive }: { isActive: boolean }) => `bar-btn${isActive ? ' active' : ''}`
   const settingsActive = pathname.startsWith('/settings') || pathname.startsWith('/inputs')
   const canonicalTarget = canonicalize(pathname, search, hash)

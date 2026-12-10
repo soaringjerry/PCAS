@@ -715,16 +715,15 @@ test('top navigation and command palette open the Observation Panel, and daily a
   await expect(page.getByRole('heading', { level: 1, name: '观察面板' })).toBeVisible()
   await expect(page.getByRole('link', { name: '观察' })).toHaveAttribute('href', '/observe')
 
-  // Overview tiles reflect settled cost, unknown cost honesty, held reservation, and distinct failure vs deferral counts.
-  const overview = page.getByRole('group', { name: '当日概览' })
-  await expect(overview).toContainText('5 条')
-  await expect(overview).toContainText('$0.0150')
-  await expect(overview).toContainText('1 次花费未知')
-  await expect(overview).toContainText('$0.02')
-  await expect(overview).toContainText('失败/未知 1 · 延后等待 1')
+  // Hero pulse reflects settled cost, unknown cost honesty, held reservation, and distinct failure count.
+  const pulse = page.getByRole('region', { name: '当日概览' })
+  await expect(pulse).toContainText('$0.0150')
+  await expect(pulse).toContainText('1 次花费未知')
+  await expect(pulse).toContainText('预留未结算 $0.02')
+  await expect(pulse).toContainText('1 项异常待处理')
 
-  // Switch to the geek raw stream view to verify per-row execution tracing, inline undo, pagination, and gaps.
-  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
+  // Switch to the geek raw event table to verify per-row execution tracing, inline undo, pagination, and gaps.
+  await page.getByRole('button', { name: /查看原始事件表/ }).click()
 
   // Execution cross-filtering links secretary call and its created action without fabricating links for other rows.
   await page.getByRole('button', { name: '追踪同次执行' }).first().click()
@@ -746,25 +745,27 @@ test('top navigation and command palette open the Observation Panel, and daily a
   await page.getByRole('button', { name: /已知记录缺口说明/ }).click()
   await expect(page.getByText(/来自秘书轮次的动作与调用共享同一个执行 ID/)).toBeVisible()
 
-  // Direct call lookup in Usage tab renders the unified ExecutionXRay with cited memory/source refs.
+  // Direct call lookup redirects cleanly into the full-screen Trace Workbench with cited memory/source refs.
   await page.goto('/observe?tab=usage&call=usage-sec-1')
-  await expect(page.locator('.obs-trace-banner')).toContainText('已定位调用记录：usage-se')
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-sec-1/)
   await expect(page.getByText('周五前把周报发给组长')).toBeVisible()
-  await expect(page.getByText('原记录已删除，仅保留当时引用编号。')).toBeVisible()
+  await expect(page.getByText(/已删除（仅保留当时引用编号）/)).toBeVisible()
 
   // Clicking a source ref opens SourceSheet in place.
   await page.getByRole('button', { name: '看原文' }).click()
   await expect(page.getByRole('dialog')).toContainText('周五前把周报发给组长')
   await page.keyboard.press('Escape')
 
-  // Daily cost chart fills zero-usage days across the continuous 14-day window.
+  // Spend & Health tab renders DailyCostChart filling zero-usage days across the continuous 14-day window.
+  await page.goto('/observe?tab=usage')
+  await expect(page.getByRole('img', { name: /每日花费趋势柱状图/ })).toBeVisible()
   expect(await page.locator('.obs-bar-hit').count()).toBeGreaterThanOrEqual(14)
   expect(await page.locator('.obs-bar-rect.zero').count()).toBeGreaterThanOrEqual(12)
 
-  // Clicking a bar in the daily cost chart navigates straight to that day's activity stream.
+  // Clicking a bar in the daily cost chart navigates straight to that day's timeline.
   await page.getByRole('button', { name: new RegExp(`^${dayZero}`) }).click()
   await expect(page).toHaveURL(new RegExp(`date=${dayZero}`))
-  await expect(page.getByRole('group', { name: '当日概览' })).toContainText('$0.0042')
+  await expect(page.getByRole('region', { name: '当日概览' })).toContainText('$0.0042')
 
   // Command palette includes the Observation Panel entry.
   await page.keyboard.press('Control+k')
@@ -773,16 +774,16 @@ test('top navigation and command palette open the Observation Panel, and daily a
   expect(m.errors).toEqual([])
 })
 
-test('usage tab locates historical calls outside the newest 50 directly by ID and reports missing calls cleanly', async ({ page }) => {
+test('usage deep links locate historical calls directly in Trace Workbench and report missing calls cleanly', async ({ page }) => {
   const m = await setupObserveMock(page)
   await page.goto('/observe?tab=usage&call=usage-old-99')
-
-  await expect(page.getByRole('status')).toContainText('已定位调用记录：usage-ol')
-  await expect(page.getByText('检索向量化')).toBeVisible()
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-old-99/)
+  await expect(page.getByText('检索向量化').first()).toBeVisible()
   await expect(page.getByText('十天前的历史检索引用')).toBeVisible()
 
   await page.goto('/observe?tab=usage&call=usage-missing-00')
-  await expect(page.getByRole('status')).toContainText('未找到编号 usage-mi 的调用记录')
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-missing-00/)
+  await expect(page.getByText(/未找到编号 usage-mi 的调用记录/)).toBeVisible()
   expect(m.errors).toEqual([])
 })
 
@@ -848,13 +849,12 @@ test('daily activity keeps normal overflow, replaced retries, and deleted things
   )
   await page.goto('/observe?date=' + dayOne)
 
-  const overview = page.getByRole('group', { name: '当日概览' })
-  // Whole-day summary is shown cleanly: 0 anomalies, 1 deferral, 48 calm budget truncations; no danger tile.
-  await expect(overview).toContainText('1 项延后')
-  await expect(overview).toContainText('失败/未知 0 · 延后等待 1 · 预算裁剪 48')
-  await expect(overview.locator('.obs-tile.danger')).toHaveCount(0)
-  // Switch to raw stream to inspect underlying retried/overflow/deleted-ref rows.
-  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
+  const pulse = page.getByRole('region', { name: '当日概览' })
+  // Whole-day summary is shown calmly: 0 anomalies, 1 normal deferral; no red status alert.
+  await expect(pulse).toContainText('一切正常 · 1 次正常排队让行')
+  await expect(pulse.locator('.obs-status-btn.danger')).toHaveCount(0)
+  // Switch to raw event table to inspect underlying retried/overflow/deleted-ref rows.
+  await page.getByRole('button', { name: /查看原始事件表/ }).click()
   // Real backend reason labels render in Chinese.
   await expect(page.getByText('已重试替换')).toBeVisible()
   await expect(page.getByText('秘书遇到临时错误，已自动重试一次')).toBeVisible()
@@ -871,8 +871,7 @@ test('background health separates deferrals from failures, keeps normal overflow
 
   // Overflow is NOT shown as a scary red role="alert" banner; it lives in a calm folded info panel.
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await expect(page.getByText('近 1 小时阶段失败')).toBeVisible()
-  await expect(page.getByText('另有 6 次正常预算裁剪')).toBeVisible()
+  await expect(page.getByText('近 1 小时后台健康与队列恢复')).toBeVisible()
   await page.getByRole('button', { name: /近 1 小时预算与上下文裁剪记录/ }).click()
   await expect(page.getByText('回忆到的记忆超出本次上下文预算，已按相关性裁剪')).toBeVisible()
 
@@ -884,7 +883,7 @@ test('background health separates deferrals from failures, keeps normal overflow
   // Completed jobs stay collapsed until requested; failed job retries via retryJob command.
   await expect(page.getByText('解析附件文字')).toBeVisible()
   await expect(page.getByText('建立检索索引')).toHaveCount(0)
-  await page.getByRole('button', { name: '已完成 1 项，点开看' }).click()
+  await page.getByRole('button', { name: '已完成 1 项，点开查看' }).click()
   await expect(page.getByText('建立检索索引')).toBeVisible()
   await page.getByRole('button', { name: '重试', exact: true }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'retryJob', id: 'job-fail' })
@@ -897,7 +896,7 @@ test('memory and access tab debounces server-side memory search, paginates, and 
   await page.goto('/observe?tab=memory')
 
   // Legacy per-model and single-memory controls live calmly inside the collapsed advanced geek fold.
-  await page.getByRole('button', { name: /高级：按单个模型细粒度覆盖/ }).click()
+  await page.getByRole('button', { name: /高级：单模型细粒度覆写/ }).click()
 
   // Pagination loads beyond the initial slice.
   await expect(page.getByRole('option', { name: /喜欢无糖乌龙茶/ })).toBeVisible()
@@ -1009,20 +1008,19 @@ test('UX polish: long call references fold by default, activity date bar stays s
   expect(Math.abs(prevBox!.y - dateBox!.y)).toBeLessThan(8)
   expect(Math.abs(nextBox!.y - dateBox!.y)).toBeLessThan(8)
 
-  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
-  await page.getByRole('button', { name: /秘书.*8 次|秘书.*1 次调用/ }).click()
+  await page.getByRole('button', { name: /查看原始事件表/ }).click()
+  await page.getByRole('button', { name: /秘书.*1 次调用/ }).click()
   await expect(page.getByRole('button', { name: '功能：秘书 ×' })).toBeVisible()
   await page.getByRole('button', { name: '功能：秘书 ×' }).click()
 
-  // 2. Usage tab stays purely focused on spend/cache/latency analytics without duplicating the call list.
+  // 2. Merged Spend & Health tab stays cleanly focused on spend analytics + background health without duplicating call feed.
   await page.goto('/observe?tab=usage')
-  await expect(page.getByRole('group', { name: '区间花费概览' })).toBeVisible()
-  await expect(page.getByText('在此展开近期调用明细')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: '花费与健康总览' })).toBeVisible()
   await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
 
-  // 3. Background tab paginates completed jobs and supports batch retry.
+  // 3. Background health section paginates completed jobs and supports batch retry.
   await page.goto('/observe?tab=background')
-  await page.getByRole('button', { name: '已完成 25 项，点开看' }).click()
+  await page.getByRole('button', { name: '已完成 25 项，点开查看' }).click()
   await expect(page.getByText('已完成作业 20', { exact: true })).toBeVisible()
   await expect(page.getByText('已完成作业 25', { exact: true })).toHaveCount(0)
   await page.getByRole('button', { name: /再看 5 项/ }).click()
@@ -1085,26 +1083,20 @@ test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing
   await page.getByRole('button', { name: /覆盖缺口明细/ }).click()
   await expect(page.getByText('原始附件已移除（保留文字）')).toBeVisible()
 
-  // 3. ThingPage deputy result traces directly back to its model call, cost, and cited source in Observe Usage tab.
+  // 3. ThingPage deputy result traces directly into full-screen Trace Workbench with cost and cited source.
   await page.goto('/t/task-1')
   await page.getByRole('link', { name: '看调用' }).click()
-  await expect(page).toHaveURL(/\/observe\?tab=usage&run=run-trace-1/)
-  await expect(page.locator('.obs-trace-banner')).toContainText('已定位副手任务 run-trac：1 次调用 · 合计花费 $0.0048')
+  await expect(page).toHaveURL(/\/observe\/trace\?run=run-trace-1/)
+  await expect(page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })).toContainText('$0.0048')
   await expect(page.getByText('周五前把周报发给组长')).toBeVisible()
 
   expect(m.errors).toEqual([])
 })
 
-test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy donut filter, organize ring, and theme switcher', async ({ page }) => {
+test('visualizations and appearance theme: hourly rhythm bands, metric toggle, tidy donut filter, trace workbench, and theme switcher', async ({ page }) => {
   const m = await setupObserveMock(page)
 
-  // 1. Activity raw view shows 24h stacked bar rhythm chart.
-  await page.goto('/observe?date=' + dayOne)
-  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
-  await expect(page.getByRole('img', { name: '24 小时活动分布堆叠柱状图' })).toBeVisible()
-  await expect(page.getByText('24 小时活动节律')).toBeVisible()
-
-  // 2. Usage tab switches DailyCostChart between 花费 / 调用次数 / Token, and renders latency waterfall.
+  // 1. Spend & Health tab switches DailyCostChart between 花费 / 调用次数 / Token, and renders latency waterfall.
   await page.goto('/observe?tab=usage')
   await expect(page.getByRole('img', { name: /每日花费趋势柱状图/ })).toBeVisible()
   await page.getByRole('radio', { name: '调用次数' }).click()
@@ -1112,15 +1104,16 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
   await page.getByRole('radio', { name: 'Token' }).click()
   await expect(page.getByRole('img', { name: /每日 Token 吞吐趋势柱状图/ })).toBeVisible()
 
-  // 3. Tidy tab renders interactive donut chart and clicking a category toggles the filter.
+  // 2. Tidy view renders interactive donut chart and clicking a category toggles the filter.
   await page.goto('/observe?tab=tidy')
   await expect(page.getByRole('img', { name: /日程收拾判定占比环形图/ })).toBeVisible()
   await page.getByRole('button', { name: /移出日程/ }).click()
   await expect(page.getByRole('button', { name: /移出日程/ })).toHaveAttribute('aria-pressed', 'true')
 
-  // 4. Memory tab renders circular progress ring for organization progress.
+  // 3. Memory tab renders organization progress in hero summary and log-scale forgetting curve.
   await page.goto('/observe?tab=memory')
-  await expect(page.getByRole('img', { name: '整理进度 84%' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '记忆与规则概览' })).toContainText('整理进度 42/50')
+  await expect(page.getByRole('img', { name: /三层记忆遗忘曲线图/ })).toBeVisible()
 
   // 5. Settings page switches appearance theme and persists to data-theme.
   await page.goto('/settings')
@@ -1287,34 +1280,36 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
     })
   })
   await page.goto('/observe?tab=usage&call=usage-sec-1')
-  const xray = page.getByRole('region', { name: '执行过程与 Prompt 组装解剖面板' })
-  await expect(xray).toBeVisible()
-  await expect(xray).toContainText('有据可查')
-  await expect(xray).toContainText('「周报什么时候交？」')
-  await expect(xray).toContainText('text-embedding-3-small')
-  await expect(xray).toContainText('对象：张组长')
-  await expect(xray).toContainText('直接依赖')
-  await expect(xray).toContainText('新增待办「准备周五周报」')
+  const wb = page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })
+  await expect(wb).toBeVisible()
 
-  // Inspect Prompt Assembly, Raw Input/System/Output, and Full JSON inline inside ExecutionXRay!
-  await xray.getByRole('radio', { name: /Prompt 组装/ }).click()
-  await expect(xray).toContainText('You are the PCAS front-desk secretary.')
-  await xray.getByRole('listbox', { name: 'Prompt 组装分层列表' }).getByRole('option', { name: /任务输入/ }).click()
-  await expect(xray).toContainText('周五前把周报发给张组长')
-  await xray.getByRole('radio', { name: /原始输入\/输出/ }).click()
-  await xray.getByRole('button', { name: /模型原始输出/ }).click()
-  await expect(xray).toContainText('根据你之前的聊天记录，周五前要把周报发给组长。')
-  await xray.getByRole('radio', { name: /完整 JSON/ }).click()
-  await expect(xray).toContainText('"secretary_reply"')
+  // Inspect Prompt Assembly (System is auto-expanded on background/JSON calls; Input expands cleanly), Raw Input/System/Output, Full JSON, and Evidence!
+  await expect(wb).toContainText('You are the PCAS front-desk secretary.')
+  await wb.getByRole('button', { name: /Input.*任务输入/ }).click()
+  await expect(wb).toContainText('周五前把周报发给张组长')
 
-  // Verify raw Activity row also expands the unified ExecutionXRay inline and opens chunk source in SourceSheet!
+  await wb.getByRole('tab', { name: /依据/ }).first().click()
+  await expect(wb).toContainText('这次它翻了你 2 条记忆和资料，真正用来回答的是这 1 条：')
+  await expect(wb).toContainText('「周报什么时候交？」')
+  await expect(wb).toContainText('text-embedding-3-small')
+  await expect(wb).toContainText('对象：张组长')
+  await expect(wb).toContainText('直接用到')
+  await expect(wb).toContainText('新增待办「准备周五周报」')
+
+  await wb.getByRole('tab', { name: '输入输出' }).click()
+  await wb.getByRole('button', { name: /模型原始输出/ }).click()
+  await expect(wb).toContainText('根据你之前的聊天记录，周五前要把周报发给组长。')
+  await wb.getByRole('tab', { name: '完整 JSON' }).click()
+  await expect(wb).toContainText('"secretary_reply"')
+
+  // Verify raw Activity row opens Trace Workbench and opens chunk source in SourceSheet!
   await page.route((url) => url.pathname === '/v1/workspace/usage/calls/usage-sec-1/trace', (route) =>
     route.fulfill({
       json: {
         call: {
           id: 'usage-sec-1',
           callId: 'call-sec',
-          hasPayload: true,
+          hasPayload: false,
           at: '2026-11-26T01:10:00Z',
           purpose: 'secretary',
           agentId: 'api',
@@ -1352,11 +1347,12 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
     }),
   )
   await page.goto('/observe?date=' + dayOne)
-  await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
-  await page.getByRole('button', { name: 'Prompt 与执行解剖' }).first().click()
+  await page.getByRole('button', { name: /查看原始事件表/ }).click()
+  await page.getByRole('button', { name: '打开解剖台' }).first().click()
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-sec-1/)
   await expect(page.getByText('原文切片', { exact: true })).toBeVisible()
   await expect(page.getByText('活跃的原文切片预览内容')).toBeVisible()
-  await page.getByRole('button', { name: '看所属原文' }).click()
+  await page.getByRole('button', { name: '看原文' }).click()
   await expect(page.getByRole('dialog')).toContainText('周五前把周报发给组长')
   await page.keyboard.press('Escape')
 

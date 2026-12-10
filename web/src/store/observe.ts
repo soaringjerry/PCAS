@@ -22,7 +22,8 @@ export interface DayActivityState extends AsyncData<DayActivity> {
   loadMore: () => void
 }
 
-export function useDayActivity(date: string, enabled: boolean): DayActivityState {
+export function useDayActivity(date: string, enabled: boolean, hour: number | null = null): DayActivityState {
+  const scopeKey = hour !== null && hour >= 0 ? `${date}:h${hour}` : date
   const [state, setState] = useState<{
     key: string
     phase: 'loading' | 'ready' | 'failed'
@@ -39,28 +40,30 @@ export function useDayActivity(date: string, enabled: boolean): DayActivityState
   useEffect(() => {
     if (!enabled || !date) return
     let alive = true
-    const path = `/v1/workspace/activity/day?date=${encodeURIComponent(date)}&limit=${DAY_PAGE_LIMIT}&offset=0`
+    const hourQs = hour !== null && hour >= 0 ? `&hour=${hour}` : ''
+    const path = `/v1/workspace/activity/day?date=${encodeURIComponent(date)}${hourQs}&limit=${DAY_PAGE_LIMIT}&offset=0`
     api<DayActivity>(path)
       .then((data) => {
-        if (alive) setState({ key: date, phase: 'ready', data, problem: '', more: 'idle', moreProblem: '' })
+        if (alive) setState({ key: scopeKey, phase: 'ready', data, problem: '', more: 'idle', moreProblem: '' })
       })
       .catch((e: unknown) => {
-        if (alive) setState((prev) => ({ key: date, phase: 'failed', data: prev.key === date ? prev.data : null, problem: readProblem(e), more: 'idle', moreProblem: '' }))
+        if (alive) setState((prev) => ({ key: scopeKey, phase: 'failed', data: prev.key === scopeKey ? prev.data : null, problem: readProblem(e), more: 'idle', moreProblem: '' }))
       })
     return () => { alive = false }
-  }, [date, enabled, tick])
+  }, [date, enabled, hour, scopeKey, tick])
 
   const loadMore = useCallback(() => {
-    const current = state.key === date ? state.data : null
+    const current = state.key === scopeKey ? state.data : null
     if (!current || current.omittedEvents <= 0 || loadingMore.current) return
     const offset = current.events.length
     loadingMore.current = true
-    setState((prev) => (prev.key === date ? { ...prev, more: 'loading', moreProblem: '' } : prev))
-    const path = `/v1/workspace/activity/day?date=${encodeURIComponent(date)}&limit=${DAY_PAGE_LIMIT}&offset=${offset}`
+    setState((prev) => (prev.key === scopeKey ? { ...prev, more: 'loading', moreProblem: '' } : prev))
+    const hourQs = hour !== null && hour >= 0 ? `&hour=${hour}` : ''
+    const path = `/v1/workspace/activity/day?date=${encodeURIComponent(date)}${hourQs}&limit=${DAY_PAGE_LIMIT}&offset=${offset}`
     api<DayActivity>(path)
       .then((page) => {
         setState((prev) => {
-          if (prev.key !== date || !prev.data) return prev
+          if (prev.key !== scopeKey || !prev.data) return prev
           const seen = new Set(prev.data.events.map((e) => `${e.kind}:${e.eventId}`))
           const merged = [...prev.data.events, ...page.events.filter((e) => !seen.has(`${e.kind}:${e.eventId}`))]
           return {
@@ -72,12 +75,12 @@ export function useDayActivity(date: string, enabled: boolean): DayActivityState
         })
       })
       .catch((e: unknown) => {
-        setState((prev) => (prev.key === date ? { ...prev, more: 'failed', moreProblem: readProblem(e) } : prev))
+        setState((prev) => (prev.key === scopeKey ? { ...prev, more: 'failed', moreProblem: readProblem(e) } : prev))
       })
       .finally(() => { loadingMore.current = false })
-  }, [date, state.data, state.key])
+  }, [date, hour, scopeKey, state.data, state.key])
 
-  const current = state.key === date ? state : undefined
+  const current = state.key === scopeKey ? state : undefined
   return {
     phase: current ? current.phase : 'loading',
     data: current?.data ?? null,

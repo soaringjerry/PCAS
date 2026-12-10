@@ -110,7 +110,7 @@ test('legacy links redirect cleanly and every page exposes a single main landmar
   }
 
   // Primary pages each render a single <main> landmark
-  for (const path of ['/library', '/inputs', '/observe', '/settings', '/does-not-exist']) {
+  for (const path of ['/library', '/inputs', '/observe', '/observe/trace', '/settings', '/does-not-exist']) {
     await page.goto(path)
     await singleMainLandmark(page)
   }

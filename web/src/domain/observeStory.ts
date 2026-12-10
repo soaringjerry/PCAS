@@ -13,6 +13,7 @@ import {
   toolActionLabel,
   traceRoleLabel,
   type ActivityEvent,
+  type DayActivity,
   type TidyDecisionItem,
   type ToolTraceItem,
 } from './observe'
@@ -69,12 +70,32 @@ export interface PromptSection {
   shortLabel: string
   note: string
   cached: boolean
+  cacheEstimated: boolean
   bytes: number
   chars: number
   estTokens: number
   pct: number
   summaryTags: string[]
+  warning?: string
   text: string
+}
+
+export type DayPeriod = '晚上' | '下午' | '上午' | '凌晨'
+
+export interface HourlyBackgroundBand {
+  hour: number
+  clockLabel: string
+  period: DayPeriod
+  sortAt: number
+  workCount: number
+  cost: number
+  cacheSavings: number
+  failures: number
+  deferrals: number
+  topFunctions: Array<{ label: string; count: number; cost: number }>
+  events: ActivityEvent[]
+  primaryCallId: string | null
+  primaryUsageId: string | null
 }
 
 const INTERACTIVE_FUNCTIONS = new Set([
@@ -87,9 +108,221 @@ const INTERACTIVE_FUNCTIONS = new Set([
   'revise',
 ])
 
+export function isInteractiveFunction(fn: string): boolean {
+  const base = (fn || '').split(':')[0]
+  return INTERACTIVE_FUNCTIONS.has(base)
+}
+
 function isInteractiveEvent(ev: ActivityEvent): boolean {
-  const base = (ev.function || '').split(':')[0]
-  return INTERACTIVE_FUNCTIONS.has(base) || ev.kind === 'run'
+  return isInteractiveFunction(ev.function) || ev.kind === 'run'
+}
+
+export function dayPeriodOfHour(clockHour: number): DayPeriod {
+  if (clockHour >= 18) return '晚上'
+  if (clockHour >= 12) return '下午'
+  if (clockHour >= 6) return '上午'
+  return '凌晨'
+}
+
+export function clockHourInTz(iso: string, tz: string): number {
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return 0
+  try {
+    const h = Number(
+      new Intl.DateTimeFormat('en-GB', {
+        timeZone: tz || 'UTC',
+        hour: '2-digit',
+        hourCycle: 'h23',
+      }).format(d),
+    )
+    return Number.isFinite(h) ? h : 0
+  } catch {
+    return d.getUTCHours()
+  }
+}
+
+export function periodOfTimestamp(iso: string, tz: string): DayPeriod {
+  return dayPeriodOfHour(clockHourInTz(iso, tz))
+}
+
+/** Counts background work items (calls + unlinked usage + actions) without double-counting stage receipts. */
+export function countBackgroundWork(day: DayActivity | null | undefined, events: ActivityEvent[]): number {
+  if (Array.isArray(day?.hourly) && day.hourly.length > 0) {
+    let total = 0
+    for (const row of day.hourly) {
+      if (isInteractiveFunction(row.function) || row.kind === 'run' || row.kind === 'decision') continue
+      if (row.kind === 'call' || row.kind === 'usage' || row.kind === 'action') {
+        total += row.count
+      }
+    }
+    return total
+  }
+  let total = 0
+  for (const ev of events) {
+    if (isInteractiveEvent(ev) || ev.kind === 'decision' || ev.kind === 'stage' || ev.kind === 'undo') continue
+    total++
+  }
+  return total
+}
+
+/** Builds clean one-line-per-hour background rhythm bands so a 4,600-event day stays ~15 calm rows.
+ *  Uses authoritative server-side `day.hourly` when available and falls back to client-side bucketing. */
+export function buildHourlyBackgroundBands({
+  day,
+  events,
+  timezone,
+}: {
+  day: DayActivity | null | undefined
+  events: ActivityEvent[]
+  timezone: string
+}): HourlyBackgroundBand[] {
+  const tz = day?.timezone || timezone || 'UTC'
+  const dayStartMs = day?.dayStart ? Date.parse(day.dayStart) : Number.NaN
+
+  const hourIndexOf = (iso: string): number => {
+    if (Number.isFinite(dayStartMs)) {
+      const ts = Date.parse(iso)
+      if (Number.isFinite(ts) && ts >= dayStartMs) {
+        return Math.floor((ts - dayStartMs) / 3_600_000)
+      }
+    }
+    return clockHourInTz(iso, tz)
+  }
+
+  const labelOfHour = (h: number): { clockLabel: string; period: DayPeriod; sortAt: number } => {
+    if (Number.isFinite(dayStartMs)) {
+      const ms = dayStartMs + h * 3_600_000
+      const ch = clockHourInTz(new Date(ms).toISOString(), tz)
+      return {
+        clockLabel: `${String(ch).padStart(2, '0')}:00`,
+        period: dayPeriodOfHour(ch),
+        sortAt: ms + 3_599_000,
+      }
+    }
+    const ch = Math.max(0, Math.min(23, h))
+    const baseDay = day?.date ? Date.parse(`${day.date}T00:00:00Z`) : Date.now()
+    return {
+      clockLabel: `${String(ch).padStart(2, '0')}:00`,
+      period: dayPeriodOfHour(ch),
+      sortAt: (Number.isFinite(baseDay) ? baseDay : 0) + ch * 3_600_000 + 3_599_000,
+    }
+  }
+
+  const eventsByHour = new Map<number, ActivityEvent[]>()
+  for (const ev of events) {
+    if (isInteractiveEvent(ev) || ev.kind === 'decision') continue
+    if (ev.kind === 'stage' && ev.outcome === 'overflow') continue
+    const h = hourIndexOf(ev.at)
+    const arr = eventsByHour.get(h)
+    if (arr) arr.push(ev)
+    else eventsByHour.set(h, [ev])
+  }
+
+  const map = new Map<
+    number,
+    {
+      workCount: number
+      stageCount: number
+      cost: number
+      cacheSavings: number
+      failures: number
+      deferrals: number
+      fnMap: Map<string, { count: number; cost: number }>
+    }
+  >()
+
+  const getBucket = (h: number) => {
+    let b = map.get(h)
+    if (!b) {
+      b = { workCount: 0, stageCount: 0, cost: 0, cacheSavings: 0, failures: 0, deferrals: 0, fnMap: new Map() }
+      map.set(h, b)
+    }
+    return b
+  }
+
+  if (Array.isArray(day?.hourly) && day.hourly.length > 0) {
+    for (const row of day.hourly) {
+      if (isInteractiveFunction(row.function) || row.kind === 'run' || row.kind === 'decision') continue
+      const b = getBucket(row.hour)
+      b.cost += row.cost || 0
+      b.cacheSavings += row.cacheSavings || 0
+      b.failures += row.failures || 0
+      b.deferrals += row.deferrals || 0
+      if (row.kind === 'call' || row.kind === 'usage' || row.kind === 'action') {
+        b.workCount += row.count
+        const lbl = isEmbeddingFunction(row.function) ? '向量索引' : functionLabel(row.function)
+        const prev = b.fnMap.get(lbl) ?? { count: 0, cost: 0 }
+        prev.count += row.count
+        prev.cost += row.cost || 0
+        b.fnMap.set(lbl, prev)
+      } else if (row.kind === 'stage') {
+        b.stageCount += row.count
+      }
+    }
+  } else {
+    for (const [h, evs] of eventsByHour.entries()) {
+      const b = getBucket(h)
+      for (const ev of evs) {
+        if (ev.costKnown && ev.cost !== null) b.cost += ev.cost
+        b.cacheSavings += ev.evidence.cacheSavings ?? 0
+        if (isEventProblem(ev)) b.failures++
+        if (isEventDeferred(ev)) b.deferrals++
+        if (ev.kind === 'call' || ev.kind === 'usage' || ev.kind === 'action') {
+          b.workCount++
+          const lbl = isEmbeddingFunction(ev.function) ? '向量索引' : functionLabel(ev.function)
+          const prev = b.fnMap.get(lbl) ?? { count: 0, cost: 0 }
+          prev.count++
+          prev.cost += ev.costKnown && ev.cost !== null ? ev.cost : 0
+          b.fnMap.set(lbl, prev)
+        } else if (ev.kind === 'stage') {
+          b.stageCount += ev.evidence.count ?? 1
+        }
+      }
+    }
+  }
+
+  const bands: HourlyBackgroundBand[] = []
+  for (const [h, b] of map.entries()) {
+    const evs = (eventsByHour.get(h) ?? []).sort((a, b2) => Date.parse(b2.at) - Date.parse(a.at))
+    const workCount = b.workCount > 0 ? b.workCount : b.stageCount
+    if (workCount === 0 && b.failures === 0 && b.deferrals === 0 && evs.length === 0) continue
+
+    if (b.fnMap.size === 0 && evs.length > 0) {
+      for (const ev of evs) {
+        const lbl = functionLabel(ev.function)
+        const prev = b.fnMap.get(lbl) ?? { count: 0, cost: 0 }
+        prev.count += ev.evidence.count ?? 1
+        b.fnMap.set(lbl, prev)
+      }
+    }
+
+    const topFunctions = [...b.fnMap.entries()]
+      .map(([label, v]) => ({ label, count: v.count, cost: v.cost }))
+      .sort((x, y) => y.cost - x.cost || y.count - x.count)
+    const primaryCall =
+      evs.find((e) => e.kind === 'call' && !isEmbeddingFunction(e.function) && e.evidence.hasPayload) ??
+      evs.find((e) => e.kind === 'call' && !isEmbeddingFunction(e.function)) ??
+      evs.find((e) => e.kind === 'call' || e.kind === 'usage') ??
+      null
+    const meta = labelOfHour(h)
+    const latestEvTs = evs[0] ? Date.parse(evs[0].at) : Number.NaN
+    bands.push({
+      hour: h,
+      clockLabel: meta.clockLabel,
+      period: meta.period,
+      sortAt: Number.isFinite(latestEvTs) ? latestEvTs : meta.sortAt,
+      workCount,
+      cost: b.cost,
+      cacheSavings: b.cacheSavings,
+      failures: b.failures,
+      deferrals: b.deferrals,
+      topFunctions,
+      events: evs,
+      primaryCallId: primaryCall?.kind === 'call' ? primaryCall.eventId : null,
+      primaryUsageId: primaryCall?.evidence.usageId ?? (primaryCall?.kind === 'usage' ? primaryCall.eventId : null),
+    })
+  }
+  return bands.sort((a, b) => b.hour - a.hour)
 }
 
 function eventDateKey(iso: string, tz: string): string {
@@ -731,16 +964,19 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
     id: string
     layer: PromptLayerKey
     cached: boolean
+    cacheEstimated: boolean
     bytes: number
     chars: number
     text: string
     summaryTags: string[]
+    warning?: string
   }> = []
 
   const totalInputTok = inputTokens && inputTokens > 0 ? inputTokens : 0
   const cachedRatio = totalInputTok > 0 && cachedInputTokens && cachedInputTokens > 0
     ? Math.min(1, cachedInputTokens / totalInputTok)
     : 0
+  const hasExactCacheCutoff = cachePrefixBytes > 0
 
   const instTrim = (instructions ?? '').trim()
   const instBytes = instTrim ? byteLen(instTrim) : 0
@@ -748,7 +984,8 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
     rawSections.push({
       id: 'system',
       layer: 'system',
-      cached: cachedRatio > 0 || cachePrefixBytes > 0,
+      cached: cachedRatio > 0 || hasExactCacheCutoff,
+      cacheEstimated: !hasExactCacheCutoff && cachedRatio > 0,
       bytes: instBytes,
       chars: instTrim.length,
       text: instTrim,
@@ -770,6 +1007,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
           id: 'json-0',
           layer: 'json',
           cached: cachedRatio >= 0.5,
+          cacheEstimated: !hasExactCacheCutoff && cachedRatio >= 0.5,
           bytes: b,
           chars: inputTrim.length,
           text: pretty,
@@ -815,7 +1053,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
 
       const totalModelInputBytes = Math.max(byteLen(modelInput), 1)
       const effectiveCacheCutoff =
-        cachePrefixBytes > 0
+        hasExactCacheCutoff
           ? cachePrefixBytes
           : cachedRatio > 0
             ? Math.max(0, Math.round((instBytes + totalModelInputBytes) * cachedRatio) - instBytes)
@@ -825,15 +1063,21 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
         const text = b.lines.join('\n').trim()
         if (!text) return
         const bytes = byteLen(text)
-        const isCached = effectiveCacheCutoff > 0 && b.startByte + bytes * 0.45 <= effectiveCacheCutoff
+        const isCached = effectiveCacheCutoff > 0 && b.startByte < effectiveCacheCutoff
+        const warning =
+          b.layer === 'vector' && text.includes('这几组没来得及看')
+            ? '部分候选分组因预算上限未装入'
+            : undefined
         rawSections.push({
           id: `${b.layer}-${idx}`,
           layer: b.layer,
           cached: isCached,
+          cacheEstimated: !hasExactCacheCutoff && isCached,
           bytes,
           chars: text.length,
           text,
           summaryTags: summarizeLayerContents(b.layer, text),
+          warning,
         })
       })
     }
@@ -852,14 +1096,17 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
     })
     const toolText = lines.join('\n')
     const maxRound = toolTraces.reduce((m, t) => Math.max(m, t.round || 1), 1)
+    const errCount = toolTraces.filter((t) => Boolean(t.error)).length
     rawSections.push({
       id: 'tools-runtime',
       layer: 'tools',
       cached: false,
+      cacheEstimated: false,
       bytes: byteLen(toolText),
       chars: toolText.length,
       text: toolText,
       summaryTags: [`${maxRound} 轮查证`, `${toolTraces.length} 次工具返回`],
+      warning: errCount > 0 ? `${errCount} 步工具调用报错` : undefined,
     })
   }
 
@@ -885,11 +1132,13 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
       shortLabel: meta.shortLabel,
       note: meta.note,
       cached: s.cached,
+      cacheEstimated: s.cacheEstimated,
       bytes: s.bytes,
       chars: s.chars,
       estTokens,
       pct,
       summaryTags: s.summaryTags,
+      warning: s.warning,
       text: s.text,
     }
   })

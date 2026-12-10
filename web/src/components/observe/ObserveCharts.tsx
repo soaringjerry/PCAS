@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from 'react'
+import { useId, useState } from 'react'
 import {
   activityKindLabel,
   activityKindOrder,
@@ -6,9 +6,6 @@ import {
   formatDurationMs,
   formatTokens,
   functionLabel,
-  isEventDeferred,
-  isEventProblem,
-  type ActivityEvent,
   type ActivityEventKind,
   type TidyDecisionsPage,
   type TidyDecisionKind,
@@ -84,7 +81,7 @@ export function DailyCostChart({
   const maxVal = Math.max(...points.map(metricValue), 0)
   const ceiling = maxVal > 0 ? maxVal : 1
   const width = Math.max(520, points.length * 36 + 64)
-  const height = 192
+  const height = 196
   const padLeft = 58
   const padRight = 26
   const padTop = 18
@@ -118,16 +115,16 @@ export function DailyCostChart({
             <strong className="obs-mono">{activePoint.date}</strong>
             <span>花费 {formatCost(activePoint.cost)}</span>
             <span>{activePoint.calls} 次调用</span>
-            <span className="muted">
+            <span className="obs-meta-text">
               输入 {formatTokens(activePoint.inputTokens)} / 输出 {formatTokens(activePoint.outputTokens)}
             </span>
           </>
         ) : (
           <>
-            <span className="muted">点击任意柱子直达当日活动</span>
+            <span className="obs-meta-text">点击任意柱子直达当天动态</span>
             {metricValue(peakPoint) > 0 && (
-              <span className="muted">
-                · 区间峰值 <strong className="ink obs-mono">{peakPoint.date.slice(5)}</strong>（{formatAxis(metricValue(peakPoint))}）
+              <span className="obs-meta-text">
+                · 峰值 <strong className="ink obs-mono">{peakPoint.date.slice(5)}</strong>（{formatAxis(metricValue(peakPoint))}）
               </span>
             )}
           </>
@@ -153,7 +150,7 @@ export function DailyCostChart({
             return (
               <g key={ratio}>
                 <line x1={padLeft} y1={y} x2={width - padRight} y2={y} className="obs-chart-grid" />
-                <text x={padLeft - 8} y={y + 3.5} textAnchor="end" className="obs-chart-axis">
+                <text x={padLeft - 8} y={y + 4} textAnchor="end" className="obs-chart-axis">
                   {formatAxis(val)}
                 </text>
               </g>
@@ -165,7 +162,9 @@ export function DailyCostChart({
             const barH = val > 0 ? Math.max(4, (val / ceiling) * plotH) : 3
             const y = padTop + plotH - barH
             const shortDate = pt.date.slice(5)
-            const showTick = i % labelStep === 0 || i === points.length - 1
+            const showTick =
+              i === points.length - 1 ||
+              (i % labelStep === 0 && points.length - 1 - i >= labelStep)
             const active = hoveredDate === pt.date
             return (
               <g
@@ -220,196 +219,6 @@ export function DailyCostChart({
   )
 }
 
-/** 24-hour stacked activity bar chart showing when calls, actions, background stages, tidy checks, and issues happened. */
-export function HourlyActivityChart({
-  events,
-  timezone,
-  omittedEvents,
-}: {
-  events: ActivityEvent[]
-  timezone: string
-  omittedEvents: number
-}) {
-  const [hoveredHour, setHoveredHour] = useState<number | null>(null)
-
-  const buckets = useMemo(() => {
-    const hours = Array.from({ length: 24 }, (_, hour) => ({
-      hour,
-      call: 0,
-      action: 0,
-      stage: 0,
-      decision: 0,
-      issue: 0,
-      total: 0,
-    }))
-    let fmt: Intl.DateTimeFormat
-    try {
-      fmt = new Intl.DateTimeFormat('en-US', { hour: '2-digit', hourCycle: 'h23', timeZone: timezone })
-    } catch {
-      fmt = new Intl.DateTimeFormat('en-US', { hour: '2-digit', hourCycle: 'h23', timeZone: 'UTC' })
-    }
-    for (const ev of events) {
-      const d = new Date(ev.at)
-      if (Number.isNaN(d.getTime())) continue
-      const h = Number(fmt.format(d)) % 24
-      if (Number.isNaN(h) || h < 0 || h > 23) continue
-      const b = hours[h]
-      b.total++
-      if (isEventProblem(ev) || isEventDeferred(ev)) {
-        b.issue++
-      } else if (ev.kind === 'call' || ev.kind === 'usage') {
-        b.call++
-      } else if (ev.kind === 'action' || ev.kind === 'undo' || ev.kind === 'run') {
-        b.action++
-      } else if (ev.kind === 'stage') {
-        b.stage++
-      } else {
-        b.decision++
-      }
-    }
-    return hours
-  }, [events, timezone])
-
-  if (events.length === 0) return null
-
-  const maxTotal = Math.max(...buckets.map((b) => b.total), 1)
-  const peak = buckets.reduce((best, b) => (b.total > best.total ? b : best), buckets[0])
-  const active = hoveredHour !== null ? buckets[hoveredHour] : null
-
-  const width = 680
-  const height = 152
-  const padLeft = 36
-  const padRight = 12
-  const padTop = 14
-  const padBottom = 26
-  const plotW = width - padLeft - padRight
-  const plotH = height - padTop - padBottom
-  const slot = plotW / 24
-  const barW = Math.max(10, Math.min(18, slot - 7))
-
-  const series = [
-    { key: 'call', label: '模型调用', color: 'var(--chart-1)' },
-    { key: 'action', label: '执行动作', color: 'var(--chart-3)' },
-    { key: 'stage', label: '后台阶段', color: 'var(--chart-2)' },
-    { key: 'decision', label: '日程复查', color: 'var(--chart-5)' },
-    { key: 'issue', label: '异常/延后', color: 'var(--chart-4)' },
-  ] as const
-
-  return (
-    <Sheet
-      title={<h3>24 小时活动节律</h3>}
-      aside={
-        <span className="tiny muted">
-          {omittedEvents > 0 ? `基于已加载的 ${events.length} 条记录` : `按 ${timezone} 时区统计`}
-        </span>
-      }
-      pad
-    >
-      <div className="obs-chart-readout">
-        {active ? (
-          <>
-            <strong className="obs-mono">
-              {String(active.hour).padStart(2, '0')}:00–{String(active.hour).padStart(2, '0')}:59
-            </strong>
-            <span>共 {active.total} 条</span>
-            {active.call > 0 && <span className="muted">调用 {active.call}</span>}
-            {active.action > 0 && <span className="muted">动作 {active.action}</span>}
-            {active.stage > 0 && <span className="muted">阶段 {active.stage}</span>}
-            {active.decision > 0 && <span className="muted">复查 {active.decision}</span>}
-            {active.issue > 0 && <span className="warn-text">异常/延后 {active.issue}</span>}
-          </>
-        ) : (
-          <span className="muted">
-            峰值时段 <strong className="ink obs-mono">{String(peak.hour).padStart(2, '0')}:00</strong>（{peak.total} 条）· 悬停任意小时柱查看细分
-          </span>
-        )}
-      </div>
-
-      <div className="obs-chart-wrap" onMouseLeave={() => setHoveredHour(null)}>
-        <svg className="obs-chart-svg" viewBox={`0 0 ${width} ${height}`} role="img" aria-label="24 小时活动分布堆叠柱状图">
-          {[0, 0.5, 1].map((ratio) => {
-            const y = padTop + plotH * (1 - ratio)
-            const val = Math.round(maxTotal * ratio)
-            return (
-              <g key={ratio}>
-                <line x1={padLeft} y1={y} x2={width - padRight} y2={y} className="obs-chart-grid" />
-                <text x={padLeft - 7} y={y + 3.5} textAnchor="end" className="obs-chart-axis">
-                  {val}
-                </text>
-              </g>
-            )
-          })}
-          {buckets.map((b) => {
-            const x = padLeft + b.hour * slot + (slot - barW) / 2
-            const isActive = hoveredHour === b.hour
-            let cursorY = padTop + plotH
-            const segments = series
-              .map((s) => {
-                const count = b[s.key]
-                if (count <= 0) return null
-                const segH = Math.max(2.5, (count / maxTotal) * plotH)
-                cursorY -= segH
-                return { key: s.key, y: cursorY, h: segH, color: s.color as string }
-              })
-              .filter((s): s is { key: (typeof series)[number]['key']; y: number; h: number; color: string } => s !== null)
-
-            return (
-              <g
-                key={b.hour}
-                className={`obs-bar-hit${isActive ? ' active' : ''}`}
-                tabIndex={b.total > 0 ? 0 : -1}
-                aria-label={`${String(b.hour).padStart(2, '0')} 点：共 ${b.total} 条活动`}
-                onMouseEnter={() => setHoveredHour(b.hour)}
-                onFocus={() => setHoveredHour(b.hour)}
-                onBlur={() => setHoveredHour((cur) => (cur === b.hour ? null : cur))}
-              >
-                <rect
-                  x={padLeft + b.hour * slot + 1}
-                  y={padTop}
-                  width={Math.max(4, slot - 2)}
-                  height={plotH}
-                  rx={5}
-                  className="obs-bar-hover-bg"
-                />
-                <rect x={padLeft + b.hour * slot} y={padTop} width={slot} height={plotH + padBottom} fill="transparent" />
-                {b.total === 0 ? (
-                  <rect x={x} y={padTop + plotH - 2} width={barW} height={2} rx={1} className="obs-bar-rect zero" />
-                ) : (
-                  segments.map((seg, idx) => (
-                    <rect
-                      key={seg.key}
-                      x={x}
-                      y={seg.y}
-                      width={barW}
-                      height={seg.h}
-                      rx={idx === segments.length - 1 ? 3 : 1}
-                      fill={seg.color}
-                    />
-                  ))
-                )}
-                {(b.hour % 3 === 0 || b.hour === 23) && (
-                  <text x={x + barW / 2} y={height - 6} textAnchor="middle" className="obs-chart-axis">
-                    {String(b.hour).padStart(2, '0')}
-                  </text>
-                )}
-              </g>
-            )
-          })}
-        </svg>
-      </div>
-
-      <div className="obs-legend" aria-label="图例">
-        {series.map((s) => (
-          <span key={s.key} className="obs-legend-item">
-            <i className="obs-legend-dot" style={{ background: s.color }} />
-            {s.label}
-          </span>
-        ))}
-      </div>
-    </Sheet>
-  )
-}
-
 const KIND_COLOR: Record<ActivityEventKind, string> = {
   call: 'var(--chart-1)',
   usage: 'var(--chart-1)',
@@ -450,24 +259,32 @@ export function ActivityMixBar({
   )
 }
 
-/** Horizontal breakdown of cost and invocation counts by function/purpose with semantic palette and percentage share. */
+/** Horizontal breakdown of cost and invocation counts by function/purpose. Shows Top N with optional expand for remaining functions. */
 export function PurposeBreakdownChart({
   items,
   title = '按功能分摊',
+  defaultLimit = 5,
 }: {
   items: PurposeAggregate[]
   title?: string
+  defaultLimit?: number
 }) {
+  const [showAll, setShowAll] = useState(false)
   if (items.length === 0) return null
+
   const totalCost = items.reduce((sum, x) => sum + x.cost, 0)
   const totalCalls = items.reduce((sum, x) => sum + x.calls, 0)
   const maxCost = Math.max(...items.map((x) => x.cost), 0)
   const maxCalls = Math.max(...items.map((x) => x.calls), 1)
+  const hasOverflow = defaultLimit > 0 && items.length > defaultLimit
+  const visibleItems = showAll || !hasOverflow ? items : items.slice(0, defaultLimit)
+  const restCount = items.length - visibleItems.length
+  const restCost = items.slice(defaultLimit).reduce((sum, x) => sum + x.cost, 0)
 
   return (
-    <Sheet title={<h3>{title}</h3>} aside={<span className="tiny muted">共 {items.length} 类功能</span>} pad>
+    <Sheet title={<h3>{title}</h3>} aside={<span className="obs-meta-text">共 {items.length} 类功能</span>} pad>
       <div className="obs-prop-list">
-        {items.map((item, idx) => {
+        {visibleItems.map((item, idx) => {
           const color = CHART_PALETTE[idx % CHART_PALETTE.length]
           const pct =
             maxCost > 0
@@ -480,28 +297,45 @@ export function PurposeBreakdownChart({
               <div className="obs-prop-head">
                 <span className="ink obs-prop-label">
                   <i className="obs-legend-dot" style={{ background: color }} />
-                  {functionLabel(item.purpose)}
-                  <span className="muted aside">{item.calls} 次</span>
-                  {item.estimatedCostCalls > 0 && <span className="tiny muted aside">含 {item.estimatedCostCalls} 次估算</span>}
+                  <span>{functionLabel(item.purpose)}</span>
+                  <span className="obs-meta-text">{item.calls} 次</span>
+                  {item.estimatedCostCalls > 0 && (
+                    <span className="obs-meta-text">含 {item.estimatedCostCalls} 次估算</span>
+                  )}
                 </span>
                 <span className="obs-prop-val">
-                  <span className="obs-share-pill">{sharePct}%</span>
-                  <span className="obs-event-cost">{formatCost(item.cost)}</span>
+                  <span className="obs-mono obs-meta-text">{sharePct}%</span>
+                  <span className="obs-row-cost obs-mono">{formatCost(item.cost)}</span>
                 </span>
               </div>
               <div className="obs-prop-track" aria-hidden="true">
                 <div className="obs-prop-fill" style={{ width: `${Math.min(100, Math.round(pct))}%`, background: color }} />
               </div>
-              <div className="tiny muted">
+              <div className="obs-meta-text">
                 输入 {formatTokens(item.inputTokens)} · 输出 {formatTokens(item.outputTokens)}
                 {item.medianMs !== null &&
-                  ` · ${item.isRangeMedian === false ? '日均中位耗时' : '中位耗时'} ${formatDurationMs(item.medianMs)}`}
+                  ` · ${item.isRangeMedian === false ? '日均中位' : '中位'} ${formatDurationMs(item.medianMs)}`}
                 {item.maxMs !== null && ` · 最慢 ${formatDurationMs(item.maxMs)}`}
               </div>
             </div>
           )
         })}
       </div>
+
+      {hasOverflow && (
+        <div className="obs-expand-footer">
+          <button
+            type="button"
+            className="obs-text-link"
+            aria-expanded={showAll}
+            onClick={() => setShowAll((v) => !v)}
+          >
+            {showAll
+              ? '收起次要功能'
+              : `展开其余 ${restCount} 类功能（合计 ${formatCost(restCost)}）`}
+          </button>
+        </div>
+      )}
     </Sheet>
   )
 }
@@ -543,8 +377,8 @@ export function ExecutionTimingSheet({ days, rangeTimings }: { days: UsageDay[];
               other: number[]
             }
           >()
-          for (const day of days) {
-            for (const t of day.timings ?? []) {
+          for (const day of Array.isArray(days) ? days : []) {
+            for (const t of Array.isArray(day.timings) ? day.timings : []) {
               const key = `${t.kind}:${t.tier}`
               const cur = rows.get(key) ?? {
                 kind: t.kind,
@@ -626,9 +460,9 @@ export function ExecutionTimingSheet({ days, rangeTimings }: { days: UsageDay[];
                 <div className="spread">
                   <div className="item-title">
                     {functionLabel(r.kind)}
-                    {r.tier && <span className="muted aside">档位：{r.tier}</span>}
+                    {r.tier && <span className="obs-meta-text"> · 档位 {r.tier}</span>}
                   </div>
-                  <span className="obs-event-cost">{formatDurationMs(r.medianMs)}</span>
+                  <span className="obs-row-cost obs-mono">{formatDurationMs(r.medianMs)}</span>
                 </div>
                 {phaseSum > 0 && (
                   <div className="obs-waterfall" role="img" aria-label={`${functionLabel(r.kind)}各阶段中位耗时占比`}>
@@ -642,13 +476,9 @@ export function ExecutionTimingSheet({ days, rangeTimings }: { days: UsageDay[];
                     ))}
                   </div>
                 )}
-                <div className="meta" style={{ marginTop: 0 }}>
-                  <span>{r.executions} 次执行</span>
-                  <span>
-                    {r.isRangeMedian ? '中位总耗时' : '日均中位总耗时'} {formatDurationMs(r.medianMs)}
-                  </span>
-                  <span>最慢总耗时 {formatDurationMs(r.totalMax)}</span>
-                  <span>最慢模型耗时 {formatDurationMs(r.modelMax)}</span>
+                <div className="obs-meta-text">
+                  {r.executions} 次执行 · {r.isRangeMedian ? '中位总耗时' : '日均中位'} {formatDurationMs(r.medianMs)} · 最慢总耗时{' '}
+                  {formatDurationMs(r.totalMax)} · 最慢模型 {formatDurationMs(r.modelMax)}
                 </div>
               </div>
             </div>
@@ -694,7 +524,7 @@ export function TidyDonutChart({
   )
 
   return (
-    <Sheet title={<h3>日程判定构成</h3>} aside={<span className="tiny muted">点击分类筛选下方明细</span>} pad>
+    <Sheet title={<h3>日程判定构成</h3>} aside={<span className="obs-meta-text">点击分类筛选</span>} pad>
       <div className="obs-donut-layout">
         <div className="obs-donut-box">
           <svg viewBox="0 0 132 132" className="obs-donut-svg" role="img" aria-label={`日程收拾判定占比环形图，共 ${counts.total} 条`}>
@@ -748,7 +578,7 @@ export function TidyDonutChart({
                     {s.label}
                   </span>
                   <span className="obs-prop-val">
-                    <span className="obs-share-pill">{pct}%</span>
+                    <span className="obs-mono obs-meta-text">{pct}%</span>
                     <strong className="obs-mono">{s.count} 条</strong>
                   </span>
                 </span>
@@ -761,52 +591,5 @@ export function TidyDonutChart({
         </div>
       </div>
     </Sheet>
-  )
-}
-
-/** Compact SVG circular progress ring for memory organization / completion ratio. */
-export function RingGauge({
-  value,
-  max,
-  size = 44,
-  label,
-}: {
-  value: number
-  max: number
-  size?: number
-  label: string
-}) {
-  const ratio = max > 0 ? Math.max(0, Math.min(1, value / max)) : 0
-  const pct = Math.round(ratio * 100)
-  const stroke = 4.5
-  const r = (size - stroke) / 2
-  const circ = 2 * Math.PI * r
-  const color = pct >= 95 ? 'var(--green)' : pct >= 60 ? 'var(--blue)' : 'var(--orange)'
-
-  return (
-    <svg
-      width={size}
-      height={size}
-      viewBox={`0 0 ${size} ${size}`}
-      className="obs-ring-svg"
-      role="img"
-      aria-label={`${label} ${pct}%`}
-    >
-      <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="var(--fill-2)" strokeWidth={stroke} />
-      <circle
-        cx={size / 2}
-        cy={size / 2}
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth={stroke}
-        strokeLinecap="round"
-        strokeDasharray={`${ratio * circ} ${circ}`}
-        transform={`rotate(-90 ${size / 2} ${size / 2})`}
-      />
-      <text x={size / 2} y={size / 2 + 3.5} textAnchor="middle" className="obs-ring-pct">
-        {pct}%
-      </text>
-    </svg>
   )
 }

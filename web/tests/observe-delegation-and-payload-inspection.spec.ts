@@ -41,7 +41,7 @@ function baseState(): State {
   }
 }
 
-test('observe delegation view shows routing, cache breakdown, payload sheet, and undoes the latest undoable action', async ({ page }) => {
+test('observe delegation view opens full-screen Trace Workbench with routing, cache receipt, Prompt accordion, and latest undo', async ({ page }) => {
   const st = baseState()
   let undoneActionId = ''
 
@@ -154,31 +154,37 @@ test('observe delegation view shows routing, cache breakdown, payload sheet, and
     return route.fulfill({ json: {} })
   })
 
-  // Legacy /observe?tab=orders redirects cleanly to /observe?view=orders (unified "你交代的" view!)
+  // Legacy /observe?tab=orders redirects cleanly to /observe?view=orders (cross-day delegations without date bar!)
   await page.goto('/observe?tab=orders')
   await expect(page).toHaveURL(/\/observe\?view=orders/)
+  await expect(page.getByLabel('选择观察日期')).toHaveCount(0)
 
-  const xray = page.getByRole('region', { name: '执行过程与 Prompt 组装解剖面板' })
-  await expect(xray).toContainText('费用与缓存明细')
-  await expect(xray).toContainText('balanced · 缓存粘性')
-  await expect(xray).toContainText(/路由决策：按角色档位/)
-  await expect(xray).toContainText('-$0.07')
+  // Clicking the delegation row opens the dedicated full-screen Trace Workbench!
+  await page.getByRole('button', { name: /拆解 CS101 实验报告步骤/ }).click()
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-1/)
 
-  // Inspect assembled Prompt & System Prompt directly inline inside ExecutionXRay (zero modal!)
-  await xray.getByRole('radio', { name: /Prompt 组装/ }).click()
-  await expect(xray).toContainText('你是用户的前台总管。')
-  await xray.getByRole('listbox', { name: 'Prompt 组装分层列表' }).getByRole('option', { name: /本轮问题/ }).click()
-  await expect(xray).toContainText('用户请求：拆解 CS101 实验报告步骤')
+  const wb = page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })
+  // L4c 本轮问题 is auto-expanded by default; expanding System shows system prompt cleanly.
+  await expect(wb).toContainText('用户请求：拆解 CS101 实验报告步骤')
+  await wb.getByRole('button', { name: /System.*系统提示词/ }).click()
+  await expect(wb).toContainText('你是用户的前台总管。')
 
-  // Undo fires against the latest undoable action (not the first)
-  await xray.getByRole('button', { name: '撤销这一步' }).click()
+  // Switch to 依据 tab to inspect routing & itemized cache receipt.
+  await wb.getByRole('tab', { name: /依据/ }).first().click()
+  await expect(wb).toContainText('费用与缓存明细')
+  await expect(wb).toContainText('balanced · 缓存粘性')
+  await expect(wb).toContainText(/路由决策：按角色档位/)
+  await expect(wb).toContainText('-$0.07')
+
+  // Undo fires against the latest undoable action (not the first).
+  await wb.getByRole('button', { name: '撤销这一步' }).click()
   await expect.poll(() => undoneActionId).toBe(ACT_LATEST)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page)
 })
 
-test('observe call flowchart renders multi-turn tool timeline, specialist sub-calls, and selfcheck model badge', async ({ page }) => {
+test('observe trace workbench renders unified call tree with multi-turn tool calls, specialist & selfcheck hops', async ({ page }) => {
   const st = baseState()
   const usageId = 'usage-multi-1'
   const specCallId = '66666666-6666-4666-8666-666666666661'
@@ -255,42 +261,6 @@ test('observe call flowchart renders multi-turn tool timeline, specialist sub-ca
             totalNetCost: 0.08,
             totalCacheSavings: 0.04,
             overallCacheHitRatePct: 41,
-          },
-        },
-      })
-    }
-    if (p === `/v1/workspace/usage/calls/${usageId}`) {
-      return route.fulfill({
-        json: {
-          id: usageId,
-          callId: CALL_ID,
-          hasPayload: true,
-          at: '2026-12-10T10:17:01Z',
-          purpose: 'secretary',
-          agentId: 'gemini-4-neon',
-          model: 'gemini-4-neon',
-          inputTokens: 48000,
-          outputTokens: 320,
-          cost: 0.08,
-          turnId: 'turn-multi-1',
-          runId: null,
-          jobId: null,
-          refs: [],
-          tier: 'medium',
-          inputEstimated: false,
-          outputEstimated: false,
-          costEstimated: false,
-          durationMs: 8400,
-          executionTiming: {
-            kind: 'secretary',
-            tier: 'medium',
-            prepareMs: 400,
-            answerMs: 8400,
-            selfcheckMs: 3200,
-            writebackMs: 120,
-            modelMs: 11600,
-            totalMs: 12120,
-            otherMs: 0,
           },
         },
       })
@@ -442,14 +412,16 @@ test('observe call flowchart renders multi-turn tool timeline, specialist sub-ca
   })
 
   await page.goto('/observe?view=orders')
-  const xray = page.getByRole('region', { name: '执行过程与 Prompt 组装解剖面板' })
-  // Unified ExecutionXRay opens immediately with zero nested clicks!
-  await expect(xray).toContainText('多轮 2 轮 · 2 步')
-  await expect(xray).toContainText('多轮思考与团队查证')
-  await expect(xray).toContainText('第 1 轮')
-  await expect(xray).toContainText('档案深度研判')
-  await expect(xray).toContainText('司卷(gpt-6.1-sol)深查 4 条记忆·2 份原件并完成研判')
-  await expect(xray).toContainText('协同子模型')
-  await expect(xray).toContainText('chatgpt / gpt-6.1-sol')
-  await expect(xray).toContainText(/多模型协同：gemini-4-neon \+ chatgpt \/ gpt-6\.1-sol/)
+  await page.getByRole('button', { name: /我坐过 AirAsia 去哪里？/ }).click()
+  const wb = page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })
+  const tree = wb.getByRole('complementary', { name: '调用树与耗时瀑布' })
+  await expect(tree).toContainText('司卷·档案 · 专家研判')
+  await expect(tree).toContainText('明察 · 事实自查')
+  await expect(tree).toContainText('R1 司卷·档案 · 档案深度研判')
+
+  await wb.getByRole('tab', { name: /依据/ }).first().click()
+  await expect(wb).toContainText('多轮思考与团队查证（2 轮 · 2 步）')
+  await expect(wb).toContainText('第 1 轮')
+  await expect(wb).toContainText('档案深度研判')
+  await expect(wb).toContainText('顺指针翻看原文')
 })

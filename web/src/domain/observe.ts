@@ -88,13 +88,28 @@ export interface ActivityDaySummary {
   overflows: number
 }
 
+export interface DayActivityHourlyRow {
+  hour: number
+  kind: ActivityEventKind
+  function: string
+  count: number
+  cost: number
+  cacheSavings: number
+  failures: number
+  deferrals: number
+}
+
 export interface DayActivity {
   date: string
   timezone: string
+  dayStart?: string
+  dayHours?: number
+  hour?: number
   eventCount: number
   omittedEvents: number
   summary?: ActivityDaySummary
   kinds: Partial<Record<ActivityEventKind, number>>
+  hourly?: DayActivityHourlyRow[]
   events: ActivityEvent[]
   cost: ActivityCost
   gaps: string[]

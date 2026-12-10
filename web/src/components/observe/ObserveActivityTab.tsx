@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, Layers, RotateCw, Undo2, X } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
 import { civilDate, clockTime, formatCivil } from '../../domain/time'
@@ -15,7 +15,6 @@ import {
   gapLabel,
   isEmbeddingFunction,
   isEventDeferred,
-  isEventOverflow,
   isEventProblem,
   isTerminalRecovery,
   outcomeBadge,
@@ -30,35 +29,38 @@ import { useDayActivity } from '../../store/observe'
 import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
 import { Button, Empty, Fold, Sheet, Spinner, Tag } from '../ui'
-import { ExecutionXRay } from './ExecutionXRay'
-import { ActivityMixBar, HourlyActivityChart } from './ObserveCharts'
+import { ActivityMixBar } from './ObserveCharts'
 
 export function ObserveActivityTab({
   date,
+  hour = null,
   tracedExecId,
   onDateChange,
+  onClearHour,
   onTraceExecChange,
   hideDateToolbar = false,
 }: {
   date: string
+  hour?: number | null
   tracedExecId: string
   onDateChange: (nextDate: string) => void
+  onClearHour?: () => void
   onTraceExecChange: (execId: string | null) => void
   hideDateToolbar?: boolean
 }) {
   const { state, undo } = useStore()
   const toast = useToast()
+  const navigate = useNavigate()
   const tz = state.settings.timezone ?? 'UTC'
   const today = civilDate(0, tz)
   const yesterday = civilDate(-1, tz)
-  const { phase, data, problem, more, moreProblem, loadMore, reload } = useDayActivity(date, true)
+  const { phase, data, problem, more, moreProblem, loadMore, reload } = useDayActivity(date, true, hour)
 
   const [kindFilter, setKindFilter] = useState<ActivityEventKind | 'all'>('all')
   const [functionFilter, setFunctionFilter] = useState<string | null>(null)
   const [onlyIssues, setOnlyIssues] = useState(false)
   const [includeEmbeddings, setIncludeEmbeddings] = useState(false)
   const [undoingId, setUndoingId] = useState<string | null>(null)
-  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
   const eventsSheetRef = useRef<HTMLDivElement | null>(null)
   const traceExecution = tracedExecId || null
 
@@ -68,6 +70,7 @@ export function ObserveActivityTab({
   }
 
   useEffect(() => {
+    if (hideDateToolbar) return
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
       const el = e.target as HTMLElement | null
@@ -84,7 +87,7 @@ export function ObserveActivityTab({
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [date, onDateChange, today])
+  }, [date, hideDateToolbar, onDateChange, today])
 
   const jumpToEvents = () => {
     eventsSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
@@ -98,18 +101,15 @@ export function ObserveActivityTab({
         failures: data.summary.failures,
         deferrals: data.summary.deferrals,
         overflows: data.summary.overflows,
-        partial: false,
       }
     }
     let failures = 0
     let deferrals = 0
-    let overflows = 0
     for (const e of events) {
       if (isEventProblem(e)) failures++
       if (isEventDeferred(e)) deferrals++
-      if (isEventOverflow(e)) overflows++
     }
-    return { failures, deferrals, overflows, partial: (data?.omittedEvents ?? 0) > 0 }
+    return { failures, deferrals, overflows: 0 }
   }, [data, events])
 
   const embeddingCount = useMemo(
@@ -137,8 +137,27 @@ export function ObserveActivityTab({
     })
   }, [events, functionFilter, hasNonEmbedding, includeEmbeddings, kindFilter, onlyIssues, traceExecution])
 
-  const toggleXRay = (key: string) => {
-    setExpandedKeys((cur) => ({ ...cur, [key]: !cur[key] }))
+  const openCallTrace = (ev: ActivityEvent) => {
+    const usageId = ev.evidence.usageId ?? (ev.kind === 'usage' ? ev.eventId : null)
+    const callId = ev.kind === 'call' ? ev.eventId : null
+    const backQs = new URLSearchParams()
+    backQs.set('raw', '1')
+    backQs.set('date', date)
+    if (hour !== null && hour !== undefined) backQs.set('hour', String(hour))
+    if (traceExecution) backQs.set('exec', traceExecution)
+    const backTo = `/observe?${backQs.toString()}`
+    const qs = new URLSearchParams()
+    if (callId) qs.set('call', callId)
+    qs.set('from', backTo)
+    const url = usageId
+      ? `/observe/trace/${encodeURIComponent(usageId)}?${qs.toString()}`
+      : `/observe/trace?${qs.toString()}`
+    navigate(url, {
+      state: {
+        backTo,
+        initialTab: ev.kind === 'call' && !ev.evidence.usageId ? 'prompt' : 'evidence',
+      },
+    })
   }
 
   const handleUndo = async (actionId: string) => {
@@ -154,59 +173,60 @@ export function ObserveActivityTab({
   return (
     <div className="stack">
       {!hideDateToolbar && (
-        <div className="obs-toolbar">
-          <div className="obs-date-nav">
-            <Button
-              size="sm"
-              aria-label="前一天"
-              icon={<ChevronLeft size={14} />}
-              onClick={() => changeDate(shiftCivilDate(date, -1))}
-            />
-            <input
-              type="date"
-              className="input obs-date-input"
-              aria-label="选择观察日期"
-              value={date}
-              max={today}
-              onChange={(e) => {
-                if (e.target.value) changeDate(e.target.value)
-              }}
-            />
-            <Button
-              size="sm"
-              aria-label="后一天"
-              disabled={date >= today}
-              icon={<ChevronRight size={14} />}
-              onClick={() => changeDate(shiftCivilDate(date, 1))}
-            />
-            <Button
-              size="sm"
-              variant={date === yesterday ? 'primary' : 'default'}
-              onClick={() => changeDate(yesterday)}
-            >
-              昨天
-            </Button>
-            <Button
-              size="sm"
-              variant={date === today ? 'primary' : 'default'}
-              onClick={() => changeDate(today)}
-            >
-              今天
-            </Button>
-          </div>
-          <div className="row">
-            <span className="tiny muted">
-              {formatCivil(date, tz)} · 时区 {data?.timezone ?? tz}
-            </span>
+        <div className="obs-date-bar">
+          <div className="obs-date-stepper">
             <Button
               size="sm"
               variant="quiet"
-              disabled={phase === 'loading'}
-              icon={<RotateCw size={13} className={phase === 'loading' ? 'obs-spin' : undefined} />}
-              onClick={reload}
+              aria-label="前一天"
+              icon={<ChevronLeft size={16} />}
+              onClick={() => changeDate(shiftCivilDate(date, -1))}
+            />
+            <label className="obs-date-picker-label">
+              <span className="obs-date-display">{formatCivil(date, tz)}</span>
+              <input
+                type="date"
+                className="obs-date-native"
+                aria-label="选择观察日期"
+                value={date}
+                max={today}
+                onChange={(e) => {
+                  if (e.target.value) changeDate(e.target.value)
+                }}
+              />
+            </label>
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label="后一天"
+              disabled={date >= today}
+              icon={<ChevronRight size={16} />}
+              onClick={() => changeDate(shiftCivilDate(date, 1))}
+            />
+          </div>
+          <div className="obs-date-quick">
+            <button
+              type="button"
+              className={`obs-text-btn${date === yesterday ? ' active' : ''}`}
+              onClick={() => changeDate(yesterday)}
             >
-              {phase === 'loading' ? '刷新中…' : '刷新'}
-            </Button>
+              昨天
+            </button>
+            <button
+              type="button"
+              className={`obs-text-btn${date === today ? ' active' : ''}`}
+              onClick={() => changeDate(today)}
+            >
+              今天
+            </button>
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label={phase === 'loading' ? '刷新中' : '刷新'}
+              disabled={phase === 'loading'}
+              icon={<RotateCw size={14} className={phase === 'loading' ? 'obs-spin' : undefined} />}
+              onClick={reload}
+            />
           </div>
         </div>
       )}
@@ -222,68 +242,46 @@ export function ObserveActivityTab({
 
       {phase === 'loading' && !data && (
         <Sheet pad>
-          <p className="row muted">
-            <Spinner /> 正在读取 {date} 的原始流水…
+          <p className="row obs-meta-text">
+            <Spinner /> 正在读取 {date} 的原始事件表…
           </p>
         </Sheet>
       )}
 
       {data && (
         <>
-          <div className="obs-overview" role="group" aria-label="当日概览">
-            <div className="obs-tile">
-              <span className="k">当日记录</span>
-              <span className="v">{data.eventCount} 条</span>
-              <span className="d">
-                {data.omittedEvents > 0 ? `已加载 ${data.events.length} 条，还有 ${data.omittedEvents} 条` : `调用 ${data.cost.invocations} 次`}
-              </span>
-            </div>
-            <div className={`obs-tile${data.cost.unknownCostInvocations > 0 ? ' warn' : ''}`}>
-              <span className="k">已结算花费</span>
-              <span className="v">{formatCost(data.cost.settled)}</span>
-              <span className="d">
-                {data.cost.unknownCostInvocations > 0
-                  ? `${data.cost.unknownCostInvocations} 次花费未知`
-                  : data.cost.estimatedCostInvocations > 0
-                    ? `含 ${data.cost.estimatedCostInvocations} 次估算`
-                    : '按每次调用去重计费'}
-              </span>
-            </div>
-            <div className={`obs-tile${data.cost.heldReservations > 0 ? ' warn' : ''}`}>
-              <span className="k">预留未结算</span>
-              <span className="v">{formatCost(data.cost.heldReservations)}</span>
-              <span className="d">{data.cost.heldReservations > 0 ? '额度保护，非实际账单' : '当前无未结算预占'}</span>
-            </div>
-            <button
-              type="button"
-              className={`obs-tile obs-tile-btn${counts.failures > 0 ? ' danger' : counts.deferrals > 0 ? ' warn' : ''}${onlyIssues ? ' active' : ''}`}
-              aria-pressed={onlyIssues}
-              onClick={() => {
-                setOnlyIssues((v) => !v)
-                jumpToEvents()
-              }}
-            >
-              <span className="k">异常与延后{counts.partial ? '（已加载页）' : ''}</span>
-              <span className="v">
-                {counts.failures > 0 ? `${counts.failures} 项异常` : counts.deferrals > 0 ? `${counts.deferrals} 项延后` : '全部正常'}
-              </span>
-              <span className="d">
-                失败/未知 {counts.failures} · 延后等待 {counts.deferrals}
-                {counts.overflows > 0 ? ` · 预算裁剪 ${counts.overflows}` : ''}
-              </span>
-            </button>
+          <div className="obs-raw-summary-line">
+            <span>
+              共 <strong>{(data.eventCount ?? events.length).toLocaleString('zh-CN')}</strong> 条记录 · 调用{' '}
+              <strong>{data.cost?.invocations ?? 0}</strong> 次 · 实付{' '}
+              <strong className="obs-mono">{formatCost(data.cost?.settled ?? 0)}</strong>
+              {(data.cost?.heldReservations ?? 0) > 0 ? ` · 预留 ${formatCost(data.cost.heldReservations)}` : ''}
+            </span>
+            <span className="obs-meta-text">
+              {counts.failures > 0
+                ? `异常 ${counts.failures} · 让行 ${counts.deferrals}`
+                : counts.deferrals > 0
+                  ? `全部正常 · 让行 ${counts.deferrals}`
+                  : '无异常'}
+            </span>
           </div>
 
-          {data.events.length > 0 && (
-            <HourlyActivityChart
-              events={data.events}
-              timezone={data.timezone || tz}
-              omittedEvents={data.omittedEvents}
-            />
+          {hour !== null && hour !== undefined && (
+            <div className="obs-trace-banner" role="status">
+              <span>
+                已按小时筛选：第 <strong className="obs-mono">{String(hour).padStart(2, '0')}:00</strong> 小时段（共{' '}
+                {data.eventCount} 条记录）
+              </span>
+              {onClearHour && (
+                <Button size="sm" variant="quiet" icon={<X size={13} />} onClick={onClearHour}>
+                  查看全天
+                </Button>
+              )}
+            </div>
           )}
 
-          {data.cost.byFunction.length > 0 && (
-            <Sheet title={<h3>当日按功能筛选</h3>} aside={<span className="tiny muted">点某一行可按功能过滤下方明细</span>}>
+          {(data.cost?.byFunction?.length ?? 0) > 0 && (
+            <Sheet title={<h3>按功能筛选</h3>} aside={<span className="obs-meta-text">点击任一行过滤下方明细</span>}>
               <div className="list">
                 {data.cost.byFunction.map((fn) => {
                   const active = functionFilter === fn.function
@@ -300,13 +298,13 @@ export function ObserveActivityTab({
                     >
                       <div className="grow">
                         <div className="item-title">{functionLabel(fn.function)}</div>
-                        <div className="meta">
-                          <span>{fn.invocations} 次调用（返回 {fn.returned}）</span>
-                          <span>输入 {formatTokens(fn.inputTokens)} / 输出 {formatTokens(fn.outputTokens)}</span>
-                          {fn.unknownCost > 0 && <Tag tone="warning">{fn.unknownCost} 次花费未知</Tag>}
+                        <div className="obs-row-meta">
+                          {fn.invocations} 次调用（返回 {fn.returned}） · 输入 {formatTokens(fn.inputTokens)} / 输出{' '}
+                          {formatTokens(fn.outputTokens)}
+                          {fn.unknownCost > 0 ? ` · ${fn.unknownCost} 次花费未知` : ''}
                         </div>
                       </div>
-                      <span className="obs-event-cost">{formatCost(fn.settled)}</span>
+                      <span className="obs-row-cost obs-mono">{formatCost(fn.settled)}</span>
                     </button>
                   )
                 })}
@@ -330,7 +328,7 @@ export function ObserveActivityTab({
               )
             })}
             <Chip on={onlyIssues} onToggle={() => setOnlyIssues((v) => !v)}>
-              只看异常与延后
+              只看异常与让行
             </Chip>
             {embeddingCount > 0 && hasNonEmbedding && (
               <Chip on={includeEmbeddings} onToggle={() => setIncludeEmbeddings((v) => !v)}>
@@ -348,7 +346,8 @@ export function ObserveActivityTab({
             <div className="obs-trace-banner" role="status">
               <span>
                 <GitBranch size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
-                正在按执行 ID 关联查看：<span className="obs-mono">{traceExecution.slice(0, 8)}</span>（共 {visibleEvents.length} 条记录）
+                正在按执行 ID 关联查看：<span className="obs-mono">{traceExecution.slice(0, 8)}</span>（共{' '}
+                {visibleEvents.length} 条记录）
               </span>
               <Button size="sm" variant="quiet" icon={<X size={13} />} onClick={() => onTraceExecChange(null)}>
                 清除关联筛选
@@ -357,32 +356,30 @@ export function ObserveActivityTab({
           )}
 
           <Sheet
-            title={<h3>底层原始流水明细</h3>}
-            aside={<span className="tiny muted">按最新倒序 · 显示 {visibleEvents.length} 条</span>}
+            title={<h3>底层原始事件明细</h3>}
+            aside={<span className="obs-meta-text">倒序 · 显示 {visibleEvents.length} 条</span>}
           >
             {visibleEvents.length === 0 ? (
-              <Empty>{data.eventCount === 0 ? `${date} 这一天没有记录到系统活动。` : '当前筛选条件下没有匹配的记录。'}</Empty>
+              <Empty>
+                {data.eventCount === 0 ? `${date} 这一天没有记录到系统活动。` : '当前筛选条件下没有匹配的记录。'}
+              </Empty>
             ) : (
               <div className="list">
-                {visibleEvents.map((ev) => {
-                  const rowKey = `${ev.kind}:${ev.eventId}`
-                  return (
-                    <ActivityRow
-                      key={rowKey}
-                      event={ev}
-                      timezone={data.timezone || tz}
-                      undoing={undoingId === ev.eventId}
-                      xrayOpen={Boolean(expandedKeys[rowKey])}
-                      resolveThingTitle={(id) => {
-                        const found = findThing(state, id)
-                        return found ? thingTitle(found) : undefined
-                      }}
-                      onTrace={(execId) => onTraceExecChange(execId)}
-                      onToggleXRay={() => toggleXRay(rowKey)}
-                      onUndo={(id) => void handleUndo(id)}
-                    />
-                  )
-                })}
+                {visibleEvents.map((ev) => (
+                  <ActivityRow
+                    key={`${ev.kind}:${ev.eventId}`}
+                    event={ev}
+                    timezone={data.timezone || tz}
+                    undoing={undoingId === ev.eventId}
+                    resolveThingTitle={(id) => {
+                      const found = findThing(state, id)
+                      return found ? thingTitle(found) : undefined
+                    }}
+                    onTrace={(execId) => onTraceExecChange(execId)}
+                    onInspect={() => openCallTrace(ev)}
+                    onUndo={(id) => void handleUndo(id)}
+                  />
+                ))}
               </div>
             )}
             {data.omittedEvents > 0 && (
@@ -391,7 +388,7 @@ export function ObserveActivityTab({
                   {more === 'loading' ? '正在加载…' : `再加载更多（还有 ${data.omittedEvents} 条）`}
                 </Button>
                 {more === 'failed' && (
-                  <span className="small warn-text" role="alert">
+                  <span className="obs-warn-text" role="alert">
                     {moreProblem}
                   </span>
                 )}
@@ -399,9 +396,9 @@ export function ObserveActivityTab({
             )}
           </Sheet>
 
-          {data.gaps.length > 0 && (
+          {(data.gaps?.length ?? 0) > 0 && (
             <Sheet>
-              <Fold title="已知记录缺口说明" summary={`${data.gaps.length} 条（不按时间猜测关联）`}>
+              <Fold title="已知记录缺口说明" summary={`${data.gaps.length} 条`}>
                 <ul className="obs-gaps">
                   {data.gaps.map((g, i) => (
                     <li key={i}>{gapLabel(g)}</li>
@@ -420,19 +417,17 @@ function ActivityRow({
   event,
   timezone,
   undoing,
-  xrayOpen,
   resolveThingTitle,
   onTrace,
-  onToggleXRay,
+  onInspect,
   onUndo,
 }: {
   event: ActivityEvent
   timezone: string
   undoing: boolean
-  xrayOpen: boolean
   resolveThingTitle: (id: string) => string | undefined
   onTrace: (execId: string) => void
-  onToggleXRay: () => void
+  onInspect: () => void
   onUndo: (actionId: string) => void
 }) {
   const badge = outcomeBadge(event.outcome)
@@ -441,19 +436,40 @@ function ActivityRow({
   const items = Array.isArray(ev.items) ? ev.items : []
   const thingIds = [...new Set([...items, ...(ev.thing ? [ev.thing] : []), ...(ev.item ? [ev.item] : [])])]
   const showUndo = canOfferUndo(event)
-  const canInspectXRay = event.kind === 'call' || Boolean(ev.usageId)
+  const canInspect = event.kind === 'call' || Boolean(ev.usageId)
 
   const headline =
     event.kind === 'action' || event.kind === 'undo' || event.kind === 'decision'
       ? event.summary || functionLabel(event.function)
       : `${functionLabel(event.function)}${event.summary && event.summary !== event.function ? ` · ${event.summary}` : ''}`
 
+  const metaParts: string[] = []
+  if (event.kind === 'action') metaParts.push(`来源 ${functionLabel(event.function)}`)
+  if (ev.provider || ev.model) metaParts.push([ev.provider, ev.model].filter(Boolean).join(' / '))
+  if (ev.prompt) metaParts.push(`模板 ${ev.prompt}`)
+  if (ev.accounting) metaParts.push(accountingLabel(ev.accounting))
+  if (ev.inputTokens !== undefined || ev.outputTokens !== undefined) {
+    metaParts.push(`${formatTokens(ev.inputTokens)} / ${formatTokens(ev.outputTokens)} tok`)
+  }
+  if (ev.durationMs !== undefined) metaParts.push(formatDurationMs(ev.durationMs))
+  if (ev.heldReservation !== undefined && ev.heldReservation > 0) metaParts.push(`预留 ${formatCost(ev.heldReservation)}`)
+  if (ev.attempt !== undefined && ev.attemptLimit !== undefined) metaParts.push(`第 ${ev.attempt}/${ev.attemptLimit} 次`)
+  if (ev.count !== undefined) metaParts.push(`× ${ev.count}`)
+  if (ev.changes !== undefined) metaParts.push(`变更 ${ev.changes} 行`)
+  if (ev.class) metaParts.push(ev.class)
+
+  const reasonParts = [
+    reason,
+    ev.recoveryReason ? reasonLabel(ev.recoveryReason) : '',
+    ev.applicationReason ? reasonLabel(ev.applicationReason) : '',
+  ].filter(Boolean)
+
   return (
     <div className="item">
-      <div className="grow stack-sm" style={{ gap: 4 }}>
+      <div className="grow stack-sm" style={{ gap: 6 }}>
         <div className="obs-event-head">
           <div className="obs-event-title">
-            <Tag tone={event.kind === 'call' ? 'info' : 'neutral'}>{activityKindLabel[event.kind]}</Tag>
+            <span className="obs-meta-text">{activityKindLabel[event.kind]}</span>
             <Tag tone={badge.tone}>{badge.text}</Tag>
             <span className="item-title">{headline}</span>
             {ev.unsupportedFallback !== undefined && <Tag tone="info">兼容模式</Tag>}
@@ -463,85 +479,53 @@ function ActivityRow({
               </Tag>
             )}
           </div>
-          <div className="row" style={{ gap: 8 }}>
+          <div className="row" style={{ gap: 10 }}>
             {(event.kind === 'call' || event.kind === 'usage') && (
-              <span className="obs-event-cost">
+              <span className="obs-row-cost obs-mono">
                 {formatCost(event.cost, event.costKnown)}
                 {ev.costEstimated ? '（估）' : ''}
               </span>
             )}
-            <span className="obs-event-time">{clockTime(event.at, timezone)}</span>
+            <span className="obs-row-time obs-mono">{clockTime(event.at, timezone)}</span>
           </div>
         </div>
 
-        <div className="meta" style={{ marginTop: 0 }}>
-          {event.kind === 'action' && <span>来源：{functionLabel(event.function)}</span>}
-          {ev.provider && <span>渠道：{ev.provider}</span>}
-          {ev.model && <span>模型：{ev.model}</span>}
-          {ev.prompt && <span>提示词：{ev.prompt}</span>}
-          {ev.accounting && <span>记账：{accountingLabel(ev.accounting)}</span>}
-          {(ev.inputTokens !== undefined || ev.outputTokens !== undefined) && (
-            <span>
-              Token：{formatTokens(ev.inputTokens)} / {formatTokens(ev.outputTokens)}
-            </span>
-          )}
-          {ev.durationMs !== undefined && <span>耗时：{formatDurationMs(ev.durationMs)}</span>}
-          {ev.heldReservation !== undefined && ev.heldReservation > 0 && <span>预留：{formatCost(ev.heldReservation)}</span>}
-          {ev.attempt !== undefined && ev.attemptLimit !== undefined && (
-            <span>
-              第 {ev.attempt}/{ev.attemptLimit} 次尝试
-            </span>
-          )}
-          {ev.count !== undefined && <span>次数：{ev.count}</span>}
-          {ev.changes !== undefined && <span>变更行：{ev.changes}</span>}
-          {ev.class && <span>日期类别：{ev.class}</span>}
-          {ev.applicationOutcome && <span>应用状态：{ev.applicationOutcome}</span>}
-        </div>
-
-        {(reason || ev.recoveryReason || ev.applicationReason) && (
-          <div className="small muted">
-            原因：{[reason, ev.recoveryReason ? reasonLabel(ev.recoveryReason) : '', ev.applicationReason ? reasonLabel(ev.applicationReason) : ''].filter(Boolean).join('；')}
-          </div>
-        )}
+        {metaParts.length > 0 && <div className="obs-row-meta">{metaParts.join(' · ')}</div>}
+        {reasonParts.length > 0 && <div className="obs-row-meta">原因：{reasonParts.join('；')}</div>}
 
         <div className="obs-event-actions">
-          {canInspectXRay && (
-            <button
-              type="button"
-              className={`obs-link-pill${xrayOpen || ev.hasPayload ? ' obs-payload-pill' : ''}`}
-              aria-expanded={xrayOpen}
-              onClick={onToggleXRay}
-            >
-              <Layers size={12} />
-              {xrayOpen ? '收起 Prompt 与执行解剖' : 'Prompt 与执行解剖'}
+          {canInspect && (
+            <button type="button" className="obs-action-link" onClick={onInspect}>
+              <Layers size={13} />
+              <span>打开解剖台</span>
             </button>
           )}
           {event.executionId && (
-            <button type="button" className="obs-link-pill" onClick={() => onTrace(event.executionId!)}>
-              <GitBranch size={12} />
-              追踪同次执行
+            <button type="button" className="obs-action-link" onClick={() => onTrace(event.executionId!)}>
+              <GitBranch size={13} />
+              <span>追踪同次执行</span>
             </button>
           )}
           {thingIds.map((id) => {
             const label = resolveThingTitle(id)
             if (!label) {
               return (
-                <span key={id} className="obs-dead-ref">
+                <span key={id} className="obs-meta-text">
                   原事项已删除（{id.slice(0, 6)}）
                 </span>
               )
             }
             return (
-              <Link key={id} className="obs-link-pill" to={`/t/${id}`}>
-                事项：{label}
-                <ArrowUpRight size={12} />
+              <Link key={id} className="obs-action-link" to={`/t/${id}`}>
+                <span>事项：{label}</span>
+                <ArrowUpRight size={13} />
               </Link>
             )
           })}
           {ev.claim && (
-            <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(ev.claim)}`}>
-              查看记忆{ev.claimVersion ? `（v${ev.claimVersion}）` : ''}
-              <ArrowUpRight size={12} />
+            <Link className="obs-action-link" to={`/library?m=${encodeURIComponent(ev.claim)}`}>
+              <span>查看记忆{ev.claimVersion ? `（v${ev.claimVersion}）` : ''}</span>
+              <ArrowUpRight size={13} />
             </Link>
           )}
           {showUndo && (
@@ -550,16 +534,6 @@ function ActivityRow({
             </Button>
           )}
         </div>
-
-        {xrayOpen && canInspectXRay && (
-          <div style={{ marginTop: 8 }}>
-            <ExecutionXRay
-              standaloneCallId={event.kind === 'call' ? event.eventId : null}
-              standaloneUsageId={ev.usageId ?? (event.kind === 'usage' ? event.eventId : null)}
-              initialTab={event.kind === 'call' && !ev.usageId ? 'prompt' : 'overview'}
-            />
-          </div>
-        )}
       </div>
     </div>
   )

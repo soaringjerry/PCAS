@@ -46,6 +46,7 @@ const REALISTIC_SECRETARY_PROMPT = [
   '',
   '本轮候选细粒度分组（供 memoryPlan 按需选用）：',
   'G4：中国南方航空 CZ 历史订单（entity，28条）',
+  '这几组没来得及看：G9 旧旅行归档',
   '',
   '补充记忆：',
   '[M3 / trust=stated] 2024-05-12 乘坐中国南方航空 CZ3101 广州-北京 / 说于 2024-05-12',
@@ -136,9 +137,10 @@ function makeState(): State {
   }
 }
 
-test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ruler, waterfall, sub-model hops, and background transparency', async ({ page }) => {
+test('Observe v3 Today timeline with hourly rhythm bands opens full-screen Trace Workbench with Minimap, Accordion, Cache Boundary, Call Tree, and plain-language Evidence', async ({ page }) => {
   const st = makeState()
   const errors: string[] = []
+  const dayQueries: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
 
   const cachePrefixEnd = REALISTIC_SECRETARY_PROMPT.indexOf('本对话历史：')
@@ -152,39 +154,52 @@ test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ru
       return route.fulfill({ status: 404, json: { error: 'not_found' } })
     }
     if (p === '/v1/workspace/activity/day') {
+      const hourParam = url.searchParams.get('hour')
+      dayQueries.push(hourParam ?? 'all')
       return route.fulfill({
         json: {
           date: DAY,
           timezone: 'Asia/Shanghai',
-          eventCount: 4,
+          dayStart: '2026-12-09T16:00:00Z',
+          dayHours: 24,
+          hour: hourParam !== null ? Number(hourParam) : undefined,
+          eventCount: hourParam !== null ? 1 : 2,
           omittedEvents: 0,
           summary: { failures: 0, deferrals: 0, overflows: 0 },
-          kinds: { call: 4 },
+          kinds: { call: hourParam !== null ? 1 : 2 },
+          hourly: [
+            { hour: 18, kind: 'call', function: 'secretary', count: 1, cost: 0.059, cacheSavings: 0.082, failures: 0, deferrals: 0 },
+            { hour: 17, kind: 'call', function: 'extraction', count: 12, cost: 0.004, cacheSavings: 0, failures: 0, deferrals: 0 },
+          ],
           events: [
-            {
-              at: '2026-12-10T10:15:00Z',
-              kind: 'call',
-              eventId: CALL_MAIN,
-              executionId: 'exec-air',
-              rootExecutionId: 'exec-air',
-              function: 'secretary',
-              outcome: 'returned',
-              summary: 'answer',
-              reason: '',
-              cost: 0.059,
-              costKnown: true,
-              evidence: {
-                provider: 'gemini',
-                model: 'gemini-4-neon',
-                usageId: 'usage-air',
-                inputTokens: 42000,
-                cachedInputTokens: 31500,
-                outputTokens: 320,
-                cacheSavings: 0.082,
-                durationMs: 4800,
-                hasPayload: true,
-              },
-            },
+            ...(hourParam === null
+              ? [
+                  {
+                    at: '2026-12-10T10:15:00Z',
+                    kind: 'call',
+                    eventId: CALL_MAIN,
+                    executionId: 'exec-air',
+                    rootExecutionId: 'exec-air',
+                    function: 'secretary',
+                    outcome: 'returned',
+                    summary: 'answer',
+                    reason: '',
+                    cost: 0.059,
+                    costKnown: true,
+                    evidence: {
+                      provider: 'gemini',
+                      model: 'gemini-4-neon',
+                      usageId: 'usage-air',
+                      inputTokens: 42000,
+                      cachedInputTokens: 31500,
+                      outputTokens: 320,
+                      cacheSavings: 0.082,
+                      durationMs: 4800,
+                      hasPayload: true,
+                    },
+                  },
+                ]
+              : []),
             {
               at: '2026-12-10T09:10:00Z',
               kind: 'call',
@@ -296,7 +311,7 @@ test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ru
       })
     }
     if (p === '/v1/workspace/tidy-decisions') {
-      return route.fulfill({ json: { counts: { total: 0, drop: 0, keep: 0, task: 0, idea: 0, undone: 0 }, total: 0, hasMore: false, items: [] } })
+      return route.fulfill({ json: { counts: { total: 3, drop: 2, keep: 1, task: 0, idea: 0, undone: 0 }, total: 0, hasMore: false, items: [] } })
     }
     if (p === '/v1/workspace/usage/calls/usage-air/trace') {
       return route.fulfill({
@@ -398,7 +413,7 @@ test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ru
           cost: 0.059,
           cacheSavings: 0.082,
           hasPayload: true,
-          truncated: false,
+          truncated: true,
           instructions: '你是用户的私人前台总管「阿序」。\n回答事实必须优先采信已验证记忆与原始对话。',
           modelInput: REALISTIC_SECRETARY_PROMPT,
           schemaJson: { type: 'object', properties: { reply: { type: 'string' }, actions: { type: 'array' } } },
@@ -483,88 +498,76 @@ test('master-detail Observe X-Ray dissects real Prompt Assembly layers, cache ru
 
   await page.goto('/observe?date=' + DAY)
 
-  // 1. Plain-language day pulse shows cache savings & stories count cleanly.
-  const overview = page.getByRole('group', { name: '当日概览' })
-  await expect(overview).toContainText('2 件事')
-  await expect(overview).toContainText('缓存命中 72% · 省 $0.08')
+  // 1. Plain-language 20px hero sentence answers all 4 questions at once (user work + background work + cost + cache savings + status).
+  const pulse = page.getByRole('region', { name: '当日概览' })
+  await expect(pulse).toContainText('帮你办了 1 件事，后台自动整理了 12 次，花了 $0.0630（缓存省 $0.0820）')
+  await expect(pulse).toContainText('一切正常')
 
-  // 2. Story list surfaces BOTH user turn AND background extraction batch transparently.
-  const storyList = page.getByRole('listbox', { name: '选择一条动态查看详情' })
-  await expect(storyList).toContainText('我坐过最多次数的航空公司是哪家？')
-  await expect(storyList).toContainText('后台自动处理：信息提取 1 次')
+  // Tidy badge surfaces dropped-minus-undone count explicitly.
+  await expect(page.getByRole('tab', { name: /自动收拾.*2/ })).toBeVisible()
 
-  // 3. Top Prompt Assembly & Cache Ruler displays real PCAS layers & cache hit zone.
-  const xray = page.getByRole('region', { name: '执行过程与 Prompt 组装解剖面板' })
-  await expect(xray).toContainText('缓存命中 75% · 省 $0.08')
-  await expect(xray).toContainText('多模型协同：gemini / gemini-4-neon + chatgpt / gpt-6.1-sol')
-  const ruler = xray.getByRole('group', { name: 'Prompt 组装分层标尺' })
-  await expect(ruler).toContainText('系统提示词')
-  await expect(ruler).toContainText('助手规则')
-  await expect(ruler).toContainText('结构化目录')
-  await expect(ruler).toContainText('向量记忆')
-  await expect(ruler).toContainText('原文参考')
+  // 2. Single-column timeline shows BOTH the user delegation AND the calm 1-line hourly background rhythm band.
+  const timeline = page.getByRole('region', { name: '当日动态时间轴' })
+  await expect(timeline).toContainText('我坐过最多次数的航空公司是哪家？')
+  await expect(timeline).toContainText('后台')
+  await expect(timeline).toContainText('信息提取 12')
 
-  // 4. Clicking the Vector Memory segment on the ruler jumps straight into Prompt 组装 -> L4a 向量记忆召回层!
-  await ruler.getByRole('button', { name: /^向量记忆/ }).first().click()
-  const layers = xray.getByRole('listbox', { name: 'Prompt 组装分层列表' })
-  await expect(layers).toContainText('系统提示词')
-  await expect(layers).toContainText('助手规则')
-  await expect(layers).toContainText('交接与期限')
-  await expect(layers).toContainText('结构化目录')
-  await expect(layers).toContainText('工作区事项')
-  await expect(layers).toContainText('对话历史')
-  await expect(layers).toContainText('向量记忆')
-  await expect(layers).toContainText('原文参考')
-  await expect(layers).toContainText('本轮问题')
-  await expect(layers).toContainText('多轮工具')
-  await expect(layers).toContainText('输出格式约束')
-  await expect(xray).toContainText('L4a · 向量记忆召回层 (pgvector)')
-  await expect(xray).toContainText('CZ3101 广州-北京')
+  // 3. Expanding the hourly background band shows breakdown + links directly to ?hour=17 raw drill-down!
+  await timeline.getByRole('button', { name: /17:00.*后台/ }).click()
+  await expect(timeline).toContainText('查看 17:00 原始明细')
+  await timeline.getByRole('button', { name: /查看 17:00 原始明细/ }).click()
+  await expect(page).toHaveURL(/hour=17/)
+  await expect.poll(() => dayQueries).toContain('17')
+  await page.getByRole('button', { name: /返回.*时间轴/ }).click()
 
-  // 5. Clicking L2b 结构化目录 inspects G1..G3 knowledge graph groups!
-  await layers.getByRole('option', { name: /结构化目录/ }).click()
-  await expect(xray).toContainText('L2b · 结构化记忆目录层 (图谱分组)')
-  await expect(xray).toContainText('G1：航空出行与里程')
+  // 4. Clicking the user conversation pushes into the dedicated full-screen Trace Workbench (/observe/trace/usage-air).
+  await timeline.getByRole('button', { name: /我坐过最多次数的航空公司是哪家？/ }).click()
+  await expect(page).toHaveURL(/\/observe\/trace\/usage-air/)
 
-  // 6. Toggle to Execution Timing Waterfall and verify real stage bars render.
-  await xray.getByRole('button', { name: '耗时瀑布图' }).click()
-  const wf = xray.getByRole('list', { name: '执行阶段耗时瀑布' })
-  await expect(wf).toContainText('① 记忆检索与装入')
-  await expect(wf).toContainText('② 模型主推理')
-  await expect(wf).toContainText('③ 明察 · 事实自查')
+  const wb = page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })
+  await expect(wb).toContainText('缓存命中 75%（省 $0.0820）')
 
-  // 7. Clicking specialist sub-call in Left Rail swaps Prompt Assembly inline to gpt-6.1-sol!
-  const rail = xray.getByRole('complementary', { name: '本次执行的子步骤与调用链' })
-  await rail.getByRole('button', { name: /司卷·档案 · 专家研判/ }).click()
-  await expect(xray).toContainText('你是司卷·档案专家，负责精准核查历史航班订单。')
+  // 5. Honest truncation + budget-trim warnings surface cleanly; L4a Vector Memory is auto-expanded first because of its warning!
+  await expect(wb.getByRole('status', { name: 'Prompt 截断与裁剪提示' })).toContainText('已被截断')
+  await expect(wb).toContainText('部分候选分组因预算上限未装入')
+  await expect(wb).toContainText('CZ3101 广州-北京')
 
-  // 8. Audience filter isolates "系统自动干的" and inspecting the background batch shows its real JSON prompt.
-  await page.getByRole('button', { name: /系统自动干的/ }).click()
-  await expect(storyList).toContainText('后台自动处理：信息提取 1 次')
-  await storyList.getByRole('option', { name: /后台自动处理/ }).click()
-  await xray.getByRole('radio', { name: /Prompt 组装/ }).click()
-  await expect(xray).toContainText('从来源原文中提取客观事实记忆。')
-  await xray.getByRole('listbox', { name: 'Prompt 组装分层列表' }).getByRole('option', { name: /任务输入/ }).click()
-  await expect(xray).toContainText('Gmail 航旅纵横年度账单')
+  // 6. Solid Cache Boundary Line + honest `≈` tokens + Minimap + `按花费` sort all work!
+  const accList = wb.getByRole('list', { name: 'Prompt 组装分层' })
+  await expect(accList).toContainText('缓存前缀线 · 之上 31.5k 命中，省 $0.0820')
+  await expect(accList).toContainText('≈')
+  await wb.getByRole('button', { name: '按花费' }).click()
+  await wb.getByRole('button', { name: '按位置' }).click()
 
-  // 9. Mobile 390px viewport check: Master->Detail drill-in with sticky back bar & zero horizontal overflow.
+  // Expanding L2b shows G1..G3 knowledge graph groups cleanly.
+  await accList.getByRole('button', { name: /L2b.*结构化目录/ }).click()
+  await expect(accList).toContainText('G1：航空出行与里程')
+
+  // 7. Clicking specialist sub-call in Left Unified Call Tree swaps Prompt Assembly inline to gpt-6.1-sol!
+  const tree = wb.getByRole('complementary', { name: '调用树与耗时瀑布' })
+  await expect(tree).toContainText('记忆检索与装入')
+  await expect(tree).toContainText('明察 · 事实自查')
+  await tree.getByRole('button', { name: /司卷·档案 · 专家研判/ }).click()
+  await wb.getByRole('button', { name: /System.*系统提示词/ }).click()
+  await expect(wb).toContainText('你是司卷·档案专家，负责精准核查历史航班订单。')
+
+  // 8. Switch back to main call and inspect Plain-Language Evidence tab.
+  await tree.getByRole('button', { name: /秘书 · 主回答/ }).click()
+  await wb.getByRole('tab', { name: /依据/ }).first().click()
+  await expect(wb).toContainText('这次它翻了你 1 条记忆和资料，真正用来回答的是这 1 条：')
+  await expect(wb).toContainText('2023-2026 年累计乘坐中国南方航空 28 次')
+
+  // 9. Mobile 390px layout check on Trace Workbench AND Today Timeline: zero horizontal overflow!
   await page.setViewportSize({ width: 390, height: 844 })
-  const backBtn = page.getByRole('button', { name: '返回动态列表' })
-  await expect(backBtn).toBeVisible()
-  await expect(xray).toBeVisible()
+  await expect(wb.getByRole('tab', { name: '经过' })).toBeVisible()
   await noSidewaysScroll(page)
-  await backBtn.click()
-  await expect(storyList).toBeVisible()
-  await expect(xray).toBeHidden()
-  await noSidewaysScroll(page)
-  await storyList.getByRole('option', { name: /后台自动处理/ }).click()
-  await expect(backBtn).toBeVisible()
-  await expect(xray).toBeVisible()
+  await wb.getByRole('button', { name: '返回' }).click()
+  await expect(page).toHaveURL(/\/observe\?date=2026-12-10/)
   await noSidewaysScroll(page)
   expect(errors).toEqual([])
 })
 
-test('Memory Rules Lab simulates decay curve heat in real time, configures trust gates and privacy firewall, and persists via PUT /v1/workspace/memory-policy', async ({ page }) => {
+test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable redline picker, conditional diff save bar, and persists via PUT /v1/workspace/memory-policy', async ({ page }) => {
   const st = makeState()
   const errors: string[] = []
   let savedPayload: Record<string, unknown> | null = null
@@ -648,14 +651,21 @@ test('Memory Rules Lab simulates decay curve heat in real time, configures trust
 
   await page.goto('/observe?tab=memory')
 
-  // 1. Curve SVG renders with all 3 layers.
-  await expect(page.getByRole('img', { name: /三层记忆遗忘曲线图/ })).toBeVisible()
+  // 1. Log-scale curve SVG renders with 7天/30天/90天/180天/365天 ticks; Save Bar is hidden while clean!
+  const svg = page.getByRole('img', { name: /三层记忆遗忘曲线图/ })
+  await expect(svg).toBeVisible()
+  await expect(svg).toContainText('7天')
+  await expect(svg).toContainText('30天')
+  await expect(page.getByRole('region', { name: '全局记忆规则保存栏' })).toHaveCount(0)
 
-  // 2. Clicking preset "强记长期事" immediately updates the simulated heat distribution (+10 hot!).
+  // 2. Clicking preset "强记长期事" updates simulated heat AND reveals the conditional Save Bar with live diff!
   await page.getByRole('button', { name: /强记长期事/ }).click()
   const heatPanel = page.getByLabel('实时记忆库活跃度影响预览')
   await expect(heatPanel).toContainText('模拟预览')
   await expect(heatPanel).toContainText('+20')
+  const saveBar = page.getByRole('region', { name: '全局记忆规则保存栏' })
+  await expect(saveBar).toBeVisible()
+  await expect(saveBar).toContainText('热门 10 → 30 (+20)')
 
   // 3. Add a group-level decay override: pin "家人与健康".
   await page.getByLabel('选择要设例外的记忆分组').selectOption('entity:family')
@@ -663,11 +673,13 @@ test('Memory Rules Lab simulates decay curve heat in real time, configures trust
   await page.getByRole('button', { name: '添加例外' }).click()
   await expect(page.locator('.obs-override-pill')).toContainText('永久置顶（永不衰减）')
 
-  // 4. Switch Chat Trust Gate to "strict".
-  await page.getByRole('radio', { name: /保守 · 只信我亲口说\/确认的/ }).click()
+  // 4. Switch Chat Trust Gate via fill-in-the-blank Chinese sentence dropdown.
+  await page.getByLabel('日常聊天采信门槛').selectOption('strict')
 
-  // 5. Privacy Firewall: mark "家人与健康" & "Telegram 消息" as sensitive, and set Gemini 主力 to 受限.
-  await page.getByRole('button', { name: /家人与健康（10）/ }).click()
+  // 5. Privacy Firewall: add "家人与健康" via searchable picker (no chip wall!), toggle Telegram, and set Gemini 主力 to 受限.
+  await page.getByLabel('搜索并添加敏感记忆分组').click()
+  await page.getByRole('listbox', { name: '候选敏感记忆分组' }).getByRole('option', { name: /家人与健康/ }).click()
+  await expect(page.getByRole('list', { name: '已选敏感分组' })).toContainText('家人与健康（10）')
   await page.getByRole('button', { name: /Telegram 消息（15）/ }).click()
   const tierGroup = page.getByRole('group', { name: 'Gemini 主力 信任圈分级' })
   await tierGroup.getByRole('button', { name: '受限' }).click()

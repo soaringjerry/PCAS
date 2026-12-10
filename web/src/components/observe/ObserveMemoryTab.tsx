@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowUpRight,
+  ChevronDown,
   Flame,
   Lock,
   Pin,
@@ -41,7 +42,6 @@ import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
 import { MemoryActivitySettings } from '../MemoryActivitySettings'
 import { Button, Empty, Fold, SaveMark, Sheet, Spinner, Switch, Tag, type SaveState } from '../ui'
-import { RingGauge } from './ObserveCharts'
 
 function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void>] {
   const [state, setState] = useState<SaveState>('idle')
@@ -59,6 +59,17 @@ function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void
   ]
 }
 
+function truncateMiddle(text: string, maxLen = 34): string {
+  if (text.length <= maxLen) return text
+  const keep = Math.floor((maxLen - 1) / 2)
+  return `${text.slice(0, keep)}…${text.slice(text.length - keep)}`
+}
+
+function formatSignedDelta(cur: number, base: number): string {
+  const diff = cur - base
+  return diff > 0 ? `+${diff}` : `${diff}`
+}
+
 function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories: number }) {
   const { dispatch } = useStore()
   const [mark, run] = useSaving()
@@ -70,12 +81,12 @@ function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories:
     <div className="item">
       <div className="grow stack-sm" style={{ gap: 8 }}>
         <div className="spread">
-          <div className="row" style={{ gap: 6 }}>
-            <span className="item-title">{agent.name}</span>
+          <div className="row" style={{ gap: 8 }}>
+            <span className="item-title" title={agent.name}>{truncateMiddle(agent.name, 42)}</span>
             <Tag tone={agent.enabled ? 'success' : 'neutral'}>{agent.enabled ? '已启用' : '已停用'}</Tag>
             <SaveMark state={mark} />
           </div>
-          <span className="tiny muted">按当前范围最多可用 {seen} 条记忆</span>
+          <span className="obs-meta-text">按当前范围最多可用 {seen} 条记忆</span>
         </div>
         {totalMemories > 0 && (
           <div className="obs-agent-cov" aria-label={`${agent.name} 记忆覆盖率 ${coveragePct}%`}>
@@ -85,10 +96,10 @@ function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories:
                 style={{ width: `${coveragePct}%`, background: agent.enabled ? 'var(--chart-1)' : 'var(--label-3)' }}
               />
             </div>
-            <span className="obs-share-pill">{coveragePct}%</span>
+            <span className="obs-mono obs-meta-text">{coveragePct}%</span>
           </div>
         )}
-        <div className="row" style={{ gap: 6 }} role="group" aria-label={`${agent.name} 可读取的记忆类型`}>
+        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label={`${agent.name} 可读取的记忆类型`}>
           {(Object.keys(memoryKindLabel) as MemoryKind[]).map((kind) => {
             const on = agent.memoryKinds.includes(kind)
             return (
@@ -106,7 +117,7 @@ function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories:
           })}
         </div>
         <div className="spread">
-          <span className="small muted">
+          <span className="obs-meta-text">
             {agent.includeInferred ? '当前包含未确认的 AI 推测' : '当前仅使用你确认或亲口说过的记忆'}
           </span>
           <Switch
@@ -121,35 +132,45 @@ function AgentAccessRow({ agent, totalMemories }: { agent: Agent; totalMemories:
   )
 }
 
-const CURVE_W = 520
-const CURVE_H = 220
-const CURVE_PAD_L = 42
-const CURVE_PAD_R = 16
-const CURVE_PAD_T = 16
-const CURVE_PAD_B = 30
+// Smooth logarithmic X-axis: x(d) = log(1 + d) / log(1 + 365)
+// Spreads 7d (~35%), 30d (~58%), 90d (~76%), 180d (~88%), 365d (100%) evenly without crowding!
+const CURVE_W = 540
+const CURVE_H = 236
+const CURVE_PAD_L = 44
+const CURVE_PAD_R = 18
+const CURVE_PAD_T = 18
+const CURVE_PAD_B = 34
 const CURVE_PLOT_W = CURVE_W - CURVE_PAD_L - CURVE_PAD_R
 const CURVE_PLOT_H = CURVE_H - CURVE_PAD_T - CURVE_PAD_B
 const CURVE_MAX_DAYS = 365
+const LOG_MAX = Math.log(1 + CURVE_MAX_DAYS)
 
 function curveX(day: number): number {
-  return CURVE_PAD_L + (day / CURVE_MAX_DAYS) * CURVE_PLOT_W
+  const clamped = Math.max(0, Math.min(CURVE_MAX_DAYS, day))
+  return CURVE_PAD_L + (Math.log(1 + clamped) / LOG_MAX) * CURVE_PLOT_W
+}
+
+function dayFromCurveX(x: number): number {
+  const ratio = Math.max(0, Math.min(1, (x - CURVE_PAD_L) / CURVE_PLOT_W))
+  return Math.round(Math.exp(ratio * LOG_MAX) - 1)
 }
 
 function curveY(exp: number): number {
   return CURVE_PAD_T + (1 - exp) * CURVE_PLOT_H
 }
 
-function buildDecayCurvePath(halfLife: number, stability = 1): string {
+function buildLogDecayCurvePath(halfLife: number, stability = 1): string {
   const pts: string[] = []
-  for (let i = 0; i <= 60; i++) {
-    const d = (i / 60) * CURVE_MAX_DAYS
+  const steps = 80
+  for (let i = 0; i <= steps; i++) {
+    const ratio = i / steps
+    const d = Math.exp(ratio * LOG_MAX) - 1
     const val = exposureAt(d, halfLife, stability, false)
     pts.push(`${i === 0 ? 'M' : 'L'}${curveX(d).toFixed(1)},${curveY(val).toFixed(1)}`)
   }
   return pts.join(' ')
 }
 
-/** Interactive SVG Ebbinghaus forgetting curve across 0..365 days for the 3 memory layers + pinned baseline. */
 function DecayCurveChart({
   semanticDays,
   episodicDays,
@@ -162,23 +183,14 @@ function DecayCurveChart({
   reinforcementCap: number
 }) {
   const [hoverDay, setHoverDay] = useState<number | null>(null)
-  const W = CURVE_W
-  const H = CURVE_H
-  const padL = CURVE_PAD_L
-  const padT = CURVE_PAD_T
-  const plotW = CURVE_PLOT_W
-  const plotH = CURVE_PLOT_H
-  const maxDays = CURVE_MAX_DAYS
-  const xOf = curveX
-  const yOf = curveY
 
-  const semPath = useMemo(() => buildDecayCurvePath(semanticDays, 1), [semanticDays])
+  const semPath = useMemo(() => buildLogDecayCurvePath(semanticDays, 1), [semanticDays])
   const semReinforcedPath = useMemo(
-    () => buildDecayCurvePath(semanticDays, Math.min(3, Math.max(1.5, reinforcementCap * 0.4))),
+    () => buildLogDecayCurvePath(semanticDays, Math.min(3, Math.max(1.5, reinforcementCap * 0.4))),
     [reinforcementCap, semanticDays],
   )
-  const epiPath = useMemo(() => buildDecayCurvePath(episodicDays, 1), [episodicDays])
-  const refPath = useMemo(() => buildDecayCurvePath(referenceDays, 1), [referenceDays])
+  const epiPath = useMemo(() => buildLogDecayCurvePath(episodicDays, 1), [episodicDays])
+  const refPath = useMemo(() => buildLogDecayCurvePath(referenceDays, 1), [referenceDays])
 
   const inspectDay = hoverDay ?? 30
   const semPct = Math.round(exposureAt(inspectDay, semanticDays, 1, false) * 100)
@@ -187,112 +199,106 @@ function DecayCurveChart({
 
   const handleMove = (e: React.MouseEvent<SVGSVGElement>) => {
     const rect = e.currentTarget.getBoundingClientRect()
-    const relX = ((e.clientX - rect.left) / rect.width) * W
-    const clamped = Math.max(padL, Math.min(padL + plotW, relX))
-    const d = Math.round(((clamped - padL) / plotW) * maxDays)
-    setHoverDay(d)
+    const relX = ((e.clientX - rect.left) / rect.width) * CURVE_W
+    setHoverDay(dayFromCurveX(relX))
   }
 
-  const xTicks = [0, 30, 90, 180, 365]
+  const xTicks = [0, 7, 30, 90, 180, 365]
 
   return (
     <div className="obs-curve-box">
       <div className="obs-curve-head">
-        <span className="small" style={{ fontWeight: 600 }}>
-          三层记忆遗忘曲线（0–365 天）
-        </span>
-        <span className="tiny muted obs-mono">
-          第 {inspectDay} 天留存：长期 {semPct}% · 经历 {epiPct}% · 参考 {refPct}%
+        <span className="obs-curve-title">三层记忆遗忘曲线（对数时间轴）</span>
+        <span className="obs-meta-text obs-mono">
+          第 {inspectDay} 天：长期 {semPct}% · 经历 {epiPct}% · 参考 {refPct}%
         </span>
       </div>
 
       <svg
-        viewBox={`0 0 ${W} ${H}`}
+        viewBox={`0 0 ${CURVE_W} ${CURVE_H}`}
         className="obs-curve-svg"
         role="img"
         aria-label={`三层记忆遗忘曲线图：长期事实半衰期 ${semanticDays} 天，日常经历 ${episodicDays} 天，外部参考 ${referenceDays} 天`}
         onMouseMove={handleMove}
         onMouseLeave={() => setHoverDay(null)}
       >
-        {/* Background heat bands: Hot (>60%), Fading (20-60%), Dormant (<20%) */}
-        <rect x={padL} y={yOf(1)} width={plotW} height={yOf(0.6) - yOf(1)} className="obs-band-hot" />
-        <rect x={padL} y={yOf(0.6)} width={plotW} height={yOf(0.2) - yOf(0.6)} className="obs-band-fading" />
-        <rect x={padL} y={yOf(0.2)} width={plotW} height={yOf(0) - yOf(0.2)} className="obs-band-dormant" />
+        <rect x={CURVE_PAD_L} y={curveY(1)} width={CURVE_PLOT_W} height={curveY(0.6) - curveY(1)} className="obs-band-hot" />
+        <rect x={CURVE_PAD_L} y={curveY(0.6)} width={CURVE_PLOT_W} height={curveY(0.2) - curveY(0.6)} className="obs-band-fading" />
+        <rect x={CURVE_PAD_L} y={curveY(0.2)} width={CURVE_PLOT_W} height={curveY(0) - curveY(0.2)} className="obs-band-dormant" />
 
-        {/* Horizontal grid lines */}
         {[1, 0.6, 0.2, 0].map((v) => (
           <g key={v}>
             <line
-              x1={padL}
-              x2={padL + plotW}
-              y1={yOf(v)}
-              y2={yOf(v)}
+              x1={CURVE_PAD_L}
+              x2={CURVE_PAD_L + CURVE_PLOT_W}
+              y1={curveY(v)}
+              y2={curveY(v)}
               stroke="var(--sep)"
               strokeDasharray={v === 0.6 || v === 0.2 ? '3 3' : undefined}
             />
-            <text x={padL - 6} y={yOf(v) + 4} textAnchor="end" className="obs-curve-tick">
+            <text x={CURVE_PAD_L - 8} y={curveY(v) + 4} textAnchor="end" className="obs-curve-tick">
               {Math.round(v * 100)}%
             </text>
           </g>
         ))}
 
-        {/* X axis ticks */}
         {xTicks.map((d) => (
           <g key={d}>
-            <line x1={xOf(d)} x2={xOf(d)} y1={padT} y2={padT + plotH} stroke="var(--sep)" strokeOpacity={0.45} />
-            <text x={xOf(d)} y={H - 8} textAnchor="middle" className="obs-curve-tick">
+            <line
+              x1={curveX(d)}
+              x2={curveX(d)}
+              y1={CURVE_PAD_T}
+              y2={CURVE_PAD_T + CURVE_PLOT_H}
+              stroke="var(--sep)"
+              strokeOpacity={0.5}
+            />
+            <text x={curveX(d)} y={CURVE_H - 10} textAnchor="middle" className="obs-curve-tick">
               {d === 0 ? '今天' : `${d}天`}
             </text>
           </g>
         ))}
 
-        {/* Band labels */}
-        <text x={padL + plotW - 6} y={yOf(0.84)} textAnchor="end" className="obs-band-lbl">
+        <text x={CURVE_PAD_L + CURVE_PLOT_W - 6} y={curveY(0.84)} textAnchor="end" className="obs-band-lbl">
           热门活跃 (&gt;60%)
         </text>
-        <text x={padL + plotW - 6} y={yOf(0.42)} textAnchor="end" className="obs-band-lbl">
+        <text x={CURVE_PAD_L + CURVE_PLOT_W - 6} y={curveY(0.42)} textAnchor="end" className="obs-band-lbl">
           逐渐变淡 (20–60%)
         </text>
-        <text x={padL + plotW - 6} y={yOf(0.08)} textAnchor="end" className="obs-band-lbl">
+        <text x={CURVE_PAD_L + CURVE_PLOT_W - 6} y={curveY(0.08)} textAnchor="end" className="obs-band-lbl">
           沉睡抽屉 (&lt;20%)
         </text>
 
-        {/* Pinned 100% baseline */}
         <line
-          x1={padL}
-          x2={padL + plotW}
-          y1={yOf(1)}
-          y2={yOf(1)}
+          x1={CURVE_PAD_L}
+          x2={CURVE_PAD_L + CURVE_PLOT_W}
+          y1={curveY(1)}
+          y2={curveY(1)}
           stroke="#10b981"
           strokeWidth={1.7}
           strokeDasharray="6 4"
         />
 
-        {/* Semantic reinforced upper guide */}
-        <path d={semReinforcedPath} fill="none" stroke="#f59e0b" strokeWidth={1.4} strokeDasharray="4 4" strokeOpacity={0.6} />
+        <path d={semReinforcedPath} fill="none" stroke="#f59e0b" strokeWidth={1.4} strokeDasharray="4 4" strokeOpacity={0.55} />
+        <path d={semPath} fill="none" stroke="#f59e0b" strokeWidth={2.8} strokeLinecap="round" />
+        <path d={epiPath} fill="none" stroke="#3b82f6" strokeWidth={2.6} strokeLinecap="round" />
+        <path d={refPath} fill="none" stroke="#64748b" strokeWidth={2.4} strokeLinecap="round" />
 
-        {/* Three main layer curves */}
-        <path d={semPath} fill="none" stroke="#f59e0b" strokeWidth={2.6} strokeLinecap="round" />
-        <path d={epiPath} fill="none" stroke="#3b82f6" strokeWidth={2.5} strokeLinecap="round" />
-        <path d={refPath} fill="none" stroke="#64748b" strokeWidth={2.2} strokeLinecap="round" />
-
-        {/* Interactive day scrubber */}
         <line
-          x1={xOf(inspectDay)}
-          x2={xOf(inspectDay)}
-          y1={padT}
-          y2={padT + plotH}
+          x1={curveX(inspectDay)}
+          x2={curveX(inspectDay)}
+          y1={CURVE_PAD_T}
+          y2={CURVE_PAD_T + CURVE_PLOT_H}
           stroke="var(--label-3)"
           strokeDasharray="2 2"
         />
-        <circle cx={xOf(inspectDay)} cy={yOf(semPct / 100)} r={4} fill="#f59e0b" stroke="var(--elevated)" strokeWidth={1.5} />
-        <circle cx={xOf(inspectDay)} cy={yOf(epiPct / 100)} r={4} fill="#3b82f6" stroke="var(--elevated)" strokeWidth={1.5} />
-        <circle cx={xOf(inspectDay)} cy={yOf(refPct / 100)} r={3.5} fill="#64748b" stroke="var(--elevated)" strokeWidth={1.5} />
+        <circle cx={curveX(inspectDay)} cy={curveY(semPct / 100)} r={4.5} fill="#f59e0b" stroke="var(--elevated)" strokeWidth={1.5} />
+        <circle cx={curveX(inspectDay)} cy={curveY(epiPct / 100)} r={4.5} fill="#3b82f6" stroke="var(--elevated)" strokeWidth={1.5} />
+        <circle cx={curveX(inspectDay)} cy={curveY(refPct / 100)} r={4} fill="#64748b" stroke="var(--elevated)" strokeWidth={1.5} />
       </svg>
 
       <div className="obs-curve-legend">
         <span className="obs-leg-item">
-          <i style={{ background: '#10b981' }} /> 永久置顶（永不衰减）
+          <i style={{ background: '#10b981' }} /> 永久置顶
         </span>
         <span className="obs-leg-item">
           <i style={{ background: '#f59e0b' }} /> 长期事实（{semanticDays}天）
@@ -329,13 +335,33 @@ const DEFAULT_CONNECTOR_CHOICES = [
 
 const TRUST_TIERS: Array<{ key: ModelTrustTier; label: string; short: string; note: string }> = [
   { key: 'local', label: '本地 / 私有', short: '本地', note: '最高信任，可读取全部敏感记忆与通道' },
-  { key: 'trusted_cloud', label: '云端主力', short: '云端主力', note: '按左侧「允许云端读取敏感」总开关控制' },
+  { key: 'trusted_cloud', label: '云端主力', short: '云端主力', note: '受上方「允许云端读取敏感」开关控制' },
   { key: 'restricted', label: '受限外部', short: '受限', note: '永不发送任何敏感分组与敏感通道原文' },
 ]
 
-/** Memory Rules Lab ("记忆规则"):
- *  Rule-level Decay Curve Lab + Trust Gate + Sensitivity Firewall & Model Trust Circles,
- *  with legacy per-agent and single-memory tweaks tucked calmly in a collapsed geek fold. */
+const CHAT_MODE_NOTE: Record<ChatTrustMode, string> = {
+  strict: '屏蔽未确认的 AI 推测与别人转述，只带入你亲口说或确认过的记忆。',
+  balanced: '以亲口确认和随口提及为主，参考明确转述，不带入纯 AI 猜测。',
+  open: '允许带入全部线索（含 AI 推测），联想更全，回答细节建议自行核对。',
+}
+
+const AUTO_ACTION_NOTE: Record<AutoActionTrustMode, string> = {
+  strict: '拿不准的待办或日程变更先放入「待确认」，等你点头再落库。',
+  balanced: '允许结合长期稳定习惯自动整理，减少打扰。',
+}
+
+const CLEANUP_NOTE: Record<NoiseCleanupLevel, string> = {
+  conservative: '尽量保持原样，只处理明确过期的一次性行程。',
+  standard: '定期将过期日程移出日历，原始记忆完整保留且随时可放回。',
+  aggressive: '更积极精简长期不活跃条目，保持工作区与 Prompt 极简。',
+}
+
+/** Memory Rules Lab v3 (P5):
+ *  - Smooth log(1+d) forgetting curve + 3 presets + sliders + group overrides
+ *  - 3 fill-in-the-blank Chinese sentences replacing dense radio-card walls
+ *  - Sensitive groups short removable list + searchable picker (zero 60-chip wall!)
+ *  - Unified 3-tier Model Trust List (long names middle-truncated, disabled collapsed)
+ *  - Conditional dirty Save Bar with concrete live diff sentence */
 export function ObserveMemoryTab() {
   const { state } = useStore()
   const toast = useToast()
@@ -361,7 +387,7 @@ export function ObserveMemoryTab() {
       },
       updatedAt: raw.updatedAt ?? null,
     }
-  }, [polState.data?.policy])
+  }, [polState.data])
 
   const [draftState, setDraftState] = useState<{ base: MemoryPolicy | null; value: MemoryPolicy }>({
     base: null,
@@ -379,9 +405,9 @@ export function ObserveMemoryTab() {
   const [newGroupKey, setNewGroupKey] = useState('')
   const [newGroupDays, setNewGroupDays] = useState(365)
   const [newGroupPinned, setNewGroupPinned] = useState(false)
-  const [customSensitiveGroup, setCustomSensitiveGroup] = useState('')
-  const [groupQuery, setGroupQuery] = useState('')
-  const [showAllSensitiveGroups, setShowAllSensitiveGroups] = useState(false)
+  const [sensitiveSearch, setSensitiveSearch] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [showDisabledModels, setShowDisabledModels] = useState(false)
 
   const dirty = !policyEqual(draft, serverPolicy)
 
@@ -405,66 +431,87 @@ export function ObserveMemoryTab() {
 
   const pending = state.candidates.filter((c) => c.state === 'pending').length
   const totalMemories =
-    typeof polState.data?.heat?.total === 'number'
-      ? polState.data.heat.total
+    typeof snapshot?.heat?.total === 'number'
+      ? snapshot.heat.total
       : (state.memoryTotal ?? state.memories.length)
   const excludedThings =
-    polState.data?.excludedThings ??
+    snapshot?.excludedThings ??
     Object.keys(state.excludedMemories).filter((id) => (state.excludedMemories[id]?.length ?? 0) > 0).length
   const excludedMemories =
-    polState.data?.excludedMemories ??
+    snapshot?.excludedMemories ??
     Object.values(state.excludedMemories).reduce((sum, list) => sum + (list?.length ?? 0), 0)
 
   const trustCounts = {
-    stated: polState.data?.trust?.stated ?? 0,
-    tentative: polState.data?.trust?.tentative ?? 0,
-    reported: polState.data?.trust?.reported ?? 0,
-    inferred: polState.data?.trust?.inferred ?? 0,
+    stated: snapshot?.trust?.stated ?? 0,
+    tentative: snapshot?.trust?.tentative ?? 0,
+    reported: snapshot?.trust?.reported ?? 0,
+    inferred: snapshot?.trust?.inferred ?? 0,
   }
   const trustTotal = Math.max(
     trustCounts.stated + trustCounts.tentative + trustCounts.reported + trustCounts.inferred,
     1,
   )
   const layerCounts = {
-    semantic: polState.data?.layers?.semantic ?? 0,
-    episodic: polState.data?.layers?.episodic ?? 0,
-    reference: polState.data?.layers?.reference ?? 0,
+    semantic: snapshot?.layers?.semantic ?? 0,
+    episodic: snapshot?.layers?.episodic ?? 0,
+    reference: snapshot?.layers?.reference ?? 0,
   }
 
   const groupOptions = useMemo(() => (Array.isArray(snapshot?.groups) ? snapshot.groups : []), [snapshot])
-  const visibleSensitiveGroups = useMemo(() => {
-    const q = groupQuery.trim().toLowerCase()
-    const filtered = q
-      ? groupOptions.filter((g) => g.name.toLowerCase().includes(q) || g.key.toLowerCase().includes(q))
-      : groupOptions
-    if (q || showAllSensitiveGroups || filtered.length <= 12) return filtered
-    const selectedSet = new Set(draft.sensitivity.sensitiveGroups)
-    const selected = filtered.filter((g) => selectedSet.has(g.key))
-    const rest = filtered.filter((g) => !selectedSet.has(g.key))
-    return [...selected, ...rest].slice(0, Math.max(12, selected.length))
-  }, [draft.sensitivity.sensitiveGroups, groupOptions, groupQuery, showAllSensitiveGroups])
+  const groupNameByKey = useMemo(() => {
+    const map = new Map<string, { name: string; count: number }>()
+    for (const g of groupOptions) map.set(g.key, { name: g.name, count: g.count })
+    return map
+  }, [groupOptions])
+
+  const pickerMatches = useMemo(() => {
+    const selected = new Set(draft.sensitivity.sensitiveGroups)
+    const q = sensitiveSearch.trim().toLowerCase()
+    const pool = groupOptions.filter((g) => !selected.has(g.key))
+    if (!q) return pool.slice(0, 12)
+    return pool
+      .filter((g) => g.name.toLowerCase().includes(q) || g.key.toLowerCase().includes(q))
+      .slice(0, 20)
+  }, [draft.sensitivity.sensitiveGroups, groupOptions, sensitiveSearch])
+
   const connectorOptions = useMemo(() => {
     const map = new Map<string, number>()
-    for (const c of polState.data?.connectors ?? []) map.set(c.connector, c.count)
+    for (const c of snapshot?.connectors ?? []) map.set(c.connector, c.count)
     for (const c of DEFAULT_CONNECTOR_CHOICES) {
       if (!map.has(c)) map.set(c, 0)
     }
     return [...map.entries()].map(([connector, count]) => ({ connector, count }))
-  }, [polState.data?.connectors])
+  }, [snapshot])
 
-  const toggleSensitiveGroup = (key: string) => {
+  const enabledAgents = useMemo(() => state.agents.filter((a) => a.enabled), [state.agents])
+  const disabledAgents = useMemo(() => state.agents.filter((a) => !a.enabled), [state.agents])
+  const visibleModels = showDisabledModels ? [...enabledAgents, ...disabledAgents] : enabledAgents.length > 0 ? enabledAgents : state.agents
+
+  const addSensitiveGroup = (key: string) => {
+    const trimmed = key.trim()
+    if (!trimmed) return
     setDraft((cur) => {
-      const exists = cur.sensitivity.sensitiveGroups.includes(key)
+      if (cur.sensitivity.sensitiveGroups.includes(trimmed)) return cur
       return {
         ...cur,
         sensitivity: {
           ...cur.sensitivity,
-          sensitiveGroups: exists
-            ? cur.sensitivity.sensitiveGroups.filter((k) => k !== key)
-            : [...cur.sensitivity.sensitiveGroups, key],
+          sensitiveGroups: [...cur.sensitivity.sensitiveGroups, trimmed],
         },
       }
     })
+    setSensitiveSearch('')
+    setPickerOpen(false)
+  }
+
+  const removeSensitiveGroup = (key: string) => {
+    setDraft((cur) => ({
+      ...cur,
+      sensitivity: {
+        ...cur.sensitivity,
+        sensitiveGroups: cur.sensitivity.sensitiveGroups.filter((k) => k !== key),
+      },
+    }))
   }
 
   const toggleSensitiveConnector = (conn: string) => {
@@ -496,10 +543,7 @@ export function ObserveMemoryTab() {
       ...cur,
       decay: {
         ...cur.decay,
-        groupOverrides: [
-          ...cur.decay.groupOverrides.filter((g) => g.groupKey !== chosen),
-          entry,
-        ],
+        groupOverrides: [...cur.decay.groupOverrides.filter((g) => g.groupKey !== chosen), entry],
       },
     }))
     setNewGroupKey('')
@@ -523,108 +567,120 @@ export function ObserveMemoryTab() {
       syncAgents,
     })
     if (ok) {
-      toast.show('全局记忆规则已保存，并立即对后续召回与隐私防火墙生效')
+      toast.show('全局记忆规则已保存，并立即生效')
     }
   }
 
   const sensitiveRuleCount =
     draft.sensitivity.sensitiveGroups.length + draft.sensitivity.sensitiveConnectors.length
+  const baseRuleCount =
+    serverPolicy.sensitivity.sensitiveGroups.length + serverPolicy.sensitivity.sensitiveConnectors.length
+
+  // Concrete human-readable diff sentence for the sticky Save Bar.
+  const impactSummaryParts = useMemo(() => {
+    const parts: string[] = []
+    if (liveHeat.hot !== baseHeat.hot) {
+      parts.push(`热门 ${baseHeat.hot} → ${liveHeat.hot} (${formatSignedDelta(liveHeat.hot, baseHeat.hot)})`)
+    }
+    if (liveHeat.dormant !== baseHeat.dormant) {
+      parts.push(`沉睡 ${baseHeat.dormant} → ${liveHeat.dormant} (${formatSignedDelta(liveHeat.dormant, baseHeat.dormant)})`)
+    }
+    if (liveHeat.pinned !== baseHeat.pinned) {
+      parts.push(`置顶 ${baseHeat.pinned} → ${liveHeat.pinned} (${formatSignedDelta(liveHeat.pinned, baseHeat.pinned)})`)
+    }
+    if (sensitiveRuleCount !== baseRuleCount) {
+      parts.push(`隐私红线 ${baseRuleCount} → ${sensitiveRuleCount} 项`)
+    }
+    if (
+      draft.trust.chatMode !== serverPolicy.trust.chatMode ||
+      draft.trust.autoActionMode !== serverPolicy.trust.autoActionMode ||
+      draft.trust.noiseCleanupLevel !== serverPolicy.trust.noiseCleanupLevel
+    ) {
+      parts.push('采信门槛已调整')
+    }
+    return parts
+  }, [baseHeat, baseRuleCount, draft.trust, liveHeat, sensitiveRuleCount, serverPolicy.trust])
+
+  const showSaveBar = dirty || polState.saving || Boolean(polState.saveError)
 
   return (
-    <div className="stack">
-      {/* Top 4 KPI Tiles */}
-      <div className="obs-overview" role="group" aria-label="记忆与规则概览">
-        <div className="obs-tile">
-          <span className="k">当前记忆总量</span>
-          <span className="v">{totalMemories} 条</span>
-          <span className="d">
-            长期事实 {layerCounts.semantic} · 经历 {layerCounts.episodic} · 参考 {layerCounts.reference}
+    <div className="obs-wide-col stack">
+      {/* Top Plain-Language Hero Sentence */}
+      <section className="obs-hero-pulse" aria-label="记忆与规则概览">
+        <p className="obs-hero-sentence">
+          记忆库共 <strong>{totalMemories.toLocaleString('zh-CN')}</strong> 条（热门{' '}
+          <strong>{liveHeat.hot}</strong> · 变淡 {liveHeat.fading} · 沉睡 {liveHeat.dormant}
+          {liveHeat.pinned > 0 ? ` · 置顶 ${liveHeat.pinned}` : ''}），隐私红线{' '}
+          <strong>{sensitiveRuleCount}</strong> 项。
+        </p>
+        <div className="obs-hero-status-row">
+          <span className="obs-meta-text">
+            长期事实 {layerCounts.semantic} · 日常经历 {layerCounts.episodic} · 外部参考 {layerCounts.reference}
+            {state.organize ? ` · 整理进度 ${state.organize.done}/${state.organize.total}` : ''}
+            {draft.updatedAt && !dirty ? ` · 更新于 ${formatTimestamp(draft.updatedAt, tz)}` : ''}
           </span>
+          <Link className="obs-action-link" to={pending > 0 ? '/library?pending=1' : '/library'}>
+            <span>{pending > 0 ? `审核 ${pending} 条待确认` : '前往知识库'}</span>
+            <ArrowUpRight size={13} />
+          </Link>
         </div>
-        <div className="obs-tile">
-          <span className="k">当前活跃度分布</span>
-          <span className="v">热门 {liveHeat.hot}</span>
-          <span className="d">
-            变淡 {liveHeat.fading} · 沉睡 {liveHeat.dormant} · 置顶 {liveHeat.pinned}
-          </span>
-        </div>
-        <div className={`obs-tile${state.organize ? ' obs-tile-ring' : ''}`}>
-          <div className="obs-tile-ring-body">
-            <span className="k">整理进度</span>
-            <span className="v">{state.organize ? `${state.organize.done}/${state.organize.total}` : '—'}</span>
-            <span className="d">{state.organize ? `规则 v${state.organize.version}` : '暂无统计'}</span>
-          </div>
-          {state.organize && state.organize.total > 0 && (
-            <RingGauge value={state.organize.done} max={state.organize.total} size={40} label="整理进度" />
-          )}
-        </div>
-        <div className={`obs-tile${pending > 0 ? ' warn' : ''}`}>
-          <span className="k">待确认与隐私红线</span>
-          <span className="v">
-            {pending > 0 ? `${pending} 条待确认` : `${sensitiveRuleCount} 项红线`}
-          </span>
-          <span className="d">
-            隐私屏蔽 {draft.sensitivity.sensitiveGroups.length} 组 · {draft.sensitivity.sensitiveConnectors.length} 通道
-          </span>
-        </div>
-      </div>
+      </section>
 
       {polState.phase === 'loading' && !polState.data && (
-        <div className="row small muted">
-          <Spinner /> 正在加载记忆规则与库内活跃度样本…
+        <div className="row obs-meta-text">
+          <Spinner /> 正在加载记忆规则与库内样本…
         </div>
       )}
 
-      {/* Save Sticky Action Bar when edited */}
-      <div className={`obs-policy-bar${dirty ? ' dirty' : ''}`} role="region" aria-label="全局记忆规则保存栏">
-        <div className="grow stack-sm" style={{ gap: 2 }}>
-          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <strong>{dirty ? '你有未保存的全局规则调整' : '全局记忆规则已生效'}</strong>
-            {draft.updatedAt && !dirty && (
-              <span className="tiny muted">上次更新：{formatTimestamp(draft.updatedAt, tz)}</span>
-            )}
-            {polState.saveError && <span className="small warn-text">{polState.saveError}</span>}
+      {/* Conditional Sticky Save Bar — appears ONLY when dirty / saving / error */}
+      {showSaveBar && (
+        <div className="obs-policy-bar dirty" role="region" aria-label="全局记忆规则保存栏">
+          <div className="grow stack-sm" style={{ gap: 4 }}>
+            <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <strong>保存后影响：</strong>
+              <span>
+                {impactSummaryParts.length > 0
+                  ? impactSummaryParts.join(' · ')
+                  : '将更新全局记忆规则并立即对后续召回生效'}
+              </span>
+              {polState.saveError && <span className="obs-warn-text">{polState.saveError}</span>}
+            </div>
+            <label className="obs-check-inline obs-meta-text">
+              <input
+                type="checkbox"
+                checked={syncAgents}
+                onChange={(e) => setSyncAgents(e.target.checked)}
+              />
+              <span>同步更新主力模型的「是否参考 AI 推测」开关</span>
+            </label>
           </div>
-          <label className="obs-check-inline tiny muted">
-            <input
-              type="checkbox"
-              checked={syncAgents}
-              onChange={(e) => setSyncAgents(e.target.checked)}
-            />
-            保存时同步更新主力模型的「是否参考 AI 推测」开关（不用再去每个模型单独点）
-          </label>
-        </div>
-        <div className="obs-policy-actions">
-          {dirty && (
+          <div className="obs-policy-actions">
+            {dirty && (
+              <Button
+                size="sm"
+                variant="quiet"
+                icon={<RotateCcw size={13} />}
+                onClick={() => setDraftState({ base: serverPolicy, value: serverPolicy })}
+              >
+                还原
+              </Button>
+            )}
             <Button
               size="sm"
-              variant="quiet"
-              icon={<RotateCcw size={13} />}
-              onClick={() => setDraftState({ base: serverPolicy, value: serverPolicy })}
+              variant="primary"
+              disabled={polState.saving || !dirty}
+              icon={<Save size={13} />}
+              onClick={() => void handleSave()}
             >
-              还原
+              {polState.saving ? '正在保存…' : '保存全库规则并生效'}
             </Button>
-          )}
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={polState.saving || !dirty}
-            icon={<Save size={13} />}
-            onClick={() => void handleSave()}
-          >
-            {polState.saving ? '正在保存…' : '保存全库规则并生效'}
-          </Button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* CARD 1: Interactive Ebbinghaus Forgetting Curve Lab */}
-      <Sheet
-        title={<h3>1. 记忆遗忘曲线实验室（按三层规则全局生效）</h3>}
-        aside={<span className="tiny muted">不用改几千条单条记忆，调好三层节奏即可</span>}
-        pad
-      >
+      {/* SECTION 1: Smooth Log-Scale Forgetting Curve Lab */}
+      <Sheet title={<h3>1. 记忆遗忘曲线（对数时间轴）</h3>} pad>
         <div className="stack">
-          {/* Quick Presets */}
           <div className="obs-preset-row" role="group" aria-label="遗忘曲线快捷预设">
             {DECAY_PRESETS.map((p) => {
               const active =
@@ -659,7 +715,6 @@ export function ObserveMemoryTab() {
           </div>
 
           <div className="obs-lab-grid">
-            {/* Left: Interactive SVG Curve */}
             <DecayCurveChart
               semanticDays={draft.decay.semanticHalfLifeDays}
               episodicDays={draft.decay.episodicHalfLifeDays}
@@ -667,12 +722,11 @@ export function ObserveMemoryTab() {
               reinforcementCap={draft.decay.reinforcementCap}
             />
 
-            {/* Right: 4 Sliders + Live Bank Heat Simulation */}
             <div className="stack">
               <div className="obs-slider-list">
                 <label className="obs-slider-row">
                   <div className="spread">
-                    <span className="small" style={{ fontWeight: 600 }}>
+                    <span className="obs-slider-lbl">
                       <i className="obs-dot-inline" style={{ background: '#f59e0b' }} /> 长期事实半衰期
                     </span>
                     <strong className="obs-mono">{draft.decay.semanticHalfLifeDays} 天</strong>
@@ -691,12 +745,12 @@ export function ObserveMemoryTab() {
                       }))
                     }
                   />
-                  <span className="tiny muted">身份、个人偏好、长期习惯与规则</span>
+                  <span className="obs-meta-text">身份、偏好、长期习惯与规则</span>
                 </label>
 
                 <label className="obs-slider-row">
                   <div className="spread">
-                    <span className="small" style={{ fontWeight: 600 }}>
+                    <span className="obs-slider-lbl">
                       <i className="obs-dot-inline" style={{ background: '#3b82f6' }} /> 日常经历半衰期
                     </span>
                     <strong className="obs-mono">{draft.decay.episodicHalfLifeDays} 天</strong>
@@ -715,12 +769,12 @@ export function ObserveMemoryTab() {
                       }))
                     }
                   />
-                  <span className="tiny muted">近期行程、会议纪要、日常聊过的事情</span>
+                  <span className="obs-meta-text">近期行程、会议纪要、日常聊过的事情</span>
                 </label>
 
                 <label className="obs-slider-row">
                   <div className="spread">
-                    <span className="small" style={{ fontWeight: 600 }}>
+                    <span className="obs-slider-lbl">
                       <i className="obs-dot-inline" style={{ background: '#64748b' }} /> 外部参考半衰期
                     </span>
                     <strong className="obs-mono">{draft.decay.referenceHalfLifeDays} 天</strong>
@@ -739,14 +793,12 @@ export function ObserveMemoryTab() {
                       }))
                     }
                   />
-                  <span className="tiny muted">导入的邮件通知、临时单据、外部摘录</span>
+                  <span className="obs-meta-text">导入的邮件通知、临时单据、外部摘录</span>
                 </label>
 
                 <label className="obs-slider-row">
                   <div className="spread">
-                    <span className="small" style={{ fontWeight: 600 }}>
-                      常用强化倍数上限
-                    </span>
+                    <span className="obs-slider-lbl">常用强化倍数上限</span>
                     <strong className="obs-mono">{draft.decay.reinforcementCap}×</strong>
                   </div>
                   <input
@@ -763,46 +815,45 @@ export function ObserveMemoryTab() {
                       }))
                     }
                   />
-                  <span className="tiny muted">每次被回答命中都会延长半衰期，最高延长至 {draft.decay.reinforcementCap} 倍</span>
+                  <span className="obs-meta-text">
+                    每次被回答命中都会延长半衰期，最高 {draft.decay.reinforcementCap} 倍
+                  </span>
                 </label>
               </div>
 
-              {/* Real-Time Bank Impact Simulator */}
               <div className="obs-heat-panel" aria-label="实时记忆库活跃度影响预览">
                 <div className="spread" style={{ marginBottom: 8 }}>
-                  <span className="small" style={{ fontWeight: 600 }}>
-                    拖动滑块实时预览：对当前 {liveHeat.total} 条记忆的影响
-                  </span>
+                  <span className="obs-slider-lbl">对当前 {liveHeat.total} 条记忆的实时影响</span>
                   {dirty && <Tag tone="accent">模拟预览</Tag>}
                 </div>
                 <div className="obs-heat-grid">
                   <div className="obs-heat-cell hot">
-                    <div className="row" style={{ gap: 4 }}>
-                      <Flame size={13} /> 热门活跃
+                    <div className="row" style={{ gap: 5 }}>
+                      <Flame size={14} /> 热门
                     </div>
                     <div className="obs-heat-val">
                       {liveHeat.hot} {deltaBadge(liveHeat.hot, baseHeat.hot)}
                     </div>
                   </div>
                   <div className="obs-heat-cell fading">
-                    <div className="row" style={{ gap: 4 }}>
-                      <Sun size={13} /> 逐渐变淡
+                    <div className="row" style={{ gap: 5 }}>
+                      <Sun size={14} /> 变淡
                     </div>
                     <div className="obs-heat-val">
                       {liveHeat.fading} {deltaBadge(liveHeat.fading, baseHeat.fading)}
                     </div>
                   </div>
                   <div className="obs-heat-cell dormant">
-                    <div className="row" style={{ gap: 4 }}>
-                      <Snowflake size={13} /> 沉睡抽屉
+                    <div className="row" style={{ gap: 5 }}>
+                      <Snowflake size={14} /> 沉睡
                     </div>
                     <div className="obs-heat-val">
                       {liveHeat.dormant} {deltaBadge(liveHeat.dormant, baseHeat.dormant)}
                     </div>
                   </div>
                   <div className="obs-heat-cell pinned">
-                    <div className="row" style={{ gap: 4 }}>
-                      <Pin size={13} /> 永久置顶
+                    <div className="row" style={{ gap: 5 }}>
+                      <Pin size={14} /> 置顶
                     </div>
                     <div className="obs-heat-val">
                       {liveHeat.pinned} {deltaBadge(liveHeat.pinned, baseHeat.pinned)}
@@ -813,13 +864,10 @@ export function ObserveMemoryTab() {
             </div>
           </div>
 
-          {/* Group-Level Decay Overrides */}
           <div className="obs-override-box">
-            <div className="spread" style={{ gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
-              <span className="small" style={{ fontWeight: 600 }}>
-                <Sliders size={13} style={{ verticalAlign: '-2px', marginRight: 5 }} />
-                按整个记忆分组设例外（例如把「家人」永久置顶，或把核心项目设为 1 年）
-              </span>
+            <div className="obs-slider-lbl" style={{ marginBottom: 10 }}>
+              <Sliders size={14} style={{ verticalAlign: '-2px', marginRight: 6 }} />
+              按记忆分组设例外（例如将「家人」永久置顶）
             </div>
 
             {draft.decay.groupOverrides.length > 0 && (
@@ -827,7 +875,7 @@ export function ObserveMemoryTab() {
                 {draft.decay.groupOverrides.map((ov) => (
                   <span key={ov.groupKey} className="obs-override-pill">
                     <strong>{ov.groupName || ov.groupKey}</strong>
-                    <span className="muted">
+                    <span className="obs-meta-text">
                       {ov.pinned ? '永久置顶（永不衰减）' : `半衰期 ${ov.halfLifeDays} 天`}
                     </span>
                     <button
@@ -836,7 +884,7 @@ export function ObserveMemoryTab() {
                       aria-label={`移除分组例外 ${ov.groupName || ov.groupKey}`}
                       onClick={() => removeGroupOverride(ov.groupKey)}
                     >
-                      <Trash2 size={12} />
+                      <Trash2 size={13} />
                     </button>
                   </span>
                 ))}
@@ -862,19 +910,19 @@ export function ObserveMemoryTab() {
                 <input
                   type="text"
                   className="input"
-                  placeholder="输入分组名（如 entity:xxx 或 self:rule）"
+                  placeholder="输入分组名（如 entity:xxx）"
                   aria-label="输入分组键名"
                   value={newGroupKey}
                   onChange={(e) => setNewGroupKey(e.target.value)}
                 />
               )}
-              <label className="obs-check-inline small">
+              <label className="obs-check-inline">
                 <input
                   type="checkbox"
                   checked={newGroupPinned}
                   onChange={(e) => setNewGroupPinned(e.target.checked)}
                 />
-                永久置顶
+                <span>永久置顶</span>
               </label>
               {!newGroupPinned && (
                 <input
@@ -887,7 +935,7 @@ export function ObserveMemoryTab() {
                   onChange={(e) => setNewGroupDays(Number(e.target.value) || 180)}
                 />
               )}
-              <Button size="sm" icon={<Plus size={13} />} onClick={addGroupOverride} disabled={!newGroupKey.trim()}>
+              <Button size="sm" icon={<Plus size={14} />} onClick={addGroupOverride} disabled={!newGroupKey.trim()}>
                 添加例外
               </Button>
             </div>
@@ -895,24 +943,14 @@ export function ObserveMemoryTab() {
         </div>
       </Sheet>
 
-      {/* CARD 2: Memory Trust & Confidence Gate */}
-      <Sheet
-        title={<h3>2. 记忆置信度水闸（什么话算作准、AI 能不能瞎猜）</h3>}
-        aside={
-          <Link className="obs-link-pill" to={pending > 0 ? '/library?pending=1' : '/library'}>
-            {pending > 0 ? `审核 ${pending} 条待确认` : '前往知识库查看记忆'}
-            <ArrowUpRight size={12} />
-          </Link>
-        }
-        pad
-      >
+      {/* SECTION 2: 3 Fill-in-the-Blank Chinese Sentences for Memory Trust */}
+      <Sheet title={<h3>2. 记忆置信度水闸</h3>} pad>
         <div className="stack">
-          {/* Real 4-tier trust distribution bar */}
           <div className="stack-sm">
             <div className="obs-trust-bar" aria-label="当前记忆库置信度分布">
               <span
                 style={{ width: `${Math.max(trustCounts.stated > 0 ? 4 : 0, (trustCounts.stated / trustTotal) * 100)}%`, background: '#10b981' }}
-                title={`铁板钉钉（亲口说/已确认）：${trustCounts.stated} 条`}
+                title={`铁板钉钉：${trustCounts.stated} 条`}
               />
               <span
                 style={{ width: `${Math.max(trustCounts.tentative > 0 ? 4 : 0, (trustCounts.tentative / trustTotal) * 100)}%`, background: '#3b82f6' }}
@@ -924,227 +962,237 @@ export function ObserveMemoryTab() {
               />
               <span
                 style={{ width: `${Math.max(trustCounts.inferred > 0 ? 4 : 0, (trustCounts.inferred / trustTotal) * 100)}%`, background: '#8b5cf6' }}
-                title={`AI 自己猜的：${trustCounts.inferred} 条`}
+                title={`AI 推测：${trustCounts.inferred} 条`}
               />
             </div>
             <div className="obs-curve-legend">
               <span className="obs-leg-item">
-                <i style={{ background: '#10b981' }} /> 铁板钉钉 {trustCounts.stated} 条
+                <i style={{ background: '#10b981' }} /> 铁板钉钉 {trustCounts.stated}
               </span>
               <span className="obs-leg-item">
-                <i style={{ background: '#3b82f6' }} /> 随口一提 {trustCounts.tentative} 条
+                <i style={{ background: '#3b82f6' }} /> 随口一提 {trustCounts.tentative}
               </span>
               <span className="obs-leg-item">
-                <i style={{ background: '#f59e0b' }} /> 别人转述 {trustCounts.reported} 条
+                <i style={{ background: '#f59e0b' }} /> 别人转述 {trustCounts.reported}
               </span>
               <span className="obs-leg-item">
-                <i style={{ background: '#8b5cf6' }} /> AI 自己猜的 {trustCounts.inferred} 条
+                <i style={{ background: '#8b5cf6' }} /> AI 推测 {trustCounts.inferred}
               </span>
             </div>
           </div>
 
-          <div className="obs-gate-grid">
-            {/* Chat Trust Mode */}
-            <div className="obs-gate-card">
-              <div className="obs-gate-title">日常聊天采信门槛</div>
-              <p className="tiny muted" style={{ margin: '2px 0 8px' }}>
-                决定你平时问阿序问题时，能不能把未确认的 AI 推测带进 Prompt。
-              </p>
-              <div className="obs-choice-stack" role="radiogroup" aria-label="日常聊天采信门槛">
-                {(
-                  [
-                    { key: 'strict', title: '保守 · 只信我亲口说/确认的', desc: '彻底屏蔽未确认的 AI 推测与转述' },
-                    { key: 'balanced', title: '均衡（推荐）· 亲口为主，可参考转述', desc: '默认不带纯推测，避免把猜测当事实' },
-                    { key: 'open', title: '开放 · 允许广泛联想 AI 推测', desc: '带入全部线索，回答更全但需自行核对' },
-                  ] as Array<{ key: ChatTrustMode; title: string; desc: string }>
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={draft.trust.chatMode === opt.key}
-                    className={`obs-choice-btn${draft.trust.chatMode === opt.key ? ' active' : ''}`}
-                    onClick={() =>
-                      setDraft((cur) => ({ ...cur, trust: { ...cur.trust, chatMode: opt.key } }))
-                    }
-                  >
-                    <strong>{opt.title}</strong>
-                    <span>{opt.desc}</span>
-                  </button>
-                ))}
+          <div className="obs-sentences-list">
+            <div className="obs-sentence-row">
+              <div className="obs-sentence-line">
+                <span>日常聊天时，只采信</span>
+                <select
+                  aria-label="日常聊天采信门槛"
+                  className="input obs-inline-select"
+                  value={draft.trust.chatMode}
+                  onChange={(e) =>
+                    setDraft((cur) => ({
+                      ...cur,
+                      trust: { ...cur.trust, chatMode: e.target.value as ChatTrustMode },
+                    }))
+                  }
+                >
+                  <option value="strict">你亲口说或确认过的（屏蔽推测）</option>
+                  <option value="balanced">亲口为主，可参考转述（推荐）</option>
+                  <option value="open">全部记忆，允许 AI 推测联想</option>
+                </select>
+                <span>的记忆。</span>
               </div>
+              <p className="obs-meta-text obs-sentence-note">{CHAT_MODE_NOTE[draft.trust.chatMode]}</p>
             </div>
 
-            {/* Auto-Action Trust Mode */}
-            <div className="obs-gate-card">
-              <div className="obs-gate-title">后台自动办事门槛</div>
-              <p className="tiny muted" style={{ margin: '2px 0 8px' }}>
-                决定系统自动建待办、挪日程时，需要多高把握才敢动手。
-              </p>
-              <div className="obs-choice-stack" role="radiogroup" aria-label="后台自动办事门槛">
-                {(
-                  [
-                    { key: 'strict', title: '严格（推荐）· 只有铁板钉钉才自动动手', desc: '拿不准的先放「待确认」等你点头' },
-                    { key: 'balanced', title: '均衡 · 允许结合长期稳定习惯', desc: '减少打扰，适合高度信任自动整理' },
-                  ] as Array<{ key: AutoActionTrustMode; title: string; desc: string }>
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={draft.trust.autoActionMode === opt.key}
-                    className={`obs-choice-btn${draft.trust.autoActionMode === opt.key ? ' active' : ''}`}
-                    onClick={() =>
-                      setDraft((cur) => ({ ...cur, trust: { ...cur.trust, autoActionMode: opt.key } }))
-                    }
-                  >
-                    <strong>{opt.title}</strong>
-                    <span>{opt.desc}</span>
-                  </button>
-                ))}
+            <div className="obs-sentence-row">
+              <div className="obs-sentence-line">
+                <span>后台自动办事时，只采信</span>
+                <select
+                  aria-label="后台自动办事门槛"
+                  className="input obs-inline-select"
+                  value={draft.trust.autoActionMode}
+                  onChange={(e) =>
+                    setDraft((cur) => ({
+                      ...cur,
+                      trust: { ...cur.trust, autoActionMode: e.target.value as AutoActionTrustMode },
+                    }))
+                  }
+                >
+                  <option value="strict">只有铁板钉钉才自动动手（推荐）</option>
+                  <option value="balanced">铁板钉钉与长期稳定习惯</option>
+                </select>
+                <span>。</span>
               </div>
+              <p className="obs-meta-text obs-sentence-note">{AUTO_ACTION_NOTE[draft.trust.autoActionMode]}</p>
             </div>
 
-            {/* Noise Cleanup Level */}
-            <div className="obs-gate-card">
-              <div className="obs-gate-title">后台去噪清理力度</div>
-              <p className="tiny muted" style={{ margin: '2px 0 8px' }}>
-                系统每天自动巡检旧日程和冗余摘录时的保守程度。
-              </p>
-              <div className="obs-choice-stack" role="radiogroup" aria-label="后台去噪清理力度">
-                {(
-                  [
-                    { key: 'conservative', title: '保守 · 尽量保留原样', desc: '只处理明确过期的一次性行程' },
-                    { key: 'standard', title: '标准（推荐）· 定期收拾过期杂讯', desc: '过时日程自动移出，随时可一键放回' },
-                    { key: 'aggressive', title: '积极 · 精简长期不活跃条目', desc: '保持工作区与 Prompt 上下文极致清爽' },
-                  ] as Array<{ key: NoiseCleanupLevel; title: string; desc: string }>
-                ).map((opt) => (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={draft.trust.noiseCleanupLevel === opt.key}
-                    className={`obs-choice-btn${draft.trust.noiseCleanupLevel === opt.key ? ' active' : ''}`}
-                    onClick={() =>
-                      setDraft((cur) => ({ ...cur, trust: { ...cur.trust, noiseCleanupLevel: opt.key } }))
-                    }
-                  >
-                    <strong>{opt.title}</strong>
-                    <span>{opt.desc}</span>
-                  </button>
-                ))}
+            <div className="obs-sentence-row">
+              <div className="obs-sentence-line">
+                <span>后台去噪清理力度设为</span>
+                <select
+                  aria-label="后台去噪清理力度"
+                  className="input obs-inline-select"
+                  value={draft.trust.noiseCleanupLevel}
+                  onChange={(e) =>
+                    setDraft((cur) => ({
+                      ...cur,
+                      trust: { ...cur.trust, noiseCleanupLevel: e.target.value as NoiseCleanupLevel },
+                    }))
+                  }
+                >
+                  <option value="conservative">保守 · 尽量保留原样</option>
+                  <option value="standard">标准 · 定期收拾过期杂讯（推荐）</option>
+                  <option value="aggressive">积极 · 精简长期不活跃条目</option>
+                </select>
+                <span>。</span>
               </div>
+              <p className="obs-meta-text obs-sentence-note">{CLEANUP_NOTE[draft.trust.noiseCleanupLevel]}</p>
             </div>
           </div>
         </div>
       </Sheet>
 
-      {/* CARD 3: Sensitivity & Privacy Firewall + Model Trust Circles */}
+      {/* SECTION 3: Privacy Firewall (Short Redline List + Searchable Picker) & Unified 3-Tier Model Trust List */}
       <Sheet
-        title={<h3>3. 敏感度与隐私防火墙（哪些隐私绝不发给云端/外部）</h3>}
+        title={<h3>3. 隐私防火墙与模型信任清单</h3>}
         aside={
-          <Link className="obs-link-pill" to="/settings?tab=models">
-            模型连接与路由
-            <ArrowUpRight size={12} />
+          <Link className="obs-action-link" to="/settings?tab=models">
+            <span>模型连接与路由</span>
+            <ArrowUpRight size={13} />
           </Link>
         }
         pad
       >
         <div className="obs-firewall-grid">
-          {/* Left: Sensitive Rules */}
+          {/* Left: Sensitive Groups Short-List + Search Picker + Sensitive Channels + 2 Switches */}
           <div className="stack">
             <div className="stack-sm">
               <div className="row" style={{ gap: 6 }}>
-                <Lock size={14} />
-                <strong className="small">标记为「敏感隐私」的记忆分组</strong>
+                <Lock size={15} />
+                <span className="obs-slider-lbl">
+                  已划红线的敏感分组（{draft.sensitivity.sensitiveGroups.length} 组）
+                </span>
               </div>
-              <p className="tiny muted" style={{ margin: 0 }}>
-                选中的分组在调用受限模型（及未放行的云端模型）时，会被强制挡在 Prompt 之外。
-              </p>
-              {groupOptions.length > 12 && (
-                <label className="search obs-group-filter">
-                  <Search size={13} />
+
+              {draft.sensitivity.sensitiveGroups.length === 0 ? (
+                <p className="obs-meta-text" style={{ margin: 0 }}>
+                  尚未指定敏感分组。在下方搜索分组名即可加入隐私红线。
+                </p>
+              ) : (
+                <div className="obs-redline-list" role="list" aria-label="已选敏感分组">
+                  {draft.sensitivity.sensitiveGroups.map((key) => {
+                    const meta = groupNameByKey.get(key)
+                    return (
+                      <span key={key} className="obs-redline-pill" role="listitem">
+                        <Lock size={12} aria-hidden="true" />
+                        <span>
+                          {meta ? `${meta.name}（${meta.count}）` : key}
+                        </span>
+                        <button
+                          type="button"
+                          className="obs-clear-btn"
+                          aria-label={`移出敏感红线 ${meta?.name ?? key}`}
+                          onClick={() => removeSensitiveGroup(key)}
+                        >
+                          <X size={13} />
+                        </button>
+                      </span>
+                    )
+                  })}
+                </div>
+              )}
+
+              {/* Searchable Picker replacing 60-chip wall */}
+              <div className="obs-picker-wrap">
+                <label className="search">
+                  <Search size={15} />
                   <input
                     type="search"
-                    placeholder={`筛选分组（共 ${groupOptions.length} 个）…`}
-                    aria-label="筛选敏感记忆分组"
-                    value={groupQuery}
-                    onChange={(e) => setGroupQuery(e.target.value)}
+                    placeholder={
+                      groupOptions.length > 0
+                        ? `搜索并加入敏感分组（共 ${groupOptions.length} 组）…`
+                        : '输入敏感分组键名（如 self:identity）…'
+                    }
+                    aria-label="搜索并添加敏感记忆分组"
+                    value={sensitiveSearch}
+                    onFocus={() => setPickerOpen(true)}
+                    onChange={(e) => {
+                      setSensitiveSearch(e.target.value)
+                      setPickerOpen(true)
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && sensitiveSearch.trim()) {
+                        e.preventDefault()
+                        if (pickerMatches.length > 0) addSensitiveGroup(pickerMatches[0].key)
+                        else addSensitiveGroup(sensitiveSearch)
+                      } else if (e.key === 'Escape') {
+                        setPickerOpen(false)
+                      }
+                    }}
                   />
-                  {groupQuery && (
+                  {sensitiveSearch && (
                     <button
                       type="button"
                       className="obs-clear-btn"
-                      aria-label="清空分组筛选"
-                      onClick={() => setGroupQuery('')}
+                      aria-label="清空敏感分组搜索"
+                      onClick={() => setSensitiveSearch('')}
                     >
-                      <X size={12} />
+                      <X size={13} />
                     </button>
                   )}
                 </label>
-              )}
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                {visibleSensitiveGroups.map((g) => {
-                  const on = draft.sensitivity.sensitiveGroups.includes(g.key)
-                  return (
-                    <Chip key={g.key} on={on} onToggle={() => toggleSensitiveGroup(g.key)}>
-                      {on ? '🔒 ' : ''}
-                      {g.name}（{g.count}）
-                    </Chip>
-                  )
-                })}
-                {draft.sensitivity.sensitiveGroups
-                  .filter((k) => !groupOptions.some((g) => g.key === k))
-                  .map((k) => (
-                    <Chip key={k} on onToggle={() => toggleSensitiveGroup(k)}>
-                      🔒 {k} ×
-                    </Chip>
-                  ))}
-              </div>
-              {!groupQuery.trim() && groupOptions.length > 12 && (
-                <div>
-                  <button
-                    type="button"
-                    className="obs-refs-toggle"
-                    onClick={() => setShowAllSensitiveGroups((v) => !v)}
-                  >
-                    {showAllSensitiveGroups
-                      ? '收起分组列表（仅显示前 12 个）'
-                      : `展开全部 ${groupOptions.length} 个分组`}
-                  </button>
-                </div>
-              )}
-              <div className="row" style={{ gap: 6 }}>
-                <input
-                  type="text"
-                  className="input"
-                  placeholder="补充敏感分组键（如 self:identity 或 entity:id）"
-                  aria-label="添加敏感记忆分组"
-                  value={customSensitiveGroup}
-                  onChange={(e) => setCustomSensitiveGroup(e.target.value)}
-                />
-                <Button
-                  size="sm"
-                  disabled={!customSensitiveGroup.trim()}
-                  onClick={() => {
-                    const val = customSensitiveGroup.trim()
-                    if (val && !draft.sensitivity.sensitiveGroups.includes(val)) {
-                      toggleSensitiveGroup(val)
-                    }
-                    setCustomSensitiveGroup('')
-                  }}
-                >
-                  加入红线
-                </Button>
+
+                {pickerOpen && (pickerMatches.length > 0 || sensitiveSearch.trim()) && (
+                  <div className="obs-picker-dropdown" role="listbox" aria-label="候选敏感记忆分组">
+                    {pickerMatches.map((g) => (
+                      <button
+                        key={g.key}
+                        type="button"
+                        role="option"
+                        aria-selected={false}
+                        className="obs-picker-option"
+                        onClick={() => addSensitiveGroup(g.key)}
+                      >
+                        <span>
+                          {g.name} <span className="obs-meta-text">（{g.count} 条）</span>
+                        </span>
+                        <span className="obs-picker-add">+ 加入红线</span>
+                      </button>
+                    ))}
+                    {sensitiveSearch.trim() &&
+                      !groupOptions.some((g) => g.key === sensitiveSearch.trim()) && (
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          className="obs-picker-option"
+                          onClick={() => addSensitiveGroup(sensitiveSearch)}
+                        >
+                          <span>
+                            自定义分组键 <code className="obs-mono">{sensitiveSearch.trim()}</code>
+                          </span>
+                          <span className="obs-picker-add">+ 加入红线</span>
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      className="obs-picker-close"
+                      onClick={() => setPickerOpen(false)}
+                    >
+                      收起候选列表
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
 
             <div className="stack-sm">
               <div className="row" style={{ gap: 6 }}>
-                <Shield size={14} />
-                <strong className="small">标记为「敏感隐私」的来源通道</strong>
+                <Shield size={15} />
+                <span className="obs-slider-lbl">敏感来源通道</span>
               </div>
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+              <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                 {connectorOptions.map((c) => {
                   const on = draft.sensitivity.sensitiveConnectors.includes(c.connector)
                   return (
@@ -1161,8 +1209,8 @@ export function ObserveMemoryTab() {
             <div className="obs-switch-box">
               <div className="spread" style={{ gap: 12 }}>
                 <div>
-                  <div className="small" style={{ fontWeight: 600 }}>允许「云端主力模型」读取敏感记忆</div>
-                  <div className="tiny muted">关闭时，敏感分组与通道仅限「本地/私有」模型读取</div>
+                  <div className="obs-slider-lbl">允许「云端主力模型」读取敏感记忆</div>
+                  <div className="obs-meta-text">关闭时，敏感分组与通道仅限本地/私有模型读取</div>
                 </div>
                 <Switch
                   label="允许云端主力读取敏感记忆"
@@ -1175,10 +1223,10 @@ export function ObserveMemoryTab() {
                   }
                 />
               </div>
-              <div className="spread" style={{ gap: 12, paddingTop: 10, borderTop: '1px solid var(--sep)' }}>
+              <div className="spread" style={{ gap: 12, paddingTop: 12, borderTop: '1px solid var(--sep)' }}>
                 <div>
-                  <div className="small" style={{ fontWeight: 600 }}>外网搜索脱敏红线</div>
-                  <div className="tiny muted">禁止将敏感分组中的个人信息拼入公网搜索词</div>
+                  <div className="obs-slider-lbl">外网搜索脱敏红线</div>
+                  <div className="obs-meta-text">禁止将敏感分组中的个人信息拼入公网搜索词</div>
                 </div>
                 <Switch
                   label="外网搜索脱敏红线"
@@ -1193,85 +1241,102 @@ export function ObserveMemoryTab() {
               </div>
             </div>
 
-            <div className="tiny muted">
+            <p className="obs-meta-text" style={{ margin: 0 }}>
               局部例外：当前共有 <strong>{excludedThings}</strong> 个事项单独排除了{' '}
-              <strong>{excludedMemories}</strong> 条记忆（可在对应事项页随时增删）。
-            </div>
+              <strong>{excludedMemories}</strong> 条记忆。
+            </p>
           </div>
 
-          {/* Right: Model Trust Circles */}
+          {/* Right: Unified 3-Tier Model Trust List */}
           <div className="stack-sm">
-            <strong className="small">模型信任圈分级（一键按圈子管权限）</strong>
-            <p className="tiny muted" style={{ margin: 0 }}>
-              不用给每个模型挨个勾选记忆类型，直接把模型分进三个信任圈即可：
-            </p>
+            <span className="obs-slider-lbl">模型信任分级</span>
             {state.agents.length === 0 ? (
-              <Empty>还没有配置模型。前往设置连接模型后，在这里一键分配它的信任圈。</Empty>
+              <Empty>还没有配置模型。前往设置连接模型后，在这里分配信任等级。</Empty>
             ) : (
-              <div className="obs-tier-list">
-                {state.agents.map((agent) => {
-                  const tier = resolveModelTrustTier(draft, agent.id, agent.channel)
-                  const canSeeSensitive =
-                    tier === 'local' ||
-                    (tier === 'trusted_cloud' && draft.sensitivity.allowTrustedCloudSensitive)
-                  return (
-                    <div key={agent.id} className="obs-tier-row">
-                      <div className="grow" style={{ minWidth: 0 }}>
-                        <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                          <span className="item-title">{agent.name}</span>
-                          <Tag tone={agent.enabled ? 'success' : 'neutral'}>
-                            {agent.enabled ? '已启用' : '已停用'}
-                          </Tag>
-                          <Tag tone={canSeeSensitive ? 'info' : 'warning'}>
-                            {canSeeSensitive ? '可看敏感' : '屏蔽敏感'}
-                          </Tag>
+              <>
+                <div className="obs-tier-list">
+                  {visibleModels.map((agent) => {
+                    const tier = resolveModelTrustTier(draft, agent.id, agent.channel)
+                    const canSeeSensitive =
+                      tier === 'local' ||
+                      (tier === 'trusted_cloud' && draft.sensitivity.allowTrustedCloudSensitive)
+                    return (
+                      <div key={agent.id} className={`obs-tier-row${agent.enabled ? '' : ' disabled'}`}>
+                        <div className="grow" style={{ minWidth: 0 }}>
+                          <div className="obs-tier-name-line">
+                            <span className="obs-tier-name" title={agent.name}>
+                              {truncateMiddle(agent.name, 30)}
+                            </span>
+                            {!agent.enabled && <span className="obs-meta-text">已停用</span>}
+                          </div>
+                          <div className="obs-meta-text obs-tier-sub">
+                            <span className={`obs-dot ${canSeeSensitive ? 'ok' : 'warn'}`} aria-hidden="true" />
+                            <span>{canSeeSensitive ? '可看敏感' : '屏蔽敏感'}</span>
+                            <span>· {agent.channel}</span>
+                          </div>
                         </div>
-                        <div className="tiny muted" style={{ marginTop: 2 }}>
-                          通道：{agent.channel} · {TRUST_TIERS.find((t) => t.key === tier)?.note}
-                        </div>
-                      </div>
-                      <div className="obs-tier-pills" role="group" aria-label={`${agent.name} 信任圈分级`}>
-                        {TRUST_TIERS.map((t) => (
-                          <button
-                            key={t.key}
-                            type="button"
-                            aria-pressed={tier === t.key}
-                            className={`obs-tier-pill${tier === t.key ? ' active' : ''}`}
-                            onClick={() =>
-                              setDraft((cur) => ({
-                                ...cur,
-                                sensitivity: {
-                                  ...cur.sensitivity,
-                                  modelTrustTiers: {
-                                    ...cur.sensitivity.modelTrustTiers,
-                                    [agent.id]: t.key,
+
+                        <div className="obs-tier-pills" role="group" aria-label={`${agent.name} 信任圈分级`}>
+                          {TRUST_TIERS.map((t) => (
+                            <button
+                              key={t.key}
+                              type="button"
+                              aria-pressed={tier === t.key}
+                              className={`obs-tier-pill${tier === t.key ? ' active' : ''}`}
+                              onClick={() =>
+                                setDraft((cur) => ({
+                                  ...cur,
+                                  sensitivity: {
+                                    ...cur.sensitivity,
+                                    modelTrustTiers: {
+                                      ...cur.sensitivity.modelTrustTiers,
+                                      [agent.id]: t.key,
+                                    },
                                   },
-                                },
-                              }))
-                            }
-                          >
-                            {t.short}
-                          </button>
-                        ))}
+                                }))
+                              }
+                            >
+                              {t.short}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                    </div>
-                  )
-                })}
-              </div>
+                    )
+                  })}
+                </div>
+
+                {enabledAgents.length > 0 && disabledAgents.length > 0 && (
+                  <button
+                    type="button"
+                    className="obs-text-link"
+                    aria-expanded={showDisabledModels}
+                    onClick={() => setShowDisabledModels((v) => !v)}
+                  >
+                    <ChevronDown
+                      size={14}
+                      className={`obs-chevron${showDisabledModels ? ' open' : ''}`}
+                      style={{ verticalAlign: '-2px', marginRight: 4 }}
+                    />
+                    {showDisabledModels
+                      ? '收起已停用模型'
+                      : `展开 ${disabledAgents.length} 个已停用模型`}
+                  </button>
+                )}
+              </>
             )}
           </div>
         </div>
       </Sheet>
 
-      {/* Bottom Default-Collapsed Geek Fold: Legacy per-agent & single-memory overrides (0% info lost!) */}
+      {/* Bottom Default-Collapsed Geek Fold (0% info lost!) */}
       <Sheet>
         <Fold
-          title="高级：按单个模型细粒度覆盖 & 单条记忆权重微调"
-          summary="日常使用上方全局规则即可，极客按需展开"
+          title="高级：单模型细粒度覆写 & 单条记忆权重微调"
+          summary="按需展开"
         >
-          <div className="stack" style={{ paddingTop: 8 }}>
+          <div className="stack" style={{ paddingTop: 12 }}>
             <div className="stack-sm">
-              <strong className="small">单模型记忆类型与推测开关覆写</strong>
+              <span className="obs-slider-lbl">单模型记忆类型与推测开关覆写</span>
               {state.agents.length === 0 ? (
                 <Empty>还没有配置模型。</Empty>
               ) : (
@@ -1283,8 +1348,8 @@ export function ObserveMemoryTab() {
               )}
             </div>
 
-            <div className="stack-sm" style={{ paddingTop: 12, borderTop: '1px solid var(--sep)' }}>
-              <strong className="small">单条记忆半衰期与强化上限微调</strong>
+            <div className="stack-sm" style={{ paddingTop: 16, borderTop: '1px solid var(--sep)' }}>
+              <span className="obs-slider-lbl">单条记忆半衰期与强化上限微调</span>
               <MemoryActivitySettings />
             </div>
           </div>

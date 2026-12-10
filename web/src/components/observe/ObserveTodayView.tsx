@@ -110,11 +110,13 @@ export function ObserveTodayView({
   date,
   subView,
   rawMode,
+  issuesOnly = false,
   hourFilter,
   tracedExecId,
   onDateChange,
   onSubViewChange,
   onRawModeChange,
+  onOpenIssues,
   onHourFilterChange,
   onTraceExecChange,
   onOpenHealth,
@@ -122,11 +124,13 @@ export function ObserveTodayView({
   date: string
   subView: TodaySubView
   rawMode: boolean
+  issuesOnly?: boolean
   hourFilter: number | null
   tracedExecId: string
   onDateChange: (nextDate: string) => void
   onSubViewChange: (next: TodaySubView) => void
   onRawModeChange: (raw: boolean) => void
+  onOpenIssues: () => void
   onHourFilterChange: (hour: number | null) => void
   onTraceExecChange: (execId: string | null) => void
   onOpenHealth: () => void
@@ -410,7 +414,6 @@ export function ObserveTodayView({
   const settledCost = dailyCost?.settled ?? 0
   const cacheSavings = dailyCost?.cacheSavings ?? 0
   const heldReservations = dailyCost?.heldReservations ?? 0
-  const totalIssues = failedJobs.length + counts.failures
   const dayLabelPrefix = date === today ? '今天' : date === yesterday ? '昨天' : formatCivil(date, tz)
 
   return (
@@ -489,12 +492,17 @@ export function ObserveTodayView({
               <span>返回{dayLabelPrefix}时间轴</span>
             </button>
             <span className="obs-meta-text">
-              {hourFilter !== null ? `已筛选 ${String(hourFilter).padStart(2, '0')}:00 时段` : '底层原始事件流水'}
+              {hourFilter !== null
+                ? `已筛选 ${String(hourFilter).padStart(2, '0')}:00 时段`
+                : issuesOnly
+                  ? '已筛选当日异常与让行记录'
+                  : '底层原始事件流水'}
             </span>
           </div>
           <ObserveActivityTab
             date={date}
             hour={hourFilter}
+            initialOnlyIssues={issuesOnly}
             tracedExecId={tracedExecId}
             onDateChange={onDateChange}
             onClearHour={() => onHourFilterChange(null)}
@@ -532,21 +540,28 @@ export function ObserveTodayView({
                     。
                   </p>
                   <div className="obs-hero-status-row">
-                    {totalIssues > 0 ? (
+                    {failedJobs.length > 0 && (
                       <button type="button" className="obs-status-btn danger" onClick={onOpenHealth}>
                         <span className="obs-dot danger" aria-hidden="true" />
-                        <span>{totalIssues} 项异常待处理</span>
+                        <span>{failedJobs.length} 项后台任务待处理</span>
                         <ChevronRight size={14} />
                       </button>
-                    ) : counts.deferrals > 0 ? (
+                    )}
+                    {counts.failures > 0 && (
+                      <button type="button" className="obs-status-btn warn" onClick={onOpenIssues}>
+                        <span className="obs-dot warn" aria-hidden="true" />
+                        <span>当日 {counts.failures} 次异常记录</span>
+                        <ChevronRight size={14} />
+                      </button>
+                    )}
+                    {failedJobs.length === 0 && counts.failures === 0 && (
                       <span className="obs-status-inline">
                         <span className="obs-dot ok" aria-hidden="true" />
-                        <span>一切正常 · {counts.deferrals} 次正常排队让行</span>
-                      </span>
-                    ) : (
-                      <span className="obs-status-inline">
-                        <span className="obs-dot ok" aria-hidden="true" />
-                        <span>一切正常</span>
+                        <span>
+                          {counts.deferrals > 0
+                            ? `一切正常 · ${counts.deferrals} 次正常排队让行`
+                            : '一切正常'}
+                        </span>
                       </span>
                     )}
                     {heldReservations > 0 && (

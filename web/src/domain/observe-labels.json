@@ -73,6 +73,7 @@
     "provider_not_started": "请求尚未发出到模型通道",
     "provider_outcome_unknown": "模型响应中断，实际结果未知",
     "unknown_outcome_recovery": "上次响应结果未知，进入受控恢复",
+    "provider_recovery_budget_exhausted": "渠道自动恢复重试额度已用尽，本轮暂停等待",
     "queue_attempts_exhausted": "自动重试次数已耗尽，已暂停",
     "recovery_preparation_retried": "调用准备阶段中断，已由后续重试替代",
     "explicit_user_retry": "已由你显式授权新一轮重试",

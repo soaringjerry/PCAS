@@ -693,9 +693,9 @@ export function eventResolutionGuide(reason?: string, outcome?: string): EventRe
       headline: '短暂调度让行，系统会自动补跑，无需你处理',
       whatHappened:
         '后台写入为了不卡住你的操作，给数据库设了极短的 100ms 抢锁 / 2 秒事务上限；当另一条写入正好占着锁时，这次调度会主动让行退出。',
-      actionText: '你的数据没有丢失，下个周期会自动继续执行；如果同一阶段持续频繁出现，可点开「后台健康」确认状态。',
+      actionText: '你的数据没有丢失，下个周期会自动继续执行；如果同一阶段持续频繁出现，可点开「花费与健康」确认状态。',
       linkTo: '/observe?tab=background',
-      linkLabel: '查看后台健康与队列',
+      linkLabel: '查看花费与健康',
     }
   }
   if (r === 'provider_not_configured' || r === 'provider_unavailable' || r === 'model_provider_not_available') {
@@ -703,7 +703,7 @@ export function eventResolutionGuide(reason?: string, outcome?: string): EventRe
       severity: 'action',
       headline: '模型通道未配置好或当前不可用',
       whatHappened: '本次调用尝试访问的模型供应商接口无法连接、密钥失效或尚未启用。',
-      actionText: '前往「模型设置」检查对应通道的 API Key / 本地服务状态并测试连通，修好后回到「后台健康」一键重试。',
+      actionText: '前往「模型设置」检查对应通道的 API Key / 本地服务状态并测试连通，修好后回到「花费与健康」一键重试。',
       linkTo: '/settings?tab=models',
       linkLabel: '检查模型通道设置',
     }
@@ -770,19 +770,25 @@ export function eventResolutionGuide(reason?: string, outcome?: string): EventRe
       severity: 'action',
       headline: '附件解析未能完成，原始文件仍安全保留',
       whatHappened: reasonLabel(r) || '附件格式暂不支持、超出单次大小/页数上限或文件已损坏。',
-      actionText: '前往「后台健康」可原地重试或忽略该条报错；如果是超大 PDF/音频，可拆分或转为文本后再导入。',
+      actionText: '前往「花费与健康」可原地重试或忽略该条报错；如果是超大 PDF/音频，可拆分或转为文本后再导入。',
       linkTo: '/observe?tab=background',
-      linkLabel: '前往后台健康处理',
+      linkLabel: '前往花费与健康处理',
     }
   }
-  if (r === 'queue_attempts_exhausted') {
+  if (r === 'queue_attempts_exhausted' || r === 'provider_recovery_budget_exhausted') {
     return {
       severity: 'action',
-      headline: '自动重试次数已用完，需手动决定是否重试',
-      whatHappened: '该任务连续多次尝试均未成功，系统暂停自动重试以避免白花额度。',
-      actionText: '先确认网络和模型通道正常，再前往「后台健康」点击「重新运行」或「忽略报错」。',
+      headline:
+        r === 'provider_recovery_budget_exhausted'
+          ? '模型渠道自动恢复额度已用尽，本轮已安全暂停'
+          : '自动重试次数已用完，需手动决定是否重试',
+      whatHappened:
+        r === 'provider_recovery_budget_exhausted'
+          ? '该模型通道在短时间内连续超时或结果未知，系统主动停下本轮自动恢复以防反复空转烧额度，原数据完好无损。'
+          : '该任务连续多次尝试均未成功，系统暂停自动重试以避免白花额度。',
+      actionText: '先确认网络和模型通道正常；如果顶部红色横幅或「花费与健康」里有暂停的任务，直接点「重新运行」或「忽略报错」即可。',
       linkTo: '/observe?tab=background',
-      linkLabel: '前往后台健康重试',
+      linkLabel: '前往花费与健康查看',
     }
   }
   if (
@@ -806,9 +812,9 @@ export function eventResolutionGuide(reason?: string, outcome?: string): EventRe
       severity: 'action',
       headline: '后台本次执行未完成，原数据保持完好',
       whatHappened: reasonLabel(r) || '后台环节在写入或调度时遇到了异常并已安全中止。',
-      actionText: '建议打开「后台健康」查看近 1 小时该阶段的运行状态与队列列表，如任务已暂停可直接原地重试。',
+      actionText: '建议打开「花费与健康」查看近 1 小时该阶段的运行状态与队列列表，如任务已暂停可直接原地重试。',
       linkTo: '/observe?tab=background',
-      linkLabel: '前往后台健康排查',
+      linkLabel: '前往花费与健康排查',
     }
   }
   return null

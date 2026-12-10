@@ -204,6 +204,8 @@ export function ExecutionXRay({
     refFilter: RefFilter
     query: string
     prettyJSON: boolean
+    showAllActiveRefs: boolean
+    showDeletedRefs: boolean
   }>({
     key: entityKey,
     tab: initialTab,
@@ -216,6 +218,8 @@ export function ExecutionXRay({
     refFilter: 'all',
     query: '',
     prettyJSON: true,
+    showAllActiveRefs: false,
+    showDeletedRefs: false,
   })
 
   const active = uiState.key === entityKey
@@ -232,6 +236,8 @@ export function ExecutionXRay({
         refFilter: 'all' as RefFilter,
         query: '',
         prettyJSON: true,
+        showAllActiveRefs: false,
+        showDeletedRefs: false,
       }
 
   const patchUI = (patch: Partial<typeof uiState>) => {
@@ -385,6 +391,8 @@ export function ExecutionXRay({
     if (depSet.size === 0 || active.refFilter === 'direct') return base
     return [...base].sort((a, b) => Number(depSet.has(refKey(b))) - Number(depSet.has(refKey(a))))
   }, [active.refFilter, depSet, directRefs, refs])
+  const activeRefs = useMemo(() => filteredRefs.filter((r) => !r.deleted), [filteredRefs])
+  const deletedRefs = useMemo(() => filteredRefs.filter((r) => r.deleted), [filteredRefs])
 
   // Distinct models across chain / order.
   const distinctModels = useMemo(() => {
@@ -920,15 +928,17 @@ export function ExecutionXRay({
           >
             导出 JSON
           </Button>
-          <Button
-            size="sm"
-            variant="quiet"
-            aria-label={fullscreen ? '退出全屏解剖' : '全屏放大解剖'}
-            icon={fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
-            onClick={() => setFullscreen((v) => !v)}
-          >
-            {fullscreen ? '退出全屏' : '放大'}
-          </Button>
+          <span className="obs-desktop-only">
+            <Button
+              size="sm"
+              variant="quiet"
+              aria-label={fullscreen ? '退出全屏解剖' : '全屏放大解剖'}
+              icon={fullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+              onClick={() => setFullscreen((v) => !v)}
+            >
+              {fullscreen ? '退出全屏' : '放大'}
+            </Button>
+          </span>
         </div>
       </header>
 
@@ -1441,7 +1451,7 @@ export function ExecutionXRay({
                     </div>
                   </div>
                   <div className="obs-refs">
-                    {filteredRefs.slice(0, 16).map((ref) => {
+                    {(active.showAllActiveRefs ? activeRefs : activeRefs.slice(0, 10)).map((ref) => {
                       const isDirect = depSet.has(refKey(ref))
                       const isSource = ref.kind === 'source'
                       const isChunk = ref.kind === 'chunk'
@@ -1452,37 +1462,105 @@ export function ExecutionXRay({
                               {isDirect && <Tag tone="success">直接依赖</Tag>}
                               <Tag tone={isSource || isChunk ? 'info' : 'neutral'}>{refKindLabel(ref.kind)}</Tag>
                               <span className="tiny muted">v{ref.version}</span>
-                              {ref.deleted && <Tag tone="danger">已删除</Tag>}
                             </div>
-                            <div className="obs-ref-text">
-                              {ref.deleted ? '原记录已删除，仅保留当时引用编号。' : ref.text || '（无预览文本）'}
-                            </div>
+                            <div className="obs-ref-text">{ref.text || '（无预览文本）'}</div>
                           </div>
-                          {!ref.deleted &&
-                            (isSource ? (
-                              <button
-                                type="button"
-                                className="obs-link-pill"
-                                onClick={() => setSourceRef({ id: ref.id, version: ref.version })}
-                              >
-                                <FileText size={12} /> 看原文
-                              </button>
-                            ) : isChunk && ref.sourceId ? (
-                              <button
-                                type="button"
-                                className="obs-link-pill"
-                                onClick={() => setSourceRef({ id: ref.sourceId!, version: ref.sourceVersion ?? 1 })}
-                              >
-                                <FileText size={12} /> 看所属原文
-                              </button>
-                            ) : ref.kind === 'claim' ? (
-                              <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(ref.id)}`}>
-                                看记忆 <ArrowUpRight size={12} />
-                              </Link>
-                            ) : null)}
+                          {isSource ? (
+                            <button
+                              type="button"
+                              className="obs-link-pill"
+                              onClick={() => setSourceRef({ id: ref.id, version: ref.version })}
+                            >
+                              <FileText size={12} /> 看原文
+                            </button>
+                          ) : isChunk && ref.sourceId ? (
+                            <button
+                              type="button"
+                              className="obs-link-pill"
+                              onClick={() => setSourceRef({ id: ref.sourceId!, version: ref.sourceVersion ?? 1 })}
+                            >
+                              <FileText size={12} /> 看所属原文
+                            </button>
+                          ) : ref.kind === 'claim' ? (
+                            <Link className="obs-link-pill" to={`/library?m=${encodeURIComponent(ref.id)}`}>
+                              看记忆 <ArrowUpRight size={12} />
+                            </Link>
+                          ) : null}
                         </div>
                       )
                     })}
+
+                    {activeRefs.length > 10 && (
+                      <div className="obs-refs-more">
+                        <button
+                          type="button"
+                          className="obs-refs-toggle"
+                          onClick={() => patchUI({ showAllActiveRefs: !active.showAllActiveRefs })}
+                        >
+                          {active.showAllActiveRefs
+                            ? '收起部分引用'
+                            : `展开其余 ${activeRefs.length - 10} 条引用`}
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Inline when <= 3 deleted refs; collapsed calmly behind one summary button when > 3 */}
+                    {deletedRefs.length > 0 && deletedRefs.length <= 3 &&
+                      deletedRefs.map((ref) => (
+                        <div key={refKey(ref)} className="obs-ref-card">
+                          <div className="grow stack-sm" style={{ gap: 2 }}>
+                            <div className="row" style={{ gap: 6 }}>
+                              <Tag tone="neutral">{refKindLabel(ref.kind)}</Tag>
+                              <span className="tiny muted">v{ref.version}</span>
+                              <Tag tone="danger">已删除</Tag>
+                            </div>
+                            <div className="obs-ref-text">原记录已删除，仅保留当时引用编号。</div>
+                          </div>
+                        </div>
+                      ))}
+
+                    {deletedRefs.length > 3 && (
+                      <div className="stack-sm">
+                        <button
+                          type="button"
+                          className="obs-refs-toggle"
+                          aria-expanded={active.showDeletedRefs}
+                          onClick={() => patchUI({ showDeletedRefs: !active.showDeletedRefs })}
+                        >
+                          <span>
+                            {active.showDeletedRefs
+                              ? `收起 ${deletedRefs.length} 条已归档/已删除引用`
+                              : `另有 ${deletedRefs.length} 条已归档/已删除引用`}
+                          </span>
+                          <span className="obs-refs-action">
+                            {active.showDeletedRefs ? '收起' : '点开查看'}
+                          </span>
+                        </button>
+                        {active.showDeletedRefs && (
+                          <div className="obs-refs">
+                            {deletedRefs.slice(0, 20).map((ref) => (
+                              <div key={refKey(ref)} className="obs-ref-card">
+                                <div className="grow stack-sm" style={{ gap: 2 }}>
+                                  <div className="row" style={{ gap: 6 }}>
+                                    <Tag tone="neutral">{refKindLabel(ref.kind)}</Tag>
+                                    <span className="tiny muted obs-mono">
+                                      {ref.id.slice(0, 8)} · v{ref.version}
+                                    </span>
+                                    <Tag tone="danger">已删除</Tag>
+                                  </div>
+                                  <div className="obs-ref-text">原记录已删除，仅保留当时引用编号。</div>
+                                </div>
+                              </div>
+                            ))}
+                            {deletedRefs.length > 20 && (
+                              <span className="tiny muted">
+                                仅展示前 20 条已删除引用（共 {deletedRefs.length} 条）。
+                              </span>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

@@ -8,6 +8,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 // Reader reads groups of memory for a task.
@@ -21,6 +22,8 @@ type Steps struct {
 	Reader Reader
 	// Calls makes the answer call and the self-check call of a run.
 	Calls RunCalls
+	// Tools provides read-only multi-turn investigation tools for deputy runs.
+	Tools *teamtools.Dependencies
 }
 
 // RunCalls makes the two model calls of a run. Calls implements it with the

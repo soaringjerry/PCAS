@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -31,6 +32,16 @@ type Asking struct {
 	Use  contextbuilder.UseContext
 	// Sent are the memories that the turn showed, by their alias.
 	Sent map[string]workspace.Memory
+	// Sources are the source excerpts and tool-read originals, by alias S*.
+	Sources map[string]workspace.DeskSourceItem
+	// Projects are the active projects shown to the turn, by alias P*.
+	Projects []workspace.Item
+	// ToolTraces records every multi-turn tool/specialist invocation executed
+	// during Generate for team summary & audit rendering.
+	ToolTraces []ai.ToolTrace
+	// ToolFindings stores a bounded read-only digest of tool outputs so
+	// self-check sees facts discovered during multi-turn investigation.
+	ToolFindings string
 	// Input is the model input.
 	Input string
 	// CachePrefixBytes is the byte length of the stable prefix in Input.
@@ -133,7 +144,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 	}
 	slog.InfoContext(ctx, "secretary output parsed", "stage", "parse", "error_type", "none")
 	if answer.MemoryPlan != nil && oneOf(answer.MemoryPlan.Depth, "medium", "heavy") {
-		readHeavy := st.Tier != "heavy"
+		readHeavy := st.Tier != "heavy" && len(st.ToolTraces) == 0
 		st.Tier = TierFor(answer.MemoryPlan.Depth, st.Use.Ready)
 		if st.Tier == "heavy" && readHeavy {
 			st.Use.RequiredGroups = PlannedGroups(answer.MemoryPlan.Groups, st.Use.Index)
@@ -151,13 +162,20 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 	}
 	out.Answer = answer
 	if st.Tier != "light" {
-		// All heavy stages fit the same wall clock budget.
+		// All heavy stages fit the same wall clock budget. Give self-check a
+		// reliable budget ceiling (45s) rather than shrinking it to the first
+		// round's latency, which starved reasoning models on fast turns.
 		remaining := limits.Total - 10*time.Second - time.Since(st.Started)
-		if st.Tier == "heavy" && remaining < time.Since(modelStarted) {
-			modelStarted = time.Now().Add(-remaining)
+		checkBudget := min(limits.Model, 45*time.Second)
+		if st.Tier == "heavy" && remaining > 0 && remaining < checkBudget {
+			checkBudget = remaining
 		}
+		if checkBudget <= 0 {
+			checkBudget = time.Second
+		}
+		_ = modelStarted
 		out.Checked = true
-		out.Answer, out.CheckFailure = m.Check(ctx, min(time.Since(modelStarted), limits.Model, 30*time.Second), st, answer)
+		out.Answer, out.CheckFailure = m.Check(ctx, checkBudget, st, answer)
 		if err := m.SetTier(ctx, st.Tier); err != nil {
 			return out, err
 		}

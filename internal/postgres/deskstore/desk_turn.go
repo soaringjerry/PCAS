@@ -204,6 +204,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 		}
 		c := *session.c
 		out.Turn.Agent, out.Turn.Reply, out.Turn.Ask = conducted.Agent, conducted.Reply, conducted.Ask
+		out.Turn.Bubbles, out.Turn.TeamSummary, out.Turn.TeamSteps = conducted.Bubbles, conducted.TeamSummary, conducted.TeamSteps
 		out.Turn.Receipts = append(out.Turn.Receipts, conducted.Receipts...)
 		dependencies := []memory.Ref{}
 		if conducted.Finished {
@@ -292,14 +293,19 @@ func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall) (
 	if err := s.store.checkSecretaryUseContextTx(ctx, s.tx, s.scope, *c); err != nil {
 		return nil, "verify", err
 	}
-	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
+	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Sources: c.Sources, Projects: c.Projects, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
 	if item, ok := c.Aliases["THIS"]; ok {
 		state.This = &item
 	}
 	return state, "verify", nil
 }
 
-func (t *secretarySession) Asked(state *secretary.Asking) { t.secretaryAsk.sync(state) }
+func (t *secretarySession) Asked(state *secretary.Asking) {
+	t.secretaryAsk.sync(state)
+	if state != nil && state.Sent != nil {
+		t.secretaryTurn.sent = state.Sent
+	}
+}
 
 func (t *secretarySession) BeginWrite(ctx context.Context) error {
 	s := t.secretaryAsk
@@ -366,7 +372,13 @@ type secretaryAsk struct {
 // sync gives the turn's context what the asking changed. The checks of a
 // call read the context.
 func (m *secretaryAsk) sync(state *secretary.Asking) {
+	if state == nil {
+		return
+	}
 	m.c.Tier, m.c.Use, m.c.Dependencies = state.Tier, state.Use, state.Dependencies
+	if state.Sources != nil {
+		m.c.Sources = state.Sources
+	}
 }
 
 func (m *secretaryAsk) Agent() workspace.Agent { return m.c.Agent }

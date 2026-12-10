@@ -55,10 +55,33 @@ export interface DeskAsk {
   options: string[]
 }
 
+export interface TeamStep {
+  round: number
+  role?: string
+  roleName?: string
+  tool: string
+  summary?: string
+  count?: number
+  durationMs?: number
+  error?: string
+}
+
+export interface DeskProgressResponse {
+  active: boolean
+  requestId?: string
+  round?: number
+  status?: string
+  steps?: TeamStep[]
+  updatedAt?: string
+}
+
 export interface DeskTurn {
   id: string
   text: string
   reply: string
+  bubbles?: string[]
+  teamSummary?: string
+  teamSteps?: TeamStep[]
   cards: DeskCard[]
   receipts: Receipt[]
   ask: DeskAsk | null

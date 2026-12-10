@@ -1,6 +1,6 @@
 # PCAS System Architecture
 
-Current architecture specification. Updated 2026-12-09 (Phases 3.9, 4, 4.5, 5, and 5.5 delivered and enforced in CI).
+Current architecture specification. Updated 2026-12-10 (Phases 3.9, 4, 4.5, 5, 5.5, and Multi-Turn Agentic Team Execution delivered and enforced in CI).
 
 The Phase 3.9 foundation established explicit domain boundaries, a unified model gateway (`internal/modelcall`), an embedded prompt registry (`internal/prompts`), a 25-package PostgreSQL adapter split over `kernel`, and automated boundary tests.
 Phases 4, 4.5, 5, and 5.5 built directly on these enforced guardrails:
@@ -97,8 +97,9 @@ These are logical boundaries. One package per table or per existing file prefix 
 | Memory interpretation | Extraction, classification, comparison, entity identity, evidence, and correction workflows. | Uses source and memory storage, the gateway, and versioned processing rules. |
 | Memory retrieval | Structured, lexical, and vector retrieval; evidence expansion; scope and coverage information. | Reads versioned memory and source data. Uses the gateway for query embeddings. |
 | Current state | Global handovers, memory dates, and scoped user requirements. | Uses memory interfaces and dependent storage. Does not own project commands or channel handling. |
-| Secretary | Request preparation, context assembly, proposed-action validation, reply, and delegation. | Uses memory, workspace commands, the deputy service, the gateway, and execution storage. |
-| Deputy | Work generation, review, revision, result adoption, and recovery. | Uses memory and workspace interfaces, the gateway, and saved-result storage. |
+| Secretary | Request preparation, context assembly, dynamic multi-turn teammate tool execution (up to 10 rounds), proposed-action validation, multi-bubble reply, and delegation. | Uses memory, `internal/workspace/teamtools`, workspace commands, the deputy service, the gateway, and execution storage. |
+| Deputy | Work generation with read-only multi-turn investigation (up to 6 rounds), review, revision, result adoption, and recovery. | Uses memory, `internal/workspace/teamtools`, and workspace interfaces, the gateway, and saved-result storage. |
+| Team Tools | Named read-only teammate tools (司卷 pointer-following evidence/source/memory/group tools, 驿使 bounded live read-only Gmail & web search, 度支 schedule/context, 项目掌门 inspection, depth-capped gateway-backed specialist consultation) and live progress/collaboration summaries. | Domain package (`internal/workspace/teamtools`) calling storage through its narrow `Store` interface (`internal/postgres/team_tools_store.go`), obeying `TeamSourceVisibleSQL` & `UseMemoriesTx`, and routing consultations through `modelcall.Gateway`. |
 | Workspace | Projects, tasks, ideas, files, document versions, effort, plans, and project handovers. | Uses shared memory for evidence. Owns workspace operations and their invariants. |
 | Actions | Request identity, command application, receipts, dependency checks, and undo. | Coordinates affected domains within one transaction boundary. Does not make semantic decisions from text similarity. |
 | Background coordination | Scheduling, leases, priorities, deferral, and handler dispatch. | Uses the existing queue and one declared event-response table. Calls domain services without private queues or semantic routing. |

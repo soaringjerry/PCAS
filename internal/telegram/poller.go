@@ -13,12 +13,16 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 type store interface {
@@ -43,6 +47,17 @@ type preparedTurn struct {
 	Prefix  string
 }
 
+type queuedTurn struct {
+	creds        notify.Credentials
+	event        string
+	replyToID    int64
+	conversation string
+	text         string
+	prefix       string
+	attachments  []memory.Ref
+	coalescable  bool
+}
+
 type poller struct {
 	settings       notify.Settings
 	store          store
@@ -51,17 +66,33 @@ type poller struct {
 	api            botAPI
 	interval       time.Duration
 	retry          time.Duration
+	burstWindow    time.Duration
+	bubbleDelay    time.Duration
+	asyncTurns     bool
 	logger         *slog.Logger
 	state          state
 	menuSynced     bool
 	failedUpdateID int64
 	failedCount    int
+	turnCh         chan queuedTurn
 }
 
 // Run is started only by serve. The supervisor cancels in-flight polling and
 // handling on credential changes; one session at a time owns getUpdates.
 func Run(ctx context.Context, s store, models transcriber, settings notify.Settings, owner memory.ID, logger *slog.Logger) {
-	p := &poller{settings: settings, store: s, models: models, scope: memory.Scope{OwnerID: owner, PrincipalID: "telegram", IsOwner: true}, api: newAPI(), interval: 5 * time.Second, retry: 3 * time.Second, logger: logger}
+	p := &poller{
+		settings:    settings,
+		store:       s,
+		models:      models,
+		scope:       memory.Scope{OwnerID: owner, PrincipalID: "telegram", IsOwner: true},
+		api:         newAPI(),
+		interval:    5 * time.Second,
+		retry:       3 * time.Second,
+		burstWindow: 900 * time.Millisecond,
+		bubbleDelay: 220 * time.Millisecond,
+		asyncTurns:  true,
+		logger:      logger,
+	}
 	p.run(ctx)
 }
 
@@ -108,6 +139,19 @@ func (p *poller) start(ctx context.Context, token, chatID string) context.Cancel
 }
 
 func (p *poller) poll(ctx context.Context, token, chatID string) {
+	var wg sync.WaitGroup
+	if p.asyncTurns {
+		p.turnCh = make(chan queuedTurn, 16)
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			p.runTurnWorker(ctx)
+		}()
+		defer func() {
+			close(p.turnCh)
+			wg.Wait()
+		}()
+	}
 	for ctx.Err() == nil {
 		if err := p.step(ctx, token, chatID); err != nil {
 			if ctx.Err() != nil {
@@ -120,6 +164,57 @@ func (p *poller) poll(ctx context.Context, token, chatID string) {
 				return
 			}
 		}
+	}
+}
+
+func (p *poller) runTurnWorker(ctx context.Context) {
+	var workerState state
+	for first := range p.turnCh {
+		if ctx.Err() != nil {
+			return
+		}
+		item := first
+		// Coalesce any additional consecutive plain-text bubbles queued while
+		// the previous turn was finishing, so rapid follow-ups become one turn.
+		if item.coalescable {
+			for drained := 0; drained < 5; drained++ {
+				select {
+				case next, ok := <-p.turnCh:
+					if !ok {
+						goto runOne
+					}
+					if next.coalescable && next.conversation == item.conversation && utf8.RuneCountInString(item.text+"\n"+next.text) <= 3800 {
+						item.text = item.text + "\n" + next.text
+						item.replyToID = next.replyToID
+						item.event = fmt.Sprintf("burst:%s:%d", item.event, next.replyToID)
+					} else {
+						// Run the accumulated burst first, then process next immediately.
+						p.executeQueuedTurn(ctx, &workerState, item)
+						item = next
+						if !item.coalescable {
+							goto runOne
+						}
+					}
+				default:
+					goto runOne
+				}
+			}
+		}
+	runOne:
+		p.executeQueuedTurn(ctx, &workerState, item)
+		workerState.Pending = nil
+	}
+}
+
+func (p *poller) executeQueuedTurn(ctx context.Context, st *state, item queuedTurn) {
+	if ctx.Err() != nil {
+		return
+	}
+	if err := p.turn(ctx, item.creds, st, item.event, item.replyToID, item.conversation, item.text, item.prefix, item.attachments...); err != nil && ctx.Err() == nil {
+		if p.logger != nil {
+			p.logger.Warn("telegram async turn failed", "error", err)
+		}
+		_ = p.sayReply(ctx, item.creds, item.replyToID, "刚才处理这句话时遇到一点波动，请再发一次试试。")
 	}
 }
 func pause(ctx context.Context, d time.Duration) bool {
@@ -161,7 +256,8 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 		return err
 	}
 	sort.SliceStable(updates, func(i, j int) bool { return updates[i].ID < updates[j].ID })
-	for _, u := range updates {
+	for i := 0; i < len(updates); i++ {
+		u := updates[i]
 		c, err = p.settings.Read()
 		if err != nil {
 			return err
@@ -171,6 +267,84 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 		}
 		if u.ID < c.TelegramOffset {
 			continue
+		}
+		// Coalesce consecutive WeChat-style rapid plain-text bursts from the owner
+		// into a single coherent turn while keeping attachments, commands, and
+		// duplicate update IDs completely distinct.
+		if isCoalescablePlainText(u.Message, chatID) {
+			group := []update{u}
+			combinedLen := utf8.RuneCountInString(strings.TrimSpace(u.Message.Text))
+			for i+1 < len(updates) && len(group) < 6 {
+				next := updates[i+1]
+				if next.ID <= group[len(group)-1].ID {
+					if next.ID == group[len(group)-1].ID {
+						i++
+						continue
+					}
+					break
+				}
+				if !isCoalescablePlainText(next.Message, chatID) {
+					break
+				}
+				nextLen := utf8.RuneCountInString(strings.TrimSpace(next.Message.Text))
+				if combinedLen+1+nextLen > 3800 {
+					break
+				}
+				group = append(group, next)
+				combinedLen += 1 + nextLen
+				i++
+			}
+			if p.burstWindow > 0 && i == len(updates)-1 && len(group) < 6 {
+				deadline := time.Now().Add(p.burstWindow)
+				for len(group) < 6 && time.Now().Before(deadline) && ctx.Err() == nil {
+					if !pause(ctx, min(350*time.Millisecond, time.Until(deadline))) {
+						return ctx.Err()
+					}
+					var more []update
+					peekErr := p.api.call(ctx, token, "getUpdates", map[string]any{
+						"offset":          group[len(group)-1].ID + 1,
+						"timeout":         0,
+						"limit":           10,
+						"allowed_updates": []string{"message", "callback_query"},
+					}, &more)
+					if peekErr != nil || len(more) == 0 {
+						break
+					}
+					sort.SliceStable(more, func(a, b int) bool { return more[a].ID < more[b].ID })
+					for _, mu := range more {
+						if mu.ID <= group[len(group)-1].ID {
+							continue
+						}
+						if isCoalescablePlainText(mu.Message, chatID) && len(group) < 6 {
+							nextLen := utf8.RuneCountInString(strings.TrimSpace(mu.Message.Text))
+							if combinedLen+1+nextLen <= 3800 {
+								group = append(group, mu)
+								combinedLen += 1 + nextLen
+								continue
+							}
+						}
+						updates = append(updates, mu)
+					}
+				}
+			}
+			if len(group) > 1 {
+				last := group[len(group)-1]
+				if err = p.handleBurst(ctx, c, &p.state, group); err != nil {
+					if ctx.Err() != nil {
+						return ctx.Err()
+					}
+					return err
+				}
+				c, err = p.settings.Read()
+				if err != nil {
+					return err
+				}
+				if err = p.settings.UpdateTelegramProgress(token, chatID, last.ID+1, c.TelegramConversation); err != nil {
+					return err
+				}
+				p.state.Pending = nil
+				continue
+			}
 		}
 		if err = p.handle(ctx, c, &p.state, u); err != nil {
 			if ctx.Err() != nil {
@@ -264,6 +438,59 @@ func (p *poller) conversation(c *notify.Credentials) error {
 	}
 	c.TelegramConversation = string(memory.NewID())
 	return p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation)
+}
+
+func isCoalescablePlainText(m *message, chatID string) bool {
+	if !authorized(m, chatID) {
+		return false
+	}
+	if m.Voice != nil || m.Audio != nil || m.Document != nil || len(m.Photo) > 0 || m.Location != nil {
+		return false
+	}
+	trimmed := strings.TrimSpace(m.Text)
+	return trimmed != "" && !strings.HasPrefix(trimmed, "/")
+}
+
+func (p *poller) handleBurst(ctx context.Context, c notify.Credentials, st *state, group []update) error {
+	if err := p.conversation(&c); err != nil {
+		return err
+	}
+	parts := make([]string, 0, len(group))
+	for _, u := range group {
+		if u.Message == nil {
+			continue
+		}
+		if txt := enrichMessageContext(u.Message, strings.TrimSpace(u.Message.Text)); txt != "" {
+			parts = append(parts, txt)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	first, last := group[0].Message, group[len(group)-1].Message
+	event := fmt.Sprintf("burst:%d-%d", first.ID, last.ID)
+	return p.dispatchTurn(ctx, c, st, event, last.ID, c.TelegramConversation, strings.Join(parts, "\n"), "", true)
+}
+
+func (p *poller) dispatchTurn(ctx context.Context, c notify.Credentials, st *state, event string, replyToID int64, conversation, text, prefix string, coalescable bool, attachments ...memory.Ref) error {
+	if p.asyncTurns && p.turnCh != nil {
+		select {
+		case p.turnCh <- queuedTurn{
+			creds:        c,
+			event:        event,
+			replyToID:    replyToID,
+			conversation: conversation,
+			text:         text,
+			prefix:       prefix,
+			attachments:  attachments,
+			coalescable:  coalescable,
+		}:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return p.turn(ctx, c, st, event, replyToID, conversation, text, prefix, attachments...)
 }
 
 func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u update) error {
@@ -388,7 +615,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 	if text == "" && len(attachments) == 0 {
 		return nil
 	}
-	return p.turn(ctx, c, st, event, m.ID, c.TelegramConversation, text, prefix, attachments...)
+	return p.dispatchTurn(ctx, c, st, event, m.ID, c.TelegramConversation, text, prefix, isCoalescablePlainText(m, c.TelegramChatID), attachments...)
 }
 
 func (p *poller) ingest(ctx context.Context, c notify.Credentials, m *message, f file, data []byte, name string) error {
@@ -425,8 +652,59 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 	}
 	st.Pending = &preparedTurn{Request: request, Prefix: prefix}
 	stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
-	out, err := p.store.DeskTurn(ctx, p.scope, request)
+
+	var progressMu sync.Mutex
+	var progressMsgID int64
+	var lastProgressAt time.Time
+	var lastProgressText string
+
+	turnCtx := modelcall.WithProgress(ctx, func(ev ai.ToolProgress) {
+		status := teamtools.FormatProgressStatus(ev)
+		if status == "" {
+			return
+		}
+		progressMu.Lock()
+		msgID := progressMsgID
+		now := time.Now()
+		if status == lastProgressText {
+			progressMu.Unlock()
+			return
+		}
+		if msgID != 0 && now.Sub(lastProgressAt) < 1500*time.Millisecond {
+			progressMu.Unlock()
+			return
+		}
+		lastProgressAt = now
+		lastProgressText = status
+		progressMu.Unlock()
+
+		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		if msgID == 0 {
+			if id, sendErr := p.api.sendReply(sendCtx, c.TelegramToken, c.TelegramChatID, replyToID, status, nil); sendErr == nil && id > 0 {
+				progressMu.Lock()
+				if progressMsgID == 0 {
+					progressMsgID = id
+				}
+				progressMu.Unlock()
+			}
+		} else {
+			_ = p.api.editMessage(sendCtx, c.TelegramToken, c.TelegramChatID, msgID, status, "", nil)
+		}
+	})
+
+	out, err := p.store.DeskTurn(turnCtx, p.scope, request)
 	stopTyping()
+	if err != nil {
+		progressMu.Lock()
+		msgID := progressMsgID
+		progressMu.Unlock()
+		if msgID > 0 {
+			delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
+			_ = p.api.deleteMessage(delCtx, c.TelegramToken, c.TelegramChatID, msgID)
+			cancel()
+		}
+	}
 	if errors.Is(err, memory.ErrConflict) {
 		// Another accepted turn may have committed between lookup and execution.
 		// Recover its real result; an uncommitted conflict must remain retryable.
@@ -452,7 +730,7 @@ func (p *poller) deliver(ctx context.Context, c notify.Credentials, request stri
 		prefix = ""
 	}
 	chunks, rows := formatChunks(out.Turn, prefix, out.State.Settings.Timezone)
-	id, err := p.api.sendHTMLChunks(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows)
+	id, err := p.api.sendHTMLChunksPaced(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows, p.bubbleDelay)
 	if err != nil {
 		return err
 	}

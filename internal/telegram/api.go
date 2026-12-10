@@ -291,11 +291,20 @@ func (a botAPI) sendHTMLReply(ctx context.Context, token, chatID string, replyTo
 // The first chunk threads onto replyToID (when > 0), and inline keyboard rows
 // attach to the final chunk whose message_id is returned for receipt binding.
 func (a botAPI) sendHTMLChunks(ctx context.Context, token, chatID string, replyToID int64, chunks []string, rows [][]button) (int64, error) {
+	return a.sendHTMLChunksPaced(ctx, token, chatID, replyToID, chunks, rows, 0)
+}
+
+func (a botAPI) sendHTMLChunksPaced(ctx context.Context, token, chatID string, replyToID int64, chunks []string, rows [][]button, delay time.Duration) (int64, error) {
 	if len(chunks) == 0 {
 		return a.sendHTMLReply(ctx, token, chatID, replyToID, "收到。", rows)
 	}
 	var lastID int64
 	for i, chunk := range chunks {
+		if i > 0 && delay > 0 {
+			if !pause(ctx, delay) {
+				return lastID, ctx.Err()
+			}
+		}
 		var chunkRows [][]button
 		if i == len(chunks)-1 {
 			chunkRows = rows
@@ -311,6 +320,16 @@ func (a botAPI) sendHTMLChunks(ctx context.Context, token, chatID string, replyT
 		lastID = id
 	}
 	return lastID, nil
+}
+
+func (a botAPI) deleteMessage(ctx context.Context, token, chatID string, messageID int64) error {
+	if messageID <= 0 {
+		return nil
+	}
+	return a.call(ctx, token, "deleteMessage", map[string]any{
+		"chat_id":    chatID,
+		"message_id": messageID,
+	}, nil)
 }
 
 func (a botAPI) editMessage(ctx context.Context, token, chatID string, messageID int64, text, parseMode string, rows [][]button) error {

@@ -69,8 +69,14 @@ type Request struct {
 	// CachePrefixBytes is the optional byte offset in ModelInput separating
 	// the stable prefix from the dynamic tail for explicit block caching.
 	CachePrefixBytes int
-	Refs             []memory.Ref
-	Policy           Policy
+	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
+	// calling for interactive agent turns (Secretary & Deputy).
+	Tools      []ai.ToolDef
+	Execute    ai.ToolExecutor
+	OnProgress ai.ToolProgressFunc
+	MaxRounds  int
+	Refs       []memory.Ref
+	Policy     Policy
 	// ModeFallback states that the caller validates the output itself.
 	// When the selected provider lacks schema or search, the gateway submits
 	// ordinary generation and names the missing capabilities in Unsupported.
@@ -124,6 +130,7 @@ type PaidResult struct {
 	NotApplicable     bool            `json:"notApplicable,omitempty"`
 	ReservedCost      float64         `json:"reservedCost,omitempty"`
 	Searches          []string        `json:"searches,omitempty"`
+	ToolTraces        []ai.ToolTrace  `json:"toolTraces,omitempty"`
 	DurationMS        *int64
 	Prompt            json.RawMessage
 	Output            string
@@ -319,11 +326,32 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				}
 			}
 		}
-		mode := ai.GenerationMode{Search: request.Search, Schema: request.Schema.Bytes(), CachePrefixBytes: request.CachePrefixBytes}
+		progressFn := request.OnProgress
+		if ctxProgress := Progress(ctx); ctxProgress != nil {
+			reqProgress := progressFn
+			progressFn = func(p ai.ToolProgress) {
+				if reqProgress != nil {
+					reqProgress(p)
+				}
+				ctxProgress(p)
+			}
+		}
+		mode := ai.GenerationMode{
+			Search:           request.Search,
+			Schema:           request.Schema.Bytes(),
+			CachePrefixBytes: request.CachePrefixBytes,
+			Tools:            request.Tools,
+			Execute:          request.Execute,
+			OnProgress:       progressFn,
+			MaxRounds:        request.MaxRounds,
+		}
 		request.Unsupported = nil
 		if request.ModeFallback {
 			if len(mode.Schema) > 0 && errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Schema: mode.Schema}), ai.ErrUnsupportedCapability) {
 				mode.Schema, request.Unsupported = nil, append(request.Unsupported, "output_schema")
+			}
+			if len(mode.Tools) > 0 && errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: mode.Tools}), ai.ErrUnsupportedCapability) {
+				mode.Tools, mode.Execute = nil, nil
 			}
 			if mode.Search && errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Search: true}), ai.ErrUnsupportedCapability) {
 				mode.Search, request.Unsupported = false, append(request.Unsupported, "web_search")
@@ -364,6 +392,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		result, callErr := g.providers.GenerateProvider(ctx, provider, request.Instructions.Text(), modelPrompt, mode)
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
+		saved.ToolTraces = result.ToolTraces
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated

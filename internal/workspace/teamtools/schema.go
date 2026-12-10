@@ -1,0 +1,209 @@
+package teamtools
+
+import "github.com/soaringjerry/PCAS/internal/ai"
+
+// Tools returns the curated set of team specialist tools enabled for this session.
+func (s *Session) Tools() []ai.ToolDef {
+	if s == nil || s.cfg.Deps.Store == nil {
+		return nil
+	}
+	defs := []ai.ToolDef{
+		{
+			Name:        "archivist_read_evidence",
+			Description: "【司卷·档案官】顺着指针读取完整原文。传入任意记忆短别名（如 M12）或来源短别名（如 S3），即可直接翻开它背后的完整原始邮件、聊天记录、附件正文及同线程上下文（不受初始摘要 900 字截断限制）。当记忆里缺少商品明细、运单号、精确日期或上下文限定时，优先调用此工具核对原文。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"ref": map[string]any{
+						"type":        "string",
+						"description": "已出现在上下文或前序工具结果中的短别名，如 M12 或 S3。",
+					},
+					"query": map[string]any{
+						"type":        "string",
+						"description": "可选：若原文很长，指定需要重点居中查看的关键词（如商品名、订单号、发货）。",
+					},
+				},
+				"required": []string{"ref"},
+			},
+		},
+		{
+			Name:        "archivist_search_memories",
+			Description: "【司卷·档案官】按新关键词、分组、时间范围再次深入检索记忆库，返回带 M* 别名与来源标题的记忆列表（可继续用 archivist_read_evidence 翻原文）。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "检索关键词或短句（建议换用同义词、英文商家名、订单号、商品名等）。",
+					},
+					"group": map[string]any{
+						"type":        "string",
+						"description": "可选：限定分组编号（如 G3）或分组名称（如 邮箱、物流配送）。",
+					},
+					"from": map[string]any{
+						"type":        "string",
+						"description": "可选：起始日期 YYYY-MM-DD。",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"description": "可选：结束日期 YYYY-MM-DD。",
+					},
+					"include_retired": map[string]any{
+						"type":        "boolean",
+						"description": "可选：是否包含历史已被替代/归档的旧记忆（查历史变化时可设 true）。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数上限（默认 15，最大 30）。",
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "archivist_browse_group",
+			Description: "【司卷·档案官】直接翻阅某个记忆分组（如 邮箱、物流配送、成人用品信息、或目录中的 G*）里最新的记忆条目，可附带筛选关键词。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"group": map[string]any{
+						"type":        "string",
+						"description": "分组编号（如 G5）或分组名称（如 邮箱、订单、物流配送）。",
+					},
+					"query": map[string]any{
+						"type":        "string",
+						"description": "可选：在组内按关键词过滤。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数上限（默认 25，最大 50）。",
+					},
+				},
+				"required": []string{"group"},
+			},
+		},
+		{
+			Name:        "archivist_search_sources",
+			Description: "【司卷·档案官】直接在原始资料库（邮件全文、对话记录、附件解析文本）中做全文搜索，即使后台尚未抽取成记忆或摘要漏掉了商品明细/运单号也能直接找到原件，返回带 S* 别名的原文片段。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "要搜的关键词（空格分隔多词，如订单号、商家名、商品名、发货、shipped）。",
+					},
+					"connector": map[string]any{
+						"type":        "string",
+						"description": "可选：限定来源通道，如 gmail、email-import、telegram、desk、file-import。留空搜全部。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回条数上限（默认 8，最大 15）。",
+					},
+				},
+				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "scout_check_gmail",
+			Description: "【驿使·情报与外联】核查用户 Gmail 邮箱（严格只读）。默认先查本地已同步邮件；当 sync_now=true 或本地没找到且用户提到新邮件/查邮箱时，实时连线 Gmail API 拉取最新/匹配邮件入库并返回主题、发件人、日期与正文摘要（带 S* 别名，可用 archivist_read_evidence 读全文）。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "可选：Gmail 搜索词或关键词（支持 Gmail 语法如 newer_than:14d、from:xxx、order OR shipped OR 发货 OR 订单；留空查最近邮件）。",
+					},
+					"sync_now": map[string]any{
+						"type":        "boolean",
+						"description": "是否实时连线 Gmail 拉取最新邮件。用户说“新下单的/看看邮箱”或本地没搜到时设为 true。",
+					},
+					"max_results": map[string]any{
+						"type":        "integer",
+						"description": "最多拉取/返回封数（默认 10，实时拉取上限 20）。",
+					},
+				},
+			},
+		},
+		{
+			Name:        "butler_check_schedule",
+			Description: "【度支·管家与日程】查询指定日期范围内的待办排期、记忆期限、外部日历事件、日程冲突雷达及未定日期。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"from": map[string]any{
+						"type":        "string",
+						"description": "起始日期 YYYY-MM-DD（默认今天）。",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"description": "结束日期 YYYY-MM-DD（默认 7 天后，最多跨度 60 天）。",
+					},
+				},
+			},
+		},
+		{
+			Name:        "butler_check_context",
+			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号以及当前活跃的主动建议。",
+			Parameters: map[string]any{
+				"type":       "object",
+				"properties": map[string]any{},
+			},
+		},
+		{
+			Name:        "shopkeeper_inspect",
+			Description: "【项目掌门】同步向某个项目的掌门人调取该项目完整现状：项目交接结论/卡点/下一步、未完成待办、关联文件及最新文档正文摘要。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"project": map[string]any{
+						"type":        "string",
+						"description": "项目短别名（如 P1）或项目名称关键词。",
+					},
+				},
+				"required": []string{"project"},
+			},
+		},
+	}
+	if s.cfg.AllowWebSearch && s.cfg.Deps.WebSearch != nil && (s.cfg.Deps.HasWeb == nil || s.cfg.Deps.HasWeb()) {
+		defs = append(defs, ai.ToolDef{
+			Name:        "scout_web_search",
+			Description: "【驿使·情报与外联】调用联网搜索引擎查公开实时信息（商品发售/物流政策/新闻/文档/价格等）。严禁把用户姓名、单号、电话、住址等私密信息放进搜索词。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "仅包含公开信息的检索词。",
+					},
+				},
+				"required": []string{"query"},
+			},
+		})
+	}
+	if s.cfg.AllowConsult && s.cfg.Deps.Gateway != nil {
+		defs = append(defs, ai.ToolDef{
+			Name:        "consult_specialist",
+			Description: "【呼叫团队专家会诊】当某个复杂问题需要调用团队里指定专家自身的模型、岗位说明书和主人便签来做深度分析/归纳时（例如请司卷 archivist 综合分析大量档案、请度支 butler 结合习惯给建议、请执笔 deputy 评估方案要点、请项目掌门 shop:P1 给项目建议），同步发起一次只读专家会诊。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"role": map[string]any{
+						"type":        "string",
+						"description": "目标专家角色：archivist（司卷）、scout（驿使）、butler（度支）、deputy（执笔），或项目掌门如 shop:P1。",
+					},
+					"question": map[string]any{
+						"type":        "string",
+						"description": "要请这位专家聚焦研判的具体问题。",
+					},
+					"evidence_summary": map[string]any{
+						"type":        "string",
+						"description": "可选：你目前已查到的关键线索摘要，方便专家直接接着研判。",
+					},
+				},
+				"required": []string{"role", "question"},
+			},
+		})
+	}
+	return defs
+}

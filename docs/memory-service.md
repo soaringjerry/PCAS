@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-09 (through migration `070_memory_hygiene_and_folding.sql` and Phase 5.5+ including Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade).
+Current implementation reference. Updated 2026-12-10 (through migration `070_memory_hygiene_and_folding.sql`, Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,10 +18,10 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`070`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
 | Named roles, playbooks, orders, shops, and 6-element dossiers | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), and [Task Dossier](../internal/workspace/dossier/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
-| Secretary and deputy domain orchestration | [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/). |
+| Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go`, `archivist.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go)). |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
-| Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, multi-search pool/tool loop, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
+| Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, dynamic multi-turn tool loop, multi-search pool, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-turn tool loop](../internal/ai/tools.go) (`tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
 | Date closure, date review, effort, and topic projects | [Date review](../internal/currentstate/datereview/), [Effort](../internal/workspace/effort/), and [Topic projects](../internal/workspace/topicproject/). |
 | Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), [Telegram Super-Bot](../internal/telegram/commands.go), and [Telegram HTML/Markdown Formatter](../internal/telegram/tghtml/tghtml.go). |
 
@@ -113,7 +113,7 @@ Connector tokens can write only to their connector.
 | `POST /v1/session`, `DELETE /v1/session` | Start or end an owner session. |
 | `GET /v1/workspace` | Read workspace state, revisions, processing status, daily budget total, and `budgetBreakdown` (`total`, `settled`, `held`, `apiSettled`, `subscriptionEst`, `cacheSavings`). |
 | `POST /v1/workspace/commands` | Execute a command with `requestId` and applicable revision checks. |
-| `POST /v1/desk/turn`, `GET /v1/desk/turns` | Execute a secretary turn (`90s` model answer budget, `30s` self-check cap; failed capture receipts include bounded `errorCode` + diagnostic `reason`) or read conversation history. |
+| `POST /v1/desk/turn`, `GET /v1/desk/turns`, `GET /v1/desk/progress/{requestId}` | Execute a multi-turn secretary turn (`150s` model budget across up to 10 dynamic tool rounds, `170s` HTTP handler timeout, `4m` turn budget, cache-preserving self-check with tool findings; returns optional `bubbles`, `teamSummary`, `teamSteps`, and bounded failure diagnostics), read conversation history, or poll live owner-scoped first-round/multi-round tool progress while waiting. |
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day of owner activity, cost, reasons, and explicit gaps. |

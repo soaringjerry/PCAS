@@ -1,0 +1,188 @@
+package teamtools
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+)
+
+// FormatProgressStatus turns a live ToolProgress event into a warm, human-like
+// Chinese first-round status update suitable for Telegram and Web while the
+// agent is actively searching or consulting teammates.
+func FormatProgressStatus(p ai.ToolProgress) string {
+	if p.Phase != "calling" || len(p.Calls) == 0 {
+		return ""
+	}
+	if pre := strings.TrimSpace(p.Preamble); pre != "" {
+		return "🔍 " + pre
+	}
+	var actions []string
+	seen := map[string]bool{}
+	add := func(label string) {
+		if label != "" && !seen[label] {
+			seen[label] = true
+			actions = append(actions, label)
+		}
+	}
+	for _, c := range p.Calls {
+		switch c.Tool {
+		case "archivist_read_evidence":
+			add("让司卷翻看原始邮件/原话")
+		case "archivist_search_memories":
+			add("让司卷深查记忆库")
+		case "archivist_browse_group":
+			if c.Query != "" {
+				add("让司卷翻看「" + clipRunes(c.Query, 12) + "」分组")
+			} else {
+				add("让司卷翻看记忆分组")
+			}
+		case "archivist_search_sources":
+			add("让司卷全文搜原始资料")
+		case "scout_check_gmail":
+			add("让驿使去查 Gmail 邮箱")
+		case "scout_web_search", "web_search":
+			add("让驿使联网查公开资料")
+		case "butler_check_schedule":
+			add("让度支核对日程与冲突")
+		case "butler_check_context":
+			add("让度支查看现场信号与建议")
+		case "shopkeeper_inspect":
+			add("向项目掌门调取进展与文档")
+		case "consult_specialist":
+			add("请" + roleDisplayName(c.Role) + "会诊研判")
+		default:
+			add("正在查证相关资料")
+		}
+	}
+	if len(actions) == 0 {
+		return "🔍 我先去查一下相关资料，稍等我几秒～"
+	}
+	if len(actions) > 3 {
+		actions = actions[:3]
+	}
+	if p.Round <= 1 {
+		return "🔍 我先" + strings.Join(actions, "、") + "，稍等我几秒～"
+	}
+	return "🔍 正在继续查证：" + strings.Join(actions, "、") + "…"
+}
+
+// BuildTeamSummary distills raw multi-turn tool traces into one compact
+// collapsible Chinese collaboration line (for Telegram & Web footers) plus
+// structured TeamStep rows persisted with the turn for /observe & details view.
+func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
+	if len(traces) == 0 {
+		return "", nil
+	}
+	steps := make([]workspace.TeamStep, 0, len(traces))
+
+	archRead, archMem, archGrp, archSrc := 0, 0, 0, 0
+	scoutGmailLive, scoutGmailLocal, scoutGmailNew, scoutWeb := 0, 0, 0, 0
+	butlerCount, shopCount := 0, 0
+	consultRoles := []string{}
+	seenConsult := map[string]bool{}
+
+	for _, tr := range traces {
+		if tr.Summary == "跳过重复查询" {
+			continue
+		}
+		roleName := roleDisplayName(tr.Role)
+		step := workspace.TeamStep{
+			Round:      tr.Round,
+			Role:       tr.Role,
+			RoleName:   roleName,
+			Tool:       tr.Tool,
+			Summary:    tr.Summary,
+			Count:      tr.Count,
+			DurationMS: tr.DurationMS,
+			Error:      tr.Error,
+		}
+		steps = append(steps, step)
+
+		switch tr.Tool {
+		case "archivist_read_evidence":
+			archRead += max(tr.Count, 1)
+		case "archivist_search_memories":
+			archMem++
+		case "archivist_browse_group":
+			archGrp++
+		case "archivist_search_sources":
+			archSrc++
+		case "scout_check_gmail":
+			if strings.Contains(tr.Summary, "实时") {
+				scoutGmailLive++
+			} else {
+				scoutGmailLocal++
+			}
+			if idx := strings.Index(tr.Summary, "新入库 "); idx >= 0 {
+				var n int
+				_, _ = fmt.Sscanf(tr.Summary[idx+len("新入库 "):], "%d", &n)
+				scoutGmailNew += n
+			}
+		case "scout_web_search", "web_search":
+			scoutWeb++
+		case "butler_check_schedule", "butler_check_context":
+			butlerCount++
+		case "shopkeeper_inspect":
+			shopCount++
+		case "consult_specialist":
+			if tr.Error == "" && !seenConsult[roleName] {
+				seenConsult[roleName] = true
+				consultRoles = append(consultRoles, roleName)
+			}
+		}
+	}
+	if len(steps) == 0 {
+		return "", nil
+	}
+
+	var parts []string
+	var archParts []string
+	if archRead > 0 {
+		archParts = append(archParts, fmt.Sprintf("翻看了 %d 份原文", archRead))
+	}
+	if archSrc > 0 {
+		archParts = append(archParts, fmt.Sprintf("全文搜了 %d 次资料", archSrc))
+	}
+	if archGrp > 0 {
+		archParts = append(archParts, fmt.Sprintf("翻了 %d 个分组", archGrp))
+	}
+	if archMem > 0 {
+		archParts = append(archParts, fmt.Sprintf("检索了 %d 次记忆", archMem))
+	}
+	if len(archParts) > 0 {
+		parts = append(parts, "司卷"+strings.Join(archParts, "、"))
+	}
+
+	var scoutParts []string
+	if scoutGmailLive > 0 {
+		if scoutGmailNew > 0 {
+			scoutParts = append(scoutParts, fmt.Sprintf("实时查了 Gmail（新入库 %d 封）", scoutGmailNew))
+		} else {
+			scoutParts = append(scoutParts, "实时查了 Gmail")
+		}
+	} else if scoutGmailLocal > 0 {
+		scoutParts = append(scoutParts, "查了已同步 Gmail")
+	}
+	if scoutWeb > 0 {
+		scoutParts = append(scoutParts, fmt.Sprintf("联网查了 %d 次公开资料", scoutWeb))
+	}
+	if len(scoutParts) > 0 {
+		parts = append(parts, "驿使"+strings.Join(scoutParts, "、"))
+	}
+
+	if butlerCount > 0 {
+		parts = append(parts, "度支核对了日程与现场")
+	}
+	if shopCount > 0 {
+		parts = append(parts, fmt.Sprintf("调取了 %d 个项目掌门资料", shopCount))
+	}
+	if len(consultRoles) > 0 {
+		parts = append(parts, strings.Join(consultRoles, "/")+"参与了会诊")
+	}
+	if len(parts) == 0 {
+		return "", steps
+	}
+	return "🤝 本轮协作：" + strings.Join(parts, " · "), steps
+}

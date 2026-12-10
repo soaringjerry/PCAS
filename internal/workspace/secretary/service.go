@@ -8,6 +8,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 // Unit is one turn in its transaction. Storage admitted the request and
@@ -50,6 +51,7 @@ type Service struct {
 	Calls  *modelcall.Gateway
 	Stages StageCalls
 	Reader Reader
+	Tools  *teamtools.Dependencies
 	Recall Recall
 	// ReadAttachment parses an attachment of a request.
 	ReadAttachment attachment.Read
@@ -58,7 +60,7 @@ type Service struct {
 // DeskTurn conducts one turn of the owner with the secretary.
 func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request workspace.DeskTurnRequest) (workspace.DeskTurnResponse, error) {
 	return s.Store.Turn(ctx, scope, request, Steps{ReadAttachment: s.ReadAttachment, Conduct: func(ctx context.Context, unit Unit) (Conducted, error) {
-		asker := Asker{Store: unit.Ask, Calls: s.Calls, Stages: s.Stages, Reader: s.Reader, Request: unit.Request, Scope: scope, Thing: unit.Thing, TurnID: unit.TurnID}
+		asker := Asker{Store: unit.Ask, Calls: s.Calls, Stages: s.Stages, Reader: s.Reader, Tools: s.Tools, Request: unit.Request, Scope: scope, Thing: unit.Thing, TurnID: unit.TurnID}
 		in := unit.Conducting
 		in.Limits, in.Recall = Limits{Model: ModelTimeout, HeavyReader: reader.Budget, Total: TurnTimeout}, s.Recall
 		return Conduct(ctx, unit.Session, asker, in)

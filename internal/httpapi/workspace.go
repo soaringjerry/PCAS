@@ -19,6 +19,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -375,15 +376,39 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux) {
 			s.fail(w, memory.ErrForbidden)
 			return
 		}
-		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(2 * time.Minute))
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 110*time.Second)
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(3 * time.Minute))
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 170*time.Second)
 		defer cancel()
+		if reqID := strings.TrimSpace(in.RequestID); reqID != "" && s.progress != nil {
+			s.progress.Start(scope.OwnerID, reqID)
+			defer s.progress.Finish(reqID)
+			ctx = modelcall.WithProgress(ctx, func(p ai.ToolProgress) {
+				s.progress.Update(scope.OwnerID, reqID, p)
+			})
+		}
 		out, err := desk.DeskTurn(ctx, scope, in)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
 		writeJSON(w, 200, out)
+	}))
+	mux.HandleFunc("GET /v1/desk/progress/{requestId}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		reqID := strings.TrimSpace(r.PathValue("requestId"))
+		if reqID == "" || s.progress == nil {
+			writeJSON(w, 200, map[string]any{"active": false})
+			return
+		}
+		entry, ok := s.progress.Get(scope.OwnerID, reqID)
+		if !ok {
+			writeJSON(w, 200, map[string]any{"active": false, "requestId": reqID})
+			return
+		}
+		writeJSON(w, 200, entry)
 	}))
 	mux.HandleFunc("GET /v1/desk/turns", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		desk, ok := s.options.Workspace.(interface {

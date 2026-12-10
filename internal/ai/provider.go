@@ -128,6 +128,7 @@ type Result struct {
 	DurationMS        *int64 // nil means no invocation was made or duration is unknown.
 	Text              string
 	Searches          []string
+	ToolTraces        []ToolTrace
 	Cost              float64
 	CacheSavings      float64
 	InputTokens       int
@@ -487,8 +488,8 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	if err := r.CheckGeneration(p, mode); err != nil {
 		return Result{}, err
 	}
-	if r.shouldUseExternalSearchTool(p, mode) {
-		return r.generateWithExternalSearch(ctx, p, system, prompt, mode.CachePrefixBytes)
+	if r.shouldUseToolLoop(p, mode) {
+		return r.generateWithTools(ctx, p, system, prompt, mode)
 	}
 	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
 		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
@@ -648,17 +649,22 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	}
 	var result struct {
 		Choices []struct {
-			Message struct {
+			FinishReason string `json:"finish_reason"`
+			Message      struct {
 				Content string `json:"content"`
 			} `json:"message"`
 		} `json:"choices"`
+		IncompleteDetails *struct {
+			Reason string `json:"reason"`
+		} `json:"incomplete_details"`
 		Output []struct {
 			Content []struct {
 				Type string `json:"type"`
 				Text string `json:"text"`
 			} `json:"content"`
 		} `json:"output"`
-		Content []struct {
+		StopReason string `json:"stop_reason"`
+		Content    []struct {
 			Type string `json:"type"`
 			Text string `json:"text"`
 		} `json:"content"`
@@ -698,8 +704,15 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		CacheWriteTokens:  cacheWriteTokens,
 		OutputTokens:      max(result.Usage.Output, result.Usage.Completion),
 	}
+	finishReason := strings.TrimSpace(result.StopReason)
 	if len(result.Choices) > 0 {
 		out.Text = result.Choices[0].Message.Content
+		if fr := strings.TrimSpace(result.Choices[0].FinishReason); fr != "" {
+			finishReason = fr
+		}
+	}
+	if result.IncompleteDetails != nil && strings.TrimSpace(result.IncompleteDetails.Reason) != "" {
+		finishReason = strings.TrimSpace(result.IncompleteDetails.Reason)
 	}
 	for _, item := range result.Output {
 		for _, c := range item.Content {
@@ -714,6 +727,9 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		}
 	}
 	if strings.TrimSpace(out.Text) == "" {
+		if finishReason != "" {
+			return p.account(out, system+prompt, image), fmt.Errorf("provider returned no text (finish_reason=%s)", finishReason)
+		}
 		return p.account(out, system+prompt, image), fmt.Errorf("provider returned no text")
 	}
 	accounted := p.account(out, system+prompt, image)

@@ -104,7 +104,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 		err = e
 		if err == nil {
 			var p groups
-			err = json.Unmarshal([]byte(choice.Text), &p)
+			err = decodeJSONObject(choice.Text, &p)
 			for _, g := range p.Groups {
 				if key, ok := aliasToKey[strings.TrimSpace(g)]; ok {
 					requested = append(requested, key)
@@ -179,7 +179,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 				var out struct {
 					Used []string `json:"used"`
 				}
-				err = json.Unmarshal([]byte(raw.Text), &out)
+				err = decodeJSONObject(raw.Text, &out)
 				if err != nil {
 					break
 				}
@@ -243,6 +243,30 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 		}
 	}
 	return finish()
+}
+
+// decodeJSONObject unmarshals the first complete JSON object in text,
+// tolerating Markdown code fences (```json ... ```) and surrounding prose that
+// non-schema HTTP providers emit under ModeFallback.
+func decodeJSONObject(text string, dst any) error {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" {
+		return json.Unmarshal([]byte(trimmed), dst)
+	}
+	if err := json.Unmarshal([]byte(trimmed), dst); err == nil {
+		return nil
+	}
+	for i := 0; i < len(trimmed); i++ {
+		if trimmed[i] != '{' {
+			continue
+		}
+		var obj json.RawMessage
+		if json.NewDecoder(strings.NewReader(trimmed[i:])).Decode(&obj) != nil {
+			continue
+		}
+		return json.Unmarshal(obj, dst)
+	}
+	return json.Unmarshal([]byte(trimmed), dst)
 }
 
 func plan(keys []string) json.RawMessage {

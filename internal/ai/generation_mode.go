@@ -17,6 +17,12 @@ type GenerationMode struct {
 	// explicit cache breakpoints (Anthropic) emit a cache_control block at this
 	// split; other providers receive the single prompt string untouched.
 	CachePrefixBytes int
+	// Tools, Execute, OnProgress, and MaxRounds enable a bounded multi-turn
+	// function-calling loop on HTTP protocols (openai, responses, anthropic).
+	Tools      []ToolDef
+	Execute    ToolExecutor
+	OnProgress ToolProgressFunc
+	MaxRounds  int
 }
 
 var ErrUnsupportedCapability = errors.New("provider_capability_unsupported")
@@ -41,6 +47,9 @@ func (r *Registry) CheckGeneration(p Provider, mode GenerationMode) error {
 	}
 	if len(mode.Schema) > 0 && p.Protocol != "codex" {
 		return &CapabilityError{Capability: "output_schema"}
+	}
+	if len(mode.Tools) > 0 && (p.Protocol == "codex" || p.Protocol == "siwc") {
+		return &CapabilityError{Capability: "tools"}
 	}
 	if mode.Search && p.Protocol != "codex" && !p.Search && !(r.HasExternalWebSearch() && p.Protocol != "siwc") {
 		return &CapabilityError{Capability: "web_search"}

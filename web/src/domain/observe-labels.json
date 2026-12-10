@@ -2,6 +2,7 @@
   "functions": {
     "secretary": "秘书",
     "deputy": "副手",
+    "specialist": "团队专家会诊",
     "answer": "旧版回答（历史）",
     "extraction": "信息提取",
     "embedding": "向量索引",

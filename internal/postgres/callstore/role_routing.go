@@ -12,13 +12,24 @@ import (
 func baseRoleKeyForRequest(r modelcall.Request) string {
 	fn := strings.ToLower(strings.TrimSpace(r.Function))
 	stage := strings.ToLower(strings.TrimSpace(r.Stage))
+	// Explicit specialist consultation stages (e.g. "specialist:archivist",
+	// "specialist:scout", "specialist:butler", "specialist:shop:<uuid>") always
+	// route under the consulted role's profile, tier, and cache stickiness.
+	if strings.HasPrefix(stage, "specialist:") {
+		if target := strings.TrimSpace(strings.TrimPrefix(stage, "specialist:")); target != "" {
+			return target
+		}
+	}
+	if stage == "selfcheck" || strings.HasPrefix(stage, "selfcheck:") || stage == "audit" {
+		return "auditor"
+	}
+	if stage == "reader" || strings.HasPrefix(stage, "reader:") {
+		return "archivist"
+	}
 	switch fn {
 	case "secretary":
 		return "secretary"
 	case "deputy":
-		if stage == "selfcheck" || stage == "audit" {
-			return "auditor"
-		}
 		return "deputy"
 	case "audit", "selfcheck", "verify":
 		return "auditor"

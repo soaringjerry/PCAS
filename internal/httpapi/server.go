@@ -25,10 +25,11 @@ type Server struct {
 	ready     func(context.Context) error
 	logger    *slog.Logger
 	options   Options
+	progress  *deskProgressHub
 }
 
 func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator, ready func(context.Context) error, logger *slog.Logger, options ...Options) http.Handler {
-	s := &Server{sources: sources, retriever: retriever, auth: auth, ready: ready, logger: logger}
+	s := &Server{sources: sources, retriever: retriever, auth: auth, ready: ready, logger: logger, progress: newDeskProgressHub()}
 	if len(options) > 0 {
 		s.options = options[0]
 	}

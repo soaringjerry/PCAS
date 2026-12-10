@@ -66,10 +66,11 @@ func formatChunks(turn workspace.SecretaryTurn, prefix, timezone string) ([]stri
 }
 
 type turnParts struct {
-	prefixHTML string
-	replyHTML  string
-	footerHTML string // receipts + cards
-	askHTML    string
+	prefixHTML  string
+	replyHTML   string
+	bubblesHTML []string
+	footerHTML  string // receipts + cards + team collaboration summary
+	askHTML     string
 }
 
 func buildTurnParts(turn workspace.SecretaryTurn, prefix, timezone string) (turnParts, [][]button) {
@@ -86,12 +87,21 @@ func buildTurnParts(turn workspace.SecretaryTurn, prefix, timezone string) (turn
 		parts.prefixHTML = formatPrefixBlock(prefix)
 	}
 
-	// 2. Conversational reply rendered from Markdown into rich Telegram HTML.
+	// 2. Conversational reply (or natural multi-bubble short messages) rendered into Telegram HTML.
+	if len(turn.Bubbles) >= 2 {
+		for _, b := range turn.Bubbles {
+			if trimmed := strings.TrimSpace(b); trimmed != "" {
+				parts.bubblesHTML = append(parts.bubblesHTML, tghtml.MarkdownToHTML(trimmed))
+			}
+		}
+	}
 	if reply := strings.TrimSpace(turn.Reply); reply != "" {
 		parts.replyHTML = tghtml.MarkdownToHTML(reply)
+	} else if len(parts.bubblesHTML) > 0 {
+		parts.replyHTML = strings.Join(parts.bubblesHTML, "\n\n")
 	}
 
-	// 3. Action receipts + structured provenance cards (preserved even on long replies).
+	// 3. Action receipts + structured provenance cards + collapsible team summary.
 	var footers []string
 	if receiptBlock, undoRows := formatReceiptsBlock(turn.Receipts); receiptBlock != "" {
 		footers = append(footers, receiptBlock)
@@ -101,6 +111,9 @@ func buildTurnParts(turn workspace.SecretaryTurn, prefix, timezone string) (turn
 		if block := formatCardBlock(card, loc); block != "" {
 			footers = append(footers, block)
 		}
+	}
+	if teamBlock := formatTeamSummaryBlock(turn.TeamSummary, turn.TeamSteps); teamBlock != "" {
+		footers = append(footers, teamBlock)
 	}
 	parts.footerHTML = strings.Join(footers, "\n\n")
 
@@ -212,6 +225,10 @@ func assembleChunks(p turnParts) []string {
 	replyHTML := p.replyHTML
 	footerHTML := p.footerHTML
 	askHTML := p.askHTML
+
+	if len(p.bubblesHTML) >= 2 {
+		return assembleMultiBubbleChunks(p)
+	}
 
 	if prefixHTML == "" && replyHTML == "" && footerHTML == "" && askHTML == "" {
 		return []string{"收到。"}
@@ -501,6 +518,89 @@ func formatCardBlock(card workspace.DeskCard, loc *time.Location) string {
 		return tghtml.AutoBlockquote(inner, 5, 280)
 	}
 	return ""
+}
+
+func assembleMultiBubbleChunks(p turnParts) []string {
+	prefixHTML := p.prefixHTML
+	footerHTML := p.footerHTML
+	askHTML := p.askHTML
+	if footerHTML != "" && tghtml.VisibleUTF16Len(footerHTML) > 2200 {
+		footerHTML = tghtml.ClipHTML(footerHTML, 2200)
+	}
+	if prefixHTML != "" && tghtml.VisibleUTF16Len(prefixHTML) > 800 {
+		prefixHTML = tghtml.ClipHTML(prefixHTML, 800)
+	}
+	tailHTML := joinNonEmpty(footerHTML, askHTML)
+
+	var chunks []string
+	for i, b := range p.bubblesHTML {
+		if i == 0 && prefixHTML != "" {
+			b = joinNonEmpty(prefixHTML, b)
+		}
+		chunks = append(chunks, splitRespectingRawLimit(b, maxTurnChunkUnits)...)
+	}
+	if len(chunks) == 0 {
+		if tailHTML != "" {
+			return splitRespectingRawLimit(tailHTML, maxTurnChunkUnits)
+		}
+		return []string{"收到。"}
+	}
+	if tailHTML != "" {
+		last := chunks[len(chunks)-1]
+		combined := last + "\n\n" + tailHTML
+		if tghtml.VisibleUTF16Len(combined) <= tghtml.MaxMessageUTF16-64 && utf8.RuneCountInString(combined) <= tghtml.MaxMessageUTF16 {
+			chunks[len(chunks)-1] = combined
+		} else {
+			chunks = append(chunks, splitRespectingRawLimit(tailHTML, maxTurnChunkUnits)...)
+		}
+	}
+	if len(chunks) > 5 {
+		chunks = chunks[:5]
+	}
+	return chunks
+}
+
+func formatTeamSummaryBlock(summary string, steps []workspace.TeamStep) string {
+	summary = strings.TrimSpace(summary)
+	if summary == "" {
+		return ""
+	}
+	header := "<b>" + tghtml.Escape(clip(summary, 200)) + "</b>"
+	if len(steps) == 0 {
+		return tghtml.Blockquote(header)
+	}
+	var lines []string
+	for i, st := range steps {
+		if i >= 8 {
+			lines = append(lines, fmt.Sprintf("<i>… 还有 %d 步，详见观测台</i>", len(steps)-i))
+			break
+		}
+		who := strings.TrimSpace(st.RoleName)
+		if who == "" {
+			who = strings.TrimSpace(st.Role)
+		}
+		if who == "" {
+			who = st.Tool
+		}
+		detail := strings.TrimSpace(st.Summary)
+		if detail == "" {
+			detail = st.Tool
+		}
+		dur := ""
+		if st.DurationMS > 0 {
+			dur = fmt.Sprintf(" <i>(%dms)</i>", st.DurationMS)
+		}
+		errTag := ""
+		if st.Error != "" {
+			errTag = " ⚠️"
+		}
+		round := st.Round
+		if round <= 0 {
+			round = 1
+		}
+		lines = append(lines, fmt.Sprintf("• <code>R%d</code> %s：%s%s%s", round, tghtml.Escape(who), tghtml.Escape(clip(detail, 100)), dur, errTag))
+	}
+	return tghtml.ExpandableBlockquote(header + "\n" + strings.Join(lines, "\n"))
 }
 
 func formatAskBlock(ask *workspace.DeskAsk) string {

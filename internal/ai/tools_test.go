@@ -1,0 +1,435 @@
+package ai
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestMultiTurnToolLoopOpenAIPreservesReasoningAndRunsParallelBatch(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	callNum := 0
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+			t.Errorf("decode request: %v", err)
+			w.WriteHeader(400)
+			return
+		}
+		mu.Lock()
+		bodies = append(bodies, body)
+		callNum++
+		cur := callNum
+		mu.Unlock()
+
+		w.Header().Set("Content-Type", "application/json")
+		if cur == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role":              "assistant",
+						"content":           "我先让司卷翻看原始邮件、让驿使查下 Gmail，稍等～",
+						"reasoning_content": "Need both the original order email and fresh Gmail updates.",
+						"tool_calls": []map[string]any{
+							{
+								"id":                "call_1",
+								"type":              "function",
+								"thought_signature": "sig_gemini_1",
+								"function": map[string]any{
+									"name":      "archivist_read_evidence",
+									"arguments": `{"ref":"M1"}`,
+								},
+							},
+							{
+								"id":                "call_2",
+								"type":              "function",
+								"thought_signature": "sig_gemini_2",
+								"function": map[string]any{
+									"name":      "scout_check_gmail",
+									"arguments": `{"query":"order","sync_now":true}`,
+								},
+							},
+						},
+					},
+				}},
+				"usage": map[string]any{"prompt_tokens": 100, "completion_tokens": 40},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message": map[string]any{
+					"role":    "assistant",
+					"content": `{"reply":"查到了，你的新订单昨天已由 DHL 发出。"}`,
+				},
+			}},
+			"usage": map[string]any{"prompt_tokens": 180, "completion_tokens": 25},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "gemini",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "gemini-2.5-pro",
+				CostMode: "free",
+			}},
+		},
+	}
+
+	var inflight atomic.Int32
+	var maxConcurrent atomic.Int32
+	var progressMu sync.Mutex
+	var progressEvents []ToolProgress
+
+	mode := GenerationMode{
+		Tools: []ToolDef{
+			{Name: "archivist_read_evidence", Description: "read evidence"},
+			{Name: "scout_check_gmail", Description: "check gmail"},
+		},
+		MaxRounds: 5,
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			cur := inflight.Add(1)
+			for {
+				prev := maxConcurrent.Load()
+				if cur <= prev || maxConcurrent.CompareAndSwap(prev, cur) {
+					break
+				}
+			}
+			time.Sleep(40 * time.Millisecond)
+			inflight.Add(-1)
+			if call.Name == "archivist_read_evidence" {
+				return `{"body":"Item: widget accessory"}`, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "翻看 1 份原文", Count: 1}
+			}
+			return `{"messages":1}`, ToolTrace{Role: "scout", Tool: call.Name, Summary: "实时拉取 Gmail 新入库 1 封", Count: 1}
+		},
+		OnProgress: func(p ToolProgress) {
+			progressMu.Lock()
+			progressEvents = append(progressEvents, p)
+			progressMu.Unlock()
+		},
+	}
+
+	p, _ := reg.Get("gemini")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查下我的新订单", mode)
+	if err != nil {
+		t.Fatalf("GenerateProvider failed: %v", err)
+	}
+	if !strings.Contains(res.Text, "DHL") {
+		t.Fatalf("unexpected final text: %q", res.Text)
+	}
+	if len(res.ToolTraces) != 2 || res.ToolTraces[0].Tool != "archivist_read_evidence" || res.ToolTraces[1].Tool != "scout_check_gmail" {
+		t.Fatalf("expected deterministic ordered traces, got %+v", res.ToolTraces)
+	}
+	if maxConcurrent.Load() < 2 {
+		t.Fatalf("expected parallel execution within round, maxConcurrent=%d", maxConcurrent.Load())
+	}
+	if len(progressEvents) != 2 || progressEvents[0].Phase != "calling" || !strings.Contains(progressEvents[0].Preamble, "司卷") || progressEvents[1].Phase != "done" {
+		t.Fatalf("unexpected progress events: %+v", progressEvents)
+	}
+	if res.InputTokens != 280 || res.OutputTokens != 65 {
+		t.Fatalf("expected summed usage tokens 280/65, got %d/%d", res.InputTokens, res.OutputTokens)
+	}
+	// Verify round 2 echoed reasoning_content and thought_signature verbatim.
+	rawSecond, _ := json.Marshal(bodies[1])
+	if !strings.Contains(string(rawSecond), "sig_gemini_1") || !strings.Contains(string(rawSecond), "Need both the original order email") {
+		t.Fatalf("round 2 dropped reasoning_content or thought_signature: %s", string(rawSecond))
+	}
+}
+
+func TestMultiTurnToolLoopResponsesPreservesReasoningItems(t *testing.T) {
+	var secondReq string
+	callNum := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := json.Marshal(r.URL.Path)
+		_ = raw
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		callNum++
+		if callNum == 2 {
+			b, _ := json.Marshal(body)
+			secondReq = string(b)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if callNum == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"output": []map[string]any{
+					{"type": "reasoning", "id": "rs_123", "encrypted_content": "enc_xyz"},
+					{"type": "function_call", "call_id": "fc_1", "name": "archivist_search_sources", "arguments": `{"query":"widget"}`},
+				},
+				"usage": map[string]any{"input_tokens": 50, "output_tokens": 20},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"output": []map[string]any{
+				{"type": "message", "content": []map[string]any{{"type": "output_text", "text": "已找到相关订单邮件。"}}},
+			},
+			"usage": map[string]any{"input_tokens": 90, "output_tokens": 15},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "resp",
+				Protocol: "responses",
+				BaseURL:  srv.URL,
+				Model:    "gpt-5",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("resp")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "找邮件", GenerationMode{
+		Tools: []ToolDef{{Name: "archivist_search_sources", Description: "search sources"}},
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			return `{"hits":1}`, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "全文搜到 1 份", Count: 1}
+		},
+	})
+	if err != nil {
+		t.Fatalf("responses tool loop failed: %v", err)
+	}
+	if res.Text != "已找到相关订单邮件。" || len(res.ToolTraces) != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if !strings.Contains(secondReq, "enc_xyz") || !strings.Contains(secondReq, "function_call_output") {
+		t.Fatalf("responses round 2 did not preserve reasoning item or output: %s", secondReq)
+	}
+}
+
+func TestMultiTurnToolLoopAnthropicPreservesThinkingAndCacheControl(t *testing.T) {
+	var secondReq string
+	callNum := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		callNum++
+		if callNum == 2 {
+			b, _ := json.Marshal(body)
+			secondReq = string(b)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if callNum == 1 {
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"stop_reason": "tool_use",
+				"content": []map[string]any{
+					{"type": "thinking", "thinking": "Check schedule first.", "signature": "sig_claude_1"},
+					{"type": "text", "text": "我让度支查一下你这周日程"},
+					{"type": "tool_use", "id": "tu_1", "name": "butler_check_schedule", "input": map[string]any{"from": "2026-12-10"}},
+				},
+				"usage": map[string]any{"input_tokens": 60, "output_tokens": 25},
+			})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"stop_reason": "end_turn",
+			"content": []map[string]any{
+				{"type": "text", "text": "这周日程已核对完毕。"},
+			},
+			"usage": map[string]any{"input_tokens": 110, "output_tokens": 20},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "claude",
+				Protocol: "anthropic",
+				BaseURL:  srv.URL,
+				Model:    "claude-sonnet-4-5",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("claude")
+	staticPrefix := strings.Repeat("stable-context-block ", 60)
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", staticPrefix+"\ndynamic-part", GenerationMode{
+		CachePrefixBytes: len(staticPrefix),
+		Tools:            []ToolDef{{Name: "butler_check_schedule", Description: "schedule"}},
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			return `{"conflicts":0}`, ToolTrace{Role: "butler", Tool: call.Name, Summary: "核对日程无冲突"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("anthropic tool loop failed: %v", err)
+	}
+	if res.Text != "这周日程已核对完毕。" || len(res.ToolTraces) != 1 {
+		t.Fatalf("unexpected result: %+v", res)
+	}
+	if !strings.Contains(secondReq, "sig_claude_1") || !strings.Contains(secondReq, "cache_control") || !strings.Contains(secondReq, "tool_result") {
+		t.Fatalf("anthropic round 2 missing thinking signature, cache_control, or tool_result: %s", secondReq)
+	}
+}
+
+func TestMultiTurnToolLoopStopsDuplicateCallStagnation(t *testing.T) {
+	calls := 0
+	var finalHadTools bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if _, hasTools := body["tools"]; !hasTools {
+			finalHadTools = false
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": "已收尾作答。"},
+				}},
+			})
+			return
+		}
+		finalHadTools = true
+		// Keep requesting the exact same tool call repeatedly to trigger stagnation guard.
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "tool_calls",
+				"message": map[string]any{
+					"role": "assistant",
+					"tool_calls": []map[string]any{{
+						"id":       "dup",
+						"type":     "function",
+						"function": map[string]any{"name": "archivist_search_memories", "arguments": `{"query":"same"}`},
+					}},
+				},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	execCount := 0
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "oai",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "gpt-test",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("oai")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查一下", GenerationMode{
+		MaxRounds: 10,
+		Tools:     []ToolDef{{Name: "archivist_search_memories", Description: "search"}},
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			execCount++
+			return `{"hits":0}`, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "未命中"}
+		},
+	})
+	if err != nil {
+		t.Fatalf("stagnation wrapup failed: %v", err)
+	}
+	if res.Text != "已收尾作答。" {
+		t.Fatalf("unexpected final text: %q", res.Text)
+	}
+	if execCount != 1 {
+		t.Fatalf("expected duplicate tool call to be suppressed after first run, executed %d times", execCount)
+	}
+	if calls >= 6 {
+		t.Fatalf("expected stagnation breaker to stop loop well before MaxRounds=10, got %d model calls", calls)
+	}
+	if finalHadTools {
+		t.Fatalf("expected finalization call to omit tools")
+	}
+}
+
+func TestMultiTurnToolLoopFallsBackOnRoundZeroUnsupportedHTTP400(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls++
+		w.Header().Set("Content-Type", "application/json")
+		if _, hasTools := body["tools"]; hasTools {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"tools not supported by this model"}}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "stop",
+				"message":       map[string]any{"role": "assistant", "content": "已降级普通回答。"},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "legacy",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "legacy-chat",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("legacy")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "你好", GenerationMode{
+		Tools: []ToolDef{{Name: "archivist_read_evidence", Description: "read"}},
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			return `{}`, ToolTrace{Tool: call.Name}
+		},
+	})
+	if err != nil {
+		t.Fatalf("expected HTTP 400 fallback to succeed, got %v", err)
+	}
+	if res.Text != "已降级普通回答。" || calls != 2 {
+		t.Fatalf("unexpected fallback result: text=%q calls=%d", res.Text, calls)
+	}
+}
+
+func TestEmptyProviderResponseReportsFinishReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []map[string]any{{
+				"finish_reason": "content_filter",
+				"message":       map[string]any{"role": "assistant", "content": ""},
+			}},
+		})
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "filtered",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "filter-test",
+				CostMode: "free",
+			}},
+		},
+	}
+	p, _ := reg.Get("filtered")
+	_, err := reg.GenerateProvider(context.Background(), p, "sys", "test", GenerationMode{})
+	if err == nil || !strings.Contains(err.Error(), "finish_reason=content_filter") {
+		t.Fatalf("expected finish_reason=content_filter diagnostic, got %v", err)
+	}
+}

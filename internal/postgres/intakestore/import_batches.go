@@ -333,6 +333,7 @@ func (s *Intake) processArchiveImport(ctx context.Context, j worker.Job, title s
 	if err = s.pendingArchive(ctx, scope, namespace, j.Record, archive); err != nil {
 		return err
 	}
+	s.ingestArchiveMedia(ctx, scope, j.Record.ID, archive)
 	completed := total - archive.Len()
 	next := 0
 	for {
@@ -438,6 +439,41 @@ func (s *Intake) processArchiveImport(ctx context.Context, j worker.Job, title s
 		})
 		if err != nil || stopped {
 			return err
+		}
+	}
+}
+
+func (s *Intake) ingestArchiveMedia(ctx context.Context, scope memory.Scope, archiveID memory.ID, archive *connectors.Archive) {
+	media := archive.Media()
+	if len(media) == 0 || s.Blobs == nil {
+		return
+	}
+	for _, m := range media {
+		if ctx.Err() != nil {
+			return
+		}
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 40*time.Second {
+			return
+		}
+		rc, err := archive.OpenMedia(m.ZipPath)
+		if err != nil {
+			continue
+		}
+		extID := fmt.Sprintf("%s:%s", string(archiveID), m.ZipPath)
+		if len(extID) > 512 {
+			sum := sha256.Sum256([]byte(extID))
+			extID = fmt.Sprintf("%s:%s", string(archiveID), hex.EncodeToString(sum[:]))
+		}
+		_, ingErr := s.IngestAttachment(ctx, scope, memory.IngestRequest{
+			Connector:       "archive-attachment",
+			ExternalID:      extID,
+			ExternalVersion: "1",
+			Title:           m.Name,
+			MediaType:       m.MediaType,
+		}, rc)
+		_ = rc.Close()
+		if ingErr != nil {
+			slog.WarnContext(ctx, "archive media ingest skipped", "stage", "import_media", "error_type", "media_ingest_failed")
 		}
 	}
 }

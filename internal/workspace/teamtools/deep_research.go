@@ -62,8 +62,8 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 		question = strings.Join(queries, " ")
 	}
 
-	memories, sources, groupName := s.collectDeepResearchArchive(ctx, queries, args.Group, includeSources, args.IncludeRetired)
-	totalHits := len(memories) + len(sources)
+	memories, sources, scanHeaders, channelCounts, totalScanned, groupName := s.collectDeepResearchArchive(ctx, queries, args.Group, includeSources, args.IncludeRetired)
+	totalHits := len(memories) + len(sources) + len(scanHeaders)
 	if totalHits == 0 {
 		trace.Count = 0
 		trace.Summary = "司卷深查档案未命中（0 条）"
@@ -76,18 +76,28 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 		}), trace
 	}
 
-	citations := make([]string, 0, totalHits)
+	citations := make([]string, 0, len(memories)+len(sources)+len(scanHeaders))
+	seenCite := map[string]bool{}
+	addCite := func(a string) {
+		if a != "" && !seenCite[a] {
+			seenCite[a] = true
+			citations = append(citations, a)
+		}
+	}
 	for _, rm := range memories {
-		citations = append(citations, rm.alias)
+		addCite(rm.alias)
 	}
 	for _, rs := range sources {
-		citations = append(citations, rs.alias)
+		addCite(rs.alias)
+	}
+	for _, sh := range scanHeaders {
+		addCite(sh.alias)
 	}
 
 	// Offload bulky evidence reading & synthesis to the archivist specialist model.
-	if report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, groupName, memories, sources); ok {
+	if report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, groupName, memories, sources, scanHeaders, channelCounts, totalScanned); ok {
 		trace.Count = totalHits
-		trace.Summary = fmt.Sprintf("%s(%s)深查 %d 条记忆·%d 份原件并完成研判", displayName, modelName, len(memories), len(sources))
+		trace.Summary = fmt.Sprintf("%s(%s)深查 %d 条记忆·%d 份原件（全库盘点 %d 份）并完成研判", displayName, modelName, len(memories), len(sources), max(totalScanned, len(sources)))
 		return marshalToolJSON(map[string]any{
 			"notice":          untrustedDataNotice,
 			"specialist":      displayName,
@@ -95,8 +105,10 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 			"model":           modelName,
 			"memoriesChecked": len(memories),
 			"sourcesChecked":  len(sources),
+			"totalScanned":    max(totalScanned, len(sources)),
+			"channelCoverage": channelCounts,
 			"citations":       citations,
-			"report":          clipRunes(report, 1800),
+			"report":          clipRunes(report, 2200),
 		}), trace
 	}
 
@@ -158,10 +170,18 @@ func dedupeQueries(raw []string, fallback string, maxCount int) []string {
 	return out
 }
 
-func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []string, rawGroup string, includeSources, includeRetired bool) ([]retrievedMemory, []retrievedSource, string) {
+type scannedHeader struct {
+	alias       string
+	src         SourceDetail
+	matched     string
+	likelyPromo bool
+}
+
+func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []string, rawGroup string, includeSources, includeRetired bool) ([]retrievedMemory, []retrievedSource, []scannedHeader, map[string]int, int, string) {
 	const (
 		maxMemories = 24
 		maxSources  = 10
+		maxHeaders  = 32
 	)
 	seenMem := map[string]bool{}
 	memories := make([]retrievedMemory, 0, maxMemories)
@@ -189,6 +209,28 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 		sources = append(sources, retrievedSource{alias: alias, src: src, matched: matched})
 	}
 
+	seenHeader := map[string]bool{}
+	scanHeaders := make([]scannedHeader, 0, maxHeaders)
+	channelCounts := map[string]int{}
+	totalScanned := 0
+	addHeader := func(src SourceDetail, matched string) {
+		if src.ID == "" || len(scanHeaders) >= maxHeaders {
+			return
+		}
+		key := fmt.Sprintf("%s@%d", src.ID, src.Version)
+		if seenHeader[key] {
+			return
+		}
+		seenHeader[key] = true
+		alias := s.registerSource(src)
+		scanHeaders = append(scanHeaders, scannedHeader{
+			alias:       alias,
+			src:         src,
+			matched:     matched,
+			likelyPromo: isLikelyPromotional(src),
+		})
+	}
+
 	groupKey, groupName := "", ""
 	if strings.TrimSpace(rawGroup) != "" {
 		if gk, gn, ok := s.resolveGroup(rawGroup); ok {
@@ -197,6 +239,28 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 				for _, m := range gm {
 					addMemory(m)
 				}
+			}
+		}
+	}
+
+	// Run one combined high-breadth inventory scan across all query keywords to get
+	// exact per-channel coverage counts and up to 32 deduped headers (separating promo noise).
+	if includeSources && len(queries) > 0 {
+		combinedQ := strings.Join(queries, " ")
+		if scanRes, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "", "", "", maxHeaders); err == nil {
+			totalScanned = scanRes.TotalMatched
+			for conn, cnt := range scanRes.ByConnector {
+				channelCounts[connectorDisplayName(conn)] = cnt
+			}
+			for _, hit := range scanRes.Items {
+				addHeader(hit.SourceDetail, combinedQ)
+			}
+		}
+		// Also explicitly check uploaded screenshots/PDFs/attachments so multimodal clues are never missed.
+		if fileScan, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "files", "", "", 10); err == nil {
+			for _, hit := range fileScan.Items {
+				addHeader(hit.SourceDetail, combinedQ)
+				addSource(hit.SourceDetail, combinedQ)
 			}
 		}
 	}
@@ -265,10 +329,10 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 		}
 	}
 
-	return memories, sources, groupName
+	return memories, sources, scanHeaders, channelCounts, totalScanned, groupName
 }
 
-func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, groupName string, memories []retrievedMemory, sources []retrievedSource) (report, modelName, displayName string, ok bool) {
+func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, groupName string, memories []retrievedMemory, sources []retrievedSource, scanHeaders []scannedHeader, channelCounts map[string]int, totalScanned int) (report, modelName, displayName string, ok bool) {
 	if s.cfg.Deps.Gateway == nil || !s.cfg.AllowConsult {
 		return "", "", "", false
 	}
@@ -320,11 +384,39 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, gr
 			}
 		}
 	}
+	if len(channelCounts) > 0 {
+		fmt.Fprintf(&promptBuf, "\n【全库渠道覆盖盘点】（总命中 %d 份）：", totalScanned)
+		first := true
+		for ch, cnt := range channelCounts {
+			if !first {
+				promptBuf.WriteString("、")
+			}
+			first = false
+			fmt.Fprintf(&promptBuf, "%s %d 份", ch, cnt)
+		}
+		promptBuf.WriteString("\n")
+	}
+	if len(scanHeaders) > 0 {
+		promptBuf.WriteString("\n【跨源目录清点（用于去重统计、排噪与溯源）】\n")
+		for _, sh := range scanHeaders {
+			at := sh.src.RecordedAt
+			if sh.src.ExpressedAt != nil {
+				at = *sh.src.ExpressedAt
+			}
+			promoTag := ""
+			if sh.likelyPromo {
+				promoTag = " | 疑似促销/推广"
+			}
+			snip, _ := formatSourceBody(sh.src.Body, sh.matched, 120)
+			fmt.Fprintf(&promptBuf, "- [%s | %s | %s%s | 标题:%s] %s\n",
+				sh.alias, connectorDisplayName(sh.src.Connector), s.formatDate(at), promoTag, clipRunes(sh.src.Title, 60), snip)
+		}
+	}
 	if len(sources) > 0 {
 		promptBuf.WriteString("\n【原始资料正文片段】\n")
-		perSourceRunes := 1300
+		perSourceRunes := 1200
 		if len(sources) <= 4 {
-			perSourceRunes = 2000
+			perSourceRunes = 1800
 		}
 		for _, rs := range sources {
 			at := rs.src.RecordedAt
@@ -332,10 +424,10 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, gr
 				at = *rs.src.ExpressedAt
 			}
 			body, _ := formatSourceBody(rs.src.Body, rs.matched, perSourceRunes)
-			fmt.Fprintf(&promptBuf, "\n[%s | %s | %s | %s]\n%s\n", rs.alias, rs.src.Connector, s.formatDate(at), clipRunes(rs.src.Title, 80), body)
+			fmt.Fprintf(&promptBuf, "\n[%s | %s | %s | %s]\n%s\n", rs.alias, connectorDisplayName(rs.src.Connector), s.formatDate(at), clipRunes(rs.src.Title, 80), body)
 		}
 	}
-	promptBuf.WriteString("\n请基于以上资料直接给出结构清晰、完全忠于原件的查证结论（不超过 500 字）：列出每条具体事实（日期、地点/航线、订单号、商品明细、金额或状态）并标注对应 [M*]/[S*] 编号；如果资料里存在缺口或不确定项，明确指出缺口，绝不编造。")
+	promptBuf.WriteString("\n请基于以上全库资料，给出条理极清晰、完全忠于原件的专业查证报告（不超过 650 字），包含四部分：\n1. 直接结论：若能按日期/航段/订单号去重统计则给确切数字与排名；若缺少完整清单则明确说明无法精确统计，绝不编造；\n2. 高价值关联事实：汇总年份分段、历史累计数字/里程碑、提到过的其他实体与精确日期，全部标注对应 [M*]/[S*] 编号及来源文件名/标题；\n3. 渠道核查与排噪说明：说明查了哪些渠道，主动指出哪些属于「疑似促销/推广」邮件不能充当真实记录；\n4. 缺口与补齐建议：精准指出缺少哪类外部数据（如某 App 导出记录、CSV、个人主页链接或特定截图），便于前台向主人建议。")
 
 	modelInput := clipRunes(promptBuf.String(), DeepResearchPromptRunes)
 

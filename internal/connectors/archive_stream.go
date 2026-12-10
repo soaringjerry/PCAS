@@ -54,6 +54,15 @@ func (e *ArchiveError) Message() string {
 }
 func archiveError(code string) error { return &ArchiveError{Code: code} }
 
+// ArchiveMedia describes one valid embedded image or PDF inside a ZIP archive
+// (such as ChatGPT Library screenshots) that can be ingested through attachment OCR.
+type ArchiveMedia struct {
+	ZipPath   string `json:"zipPath"`
+	Name      string `json:"name"`
+	MediaType string `json:"mediaType"`
+	Size      int64  `json:"size"`
+}
+
 // ArchivePreview describes the entire input; LeftOut accounts for the messages
 // outside the newest-record selection. The normalized spool is temporary only.
 type ArchivePreview struct {
@@ -61,6 +70,7 @@ type ArchivePreview struct {
 	Conversations   int        `json:"conversations"`
 	Messages        int        `json:"messages"`
 	FromUser        int        `json:"fromUser"`
+	Attachments     int        `json:"attachments,omitempty"`
 	Earliest        *time.Time `json:"earliest"`
 	Latest          *time.Time `json:"latest"`
 	AlreadyImported int        `json:"alreadyImported"`
@@ -94,12 +104,63 @@ func olderEntry(a, b archiveEntry) bool {
 }
 
 type Archive struct {
-	Preview  ArchivePreview
-	Hash     string
-	original *os.File
-	spool    *os.File
-	entries  entryHeap
-	offset   int64
+	Preview      ArchivePreview
+	Hash         string
+	original     *os.File
+	originalSize int64
+	spool        *os.File
+	entries      entryHeap
+	media        []ArchiveMedia
+	offset       int64
+}
+
+// Media returns valid embedded images/PDFs discovered inside a ZIP archive.
+func (a *Archive) Media() []ArchiveMedia {
+	if a == nil || len(a.media) == 0 {
+		return nil
+	}
+	out := make([]ArchiveMedia, len(a.media))
+	copy(out, a.media)
+	return out
+}
+
+// OpenMedia streams one embedded media entry from the spooled ZIP archive.
+func (a *Archive) OpenMedia(zipPath string) (io.ReadCloser, error) {
+	if a == nil || a.original == nil || a.originalSize <= 0 {
+		return nil, archiveError("invalid_zip")
+	}
+	z, err := zip.NewReader(a.original, a.originalSize)
+	if err != nil {
+		return nil, archiveError("invalid_zip")
+	}
+	for _, f := range z.File {
+		if f.Name == zipPath {
+			return f.Open()
+		}
+	}
+	return nil, os.ErrNotExist
+}
+
+func sniffArchiveMediaType(ext string, header []byte) string {
+	switch ext {
+	case ".png":
+		if len(header) >= 8 && bytes.Equal(header[:8], []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}) {
+			return "image/png"
+		}
+	case ".jpg", ".jpeg":
+		if len(header) >= 3 && header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff {
+			return "image/jpeg"
+		}
+	case ".webp":
+		if len(header) >= 12 && bytes.Equal(header[:4], []byte("RIFF")) && bytes.Equal(header[8:12], []byte("WEBP")) {
+			return "image/webp"
+		}
+	case ".pdf":
+		if len(header) >= 5 && bytes.Equal(header[:5], []byte("%PDF-")) {
+			return "application/pdf"
+		}
+	}
+	return ""
 }
 
 func (a *Archive) Close() {
@@ -212,19 +273,44 @@ func OpenArchive(ctx context.Context, name string, input io.Reader) (_ *Archive,
 	if err != nil {
 		return nil, err
 	}
+	a.originalSize = size
 	remaining = MaxArchiveBytes
 	if strings.EqualFold(filepath.Ext(name), ".zip") {
 		z, e := zip.NewReader(a.original, size)
 		if e != nil {
 			return nil, archiveError("invalid_zip")
 		}
+		const maxArchiveMediaFiles = 200
+		const maxArchiveMediaBytes = 20 << 20
 		for _, f := range z.File {
 			if f.FileInfo().IsDir() {
 				continue
 			}
+			baseName := filepath.Base(strings.ReplaceAll(f.Name, `\`, "/"))
+			if strings.HasPrefix(baseName, "._") || strings.Contains(f.Name, "__MACOSX/") {
+				continue
+			}
 			ext := strings.ToLower(filepath.Ext(f.Name))
-			if !isConversationFile(f.Name) && ext != ".txt" && ext != ".md" && ext != ".jsonl" && ext != ".ndjson" {
-				a.Preview.Gaps = appendGap(a.Preview.Gaps, "已跳过归档中的非对话文件："+filepath.Base(f.Name))
+			if !isConversationFile(f.Name) && ext != ".txt" && ext != ".md" && ext != ".csv" && ext != ".jsonl" && ext != ".ndjson" {
+				if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".webp" || ext == ".pdf") &&
+					f.UncompressedSize64 >= 16 && f.UncompressedSize64 <= maxArchiveMediaBytes && len(a.media) < maxArchiveMediaFiles {
+					if rc, openErr := f.Open(); openErr == nil {
+						var hdr [16]byte
+						n, _ := io.ReadFull(rc, hdr[:])
+						_ = rc.Close()
+						if mediaType := sniffArchiveMediaType(ext, hdr[:n]); mediaType != "" {
+							a.media = append(a.media, ArchiveMedia{
+								ZipPath:   f.Name,
+								Name:      baseName,
+								MediaType: mediaType,
+								Size:      int64(f.UncompressedSize64),
+							})
+							a.Preview.Attachments++
+							continue
+						}
+					}
+				}
+				a.Preview.Gaps = appendGap(a.Preview.Gaps, "已跳过归档中的非对话文件："+baseName)
 				continue
 			}
 			if f.UncompressedSize64 > uint64(max(remaining, 0)) {
@@ -314,7 +400,7 @@ func jsonArchiveError(err error) error {
 }
 func (a *Archive) decode(ctx context.Context, name string, r io.Reader) error {
 	ext := strings.ToLower(filepath.Ext(name))
-	if ext == ".txt" || ext == ".md" || ext == ".eml" || ext == ".ics" || ext == ".srt" || ext == ".vtt" {
+	if ext == ".txt" || ext == ".md" || ext == ".csv" || ext == ".eml" || ext == ".ics" || ext == ".srt" || ext == ".vtt" {
 		limit := int64((1 << 20) + 1)
 		if ext == ".eml" || ext == ".ics" {
 			limit = (8 << 20) + 1

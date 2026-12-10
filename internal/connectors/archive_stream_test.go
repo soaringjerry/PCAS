@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 )
@@ -294,5 +295,70 @@ func TestStreamArchiveFilterPreservesOrderAcrossIdentityChunks(t *testing.T) {
 		if r.ExpressedAt.Unix() != int64(1400-2*i) {
 			t.Fatal("filter changed selection order", i, r)
 		}
+	}
+}
+
+func TestOpenArchiveCapturesValidZIPMediaCSVAndChatGPTAttachmentNames(t *testing.T) {
+	// Minimal valid 20-byte PNG header + payload.
+	pngBytes := append([]byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}, []byte("IHDR-synthetic-png-data")...)
+	convJSON := `[{"id":"c-flight","title":"飞行记录","current_node":"u1","mapping":{"u1":{"parent":null,"message":{"id":"u1","author":{"role":"user"},"create_time":1754478739,"metadata":{"attachments":[{"name":"image(20260806-111219).png","mime_type":"image/png"}]},"content":{"parts":["看下我的主页截图",{"asset_pointer":"file-service://file-abc"}]}}}}}]`
+	csvData := "Date,Airline,Flight,From,To\n2024-05-01,Loong Air,GJ8888,HGH,CTU\n"
+
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	addEntry := func(name string, payload []byte) {
+		w, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(payload); err != nil {
+			t.Fatal(err)
+		}
+	}
+	addEntry("conversations.json", []byte(convJSON))
+	addEntry("image(20260806-111219).png", pngBytes)
+	addEntry("flighty_export.csv", []byte(csvData))
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a, err := OpenArchive(context.Background(), "chatgpt-export.zip", bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatalf("OpenArchive: %v", err)
+	}
+	defer a.Close()
+
+	if a.Preview.Attachments != 1 || len(a.Media()) != 1 {
+		t.Fatalf("expected 1 valid PNG media captured, got preview=%+v media=%+v", a.Preview, a.Media())
+	}
+	m := a.Media()[0]
+	if m.Name != "image(20260806-111219).png" || m.MediaType != "image/png" {
+		t.Fatalf("unexpected archive media entry: %+v", m)
+	}
+	rc, err := a.OpenMedia(m.ZipPath)
+	if err != nil {
+		t.Fatalf("OpenMedia: %v", err)
+	}
+	gotPNG, _ := io.ReadAll(rc)
+	_ = rc.Close()
+	if !bytes.Equal(gotPNG, pngBytes) {
+		t.Fatalf("OpenMedia bytes mismatch")
+	}
+
+	recs, err := a.Records(0, a.Len())
+	if err != nil {
+		t.Fatalf("Records: %v", err)
+	}
+	var sawCSV, sawAttName bool
+	for _, r := range recs {
+		if strings.Contains(r.Text, "Loong Air") && r.Title == "flighty_export.csv" {
+			sawCSV = true
+		}
+		if strings.Contains(r.Text, "[附件：image(20260806-111219).png]") {
+			sawAttName = true
+		}
+	}
+	if !sawCSV || !sawAttName {
+		t.Fatalf("expected CSV record and preserved ChatGPT attachment filename, got sawCSV=%v sawAttName=%v recs=%+v", sawCSV, sawAttName, recs)
 	}
 }

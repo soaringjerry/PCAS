@@ -4,9 +4,11 @@ import (
 	"context"
 	"fmt"
 	"html"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
 	"regexp"
 	"strings"
@@ -16,6 +18,7 @@ import (
 var (
 	scriptStyleBlockRe = regexp.MustCompile(`(?is)<(script|style)[^>]*>.*?</(script|style)>`)
 	blockBreakTagRe    = regexp.MustCompile(`(?i)</?(br|p|div|li|tr|h[1-6]|blockquote)\b[^>]*>`)
+	htmlTitleTagRe     = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 )
 
 // stripHTMLClean removes <script>/<style> blocks, turns block tags into newlines,
@@ -155,6 +158,109 @@ func safeHTTPClient(timeout time.Duration) *http.Client {
 			return http.ErrUseLastResponse
 		},
 	}
+}
+
+// PublicWebpage holds sanitized plain-text content read from a public HTTP(S) page.
+type PublicWebpage struct {
+	URL       string
+	FinalURL  string
+	Title     string
+	Text      string
+	Truncated bool
+}
+
+// FetchPublicWebpage fetches one public HTTP(S) webpage through PCAS's SSRF-hardened
+// transport (blocking loopback, RFC1918 private, link-local, CGNAT, and cloud metadata
+// IPs across DNS and up to 3 redirects) and returns clean plain text.
+func FetchPublicWebpage(ctx context.Context, rawURL string, maxRunes int) (PublicWebpage, error) {
+	if maxRunes <= 0 {
+		maxRunes = 4800
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return PublicWebpage{}, fmt.Errorf("invalid_url")
+	}
+	scheme := strings.ToLower(parsed.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return PublicWebpage{}, fmt.Errorf("unsupported_scheme")
+	}
+	if isBlockedHostLiteral(parsed.Hostname()) {
+		return PublicWebpage{}, fmt.Errorf("blocked_remote_host")
+	}
+
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = safeDialContext
+	client := &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: tr,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 3 {
+				return fmt.Errorf("too_many_redirects")
+			}
+			s := strings.ToLower(req.URL.Scheme)
+			if (s != "http" && s != "https") || req.URL.User != nil || isBlockedHostLiteral(req.URL.Hostname()) {
+				return fmt.Errorf("blocked_redirect")
+			}
+			return nil
+		},
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, parsed.String(), nil)
+	if err != nil {
+		return PublicWebpage{}, err
+	}
+	req.Header.Set("User-Agent", "PCAS-WebReader/1.0 (+public-read-only)")
+	req.Header.Set("Accept", "text/html,text/plain,text/markdown,application/xhtml+xml;q=0.9,*/*;q=0.1")
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return PublicWebpage{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return PublicWebpage{}, fmt.Errorf("http_%d", resp.StatusCode)
+	}
+	ct := strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type")))
+	if ct != "" && !strings.Contains(ct, "text/") && !strings.Contains(ct, "html") && !strings.Contains(ct, "json") && !strings.Contains(ct, "xml") {
+		return PublicWebpage{}, fmt.Errorf("unsupported_content_type")
+	}
+
+	const maxBytes = 512 << 10
+	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, maxBytes+1))
+	if err != nil {
+		return PublicWebpage{}, err
+	}
+	truncated := len(bodyBytes) > maxBytes
+	if truncated {
+		bodyBytes = bodyBytes[:maxBytes]
+	}
+	raw := string(bodyBytes)
+	title := ""
+	if m := htmlTitleTagRe.FindStringSubmatch(raw); len(m) == 2 {
+		title = strings.TrimSpace(html.UnescapeString(spaceCollapseRe.ReplaceAllString(m[1], " ")))
+	}
+	text := raw
+	if ct == "" || strings.Contains(ct, "html") || strings.Contains(ct, "xml") {
+		text = stripHTMLClean(raw)
+	} else {
+		text = strings.TrimSpace(raw)
+	}
+	runes := []rune(text)
+	if len(runes) > maxRunes {
+		text = string(runes[:maxRunes])
+		truncated = true
+	}
+	finalURL := parsed.String()
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL.String()
+	}
+	return PublicWebpage{
+		URL:       parsed.String(),
+		FinalURL:  finalURL,
+		Title:     title,
+		Text:      text,
+		Truncated: truncated,
+	}, nil
 }
 
 // pollHTTPClient applies full SSRF protection by default, while allowing self-hosted

@@ -38,16 +38,29 @@ type DeskCard struct {
 	Title string `json:"title,omitempty"`
 	Items any    `json:"items"`
 }
+type TeamStep struct {
+	Round      int    `json:"round"`
+	Role       string `json:"role,omitempty"`
+	RoleName   string `json:"roleName,omitempty"`
+	Tool       string `json:"tool"`
+	Summary    string `json:"summary,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
 type SecretaryTurn struct {
-	Outdated  bool          `json:"outdated,omitempty"`
-	ID        string        `json:"id"`
-	Text      string        `json:"text"`
-	Reply     string        `json:"reply"`
-	Cards     []DeskCard    `json:"cards"`
-	Receipts  []DeskReceipt `json:"receipts"`
-	Ask       *DeskAsk      `json:"ask"`
-	Agent     string        `json:"agent"`
-	CreatedAt string        `json:"createdAt"`
+	Outdated    bool          `json:"outdated,omitempty"`
+	ID          string        `json:"id"`
+	Text        string        `json:"text"`
+	Reply       string        `json:"reply"`
+	Bubbles     []string      `json:"bubbles,omitempty"`
+	TeamSummary string        `json:"teamSummary,omitempty"`
+	TeamSteps   []TeamStep    `json:"teamSteps,omitempty"`
+	Cards       []DeskCard    `json:"cards"`
+	Receipts    []DeskReceipt `json:"receipts"`
+	Ask         *DeskAsk      `json:"ask"`
+	Agent       string        `json:"agent"`
+	CreatedAt   string        `json:"createdAt"`
 }
 type DeskTurnResponse struct {
 	ConversationID string        `json:"conversationId"`

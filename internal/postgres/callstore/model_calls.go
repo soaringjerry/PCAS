@@ -457,7 +457,7 @@ func (a Journal) saveBackgroundTx(persist context.Context, tx pgx.Tx, request mo
 	if errDetail == "" {
 		errDetail = saved.CallErrorCode
 	}
-	return savePayloadOutcomeTx(persist, tx, request.OwnerID, saved.InvocationID, saved.Output, errDetail, saved.Searches)
+	return savePayloadOutcomeTx(persist, tx, request.OwnerID, saved.InvocationID, saved.Output, errDetail, saved.Searches, saved.ToolTraces...)
 }
 
 func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *modelcall.PaidResult) error {

@@ -108,3 +108,21 @@ func CachePrefix(ctx context.Context) int {
 	n, _ := ctx.Value(cachePrefixKey{}).(int)
 	return n
 }
+
+type progressKey struct{}
+
+// WithProgress attaches a live multi-turn tool progress callback to ctx so
+// channels (Telegram, Web) can display immediate first-round status updates
+// while the agent searches memory, reads sources, or consults teammates.
+func WithProgress(ctx context.Context, fn ai.ToolProgressFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, progressKey{}, fn)
+}
+
+// Progress returns the live tool progress callback attached to ctx, or nil.
+func Progress(ctx context.Context) ai.ToolProgressFunc {
+	fn, _ := ctx.Value(progressKey{}).(ai.ToolProgressFunc)
+	return fn
+}

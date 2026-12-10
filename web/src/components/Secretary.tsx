@@ -6,6 +6,7 @@ import {
   loadConversation,
   splitTitle,
   updateConversation,
+  type DeskProgressResponse,
   type DeskTurn,
   type DeskTurnRequest,
   type DeskTurnResponse,
@@ -144,13 +145,61 @@ function ReceiptRow({ receipt, onEdit }: { receipt: Receipt; onEdit: (title: str
 const CLEARED = ['（内容已删除）', '（这条回答依据的记忆已变更）']
 const OUTDATED_WHY = '这条回答用到的资料后来改过，内容可能过时'
 
+function WaitingStatus({ requestId }: { requestId: string }) {
+  const [progress, setProgress] = useState<DeskProgressResponse | null>(null)
+
+  useEffect(() => {
+    let stopped = false
+    const poll = async () => {
+      try {
+        const res = await api<DeskProgressResponse>(`/v1/desk/progress/${encodeURIComponent(requestId)}`)
+        if (!stopped && res && (res.status || (res.steps && res.steps.length > 0))) {
+          setProgress(res)
+        }
+      } catch {
+        // Ignore transient polling errors while the turn request itself is active.
+      }
+    }
+    const first = window.setTimeout(() => void poll(), 700)
+    const timer = window.setInterval(() => void poll(), 1200)
+    return () => {
+      stopped = true
+      window.clearTimeout(first)
+      window.clearInterval(timer)
+    }
+  }, [requestId])
+
+  const statusText = progress?.status?.trim() || '正在想…'
+  const completedSteps = progress?.steps?.length ?? 0
+
+  return (
+    <p className={`sec-status${progress?.status ? ' live' : ''}`} role="status">
+      <span className="sec-live-dot" aria-hidden="true" />
+      <span>{statusText}</span>
+      {completedSteps > 0 && <span className="sec-live-meta">已完成 {completedSteps} 步查证</span>}
+    </p>
+  )
+}
+
 function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolean; onSend: (text: string) => void; onEdit: (title: string) => void }) {
+  const bubbles = (turn.bubbles ?? []).map((b) => b.trim()).filter(Boolean)
+  const hasBubbles = bubbles.length >= 2
   // The model may come back with nothing to say or do; the turn must not look blank.
-  const empty = !turn.reply && !turn.receipts?.length && !turn.ask && !(turn.cards ?? []).some(isKnownCard)
+  const empty = !turn.reply && !hasBubbles && !turn.receipts?.length && !turn.ask && !(turn.cards ?? []).some(isKnownCard)
   return (
     <>
       {empty && <p className="sec-status">没听出要做什么，换个说法试试？</p>}
-      {turn.reply && <p className="sec-reply">{turn.reply}</p>}
+      {hasBubbles ? (
+        <div className="sec-bubbles">
+          {bubbles.map((bubble, i) => (
+            <p key={i} className="sec-reply sec-bubble">
+              {bubble}
+            </p>
+          ))}
+        </div>
+      ) : (
+        turn.reply && <p className="sec-reply">{turn.reply}</p>
+      )}
       {turn.outdated && !CLEARED.includes(turn.reply) && (
         // A quiet note: the answer, its cards and its receipts stay exactly as they were.
         <p className="sec-outdated" title={OUTDATED_WHY}>
@@ -164,6 +213,26 @@ function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolea
             <ReceiptRow key={r.actionId ?? i} receipt={r} onEdit={onEdit} />
           ))}
         </ul>
+      )}
+      {turn.teamSummary && (
+        <details className="sec-team-trace">
+          <summary className="sec-team-summary">{turn.teamSummary}</summary>
+          {turn.teamSteps && turn.teamSteps.length > 0 && (
+            <ul className="sec-team-steps">
+              {turn.teamSteps.map((step, idx) => (
+                <li key={idx} className={`sec-team-step${step.error ? ' has-err' : ''}`}>
+                  <span className="sec-team-round">R{Math.max(step.round || 1, 1)}</span>
+                  <span className="sec-team-role">{step.roleName || step.role || step.tool}</span>
+                  <span className="sec-team-detail">{step.summary || step.tool}</span>
+                  {step.durationMs ? <span className="sec-team-dur">{step.durationMs}ms</span> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+          <Link to="/observe?view=orders" className="sec-team-link">
+            去观测台查看完整调用轨迹 ›
+          </Link>
+        </details>
       )}
       {turn.ask && (
         <div className="sec-ask">
@@ -404,7 +473,7 @@ export function Secretary({
                 <p className="sec-said" title={line.kind === 'turn' ? line.turn.text : line.request.text}>
                   {line.kind === 'turn' ? line.turn.text : line.request.text}
                 </p>
-                {line.kind === 'waiting' && <p className="sec-status">正在想…</p>}
+                {line.kind === 'waiting' && <WaitingStatus requestId={line.request.requestId} />}
                 {line.kind === 'failed' && (
                   <p className="sec-status failed">
                     <span>{line.error}</span>

@@ -96,7 +96,7 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 	return err
 }
 
-func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string) error {
+func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string, toolTraces ...ai.ToolTrace) error {
 	if callID == "" {
 		return nil
 	}
@@ -105,6 +105,9 @@ func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory
 	patch := map[string]any{}
 	if len(searches) > 0 {
 		patch["searches"] = searches
+	}
+	if len(toolTraces) > 0 {
+		patch["toolTraces"] = toolTraces
 	}
 	_, err := tx.Exec(ctx, `UPDATE model_call_payloads
  SET raw_output=$3,

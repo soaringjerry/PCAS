@@ -1,0 +1,392 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
+)
+
+const (
+	// DefaultMaxToolRounds is the default dynamic round ceiling for multi-turn
+	// tool-calling loops (e.g. Secretary & Deputy investigation).
+	DefaultMaxToolRounds = 10
+	// HardMaxToolRounds bounds caller-supplied MaxRounds to prevent runaway loops.
+	HardMaxToolRounds = 12
+	// MaxToolsPerRound caps parallel tool executions in a single model turn.
+	MaxToolsPerRound = 6
+	// toolLoopWrapupMargin stops offering new tools when remaining deadline is
+	// short so the model always gets a finalization turn to deliver its answer.
+	toolLoopWrapupMargin = 18 * time.Second
+)
+
+// ToolDef declares one provider-agnostic function tool exposed to the model.
+type ToolDef struct {
+	Name        string         `json:"name"`
+	Description string         `json:"description"`
+	Parameters  map[string]any `json:"parameters"`
+}
+
+// ToolCall is one concrete function call requested by the model.
+type ToolCall struct {
+	ID        string
+	Name      string
+	Arguments json.RawMessage
+}
+
+// ToolTrace records one executed tool invocation for live progress, compact
+// user collaboration summaries, and Observation Panel auditing.
+type ToolTrace struct {
+	Round      int    `json:"round"`
+	Role       string `json:"role,omitempty"`
+	Tool       string `json:"tool"`
+	Summary    string `json:"summary,omitempty"`
+	Query      string `json:"query,omitempty"`
+	Count      int    `json:"count,omitempty"`
+	DurationMS int64  `json:"durationMs,omitempty"`
+	Error      string `json:"error,omitempty"`
+}
+
+// ToolProgress notifies callers (Telegram, Web) in real time as a multi-turn
+// agentic loop starts calling teammates/tools or finishes a round.
+type ToolProgress struct {
+	Round    int         `json:"round"`
+	Phase    string      `json:"phase"` // "calling" or "done"
+	Preamble string      `json:"preamble,omitempty"`
+	Calls    []ToolTrace `json:"calls,omitempty"`
+}
+
+// ToolExecutor runs one tool call and returns a JSON/text tool result plus its
+// structured audit trace.
+type ToolExecutor func(ctx context.Context, call ToolCall) (output string, trace ToolTrace)
+
+// ToolProgressFunc receives live multi-turn progress notifications.
+type ToolProgressFunc func(ToolProgress)
+
+func (r *Registry) shouldUseToolLoop(p Provider, mode GenerationMode) bool {
+	if p.Protocol == "codex" || p.Protocol == "siwc" {
+		return false
+	}
+	if len(mode.Tools) > 0 && mode.Execute != nil && len(mode.Schema) == 0 {
+		return true
+	}
+	return r.shouldUseExternalSearchTool(p, mode)
+}
+
+func webSearchToolDef() ToolDef {
+	return ToolDef{
+		Name:        webSearchToolName,
+		Description: "Search the live web for real-time news, current events, dates, prices, documentation, or external facts via configured search engines. Call only when live external web information is needed.",
+		Parameters: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"query": map[string]any{
+					"type":        "string",
+					"description": "Focused web search query for up-to-date information.",
+				},
+			},
+			"required": []string{"query"},
+		},
+	}
+}
+
+func normalizeToolCallKey(name string, args json.RawMessage) string {
+	trimmed := bytes.TrimSpace(args)
+	if len(trimmed) == 0 {
+		return name + ":{}"
+	}
+	var compact bytes.Buffer
+	if json.Compact(&compact, trimmed) == nil {
+		return name + ":" + compact.String()
+	}
+	return name + ":" + string(trimmed)
+}
+
+func extractPreviewQuery(args json.RawMessage) string {
+	var parsed struct {
+		Query    string `json:"query"`
+		Q        string `json:"q"`
+		Group    string `json:"group"`
+		Ref      string `json:"ref"`
+		Role     string `json:"role"`
+		Question string `json:"question"`
+		Project  string `json:"project"`
+	}
+	_ = json.Unmarshal(args, &parsed)
+	for _, v := range []string{parsed.Query, parsed.Q, parsed.Group, parsed.Ref, parsed.Project, parsed.Question, parsed.Role} {
+		if s := strings.TrimSpace(v); s != "" {
+			return truncateRunes(s, 80)
+		}
+	}
+	return ""
+}
+
+func inferRoleFromToolName(name string) string {
+	switch {
+	case strings.HasPrefix(name, "archivist_"):
+		return "archivist"
+	case strings.HasPrefix(name, "scout_") || name == webSearchToolName:
+		return "scout"
+	case strings.HasPrefix(name, "butler_"):
+		return "butler"
+	case strings.HasPrefix(name, "shopkeeper_"):
+		return "shopkeeper"
+	case name == "consult_specialist":
+		return "specialist"
+	default:
+		return ""
+	}
+}
+
+func cleanProgressPreamble(text string) string {
+	trimmed := strings.TrimSpace(text)
+	if trimmed == "" || strings.HasPrefix(trimmed, "{") || strings.HasPrefix(trimmed, "```") {
+		return ""
+	}
+	if idx := strings.Index(trimmed, "\n{"); idx > 0 {
+		trimmed = strings.TrimSpace(trimmed[:idx])
+	}
+	return truncateRunes(trimmed, 160)
+}
+
+type toolLoopRuntime struct {
+	registry   *Registry
+	defs       []ToolDef
+	execute    ToolExecutor
+	onProgress ToolProgressFunc
+	maxRounds  int
+
+	mu             sync.Mutex
+	searches       []string
+	seenQueries    map[string]bool
+	seenCallKeys   map[string]bool
+	traces         []ToolTrace
+	stagnantRounds int
+}
+
+func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
+	defs := make([]ToolDef, 0, len(mode.Tools)+1)
+	hasSearchTool := false
+	for _, d := range mode.Tools {
+		defs = append(defs, d)
+		if d.Name == webSearchToolName || d.Name == "scout_web_search" {
+			hasSearchTool = true
+		}
+	}
+	if mode.Search && !hasSearchTool && r.HasExternalWebSearch() {
+		defs = append(defs, webSearchToolDef())
+	}
+	maxRounds := mode.MaxRounds
+	if maxRounds <= 0 {
+		if len(mode.Tools) > 0 {
+			maxRounds = DefaultMaxToolRounds
+		} else {
+			maxRounds = maxWebSearchRounds
+		}
+	}
+	if maxRounds > HardMaxToolRounds {
+		maxRounds = HardMaxToolRounds
+	}
+	return &toolLoopRuntime{
+		registry:     r,
+		defs:         defs,
+		execute:      mode.Execute,
+		onProgress:   mode.OnProgress,
+		maxRounds:    maxRounds,
+		seenQueries:  map[string]bool{},
+		seenCallKeys: map[string]bool{},
+	}
+}
+
+func (rt *toolLoopRuntime) shouldStopOfferingTools(ctx context.Context, nextRound int) bool {
+	if nextRound >= rt.maxRounds {
+		return true
+	}
+	if rt.stagnantRounds >= 2 {
+		return true
+	}
+	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < toolLoopWrapupMargin {
+		return true
+	}
+	return false
+}
+
+func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) []string {
+	if len(calls) > MaxToolsPerRound {
+		calls = calls[:MaxToolsPerRound]
+	}
+	pending := make([]ToolTrace, len(calls))
+	for i, c := range calls {
+		pending[i] = ToolTrace{
+			Round: round + 1,
+			Role:  inferRoleFromToolName(c.Name),
+			Tool:  c.Name,
+			Query: extractPreviewQuery(c.Arguments),
+		}
+	}
+	if rt.onProgress != nil {
+		rt.onProgress(ToolProgress{
+			Round:    round + 1,
+			Phase:    "calling",
+			Preamble: cleanProgressPreamble(preamble),
+			Calls:    pending,
+		})
+	}
+
+	outputs := make([]string, len(calls))
+	traces := make([]ToolTrace, len(calls))
+	allDuplicate := true
+	var dupMu sync.Mutex
+
+	var wg sync.WaitGroup
+	for i, c := range calls {
+		callKey := normalizeToolCallKey(c.Name, c.Arguments)
+		rt.mu.Lock()
+		isDup := rt.seenCallKeys[callKey]
+		if !isDup {
+			rt.seenCallKeys[callKey] = true
+		}
+		rt.mu.Unlock()
+
+		if isDup {
+			outputs[i] = `{"notice":"该工具刚才已使用完全相同的参数查询过。请改换关键词、换用其他工具，或直接综合已有证据给出最终回复。"}`
+			traces[i] = ToolTrace{
+				Round:   round + 1,
+				Role:    inferRoleFromToolName(c.Name),
+				Tool:    c.Name,
+				Query:   extractPreviewQuery(c.Arguments),
+				Summary: "跳过重复查询",
+			}
+			continue
+		}
+		dupMu.Lock()
+		allDuplicate = false
+		dupMu.Unlock()
+
+		wg.Add(1)
+		go func(idx int, call ToolCall) {
+			defer wg.Done()
+			started := time.Now()
+			out, tr := rt.runOne(ctx, call)
+			tr.Round = round + 1
+			if tr.Tool == "" {
+				tr.Tool = call.Name
+			}
+			if tr.Role == "" {
+				tr.Role = inferRoleFromToolName(call.Name)
+			}
+			if tr.DurationMS == 0 {
+				tr.DurationMS = time.Since(started).Milliseconds()
+			}
+			outputs[idx] = out
+			traces[idx] = tr
+		}(i, c)
+	}
+	wg.Wait()
+
+	anyProgress := false
+	for _, tr := range traces {
+		if tr.Error == "" && (tr.Count > 0 || (tr.Summary != "" && tr.Summary != "跳过重复查询")) {
+			anyProgress = true
+		}
+	}
+	rt.mu.Lock()
+	if allDuplicate || !anyProgress {
+		rt.stagnantRounds++
+	} else {
+		rt.stagnantRounds = 0
+	}
+	rt.traces = append(rt.traces, traces...)
+	for _, tr := range traces {
+		if (tr.Tool == webSearchToolName || tr.Tool == "scout_web_search") && tr.Query != "" {
+			if !rt.seenQueries[tr.Query] {
+				rt.seenQueries[tr.Query] = true
+				rt.searches = append(rt.searches, tr.Query)
+			}
+		}
+	}
+	rt.mu.Unlock()
+
+	if rt.onProgress != nil {
+		rt.onProgress(ToolProgress{
+			Round: round + 1,
+			Phase: "done",
+			Calls: traces,
+		})
+	}
+	return outputs
+}
+
+func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output string, trace ToolTrace) {
+	defer func() {
+		if rec := recover(); rec != nil {
+			output = `{"error":"tool execution panicked"}`
+			trace = ToolTrace{
+				Role:  inferRoleFromToolName(call.Name),
+				Tool:  call.Name,
+				Error: fmt.Sprintf("panic: %v", rec),
+			}
+		}
+	}()
+	runBuiltinSearch := func() (string, ToolTrace) {
+		q := parseWebSearchQuery(call.Arguments, "")
+		rt.mu.Lock()
+		searches := append([]string{}, rt.searches...)
+		seen := make(map[string]bool, len(rt.seenQueries))
+		for k, v := range rt.seenQueries {
+			seen[k] = v
+		}
+		rt.mu.Unlock()
+		out := rt.registry.executeWebSearchTool(ctx, call.Name, q, &searches, seen)
+		rt.mu.Lock()
+		rt.searches = searches
+		rt.seenQueries = seen
+		rt.mu.Unlock()
+		return out, ToolTrace{Role: "scout", Tool: webSearchToolName, Query: q, Summary: "联网检索", Count: 1}
+	}
+	if call.Name == webSearchToolName && rt.execute == nil {
+		return runBuiltinSearch()
+	}
+	if rt.execute != nil {
+		if call.Name == webSearchToolName {
+			hasCustom := false
+			for _, d := range rt.defs {
+				if d.Name == webSearchToolName && d.Description != webSearchToolDef().Description {
+					hasCustom = true
+					break
+				}
+			}
+			if !hasCustom {
+				return runBuiltinSearch()
+			}
+		}
+		return rt.execute(ctx, call)
+	}
+	return `{"error":"unsupported tool"}`, ToolTrace{Tool: call.Name, Error: "unsupported_tool"}
+}
+
+// generateWithTools runs the unified bounded multi-turn tool-calling loop across
+// OpenAI Chat (including Gemini, DeepSeek, OpenRouter, Ollama), OpenAI Responses,
+// and Anthropic Messages protocols.
+func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, prompt string, mode GenerationMode) (outcome Result, callErr error) {
+	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
+		return Result{}, memory.ErrUnavailable
+	}
+	rt := r.newToolLoopRuntime(mode)
+	if len(rt.defs) == 0 {
+		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
+	}
+	switch p.Protocol {
+	case "anthropic":
+		return r.generateAnthropicWithTools(ctx, p, system, prompt, mode.CachePrefixBytes, rt)
+	case "responses":
+		return r.generateResponsesWithTools(ctx, p, system, prompt, rt)
+	default:
+		return r.generateOpenAIChatWithTools(ctx, p, system, prompt, mode.CachePrefixBytes, rt)
+	}
+}

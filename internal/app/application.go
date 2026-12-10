@@ -5,6 +5,7 @@ import (
 	"log/slog"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder/reader"
 	"github.com/soaringjerry/PCAS/internal/input/attachment"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -15,6 +16,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 // Store is the store with the configured models: what the application
@@ -24,15 +26,21 @@ type Store struct {
 	*postgres.Store
 	// Models is nil when no model is configured.
 	Models *ai.Registry
+	// Google provides optional read-only live Gmail access for the Scout tools.
+	Google *connectors.GoogleGmailManager
 }
 
-// Compose gives the store the configured models and returns what the
-// application composes its services from.
-func Compose(db *postgres.Store, models *ai.Registry) Store {
+// Compose gives the store the configured models (and optional connectors) and
+// returns what the application composes its services from.
+func Compose(db *postgres.Store, models *ai.Registry, google ...*connectors.GoogleGmailManager) Store {
 	if models != nil {
 		db.SetModels(models)
 	}
-	return Store{Store: db, Models: models}
+	var gm *connectors.GoogleGmailManager
+	if len(google) > 0 {
+		gm = google[0]
+	}
+	return Store{Store: db, Models: models, Google: gm}
 }
 
 // Application is the store with the services that make model calls. A caller
@@ -81,14 +89,30 @@ func Attachment(db Store) worker.Handler {
 	return func(ctx context.Context, job worker.Job) error { return db.ProcessAttachmentWith(ctx, job, read) }
 }
 
+// TeamTools returns the shared dependencies powering multi-turn named
+// specialist tools (司卷/驿使/度支/项目掌门/会诊) for Secretary and Deputy.
+func TeamTools(db Store) *teamtools.Dependencies {
+	deps := &teamtools.Dependencies{
+		Store:   db.TeamToolsStore(),
+		Recall:  Recall(db).Recall,
+		Google:  db.Google,
+		Gateway: Gateway(db),
+	}
+	if db.Models != nil {
+		deps.WebSearch = db.Models.WebSearch
+		deps.HasWeb = db.Models.HasExternalWebSearch
+	}
+	return deps
+}
+
 // Secretary returns the service that answers the owner's sentences.
 func Secretary(db Store) secretary.Service {
-	return secretary.Service{Store: db.DeskStore(), Calls: Gateway(db), Stages: Stages(db), Reader: Reader(db), Recall: Recall(db).Recall, ReadAttachment: Attachments(db).Read}
+	return secretary.Service{Store: db.DeskStore(), Calls: Gateway(db), Stages: Stages(db), Reader: Reader(db), Recall: Recall(db).Recall, ReadAttachment: Attachments(db).Read, Tools: TeamTools(db)}
 }
 
 // DeputySteps are the steps of a deputy run that a domain service makes.
 func DeputySteps(db Store) deputy.Steps {
-	return deputy.Steps{Reader: Reader(db), Calls: deputy.Calls{Gateway: Gateway(db)}}
+	return deputy.Steps{Reader: Reader(db), Calls: deputy.Calls{Gateway: Gateway(db)}, Tools: TeamTools(db)}
 }
 
 // DeskTurn conducts one turn of the owner with the secretary.

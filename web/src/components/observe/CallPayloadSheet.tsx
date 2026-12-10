@@ -144,6 +144,18 @@ export function CallPayloadSheet({ callId, onClose }: { callId: string; onClose:
   const searches = Array.isArray(data?.requestMeta?.searches)
     ? (data.requestMeta.searches as string[])
     : []
+  const toolTraces = Array.isArray(data?.requestMeta?.toolTraces)
+    ? (data.requestMeta.toolTraces as {
+        round?: number
+        role?: string
+        tool?: string
+        summary?: string
+        query?: string
+        count?: number
+        durationMs?: number
+        error?: string
+      }[])
+    : []
   const promptJSONStr = useMemo(() => {
     if (!data || data.promptJson === undefined || data.promptJson === null) return ''
     try {
@@ -334,13 +346,33 @@ export function CallPayloadSheet({ callId, onClose }: { callId: string; onClose:
                       </div>
                     </div>
                   )}
-                  {searches.length > 0 && (
+          {searches.length > 0 && (
                     <div className="obs-flow-row">
                       <span className="tiny muted">联网搜索词：</span>
                       {searches.map((s, i) => (
                         <Tag key={i} tone="info">{s}</Tag>
                       ))}
                     </div>
+                  )}
+                  {toolTraces.length > 0 && (
+                    <Fold title={`多轮工具与团队调用（${toolTraces.length} 步）`} defaultOpen>
+                      <div className="stack-xs">
+                        {toolTraces.map((tr, idx) => (
+                          <div key={idx} className="obs-flow-row">
+                            <Tag tone={tr.error ? 'warning' : 'info'}>
+                              R{Math.max(tr.round ?? 1, 1)} · {tr.role || tr.tool}
+                            </Tag>
+                            <span className="small">
+                              <code>{tr.tool}</code>
+                              {tr.summary ? ` · ${tr.summary}` : ''}
+                              {tr.query ? `（${tr.query}）` : ''}
+                              {tr.error ? ` ⚠️ ${tr.error}` : ''}
+                            </span>
+                            {tr.durationMs ? <span className="tiny muted">{formatDurationMs(tr.durationMs)}</span> : null}
+                          </div>
+                        ))}
+                      </div>
+                    </Fold>
                   )}
                   <div className="spread">
                     <span className="tiny muted">

@@ -1,0 +1,324 @@
+package teamtools
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/contextbuilder"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+)
+
+var uuidRe = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+func hideUUIDs(s string) string {
+	return uuidRe.ReplaceAllString(s, "（标识已隐藏）")
+}
+
+// Session executes team specialist tools for one turn/run, safely registering
+// newly discovered memories (M*) and sources (S*) back into the turn's aliases
+// and dependency list so final citations stay clickable and permission-verified.
+type Session struct {
+	cfg SessionConfig
+
+	mu           sync.Mutex
+	memByID      map[string]string
+	srcByKey     map[string]string
+	consultCount int
+	findings     []string
+}
+
+// NewSession constructs a thread-safe tool execution session for one turn/run.
+func NewSession(cfg SessionConfig) *Session {
+	if cfg.Location == nil {
+		cfg.Location = time.UTC
+	}
+	if cfg.Sent == nil {
+		cfg.Sent = map[string]workspace.Memory{}
+	}
+	if cfg.Sources == nil {
+		cfg.Sources = map[string]workspace.DeskSourceItem{}
+	}
+	memByID := make(map[string]string, len(cfg.Sent))
+	for alias, m := range cfg.Sent {
+		if m.ID != "" {
+			memByID[m.ID] = alias
+		}
+	}
+	srcByKey := make(map[string]string, len(cfg.Sources))
+	for alias, s := range cfg.Sources {
+		if s.SourceID != "" {
+			srcByKey[fmt.Sprintf("%s@%d", s.SourceID, s.SourceVersion)] = alias
+		}
+	}
+	return &Session{
+		cfg:      cfg,
+		memByID:  memByID,
+		srcByKey: srcByKey,
+	}
+}
+
+// Execute dispatches one tool call to the corresponding named team specialist.
+func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.ToolTrace) {
+	var out string
+	var tr ai.ToolTrace
+	switch call.Name {
+	case "archivist_read_evidence":
+		out, tr = s.execArchivistReadEvidence(ctx, call.Arguments)
+	case "archivist_search_memories":
+		out, tr = s.execArchivistSearchMemories(ctx, call.Arguments)
+	case "archivist_browse_group":
+		out, tr = s.execArchivistBrowseGroup(ctx, call.Arguments)
+	case "archivist_search_sources":
+		out, tr = s.execArchivistSearchSources(ctx, call.Arguments)
+	case "scout_check_gmail":
+		out, tr = s.execScoutCheckGmail(ctx, call.Arguments)
+	case "scout_web_search":
+		out, tr = s.execScoutWebSearch(ctx, call.Arguments)
+	case "butler_check_schedule":
+		out, tr = s.execButlerCheckSchedule(ctx, call.Arguments)
+	case "butler_check_context":
+		out, tr = s.execButlerCheckContext(ctx)
+	case "shopkeeper_inspect":
+		out, tr = s.execShopkeeperInspect(ctx, call.Arguments)
+	case "consult_specialist":
+		out, tr = s.execConsultSpecialist(ctx, call.Arguments)
+	default:
+		return marshalToolJSON(map[string]any{"error": "unsupported tool"}), ai.ToolTrace{Tool: call.Name, Error: "unsupported_tool"}
+	}
+	if tr.Error == "" && strings.TrimSpace(out) != "" {
+		s.recordFinding(tr, out)
+	}
+	return out, tr
+}
+
+func (s *Session) recordFinding(tr ai.ToolTrace, out string) {
+	role := roleDisplayName(tr.Role)
+	header := fmt.Sprintf("[%s·%s] %s", role, tr.Tool, strings.TrimSpace(tr.Summary))
+	body := clipRunes(strings.TrimSpace(out), 900)
+	entry := header + "\n" + body
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.findings) < 16 {
+		s.findings = append(s.findings, entry)
+	}
+}
+
+// FindingsContext returns a bounded read-only digest of all tool outputs
+// gathered during this session so self-check audits remain grounded in facts
+// discovered during multi-turn investigation without invalidating prompt caches.
+func (s *Session) FindingsContext() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.findings) == 0 {
+		return ""
+	}
+	return clipRunes(strings.Join(s.findings, "\n\n"), 6000)
+}
+
+func (s *Session) registerMemory(m workspace.Memory) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if alias, ok := s.memByID[m.ID]; ok {
+		return alias
+	}
+	alias := fmt.Sprintf("M%d", len(s.cfg.Sent)+1)
+	s.cfg.Sent[alias] = m
+	s.memByID[m.ID] = alias
+	if s.cfg.Dependencies != nil {
+		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
+		if !slices.Contains(*s.cfg.Dependencies, ref) {
+			*s.cfg.Dependencies = append(*s.cfg.Dependencies, ref)
+		}
+	}
+	return alias
+}
+
+func (s *Session) registerSource(src SourceDetail) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := fmt.Sprintf("%s@%d", src.ID, src.Version)
+	if alias, ok := s.srcByKey[key]; ok {
+		return alias
+	}
+	alias := fmt.Sprintf("S%d", len(s.cfg.Sources)+1)
+	at := src.RecordedAt
+	if src.ExpressedAt != nil {
+		at = *src.ExpressedAt
+	}
+	stamp := at.UTC().Format(time.RFC3339)
+	excerpt := clipRunes(contextbuilder.FoldLongURLs(hideUUIDs(src.Body)), 600)
+	s.cfg.Sources[alias] = workspace.DeskSourceItem{
+		Kind:          "source",
+		MemoryID:      src.ID,
+		Version:       src.Version,
+		Text:          excerpt,
+		SourceID:      src.ID,
+		SourceVersion: src.Version,
+		At:            &stamp,
+	}
+	s.srcByKey[key] = alias
+	if s.cfg.Dependencies != nil && memory.ID(src.ID).Valid() {
+		ref := memory.Ref{ID: memory.ID(src.ID), Version: src.Version, Kind: memory.SourceKind}
+		if !slices.Contains(*s.cfg.Dependencies, ref) {
+			*s.cfg.Dependencies = append(*s.cfg.Dependencies, ref)
+		}
+	}
+	return alias
+}
+
+func (s *Session) lookupMemory(alias string) (workspace.Memory, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, ok := s.cfg.Sent[strings.ToUpper(strings.TrimSpace(alias))]
+	return m, ok
+}
+
+func (s *Session) lookupSource(alias string) (workspace.DeskSourceItem, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	src, ok := s.cfg.Sources[strings.ToUpper(strings.TrimSpace(alias))]
+	return src, ok
+}
+
+func (s *Session) resolveGroup(raw string) (key, name string, ok bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return "", "", false
+	}
+	upper := strings.ToUpper(raw)
+	for i, g := range s.cfg.Index {
+		if upper == fmt.Sprintf("G%d", i+1) || raw == g.Key {
+			return g.Key, g.Name, true
+		}
+	}
+	lower := strings.ToLower(raw)
+	for _, g := range s.cfg.Index {
+		if strings.ToLower(strings.TrimSpace(g.Name)) == lower {
+			return g.Key, g.Name, true
+		}
+	}
+	for _, g := range s.cfg.Index {
+		if strings.Contains(strings.ToLower(g.Name), lower) || strings.Contains(lower, strings.ToLower(g.Name)) {
+			return g.Key, g.Name, true
+		}
+	}
+	return "", "", false
+}
+
+func (s *Session) resolveProject(raw string) (workspace.Item, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return workspace.Item{}, false
+	}
+	upper := strings.ToUpper(raw)
+	for i, p := range s.cfg.Projects {
+		if upper == fmt.Sprintf("P%d", i+1) || raw == p.ID {
+			return p, true
+		}
+	}
+	lower := strings.ToLower(raw)
+	for _, p := range s.cfg.Projects {
+		if strings.ToLower(strings.TrimSpace(p.Title)) == lower {
+			return p, true
+		}
+	}
+	for _, p := range s.cfg.Projects {
+		if strings.Contains(strings.ToLower(p.Title), lower) {
+			return p, true
+		}
+	}
+	return workspace.Item{}, false
+}
+
+func (s *Session) formatDate(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(s.cfg.Location).Format("2006-01-02 15:04")
+}
+
+func formatSourceBody(body, query string, maxRunes int) (string, bool) {
+	cleaned := contextbuilder.FoldLongURLs(hideUUIDs(strings.TrimSpace(body)))
+	runes := []rune(cleaned)
+	if len(runes) <= maxRunes {
+		return cleaned, false
+	}
+	q := strings.ToLower(strings.TrimSpace(query))
+	if q != "" {
+		lowerBody := strings.ToLower(cleaned)
+		for _, tok := range strings.Fields(q) {
+			if idx := strings.Index(lowerBody, tok); idx >= 0 {
+				runePos := len([]rune(cleaned[:idx]))
+				start := max(0, runePos-maxRunes/3)
+				end := min(len(runes), start+maxRunes)
+				prefix := ""
+				if start > 0 {
+					prefix = "…（前略）\n"
+				}
+				suffix := ""
+				if end < len(runes) {
+					suffix = "\n…（后略）"
+				}
+				return prefix + string(runes[start:end]) + suffix, true
+			}
+		}
+	}
+	headLen := maxRunes * 3 / 4
+	tailLen := maxRunes - headLen
+	return string(runes[:headLen]) + "\n…（中间省略，可用 query 参数定位特定关键词）…\n" + string(runes[len(runes)-tailLen:]), true
+}
+
+func clipRunes(s string, maxRunes int) string {
+	r := []rune(strings.TrimSpace(s))
+	if len(r) <= maxRunes {
+		return string(r)
+	}
+	return string(r[:maxRunes]) + "…"
+}
+
+func marshalToolJSON(v any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return `{"error":"marshal_failed"}`
+	}
+	if len(b) <= MaxToolOutputBytes {
+		return string(b)
+	}
+	return clipRunes(string(b), MaxToolOutputBytes/2)
+}
+
+func memorySourceLabel(m workspace.Memory) string {
+	for _, src := range m.Sources {
+		if lbl := strings.TrimSpace(src.Label); lbl != "" {
+			return lbl
+		}
+	}
+	return ""
+}
+
+func roleDisplayName(roleKey string) string {
+	switch {
+	case roleKey == "archivist":
+		return "司卷"
+	case roleKey == "scout":
+		return "驿使"
+	case roleKey == "butler":
+		return "度支"
+	case roleKey == "deputy":
+		return "执笔"
+	case roleKey == "auditor":
+		return "明察"
+	case roleKey == "shopkeeper" || strings.HasPrefix(roleKey, "shop:"):
+		return "项目掌门"
+	default:
+		return "团队专家"
+	}
+}

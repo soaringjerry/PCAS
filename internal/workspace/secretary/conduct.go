@@ -7,6 +7,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 // errUnordered is the failure of a turn that lost its place in the
@@ -70,11 +71,14 @@ type Recall func(ctx context.Context, scope memory.Scope, in memory.RecallReques
 
 // Conducted is what a turn gives back to the owner.
 type Conducted struct {
-	Agent    string
-	Reply    string
-	Receipts []workspace.DeskReceipt
-	Ask      *workspace.DeskAsk
-	Cards    []workspace.DeskCard
+	Agent       string
+	Reply       string
+	Bubbles     []string
+	TeamSummary string
+	TeamSteps   []workspace.TeamStep
+	Receipts    []workspace.DeskReceipt
+	Ask         *workspace.DeskAsk
+	Cards       []workspace.DeskCard
 	// Finished is false when the turn fell back to keeping the sentence.
 	Finished bool
 }
@@ -159,6 +163,12 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 		return out, err
 	}
 	out.Reply, out.Ask, out.Cards, out.Finished = applied.Reply, applied.Ask, applied.Cards, true
+	if len(asked.Answer.Bubbles) >= 2 {
+		out.Bubbles = asked.Answer.Bubbles
+	}
+	if state != nil && len(state.ToolTraces) > 0 {
+		out.TeamSummary, out.TeamSteps = teamtools.BuildTeamSummary(state.ToolTraces)
+	}
 	out.Receipts = append(out.Receipts, applied.Receipts...)
 	return out, nil
 }

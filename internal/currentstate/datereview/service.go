@@ -51,8 +51,10 @@ type Input struct {
 	Ideas     []string `json:"ideas"`
 }
 
-// Same is another open date with the same title.
+// Same is another open date with the same title or on the same day sharing a
+// source or primary entity.
 type Same struct {
+	Title        string `json:"title,omitempty"`
 	At           string `json:"at"`
 	SaidOn       string `json:"saidOn"`
 	OriginalText string `json:"originalText"`

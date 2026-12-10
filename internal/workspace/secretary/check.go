@@ -63,6 +63,9 @@ func ConstrainCheck(before, after Output) Output {
 	after.Actions = actions
 	after.MemoryPlan = before.MemoryPlan
 	after.Remember = before.Remember
+	if len(after.Bubbles) == 0 && len(before.Bubbles) > 0 && strings.TrimSpace(after.Reply) == strings.TrimSpace(before.Reply) {
+		after.Bubbles = append([]string{}, before.Bubbles...)
+	}
 	return after
 }
 

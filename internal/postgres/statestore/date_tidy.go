@@ -44,6 +44,9 @@ type dateTidySame = datereview.Same
 
 // dateTidyOpen lists the open dates of the current memories, each with the
 // classes already judged for its memory version; datereview.Pick chooses.
+// Duplicate detection covers both exact normalized title matches and same-day
+// sibling deadlines that share a source or subject/mentioned entity (for
+// example, multiple renewal lines extracted from the same billing notice).
 const dateTidyOpen = `SELECT d.claim_id::text,d.claim_version,d.kind,d.at,coalesce(d.schedule_rule->>'clock',''),
  EXISTS(SELECT 1 FROM deadlines d2
   JOIN memory_records r2 ON(r2.owner_id,r2.id,r2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
@@ -51,7 +54,29 @@ const dateTidyOpen = `SELECT d.claim_id::text,d.claim_version,d.kind,d.at,coales
   JOIN claims cl2 ON(cl2.owner_id,cl2.id)=(d2.owner_id,d2.claim_id)
   WHERE d2.owner_id=d.owner_id AND d2.claim_id<>d.claim_id AND r2.state='active' AND cl2.retired=''
   AND NOT(coalesce(c2.scope->>'deadline_completed','false')='true' AND c2.scope->>'deadline_completed_version'=c2.version::text)
-  AND lower(btrim(d2.title))=lower(btrim(d.title)) AND btrim(d.title)<>''),
+  AND (
+    (lower(btrim(d2.title))=lower(btrim(d.title)) AND btrim(d.title)<>'')
+    OR (
+      d.at IS NOT NULL AND d2.at IS NOT NULL
+      AND (d2.at AT TIME ZONE $2)::date=(d.at AT TIME ZONE $2)::date
+      AND (
+        (c2.subject_id IS NOT NULL AND c.subject_id IS NOT NULL AND c2.subject_id=c.subject_id
+          AND NOT EXISTS(SELECT 1 FROM entity_versions ev WHERE ev.owner_id=d.owner_id AND ev.entity_id=c.subject_id AND ev.entity_type='self'))
+        OR EXISTS(
+          SELECT 1 FROM evidence e1
+          JOIN evidence e2 ON (e2.owner_id,e2.source_id)=(e1.owner_id,e1.source_id)
+          WHERE e1.owner_id=d.owner_id AND e1.target_id=d.claim_id AND e2.target_id=d2.claim_id
+        )
+        OR EXISTS(
+          SELECT 1 FROM claim_mentions m1
+          JOIN claim_mentions m2 ON (m2.owner_id,m2.entity_id)=(m1.owner_id,m1.entity_id)
+          WHERE m1.owner_id=d.owner_id AND m1.claim_id=d.claim_id AND m1.claim_version=d.claim_version
+            AND m2.claim_id=d2.claim_id AND m2.claim_version=d2.claim_version
+            AND m1.role IN ('organization','thing')
+        )
+      )
+    )
+  )),
  ARRAY(SELECT k.class FROM date_tidy_checks k WHERE(k.owner_id,k.claim_id,k.claim_version)=(d.owner_id,d.claim_id,d.claim_version)),
  d.title,coalesce(to_char(d.at AT TIME ZONE $2,'YYYY-MM-DD HH24:MI'),''),d.recurrence,d.time_note,d.original_text,
  c.value #>> '{}',coalesce(to_char(rv.expressed_at AT TIME ZONE $2,'YYYY-MM-DD'),''),coalesce(c.acquisition,'')
@@ -144,16 +169,46 @@ func dateTidyInputTx(ctx context.Context, tx pgx.Tx, j worker.Job, class string,
 	left += cut
 	in.Entry.Memory, cut = clipRunes(in.Entry.Memory, dateTidyTextCharacters)
 	left += cut
-	if in.SameTitle, err = kernel.QueryDocuments[dateTidySame](ctx, tx, `SELECT jsonb_build_object('at',coalesce(to_char(d.at AT TIME ZONE $4,'YYYY-MM-DD HH24:MI'),''),'saidOn',coalesce(to_char(rv.expressed_at AT TIME ZONE $4,'YYYY-MM-DD'),''),'originalText',left(d.original_text,$5))
+	if in.SameTitle, err = kernel.QueryDocuments[dateTidySame](ctx, tx, `WITH self_d AS (
+  SELECT d0.at, c0.subject_id, d0.claim_version
+  FROM deadlines d0
+  JOIN claim_revisions c0 ON(c0.owner_id,c0.claim_id,c0.version)=(d0.owner_id,d0.claim_id,d0.claim_version)
+  WHERE d0.owner_id=$1 AND d0.claim_id=$3::uuid
+  ORDER BY d0.id LIMIT 1
+ )
+ SELECT jsonb_build_object('title',d.title,'at',coalesce(to_char(d.at AT TIME ZONE $4,'YYYY-MM-DD HH24:MI'),''),'saidOn',coalesce(to_char(rv.expressed_at AT TIME ZONE $4,'YYYY-MM-DD'),''),'originalText',left(d.original_text,$5))
  FROM deadlines d
  JOIN memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(d.owner_id,d.claim_id)
  LEFT JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(d.owner_id,d.claim_id,d.claim_version)
- WHERE d.owner_id=$1 AND r.state='active' AND cl.retired='' AND d.claim_id<>$3
+ LEFT JOIN self_d sd ON true
+ WHERE d.owner_id=$1 AND r.state='active' AND cl.retired='' AND d.claim_id<>$3::uuid
  AND NOT(coalesce(c.scope->>'deadline_completed','false')='true' AND c.scope->>'deadline_completed_version'=c.version::text)
- AND lower(btrim(d.title))=lower(btrim($2))
- ORDER BY rv.expressed_at DESC NULLS LAST,d.claim_id,d.id LIMIT $6`, string(j.OwnerID), in.Entry.Title, claim, timezone, dateTidySameCharacters, dateTidySameTitles); err != nil {
+ AND (
+   lower(btrim(d.title))=lower(btrim($2))
+   OR (
+     sd.at IS NOT NULL AND d.at IS NOT NULL
+     AND (d.at AT TIME ZONE $4)::date=(sd.at AT TIME ZONE $4)::date
+     AND (
+       (sd.subject_id IS NOT NULL AND c.subject_id IS NOT NULL AND c.subject_id=sd.subject_id
+         AND NOT EXISTS(SELECT 1 FROM entity_versions ev WHERE ev.owner_id=$1 AND ev.entity_id=c.subject_id AND ev.entity_type='self'))
+       OR EXISTS(
+         SELECT 1 FROM evidence e1
+         JOIN evidence e2 ON (e2.owner_id,e2.source_id)=(e1.owner_id,e1.source_id)
+         WHERE e1.owner_id=$1 AND e1.target_id=$3::uuid AND e2.target_id=d.claim_id
+       )
+       OR EXISTS(
+         SELECT 1 FROM claim_mentions m1
+         JOIN claim_mentions m2 ON (m2.owner_id,m2.entity_id)=(m1.owner_id,m1.entity_id)
+         WHERE m1.owner_id=$1 AND m1.claim_id=$3::uuid AND m1.claim_version=sd.claim_version
+           AND m2.claim_id=d.claim_id AND m2.claim_version=d.claim_version
+           AND m1.role IN ('organization','thing')
+       )
+     )
+   )
+ )
+ ORDER BY (lower(btrim(d.title))=lower(btrim($2))) DESC, rv.expressed_at DESC NULLS LAST, d.claim_id, d.id LIMIT $6`, string(j.OwnerID), in.Entry.Title, claim, timezone, dateTidySameCharacters, dateTidySameTitles); err != nil {
 		return in, false, 0, err
 	}
 	titles := func(kind, where string, limit int) ([]string, error) {

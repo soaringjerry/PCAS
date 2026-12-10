@@ -113,7 +113,8 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		models.ReloadSubscriptionOnChange = true
 		models.BackgroundPacing = true
 	}
-	composed := app.Compose(db, models)
+	googleMgr := connectors.NewGoogleGmailManager("")
+	composed := app.Compose(db, models, googleMgr)
 	blobDir := os.Getenv("PCAS_BLOB_DIR")
 	if blobDir == "" {
 		blobDir = "data/blobs"
@@ -176,7 +177,6 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	}
 	application := app.New(composed)
 	notifier := postgres.NewNotifier(db, notify.Settings{Path: notify.SettingsPath()}, cfg.PublicURL)
-	googleMgr := connectors.NewGoogleGmailManager("")
 	memSvc := memory.NewService(db)
 	apiOpts := httpapi.Options{Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)

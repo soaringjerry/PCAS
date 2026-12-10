@@ -34,6 +34,7 @@ func load() map[string]Definition {
 		"document-revise":         {"assistant", "memory-trust", "deputy", "document-revise"},
 		"secretary-selfcheck":     {"assistant", "memory-trust", "line-break", "recall-date", "secretary", "secretary-selfcheck"},
 		"deputy-selfcheck":        {"assistant", "memory-trust", "deputy", "deputy-selfcheck"},
+		"specialist-consult":      {"assistant", "memory-trust", "specialist-consult"},
 	}
 	entries, err := files.ReadDir(".")
 	if err != nil {

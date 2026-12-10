@@ -200,3 +200,32 @@ func (b blockedStore) GroupMembers(ctx context.Context, _ memory.Scope, _ string
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
+
+func TestReadersAcceptMarkdownFencedAndProseWrappedJSON(t *testing.T) {
+	f := &fake{
+		members: map[string][]string{"mail": {"m1", "m2"}},
+		choice:  "好的，我选择了最相关的分组：\n```json\n{\"groups\":[\"G1\"]}\n```",
+	}
+	svc := service(f)
+	svc.Calls = &fencedGroupCalls{fake: f}
+	u := contextbuilder.UseContext{
+		Index:    []workspace.StatusCardRef{{Key: "mail", Name: "邮箱", Kind: "topic", Count: 2}},
+		Coverage: &contextbuilder.Coverage{},
+	}
+	picked, _, keys := svc.Read(context.Background(), context.Background(), task(), u)
+	if len(keys) != 1 || keys[0] != "mail" {
+		t.Fatalf("expected catalog fenced JSON to resolve mail, got keys=%v notices=%v", keys, u.Coverage.Notices)
+	}
+	if len(picked) != 1 || picked[0].ID != "m2" || len(u.Coverage.Skipped) != 0 {
+		t.Fatalf("expected group fenced JSON to pick m2 without skip, got picked=%+v skipped=%v", picked, u.Coverage.Skipped)
+	}
+}
+
+type fencedGroupCalls struct{ *fake }
+
+func (c *fencedGroupCalls) Call(ctx, persist context.Context, scope memory.Scope, agent, stage string, inst prompts.Definition, prompt string, schema prompts.Schema, usage modelcall.Usage) (ai.Result, error) {
+	if strings.HasSuffix(stage, ":catalog") {
+		return c.fake.Call(ctx, persist, scope, agent, stage, inst, prompt, schema, usage)
+	}
+	return ai.Result{Text: "以下记忆相关：\n```json\n{\"used\":[\"m2\"]}\n```"}, nil
+}

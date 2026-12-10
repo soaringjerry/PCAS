@@ -57,6 +57,7 @@ type Output struct {
 	MemoryPlan     *UsePlan           `json:"memoryPlan,omitempty"`
 	MissingKeyInfo bool               `json:"missingKeyInfo"`
 	Reply          string             `json:"reply"`
+	Bubbles        []string           `json:"bubbles,omitempty"`
 	Used           []string           `json:"used"`
 	Links          []string           `json:"links"`
 	Show           []string           `json:"show"`
@@ -108,6 +109,21 @@ func ParseOutput(text string) (Output, error) {
 				action = Action{Op: header.Op, ParseErr: action.ParseErr}
 			}
 			out.Actions = append(out.Actions, action)
+		}
+		if len(out.Bubbles) > 0 {
+			cleaned := make([]string, 0, min(len(out.Bubbles), 4))
+			for _, b := range out.Bubbles {
+				if s := strings.TrimSpace(b); s != "" {
+					cleaned = append(cleaned, s)
+					if len(cleaned) >= 4 {
+						break
+					}
+				}
+			}
+			out.Bubbles = cleaned
+			if strings.TrimSpace(out.Reply) == "" && len(cleaned) > 0 {
+				out.Reply = strings.Join(cleaned, "\n\n")
+			}
 		}
 		return out, nil
 	}

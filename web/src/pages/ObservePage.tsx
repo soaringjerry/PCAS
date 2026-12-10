@@ -1,10 +1,8 @@
 import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
 import { ObserveBackgroundTab } from '../components/observe/ObserveBackgroundTab'
-import { ObserveLiveWorkspace } from '../components/observe/ObserveLiveWorkspace'
+import { ObserveLiveWorkspace, type ActivityView } from '../components/observe/ObserveLiveWorkspace'
 import { ObserveMemoryTab } from '../components/observe/ObserveMemoryTab'
-import { ObserveOrdersTab } from '../components/observe/ObserveOrdersTab'
-import { ObserveTidyTab } from '../components/observe/ObserveTidyTab'
 import { ObserveUsageTab } from '../components/observe/ObserveUsageTab'
 import { Seg } from '../components/ui'
 import { civilDate } from '../domain/time'
@@ -12,7 +10,6 @@ import { useStore } from '../store/context'
 import '../styles/observe.css'
 
 type ObserveTab = 'activity' | 'usage' | 'background' | 'memory'
-type ActivityView = 'all' | 'orders' | 'tidy'
 
 const validTabs: Record<string, ObserveTab> = {
   activity: 'activity',
@@ -26,12 +23,6 @@ const validViews: Record<string, ActivityView> = {
   orders: 'orders',
   tidy: 'tidy',
 }
-
-const ACTIVITY_VIEWS: Array<{ key: ActivityView; label: string }> = [
-  { key: 'all', label: '当天总览与解剖' },
-  { key: 'orders', label: '按交办聚合' },
-  { key: 'tidy', label: '自动收拾' },
-]
 
 export function ObservePage() {
   const { state } = useStore()
@@ -115,10 +106,6 @@ export function ObservePage() {
     )
   }
 
-  const inspectCall = (usageId: string) => {
-    setParams({ tab: 'usage', call: usageId }, { replace: false })
-  }
-
   const clearHighlight = () => {
     setParams(
       (current) => {
@@ -136,7 +123,7 @@ export function ObservePage() {
       <div className="page-head obs-page-head">
         <div>
           <h1>观察面板</h1>
-          <p>一眼看清系统今天干了啥、Prompt 是怎么一层层拼出来的、花了多少钱，以及全局记忆规则怎么管。</p>
+          <p>一眼看清系统干了啥、Prompt 是怎么一层层拼出来的、花了多少钱，以及全局记忆规则怎么管。</p>
         </div>
         <div className="obs-tabs">
           <Seg<ObserveTab>
@@ -154,39 +141,20 @@ export function ObservePage() {
       </div>
 
       {tab === 'activity' && (
-        <>
-          <div className="obs-subview" role="group" aria-label="动态筛选">
-            {ACTIVITY_VIEWS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                aria-pressed={view === item.key}
-                className={`obs-subview-pill${view === item.key ? ' active' : ''}`}
-                onClick={() => setView(item.key)}
-              >
-                {item.label}
-              </button>
-            ))}
-          </div>
-          {view === 'all' && (
-            <ObserveLiveWorkspace
-              date={date}
-              tracedExecId={tracedExecId}
-              onDateChange={setDate}
-              onTraceExecChange={setTraceExec}
-              onInspectCall={inspectCall}
-            />
-          )}
-          {view === 'orders' && <ObserveOrdersTab />}
-          {view === 'tidy' && <ObserveTidyTab />}
-        </>
+        <ObserveLiveWorkspace
+          date={date}
+          view={view}
+          tracedExecId={tracedExecId}
+          onDateChange={setDate}
+          onViewChange={setView}
+          onTraceExecChange={setTraceExec}
+        />
       )}
       {tab === 'usage' && (
         <ObserveUsageTab
           highlightedCallId={highlightedCallId}
           highlightedRunId={highlightedRunId}
           onSelectDate={setDate}
-          onGoActivity={() => setTab('activity')}
           onClearHighlight={clearHighlight}
         />
       )}

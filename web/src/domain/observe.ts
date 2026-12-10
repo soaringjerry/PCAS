@@ -266,6 +266,7 @@ export interface ToolTraceItem {
   startedOffsetMs?: number
   durationMs?: number
   error?: string
+  errorDetail?: string
 }
 
 export interface UsageTraceInvocation {
@@ -950,6 +951,80 @@ const toolActionLabels: Record<string, string> = {
 
 export function toolActionLabel(tool: string): string {
   return toolActionLabels[tool] ?? tool
+}
+
+export type ToolExecutionKind = 'local' | 'external' | 'subagent'
+
+export interface ToolKindMeta {
+  kind: ToolExecutionKind
+  badge: string
+  shortBadge: string
+  hint: string
+}
+
+const subagentTools = new Set(['archivist_deep_research', 'consult_specialist'])
+const externalTools = new Set(['scout_check_gmail', 'scout_web_search', 'scout_fetch_webpage', 'web_search'])
+
+export function toolKindInfo(tool: string): ToolKindMeta {
+  if (subagentTools.has(tool)) {
+    return {
+      kind: 'subagent',
+      badge: 'AI 子助手 · 独立模型',
+      shortBadge: '子AI',
+      hint: '会调用独立子模型做深度研判；触发后可在左侧调用链点开查看它自己的完整 Prompt 组装',
+    }
+  }
+  if (externalTools.has(tool)) {
+    return {
+      kind: 'external',
+      badge: '外部查证工具 · 无独立模型',
+      shortBadge: '外联',
+      hint: '由主模型直接调用的邮箱/网页/搜索接口工具，不经过独立子模型，也没有子 Prompt',
+    }
+  }
+  return {
+    kind: 'local',
+    badge: '本地查库工具 · 无独立模型',
+    shortBadge: '查库',
+    hint: '由主模型直接调用的本地数据库查询函数（毫秒级），不经过独立子模型，也没有子 Prompt',
+  }
+}
+
+const toolErrorLabels: Record<string, string> = {
+  read_failed: '读取失败',
+  search_failed: '检索失败',
+  scan_failed: '盘点失败',
+  fetch_failed: '网页抓取失败',
+  consult_failed: '专家会诊调用失败',
+  project_not_found: '未找到对应项目',
+  group_not_found: '未找到对应记忆分组',
+  unknown_ref: '未找到对应记忆/来源编号',
+  invalid_ref: '编号格式无效',
+  missing_ref: '缺少必填编号参数',
+  missing_query: '缺少检索关键词',
+  missing_url: '缺少网址参数',
+  missing_question: '缺少提问内容',
+  consult_limit: '达到单轮会诊次数上限',
+  invalid_role: '不支持的专家角色',
+  no_execution: '当前上下文不支持会诊',
+  invalid_policy: '当前策略不支持会诊',
+  unavailable: '工具未配置或不可用',
+  unsupported_tool: '不支持的工具名称',
+  panic: '工具执行发生内部异常',
+}
+
+export function toolErrorLabel(code: string | undefined): string {
+  if (!code) return ''
+  return toolErrorLabels[code] ?? code
+}
+
+export function formatToolErrorText(tr: Pick<ToolTraceItem, 'error' | 'errorDetail'>): string {
+  if (!tr.error) return ''
+  const label = toolErrorLabel(tr.error)
+  const head = label === tr.error ? `失败：${tr.error}` : `${label}（${tr.error}）`
+  const detail = tr.errorDetail?.trim()
+  if (detail) return `${head} — ${detail}`
+  return head
 }
 
 export function formatProviderModel(provider: string | undefined, model: string | undefined): string {

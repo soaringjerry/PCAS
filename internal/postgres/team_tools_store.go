@@ -500,7 +500,11 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 			return err
 		}
 		out.Project = proj
-		if h, hErr := workspacestore.ProjectHandoverTx(ctx, tx, scope, projectID); hErr == nil && h.WrittenAt != nil {
+		h, hErr := workspacestore.ProjectHandoverTx(ctx, tx, scope, projectID)
+		if hErr != nil {
+			return hErr
+		}
+		if h.WrittenAt != nil {
 			out.Handover = &h
 		}
 		tasks, err := kernel.QueryDocuments[workspace.Item](ctx, tx, `SELECT document FROM work_items
@@ -511,20 +515,22 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 		}
 		out.Tasks = tasks
 
-		rows, err := tx.Query(ctx, `SELECT id::text, document->>'title', coalesce((document->>'version')::int, 1), left(coalesce(document->>'body',''), 1200)
+		rows, err := tx.Query(ctx, `SELECT id::text, coalesce(document->>'title',''), coalesce((document->>'version')::int, 1), left(coalesce(document->>'body',''), 1200)
  FROM work_documents
  WHERE owner_id=$1 AND (thing_id=$2::uuid OR thing_id IN (SELECT id FROM work_items WHERE owner_id=$1 AND project_id=$2::uuid))
- ORDER BY updated_at DESC LIMIT 10`, string(scope.OwnerID), projectID)
-		if err == nil {
-			defer rows.Close()
-			for rows.Next() {
-				var doc teamtools.ProjectDocSummary
-				if scanErr := rows.Scan(&doc.ID, &doc.Title, &doc.Version, &doc.Excerpt); scanErr == nil {
-					out.Docs = append(out.Docs, doc)
-				}
-			}
+ ORDER BY coalesce(document->>'updatedAt','') DESC, id DESC LIMIT 10`, string(scope.OwnerID), projectID)
+		if err != nil {
+			return err
 		}
-		return nil
+		defer rows.Close()
+		for rows.Next() {
+			var doc teamtools.ProjectDocSummary
+			if scanErr := rows.Scan(&doc.ID, &doc.Title, &doc.Version, &doc.Excerpt); scanErr != nil {
+				return scanErr
+			}
+			out.Docs = append(out.Docs, doc)
+		}
+		return rows.Err()
 	})
 	if err != nil {
 		return out, err

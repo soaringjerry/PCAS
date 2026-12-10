@@ -35,12 +35,15 @@ import {
   formatDurationMs,
   formatProviderModel,
   formatTokens,
+  formatToolErrorText,
   functionLabel,
   gapLabel,
   planGroupLabel,
   recallDepthLabel,
   refKindLabel,
   toolActionLabel,
+  toolErrorLabel,
+  toolKindInfo,
   traceRoleLabel,
   type ActivityEvent,
   type ToolTraceItem,
@@ -902,18 +905,55 @@ export function TraceWorkbench({
 
                 {showToolsUnder && (
                   <div className="obs-tree-tools" aria-label="多轮工具调用">
-                    {toolTraces.map((tr, idx) => (
-                      <div key={`${tr.round}-${idx}-${tr.tool}`} className={`obs-tree-tool${tr.error ? ' error' : ''}`}>
-                        <span className="obs-tree-tool-arrow" aria-hidden="true">↳</span>
-                        <span className="obs-tree-tool-text">
-                          R{tr.round || 1} {traceRoleLabel(tr.role) || '团队'} · {toolActionLabel(tr.tool)}
-                          {tr.query ? `「${tr.query}」` : ''}
-                        </span>
-                        {tr.durationMs ? (
-                          <span className="obs-mono obs-tree-ms">{formatDurationMs(tr.durationMs)}</span>
-                        ) : null}
-                      </div>
-                    ))}
+                    {toolTraces.map((tr, idx) => {
+                      const kindMeta = toolKindInfo(tr.tool)
+                      const tip = tr.error
+                        ? `${kindMeta.badge} · ${formatToolErrorText(tr)}`
+                        : `${kindMeta.badge} · ${kindMeta.hint}`
+                      return (
+                        <button
+                          key={`${tr.round}-${idx}-${tr.tool}`}
+                          type="button"
+                          className={`obs-tree-tool${tr.error ? ' error' : ''}`}
+                          title={tip}
+                          onClick={() => {
+                            const switchingCall = Boolean(node.callId && node.callId !== resolvedCallId)
+                            patchUI({
+                              ...(switchingCall
+                                ? {
+                                    selectedCallId: node.callId ?? null,
+                                    selectedUsageId:
+                                      chain.length > 1
+                                        ? active.selectedUsageId
+                                        : (node.usageId ?? active.selectedUsageId),
+                                  }
+                                : {}),
+                              tab: 'prompt',
+                              mobilePane: 'prompt',
+                              expandedLayers: {
+                                ...(switchingCall ? {} : (active.expandedLayers ?? {})),
+                                'tools-runtime': true,
+                              },
+                            })
+                            window.requestAnimationFrame(() => {
+                              document
+                                .getElementById('obs-layer-tools-runtime')
+                                ?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+                            })
+                          }}
+                        >
+                          <span className="obs-tree-tool-arrow" aria-hidden="true">↳</span>
+                          <span className={`obs-tool-kind-tag ${kindMeta.kind}`}>{kindMeta.shortBadge}</span>
+                          <span className="obs-tree-tool-text">
+                            R{tr.round || 1} {traceRoleLabel(tr.role) || '团队'} · {toolActionLabel(tr.tool)}
+                            {tr.query ? `「${tr.query}」` : ''}
+                          </span>
+                          {tr.durationMs ? (
+                            <span className="obs-mono obs-tree-ms">{formatDurationMs(tr.durationMs)}</span>
+                          ) : null}
+                        </button>
+                      )
+                    })}
                   </div>
                 )}
               </div>
@@ -1575,17 +1615,32 @@ export function TraceWorkbench({
                   {grp.totalMs > 0 ? ` · ${formatDurationMs(grp.totalMs)}` : ''}
                   {grp.errorCount > 0 ? ` · ${grp.errorCount} 步异常` : grp.hitCount > 0 ? ` · 命中 ${grp.hitCount} 条` : ''}
                 </div>
-                {grp.steps.map((st, idx) => (
-                  <div key={`${grp.round}-${idx}-${st.tool}`} className={`obs-tool-line${st.error ? ' error' : ''}`}>
-                    <strong>{traceRoleLabel(st.role) || '团队'}</strong>
-                    <span>{toolActionLabel(st.tool)}</span>
-                    {st.query && <code className="obs-inline-code">{st.query}</code>}
-                    <span className="grow obs-meta-text">
-                      {st.error ? `失败：${st.error}` : st.summary || (st.count ? `返回 ${st.count} 条` : '已完成')}
-                    </span>
-                    {st.durationMs ? <span className="obs-mono obs-meta-text">{formatDurationMs(st.durationMs)}</span> : null}
-                  </div>
-                ))}
+                {grp.steps.map((st, idx) => {
+                  const kindMeta = toolKindInfo(st.tool)
+                  return (
+                    <div key={`${grp.round}-${idx}-${st.tool}`} className={`obs-tool-step${st.error ? ' error' : ''}`}>
+                      <div className={`obs-tool-line${st.error ? ' error' : ''}`}>
+                        <span className={`obs-tool-kind-tag ${kindMeta.kind}`} title={kindMeta.hint}>
+                          {kindMeta.badge}
+                        </span>
+                        <strong>{traceRoleLabel(st.role) || '团队'}</strong>
+                        <span>{toolActionLabel(st.tool)}</span>
+                        {st.query && <code className="obs-inline-code">{st.query}</code>}
+                        <span className="grow obs-meta-text">
+                          {st.error
+                            ? `${toolErrorLabel(st.error)}（${st.error}）`
+                            : st.summary || (st.count ? `返回 ${st.count} 条` : '已完成')}
+                        </span>
+                        {st.durationMs ? <span className="obs-mono obs-meta-text">{formatDurationMs(st.durationMs)}</span> : null}
+                      </div>
+                      {st.error && st.errorDetail && (
+                        <div className="obs-tool-error-detail obs-mono">
+                          具体报错：{st.errorDetail}
+                        </div>
+                      )}
+                    </div>
+                  )
+                })}
               </div>
             ))}
           </div>

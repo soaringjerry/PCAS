@@ -10,6 +10,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/currentstate/datereview"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -244,5 +245,103 @@ func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTit
 	}
 	if openCount != 1 {
 		t.Fatalf("expected 1 open Zoomo deadline left after dedup, got %d", openCount)
+	}
+}
+
+func TestTeamToolsStoreInspectProjectForAgentReadsTasksAndDocs(t *testing.T) {
+	f := phase25B234NewFixture(t)
+	if _, err := f.store.Snapshot(f.ctx, f.scope); err != nil {
+		t.Fatalf("seed workspace owner: %v", err)
+	}
+	ts := f.store.TeamToolsStore()
+	ownerAgent := workspace.Agent{ID: "secretary", MemoryKinds: []string{"fact"}}
+
+	// 1. Seed a project with open + done tasks and project/task documents (using real work_documents schema).
+	now := time.Now().UTC().Truncate(time.Second)
+	projID := string(memory.NewID())
+	openTaskID := string(memory.NewID())
+	doneTaskID := string(memory.NewID())
+	projDocID := string(memory.NewID())
+	taskDocID := string(memory.NewID())
+
+	projDoc, _ := json.Marshal(workspace.Item{
+		ID: projID, Kind: "project", Title: "PCAS", Status: "active", Goal: "设计个人长期记忆系统", Version: 1,
+		CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+	})
+	openTaskDoc, _ := json.Marshal(workspace.Item{
+		ID: openTaskID, Kind: "task", Title: "修复 shopkeeper SQL", Status: "todo", ProjectID: projID, Version: 1,
+		CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+	})
+	doneTaskDoc, _ := json.Marshal(workspace.Item{
+		ID: doneTaskID, Kind: "task", Title: "已完成任务", Status: "done", ProjectID: projID, Version: 1,
+		CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+	})
+	f.exec(t, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,version,document,created_at,updated_at) VALUES($1,$2,'project','PCAS','active',NULL,1,$3,$4,$4)`,
+		f.scope.OwnerID, projID, projDoc, now)
+	f.exec(t, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,version,document,created_at,updated_at) VALUES($1,$2,'task','修复 shopkeeper SQL','todo',$3,1,$4,$5,$5)`,
+		f.scope.OwnerID, openTaskID, projID, openTaskDoc, now)
+	f.exec(t, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,version,document,created_at,updated_at) VALUES($1,$2,'task','已完成任务','done',$3,1,$4,$5,$5)`,
+		f.scope.OwnerID, doneTaskID, projID, doneTaskDoc, now)
+
+	olderDoc, _ := json.Marshal(map[string]any{
+		"id": projDocID, "thingId": projID, "title": "架构说明", "body": "初版方案", "version": 1,
+		"updatedAt": now.Add(-1 * time.Hour).Format(time.RFC3339),
+	})
+	newerDoc, _ := json.Marshal(map[string]any{
+		"id": taskDocID, "thingId": openTaskID, "title": "修复排查笔记", "body": "work_documents 按 document->>'updatedAt' 排序", "version": 2,
+		"updatedAt": now.Format(time.RFC3339),
+	})
+	f.exec(t, `INSERT INTO work_documents(owner_id,id,thing_id,document) VALUES($1,$2,$3,$4)`,
+		f.scope.OwnerID, projDocID, projID, olderDoc)
+	f.exec(t, `INSERT INTO work_documents(owner_id,id,thing_id,document) VALUES($1,$2,$3,$4)`,
+		f.scope.OwnerID, taskDocID, openTaskID, newerDoc)
+
+	insp, err := ts.InspectProjectForAgent(f.ctx, f.scope, ownerAgent, projID)
+	if err != nil {
+		t.Fatalf("InspectProjectForAgent failed on valid project: %v", err)
+	}
+	if insp.Project.Title != "PCAS" {
+		t.Fatalf("expected project PCAS, got %+v", insp.Project)
+	}
+	if len(insp.Tasks) != 1 || insp.Tasks[0].ID != openTaskID {
+		t.Fatalf("expected 1 open task (%s), got %+v", openTaskID, insp.Tasks)
+	}
+	if len(insp.Docs) != 2 || insp.Docs[0].ID != taskDocID || insp.Docs[1].ID != projDocID {
+		t.Fatalf("expected 2 docs sorted by updatedAt DESC (%s then %s), got %+v", taskDocID, projDocID, insp.Docs)
+	}
+
+	// 2. Also verify inspecting an empty project (0 tasks, 0 docs, no handover) succeeds cleanly.
+	emptyProjID := string(memory.NewID())
+	emptyProjDoc, _ := json.Marshal(workspace.Item{
+		ID: emptyProjID, Kind: "project", Title: "EmptyProj", Status: "active", Version: 1,
+		CreatedAt: now.Format(time.RFC3339), UpdatedAt: now.Format(time.RFC3339),
+	})
+	f.exec(t, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,version,document,created_at,updated_at) VALUES($1,$2,'project','EmptyProj','active',NULL,1,$3,$4,$4)`,
+		f.scope.OwnerID, emptyProjID, emptyProjDoc, now)
+
+	emptyInsp, err := ts.InspectProjectForAgent(f.ctx, f.scope, ownerAgent, emptyProjID)
+	if err != nil {
+		t.Fatalf("InspectProjectForAgent failed on empty project: %v", err)
+	}
+	if emptyInsp.Project.Title != "EmptyProj" || len(emptyInsp.Tasks) != 0 || len(emptyInsp.Docs) != 0 {
+		t.Fatalf("unexpected empty project inspection: %+v", emptyInsp)
+	}
+}
+
+func TestSpecialistPurposeAllowedInModelUsage(t *testing.T) {
+	f := phase25B234NewFixture(t)
+	err := f.store.RecordUsage(f.ctx, usagelog.ModelUsage{
+		OwnerID:      f.scope.OwnerID,
+		ID:           memory.NewID(),
+		At:           time.Now().UTC(),
+		Purpose:      "specialist",
+		AgentID:      "chatgpt",
+		Model:        "gpt-6.1-sol",
+		InputTokens:  1200,
+		OutputTokens: 300,
+		Cost:         0.015,
+	})
+	if err != nil {
+		t.Fatalf("expected model_usage to accept purpose='specialist', got err: %v", err)
 	}
 }

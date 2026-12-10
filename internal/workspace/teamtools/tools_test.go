@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -32,6 +33,7 @@ type fakeToolsStore struct {
 	signals      workspace.SignalTimeline
 	suggestions  []workspace.ProactiveSuggestion
 	projects     map[string]ProjectInspection
+	projectErr   error
 	existingExt  map[string]bool
 	ingested     []connectors.Record
 	roles        map[string]RoleConsultContext
@@ -119,6 +121,9 @@ func (f *fakeToolsStore) ListSignalsAndSuggestions(_ context.Context, _ memory.S
 }
 
 func (f *fakeToolsStore) InspectProjectForAgent(_ context.Context, _ memory.Scope, _ workspace.Agent, projectID string) (ProjectInspection, error) {
+	if f.projectErr != nil {
+		return ProjectInspection{}, f.projectErr
+	}
 	p, ok := f.projects[projectID]
 	if !ok {
 		return ProjectInspection{}, memory.ErrNotFound
@@ -649,8 +654,8 @@ func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *
 		Name:      "scout_fetch_webpage",
 		Arguments: json.RawMessage(`{"url":"http://127.0.0.1:8090/readyz"}`),
 	})
-	if ssrfTr.Error != "fetch_failed" || !strings.Contains(ssrfOut, "无法读取") {
-		t.Fatalf("expected SSRF block on loopback URL, got tr=%+v out=%s", ssrfTr, ssrfOut)
+	if ssrfTr.Error != "fetch_failed" || ssrfTr.ErrorDetail == "" || !strings.Contains(ssrfOut, "无法读取") {
+		t.Fatalf("expected SSRF block with errorDetail on loopback URL, got tr=%+v out=%s", ssrfTr, ssrfOut)
 	}
 
 	// 4. Phase="done" formats discovery-aware narrative progress update.
@@ -715,4 +720,42 @@ func (*stubResults) Load(context.Context, modelcall.Request) (*modelcall.PaidRes
 func (*stubResults) Save(context.Context, modelcall.Request, *modelcall.PaidResult) error { return nil }
 func (*stubResults) Forget(context.Context, modelcall.Request, *modelcall.PaidResult) error {
 	return nil
+}
+
+func TestToolTracePreservesConcreteErrorDetailAndMasksUUIDs(t *testing.T) {
+	store := &fakeToolsStore{
+		projectErr: errors.New(`ERROR: column "updated_at" does not exist (project 62f03d93-17be-4c9d-95f1-14009d8ff796)`),
+	}
+	sess := NewSession(SessionConfig{
+		Deps:  Dependencies{Store: store},
+		Scope: memory.Scope{OwnerID: memory.NewID()},
+		Projects: []workspace.Item{
+			{ID: "62f03d93-17be-4c9d-95f1-14009d8ff796", Kind: "project", Title: "PCAS", Status: "active"},
+		},
+	})
+	_, tr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "shopkeeper_inspect",
+		Arguments: json.RawMessage(`{"project":"P1"}`),
+	})
+	if tr.Error != "read_failed" {
+		t.Fatalf("expected error code read_failed, got %+v", tr)
+	}
+	if !strings.Contains(tr.ErrorDetail, `column "updated_at" does not exist`) {
+		t.Fatalf("expected concrete SQL error in ErrorDetail, got %q", tr.ErrorDetail)
+	}
+	if strings.Contains(tr.ErrorDetail, "62f03d93-17be-4c9d-95f1-14009d8ff796") {
+		t.Fatalf("expected UUID masked in ErrorDetail, got %q", tr.ErrorDetail)
+	}
+	_, steps := BuildTeamSummary([]ai.ToolTrace{tr})
+	if len(steps) != 1 || steps[0].ErrorDetail != tr.ErrorDetail {
+		t.Fatalf("expected BuildTeamSummary to preserve ErrorDetail, got %+v", steps)
+	}
+
+	_, missingTr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "shopkeeper_inspect",
+		Arguments: json.RawMessage(`{"project":"P99"}`),
+	})
+	if missingTr.Error != "project_not_found" || !strings.Contains(missingTr.ErrorDetail, "P99") {
+		t.Fatalf("expected project_not_found with detail, got %+v", missingTr)
+	}
 }

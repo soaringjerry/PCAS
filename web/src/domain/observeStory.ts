@@ -4,6 +4,7 @@ import {
   canOfferUndo,
   formatCost,
   formatDurationMs,
+  formatToolErrorText,
   functionLabel,
   isEmbeddingFunction,
   isEventDeferred,
@@ -11,6 +12,7 @@ import {
   reasonLabel,
   tidyDecisionLabel,
   toolActionLabel,
+  toolKindInfo,
   traceRoleLabel,
   type ActivityEvent,
   type DayActivity,
@@ -857,7 +859,7 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
     tierTag: 'Tools',
     label: '多轮工具动态追补层',
     shortLabel: '多轮工具',
-    note: '模型在推理中途主动调用司卷/驿使/管家等工具查回的实时补充证据',
+    note: '主模型在推理中途主动调用的工具返回；普通查库/外联工具为纯程序执行（无独立模型与子 Prompt），若触发 AI 子助手会诊，左侧调用链会出现独立可点击节点',
   },
 }
 
@@ -1120,18 +1122,31 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
 
   // Optional runtime layer showing multi-turn tool findings injected during the reasoning loop.
   if (toolTraces.length > 0) {
+    let localCount = 0
+    let externalCount = 0
+    let subagentCount = 0
     const lines = toolTraces.map((tr) => {
       const round = Math.max(tr.round || 1, 1)
+      const kindMeta = toolKindInfo(tr.tool)
+      if (kindMeta.kind === 'subagent') subagentCount++
+      else if (kindMeta.kind === 'external') externalCount++
+      else localCount++
       const role = traceRoleLabel(tr.role) || '团队'
       const action = toolActionLabel(tr.tool)
       const q = tr.query ? ` 「${tr.query}」` : ''
-      const res = tr.error ? `失败：${tr.error}` : tr.summary || (tr.count ? `命中 ${tr.count} 条` : '已完成')
+      const res = tr.error ? formatToolErrorText(tr) : tr.summary || (tr.count ? `命中 ${tr.count} 条` : '已完成')
       const ms = tr.durationMs ? ` (${formatDurationMs(tr.durationMs)})` : ''
-      return `第 ${round} 轮 · [${role}] ${action}${q} → ${res}${ms}`
+      return `第 ${round} 轮 · [${kindMeta.shortBadge} · ${role}] ${action}${q} → ${res}${ms}`
     })
     const toolText = lines.join('\n')
     const maxRound = toolTraces.reduce((m, t) => Math.max(m, t.round || 1), 1)
     const errCount = toolTraces.filter((t) => Boolean(t.error)).length
+    const summaryTags: string[] = [`${maxRound} 轮查证`]
+    const kindParts: string[] = []
+    if (localCount > 0) kindParts.push(externalCount === 0 && subagentCount === 0 ? `${localCount} 次本地查库（无独立模型）` : `${localCount} 次本地查库`)
+    if (externalCount > 0) kindParts.push(localCount === 0 && subagentCount === 0 ? `${externalCount} 次外部工具（无独立模型）` : `${externalCount} 次外部工具`)
+    if (subagentCount > 0) kindParts.push(localCount === 0 && externalCount === 0 ? `${subagentCount} 次 AI 子助手（独立模型）` : `${subagentCount} 次 AI 子助手`)
+    if (kindParts.length > 0) summaryTags.push(kindParts.join(' + '))
     rawSections.push({
       id: 'tools-runtime',
       layer: 'tools',
@@ -1140,7 +1155,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
       bytes: byteLen(toolText),
       chars: toolText.length,
       text: toolText,
-      summaryTags: [`${maxRound} 轮查证`, `${toolTraces.length} 次工具返回`],
+      summaryTags,
       warning: errCount > 0 ? `${errCount} 步工具调用报错` : undefined,
     })
   }

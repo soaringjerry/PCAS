@@ -29,7 +29,7 @@ func (s *Session) execButlerCheckSchedule(ctx context.Context, rawArgs json.RawM
 	trace := ai.ToolTrace{Role: "butler", Tool: "butler_check_schedule", Query: from + ".." + to}
 	sched, err := s.cfg.Deps.Store.ListScheduleWindow(ctx, s.cfg.Scope, workspace.ScheduleQuery{From: from, To: to})
 	if err != nil {
-		trace.Error = "read_failed"
+		s.failTrace(ctx, &trace, "read_failed", err)
 		return marshalToolJSON(map[string]any{"error": "读取日程与冲突信息失败"}), trace
 	}
 	dayCount := 0
@@ -54,7 +54,7 @@ func (s *Session) execButlerCheckContext(ctx context.Context) (string, ai.ToolTr
 	trace := ai.ToolTrace{Role: "butler", Tool: "butler_check_context"}
 	signals, suggestions, err := s.cfg.Deps.Store.ListSignalsAndSuggestions(ctx, s.cfg.Scope)
 	if err != nil {
-		trace.Error = "read_failed"
+		s.failTrace(ctx, &trace, "read_failed", err)
 		return marshalToolJSON(map[string]any{"error": "读取现场信号与主动建议失败"}), trace
 	}
 	trace.Count = len(signals.Items) + len(suggestions)
@@ -74,11 +74,12 @@ func (s *Session) execShopkeeperInspect(ctx context.Context, rawArgs json.RawMes
 	proj, ok := s.resolveProject(args.Project)
 	if !ok {
 		trace.Error = "project_not_found"
+		trace.ErrorDetail = "未找到匹配项目：" + clipRunes(strings.TrimSpace(args.Project), 60)
 		return marshalToolJSON(map[string]any{"error": "未找到匹配项目：" + args.Project}), trace
 	}
 	insp, err := s.cfg.Deps.Store.InspectProjectForAgent(ctx, s.cfg.Scope, s.cfg.Agent, proj.ID)
 	if err != nil {
-		trace.Error = "read_failed"
+		s.failTrace(ctx, &trace, "read_failed", err)
 		return marshalToolJSON(map[string]any{"error": "读取项目资料失败"}), trace
 	}
 	taskViews := make([]map[string]any, 0, len(insp.Tasks))

@@ -123,14 +123,15 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 		}
 		roleName := roleDisplayName(tr.Role)
 		step := workspace.TeamStep{
-			Round:      tr.Round,
-			Role:       tr.Role,
-			RoleName:   roleName,
-			Tool:       tr.Tool,
-			Summary:    tr.Summary,
-			Count:      tr.Count,
-			DurationMS: tr.DurationMS,
-			Error:      tr.Error,
+			Round:       tr.Round,
+			Role:        tr.Role,
+			RoleName:    roleName,
+			Tool:        tr.Tool,
+			Summary:     tr.Summary,
+			Count:       tr.Count,
+			DurationMS:  tr.DurationMS,
+			Error:       tr.Error,
+			ErrorDetail: tr.ErrorDetail,
 		}
 		steps = append(steps, step)
 

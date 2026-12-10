@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -56,6 +57,7 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 	}
 	if question == "" && len(queries) == 0 && strings.TrimSpace(args.Group) == "" {
 		trace.Error = "missing_question"
+		trace.ErrorDetail = "question、queries 与 group 至少需要提供一个"
 		return marshalToolJSON(map[string]any{"error": "question 或 queries 至少提供一个"}), trace
 	}
 	if question == "" {
@@ -464,7 +466,13 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, gr
 	req.Execute = nil
 
 	paid, err := s.cfg.Deps.Gateway.Call(modelcall.Timed(consultCtx, "specialist"), req)
-	if err != nil || strings.TrimSpace(paid.Output) == "" {
+	if err != nil {
+		slog.WarnContext(ctx, "archivist deep research specialist model failed; falling back to snippets",
+			"error", formatToolErrorDetail(err),
+		)
+		return "", "", displayName, false
+	}
+	if strings.TrimSpace(paid.Output) == "" {
 		return "", "", displayName, false
 	}
 	return strings.TrimSpace(paid.Output), paid.Model, displayName, true

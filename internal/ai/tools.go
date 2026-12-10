@@ -57,6 +57,7 @@ type ToolTrace struct {
 	StartedOffsetMS int64  `json:"startedOffsetMs,omitempty"`
 	DurationMS      int64  `json:"durationMs,omitempty"`
 	Error           string `json:"error,omitempty"`
+	ErrorDetail     string `json:"errorDetail,omitempty"`
 }
 
 // ToolProgress notifies callers (Telegram, Web) in real time as a multi-turn
@@ -395,9 +396,10 @@ func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output st
 		if rec := recover(); rec != nil {
 			output = `{"error":"tool execution panicked"}`
 			trace = ToolTrace{
-				Role:  inferRoleFromToolName(call.Name),
-				Tool:  call.Name,
-				Error: fmt.Sprintf("panic: %v", rec),
+				Role:        inferRoleFromToolName(call.Name),
+				Tool:        call.Name,
+				Error:       "panic",
+				ErrorDetail: fmt.Sprintf("panic: %v", rec),
 			}
 		}
 	}()

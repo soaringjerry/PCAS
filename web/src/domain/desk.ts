@@ -64,6 +64,7 @@ export interface TeamStep {
   count?: number
   durationMs?: number
   error?: string
+  errorDetail?: string
 }
 
 export interface DeskProgressResponse {

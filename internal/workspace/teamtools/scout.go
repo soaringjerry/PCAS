@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
@@ -61,6 +62,7 @@ func (s *Session) execScoutCheckGmail(ctx context.Context, rawArgs json.RawMessa
 				token, _, tokErr := gm.ValidAccessTokenForAccount(liveCtx, string(s.cfg.Scope.OwnerID), acctEmail)
 				if tokErr != nil {
 					liveError = "Gmail 授权令牌刷新失败，请到接入设置检查连接"
+					slog.WarnContext(ctx, "scout gmail token refresh failed", "error", formatToolErrorDetail(tokErr))
 					continue
 				}
 				existingFn := func(fctx context.Context, ids []string) (map[string]bool, error) {
@@ -74,6 +76,7 @@ func (s *Session) execScoutCheckGmail(ctx context.Context, rawArgs json.RawMessa
 				})
 				if fErr != nil {
 					liveError = "实时连线 Gmail 超时或受限，已保留本地已同步邮件结果"
+					slog.WarnContext(ctx, "scout gmail live fetch failed", "error", formatToolErrorDetail(fErr))
 					continue
 				}
 				liveFetched += fetched.TotalListed
@@ -150,15 +153,17 @@ func (s *Session) execScoutWebSearch(ctx context.Context, rawArgs json.RawMessag
 	trace := ai.ToolTrace{Role: "scout", Tool: "scout_web_search", Query: query}
 	if query == "" {
 		trace.Error = "missing_query"
+		trace.ErrorDetail = "搜索关键词 query 不能为空"
 		return marshalToolJSON(map[string]any{"error": "query 不能为空"}), trace
 	}
 	if s.cfg.Deps.WebSearch == nil {
 		trace.Error = "unavailable"
+		trace.ErrorDetail = "尚未配置外部联网搜索引擎"
 		return marshalToolJSON(map[string]any{"error": "尚未配置外部联网搜索引擎"}), trace
 	}
 	hits, err := s.cfg.Deps.WebSearch(ctx, query, 5)
 	if err != nil {
-		trace.Error = "search_failed"
+		s.failTrace(ctx, &trace, "search_failed", err)
 		return marshalToolJSON(map[string]any{"query": query, "error": "联网搜索暂时失败", "hits": []any{}}), trace
 	}
 	outHits := make([]map[string]any, 0, len(hits))
@@ -190,11 +195,12 @@ func (s *Session) execScoutFetchWebpage(ctx context.Context, rawArgs json.RawMes
 	trace := ai.ToolTrace{Role: "scout", Tool: "scout_fetch_webpage", Query: clipRunes(rawURL, 72)}
 	if rawURL == "" {
 		trace.Error = "missing_url"
+		trace.ErrorDetail = "网址 url 不能为空"
 		return marshalToolJSON(map[string]any{"error": "url 不能为空，请传入完整的 http:// 或 https:// 公开网址"}), trace
 	}
 	page, err := connectors.FetchPublicWebpage(ctx, rawURL, 6000)
 	if err != nil {
-		trace.Error = "fetch_failed"
+		s.failTrace(ctx, &trace, "fetch_failed", err)
 		return marshalToolJSON(map[string]any{"url": rawURL, "error": "无法读取该公开网页（可能不可达、受防爬限制或属于受限内网地址）"}), trace
 	}
 	body, clipped := formatSourceBody(page.Text, args.Query, 4200)

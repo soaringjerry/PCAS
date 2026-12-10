@@ -25,12 +25,14 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 
 	if question == "" {
 		trace.Error = "missing_question"
+		trace.ErrorDetail = "会诊问题 question 不能为空"
 		return marshalToolJSON(map[string]any{"error": "question 不能为空"}), trace
 	}
 	s.mu.Lock()
 	if s.consultCount >= maxSpecialistConsults {
 		s.mu.Unlock()
 		trace.Error = "consult_limit"
+		trace.ErrorDetail = fmt.Sprintf("已达到本轮同步专家会诊上限（%d 次）", maxSpecialistConsults)
 		return marshalToolJSON(map[string]any{"error": fmt.Sprintf("本轮最多发起 %d 次同步专家会诊，请综合已有信息回复", maxSpecialistConsults)}), trace
 	}
 	s.consultCount++
@@ -45,6 +47,7 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 	}
 	if !roles.ValidRoleKey(roleKey) || roleKey == "secretary" || roleKey == "auditor" {
 		trace.Error = "invalid_role"
+		trace.ErrorDetail = "不支持会诊的角色：" + clipRunes(strings.TrimSpace(args.Role), 40)
 		return marshalToolJSON(map[string]any{"error": "不支持会诊的角色：" + args.Role + "（可用 archivist / scout / butler / deputy / shop:P1）"}), trace
 	}
 	trace.Role = roleKey
@@ -52,11 +55,13 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 	execReq, ok := modelcall.Execution(ctx)
 	if !ok || execReq.OwnerID != s.cfg.Scope.OwnerID {
 		trace.Error = "no_execution"
+		trace.ErrorDetail = "当前请求上下文未绑定模型执行网关"
 		return marshalToolJSON(map[string]any{"error": "当前上下文不支持发起专家会诊"}), trace
 	}
 	policy, ok := execReq.Policy.(modelcall.InteractivePolicy)
 	if !ok {
 		trace.Error = "invalid_policy"
+		trace.ErrorDetail = "当前调用策略非交互式策略，不允许同步会诊"
 		return marshalToolJSON(map[string]any{"error": "当前策略不支持发起专家会诊"}), trace
 	}
 
@@ -109,7 +114,7 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 
 	paid, err := s.cfg.Deps.Gateway.Call(modelcall.Timed(consultCtx, "specialist"), req)
 	if err != nil {
-		trace.Error = "consult_failed"
+		s.failTrace(ctx, &trace, "consult_failed", err)
 		return marshalToolJSON(map[string]any{"role": displayName, "error": "专家会诊暂时失败，请直接基于已查资料作答"}), trace
 	}
 	trace.Count = 1

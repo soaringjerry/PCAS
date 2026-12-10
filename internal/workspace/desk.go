@@ -44,9 +44,10 @@ type TeamStep struct {
 	RoleName   string `json:"roleName,omitempty"`
 	Tool       string `json:"tool"`
 	Summary    string `json:"summary,omitempty"`
-	Count      int    `json:"count,omitempty"`
-	DurationMS int64  `json:"durationMs,omitempty"`
-	Error      string `json:"error,omitempty"`
+	Count       int    `json:"count,omitempty"`
+	DurationMS  int64  `json:"durationMs,omitempty"`
+	Error       string `json:"error,omitempty"`
+	ErrorDetail string `json:"errorDetail,omitempty"`
 }
 type SecretaryTurn struct {
 	Outdated    bool          `json:"outdated,omitempty"`

@@ -23,6 +23,7 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_read_evidence", Query: ref}
 	if ref == "" {
 		trace.Error = "missing_ref"
+		trace.ErrorDetail = "缺少 ref 参数（需传 M* 或 S* 短别名）"
 		return marshalToolJSON(map[string]any{"error": "ref 参数不能为空，请传入如 M12 或 S3"}), trace
 	}
 
@@ -31,11 +32,12 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 		srcItem, ok := s.lookupSource(ref)
 		if !ok {
 			trace.Error = "unknown_ref"
+			trace.ErrorDetail = "当前上下文中未找到来源别名 " + ref
 			return marshalToolJSON(map[string]any{"error": "未找到该来源别名 " + ref}), trace
 		}
 		primary, siblings, err := s.cfg.Deps.Store.ReadSourceForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, srcItem.SourceID, srcItem.SourceVersion)
 		if err != nil {
-			trace.Error = "read_failed"
+			s.failTrace(ctx, &trace, "read_failed", err)
 			return marshalToolJSON(map[string]any{"error": "无法读取该来源原文（可能已删除或无权查看）"}), trace
 		}
 		alias := s.registerSource(primary)
@@ -78,11 +80,12 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 		mem, ok := s.lookupMemory(ref)
 		if !ok {
 			trace.Error = "unknown_ref"
+			trace.ErrorDetail = "当前上下文中未找到记忆别名 " + ref
 			return marshalToolJSON(map[string]any{"error": "未找到该记忆别名 " + ref}), trace
 		}
 		sources, err := s.cfg.Deps.Store.ClaimEvidenceSources(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, mem.ID, mem.Version)
 		if err != nil {
-			trace.Error = "read_failed"
+			s.failTrace(ctx, &trace, "read_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取记忆来源指针失败"}), trace
 		}
 		if len(sources) == 0 {
@@ -130,6 +133,7 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 	}
 
 	trace.Error = "invalid_ref"
+	trace.ErrorDetail = "无效的别名格式：" + ref + "（需为 M* 或 S*）"
 	return marshalToolJSON(map[string]any{"error": "ref 必须是 M* 或 S* 短别名"}), trace
 }
 
@@ -264,6 +268,7 @@ func (s *Session) execArchivistBrowseGroup(ctx context.Context, rawArgs json.Raw
 			available = append(available, fmt.Sprintf("G%d:%s(%d条)", i+1, g.Name, g.Count))
 		}
 		trace.Error = "group_not_found"
+		trace.ErrorDetail = "未找到指定记忆分组：" + clipRunes(strings.TrimSpace(args.Group), 60)
 		return marshalToolJSON(map[string]any{
 			"error":           "未找到指定分组：" + args.Group,
 			"availableGroups": available,
@@ -271,7 +276,7 @@ func (s *Session) execArchivistBrowseGroup(ctx context.Context, rawArgs json.Raw
 	}
 	ms, err := s.cfg.Deps.Store.GroupMemoriesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, groupKey, strings.TrimSpace(args.Query), limit)
 	if err != nil {
-		trace.Error = "read_failed"
+		s.failTrace(ctx, &trace, "read_failed", err)
 		return marshalToolJSON(map[string]any{"error": "读取分组记忆失败"}), trace
 	}
 	items := make([]map[string]any, 0, len(ms))
@@ -313,7 +318,7 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_search_sources", Query: query}
 	sources, err := s.cfg.Deps.Store.SearchSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, limit)
 	if err != nil {
-		trace.Error = "search_failed"
+		s.failTrace(ctx, &trace, "search_failed", err)
 		return marshalToolJSON(map[string]any{"error": "搜索原始资料失败"}), trace
 	}
 	items := make([]map[string]any, 0, len(sources))
@@ -426,11 +431,12 @@ func (s *Session) execArchivistScanSources(ctx context.Context, rawArgs json.Raw
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_scan_sources", Query: query}
 	if query == "" && connector == "" {
 		trace.Error = "missing_query"
+		trace.ErrorDetail = "query 与 connector 至少需要提供一个"
 		return marshalToolJSON(map[string]any{"error": "query 或 connector 至少提供一个（如 connector=\"files\" 查看所有截图与附件）"}), trace
 	}
 	res, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, args.From, args.To, limit)
 	if err != nil {
-		trace.Error = "scan_failed"
+		s.failTrace(ctx, &trace, "scan_failed", err)
 		return marshalToolJSON(map[string]any{"error": "全库盘点原始资料失败"}), trace
 	}
 	promoCount := 0

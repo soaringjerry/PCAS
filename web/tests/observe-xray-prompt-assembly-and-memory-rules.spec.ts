@@ -714,3 +714,193 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
   await noSidewaysScroll(page)
   expect(errors).toEqual([])
 })
+
+test('Trace Workbench shows concrete tool errorDetail and distinguishes local lookup tools from AI sub-agents', async ({ page }) => {
+  const st = makeState()
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+
+  const callId = '99999999-9999-4999-8999-999999999901'
+  await page.route('**/v1/**', async (route) => {
+    const p = new URL(route.request().url()).pathname
+    if (p === '/v1/workspace') return route.fulfill({ json: st })
+    if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') {
+      return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    }
+    if (p === '/v1/workspace/activity/day') {
+      return route.fulfill({
+        json: {
+          date: DAY,
+          timezone: 'Asia/Shanghai',
+          summary: {
+            cost: 0.06,
+            costKnown: true,
+            cacheSavings: 0.02,
+            calls: 1,
+            actions: 0,
+            failures: 0,
+            deferrals: 0,
+            openIssues: 0,
+          },
+          functions: [],
+          hourly: [],
+          events: [],
+        },
+      })
+    }
+    if (p === '/v1/workspace/orders') return route.fulfill({ json: { items: [] } })
+    if (p === '/v1/workspace/usage/calls/usage-err/trace') {
+      return route.fulfill({
+        json: {
+          call: {
+            id: 'usage-err',
+            at: `${DAY}T15:17:31Z`,
+            purpose: 'secretary',
+            agentId: 'gemini-4-neon',
+            model: 'gemini-4-neon',
+            inputTokens: 12000,
+            cachedInputTokens: 6000,
+            outputTokens: 180,
+            cost: 0.06,
+            durationMs: 4200,
+            turnId: 'turn-err',
+            refs: [],
+          },
+          invocation: {
+            id: callId,
+            executionId: 'exec-err',
+            rootExecutionId: 'exec-err',
+            function: 'secretary',
+            stage: 'answer',
+            provider: 'gemini-4-neon',
+            model: 'gemini-4-neon',
+            promptName: 'secretary',
+            schemaName: 'secretary-output',
+            outcome: 'returned',
+            errorCode: '',
+            accountingState: 'settled',
+            attempt: 1,
+            attemptLimit: 2,
+            recoveryState: 'active',
+            gaps: [],
+            hasPayload: true,
+          },
+          chain: [
+            {
+              id: callId,
+              usageId: 'usage-err',
+              function: 'secretary',
+              stage: 'answer',
+              provider: 'gemini-4-neon',
+              model: 'gemini-4-neon',
+              promptName: 'secretary',
+              outcome: 'returned',
+              errorCode: '',
+              accountingState: 'settled',
+              durationMs: 4200,
+              inputTokens: 12000,
+              cachedInputTokens: 6000,
+              outputTokens: 180,
+              cost: 0.06,
+              refCount: 0,
+              at: `${DAY}T15:17:31Z`,
+              isCurrent: true,
+              hasPayload: true,
+            },
+          ],
+          planGroups: [],
+          turn: {
+            id: 'turn-err',
+            thingId: null,
+            question: '帮我查一下 P4 项目和深度档案',
+            answer: '已检查。',
+            createdAt: `${DAY}T15:17:31Z`,
+            dependencyKeys: [],
+          },
+          run: null,
+          actions: [],
+        },
+      })
+    }
+    if (p === `/v1/workspace/model-calls/${callId}/payload`) {
+      return route.fulfill({
+        json: {
+          callId,
+          executionId: 'exec-err',
+          rootExecutionId: 'exec-err',
+          usageId: 'usage-err',
+          function: 'secretary',
+          stage: 'answer',
+          provider: 'gemini-4-neon',
+          model: 'gemini-4-neon',
+          promptName: 'secretary',
+          instructionHash: 'abc',
+          schemaName: 'secretary-output',
+          outcome: 'returned',
+          errorCode: '',
+          accountingState: 'settled',
+          attempt: 1,
+          attemptLimit: 2,
+          createdAt: `${DAY}T15:17:31Z`,
+          startedAt: `${DAY}T15:17:31Z`,
+          finishedAt: `${DAY}T15:17:35Z`,
+          durationMs: 4200,
+          inputTokens: 12000,
+          cachedInputTokens: 6000,
+          outputTokens: 180,
+          cost: 0.06,
+          hasPayload: true,
+          truncated: false,
+          instructions: '你是前台总管阿序。',
+          modelInput: '这句话：帮我查一下 P4 项目和深度档案',
+          requestMeta: {
+            toolTraces: [
+              {
+                round: 1,
+                role: 'shopkeeper',
+                tool: 'shopkeeper_inspect',
+                query: 'P4',
+                durationMs: 3,
+                error: 'read_failed',
+                errorDetail: 'ERROR: column "updated_at" does not exist (SQLSTATE 42703)',
+              },
+              {
+                round: 1,
+                role: 'archivist',
+                tool: 'archivist_deep_research',
+                query: '历史账单',
+                summary: '司卷(gpt-6.1-sol)深查 3 条记忆并完成研判',
+                count: 3,
+                durationMs: 2100,
+              },
+            ],
+          },
+          rawOutput: JSON.stringify({ reply: '已检查。' }),
+          errorDetail: '',
+        },
+      })
+    }
+    return route.fulfill({ json: {} })
+  })
+
+  await page.goto(`/observe/trace?call=${callId}&usage=usage-err&date=${DAY}`)
+
+  // 1. Left Call Tree shows distinct short tags ("查库" vs "子AI") under answer node.
+  const toolsList = page.getByLabel('多轮工具调用')
+  await expect(toolsList).toContainText('查库')
+  await expect(toolsList).toContainText('子AI')
+
+  // 2. Tools layer auto-expands because of the error and displays the real errorDetail + local vs subagent summary!
+  const toolsLayer = page.locator('#obs-layer-tools-runtime')
+  await expect(toolsLayer).toContainText('1 次本地查库 + 1 次 AI 子助手')
+  await expect(toolsLayer).toContainText('读取失败（read_failed） — ERROR: column "updated_at" does not exist (SQLSTATE 42703)')
+
+  // 3. Evidence tab displays explicit tool kind badges AND dedicated errorDetail box!
+  await page.getByRole('tab', { name: /依据/ }).click()
+  const roundSection = page.getByLabel('多轮思考与工具查证')
+  await expect(roundSection).toContainText('本地查库工具 · 无独立模型')
+  await expect(roundSection).toContainText('AI 子助手 · 独立模型')
+  await expect(roundSection).toContainText('具体报错：ERROR: column "updated_at" does not exist (SQLSTATE 42703)')
+
+  expect(errors).toEqual([])
+})

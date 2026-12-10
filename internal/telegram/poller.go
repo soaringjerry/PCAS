@@ -66,6 +66,7 @@ type poller struct {
 	api            botAPI
 	interval       time.Duration
 	retry          time.Duration
+	coalesceBursts bool
 	burstWindow    time.Duration
 	bubbleDelay    time.Duration
 	asyncTurns     bool
@@ -81,17 +82,18 @@ type poller struct {
 // handling on credential changes; one session at a time owns getUpdates.
 func Run(ctx context.Context, s store, models transcriber, settings notify.Settings, owner memory.ID, logger *slog.Logger) {
 	p := &poller{
-		settings:    settings,
-		store:       s,
-		models:      models,
-		scope:       memory.Scope{OwnerID: owner, PrincipalID: "telegram", IsOwner: true},
-		api:         newAPI(),
-		interval:    5 * time.Second,
-		retry:       3 * time.Second,
-		burstWindow: 900 * time.Millisecond,
-		bubbleDelay: 220 * time.Millisecond,
-		asyncTurns:  true,
-		logger:      logger,
+		settings:       settings,
+		store:          s,
+		models:         models,
+		scope:          memory.Scope{OwnerID: owner, PrincipalID: "telegram", IsOwner: true},
+		api:            newAPI(),
+		interval:       5 * time.Second,
+		retry:          3 * time.Second,
+		coalesceBursts: true,
+		burstWindow:    900 * time.Millisecond,
+		bubbleDelay:    220 * time.Millisecond,
+		asyncTurns:     true,
+		logger:         logger,
 	}
 	p.run(ctx)
 }
@@ -269,9 +271,10 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 			continue
 		}
 		// Coalesce consecutive WeChat-style rapid plain-text bursts from the owner
-		// into a single coherent turn while keeping attachments, commands, and
-		// duplicate update IDs completely distinct.
-		if isCoalescablePlainText(u.Message, chatID) {
+		// into a single coherent turn when burst coalescing is enabled (always on
+		// in Run), while keeping attachments, commands, and duplicate update IDs
+		// completely distinct.
+		if (p.coalesceBursts || p.burstWindow > 0) && isCoalescablePlainText(u.Message, chatID) {
 			group := []update{u}
 			combinedLen := utf8.RuneCountInString(strings.TrimSpace(u.Message.Text))
 			for i+1 < len(updates) && len(group) < 6 {

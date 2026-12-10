@@ -82,6 +82,7 @@ func TestTelegramLiveProgressMultiBubbleAndCollapsibleTeamSummary(t *testing.T) 
 
 func TestTelegramCoalescesWeChatStyleBurstIntoSingleTurn(t *testing.T) {
 	p, s, b := fixture(t)
+	p.coalesceBursts = true
 	b.enqueue(
 		textUpdate(20, "我买的玩具"),
 		textUpdate(21, "新下单的啊"),

@@ -162,18 +162,20 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 	}
 	out.Answer = answer
 	if st.Tier != "light" {
-		// All heavy stages fit the same wall clock budget. Give self-check a
-		// reliable budget ceiling (45s) rather than shrinking it to the first
-		// round's latency, which starved reasoning models on fast turns.
+		// Honor the draft-duration ceiling for single-shot turns; when
+		// multi-turn tool investigation ran, give self-check a reliable
+		// ceiling (up to 45s) inside the remaining turn budget.
 		remaining := limits.Total - 10*time.Second - time.Since(st.Started)
-		checkBudget := min(limits.Model, 45*time.Second)
+		checkBudget := min(time.Since(modelStarted), limits.Model, 45*time.Second)
+		if len(st.ToolTraces) > 0 {
+			checkBudget = min(limits.Model, 45*time.Second)
+		}
 		if st.Tier == "heavy" && remaining > 0 && remaining < checkBudget {
 			checkBudget = remaining
 		}
 		if checkBudget <= 0 {
 			checkBudget = time.Second
 		}
-		_ = modelStarted
 		out.Checked = true
 		out.Answer, out.CheckFailure = m.Check(ctx, checkBudget, st, answer)
 		if err := m.SetTier(ctx, st.Tier); err != nil {

@@ -412,6 +412,7 @@ export function TraceWorkbench({
     return parsePromptSections({
       instructions: payload.data.instructions ?? '',
       modelInput: payload.data.modelInput ?? '',
+      callFunction: payload.data.function,
       promptName: payload.data.promptName,
       cachePrefixBytes,
       inputTokens: activeInputTokens,
@@ -923,7 +924,10 @@ export function TraceWorkbench({
     </aside>
   )
 
-  const renderPromptTab = () => (
+  const renderPromptTab = () => {
+    const showMinimap = displayedSections.length > 1
+    const multiSection = displayedSections.length + (schemaJSONStr ? 1 : 0) > 1
+    return (
     <div className="obs-wb-pane stack">
       {payload.phase === 'loading' && !payload.data ? (
         <div className="row obs-meta-text" style={{ padding: '20px 0' }}>
@@ -971,33 +975,37 @@ export function TraceWorkbench({
               )}
             </label>
 
-            <div className="obs-sort-toggle" role="group" aria-label="Prompt 分层排序">
-              <button
-                type="button"
-                className={`obs-sort-btn${active.promptSort === 'pos' ? ' active' : ''}`}
-                aria-pressed={active.promptSort === 'pos'}
-                onClick={() => patchUI({ promptSort: 'pos' })}
-              >
-                按位置
-              </button>
-              <button
-                type="button"
-                className={`obs-sort-btn${active.promptSort === 'cost' ? ' active' : ''}`}
-                aria-pressed={active.promptSort === 'cost'}
-                onClick={() => patchUI({ promptSort: 'cost' })}
-              >
-                按花费
-              </button>
-            </div>
+            {showMinimap && (
+              <div className="obs-sort-toggle" role="group" aria-label="Prompt 分层排序">
+                <button
+                  type="button"
+                  className={`obs-sort-btn${active.promptSort === 'pos' ? ' active' : ''}`}
+                  aria-pressed={active.promptSort === 'pos'}
+                  onClick={() => patchUI({ promptSort: 'pos' })}
+                >
+                  按位置
+                </button>
+                <button
+                  type="button"
+                  className={`obs-sort-btn${active.promptSort === 'cost' ? ' active' : ''}`}
+                  aria-pressed={active.promptSort === 'cost'}
+                  onClick={() => patchUI({ promptSort: 'cost' })}
+                >
+                  按花费
+                </button>
+              </div>
+            )}
 
-            <Button
-              size="sm"
-              variant="quiet"
-              icon={allExpanded ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
-              onClick={toggleExpandAll}
-            >
-              {allExpanded ? '全部收起' : '全部展开'}
-            </Button>
+            {multiSection && (
+              <Button
+                size="sm"
+                variant="quiet"
+                icon={allExpanded ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
+                onClick={toggleExpandAll}
+              >
+                {allExpanded ? '全部收起' : '全部展开'}
+              </Button>
+            )}
           </div>
 
           {/* Honest Truncation / Budget Warning Strip (ONLY when real issues exist!) */}
@@ -1025,42 +1033,19 @@ export function TraceWorkbench({
             </div>
           )}
 
-          {/* Mobile Sticky Horizontal Stacked Minimap */}
-          <div className="obs-minimap-mobile" role="navigation" aria-label="Prompt 分层比例条">
-            {displayedSections.map((sec) => {
-              const w = Math.max(3, (sec.estTokens / minimapTotalTok) * 100)
-              const hasHit = q ? countHits(sec.text, q) > 0 : false
-              return (
-                <button
-                  key={sec.id}
-                  type="button"
-                  className={`obs-mm-hseg${sec.cached ? ' cached' : ' dynamic'}${isLayerExpanded(sec.id) ? ' active' : ''}`}
-                  style={{ width: `${w}%`, '--layer-color': promptLayerColor(sec.layer) } as React.CSSProperties}
-                  title={`${sec.tierTag} ${sec.shortLabel} · ≈${formatTokens(sec.estTokens)} (${sec.pct}%)`}
-                  aria-label={`跳到 ${sec.shortLabel}（约 ${formatTokens(sec.estTokens)} tok）`}
-                  onClick={() => jumpToLayer(sec.id)}
-                >
-                  {hasHit && <span className="obs-mm-tick hit" />}
-                  {sec.warning && <span className="obs-mm-tick warn" />}
-                </button>
-              )
-            })}
-          </div>
-
-          {/* Desktop Left Vertical Minimap + Continuous 48px Accordion Stack */}
-          <div className="obs-prompt-workbench">
-            <nav className="obs-minimap-rail" aria-label="Prompt 分层比例图">
+          {/* Mobile Sticky Horizontal Stacked Minimap (hidden when <= 1 layer) */}
+          {showMinimap && (
+            <div className="obs-minimap-mobile" role="navigation" aria-label="Prompt 分层比例条">
               {displayedSections.map((sec) => {
-                const flexGrow = Math.max(sec.estTokens, Math.round(minimapTotalTok * 0.04))
+                const w = Math.max(3, (sec.estTokens / minimapTotalTok) * 100)
                 const hasHit = q ? countHits(sec.text, q) > 0 : false
-                const open = isLayerExpanded(sec.id)
                 return (
                   <button
                     key={sec.id}
                     type="button"
-                    className={`obs-mm-vseg${sec.cached ? ' cached' : ' dynamic'}${open ? ' active' : ''}`}
-                    style={{ flexGrow, '--layer-color': promptLayerColor(sec.layer) } as React.CSSProperties}
-                    title={`${sec.tierTag} ${sec.shortLabel} · ≈${formatTokens(sec.estTokens)} tok (${sec.pct}%)${sec.cached ? ' · 缓存' : ' · 实时'}`}
+                    className={`obs-mm-hseg${sec.cached ? ' cached' : ' dynamic'}${isLayerExpanded(sec.id) ? ' active' : ''}`}
+                    style={{ width: `${w}%`, '--layer-color': promptLayerColor(sec.layer) } as React.CSSProperties}
+                    title={`${sec.tierTag} ${sec.shortLabel} · ≈${formatTokens(sec.estTokens)} (${sec.pct}%)`}
                     aria-label={`跳到 ${sec.shortLabel}（约 ${formatTokens(sec.estTokens)} tok）`}
                     onClick={() => jumpToLayer(sec.id)}
                   >
@@ -1069,7 +1054,36 @@ export function TraceWorkbench({
                   </button>
                 )
               })}
-            </nav>
+            </div>
+          )}
+
+          {/* Desktop Left Vertical Minimap (only when >= 2 layers; height bounded to accordion height) + Continuous 48px Accordion Stack */}
+          <div className={`obs-prompt-workbench${showMinimap ? '' : ' no-minimap'}`}>
+            {showMinimap && (
+              <div className="obs-minimap-track">
+                <nav className="obs-minimap-rail" aria-label="Prompt 分层比例图">
+                  {displayedSections.map((sec) => {
+                    const flexGrow = Math.max(sec.estTokens, Math.round(minimapTotalTok * 0.04))
+                    const hasHit = q ? countHits(sec.text, q) > 0 : false
+                    const open = isLayerExpanded(sec.id)
+                    return (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        className={`obs-mm-vseg${sec.cached ? ' cached' : ' dynamic'}${open ? ' active' : ''}`}
+                        style={{ flexGrow, '--layer-color': promptLayerColor(sec.layer) } as React.CSSProperties}
+                        title={`${sec.tierTag} ${sec.shortLabel} · ≈${formatTokens(sec.estTokens)} tok (${sec.pct}%)${sec.cached ? ' · 缓存' : ' · 实时'}`}
+                        aria-label={`跳到 ${sec.shortLabel}（约 ${formatTokens(sec.estTokens)} tok）`}
+                        onClick={() => jumpToLayer(sec.id)}
+                      >
+                        {hasHit && <span className="obs-mm-tick hit" />}
+                        {sec.warning && <span className="obs-mm-tick warn" />}
+                      </button>
+                    )
+                  })}
+                </nav>
+              </div>
+            )}
 
             <div className="obs-acc-list" role="list" aria-label="Prompt 组装分层">
               {displayedSections.map((sec, idx) => {
@@ -1224,7 +1238,8 @@ export function TraceWorkbench({
         </>
       )}
     </div>
-  )
+    )
+  }
 
   const renderEvidenceTab = () => (
     <div className="obs-wb-pane stack">

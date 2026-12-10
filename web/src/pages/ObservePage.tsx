@@ -44,6 +44,7 @@ export function ObservePage() {
   const dateParam = params.get('date')
   const date = dateParam && /^\d{4}-\d{2}-\d{2}$/.test(dateParam) ? dateParam : civilDate(0, tz)
   const rawMode = params.get('raw') === '1'
+  const issuesOnly = params.get('issues') === '1'
   const hourParam = params.get('hour')
   const parsedHour = hourParam !== null && /^\d{1,2}$/.test(hourParam) ? Number(hourParam) : null
   const hourFilter = parsedHour !== null && parsedHour >= 0 && parsedHour <= 24 ? parsedHour : null
@@ -61,6 +62,7 @@ export function ObservePage() {
           if (next !== 'today') {
             updated.delete('view')
             updated.delete('raw')
+            updated.delete('issues')
             updated.delete('hour')
             updated.delete('exec')
           }
@@ -81,6 +83,7 @@ export function ObservePage() {
           const updated = new URLSearchParams(current)
           updated.delete('tab')
           updated.delete('raw')
+          updated.delete('issues')
           updated.delete('hour')
           updated.delete('exec')
           if (next === 'timeline') updated.delete('view')
@@ -104,6 +107,7 @@ export function ObservePage() {
           updated.delete('run')
           updated.delete('exec')
           updated.delete('hour')
+          updated.delete('issues')
           updated.set('date', nextDate)
           return updated
         },
@@ -123,6 +127,7 @@ export function ObservePage() {
           if (raw) updated.set('raw', '1')
           else {
             updated.delete('raw')
+            updated.delete('issues')
             updated.delete('hour')
             updated.delete('exec')
           }
@@ -171,6 +176,22 @@ export function ObservePage() {
     [setParams],
   )
 
+  const openIssuesRaw = useCallback(() => {
+    setParams(
+      (current) => {
+        const updated = new URLSearchParams(current)
+        updated.delete('tab')
+        updated.delete('view')
+        updated.delete('hour')
+        updated.delete('exec')
+        updated.set('raw', '1')
+        updated.set('issues', '1')
+        return updated
+      },
+      { replace: true },
+    )
+  }, [setParams])
+
   // Legacy deep links from DossierSheet (?tab=usage&call=...) and ThingPage (?tab=usage&run=...)
   // redirect seamlessly into the dedicated full-screen Trace Workbench!
   if (highlightedCallId) {
@@ -216,11 +237,13 @@ export function ObservePage() {
           date={date}
           subView={subView}
           rawMode={rawMode}
+          issuesOnly={issuesOnly}
           hourFilter={hourFilter}
           tracedExecId={tracedExecId}
           onDateChange={setDate}
           onSubViewChange={setSubView}
           onRawModeChange={setRawMode}
+          onOpenIssues={openIssuesRaw}
           onHourFilterChange={setHourFilter}
           onTraceExecChange={setTraceExec}
           onOpenHealth={() => setTab('health')}

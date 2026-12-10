@@ -60,6 +60,7 @@ export type PromptLayerKey =
   | 'sources'
   | 'request'
   | 'json'
+  | 'embed'
   | 'tools'
 
 export interface PromptSection {
@@ -840,9 +841,16 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
   json: {
     layer: 'json',
     tierTag: 'Input',
-    label: '结构化任务输入层 (JSON)',
+    label: '结构化任务输入层',
     shortLabel: '任务输入',
-    note: '后台环节组装的结构化任务数据包',
+    note: '本次调用组装的任务输入内容',
+  },
+  embed: {
+    layer: 'embed',
+    tierTag: 'Embed',
+    label: '向量化输入文本',
+    shortLabel: '向量化文本',
+    note: '送去生成语义向量的查询文本，用于在知识库中按相似度召回记忆',
   },
   tools: {
     layer: 'tools',
@@ -875,6 +883,8 @@ export function promptLayerColor(layer: PromptLayerKey): string {
       return '#ec4899'
     case 'tools':
       return '#8b5cf6'
+    case 'embed':
+      return '#0ea5e9'
     case 'json':
     default:
       return '#3b82f6'
@@ -940,6 +950,7 @@ function summarizeLayerContents(layer: PromptLayerKey, text: string, promptName?
 export interface ParsePromptOptions {
   instructions: string
   modelInput: string
+  callFunction?: string
   promptName?: string
   cachePrefixBytes?: number
   inputTokens?: number | null
@@ -954,6 +965,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
   const {
     instructions,
     modelInput,
+    callFunction = '',
     promptName,
     cachePrefixBytes = 0,
     inputTokens = null,
@@ -995,91 +1007,114 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
 
   const inputTrim = (modelInput ?? '').trim()
   if (inputTrim) {
-    // Check if the entire modelInput is pure JSON (common for background tasks like compare/extract/organize).
-    const looksJSON = (inputTrim.startsWith('{') && inputTrim.endsWith('}')) || (inputTrim.startsWith('[') && inputTrim.endsWith(']'))
-    let parsedJSON = false
-    if (looksJSON) {
-      try {
-        const pretty = JSON.stringify(JSON.parse(inputTrim), null, 2)
-        parsedJSON = true
-        const b = byteLen(inputTrim)
-        rawSections.push({
-          id: 'json-0',
-          layer: 'json',
-          cached: cachedRatio >= 0.5,
-          cacheEstimated: !hasExactCacheCutoff && cachedRatio >= 0.5,
-          bytes: b,
-          chars: inputTrim.length,
-          text: pretty,
-          summaryTags: [`JSON · ${pretty.split('\n').length} 行`],
-        })
-      } catch {
-        parsedJSON = false
+    // Embedding calls carry raw vectorization texts (e.g. "[0] ..."), not workspace prompt layers.
+    const isEmbed = isEmbeddingFunction(callFunction) || (!instTrim && /^\[0\]\s/.test(inputTrim))
+    if (isEmbed) {
+      const nonEmptyLines = inputTrim.split('\n').filter((l) => l.trim()).length
+      rawSections.push({
+        id: 'embed-0',
+        layer: 'embed',
+        cached: false,
+        cacheEstimated: false,
+        bytes: byteLen(inputTrim),
+        chars: inputTrim.length,
+        text: inputTrim,
+        summaryTags: [`${nonEmptyLines} 条检索文本`],
+      })
+    } else {
+      // Check if the entire modelInput is pure JSON (common for background tasks like compare/extract/organize).
+      const looksJSON = (inputTrim.startsWith('{') && inputTrim.endsWith('}')) || (inputTrim.startsWith('[') && inputTrim.endsWith(']'))
+      let parsedJSON = false
+      if (looksJSON) {
+        try {
+          const pretty = JSON.stringify(JSON.parse(inputTrim), null, 2)
+          parsedJSON = true
+          const b = byteLen(inputTrim)
+          rawSections.push({
+            id: 'json-0',
+            layer: 'json',
+            cached: cachedRatio >= 0.5,
+            cacheEstimated: !hasExactCacheCutoff && cachedRatio >= 0.5,
+            bytes: b,
+            chars: inputTrim.length,
+            text: pretty,
+            summaryTags: [`JSON · ${pretty.split('\n').length} 行`],
+          })
+        } catch {
+          parsedJSON = false
+        }
       }
-    }
 
-    if (!parsedJSON) {
-      const lines = modelInput.split('\n')
-      const buckets: Array<{ layer: PromptLayerKey; lines: string[]; startByte: number }> = []
-      let runningBytes = 0
-      let current: { layer: PromptLayerKey; lines: string[]; startByte: number } | null = null
+      if (!parsedJSON) {
+        const lines = modelInput.split('\n')
+        const buckets: Array<{ layer: PromptLayerKey; lines: string[]; startByte: number }> = []
+        let runningBytes = 0
+        let current: { layer: PromptLayerKey; lines: string[]; startByte: number } | null = null
+        let anyMatchedHeading = false
 
-      for (const line of lines) {
-        const trimmed = line.replace(/^[#【[\s]+/, '').trim()
-        let matchedLayer: PromptLayerKey | null = null
-        if (trimmed.length > 0 && trimmed.length <= 120) {
-          for (const m of SECTION_MATCHERS) {
-            if (m.pattern.test(trimmed)) {
-              matchedLayer = m.layer
-              break
+        for (const line of lines) {
+          const trimmed = line.replace(/^[#【[\s]+/, '').trim()
+          let matchedLayer: PromptLayerKey | null = null
+          if (trimmed.length > 0 && trimmed.length <= 120) {
+            for (const m of SECTION_MATCHERS) {
+              if (m.pattern.test(trimmed)) {
+                matchedLayer = m.layer
+                anyMatchedHeading = true
+                break
+              }
             }
           }
-        }
-        if (matchedLayer) {
-          if (!current || current.layer !== matchedLayer) {
-            current = { layer: matchedLayer, lines: [line], startByte: runningBytes }
-            buckets.push(current)
-          } else {
+          if (matchedLayer) {
+            if (!current || current.layer !== matchedLayer) {
+              current = { layer: matchedLayer, lines: [line], startByte: runningBytes }
+              buckets.push(current)
+            } else {
+              current.lines.push(line)
+            }
+          } else if (current) {
             current.lines.push(line)
+          } else {
+            current = { layer: 'workspace', lines: [line], startByte: runningBytes }
+            buckets.push(current)
           }
-        } else if (current) {
-          current.lines.push(line)
-        } else {
-          current = { layer: 'workspace', lines: [line], startByte: runningBytes }
-          buckets.push(current)
+          runningBytes += byteLen(line) + 1
         }
-        runningBytes += byteLen(line) + 1
-      }
 
-      const totalModelInputBytes = Math.max(byteLen(modelInput), 1)
-      const effectiveCacheCutoff =
-        hasExactCacheCutoff
-          ? cachePrefixBytes
-          : cachedRatio > 0
-            ? Math.max(0, Math.round((instBytes + totalModelInputBytes) * cachedRatio) - instBytes)
-            : 0
+        // If zero Secretary section headings matched, label as generic Input instead of mislabeling as L2c Workspace.
+        if (!anyMatchedHeading && buckets.length === 1) {
+          buckets[0].layer = 'json'
+        }
 
-      buckets.forEach((b, idx) => {
-        const text = b.lines.join('\n').trim()
-        if (!text) return
-        const bytes = byteLen(text)
-        const isCached = effectiveCacheCutoff > 0 && b.startByte < effectiveCacheCutoff
-        const warning =
-          b.layer === 'vector' && text.includes('这几组没来得及看')
-            ? '部分候选分组因预算上限未装入'
-            : undefined
-        rawSections.push({
-          id: `${b.layer}-${idx}`,
-          layer: b.layer,
-          cached: isCached,
-          cacheEstimated: !hasExactCacheCutoff && isCached,
-          bytes,
-          chars: text.length,
-          text,
-          summaryTags: summarizeLayerContents(b.layer, text),
-          warning,
+        const totalModelInputBytes = Math.max(byteLen(modelInput), 1)
+        const effectiveCacheCutoff =
+          hasExactCacheCutoff
+            ? cachePrefixBytes
+            : cachedRatio > 0
+              ? Math.max(0, Math.round((instBytes + totalModelInputBytes) * cachedRatio) - instBytes)
+              : 0
+
+        buckets.forEach((b, idx) => {
+          const text = b.lines.join('\n').trim()
+          if (!text) return
+          const bytes = byteLen(text)
+          const isCached = effectiveCacheCutoff > 0 && b.startByte < effectiveCacheCutoff
+          const warning =
+            b.layer === 'vector' && text.includes('这几组没来得及看')
+              ? '部分候选分组因预算上限未装入'
+              : undefined
+          rawSections.push({
+            id: `${b.layer}-${idx}`,
+            layer: b.layer,
+            cached: isCached,
+            cacheEstimated: !hasExactCacheCutoff && isCached,
+            bytes,
+            chars: text.length,
+            text,
+            summaryTags: summarizeLayerContents(b.layer, text),
+            warning,
+          })
         })
-      })
+      }
     }
   }
 

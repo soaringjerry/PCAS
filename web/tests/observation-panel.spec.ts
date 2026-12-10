@@ -715,12 +715,12 @@ test('top navigation and command palette open the Observation Panel, and daily a
   await expect(page.getByRole('heading', { level: 1, name: '观察面板' })).toBeVisible()
   await expect(page.getByRole('link', { name: '观察' })).toHaveAttribute('href', '/observe')
 
-  // Hero pulse reflects settled cost, unknown cost honesty, held reservation, and distinct failure count.
+  // Hero pulse reflects settled cost, unknown cost honesty, held reservation, and distinct historical anomaly link.
   const pulse = page.getByRole('region', { name: '当日概览' })
   await expect(pulse).toContainText('$0.0150')
   await expect(pulse).toContainText('1 次花费未知')
   await expect(pulse).toContainText('预留未结算 $0.02')
-  await expect(pulse).toContainText('1 项异常待处理')
+  await expect(pulse).toContainText('当日 1 次异常记录')
 
   // Switch to the geek raw event table to verify per-row execution tracing, inline undo, pagination, and gaps.
   await page.getByRole('button', { name: /查看原始事件表/ }).click()

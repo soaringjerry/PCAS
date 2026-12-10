@@ -359,7 +359,11 @@
   background: var(--red-soft);
   color: var(--red);
 }
-.obs-status-btn.danger:hover {
+.obs-status-btn.warn {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+.obs-status-btn:hover {
   filter: brightness(0.95);
 }
 
@@ -1181,13 +1185,22 @@
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr);
   gap: var(--sp-3);
-  align-items: start;
+  align-items: stretch;
+}
+.obs-prompt-workbench.no-minimap {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.obs-minimap-track {
+  position: relative;
+  min-height: 0;
 }
 
 .obs-minimap-rail {
   position: sticky;
   top: var(--sp-4);
-  height: min(68vh, 520px);
+  height: 100%;
+  max-height: min(68vh, 520px);
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -2474,6 +2487,7 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
+  .obs-minimap-track,
   .obs-minimap-rail {
     display: none;
   }

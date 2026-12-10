@@ -8,6 +8,7 @@ import {
   activityKindLabel,
   activityKindOrder,
   canOfferUndo,
+  eventResolutionGuide,
   formatCost,
   formatDurationMs,
   formatTokens,
@@ -34,6 +35,7 @@ import { ActivityMixBar } from './ObserveCharts'
 export function ObserveActivityTab({
   date,
   hour = null,
+  initialOnlyIssues = false,
   tracedExecId,
   onDateChange,
   onClearHour,
@@ -42,6 +44,7 @@ export function ObserveActivityTab({
 }: {
   date: string
   hour?: number | null
+  initialOnlyIssues?: boolean
   tracedExecId: string
   onDateChange: (nextDate: string) => void
   onClearHour?: () => void
@@ -58,7 +61,14 @@ export function ObserveActivityTab({
 
   const [kindFilter, setKindFilter] = useState<ActivityEventKind | 'all'>('all')
   const [functionFilter, setFunctionFilter] = useState<string | null>(null)
-  const [onlyIssues, setOnlyIssues] = useState(false)
+  const [issueModeState, setIssueModeState] = useState<{ base: boolean; value: 'all' | 'failures' | 'issues' }>({
+    base: initialOnlyIssues,
+    value: initialOnlyIssues ? 'failures' : 'all',
+  })
+  const issueMode = issueModeState.base === initialOnlyIssues ? issueModeState.value : (initialOnlyIssues ? 'failures' : 'all')
+  const setIssueMode = (next: 'all' | 'failures' | 'issues') => {
+    setIssueModeState({ base: initialOnlyIssues, value: next })
+  }
   const [includeEmbeddings, setIncludeEmbeddings] = useState(false)
   const [undoingId, setUndoingId] = useState<string | null>(null)
   const eventsSheetRef = useRef<HTMLDivElement | null>(null)
@@ -123,19 +133,20 @@ export function ObserveActivityTab({
       !includeEmbeddings &&
       hasNonEmbedding &&
       !traceExecution &&
-      !onlyIssues &&
+      issueMode === 'all' &&
       (!functionFilter || !isEmbeddingFunction(functionFilter))
     return events.filter((e) => {
       if (traceExecution && e.executionId !== traceExecution && e.rootExecutionId !== traceExecution) return false
       if (functionFilter && e.function !== functionFilter) return false
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false
-      if (onlyIssues && !isEventProblem(e) && !isEventDeferred(e)) return false
+      if (issueMode === 'failures' && !isEventProblem(e)) return false
+      if (issueMode === 'issues' && !isEventProblem(e) && !isEventDeferred(e)) return false
       if (filterEmbedding && (e.kind === 'call' || e.kind === 'usage') && isEmbeddingFunction(e.function) && !isEventProblem(e)) {
         return false
       }
       return true
     })
-  }, [events, functionFilter, hasNonEmbedding, includeEmbeddings, kindFilter, onlyIssues, traceExecution])
+  }, [events, functionFilter, hasNonEmbedding, includeEmbeddings, issueMode, kindFilter, traceExecution])
 
   const openCallTrace = (ev: ActivityEvent) => {
     const usageId = ev.evidence.usageId ?? (ev.kind === 'usage' ? ev.eventId : null)
@@ -155,7 +166,7 @@ export function ObserveActivityTab({
     navigate(url, {
       state: {
         backTo,
-        initialTab: ev.kind === 'call' && !ev.evidence.usageId ? 'prompt' : 'evidence',
+        initialTab: isEventProblem(ev) || isEventDeferred(ev) ? 'evidence' : ev.kind === 'call' && !ev.evidence.usageId ? 'prompt' : 'evidence',
       },
     })
   }
@@ -280,7 +291,7 @@ export function ObserveActivityTab({
             </div>
           )}
 
-          {(data.cost?.byFunction?.length ?? 0) > 0 && (
+          {(data.cost?.byFunction?.length ?? 0) > 0 && issueMode !== 'failures' && !traceExecution && hour === null && (
             <Sheet title={<h3>按功能筛选</h3>} aside={<span className="obs-meta-text">点击任一行过滤下方明细</span>}>
               <div className="list">
                 {data.cost.byFunction.map((fn) => {
@@ -327,8 +338,17 @@ export function ObserveActivityTab({
                 </Chip>
               )
             })}
-            <Chip on={onlyIssues} onToggle={() => setOnlyIssues((v) => !v)}>
-              只看异常与让行
+            <Chip
+              on={issueMode === 'failures'}
+              onToggle={() => setIssueMode(issueMode === 'failures' ? 'all' : 'failures')}
+            >
+              只看异常（{counts.failures}）
+            </Chip>
+            <Chip
+              on={issueMode === 'issues'}
+              onToggle={() => setIssueMode(issueMode === 'issues' ? 'all' : 'issues')}
+            >
+              含让行等待
             </Chip>
             {embeddingCount > 0 && hasNonEmbedding && (
               <Chip on={includeEmbeddings} onToggle={() => setIncludeEmbeddings((v) => !v)}>
@@ -341,6 +361,18 @@ export function ObserveActivityTab({
               </Chip>
             )}
           </div>
+
+          {issueMode === 'failures' && (
+            <div className="obs-trace-banner" role="status">
+              <span>
+                已筛选当日异常记录：显示 <strong>{visibleEvents.length}</strong> 条（均为当日已记录的失败/未知调用，点开可看报错详情与建议；需要手动重试的卡住任务会直接显示在顶部红色横幅）
+                {data.omittedEvents > 0 ? ` · 还有 ${data.omittedEvents} 条更早记录可点下方加载` : ''}
+              </span>
+              <Button size="sm" variant="quiet" icon={<X size={13} />} onClick={() => setIssueMode('all')}>
+                显示全部
+              </Button>
+            </div>
+          )}
 
           {traceExecution && (
             <div className="obs-trace-banner" role="status">
@@ -463,6 +495,10 @@ function ActivityRow({
     ev.recoveryReason ? reasonLabel(ev.recoveryReason) : '',
     ev.applicationReason ? reasonLabel(ev.applicationReason) : '',
   ].filter(Boolean)
+  const guide =
+    isEventProblem(event) || isEventDeferred(event)
+      ? eventResolutionGuide(event.reason || ev.recoveryReason || '', event.outcome)
+      : null
 
   return (
     <div className="item">
@@ -492,6 +528,11 @@ function ActivityRow({
 
         {metaParts.length > 0 && <div className="obs-row-meta">{metaParts.join(' · ')}</div>}
         {reasonParts.length > 0 && <div className="obs-row-meta">原因：{reasonParts.join('；')}</div>}
+        {guide && (
+          <div className="obs-row-meta">
+            <strong>{guide.headline}</strong> · {guide.actionText}
+          </div>
+        )}
 
         <div className="obs-event-actions">
           {canInspect && (

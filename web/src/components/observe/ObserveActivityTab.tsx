@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, ChevronLeft, ChevronRight, Code2, GitBranch, GitCommitHorizontal, RotateCw, Undo2, X } from 'lucide-react'
+import { ArrowUpRight, ChevronLeft, ChevronRight, GitBranch, Layers, RotateCw, Undo2, X } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
 import { civilDate, clockTime, formatCivil } from '../../domain/time'
 import {
@@ -29,25 +29,21 @@ import { useStore } from '../../store/context'
 import { useDayActivity } from '../../store/observe'
 import { useToast } from '../../store/toast'
 import { Chip } from '../controls'
-import { SourceSheet } from '../SourceSheet'
 import { Button, Empty, Fold, Sheet, Spinner, Tag } from '../ui'
-import { InlineCallInspector } from './CallRefList'
+import { ExecutionXRay } from './ExecutionXRay'
 import { ActivityMixBar, HourlyActivityChart } from './ObserveCharts'
-import { CallPayloadSheet } from './CallPayloadSheet'
 
 export function ObserveActivityTab({
   date,
   tracedExecId,
   onDateChange,
   onTraceExecChange,
-  onInspectCall,
   hideDateToolbar = false,
 }: {
   date: string
   tracedExecId: string
   onDateChange: (nextDate: string) => void
   onTraceExecChange: (execId: string | null) => void
-  onInspectCall: (usageId: string) => void
   hideDateToolbar?: boolean
 }) {
   const { state, undo } = useStore()
@@ -62,9 +58,7 @@ export function ObserveActivityTab({
   const [onlyIssues, setOnlyIssues] = useState(false)
   const [includeEmbeddings, setIncludeEmbeddings] = useState(false)
   const [undoingId, setUndoingId] = useState<string | null>(null)
-  const [payloadCallId, setPayloadCallId] = useState<string | null>(null)
-  const [sourceRef, setSourceRef] = useState<{ id: string; version: number } | null>(null)
-  const [expandedUsageKeys, setExpandedUsageKeys] = useState<Record<string, boolean>>({})
+  const [expandedKeys, setExpandedKeys] = useState<Record<string, boolean>>({})
   const eventsSheetRef = useRef<HTMLDivElement | null>(null)
   const traceExecution = tracedExecId || null
 
@@ -73,7 +67,6 @@ export function ObserveActivityTab({
     onDateChange(next)
   }
 
-  // Left/right arrow keys step between days when focus is outside form controls.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
@@ -97,7 +90,7 @@ export function ObserveActivityTab({
     eventsSheetRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
-  const events = useMemo(() => data?.events ?? [], [data])
+  const events = useMemo(() => (Array.isArray(data?.events) ? data.events : []), [data])
 
   const counts = useMemo(() => {
     if (data?.summary) {
@@ -144,8 +137,8 @@ export function ObserveActivityTab({
     })
   }, [events, functionFilter, hasNonEmbedding, includeEmbeddings, kindFilter, onlyIssues, traceExecution])
 
-  const toggleUsageInspector = (key: string) => {
-    setExpandedUsageKeys((cur) => ({ ...cur, [key]: !cur[key] }))
+  const toggleXRay = (key: string) => {
+    setExpandedKeys((cur) => ({ ...cur, [key]: !cur[key] }))
   }
 
   const handleUndo = async (actionId: string) => {
@@ -230,7 +223,7 @@ export function ObserveActivityTab({
       {phase === 'loading' && !data && (
         <Sheet pad>
           <p className="row muted">
-            <Spinner /> 正在读取 {date} 的活动记录…
+            <Spinner /> 正在读取 {date} 的原始流水…
           </p>
         </Sheet>
       )}
@@ -290,7 +283,7 @@ export function ObserveActivityTab({
           )}
 
           {data.cost.byFunction.length > 0 && (
-            <Sheet title={<h3>当日按功能汇总</h3>} aside={<span className="tiny muted">点某一行可筛选下方明细</span>}>
+            <Sheet title={<h3>当日按功能筛选</h3>} aside={<span className="tiny muted">点某一行可按功能过滤下方明细</span>}>
               <div className="list">
                 {data.cost.byFunction.map((fn) => {
                   const active = functionFilter === fn.function
@@ -364,7 +357,7 @@ export function ObserveActivityTab({
           )}
 
           <Sheet
-            title={<h3>活动明细</h3>}
+            title={<h3>底层原始流水明细</h3>}
             aside={<span className="tiny muted">按最新倒序 · 显示 {visibleEvents.length} 条</span>}
           >
             {visibleEvents.length === 0 ? (
@@ -379,16 +372,13 @@ export function ObserveActivityTab({
                       event={ev}
                       timezone={data.timezone || tz}
                       undoing={undoingId === ev.eventId}
-                      inspectorOpen={Boolean(expandedUsageKeys[rowKey])}
+                      xrayOpen={Boolean(expandedKeys[rowKey])}
                       resolveThingTitle={(id) => {
                         const found = findThing(state, id)
                         return found ? thingTitle(found) : undefined
                       }}
                       onTrace={(execId) => onTraceExecChange(execId)}
-                      onToggleInspector={() => toggleUsageInspector(rowKey)}
-                      onInspectCall={onInspectCall}
-                      onInspectPayload={(callId) => setPayloadCallId(callId)}
-                      onOpenSource={(id, version) => setSourceRef({ id, version })}
+                      onToggleXRay={() => toggleXRay(rowKey)}
                       onUndo={(id) => void handleUndo(id)}
                     />
                   )
@@ -422,8 +412,6 @@ export function ObserveActivityTab({
           )}
         </>
       )}
-      {payloadCallId && <CallPayloadSheet callId={payloadCallId} onClose={() => setPayloadCallId(null)} />}
-      {sourceRef && <SourceSheet id={sourceRef.id} version={sourceRef.version} onClose={() => setSourceRef(null)} />}
     </div>
   )
 }
@@ -432,25 +420,19 @@ function ActivityRow({
   event,
   timezone,
   undoing,
-  inspectorOpen,
+  xrayOpen,
   resolveThingTitle,
   onTrace,
-  onToggleInspector,
-  onInspectCall,
-  onInspectPayload,
-  onOpenSource,
+  onToggleXRay,
   onUndo,
 }: {
   event: ActivityEvent
   timezone: string
   undoing: boolean
-  inspectorOpen: boolean
+  xrayOpen: boolean
   resolveThingTitle: (id: string) => string | undefined
   onTrace: (execId: string) => void
-  onToggleInspector: () => void
-  onInspectCall: (usageId: string) => void
-  onInspectPayload: (callId: string) => void
-  onOpenSource: (id: string, version: number) => void
+  onToggleXRay: () => void
   onUndo: (actionId: string) => void
 }) {
   const badge = outcomeBadge(event.outcome)
@@ -459,6 +441,7 @@ function ActivityRow({
   const items = Array.isArray(ev.items) ? ev.items : []
   const thingIds = [...new Set([...items, ...(ev.thing ? [ev.thing] : []), ...(ev.item ? [ev.item] : [])])]
   const showUndo = canOfferUndo(event)
+  const canInspectXRay = event.kind === 'call' || Boolean(ev.usageId)
 
   const headline =
     event.kind === 'action' || event.kind === 'undo' || event.kind === 'decision'
@@ -522,37 +505,21 @@ function ActivityRow({
         )}
 
         <div className="obs-event-actions">
-          {event.kind === 'call' && (
+          {canInspectXRay && (
             <button
               type="button"
-              className={`obs-link-pill${ev.hasPayload ? ' obs-payload-pill' : ''}`}
-              onClick={() => onInspectPayload(event.eventId)}
+              className={`obs-link-pill${xrayOpen || ev.hasPayload ? ' obs-payload-pill' : ''}`}
+              aria-expanded={xrayOpen}
+              onClick={onToggleXRay}
             >
-              <Code2 size={12} />
-              查看请求体
+              <Layers size={12} />
+              {xrayOpen ? '收起 Prompt 与执行解剖' : 'Prompt 与执行解剖'}
             </button>
           )}
           {event.executionId && (
             <button type="button" className="obs-link-pill" onClick={() => onTrace(event.executionId!)}>
               <GitBranch size={12} />
               追踪同次执行
-            </button>
-          )}
-          {ev.usageId && (
-            <button
-              type="button"
-              className={`obs-link-pill${inspectorOpen ? ' obs-payload-pill' : ''}`}
-              aria-expanded={inspectorOpen}
-              onClick={onToggleInspector}
-            >
-              <GitCommitHorizontal size={12} />
-              {inspectorOpen ? '收起依据与流程图' : '依据与流程图'}
-            </button>
-          )}
-          {ev.usageId && (
-            <button type="button" className="obs-link-pill" onClick={() => onInspectCall(ev.usageId!)}>
-              查看引用记忆
-              <ArrowUpRight size={12} />
             </button>
           )}
           {thingIds.map((id) => {
@@ -584,13 +551,14 @@ function ActivityRow({
           )}
         </div>
 
-        {inspectorOpen && ev.usageId && (
-          <InlineCallInspector
-            usageId={ev.usageId}
-            callId={event.kind === 'call' ? event.eventId : undefined}
-            onOpenSource={onOpenSource}
-            onInspectPayload={onInspectPayload}
-          />
+        {xrayOpen && canInspectXRay && (
+          <div style={{ marginTop: 8 }}>
+            <ExecutionXRay
+              standaloneCallId={event.kind === 'call' ? event.eventId : null}
+              standaloneUsageId={ev.usageId ?? (event.kind === 'usage' ? event.eventId : null)}
+              initialTab={event.kind === 'call' && !ev.usageId ? 'prompt' : 'overview'}
+            />
+          </div>
         )}
       </div>
     </div>

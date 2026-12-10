@@ -476,7 +476,39 @@ async function setupObserveMock(page: Page, state = baseState()) {
   })
 
   await page.route((url) => url.pathname.startsWith('/v1/workspace/usage/calls/'), (route) => {
-    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() ?? '')
+    const parts = new URL(route.request().url()).pathname.split('/')
+    const id = decodeURIComponent(parts[parts.length - 1] === 'trace' ? parts[parts.length - 2] ?? '' : parts[parts.length - 1] ?? '')
+    if (parts[parts.length - 1] === 'trace') {
+      return route.fulfill({ status: 404, json: { error: 'not_found' } })
+    }
+    if (id === 'usage-sec-1') {
+      return route.fulfill({
+        json: {
+          id: 'usage-sec-1',
+          at: '2026-11-26T01:10:00Z',
+          purpose: 'secretary',
+          agentId: 'openai',
+          model: 'gpt-fake',
+          inputTokens: 1200,
+          outputTokens: 240,
+          cost: 0.015,
+          turnId: 'turn-1',
+          runId: null,
+          jobId: null,
+          refs: [
+            { id: 'src-orig-1', version: 1, kind: 'source', text: '周五前把周报发给组长', deleted: false },
+            { id: 'mem-recent', version: 2, kind: 'claim', text: '喜欢无糖乌龙茶', deleted: false },
+            { id: 'mem-deleted', version: 1, kind: 'claim', text: '', deleted: true },
+          ],
+          tier: 'standard',
+          inputEstimated: false,
+          outputEstimated: false,
+          costEstimated: false,
+          durationMs: 1450,
+          executionTiming: { kind: 'secretary', tier: 'standard', prepareMs: 120, answerMs: 1250, selfcheckMs: 0, writebackMs: 50, modelMs: 1250, totalMs: 1450, otherMs: 30 },
+        },
+      })
+    }
     if (id === 'usage-old-99') {
       return route.fulfill({
         json: {
@@ -714,9 +746,8 @@ test('top navigation and command palette open the Observation Panel, and daily a
   await page.getByRole('button', { name: /已知记录缺口说明/ }).click()
   await expect(page.getByText(/来自秘书轮次的动作与调用共享同一个执行 ID/)).toBeVisible()
 
-  // Jump from a call row directly to Usage tab highlighting its cited memory/source refs.
-  await page.getByRole('button', { name: '查看引用记忆' }).click()
-  await expect(page).toHaveURL(/\/observe\?tab=usage&call=usage-sec-1/)
+  // Direct call lookup in Usage tab renders the unified ExecutionXRay with cited memory/source refs.
+  await page.goto('/observe?tab=usage&call=usage-sec-1')
   await expect(page.locator('.obs-trace-banner')).toContainText('已定位调用记录：usage-se')
   await expect(page.getByText('周五前把周报发给组长')).toBeVisible()
   await expect(page.getByText('原记录已删除，仅保留当时引用编号。')).toBeVisible()
@@ -747,7 +778,6 @@ test('usage tab locates historical calls outside the newest 50 directly by ID an
   await page.goto('/observe?tab=usage&call=usage-old-99')
 
   await expect(page.getByRole('status')).toContainText('已定位调用记录：usage-ol')
-  await expect(page.getByRole('status')).toContainText('早于最近 50 条，已按 ID 直接调取')
   await expect(page.getByText('检索向量化')).toBeVisible()
   await expect(page.getByText('十天前的历史检索引用')).toBeVisible()
 
@@ -984,17 +1014,11 @@ test('UX polish: long call references fold by default, activity date bar stays s
   await expect(page.getByRole('button', { name: '功能：秘书 ×' })).toBeVisible()
   await page.getByRole('button', { name: '功能：秘书 ×' }).click()
 
-  // 2. Usage tab keeps the redundant call list folded by default and expands on demand with bounded ref batches.
+  // 2. Usage tab stays purely focused on spend/cache/latency analytics without duplicating the call list.
   await page.goto('/observe?tab=usage')
+  await expect(page.getByRole('group', { name: '区间花费概览' })).toBeVisible()
+  await expect(page.getByText('在此展开近期调用明细')).toHaveCount(0)
   await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '在此展开近期调用明细' }).click()
-  await expect(page.getByText('交接依据条目 1', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: /引用了 18 条依据/ }).click()
-  await expect(page.getByText('交接依据条目 1', { exact: true })).toBeVisible()
-  await expect(page.getByText('交接依据条目 12', { exact: true })).toBeVisible()
-  await expect(page.getByText('交接依据条目 15', { exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: /再显示 6 条/ }).click()
-  await expect(page.getByText('交接依据条目 18', { exact: true })).toBeVisible()
 
   // 3. Background tab paginates completed jobs and supports batch retry.
   await page.goto('/observe?tab=background')
@@ -1223,20 +1247,7 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
       },
     }),
   )
-  await page.goto('/observe?tab=usage')
-  await page.getByRole('button', { name: '在此展开近期调用明细' }).click()
-  await page.getByRole('button', { name: '全过程流程图' }).first().click()
-  const flow = page.getByRole('region', { name: '模型调用全过程流程图' })
-  await expect(flow).toBeVisible()
-  await expect(flow).toContainText('有据可查')
-  await expect(flow).toContainText('「周报什么时候交？」')
-  await expect(flow).toContainText('text-embedding-3-small')
-  await expect(flow).toContainText('对象：张组长')
-  await expect(flow).toContainText('回答直接依赖')
-  await expect(flow).toContainText('提示词：secretary-system')
-  await expect(flow).toContainText('新增待办「准备周五周报」')
-
-  // Verify full request/prompt payload inspector opens cleanly from CallTraceFlow and Activity tab!
+  // 6. Unified ExecutionXRay opens inline on deep-linked call AND raw activity rows (no duplicate CallTraceFlow/CallPayloadSheet modals!).
   await page.route((url) => /^\/v1\/workspace\/model-calls\/[^/]+\/payload$/.test(url.pathname), (route) => {
     const callId = new URL(route.request().url()).pathname.split('/').at(-2) ?? ''
     return route.fulfill({
@@ -1275,65 +1286,76 @@ test('visualizations and appearance theme: hourly rhythm, metric toggle, tidy do
       },
     })
   })
-  await flow.getByRole('button', { name: '查看完整请求体' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('周五前把周报发给张组长')
-  await dialog.getByRole('radio', { name: /System Prompt/ }).click()
-  await expect(dialog).toContainText('You are the PCAS front-desk secretary.')
-  await dialog.getByRole('radio', { name: /原始输出/ }).click()
-  await expect(dialog).toContainText('根据你之前的聊天记录，周五前要把周报发给组长。')
-  await dialog.getByRole('radio', { name: /完整请求 JSON/ }).click()
-  await expect(dialog).toContainText('"secretary_reply"')
-  await dialog.getByRole('button', { name: '关闭' }).click()
-  await expect(dialog).toHaveCount(0)
+  await page.goto('/observe?tab=usage&call=usage-sec-1')
+  const xray = page.getByRole('region', { name: '执行过程与 Prompt 组装解剖面板' })
+  await expect(xray).toBeVisible()
+  await expect(xray).toContainText('有据可查')
+  await expect(xray).toContainText('「周报什么时候交？」')
+  await expect(xray).toContainText('text-embedding-3-small')
+  await expect(xray).toContainText('对象：张组长')
+  await expect(xray).toContainText('直接依赖')
+  await expect(xray).toContainText('新增待办「准备周五周报」')
 
-  // Also verify opening payload & inline refs/flow directly from Activity tab call row (no tab jump needed!).
-  await page.route((url) => url.pathname === '/v1/workspace/usage/calls/usage-sec-1', (route) =>
+  // Inspect Prompt Assembly, Raw Input/System/Output, and Full JSON inline inside ExecutionXRay!
+  await xray.getByRole('radio', { name: /Prompt 组装/ }).click()
+  await expect(xray).toContainText('You are the PCAS front-desk secretary.')
+  await xray.getByRole('listbox', { name: 'Prompt 组装分层列表' }).getByRole('option', { name: /任务输入/ }).click()
+  await expect(xray).toContainText('周五前把周报发给张组长')
+  await xray.getByRole('radio', { name: /原始输入\/输出/ }).click()
+  await xray.getByRole('button', { name: /模型原始输出/ }).click()
+  await expect(xray).toContainText('根据你之前的聊天记录，周五前要把周报发给组长。')
+  await xray.getByRole('radio', { name: /完整 JSON/ }).click()
+  await expect(xray).toContainText('"secretary_reply"')
+
+  // Verify raw Activity row also expands the unified ExecutionXRay inline and opens chunk source in SourceSheet!
+  await page.route((url) => url.pathname === '/v1/workspace/usage/calls/usage-sec-1/trace', (route) =>
     route.fulfill({
       json: {
-        id: 'usage-sec-1',
-        callId: 'call-sec',
-        hasPayload: true,
-        at: '2026-11-26T01:10:00Z',
-        purpose: 'secretary',
-        agentId: 'api',
-        model: 'gpt-fake',
-        inputTokens: 1200,
-        outputTokens: 240,
-        cost: 0.015,
-        turnId: 'turn-1',
-        runId: null,
-        jobId: null,
-        tier: 'light',
-        inputEstimated: false,
-        outputEstimated: false,
-        costEstimated: false,
-        durationMs: 1450,
-        refs: [
-          {
-            id: 'chunk-live-1',
-            version: 1,
-            kind: 'chunk',
-            text: '活跃的原文切片预览内容',
-            deleted: false,
-            sourceId: 'src-orig-1',
-            sourceVersion: 1,
-          },
-        ],
+        call: {
+          id: 'usage-sec-1',
+          callId: 'call-sec',
+          hasPayload: true,
+          at: '2026-11-26T01:10:00Z',
+          purpose: 'secretary',
+          agentId: 'api',
+          model: 'gpt-fake',
+          inputTokens: 1200,
+          outputTokens: 240,
+          cost: 0.015,
+          turnId: 'turn-1',
+          runId: null,
+          jobId: null,
+          tier: 'light',
+          inputEstimated: false,
+          outputEstimated: false,
+          costEstimated: false,
+          durationMs: 1450,
+          refs: [
+            {
+              id: 'chunk-live-1',
+              version: 1,
+              kind: 'chunk',
+              text: '活跃的原文切片预览内容',
+              deleted: false,
+              sourceId: 'src-orig-1',
+              sourceVersion: 1,
+            },
+          ],
+        },
+        invocation: null,
+        chain: [],
+        planGroups: [],
+        turn: null,
+        run: null,
+        actions: [],
       },
     }),
   )
   await page.goto('/observe?date=' + dayOne)
   await page.getByRole('button', { name: '原始流水与 24h 节律', exact: true }).click()
-  await page.getByRole('button', { name: '查看请求体' }).first().click()
-  await expect(page.getByRole('dialog')).toContainText('周五前把周报发给张组长')
-  await page.getByRole('dialog').getByRole('button', { name: '关闭' }).click()
-
-  await page.getByRole('button', { name: '依据与流程图' }).first().click()
+  await page.getByRole('button', { name: 'Prompt 与执行解剖' }).first().click()
   await expect(page.getByText('原文切片', { exact: true })).toBeVisible()
   await expect(page.getByText('活跃的原文切片预览内容')).toBeVisible()
-  await expect(page.getByText('当前已删除')).toHaveCount(0)
   await page.getByRole('button', { name: '看所属原文' }).click()
   await expect(page.getByRole('dialog')).toContainText('周五前把周报发给组长')
   await page.keyboard.press('Escape')

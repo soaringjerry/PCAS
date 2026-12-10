@@ -24,6 +24,7 @@ import {
   Users,
   X,
 } from 'lucide-react'
+import { formatHitPct, formatUSD } from '../../domain/team'
 import { findThing, thingTitle } from '../../domain/things'
 import { clockTime, formatTimestamp } from '../../domain/time'
 import {
@@ -161,30 +162,34 @@ function refKey(r: UsageCallRef): string {
 export interface ExecutionXRayProps {
   story?: ObserveStoryItem | null
   standaloneCall?: UsageCall | null
+  standaloneCallId?: string | null
+  standaloneUsageId?: string | null
   initialTab?: InspectorTab
   onReload?: () => void
-  onInspectUsageLink?: (usageId: string) => void
   onTraceExec?: (execId: string) => void
 }
 
 /** Unified Execution & Prompt Assembly X-Ray Inspector:
  *  - Plain-language verdict + multi-model & cache savings badges
- *  - Visual Prompt Assembly & Cache Ruler (System / L1 / L2a / L2b / L3 / L4a / L4b / L4c)
+ *  - Visual Prompt Assembly & Cache Ruler (System / L1 / L2a / L2b / L2c / L3 / L4a / L4b / L4c)
  *  - Execution Timing Waterfall with multi-turn tool offsets
  *  - Synchronized Left Step Rail + Right 4-tab Inspector (概览与依据 | Prompt 组装 | 原始输入/输出 | 完整 JSON) */
 export function ExecutionXRay({
   story,
   standaloneCall,
+  standaloneCallId,
+  standaloneUsageId,
   initialTab = 'overview',
   onReload,
-  onInspectUsageLink,
   onTraceExec,
 }: ExecutionXRayProps) {
   const { state, dispatch, undo } = useStore()
   const toast = useToast()
   const tz = state.settings.timezone ?? 'UTC'
 
-  const entityKey = story?.id ?? (standaloneCall ? `call:${standaloneCall.id}` : 'empty')
+  const entityKey =
+    story?.id ??
+    (standaloneCall ? `call:${standaloneCall.id}` : standaloneCallId ? `rawcall:${standaloneCallId}` : standaloneUsageId ? `usage:${standaloneUsageId}` : 'empty')
 
   // Scoped interactive state keyed by entityKey so switching stories cleanly resets selections without effect churn.
   const [uiState, setUiState] = useState<{
@@ -242,8 +247,8 @@ export function ExecutionXRay({
   const [sourceRef, setSourceRef] = useState<{ id: string; version: number } | null>(null)
 
   // Determine the active usageId and callId being inspected.
-  const defaultUsageId = story?.primaryUsageId ?? standaloneCall?.id ?? null
-  const defaultCallId = story?.primaryCallId ?? standaloneCall?.callId ?? null
+  const defaultUsageId = story?.primaryUsageId ?? standaloneCall?.id ?? standaloneUsageId ?? null
+  const defaultCallId = story?.primaryCallId ?? standaloneCall?.callId ?? standaloneCallId ?? null
   const activeUsageId = active.selectedUsageId ?? defaultUsageId
   const trace = useUsageCallTrace(activeUsageId ?? '', Boolean(activeUsageId))
 
@@ -650,7 +655,7 @@ export function ExecutionXRay({
   }
 
   // Empty selection placeholder.
-  if (!story && !standaloneCall) {
+  if (!story && !standaloneCall && !standaloneCallId && !standaloneUsageId) {
     return (
       <div className="obs-xray obs-xray-empty">
         <Empty>点击左侧任意一条动态，这里立即展开它的完整来龙去脉、Prompt 组装分层和缓存命中情况。</Empty>
@@ -887,6 +892,15 @@ export function ExecutionXRay({
         </div>
 
         <div className="obs-xray-actions">
+          {(story?.order?.shopId || story?.order?.itemIds?.[0]) && (
+            <Link
+              className="obs-link-pill"
+              to={`/t/${story.order.shopId || story.order.itemIds[0]}`}
+            >
+              打开事项详情
+              <ArrowUpRight size={12} />
+            </Link>
+          )}
           {story?.undoActionId && (
             <Button
               size="sm"
@@ -1192,16 +1206,6 @@ export function ExecutionXRay({
                   追踪同次执行
                 </button>
               )}
-              {activeUsageId && onInspectUsageLink && (
-                <button
-                  type="button"
-                  className="obs-link-pill"
-                  onClick={() => onInspectUsageLink(activeUsageId)}
-                >
-                  在花费页打开
-                  <ArrowUpRight size={12} />
-                </button>
-              )}
             </div>
           </div>
 
@@ -1256,6 +1260,60 @@ export function ExecutionXRay({
                   </button>
                 )}
               </div>
+
+              {/* Order Routing & Itemized Cache Cost Receipt (unified from legacy Orders view) */}
+              {story?.order && (
+                <div className="obs-order-summary-grid">
+                  <div className="obs-plain-box">
+                    <div className="obs-plain-label">路由与团队经过</div>
+                    <div className="stack-sm" style={{ gap: 6 }}>
+                      {story.order.hops.map((hop, idx) => (
+                        <div key={idx} className="obs-hop-compact">
+                          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <RoleBadge role={hop.role} compact />
+                            <strong className="small">{hop.label}</strong>
+                            {hop.routingTier && (
+                              <Tag tone={hop.routingSticky ? 'info' : 'neutral'}>
+                                {hop.routingTier}
+                                {hop.routingSticky ? ' · 缓存粘性' : ''}
+                              </Tag>
+                            )}
+                            {hop.toolCalls && hop.toolCalls > 0 ? (
+                              <Tag tone="accent">
+                                多轮 {hop.toolRounds || 1} 轮 · {hop.toolCalls} 步
+                              </Tag>
+                            ) : null}
+                          </div>
+                          {hop.routingReason && (
+                            <div className="tiny muted">路由决策：{hop.routingReason}</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="obs-plain-box obs-receipt-compact" aria-label="费用与缓存明细">
+                    <div className="obs-plain-label">费用与缓存明细</div>
+                    <div className="obs-receipt-row">
+                      <span>调用 / 总输入</span>
+                      <span className="obs-mono">
+                        {story.order.receipt.calls} 次 · {formatTokens(story.order.receipt.totalInputTokens)}（缓存 {formatHitPct(story.order.receipt.cacheHitRatePct)}）
+                      </span>
+                    </div>
+                    <div className="obs-receipt-row">
+                      <span>未缓存原价</span>
+                      <span className="obs-mono">{formatUSD(story.order.receipt.grossCost)}</span>
+                    </div>
+                    <div className="obs-receipt-row saved">
+                      <span>Prompt 缓存减免</span>
+                      <span className="obs-mono">-{formatUSD(story.order.receipt.cacheSavings)}</span>
+                    </div>
+                    <div className="obs-receipt-row total">
+                      <span>本次实付</span>
+                      <span className="obs-mono">{formatUSD(story.order.receipt.netCost)}</span>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Trigger Question + Final Answer */}
               {(triggerText || answerText) && (

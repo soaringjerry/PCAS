@@ -107,6 +107,77 @@ function eventDateKey(iso: string, tz: string): string {
   }
 }
 
+export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): ObserveStoryItem {
+  const answerHop =
+    ord.hops.find((h) => h.stage === 'answer' && h.usageId) ??
+    ord.hops.find((h) => h.usageId) ??
+    ord.hops[0]
+  const totalToolCalls = ord.hops.reduce((sum, h) => sum + (h.toolCalls ?? 0), 0)
+  const maxRounds = ord.hops.reduce((maxR, h) => Math.max(maxR, h.toolRounds ?? 0), 0)
+  const totalDuration = ord.hops.reduce((sum, h) => sum + (h.durationMs ?? 0), 0)
+  const distinctModels = [
+    ...new Set(
+      ord.hops
+        .filter((h) => h.model && h.stage !== 'query_embedding')
+        .map((h) => h.model!),
+    ),
+  ]
+  const badges: string[] = []
+  if (ord.kind === 'deputy_run') badges.push('副手交付')
+  else badges.push('你问的')
+  if (distinctModels.length > 1) badges.push(`多模型 ${distinctModels.length}`)
+  if (totalToolCalls > 0) badges.push(`查证 ${maxRounds || 1} 轮·${totalToolCalls} 步`)
+  if (ord.actions.length > 0) badges.push(`改动 ${ord.actions.length} 项`)
+
+  const undoableAction = [...ord.actions]
+    .reverse()
+    .find((a) => a.undoable && !a.undone)
+  const isFailed = ord.status === 'failed'
+  const isWorking =
+    ord.status === 'working' ||
+    ord.status === 'queued' ||
+    ord.status === 'dispatching' ||
+    ord.status === 'reviewing'
+
+  const roleNames = [...new Set(ord.hops.map((h) => h.role?.name).filter(Boolean))]
+  const subtitleParts: string[] = []
+  if (roleNames.length > 0) subtitleParts.push(roleNames.join(' → '))
+  if (ord.summary) subtitleParts.push(ord.summary)
+
+  return {
+    id: `order:${ord.id}`,
+    at: ord.createdAt,
+    category: isFailed ? 'issue' : 'user',
+    kind: ord.kind === 'deputy_run' ? 'deputy' : 'turn',
+    title: ord.title || ord.orderCode,
+    subtitle: subtitleParts.join(' · ') || '点击查看完整思考过程与依据',
+    verdictLabel: ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
+    verdictTone: isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
+    badges,
+    cost: ord.receipt.netCost,
+    costKnown: true,
+    cacheSavings: ord.receipt.cacheSavings,
+    cacheHitPct: ord.receipt.cacheHitRatePct,
+    durationMs: totalDuration > 0 ? totalDuration : null,
+    hasIssue: isFailed,
+    hasDeferral: false,
+    executionId: linked[0]?.rootExecutionId ?? linked[0]?.executionId ?? null,
+    primaryUsageId: answerHop?.usageId ?? null,
+    primaryCallId: answerHop?.callId ?? null,
+    hasPayload: Boolean(answerHop?.hasPayload),
+    undoActionId: undoableAction?.id ?? null,
+    jobId: null,
+    order: ord,
+    events: linked,
+  }
+}
+
+export function buildOrderStories(orders: DeliveryOrder[]): ObserveStoryItem[] {
+  return [...orders]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((ord) => orderToStory(ord))
+}
+
 /** Synthesizes raw day events, orders, tidy decisions, and failed jobs into
  *  a clean, human-readable chronological story feed without hiding any background work. */
 export function buildObserveStories({
@@ -206,69 +277,7 @@ export function buildObserveStories({
       if (hop.callId) addLinked(eventsByCall.get(hop.callId))
       if (hop.usageId) addLinked(eventsByUsage.get(hop.usageId))
     }
-
-    const answerHop =
-      ord.hops.find((h) => h.stage === 'answer' && h.usageId) ??
-      ord.hops.find((h) => h.usageId) ??
-      ord.hops[0]
-    const totalToolCalls = ord.hops.reduce((sum, h) => sum + (h.toolCalls ?? 0), 0)
-    const maxRounds = ord.hops.reduce((maxR, h) => Math.max(maxR, h.toolRounds ?? 0), 0)
-    const totalDuration = ord.hops.reduce((sum, h) => sum + (h.durationMs ?? 0), 0)
-    const distinctModels = [
-      ...new Set(
-        ord.hops
-          .filter((h) => h.model && h.stage !== 'query_embedding')
-          .map((h) => h.model!),
-      ),
-    ]
-    const badges: string[] = []
-    if (ord.kind === 'deputy_run') badges.push('副手交付')
-    else badges.push('你问的')
-    if (distinctModels.length > 1) badges.push(`多模型 ${distinctModels.length}`)
-    if (totalToolCalls > 0) badges.push(`查证 ${maxRounds || 1} 轮·${totalToolCalls} 步`)
-    if (ord.actions.length > 0) badges.push(`改动 ${ord.actions.length} 项`)
-
-    const undoableAction = [...ord.actions]
-      .reverse()
-      .find((a) => a.undoable && !a.undone)
-    const isFailed = ord.status === 'failed'
-    const isWorking =
-      ord.status === 'working' ||
-      ord.status === 'queued' ||
-      ord.status === 'dispatching' ||
-      ord.status === 'reviewing'
-
-    const roleNames = [...new Set(ord.hops.map((h) => h.role?.name).filter(Boolean))]
-    const subtitleParts: string[] = []
-    if (roleNames.length > 0) subtitleParts.push(roleNames.join(' → '))
-    if (ord.summary) subtitleParts.push(ord.summary)
-
-    stories.push({
-      id: `order:${ord.id}`,
-      at: ord.createdAt,
-      category: isFailed ? 'issue' : 'user',
-      kind: ord.kind === 'deputy_run' ? 'deputy' : 'turn',
-      title: ord.title || ord.orderCode,
-      subtitle: subtitleParts.join(' · ') || '点击查看完整思考过程与依据',
-      verdictLabel: ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
-      verdictTone: isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
-      badges,
-      cost: ord.receipt.netCost,
-      costKnown: true,
-      cacheSavings: ord.receipt.cacheSavings,
-      cacheHitPct: ord.receipt.cacheHitRatePct,
-      durationMs: totalDuration > 0 ? totalDuration : null,
-      hasIssue: isFailed,
-      hasDeferral: false,
-      executionId: linked[0]?.rootExecutionId ?? linked[0]?.executionId ?? null,
-      primaryUsageId: answerHop?.usageId ?? null,
-      primaryCallId: answerHop?.callId ?? null,
-      hasPayload: Boolean(answerHop?.hasPayload),
-      undoActionId: undoableAction?.id ?? null,
-      jobId: null,
-      order: ord,
-      events: linked,
-    })
+    stories.push(orderToStory(ord, linked))
   }
 
   // 3. Remaining unconsumed events from DayActivity:

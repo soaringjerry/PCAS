@@ -150,13 +150,16 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
  coalesce(u.cost, 0),
  coalesce((to_jsonb(u)->>'cache_savings')::double precision, 0),
  coalesce(c.usage_id::text, ''),
- EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id),
+ (p.call_id IS NOT NULL),
  coalesce(c.actual_mode->>'routingTier', ''),
  coalesce(c.actual_mode->>'routingReason', ''),
  coalesce((c.actual_mode->>'routingSticky')::boolean, false),
+ CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN jsonb_array_length(p.request_meta->'toolTraces') ELSE 0 END,
+ coalesce((SELECT max((t->>'round')::int) FROM jsonb_array_elements(CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN p.request_meta->'toolTraces' ELSE '[]'::jsonb END) t WHERE (t->>'round') ~ '^[0-9]+$'), 0),
  c.created_at
  FROM model_calls c
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
+ LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
  WHERE c.owner_id=$1 AND c.root_execution_id = ANY($2::uuid[])
  ORDER BY c.created_at ASC, c.id ASC`, owner, rootIDs)
 			if err != nil {
@@ -165,7 +168,7 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 			for callRows.Next() {
 				var c orders.RawCall
 				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode,
-					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.RoutingTier, &c.RoutingReason, &c.RoutingSticky, &c.At); err != nil {
+					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.RoutingTier, &c.RoutingReason, &c.RoutingSticky, &c.ToolCalls, &c.ToolRounds, &c.At); err != nil {
 					callRows.Close()
 					return err
 				}

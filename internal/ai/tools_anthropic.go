@@ -79,6 +79,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		var assistantBlocks []any
 		var batch []ToolCall
 		var callIDs []string
+		maxBatch := rt.maxBatchSize()
 		for idx, rawBlock := range resp.Content {
 			var c struct {
 				Type  string          `json:"type"`
@@ -97,7 +98,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 					assistantBlocks = append(assistantBlocks, blockObj)
 				}
 			case "tool_use":
-				if offerTools && len(batch) < MaxToolsPerRound {
+				if offerTools && len(batch) < maxBatch {
 					callID := strings.TrimSpace(c.ID)
 					if callID == "" {
 						callID = fmt.Sprintf("toolu_%d_%d", round, idx)

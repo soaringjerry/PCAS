@@ -54,7 +54,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 					"limit": map[string]any{
 						"type":        "integer",
-						"description": "返回条数上限（默认 15，最大 30）。",
+						"description": "返回条数上限（默认 10，最大 18）。",
 					},
 				},
 				"required": []string{"query"},
@@ -76,7 +76,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 					"limit": map[string]any{
 						"type":        "integer",
-						"description": "返回条数上限（默认 25，最大 50）。",
+						"description": "返回条数上限（默认 12，最大 24）。",
 					},
 				},
 				"required": []string{"group"},
@@ -98,7 +98,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 					"limit": map[string]any{
 						"type":        "integer",
-						"description": "返回条数上限（默认 8，最大 15）。",
+						"description": "返回条数上限（默认 5，最大 8）。",
 					},
 				},
 				"required": []string{"query"},
@@ -182,28 +182,61 @@ func (s *Session) Tools() []ai.ToolDef {
 		})
 	}
 	if s.cfg.AllowConsult && s.cfg.Deps.Gateway != nil {
-		defs = append(defs, ai.ToolDef{
-			Name:        "consult_specialist",
-			Description: "【呼叫团队专家会诊】当某个复杂问题需要调用团队里指定专家自身的模型、岗位说明书和主人便签来做深度分析/归纳时（例如请司卷 archivist 综合分析大量档案、请度支 butler 结合习惯给建议、请执笔 deputy 评估方案要点、请项目掌门 shop:P1 给项目建议），同步发起一次只读专家会诊。",
-			Parameters: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"role": map[string]any{
-						"type":        "string",
-						"description": "目标专家角色：archivist（司卷）、scout（驿使）、butler（度支）、deputy（执笔），或项目掌门如 shop:P1。",
+		defs = append(defs,
+			ai.ToolDef{
+				Name:        "archivist_deep_research",
+				Description: "【司卷·档案官深度研判（强烈推荐用于多邮件/历史行程/完整时间线查询）】一次并发检索记忆库与原始邮件全文，并将查到的原件交给司卷团队的后台模型做交叉核对与精炼总结，自动注册可点击的 M*/S* 依据编号。遇到需要翻看多条历史记录或跨多封邮件汇总的问题（如历史航班、全部订单、完整经过），优先一步调用本工具，避免在前台多轮零散搜。",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"question": map[string]any{
+							"type":        "string",
+							"description": "要请司卷彻底查清的问题（如：我坐过 AirAsia 去过哪些地方、航班日期与订单号）。",
+						},
+						"queries": map[string]any{
+							"type":        "array",
+							"items":       map[string]any{"type": "string"},
+							"description": "1 到 4 个检索关键词（建议同时给英文品牌名、中文别名或核心词，如 [\"AirAsia\", \"亚航\", \"航班\"]）。",
+						},
+						"group": map[string]any{
+							"type":        "string",
+							"description": "可选：限定记忆分组编号（如 G3）或分组名称。",
+						},
+						"include_sources": map[string]any{
+							"type":        "boolean",
+							"description": "可选：是否同时全文搜索原始邮件与文档（默认 true）。",
+						},
+						"include_retired": map[string]any{
+							"type":        "boolean",
+							"description": "可选：是否包含已归档/旧版本记忆（默认 false）。",
+						},
 					},
-					"question": map[string]any{
-						"type":        "string",
-						"description": "要请这位专家聚焦研判的具体问题。",
-					},
-					"evidence_summary": map[string]any{
-						"type":        "string",
-						"description": "可选：你目前已查到的关键线索摘要，方便专家直接接着研判。",
-					},
+					"required": []string{"question", "queries"},
 				},
-				"required": []string{"role", "question"},
 			},
-		})
+			ai.ToolDef{
+				Name:        "consult_specialist",
+				Description: "【呼叫团队专家会诊】当某个复杂问题需要调用团队里指定专家自身的模型、岗位说明书和主人便签来做深度分析/归纳时（例如请司卷 archivist 综合分析档案、请度支 butler 结合习惯给建议、请执笔 deputy 评估方案要点、请项目掌门 shop:P1 给项目建议），同步发起一次只读专家会诊。",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"role": map[string]any{
+							"type":        "string",
+							"description": "目标专家角色：archivist（司卷）、scout（驿使）、butler（度支）、deputy（执笔），或项目掌门如 shop:P1。",
+						},
+						"question": map[string]any{
+							"type":        "string",
+							"description": "要请这位专家聚焦研判的具体问题。",
+						},
+						"evidence_summary": map[string]any{
+							"type":        "string",
+							"description": "可选：你目前已查到的关键线索摘要，方便专家直接接着研判。",
+						},
+					},
+					"required": []string{"role", "question"},
+				},
+			},
+		)
 	}
 	return defs
 }

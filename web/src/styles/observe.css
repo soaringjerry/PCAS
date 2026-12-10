@@ -949,6 +949,179 @@
   font-size: 12px;
 }
 
+.obs-subchain-model {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 11px;
+  font-family: var(--font-mono, monospace);
+}
+
+.obs-tool-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+}
+
+.obs-tool-timeline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--label);
+}
+
+.obs-tool-rounds {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.obs-tool-round {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 9px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+}
+
+.obs-tool-round-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.obs-round-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--chart-2) 15%, transparent);
+  color: var(--chart-2);
+  font-size: 11px;
+  font-weight: 650;
+}
+
+.obs-tool-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.obs-tool-step {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 4px 7px;
+  border-radius: 6px;
+  background: var(--elevated-2);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.obs-tool-step.has-error {
+  background: var(--orange-soft);
+}
+
+.obs-tool-role {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.obs-tool-role.role-archivist {
+  background: color-mix(in srgb, var(--chart-5) 16%, transparent);
+  color: var(--chart-5);
+}
+
+.obs-tool-role.role-scout {
+  background: color-mix(in srgb, var(--chart-1) 16%, transparent);
+  color: var(--chart-1);
+}
+
+.obs-tool-role.role-butler {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+}
+
+.obs-tool-role.role-deputy,
+.obs-tool-role.role-shopkeeper {
+  background: color-mix(in srgb, var(--chart-2) 16%, transparent);
+  color: var(--chart-2);
+}
+
+.obs-tool-role.role-auditor {
+  background: color-mix(in srgb, var(--chart-3) 16%, transparent);
+  color: var(--chart-3);
+}
+
+.obs-tool-role.role-default {
+  background: var(--fill);
+  color: var(--label-2);
+}
+
+.obs-tool-name {
+  font-weight: 600;
+  color: var(--label);
+}
+
+.obs-tool-query {
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 11px;
+}
+
+.obs-tool-summary {
+  color: var(--label-2);
+  flex: 1 1 180px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.obs-tool-ms {
+  color: var(--label-3);
+  font-size: 11px;
+  margin-left: auto;
+  white-space: nowrap;
+}
+
+.obs-tool-more-btn {
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 1px dashed var(--sep-strong);
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+}
+
+.obs-tool-more-btn:hover {
+  background: var(--elevated);
+}
+
 .obs-flow-warn {
   display: flex;
   align-items: center;

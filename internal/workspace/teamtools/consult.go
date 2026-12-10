@@ -28,10 +28,10 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 		return marshalToolJSON(map[string]any{"error": "question 不能为空"}), trace
 	}
 	s.mu.Lock()
-	if s.consultCount >= 2 {
+	if s.consultCount >= maxSpecialistConsults {
 		s.mu.Unlock()
 		trace.Error = "consult_limit"
-		return marshalToolJSON(map[string]any{"error": "本轮最多发起 2 次同步专家会诊，请综合已有信息回复"}), trace
+		return marshalToolJSON(map[string]any{"error": fmt.Sprintf("本轮最多发起 %d 次同步专家会诊，请综合已有信息回复", maxSpecialistConsults)}), trace
 	}
 	s.consultCount++
 	s.mu.Unlock()

@@ -6,13 +6,17 @@ import {
   ArrowUpRight,
   Bot,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Code2,
   Cpu,
   Database,
   FileText,
+  Layers,
   MessageSquare,
   ShieldCheck,
   Sparkles,
+  Users,
 } from 'lucide-react'
 import { findThing, thingTitle } from '../../domain/things'
 import {
@@ -20,6 +24,7 @@ import {
   formatBytes,
   formatCost,
   formatDurationMs,
+  formatProviderModel,
   formatTokens,
   functionLabel,
   gapLabel,
@@ -28,6 +33,9 @@ import {
   reasonLabel,
   recallDepthLabel,
   refKindLabel,
+  toolActionLabel,
+  traceRoleLabel,
+  type ToolTraceItem,
   type UsageCall,
   type UsageCallRef,
   type UsageTracePlanGroup,
@@ -69,8 +77,13 @@ function stageLabel(fn: string, stage: string): string {
   if (fn === 'query_embedding') return '检索向量化'
   if (stage === 'select_groups') return '筛选记忆分组'
   if (stage.startsWith('read_group')) return '深读记忆分组'
+  if (fn === 'specialist' || stage.startsWith('specialist:')) {
+    const role = stage.replace(/^specialist:/, '')
+    const name = traceRoleLabel(role)
+    return name ? `${name} · 深度研判` : '团队专家会诊'
+  }
   if (stage === 'answer') return `${functionLabel(fn)} · 生成回答`
-  if (stage === 'selfcheck') return `${functionLabel(fn)} · 事实自查`
+  if (stage === 'selfcheck') return '明察 · 事实自查'
   if (stage === 'revise') return `${functionLabel(fn)} · 修订草稿`
   return functionLabel(fn)
 }
@@ -79,8 +92,50 @@ function isPrepStep(fn: string, stage: string): boolean {
   return fn === 'query_embedding' || stage === 'select_groups' || stage.startsWith('read_group')
 }
 
+function isSpecialistStep(fn: string, stage: string): boolean {
+  return fn === 'specialist' || stage.startsWith('specialist:')
+}
+
 function isVerifyStep(fn: string, stage: string): boolean {
   return fn === 'selfcheck' || stage === 'selfcheck' || stage === 'revise'
+}
+
+interface ToolRoundGroup {
+  round: number
+  steps: ToolTraceItem[]
+  totalMs: number
+  hitCount: number
+  errorCount: number
+}
+
+function groupToolTraces(traces: ToolTraceItem[]): ToolRoundGroup[] {
+  const byRound = new Map<number, ToolTraceItem[]>()
+  for (const tr of traces) {
+    const r = tr.round && tr.round > 0 ? tr.round : 1
+    const arr = byRound.get(r)
+    if (arr) arr.push(tr)
+    else byRound.set(r, [tr])
+  }
+  return Array.from(byRound.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([round, steps]) => ({
+      round,
+      steps,
+      totalMs: steps.reduce((sum, s) => sum + (s.durationMs ?? 0), 0),
+      hitCount: steps.reduce((sum, s) => sum + (s.count ?? 0), 0),
+      errorCount: steps.filter((s) => Boolean(s.error)).length,
+    }))
+}
+
+function roleAccentClass(role: string | undefined): string {
+  const key = (role ?? '').trim().toLowerCase()
+  if (key === 'archivist') return 'role-archivist'
+  if (key === 'scout') return 'role-scout'
+  if (key === 'butler') return 'role-butler'
+  if (key === 'deputy') return 'role-deputy'
+  if (key === 'auditor') return 'role-auditor'
+  if (key === 'shopkeeper' || key.startsWith('shop:')) return 'role-shopkeeper'
+  return 'role-default'
 }
 
 /** Interactive visual flowchart tracing one model call end-to-end:
@@ -97,6 +152,7 @@ export function CallTraceFlow({
   const [refFilter, setRefFilter] = useState<RefFilter>('all')
   const [refLimit, setRefLimit] = useState(REF_BATCH_INITIAL)
   const [showFullAnswer, setShowFullAnswer] = useState(false)
+  const [showAllRounds, setShowAllRounds] = useState(false)
   const [payloadCallId, setPayloadCallId] = useState<string | null>(null)
 
   const data = trace.data
@@ -130,13 +186,44 @@ export function CallTraceFlow({
   const shownRefs = filteredRefs.slice(0, refLimit)
   const remainingRefs = filteredRefs.length - shownRefs.length
 
-  const chain = data?.chain ?? []
-  const prepSteps = chain.filter((c) => isPrepStep(c.function, c.stage))
-  const verifySteps = chain.filter((c) => isVerifyStep(c.function, c.stage))
+  const chain = useMemo(() => data?.chain ?? [], [data?.chain])
+  const prepSteps = useMemo(() => chain.filter((c) => isPrepStep(c.function, c.stage)), [chain])
+  const specialistSteps = useMemo(() => chain.filter((c) => isSpecialistStep(c.function, c.stage)), [chain])
+  const verifySteps = useMemo(() => chain.filter((c) => isVerifyStep(c.function, c.stage)), [chain])
   const totalChainCost = chain.length > 0 ? chain.reduce((sum, c) => sum + (c.cost ?? 0), 0) : activeCall.cost
   const totalTokens = Math.max(activeCall.inputTokens + activeCall.outputTokens, 1)
   const inPct = Math.round((activeCall.inputTokens / totalTokens) * 100)
   const outPct = 100 - inPct
+
+  const inv = data?.invocation
+  const invBadge = inv ? outcomeBadge(inv.outcome) : null
+
+  const toolTraces = useMemo<ToolTraceItem[]>(() => {
+    if (inv?.toolTraces && inv.toolTraces.length > 0) return inv.toolTraces
+    const cur = chain.find((c) => c.isCurrent && c.toolTraces && c.toolTraces.length > 0)
+    if (cur?.toolTraces) return cur.toolTraces
+    const anyWithTools = chain.find((c) => c.toolTraces && c.toolTraces.length > 0)
+    return anyWithTools?.toolTraces ?? []
+  }, [chain, inv?.toolTraces])
+
+  const toolRounds = useMemo(() => groupToolTraces(toolTraces), [toolTraces])
+  const visibleToolRounds = showAllRounds || toolRounds.length <= 2 ? toolRounds : toolRounds.slice(0, 2)
+  const hiddenRoundCount = toolRounds.length - visibleToolRounds.length
+  const hiddenStepCount = toolRounds.slice(visibleToolRounds.length).reduce((sum, r) => sum + r.steps.length, 0)
+
+  const distinctTextModels = useMemo(() => {
+    const seen = new Set<string>()
+    const out: string[] = []
+    for (const c of chain) {
+      if (c.function === 'query_embedding' || c.function === 'embedding') continue
+      const label = formatProviderModel(c.provider, c.model)
+      if (label && !seen.has(label)) {
+        seen.add(label)
+        out.push(label)
+      }
+    }
+    return out
+  }, [chain])
 
   const expectsGrounding = GROUNDING_PURPOSES.has(activeCall.purpose)
   const groundingTone =
@@ -144,9 +231,6 @@ export function CallTraceFlow({
 
   const triggerThingId = data?.turn?.thingId ?? data?.run?.thingId ?? null
   const triggerThing = triggerThingId ? findThing(state, triggerThingId) : undefined
-
-  const inv = data?.invocation
-  const invBadge = inv ? outcomeBadge(inv.outcome) : null
 
   const answerText = data?.turn?.answer || data?.run?.outputPreview || ''
   const isLongAnswer = answerText.length > 260
@@ -187,6 +271,12 @@ export function CallTraceFlow({
           </span>
         </div>
         <div className="obs-flow-verdict-meta">
+          {toolRounds.length > 0 && (
+            <span>
+              多轮查证 {toolRounds.length} 轮·{toolTraces.length} 步
+            </span>
+          )}
+          {distinctTextModels.length > 1 && <span>多模型协同：{distinctTextModels.join(' + ')}</span>}
           {chain.length > 1 && <span>串联 {chain.length} 次模型调用</span>}
           {timing?.totalMs ? (
             <span>端到端 {formatDurationMs(timing.totalMs)}</span>
@@ -424,18 +514,29 @@ export function CallTraceFlow({
           </div>
         </div>
 
-        <FlowConnector label="模型推理" ms={timing?.answerMs ?? activeCall.durationMs ?? undefined} />
+        <FlowConnector
+          label={toolRounds.length > 0 ? `多轮思考推理（${toolRounds.length} 轮·${toolTraces.length} 步）` : '模型推理'}
+          ms={timing?.answerMs ?? activeCall.durationMs ?? undefined}
+        />
 
-        {/* Node 3: Model Reasoning */}
+        {/* Node 3: Model Reasoning + Multi-Turn Agentic Tool Trace */}
         <div className="obs-flow-node">
           <div className="obs-flow-badge step-3">
             <Sparkles size={14} />
           </div>
           <div className="obs-flow-card">
             <div className="obs-flow-head">
-              <span className="obs-flow-title">3. 模型推理生成</span>
+              <span className="obs-flow-title">
+                {toolRounds.length > 0 ? '3. 多轮思考与团队查证' : '3. 模型推理生成'}
+              </span>
               <div className="row" style={{ gap: 6 }}>
-                <Tag tone="info">{activeCall.model || '未记录模型'}</Tag>
+                {inv?.routingRole && <Tag tone="neutral">{traceRoleLabel(inv.routingRole)}</Tag>}
+                <Tag tone="info">{formatProviderModel(inv?.provider, activeCall.model)}</Tag>
+                {toolRounds.length > 0 && (
+                  <Tag tone="accent">
+                    {toolRounds.length} 轮 · {toolTraces.length} 步工具
+                  </Tag>
+                )}
                 {invBadge && <Tag tone={invBadge.tone}>{invBadge.text}</Tag>}
                 {inv?.unsupportedFallback !== undefined && inv.unsupportedFallback !== null && (
                   <Tag tone="warning">兼容模式回退</Tag>
@@ -466,6 +567,113 @@ export function CallTraceFlow({
               {activeCall.durationMs !== null && <span>调用耗时：{formatDurationMs(activeCall.durationMs)}</span>}
             </div>
             {inv?.errorCode && <div className="small warn-text">异常原因：{reasonLabel(inv.errorCode)}</div>}
+
+            {/* Multi-Turn Tool Investigation Timeline */}
+            {toolRounds.length > 0 && (
+              <div className="obs-tool-timeline" aria-label="多轮思考与工具调用轨迹">
+                <div className="obs-tool-timeline-head">
+                  <span className="row" style={{ gap: 5 }}>
+                    <Layers size={13} />
+                    <strong>多轮工具查证轨迹</strong>
+                    <span className="tiny muted">
+                      共 {toolRounds.length} 轮思考 · {toolTraces.length} 次工具调用
+                    </span>
+                  </span>
+                  {toolRounds.length > 2 && (
+                    <button
+                      type="button"
+                      className="link-btn"
+                      onClick={() => setShowAllRounds((v) => !v)}
+                    >
+                      {showAllRounds ? (
+                        <>
+                          <ChevronDown size={12} style={{ verticalAlign: '-2px' }} /> 收起到前 2 轮
+                        </>
+                      ) : (
+                        <>
+                          <ChevronRight size={12} style={{ verticalAlign: '-2px' }} /> 展开全部 {toolRounds.length} 轮（含后 {hiddenRoundCount} 轮 {hiddenStepCount} 步）
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+
+                <div className="obs-tool-rounds">
+                  {visibleToolRounds.map((grp) => (
+                    <div key={grp.round} className="obs-tool-round">
+                      <div className="obs-tool-round-head">
+                        <span className="obs-round-pill">第 {grp.round} 轮</span>
+                        <span className="tiny muted">{grp.steps.length} 步</span>
+                        {grp.totalMs > 0 && <span className="tiny muted obs-mono">{formatDurationMs(grp.totalMs)}</span>}
+                        {grp.errorCount > 0 ? (
+                          <Tag tone="warning">{grp.errorCount} 步异常</Tag>
+                        ) : grp.hitCount > 0 ? (
+                          <Tag tone="success">命中 {grp.hitCount} 条</Tag>
+                        ) : (
+                          <Tag tone="neutral">未命中</Tag>
+                        )}
+                      </div>
+                      <div className="obs-tool-steps">
+                        {grp.steps.map((st, idx) => (
+                          <div key={`${grp.round}-${idx}-${st.tool}`} className={`obs-tool-step${st.error ? ' has-error' : ''}`}>
+                            <span className={`obs-tool-role ${roleAccentClass(st.role)}`}>
+                              {traceRoleLabel(st.role) || '团队'}
+                            </span>
+                            <span className="obs-tool-name">{toolActionLabel(st.tool)}</span>
+                            {st.query && <code className="obs-tool-query">{st.query}</code>}
+                            <span className="obs-tool-summary">
+                              {st.error ? `失败：${st.error}` : st.summary || (st.count ? `返回 ${st.count} 条` : '已完成')}
+                            </span>
+                            {st.durationMs !== undefined && st.durationMs > 0 && (
+                              <span className="obs-tool-ms obs-mono">{formatDurationMs(st.durationMs)}</span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {!showAllRounds && hiddenRoundCount > 0 && (
+                  <button
+                    type="button"
+                    className="obs-tool-more-btn"
+                    onClick={() => setShowAllRounds(true)}
+                  >
+                    展开剩余 {hiddenRoundCount} 轮思考轨迹（共 {hiddenStepCount} 步工具调用）
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* Specialist Sub-Agent Model Hops (e.g. ChatGPT subscription archivist deep research) */}
+            {specialistSteps.length > 0 && (
+              <div className="obs-subchain" aria-label="团队专家子模型调用">
+                <span className="tiny muted row" style={{ gap: 4 }}>
+                  <Users size={12} /> 团队专家模型协同：
+                </span>
+                {specialistSteps.map((step) => {
+                  const st = outcomeBadge(step.outcome)
+                  return (
+                    <button
+                      key={step.id}
+                      type="button"
+                      className="obs-subchain-pill obs-subchain-btn"
+                      title="点击查看团队专家模型的完整提示词与返回体"
+                      onClick={() => setPayloadCallId(step.id)}
+                    >
+                      <Code2 size={11} />
+                      <strong>{stageLabel(step.function, step.stage)}</strong>
+                      <code className="obs-subchain-model">{formatProviderModel(step.provider, step.model)}</code>
+                      <Tag tone={st.tone}>{st.text}</Tag>
+                      {step.durationMs !== null && <span className="obs-mono">{formatDurationMs(step.durationMs)}</span>}
+                      {step.cost !== null && step.cost > 0 && <span className="obs-mono muted">{formatCost(step.cost)}</span>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+
             <div className="obs-token-meter">
               <div className="obs-token-meter-head tiny muted">
                 <span>输入上下文 {formatTokens(activeCall.inputTokens)}（{inPct}%）</span>
@@ -512,6 +720,7 @@ export function CallTraceFlow({
                         >
                           <Code2 size={11} />
                           <strong>{stageLabel(step.function, step.stage)}</strong>
+                          <code className="obs-subchain-model">{formatProviderModel(step.provider, step.model)}</code>
                           <Tag tone={st.tone}>{st.text}</Tag>
                           {step.durationMs !== null && <span className="obs-mono">{formatDurationMs(step.durationMs)}</span>}
                         </button>

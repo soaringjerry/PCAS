@@ -53,6 +53,7 @@ type traceInvocation struct {
 	Stage               string          `json:"stage"`
 	Provider            string          `json:"provider"`
 	Model               string          `json:"model"`
+	RoutingRole         string          `json:"routingRole,omitempty"`
 	PromptName          string          `json:"promptName"`
 	SchemaName          string          `json:"schemaName"`
 	Outcome             string          `json:"outcome"`
@@ -66,29 +67,34 @@ type traceInvocation struct {
 	Coverage            string          `json:"coverage,omitempty"`
 	Gaps                []string        `json:"gaps"`
 	HasPayload          bool            `json:"hasPayload"`
+	ToolTraces          json.RawMessage `json:"toolTraces,omitempty"`
+	Searches            []string        `json:"searches,omitempty"`
 }
 
 type traceChainCall struct {
-	ID                string    `json:"id"`
-	UsageID           *string   `json:"usageId"`
-	Function          string    `json:"function"`
-	Stage             string    `json:"stage"`
-	Provider          string    `json:"provider"`
-	Model             string    `json:"model"`
-	PromptName        string    `json:"promptName"`
-	Outcome           string    `json:"outcome"`
-	ErrorCode         string    `json:"errorCode"`
-	AccountingState   string    `json:"accountingState"`
-	DurationMS        *int64    `json:"durationMs"`
-	InputTokens       *int      `json:"inputTokens"`
-	CachedInputTokens *int      `json:"cachedInputTokens"`
-	OutputTokens      *int      `json:"outputTokens"`
-	Cost              *float64  `json:"cost"`
-	CacheSavings      *float64  `json:"cacheSavings"`
-	RefCount          int       `json:"refCount"`
-	At                time.Time `json:"at"`
-	IsCurrent         bool      `json:"isCurrent"`
-	HasPayload        bool      `json:"hasPayload"`
+	ID                string          `json:"id"`
+	UsageID           *string         `json:"usageId"`
+	Function          string          `json:"function"`
+	Stage             string          `json:"stage"`
+	Provider          string          `json:"provider"`
+	Model             string          `json:"model"`
+	RoutingRole       string          `json:"routingRole,omitempty"`
+	PromptName        string          `json:"promptName"`
+	Outcome           string          `json:"outcome"`
+	ErrorCode         string          `json:"errorCode"`
+	AccountingState   string          `json:"accountingState"`
+	DurationMS        *int64          `json:"durationMs"`
+	InputTokens       *int            `json:"inputTokens"`
+	CachedInputTokens *int            `json:"cachedInputTokens"`
+	OutputTokens      *int            `json:"outputTokens"`
+	Cost              *float64        `json:"cost"`
+	CacheSavings      *float64        `json:"cacheSavings"`
+	RefCount          int             `json:"refCount"`
+	At                time.Time       `json:"at"`
+	IsCurrent         bool            `json:"isCurrent"`
+	HasPayload        bool            `json:"hasPayload"`
+	ToolTraces        json.RawMessage `json:"toolTraces,omitempty"`
+	Searches          []string        `json:"searches,omitempty"`
 }
 
 type tracePlanGroup struct {
@@ -198,19 +204,23 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 		// 2. Load linked model_calls row (if recorded through the gateway) and its causal chain.
 		var inv traceInvocation
 		var promptName, schemaName, coverage *string
-		var gaps []string
+		var gaps, searches []string
 		err = tx.QueryRow(ctx, `SELECT c.id::text,c.execution_id::text,c.root_execution_id::text,c.function_name,c.stage,
- c.provider_id,c.model,c.prompt_name,c.schema_name,c.outcome,c.error_code,c.accounting_state,
+ c.provider_id,c.model,coalesce(c.actual_mode->>'routingRole',''),c.prompt_name,c.schema_name,c.outcome,c.error_code,c.accounting_state,
  c.attempt_number,c.attempt_limit,c.recovery_state,c.actual_mode->'unsupportedFallback',
  CASE WHEN jsonb_typeof(c.input_manifest->'inputBytes')='number' THEN (c.input_manifest->>'inputBytes')::bigint END,
  c.input_manifest->>'coverage',
  coalesce(ARRAY(SELECT jsonb_array_elements_text(c.input_manifest->'gaps')), '{}'::text[]),
- EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id)
- FROM model_calls c WHERE c.owner_id=$1 AND c.usage_id=$2 LIMIT 1`, string(scope.OwnerID), id).Scan(
+ (p.call_id IS NOT NULL),
+ CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN p.request_meta->'toolTraces' END,
+ coalesce(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.request_meta->'searches')='array' THEN p.request_meta->'searches' ELSE '[]'::jsonb END)), '{}'::text[])
+ FROM model_calls c
+ LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
+ WHERE c.owner_id=$1 AND c.usage_id=$2 LIMIT 1`, string(scope.OwnerID), id).Scan(
 			&inv.ID, &inv.ExecutionID, &inv.RootExecutionID, &inv.Function, &inv.Stage,
-			&inv.Provider, &inv.Model, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
+			&inv.Provider, &inv.Model, &inv.RoutingRole, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
 			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.UnsupportedFallback,
-			&inv.InputBytes, &coverage, &gaps, &inv.HasPayload,
+			&inv.InputBytes, &coverage, &gaps, &inv.HasPayload, &inv.ToolTraces, &searches,
 		)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -229,17 +239,24 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 				gaps = []string{}
 			}
 			inv.Gaps = gaps
+			if len(searches) > 0 {
+				inv.Searches = searches
+			}
 			out.Invocation = &inv
 
 			rows, err := tx.Query(ctx, `SELECT c.id::text,c.usage_id::text,c.function_name,c.stage,c.provider_id,c.model,
- coalesce(c.prompt_name,''),c.outcome,c.error_code,c.accounting_state,
+ coalesce(c.actual_mode->>'routingRole',''),coalesce(c.prompt_name,''),c.outcome,c.error_code,c.accounting_state,
  (to_jsonb(u)->>'duration_ms')::bigint,u.input_tokens,(to_jsonb(u)->>'cached_input_tokens')::int,u.output_tokens,u.cost,(to_jsonb(u)->>'cache_savings')::double precision,
  CASE WHEN jsonb_typeof(u.memory_refs)='array' THEN jsonb_array_length(u.memory_refs)
       WHEN jsonb_typeof(c.input_manifest->'memoryRefs')='array' THEN jsonb_array_length(c.input_manifest->'memoryRefs')
       ELSE 0 END,
  c.created_at,
- EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id)
- FROM model_calls c LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
+ (p.call_id IS NOT NULL),
+ CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN p.request_meta->'toolTraces' END,
+ coalesce(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.request_meta->'searches')='array' THEN p.request_meta->'searches' ELSE '[]'::jsonb END)), '{}'::text[])
+ FROM model_calls c
+ LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
+ LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
  WHERE c.owner_id=$1 AND c.root_execution_id=$2::uuid
  ORDER BY c.created_at,c.id LIMIT 30`, string(scope.OwnerID), inv.RootExecutionID)
 			if err != nil {
@@ -247,14 +264,18 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 			}
 			for rows.Next() {
 				var step traceChainCall
+				var stepSearches []string
 				if err := rows.Scan(
 					&step.ID, &step.UsageID, &step.Function, &step.Stage, &step.Provider, &step.Model,
-					&step.PromptName, &step.Outcome, &step.ErrorCode, &step.AccountingState,
+					&step.RoutingRole, &step.PromptName, &step.Outcome, &step.ErrorCode, &step.AccountingState,
 					&step.DurationMS, &step.InputTokens, &step.CachedInputTokens, &step.OutputTokens, &step.Cost, &step.CacheSavings,
-					&step.RefCount, &step.At, &step.HasPayload,
+					&step.RefCount, &step.At, &step.HasPayload, &step.ToolTraces, &stepSearches,
 				); err != nil {
 					rows.Close()
 					return err
+				}
+				if len(stepSearches) > 0 {
+					step.Searches = stepSearches
 				}
 				step.IsCurrent = step.UsageID != nil && *step.UsageID == id
 				out.Chain = append(out.Chain, step)

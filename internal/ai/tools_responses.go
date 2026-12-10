@@ -73,6 +73,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 		var batch []ToolCall
 		var callIDs []string
 		var preservedItems []any
+		maxBatch := rt.maxBatchSize()
 		for idx, rawItem := range resp.Output {
 			var item struct {
 				Type      string `json:"type"`
@@ -90,7 +91,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 					textParts = append(textParts, c.Text)
 				}
 			}
-			if item.Type == "function_call" && offerTools && len(batch) < MaxToolsPerRound {
+			if item.Type == "function_call" && offerTools && len(batch) < maxBatch {
 				callID := strings.TrimSpace(item.CallID)
 				if callID == "" {
 					callID = fmt.Sprintf("call_%d_%d", round, idx)

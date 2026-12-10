@@ -3,7 +3,9 @@ package secretary
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -165,5 +167,32 @@ func TestRecallQueryAvoidsHistoryPollutionForSelfContainedTurns(t *testing.T) {
 	}
 	if got := buildRecallQuery("那这个呢", hist); got != "帮我检查 CS101 生态海报的字数要求 那这个呢" {
 		t.Fatalf("deictic follow-up lost previous turn context: %q", got)
+	}
+}
+
+func TestRecallQueryBridgesRecentFollowUpAndVoiceHomophone(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 17, 0, 0, time.UTC)
+	hist := []workspace.SecretaryTurn{{
+		Text:      "我的SkyLine会员号是多少？",
+		Reply:     "你的 SkyLine 会员号是 1000000000000001。",
+		CreatedAt: now.Add(-2 * time.Minute).Format(time.RFC3339),
+	}}
+	// Recent 2-minute follow-up with ASR typo "S2L" bridges previous SkyLine turn.
+	if got := buildRecallQueryAt("我坐过S2L，想去哪里？", hist, now); !strings.Contains(got, "SkyLine") || !strings.Contains(got, "S2L") {
+		t.Fatalf("expected recent follow-up to bridge previous topic, got %q", got)
+	}
+	// Even without timestamps, short alphanumeric ASR token after a Latin brand name bridges.
+	noTS := []workspace.SecretaryTurn{{Text: "我的SkyLine会员号是多少？"}}
+	if got := buildRecallQuery("我坐过S2L，想去哪里？", noTS); !strings.Contains(got, "SkyLine") {
+		t.Fatalf("expected homophone alnum token to bridge previous Latin brand, got %q", got)
+	}
+	// Standalone web search command stays clean even within 2 minutes.
+	if got := buildRecallQueryAt("联网搜一下今天天气", hist, now); got != "联网搜一下今天天气" {
+		t.Fatalf("standalone command should not be polluted: %q", got)
+	}
+	// Recent topic cue captures previous turn concisely for tail of long prompts.
+	cue := buildRecentTopicCue(hist, now)
+	if !strings.Contains(cue, "SkyLine") || !strings.Contains(cue, "2分钟前") {
+		t.Fatalf("unexpected recent topic cue: %q", cue)
 	}
 }

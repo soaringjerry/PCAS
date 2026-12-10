@@ -123,6 +123,8 @@ export interface OrderLogisticsHop {
   routingTier?: string
   routingReason?: string
   routingSticky?: boolean
+  toolCalls?: number
+  toolRounds?: number
 }
 
 export interface OrderCostReceipt {

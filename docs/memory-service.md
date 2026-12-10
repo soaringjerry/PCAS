@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-10 (through migration `070_memory_hygiene_and_folding.sql`, Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution).
+Current implementation reference. Updated 2026-12-10 (through migration `072_specialist_usage_purpose.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -14,11 +14,11 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Memory interfaces and record types | [Memory package](../internal/memory/contracts.go). |
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
-| HTTP authentication, workspace, roles, orders, dossier, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`070`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
-| Named roles, playbooks, orders, shops, and 6-element dossiers | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), and [Task Dossier](../internal/workspace/dossier/). |
+| HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`072`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
-| Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go`, `archivist.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go)). |
+| Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go`, `archivist.go`, `deep_research.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go) with UUID-masked `ErrorDetail` logging on `ai.ToolTrace` & `workspace.TeamStep`). |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
 | Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, dynamic multi-turn tool loop, multi-search pool, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-turn tool loop](../internal/ai/tools.go) (`tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
@@ -56,7 +56,7 @@ A call that reserved nothing costs zero. Another call without recorded usage has
 The response reports the events that a page leaves out, and its `summary` and cost totals always cover the whole day.
 `summary.failures` counts unresolved failures, unknown call outcomes, and terminal recovery pauses, excluding normal `overflow` clippings and `replaced` retries.
 The response also lists the links that the records do not contain. The query does not derive a link from similar times.
-The web observation panel at `/observe` renders this read model alongside `/v1/workspace/usage`, `/v1/workspace/usage/calls`, `/v1/workspace/usage/calls/{id}`, and `/v1/workspace/background`.
+The web observation panel at `/observe` (3 plain-language views: `今天`, `花费与后台`, `记忆规则`) and full-screen Trace Workbench (`/observe/trace`) render this read model alongside `/v1/workspace/usage`, `/v1/workspace/usage/calls`, `/v1/workspace/usage/calls/{id}`, `/v1/workspace/model-calls/{id}/payload`, `/v1/workspace/background`, and `/v1/workspace/memory-policy`.
 `GET /v1/workspace/usage` also returns whole-range `purposes` and `timings` medians alongside `days`.
 `GET /v1/workspace/usage/calls/{id}` returns one owner-scoped call and its resolved reference previews by ID.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
@@ -69,7 +69,7 @@ Migration `062_model_calls.sql` adds call metadata without replacing existing co
 The input manifest records missing source coverage and upstream causal information explicitly.
 The current adapter uses the job as its local root. It does not reconstruct the upstream event chain.
 
-`model_usage` remains authoritative for recorded tokens, estimated costs, and duration.
+`model_usage` remains authoritative for recorded tokens, estimated costs, and duration (including `purpose = 'specialist'` for synchronous specialist sub-agent consultations via migration `072_specialist_usage_purpose.sql`).
 `background_usage` remains the budget reservation and settlement record.
 Do not add its totals to usage spending.
 Join usage by owner and usage identity. A missing usage row does not mean zero cost.
@@ -116,9 +116,10 @@ Connector tokens can write only to their connector.
 | `POST /v1/desk/turn`, `GET /v1/desk/turns`, `GET /v1/desk/progress/{requestId}` | Execute a multi-turn secretary turn (`150s` model budget across up to 10 dynamic tool rounds, `170s` HTTP handler timeout, `4m` turn budget, cache-preserving self-check with tool findings; returns optional `bubbles`, `teamSummary`, `teamSteps`, and bounded failure diagnostics), read conversation history, or poll live owner-scoped first-round/multi-round tool progress while waiting. |
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
-| `GET /v1/workspace/activity/day` | Read one local day of owner activity, cost, reasons, and explicit gaps. |
+| `GET /v1/workspace/activity/day` | Read one local day (or one DST-safe elapsed hour `?hour=N`) of owner activity, per-hour `hourly` rollups, cost, reasons, and explicit gaps. |
+| `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
-| `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, and error details (`068_model_call_payloads.sql`). |
+| `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `errorDetail`), and error details (`068_model_call_payloads.sql`). |
 | `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | List core named roles, project shopkeepers, and area managers with embedded prompts and 7-day cache stats; update custom name, badge, tier, provider pin, and standing rules (`069`). |
 | `GET/PUT /v1/workspace/situation` | Read or pin the owner's Who/Where/What situational anchor and 3-layer (`L1`/`L2`/`L3`) prompt-cache layout (`069`). |
 | `GET /v1/workspace/orders`, `GET /v1/workspace/shops`, `GET /v1/workspace/items/{id}/dossier` | Read courier-style delivery orders with cache receipts and routing decisions, 0-LLM area/shop directory, and 6-element (`when`/`where`/`who`/`origin`/`journey`/`outcome`) task dossiers. |

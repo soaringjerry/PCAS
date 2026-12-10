@@ -1,6 +1,6 @@
 # PCAS Interface Principles
 
-Current interface specification. Updated 2026-12-09.
+Current interface specification. Updated 2026-12-10.
 
 The interface helps the user start work quickly, see what is happening, and inspect evidence on demand.
 The [Whitepaper](../whitepaper.md) gives product behavior and action boundaries.
@@ -58,14 +58,14 @@ Keep the secretary input in the same workspace with the project's shopkeeper spe
 
 ## 5 Observation Panel
 
-Put internal processing information in the observation panel across four top-level views:
+Put internal processing information in the observation panel across three plain-language top-level views plus a full-screen trace workbench:
 
-- **动态** (`activity`, default): switches between all day activity (`全部`), delegation logs (`交办`, `?view=orders`), and cross-day automatic tidy decisions (`自动收拾`, `?view=tidy`).
-- **花费** (`usage`): cost trends, token/cache breakdowns, and call payload inspection.
-- **后台** (`background`): queue health, deferral vs failure status labels, batch retry, and input coverage gaps.
-- **访问** (`memory`): agent memory visibility and retention policies.
+- **今天** (`activity`, default): single-column chronological story timeline (`你交代的` / `系统整理`) with collapsible per-hour background rhythm bands (`hourly` rollup + `?hour=N`), filter views (`?view=orders`, `?view=tidy`), and a 1-click raw 24h telemetry / failure drill-down (`?raw=1`, `?raw=1&issues=1`).
+- **花费与后台** (`usage`, with `?tab=background` canonicalized to the same merged view): daily spend & cache savings charts, actionable stuck queue jobs separated clearly from historical day failure records (with retry/dismiss actions), stage health, and input coverage gaps.
+- **记忆规则** (`memory`): rule-level memory governance over all memories at once (log-scale 3-layer forgetting curves + group overrides, 3 Chinese fill-in-the-blank trust gates, searchable sensitivity/privacy firewall with model trust circles, and a conditional diff save bar).
+- **全屏调用追踪工作台** (`/observe/trace`): unified Left Call Tree = Timing Waterfall (`272px`), Prompt Assembly Accordion with proportional vertical Minimap (hidden for single-layer calls like `Embed 向量化文本`) and dashed Cache Boundary, explicit execution-kind tags separating deterministic local DB / external lookup tools (`无独立模型`) from gateway-backed AI sub-agents (`独立模型`), and concrete `errorDetail` display on failed tool invocations.
 
-Show deferral and failure with different status labels.
+Show deferral and failure with different status labels, and distinguish actionable stuck background jobs from historical failure logs.
 Give the user a path from each result to its action, call payload, and source.
 Daily work must proceed without approval of each memory or processing step.
 

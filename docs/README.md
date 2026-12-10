@@ -1,6 +1,6 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-10 (Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail & Async Multi-Bubble Delivery, Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool, OpenRouter Hub & Managed ASR, Memory Context Harness/Hygiene/Compaction Engine, and Telegram Super-Bot Rich HTML/Quotes Overhaul live on `main` through migration `070`).
+Current documentation index. Updated 2026-12-10 (Observation Panel v3 & Full-Screen Trace Workbench, Rule-Level Memory Policy Engine (`071`), Team Tool Error Diagnostics & Specialist Usage Migration (`072`), Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail & Async Multi-Bubble Delivery, Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool, OpenRouter Hub & Managed ASR, Memory Context Harness/Hygiene/Compaction Engine, and Telegram Super-Bot Rich HTML/Quotes Overhaul live on `main` through migration `072`).
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.
@@ -18,7 +18,7 @@ Historical tasks, research, and evaluations are evidence. They do not assign new
 | [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
 | [Project Status](status.md) | Delivered capabilities through Phase 5.5+, recorded deployments, targets, and known boundaries. |
-| [Service Reference](memory-service.md) | Current HTTP interfaces, storage/domain boundaries, migrations (`001`–`070`), and processing values. |
+| [Service Reference](memory-service.md) | Current HTTP interfaces, storage/domain boundaries, migrations (`001`–`072`), and processing values. |
 | [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
 | [Input Reference](connectors.md) | Sign in with Google (Gmail/Calendar), Telegram Super-Bot, Phase 5 native adapters, archives, webhooks, and implemented limits. |
 | [Open Issues](tasks/backlog.md) | Recorded unresolved and uncertain findings. |

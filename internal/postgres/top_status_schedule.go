@@ -40,40 +40,74 @@ func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) 
 		return count, err
 	}
 	for _, owner := range owners {
+		// Seed area/project anchors in its own tiny transaction (~15ms) so the
+		// owner's :background-anchor and :entities advisory locks release
+		// immediately instead of blocking compare/extract/alias schedulers
+		// across the read-heavy status scans below.
+		var anchor memory.Ref
 		err := kernel.BackgroundResultTx(ctx, s.Pool, owner, func(ctx context.Context, tx pgx.Tx) error {
-			anchor, err := interpstore.SeedOrganizeGroupsTx(ctx, tx, owner)
-			if err != nil {
-				return err
-			}
-			topicCount, err := workspacestore.EnqueueTopicProjectsTx(ctx, tx, owner, now)
-			if err != nil {
-				return err
-			}
-			count += topicCount
-			tidyCount, err := statestore.EnqueueDateTidyTx(ctx, tx, owner, now)
-			if err != nil {
-				return err
-			}
-			count += tidyCount
-			n, err := statestore.EnqueueStatusHandoversTx(ctx, tx, map[memory.ID]memory.Ref{owner: anchor}, now)
-			if err != nil {
-				return err
-			}
-			count += n
-			n, err = workspacestore.EnqueueProjectHandoversTx(ctx, tx, owner, anchor, now)
-			count += n
-			if err != nil {
-				return err
-			}
-			n, err = workspacestore.EnqueueEffortTx(ctx, tx, owner, anchor, now)
-			count += n
-			return err
+			var e error
+			anchor, e = interpstore.SeedOrganizeGroupsTx(ctx, tx, owner)
+			return e
 		})
 		if err != nil {
 			if s.ScheduleYielded(ctx, owner, handover.Stage, err) {
 				continue
 			}
 			return count, err
+		}
+
+		// Run each sub-scheduler in its own short bounded transaction so a
+		// heavy owner library never bursts the 2-second write cap and one busy
+		// sub-stage cannot roll back or starve the others.
+		steps := []struct {
+			stage string
+			run   func(context.Context, pgx.Tx) (int, error)
+		}{
+			{
+				stage: handover.Stage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return workspacestore.EnqueueTopicProjectsTx(ctx, tx, owner, now)
+				},
+			},
+			{
+				stage: statestore.DateTidyStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueDateTidyTx(ctx, tx, owner, now)
+				},
+			},
+			{
+				stage: handover.Stage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueStatusHandoversTx(ctx, tx, map[memory.ID]memory.Ref{owner: anchor}, now)
+				},
+			},
+			{
+				stage: workspacestore.ProjectHandoverStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					n1, e := workspacestore.EnqueueProjectHandoversTx(ctx, tx, owner, anchor, now)
+					if e != nil {
+						return n1, e
+					}
+					n2, e := workspacestore.EnqueueEffortTx(ctx, tx, owner, anchor, now)
+					return n1 + n2, e
+				},
+			},
+		}
+		for _, step := range steps {
+			var n int
+			err := kernel.BackgroundResultTx(ctx, s.Pool, owner, func(ctx context.Context, tx pgx.Tx) error {
+				var e error
+				n, e = step.run(ctx, tx)
+				return e
+			})
+			if err != nil {
+				if s.ScheduleYielded(ctx, owner, step.stage, err) {
+					continue
+				}
+				return count, err
+			}
+			count += n
 		}
 	}
 	return count, nil

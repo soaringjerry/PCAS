@@ -30,6 +30,7 @@ import { clockTime, formatTimestamp } from '../../domain/time'
 import {
   accountingLabel,
   canOfferUndo,
+  eventResolutionGuide,
   formatBytes,
   formatCost,
   formatDurationMs,
@@ -836,6 +837,15 @@ export function ExecutionXRay({
     })
   }
 
+  const primaryEv =
+    story?.events.find((e) => e.reason && (e.outcome === 'failed' || e.outcome === 'failure' || e.outcome === 'unknown')) ??
+    story?.events.find((e) => Boolean(e.reason)) ??
+    story?.events[0]
+  const guidance = eventResolutionGuide(
+    primaryEv?.reason || inv?.errorCode || payload.data?.errorCode || '',
+    primaryEv?.outcome || inv?.outcome || payload.data?.outcome || '',
+  )
+
   const q = active.query.trim()
 
   return (
@@ -1014,39 +1024,42 @@ export function ExecutionXRay({
                           '--seg-color': promptLayerColor(sec.layer),
                         } as React.CSSProperties}
                         title={`${sec.label} · ${formatBytes(sec.bytes)} (~${formatTokens(sec.estTokens)} tok) · ${sec.cached ? '命中缓存' : '动态装入'} — 点击查看此层内容`}
+                        aria-label={`${sec.shortLabel}（约 ${formatTokens(sec.estTokens)} tok，${sec.cached ? '命中缓存' : '动态装入'}）`}
                         onClick={() => jumpToPromptLayer(sec.id)}
                       >
-                        <span className="obs-ruler-seg-name">{sec.shortLabel}</span>
+                        {sec.pct >= 10 && <span className="obs-ruler-seg-name">{sec.shortLabel}</span>}
                       </button>
                     )
                   })}
                 </div>
 
-                {/* Clickable layer legend chips beneath ruler */}
-                <div className="obs-ruler-legend">
-                  {rulerStats.sections.map((sec) => {
-                    const isSelected = active.tab === 'prompt' && selectedSection?.id === sec.id
-                    return (
-                      <button
-                        key={sec.id}
-                        type="button"
-                        className={`obs-ruler-chip${isSelected ? ' active' : ''}`}
-                        onClick={() => jumpToPromptLayer(sec.id)}
-                      >
-                        <span
-                          className="obs-layer-dot"
-                          style={{ background: promptLayerColor(sec.layer) }}
-                          aria-hidden="true"
-                        />
-                        <span>{sec.shortLabel}</span>
-                        <span className="obs-mono muted">{formatTokens(sec.estTokens)}</span>
-                        <span className={`obs-cache-micro${sec.cached ? ' hit' : ''}`}>
-                          {sec.cached ? '缓存' : '实时'}
-                        </span>
-                      </button>
-                    )
-                  })}
-                </div>
+                {/* Clickable layer legend chips beneath ruler (hidden inside Prompt tab where the full layer list is already open to avoid duplicate chip clutter) */}
+                {active.tab !== 'prompt' && (
+                  <div className="obs-ruler-legend">
+                    {rulerStats.sections.map((sec) => {
+                      const isSelected = selectedSection?.id === sec.id
+                      return (
+                        <button
+                          key={sec.id}
+                          type="button"
+                          className={`obs-ruler-chip${isSelected ? ' active' : ''}`}
+                          onClick={() => jumpToPromptLayer(sec.id)}
+                        >
+                          <span
+                            className="obs-layer-dot"
+                            style={{ background: promptLayerColor(sec.layer) }}
+                            aria-hidden="true"
+                          />
+                          <span>{sec.shortLabel}</span>
+                          <span className="obs-mono muted">{formatTokens(sec.estTokens)}</span>
+                          <span className={`obs-cache-micro${sec.cached ? ' hit' : ''}`}>
+                            {sec.cached ? '缓存' : '实时'}
+                          </span>
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="small muted" style={{ padding: '4px 0' }}>
@@ -1270,6 +1283,33 @@ export function ExecutionXRay({
                   </button>
                 )}
               </div>
+
+              {/* Plain-language Diagnosis & Resolution Guide for failures / deferrals */}
+              {guidance && (
+                <div
+                  className={`obs-guidance-card ${guidance.severity}`}
+                  role={guidance.severity === 'action' ? 'alert' : 'status'}
+                  aria-label="原因说明与处理建议"
+                >
+                  <div className="obs-guidance-head">
+                    {guidance.severity === 'action' ? <AlertTriangle size={15} /> : <CheckCircle2 size={15} />}
+                    <strong>{guidance.headline}</strong>
+                  </div>
+                  <p className="obs-guidance-body">{guidance.whatHappened}</p>
+                  <p className="obs-guidance-action">
+                    <strong>建议怎么处理：</strong>
+                    {guidance.actionText}
+                  </p>
+                  {guidance.linkTo && guidance.linkLabel && (
+                    <div className="row" style={{ gap: 8, marginTop: 4 }}>
+                      <Link className="obs-link-pill" to={guidance.linkTo}>
+                        {guidance.linkLabel}
+                        <ArrowUpRight size={12} />
+                      </Link>
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Order Routing & Itemized Cache Cost Receipt (unified from legacy Orders view) */}
               {story?.order && (
@@ -1749,35 +1789,17 @@ export function ExecutionXRay({
                                 style={{ background: promptLayerColor(sec.layer) }}
                                 aria-hidden="true"
                               />
-                              <span className="obs-layer-tier">{sec.tierTag}</span>
                               <span className="obs-layer-name">{sec.shortLabel}</span>
                               <span className={`obs-cache-micro${sec.cached ? ' hit' : ''}`}>
-                                {sec.cached ? '命中缓存' : '实时装入'}
+                                {sec.cached ? '缓存' : '实时'}
                               </span>
                             </div>
                             <div className="obs-layer-card-sub">
                               <span>
-                                ~{formatTokens(sec.estTokens)} tok · {formatBytes(sec.bytes)} ({sec.pct}%)
+                                <strong className="obs-layer-tier-inline">{sec.tierTag}</strong> · {formatTokens(sec.estTokens)} tok · {sec.pct}%
                               </span>
                               {hits > 0 && <Tag tone="accent">命中 {hits}</Tag>}
                             </div>
-                            <div className="obs-layer-bar" aria-hidden="true">
-                              <span
-                                style={{
-                                  width: `${Math.max(4, sec.pct)}%`,
-                                  background: promptLayerColor(sec.layer),
-                                }}
-                              />
-                            </div>
-                            {sec.summaryTags.length > 0 && (
-                              <div className="obs-layer-tags">
-                                {sec.summaryTags.map((t, i) => (
-                                  <span key={i} className="obs-layer-tag">
-                                    {t}
-                                  </span>
-                                ))}
-                              </div>
-                            )}
                           </button>
                         )
                       })}
@@ -1845,10 +1867,17 @@ export function ExecutionXRay({
                                   {selectedSection.cached ? '位于缓存前缀区' : '本轮动态装入'}
                                 </Tag>
                               </div>
-                              <p className="tiny muted" style={{ margin: '3px 0 0' }}>
-                                {selectedSection.note} · {formatBytes(selectedSection.bytes)} · {selectedSection.text.split('\n').length} 行 · 约{' '}
-                                {formatTokens(selectedSection.estTokens)} tok（占总输入 {selectedSection.pct}%）
+                              <p className="obs-layer-preview-note">
+                                {selectedSection.note}
                               </p>
+                              <div className="obs-layer-tags" style={{ marginTop: 6 }}>
+                                <span className="obs-layer-tag">{formatBytes(selectedSection.bytes)}</span>
+                                <span className="obs-layer-tag">{selectedSection.text.split('\n').length} 行</span>
+                                <span className="obs-layer-tag">约 {formatTokens(selectedSection.estTokens)} tok（{selectedSection.pct}%）</span>
+                                {selectedSection.summaryTags.map((t, i) => (
+                                  <span key={i} className="obs-layer-tag">{t}</span>
+                                ))}
+                              </div>
                             </div>
                             <Button
                               size="sm"

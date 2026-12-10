@@ -65,7 +65,7 @@
     "handover_interval": "距上次全局交接间隔未到，延后等待",
     "project_handover_interval": "距上次项目交接间隔未到，延后等待",
     "background_write_busy": "正在等待其他写入提交，延后至下次调度",
-    "schedule_background_write_busy": "调度让行：正在等待你的操作写入提交",
+    "schedule_background_write_busy": "调度让行：数据库写入短暂繁忙，已自动延后重排",
     "provider_not_configured": "尚未配置对应模型通道",
     "provider_unavailable": "模型通道当前不可用",
     "provider_rate_limited": "触发模型限流或配额保护，已自动冷却等待",

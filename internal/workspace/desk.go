@@ -39,11 +39,11 @@ type DeskCard struct {
 	Items any    `json:"items"`
 }
 type TeamStep struct {
-	Round      int    `json:"round"`
-	Role       string `json:"role,omitempty"`
-	RoleName   string `json:"roleName,omitempty"`
-	Tool       string `json:"tool"`
-	Summary    string `json:"summary,omitempty"`
+	Round       int    `json:"round"`
+	Role        string `json:"role,omitempty"`
+	RoleName    string `json:"roleName,omitempty"`
+	Tool        string `json:"tool"`
+	Summary     string `json:"summary,omitempty"`
 	Count       int    `json:"count,omitempty"`
 	DurationMS  int64  `json:"durationMs,omitempty"`
 	Error       string `json:"error,omitempty"`

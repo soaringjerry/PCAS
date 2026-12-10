@@ -81,6 +81,9 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 		"contextBuilderVersion": r.ContextBuilderVersion,
 		"requiredCapabilities":  r.RequiredCapabilities(),
 		"refsCount":             len(r.Refs),
+		"instructionsBytes":     len(r.Instructions.Text()),
+		"inputBytes":            len(modelInput),
+		"cachePrefixBytes":      r.CachePrefixBytes,
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO model_call_payloads(owner_id,call_id,instructions,model_input,prompt_json,schema_json,request_meta,truncated)
  VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8)

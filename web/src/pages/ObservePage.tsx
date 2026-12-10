@@ -1,7 +1,7 @@
 import { useCallback } from 'react'
 import { useSearchParams } from 'react-router'
-import { ObserveActivityTab } from '../components/observe/ObserveActivityTab'
 import { ObserveBackgroundTab } from '../components/observe/ObserveBackgroundTab'
+import { ObserveLiveWorkspace } from '../components/observe/ObserveLiveWorkspace'
 import { ObserveMemoryTab } from '../components/observe/ObserveMemoryTab'
 import { ObserveOrdersTab } from '../components/observe/ObserveOrdersTab'
 import { ObserveTidyTab } from '../components/observe/ObserveTidyTab'
@@ -28,7 +28,7 @@ const validViews: Record<string, ActivityView> = {
 }
 
 const ACTIVITY_VIEWS: Array<{ key: ActivityView; label: string }> = [
-  { key: 'all', label: '按时间流水' },
+  { key: 'all', label: '当天总览与解剖' },
   { key: 'orders', label: '按交办聚合' },
   { key: 'tidy', label: '自动收拾' },
 ]
@@ -116,10 +116,7 @@ export function ObservePage() {
   }
 
   const inspectCall = (usageId: string) => {
-    setParams(
-      { tab: 'usage', call: usageId },
-      { replace: false },
-    )
+    setParams({ tab: 'usage', call: usageId }, { replace: false })
   }
 
   const clearHighlight = () => {
@@ -135,26 +132,25 @@ export function ObservePage() {
   }
 
   return (
-    <div className="page page-narrow observe">
-      <div className="page-head">
+    <div className="page observe">
+      <div className="page-head obs-page-head">
         <div>
           <h1>观察面板</h1>
-          <p>看清团队做了什么、为什么这么做、花了多少，以及哪里延后或失败需要恢复。</p>
+          <p>一眼看清系统今天干了啥、Prompt 是怎么一层层拼出来的、花了多少钱，以及全局记忆规则怎么管。</p>
         </div>
-      </div>
-
-      <div className="obs-tabs">
-        <Seg<ObserveTab>
-          label="观察面板分区"
-          value={tab}
-          onChange={setTab}
-          items={[
-            { value: 'activity', label: '动态' },
-            { value: 'usage', label: '花费' },
-            { value: 'background', label: failedJobs > 0 ? `后台 · ${failedJobs} 项失败` : '后台' },
-            { value: 'memory', label: '访问' },
-          ]}
-        />
+        <div className="obs-tabs">
+          <Seg<ObserveTab>
+            label="观察面板分区"
+            value={tab}
+            onChange={setTab}
+            items={[
+              { value: 'activity', label: '今天干了啥' },
+              { value: 'usage', label: '花了多少' },
+              { value: 'background', label: failedJobs > 0 ? `后台健康 · ${failedJobs} 项失败` : '后台健康' },
+              { value: 'memory', label: '记忆规则' },
+            ]}
+          />
+        </div>
       </div>
 
       {tab === 'activity' && (
@@ -173,7 +169,7 @@ export function ObservePage() {
             ))}
           </div>
           {view === 'all' && (
-            <ObserveActivityTab
+            <ObserveLiveWorkspace
               date={date}
               tracedExecId={tracedExecId}
               onDateChange={setDate}

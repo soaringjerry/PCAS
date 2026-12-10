@@ -10,7 +10,9 @@ export interface ActivityEventEvidence {
   usageId?: string
   accounting?: string
   inputTokens?: number
+  cachedInputTokens?: number
   outputTokens?: number
+  cacheSavings?: number
   durationMs?: number
   costEstimated?: boolean
   heldReservation?: number
@@ -63,11 +65,16 @@ export interface ActivityFunctionCost {
   settled: number
   unknownCost: number
   inputTokens: number
+  cachedInputTokens?: number
   outputTokens: number
+  cacheSavings?: number
 }
 
 export interface ActivityCost {
   settled: number
+  cacheSavings?: number
+  totalInputTokens?: number
+  cachedInputTokens?: number
   invocations: number
   estimatedCostInvocations: number
   unknownCostInvocations: number
@@ -241,6 +248,7 @@ export interface ToolTraceItem {
   summary?: string
   query?: string
   count?: number
+  startedOffsetMs?: number
   durationMs?: number
   error?: string
 }
@@ -285,8 +293,10 @@ export interface UsageTraceChainCall {
   accountingState: string
   durationMs: number | null
   inputTokens: number | null
+  cachedInputTokens?: number | null
   outputTokens: number | null
   cost: number | null
+  cacheSavings?: number | null
   refCount: number
   at: string
   isCurrent: boolean
@@ -317,8 +327,11 @@ export interface ModelCallPayload {
   finishedAt: string | null
   durationMs: number | null
   inputTokens: number | null
+  cachedInputTokens?: number | null
+  cacheWriteTokens?: number | null
   outputTokens: number | null
   cost: number | null
+  cacheSavings?: number | null
   hasPayload: boolean
   truncated: boolean
   instructions: string

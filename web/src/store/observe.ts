@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { civilDate } from '../domain/time'
+import type { MemoryPolicySnapshot, MemoryPolicyUpdateInput } from '../domain/memoryPolicy'
+import type { DeliveryOrder, OrdersResponse } from '../domain/team'
 import type { BackgroundHealth, DayActivity, InputCoverage, ModelCallPayload, TidyDecisionItem, TidyDecisionKind, TidyDecisionsPage, UsageCall, UsageCallTrace, UsageCallsPage, UsageSummary } from '../domain/observe'
 import { APIError, api } from './api'
 import { readProblem } from './memories'
@@ -506,6 +508,94 @@ export function useModelCallPayload(callId: string | null): AsyncData<ModelCallP
     phase: current ? current.phase : 'loading',
     data: current?.data ?? null,
     problem: current?.problem ?? '',
+    reload,
+  }
+}
+
+export function useRecentOrders(enabled: boolean, revision = 0): AsyncData<DeliveryOrder[]> {
+  const [state, setState] = useState<{ loaded: boolean; phase: 'loading' | 'ready' | 'failed'; data: DeliveryOrder[]; problem: string }>({
+    loaded: false,
+    phase: 'loading',
+    data: [],
+    problem: '',
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    api<OrdersResponse>('/v1/workspace/orders?limit=60')
+      .then((res) => {
+        if (alive) setState({ loaded: true, phase: 'ready', data: Array.isArray(res?.orders) ? res.orders : [], problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState((prev) => ({ ...prev, loaded: true, phase: 'failed', problem: readProblem(e) }))
+      })
+    return () => { alive = false }
+  }, [enabled, revision, tick])
+
+  return {
+    phase: state.loaded ? state.phase : 'loading',
+    data: state.data,
+    problem: state.problem,
+    reload,
+  }
+}
+
+export interface MemoryPolicyState extends AsyncData<MemoryPolicySnapshot> {
+  saving: boolean
+  saveError: string
+  save: (input: MemoryPolicyUpdateInput) => Promise<boolean>
+}
+
+export function useMemoryPolicy(enabled: boolean): MemoryPolicyState {
+  const [state, setState] = useState<{
+    loaded: boolean
+    phase: 'loading' | 'ready' | 'failed'
+    data: MemoryPolicySnapshot | null
+    problem: string
+  }>({ loaded: false, phase: 'loading', data: null, problem: '' })
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState('')
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!enabled) return
+    let alive = true
+    api<MemoryPolicySnapshot>('/v1/workspace/memory-policy')
+      .then((data) => {
+        if (alive) setState({ loaded: true, phase: 'ready', data, problem: '' })
+      })
+      .catch((e: unknown) => {
+        if (alive) setState({ loaded: true, phase: 'failed', data: null, problem: readProblem(e) })
+      })
+    return () => { alive = false }
+  }, [enabled, tick])
+
+  const save = useCallback(async (input: MemoryPolicyUpdateInput) => {
+    setSaving(true)
+    setSaveError('')
+    try {
+      const updated = await api<MemoryPolicySnapshot>('/v1/workspace/memory-policy', input, 'PUT')
+      setState({ loaded: true, phase: 'ready', data: updated, problem: '' })
+      return true
+    } catch (e: unknown) {
+      setSaveError(readProblem(e))
+      return false
+    } finally {
+      setSaving(false)
+    }
+  }, [])
+
+  return {
+    phase: state.loaded ? state.phase : 'loading',
+    data: state.data,
+    problem: state.problem,
+    saving,
+    saveError,
+    save,
     reload,
   }
 }

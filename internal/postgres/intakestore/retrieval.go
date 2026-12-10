@@ -181,7 +181,22 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	querySQL = strings.Replace(querySQL, "WHERE t.owner_id=$1 AND r.state=", "WHERE t.owner_id=$1 AND (r.kind<>'claim' OR "+memoryread.CurrentMemorySQL("r.owner_id", "r.id")+") AND r.state=", 1)
 	// Only explicit effective-use events activate the prior. Legacy activity
 	// timestamps populated from expression time carry no retrieval weight.
-	activityTerm := `CASE WHEN a.pinned THEN 1 WHEN EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=t.owner_id AND ue.record_id=t.id AND ue.kind IN ('user_mention','confirmation','adoption')) THEN coalesce(exp(-0.693147*greatest(0,extract(epoch from((SELECT at FROM ranking_clock)-a.last_effective_use_at)))/nullif(a.half_life_seconds*a.stability,0)),0) ELSE 0 END`
+	pol, polConfigured, err := memoryread.ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
+	if err != nil {
+		return err
+	}
+	effectiveHalfLifeSQL := `a.half_life_seconds*a.stability`
+	if polConfigured {
+		semSec := pol.Decay.SemanticHalfLifeDays * 86400
+		epiSec := pol.Decay.EpisodicHalfLifeDays * 86400
+		refSec := pol.Decay.ReferenceHalfLifeDays * 86400
+		capVal := pol.Decay.ReinforcementCap
+		effectiveHalfLifeSQL = fmt.Sprintf(
+			`(CASE WHEN a.half_life_seconds IS NOT NULL AND abs(a.half_life_seconds-2592000)>60 THEN a.half_life_seconds ELSE COALESCE((SELECT CASE coalesce(to_jsonb(cr)->>'memory_layer','semantic') WHEN 'episodic' THEN %.0f WHEN 'reference' THEN %.0f ELSE %.0f END FROM claim_revisions cr WHERE cr.owner_id=t.owner_id AND cr.claim_id=t.id AND cr.version=t.version), coalesce(a.half_life_seconds,2592000)) END)*least(coalesce(a.stability,1),%.2f)`,
+			epiSec, refSec, semSec, capVal,
+		)
+	}
+	activityTerm := `CASE WHEN a.pinned THEN 1 WHEN EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=t.owner_id AND ue.record_id=t.id AND ue.kind IN ('user_mention','confirmation','adoption')) THEN coalesce(exp(-0.693147*greatest(0,extract(epoch from((SELECT at FROM ranking_clock)-a.last_effective_use_at)))/nullif(` + effectiveHalfLifeSQL + `,0)),0) ELSE 0 END`
 	if enabled, ok := ctx.Value(ActivityRankingKey{}).(bool); ok && !enabled {
 		activityTerm = "0::float"
 	}

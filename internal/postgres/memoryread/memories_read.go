@@ -134,12 +134,17 @@ func (s *Reader) MemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, 
 
 func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, currentOnly bool, opts MemoryReadOptions) ([]workspace.Memory, error) {
 	result := []workspace.Memory{}
+	pol, polConfigured, err := ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
+	if err != nil {
+		return nil, err
+	}
 	where, args := MemoryWhere(scope, currentOnly, opts)
 	mentionsAvailable := "to_regclass('claim_mentions') IS NOT NULL"
 	query := `SELECT r.id::text,c.version,c.nature,c.value #>> '{}',c.confirmation,c.acquisition,coalesce(c.scope->>'project_id',''),
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + MemoryEventColumns() + "," + mentionsAvailable + `,
- coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text,
+ coalesce(to_jsonb(c)->>'memory_layer','semantic')` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if currentOnly && opts.UseCurrent && opts.IDs != nil {
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
@@ -160,15 +165,22 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	}
 	ids := []string{}
 	indices := map[string]int{}
+	type decayMeta struct {
+		layer     string
+		last      time.Time
+		stability float64
+		halfLife  float64
+	}
+	decays := make([]decayMeta, 0)
 	for rows.Next() {
 		var m workspace.Memory
 		m.Trust = "stated" // S0 placeholder; batch 2 derives trust from evidence.
 		var last time.Time
 		var expressed, from, to *time.Time
-		var precision string
+		var precision, layer string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -179,12 +191,26 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		} else if m.Confirmation == "adopted" && m.Acquisition == "direct" {
 			m.Epistemic = "sourced"
 		}
-		m.HalfLifeDays = halfLife / 86400
+		effHalfLife := halfLife
+		effStability := stability
+		if polConfigured {
+			customDays := 0.0
+			if halfLife > 0 && math.Abs(halfLife-2592000) > 60 {
+				customDays = halfLife / 86400
+			}
+			days, _ := pol.EffectiveHalfLife(layer, customDays, m.Pinned, nil)
+			effHalfLife = days * 86400
+			if pol.Decay.ReinforcementCap > 0 && effStability > pol.Decay.ReinforcementCap {
+				effStability = pol.Decay.ReinforcementCap
+			}
+		}
+		m.HalfLifeDays = effHalfLife / 86400
 		m.LastUsedAt = last.UTC().Format(time.RFC3339Nano)
-		m.Exposure = math.Exp2(-math.Max(0, time.Since(last).Seconds()) / (halfLife * stability))
+		m.Exposure = math.Exp2(-math.Max(0, time.Since(last).Seconds()) / (effHalfLife * effStability))
 		if m.Pinned {
 			m.Exposure = 1
 		}
+		decays = append(decays, decayMeta{layer: layer, last: last, stability: stability, halfLife: halfLife})
 		m.Sources = []workspace.SourceRef{}
 		m.Versions = []workspace.MemoryVersion{}
 		m.VisibleTo = []string{}
@@ -317,6 +343,38 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	}
 	err = rows.Err()
 	rows.Close()
+	if err == nil && polConfigured && len(pol.Decay.GroupOverrides) > 0 {
+		for i := range result {
+			if i >= len(decays) || result[i].Pinned {
+				continue
+			}
+			d := decays[i]
+			customDays := 0.0
+			if d.halfLife > 0 && math.Abs(d.halfLife-2592000) > 60 {
+				customDays = d.halfLife / 86400
+			}
+			gKeys := make([]string, 0, len(result[i].Groups)+1)
+			for _, g := range result[i].Groups {
+				if g.EntityID != "" {
+					gKeys = append(gKeys, "entity:"+g.EntityID)
+				}
+			}
+			if result[i].Category != "" && result[i].Category != "unknown" {
+				gKeys = append(gKeys, "self:"+result[i].Category)
+			}
+			days, pinned := pol.EffectiveHalfLife(d.layer, customDays, result[i].Pinned, gKeys)
+			effStability := d.stability
+			if pol.Decay.ReinforcementCap > 0 && effStability > pol.Decay.ReinforcementCap {
+				effStability = pol.Decay.ReinforcementCap
+			}
+			result[i].HalfLifeDays = days
+			if pinned {
+				result[i].Exposure = 1
+			} else {
+				result[i].Exposure = math.Exp2(-math.Max(0, time.Since(d.last).Seconds()) / (days * 86400 * effStability))
+			}
+		}
+	}
 	return result, err
 }
 

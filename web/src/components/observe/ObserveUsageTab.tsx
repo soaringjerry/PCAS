@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowUpRight, ChevronDown, ChevronRight, Code2, GitCommitHorizontal, RotateCw } from 'lucide-react'
+import { ArrowUpRight, ChevronDown, ChevronRight, Code2, GitCommitHorizontal, Layers, RotateCw } from 'lucide-react'
 import { formatShortWhen } from '../../domain/time'
 import {
   formatCost,
@@ -18,6 +18,7 @@ import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../ui'
 import { CallPayloadSheet } from './CallPayloadSheet'
 import { CallRefList, REF_INLINE_LIMIT } from './CallRefList'
 import { CallTraceFlow } from './CallTraceFlow'
+import { ExecutionXRay } from './ExecutionXRay'
 import { DailyCostChart, ExecutionTimingSheet, PurposeBreakdownChart, type DailyCostPoint, type PurposeAggregate } from './ObserveCharts'
 
 type RangeDays = '7' | '14' | '30'
@@ -49,6 +50,7 @@ function UsageCallCard({
   onInspectPayload: (callId: string) => void
 }) {
   const [flowOpen, setFlowOpen] = useState(false)
+  const [xrayOpen, setXrayOpen] = useState(false)
 
   return (
     <div ref={cardRef} className={`item${focused ? ' obs-call-highlight' : ''}`}>
@@ -87,10 +89,25 @@ function UsageCallCard({
             type="button"
             className={`obs-flow-toggle${flowOpen ? ' active' : ''}`}
             aria-expanded={flowOpen}
-            onClick={() => setFlowOpen((v) => !v)}
+            onClick={() => {
+              setFlowOpen((v) => !v)
+              setXrayOpen(false)
+            }}
           >
             <GitCommitHorizontal size={13} />
             {flowOpen ? '收起全过程流程图' : '全过程流程图'}
+          </button>
+          <button
+            type="button"
+            className={`obs-flow-toggle${xrayOpen ? ' active' : ''}`}
+            aria-expanded={xrayOpen}
+            onClick={() => {
+              setXrayOpen((v) => !v)
+              setFlowOpen(false)
+            }}
+          >
+            <Layers size={13} />
+            {xrayOpen ? '收起 Prompt 解剖' : 'Prompt 组装解剖'}
           </button>
           {call.callId && (
             <button
@@ -119,7 +136,9 @@ function UsageCallCard({
           {call.agentId && <span>渠道：{call.agentId}</span>}
         </div>
 
-        {flowOpen ? (
+        {xrayOpen ? (
+          <ExecutionXRay standaloneCall={call} initialTab="prompt" />
+        ) : flowOpen ? (
           <CallTraceFlow call={call} onOpenSource={onOpenSource} />
         ) : (
           call.refs.length > 0 && (
@@ -479,15 +498,15 @@ export function ObserveUsageTab({
       {!feedOpen ? (
         <Sheet
           title={<h3>模型调用与引用依据</h3>}
-          aside={<span className="tiny muted">已合并到「动态」流水与交办卡片内原地查看</span>}
+          aside={<span className="tiny muted">已整合到「今天干了啥」原地查看与 Prompt 解剖</span>}
         >
           <div className="sheet-pad spread" style={{ gap: 12, flexWrap: 'wrap' }}>
             <span className="small muted">
-              每条对话、副手和后台调用都可以在「动态」中直接展开引用依据、全过程流程图与原始请求体，无需在此重复翻查。
+              每条对话、副手和后台调用都可以在「今天干了啥」中直接看 Prompt 分层组装、耗时瀑布与原始输入输出，无需在此重复翻查。
             </span>
             <div className="row" style={{ gap: 8 }}>
               <Button size="sm" variant="primary" onClick={onGoActivity}>
-                去动态查看流水
+                去今天干了啥
                 <ArrowUpRight size={13} />
               </Button>
               <Button size="sm" variant="quiet" onClick={() => setShowRawFeed(true)}>

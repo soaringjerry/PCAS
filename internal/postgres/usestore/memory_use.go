@@ -77,11 +77,74 @@ func (s *Use) UseMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, 
 	if err != nil {
 		return nil, err
 	}
+	pol, polConfigured, err := memoryread.ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	var blockedByConnector map[string]bool
+	var agentTrustTier string
+	if polConfigured {
+		isLocal := agent.Channel == "local"
+		agentTrustTier = pol.ResolveModelTrustTier(agent.ID, agent.Channel, isLocal)
+		if !pol.CanReadSensitive(agentTrustTier) && len(pol.Sensitivity.SensitiveConnectors) > 0 && len(ms) > 0 {
+			claimIDs := make([]string, 0, len(ms))
+			for _, m := range ms {
+				claimIDs = append(claimIDs, m.ID)
+			}
+			cRows, cErr := tx.Query(ctx, `SELECT DISTINCT e.target_id::text
+ FROM evidence e
+ JOIN sources src ON (src.owner_id, src.id) = (e.owner_id, e.source_id)
+ WHERE e.owner_id = $1 AND e.target_id = ANY($2::uuid[]) AND src.connector = ANY($3::text[])`,
+				string(scope.OwnerID), claimIDs, pol.Sensitivity.SensitiveConnectors)
+			if cErr != nil {
+				return nil, cErr
+			}
+			blockedByConnector = map[string]bool{}
+			for cRows.Next() {
+				var cid string
+				if sErr := cRows.Scan(&cid); sErr != nil {
+					cRows.Close()
+					return nil, sErr
+				}
+				blockedByConnector[cid] = true
+			}
+			if rErr := cRows.Err(); rErr != nil {
+				cRows.Close()
+				return nil, rErr
+			}
+			cRows.Close()
+		}
+	}
 	out := []workspace.Memory{}
 	for _, m := range ms {
-		if contextbuilder.MemoryAllowed(m, agent) {
-			out = append(out, m)
+		if !contextbuilder.MemoryAllowed(m, agent) {
+			continue
 		}
+		if polConfigured {
+			if !pol.TrustAllowedForChat(m.Acquisition, m.Confirmation) {
+				continue
+			}
+			if !pol.CanReadSensitive(agentTrustTier) && pol.HasSensitivityRules() {
+				if blockedByConnector[m.ID] {
+					continue
+				}
+				if len(pol.Sensitivity.SensitiveGroups) > 0 {
+					groupKeys := make([]string, 0, len(m.Groups)+1)
+					for _, g := range m.Groups {
+						if g.EntityID != "" {
+							groupKeys = append(groupKeys, "entity:"+g.EntityID)
+						}
+					}
+					if m.Category != "" && m.Category != "unknown" {
+						groupKeys = append(groupKeys, "self:"+m.Category)
+					}
+					if pol.IsSensitiveMemory(groupKeys, nil) {
+						continue
+					}
+				}
+			}
+		}
+		out = append(out, m)
 	}
 	return out, nil
 }

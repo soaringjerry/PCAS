@@ -64,6 +64,7 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.googleOAuthRoutes(mux)
 	s.roleAndSituationRoutes(mux)
 	s.ordersAndDossierRoutes(mux)
+	s.memoryPolicyRoutes(mux)
 	return mux
 }
 

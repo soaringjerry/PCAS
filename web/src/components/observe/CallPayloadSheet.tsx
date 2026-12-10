@@ -9,7 +9,9 @@ import {
   functionLabel,
   outcomeBadge,
   reasonLabel,
+  type ToolTraceItem,
 } from '../../domain/observe'
+import { parsePromptSections, promptLayerColor } from '../../domain/observeStory'
 import { formatTimestamp } from '../../domain/time'
 import { useStore } from '../../store/context'
 import { useModelCallPayload } from '../../store/observe'
@@ -17,7 +19,7 @@ import { useToast } from '../../store/toast'
 import { SideSheet } from '../Overlay'
 import { Button, Fold, Seg, Spinner, Tag } from '../ui'
 
-type PayloadTab = 'input' | 'system' | 'output' | 'full'
+type PayloadTab = 'input' | 'layers' | 'system' | 'output' | 'full'
 
 function tryPrettyJSON(raw: string): { isJSON: boolean; formatted: string } {
   const trimmed = raw.trim()
@@ -79,6 +81,7 @@ export function CallPayloadSheet({ callId, onClose }: { callId: string; onClose:
   const { phase, data, problem, reload } = useModelCallPayload(callId)
 
   const [tab, setTab] = useState<PayloadTab>('input')
+  const [selectedLayerId, setSelectedLayerId] = useState<string | null>(null)
   const [prettyJSON, setPrettyJSON] = useState(true)
   const [query, setQuery] = useState('')
   const [copiedKey, setCopiedKey] = useState('')
@@ -144,18 +147,31 @@ export function CallPayloadSheet({ callId, onClose }: { callId: string; onClose:
   const searches = Array.isArray(data?.requestMeta?.searches)
     ? (data.requestMeta.searches as string[])
     : []
-  const toolTraces = Array.isArray(data?.requestMeta?.toolTraces)
-    ? (data.requestMeta.toolTraces as {
-        round?: number
-        role?: string
-        tool?: string
-        summary?: string
-        query?: string
-        count?: number
-        durationMs?: number
-        error?: string
-      }[])
-    : []
+  const toolTraces = useMemo(
+    () =>
+      Array.isArray(data?.requestMeta?.toolTraces)
+        ? (data!.requestMeta!.toolTraces as ToolTraceItem[])
+        : [],
+    [data],
+  )
+  const promptLayers = useMemo(() => {
+    if (!data?.hasPayload) return []
+    const cachePrefixBytes =
+      typeof data.requestMeta?.cachePrefixBytes === 'number' ? data.requestMeta.cachePrefixBytes : 0
+    return parsePromptSections({
+      instructions: data.instructions ?? '',
+      modelInput: data.modelInput ?? '',
+      promptName: data.promptName,
+      cachePrefixBytes,
+      inputTokens: data.inputTokens,
+      cachedInputTokens: data.cachedInputTokens,
+      toolTraces,
+    })
+  }, [data, toolTraces])
+  const activeLayer = useMemo(
+    () => promptLayers.find((s) => s.id === selectedLayerId) ?? promptLayers[0] ?? null,
+    [promptLayers, selectedLayerId],
+  )
   const promptJSONStr = useMemo(() => {
     if (!data || data.promptJson === undefined || data.promptJson === null) return ''
     try {
@@ -273,11 +289,71 @@ export function CallPayloadSheet({ callId, onClose }: { callId: string; onClose:
                 onChange={setTab}
                 items={[
                   { value: 'input', label: '完整上下文 / 输入', count: q ? inputHits : undefined },
+                  { value: 'layers', label: 'Prompt 分层组装', count: promptLayers.length || undefined },
                   { value: 'system', label: 'System Prompt', count: q ? systemHits : undefined },
                   { value: 'output', label: '原始输出', count: q ? outputHits : undefined },
                   { value: 'full', label: '完整请求 JSON', count: q ? fullHits : undefined },
                 ]}
               />
+
+              {tab === 'layers' && (
+                <div className="stack-sm">
+                  {promptLayers.length === 0 ? (
+                    <p className="small muted">未识别到可拆分的 Prompt 组装层。</p>
+                  ) : (
+                    <div className="obs-prompt-split compact">
+                      <div className="obs-layer-stack" role="listbox" aria-label="Prompt 分层列表">
+                        {promptLayers.map((sec) => {
+                          const isSel = activeLayer?.id === sec.id
+                          return (
+                            <button
+                              key={sec.id}
+                              type="button"
+                              role="option"
+                              aria-selected={isSel}
+                              className={`obs-layer-card${isSel ? ' active' : ''}`}
+                              onClick={() => setSelectedLayerId(sec.id)}
+                            >
+                              <div className="obs-layer-card-top">
+                                <span className="obs-layer-dot" style={{ background: promptLayerColor(sec.layer) }} />
+                                <span className="obs-layer-tier">{sec.tierTag}</span>
+                                <span className="obs-layer-name">{sec.shortLabel}</span>
+                                <span className={`obs-cache-micro${sec.cached ? ' hit' : ''}`}>
+                                  {sec.cached ? '缓存' : '实时'}
+                                </span>
+                              </div>
+                              <div className="obs-layer-card-sub">
+                                <span>~{formatTokens(sec.estTokens)} tok · {sec.pct}%</span>
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                      {activeLayer && (
+                        <div className="obs-layer-preview">
+                          <div className="obs-layer-preview-head">
+                            <div>
+                              <strong>{activeLayer.label}</strong>
+                              <p className="tiny muted" style={{ margin: '2px 0 0' }}>
+                                {activeLayer.note} · {formatBytes(activeLayer.bytes)}
+                              </p>
+                            </div>
+                            <Button
+                              size="sm"
+                              variant="quiet"
+                              icon={copiedKey === activeLayer.shortLabel ? <Check size={12} /> : <Copy size={12} />}
+                              onClick={() => void copyText(activeLayer.shortLabel, activeLayer.text)}
+                            >
+                              复制本层
+                            </Button>
+                          </div>
+                          <HighlightedPre text={activeLayer.text} query={query} />
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {tab === 'input' && (
                 <div className="stack-sm">

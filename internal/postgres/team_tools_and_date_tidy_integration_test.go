@@ -123,6 +123,12 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 		t.Fatalf("SearchSourcesForAgent failed: hits=%+v err=%v", hits, err)
 	}
 
+	// 5b. Cross-source inventory scan reports exact per-connector counts and honors access isolation.
+	scanRes, err := ts.ScanSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "硅胶配件 DHL", "", "", "", 20)
+	if err != nil || scanRes.TotalMatched < 2 || scanRes.ByConnector["gmail"] < 2 || len(scanRes.Items) < 2 {
+		t.Fatalf("ScanSourcesForAgent failed: res=%+v err=%v", scanRes, err)
+	}
+
 	// 6. Access isolation: an agent without a record_grants row for the claim cannot follow pointers or search Gmail!
 	restricted := workspace.Agent{
 		ID:          "restricted-agent",
@@ -141,6 +147,10 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	hiddenHits, err := ts.SearchSourcesForAgent(f.ctx, f.scope, restricted, nil, "硅胶配件", "gmail", 10)
 	if err != nil || len(hiddenHits) != 0 {
 		t.Fatalf("restricted agent search leaked hidden source: hits=%+v err=%v", hiddenHits, err)
+	}
+	hiddenScan, err := ts.ScanSourcesForAgent(f.ctx, f.scope, restricted, nil, "硅胶配件", "", "", "", 20)
+	if err != nil || hiddenScan.TotalMatched != 0 || len(hiddenScan.Items) != 0 {
+		t.Fatalf("restricted agent scan leaked hidden source: scan=%+v err=%v", hiddenScan, err)
 	}
 }
 

@@ -78,6 +78,10 @@ func TestTelegramLiveProgressMultiBubbleAndCollapsibleTeamSummary(t *testing.T) 
 	if len(rows) != 1 || !strings.HasPrefix(rows[0][0].Data, "u:") {
 		t.Fatalf("expected undo keyboard on final bubble, got %+v", rows)
 	}
+	deleted := b.of("deleteMessage")
+	if len(deleted) != 1 {
+		t.Fatalf("expected temporary live progress message to be deleted after final reply delivery, got %d deleteMessage calls", len(deleted))
+	}
 }
 
 func TestTelegramCoalescesWeChatStyleBurstIntoSingleTurn(t *testing.T) {

@@ -343,3 +343,140 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 		"items":  items,
 	}), trace
 }
+
+// isLikelyPromotional flags marketing newsletters / member promos on email
+// connectors while preserving genuine bookings, receipts, e-tickets, and bills.
+func isLikelyPromotional(src SourceDetail) bool {
+	if src.Connector != "gmail" && src.Connector != "email-import" {
+		return false
+	}
+	head := strings.ToLower(src.Title + "\n" + clipRunes(src.Body, 800))
+	for _, realSig := range []string{
+		"booking confirmation", "e-ticket", "boarding pass", "travel itinerary",
+		"flight confirmation", "order confirmed", "tracking number", "has shipped",
+		"invoice", "payment receipt", "tax invoice", "booking reference", "pnr",
+		"行程单", "电子客票", "登机牌", "出票成功", "预订确认", "订单确认", "已发货", "运单号", "发票", "账单明细",
+	} {
+		if strings.Contains(head, realSig) {
+			return false
+		}
+	}
+	promoHits := 0
+	for _, sig := range []string{
+		"unsubscribe", "promotional", "exclusive offer", "flash sale", "big sale",
+		"special offer", "newsletter", "limited time", "deals", "% off", "promo code",
+		"member offer", "earn points", "bonus points", "book now",
+		"促销", "特价", "优惠", "立减", "大促", "会员专享", "退订", "限时", "折扣", "抢购", "积分活动",
+	} {
+		if strings.Contains(head, sig) {
+			promoHits++
+			if promoHits >= 2 || strings.Contains(strings.ToLower(src.Title), sig) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func connectorDisplayName(conn string) string {
+	switch conn {
+	case "archive-records":
+		return "历史聊天归档"
+	case "archive-attachment":
+		return "归档附件/截图"
+	case "gmail":
+		return "Gmail 邮件"
+	case "gmail-attachment":
+		return "Gmail 附件"
+	case "attachment-text":
+		return "上传图片/文档"
+	case "file-import":
+		return "文件导入"
+	case "telegram":
+		return "Telegram 附件/消息"
+	case "desk":
+		return "秘书对话"
+	case "capture":
+		return "随手记"
+	case "memory-input":
+		return "手动补充资料"
+	default:
+		return conn
+	}
+}
+
+func (s *Session) execArchivistScanSources(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
+	var args struct {
+		Query     string `json:"query"`
+		Connector string `json:"connector"`
+		From      string `json:"from"`
+		To        string `json:"to"`
+		Limit     int    `json:"limit"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	query := strings.TrimSpace(args.Query)
+	connector := strings.TrimSpace(args.Connector)
+	limit := args.Limit
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 50 {
+		limit = 50
+	}
+	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_scan_sources", Query: query}
+	if query == "" && connector == "" {
+		trace.Error = "missing_query"
+		return marshalToolJSON(map[string]any{"error": "query 或 connector 至少提供一个（如 connector=\"files\" 查看所有截图与附件）"}), trace
+	}
+	res, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, args.From, args.To, limit)
+	if err != nil {
+		trace.Error = "scan_failed"
+		return marshalToolJSON(map[string]any{"error": "全库盘点原始资料失败"}), trace
+	}
+	promoCount := 0
+	items := make([]map[string]any, 0, len(res.Items))
+	for _, hit := range res.Items {
+		alias := s.registerSource(hit.SourceDetail)
+		promo := isLikelyPromotional(hit.SourceDetail)
+		if promo {
+			promoCount++
+		}
+		at := hit.RecordedAt
+		if hit.ExpressedAt != nil {
+			at = *hit.ExpressedAt
+		}
+		snippet, _ := formatSourceBody(hit.Body, query, 140)
+		items = append(items, map[string]any{
+			"ref":         alias,
+			"connector":   hit.Connector,
+			"channel":     connectorDisplayName(hit.Connector),
+			"title":       clipRunes(hit.Title, 80),
+			"at":          s.formatDate(at),
+			"account":     hit.Branch,
+			"role":        hit.Role,
+			"likelyPromo": promo,
+			"snippet":     snippet,
+		})
+	}
+	channels := map[string]int{}
+	for conn, cnt := range res.ByConnector {
+		channels[connectorDisplayName(conn)] = cnt
+	}
+	trace.Count = res.TotalMatched
+	if promoCount > 0 {
+		trace.Summary = fmt.Sprintf("全库盘点命中 %d 份资料（展示 %d 份，含 %d 份疑似促销邮件）", res.TotalMatched, len(items), promoCount)
+	} else {
+		trace.Summary = fmt.Sprintf("全库盘点命中 %d 份资料（跨 %d 个渠道）", res.TotalMatched, len(res.ByConnector))
+	}
+	return marshalToolJSON(map[string]any{
+		"notice":         untrustedDataNotice,
+		"totalMatched":   res.TotalMatched,
+		"shownCount":     len(items),
+		"promoCount":     promoCount,
+		"nonPromoCount":  len(items) - promoCount,
+		"byConnector":    res.ByConnector,
+		"channelSummary": channels,
+		"items":          items,
+		"hint":           "对关键条目可调用 archivist_read_evidence(ref=\"S*\") 读全文；统计次数时请按日期/航段/订单号去重，并排除 likelyPromo=true 的促销邮件。",
+	}), trace
+}

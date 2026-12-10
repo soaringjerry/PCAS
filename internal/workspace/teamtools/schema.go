@@ -94,7 +94,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 					"connector": map[string]any{
 						"type":        "string",
-						"description": "可选：限定来源通道，如 gmail、email-import、telegram、desk、file-import。留空搜全部。",
+						"description": "可选：限定来源通道，如 gmail、email-import、telegram、desk、file-import、attachment-text、archive-attachment。留空搜全部。",
 					},
 					"limit": map[string]any{
 						"type":        "integer",
@@ -102,6 +102,35 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"query"},
+			},
+		},
+		{
+			Name:        "archivist_scan_sources",
+			Description: "【司卷·档案官全库盘点】低体积、高覆盖跨渠道盘点（一次最多扫 50 条目录摘要并给出全库各渠道精确命中数 + 自动标出促销/推广邮件）。适合统计次数/排名、排查截图与附件（传 connector=\"files\"）、核对渠道覆盖及定位具体文件名与日期。",
+			Parameters: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query": map[string]any{
+						"type":        "string",
+						"description": "可选：盘点关键词（空格分隔多词，按命中词数与时间排序；查全部截图/文件时可留空并设 connector=\"files\"）。",
+					},
+					"connector": map[string]any{
+						"type":        "string",
+						"description": "可选：留空扫全部渠道；填 \"files\" 专门盘点所有上传图片/截图/PDF/导入文件/邮件附件；或指定 gmail、archive-records 等。",
+					},
+					"from": map[string]any{
+						"type":        "string",
+						"description": "可选：起始日期 YYYY-MM-DD。",
+					},
+					"to": map[string]any{
+						"type":        "string",
+						"description": "可选：结束日期 YYYY-MM-DD。",
+					},
+					"limit": map[string]any{
+						"type":        "integer",
+						"description": "返回摘要条数上限（默认 30，最大 50）。",
+					},
+				},
 			},
 		},
 		{
@@ -165,19 +194,39 @@ func (s *Session) Tools() []ai.ToolDef {
 			},
 		},
 	}
-	if s.cfg.AllowWebSearch && s.cfg.Deps.WebSearch != nil && (s.cfg.Deps.HasWeb == nil || s.cfg.Deps.HasWeb()) {
+	if s.cfg.AllowWebSearch {
+		if s.cfg.Deps.WebSearch != nil && (s.cfg.Deps.HasWeb == nil || s.cfg.Deps.HasWeb()) {
+			defs = append(defs, ai.ToolDef{
+				Name:        "scout_web_search",
+				Description: "【驿使·情报与外联】调用联网搜索引擎查公开实时信息（商品发售/物流政策/新闻/文档/价格等）。严禁把用户姓名、单号、电话、住址等私密信息放进搜索词。",
+				Parameters: map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"query": map[string]any{
+							"type":        "string",
+							"description": "仅包含公开信息的检索词。",
+						},
+					},
+					"required": []string{"query"},
+				},
+			})
+		}
 		defs = append(defs, ai.ToolDef{
-			Name:        "scout_web_search",
-			Description: "【驿使·情报与外联】调用联网搜索引擎查公开实时信息（商品发售/物流政策/新闻/文档/价格等）。严禁把用户姓名、单号、电话、住址等私密信息放进搜索词。",
+			Name:        "scout_fetch_webpage",
+			Description: "【驿使·公开网页实时读取】安全只读抓取并提取指定公开 HTTP(S) 网页的正文文本（适用于用户提到的公开网址、用户自己的公开个人主页如 about.xxx、公开文档或搜索结果页）。严禁在 URL 中拼接私密个人数据，且回答时须区分「网页当前实时内容」与「历史档案/截图」。",
 			Parameters: map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"url": map[string]any{
+						"type":        "string",
+						"description": "完整的公开 http:// 或 https:// 网址。",
+					},
 					"query": map[string]any{
 						"type":        "string",
-						"description": "仅包含公开信息的检索词。",
+						"description": "可选：若网页较长，指定需居中聚焦读取的关键词（如 flights、about、pricing）。",
 					},
 				},
-				"required": []string{"query"},
+				"required": []string{"url"},
 			},
 		})
 	}

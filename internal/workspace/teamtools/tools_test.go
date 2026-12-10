@@ -76,6 +76,40 @@ func (f *fakeToolsStore) SearchSourcesForAgent(_ context.Context, _ memory.Scope
 	return out, nil
 }
 
+func (f *fakeToolsStore) ScanSourcesForAgent(_ context.Context, _ memory.Scope, _ workspace.Agent, _ *string, query, connector, _, _ string, limit int) (SourceScanResult, error) {
+	res := SourceScanResult{ByConnector: map[string]int{}, Items: []SourceScanHit{}}
+	terms := strings.Fields(strings.ToLower(strings.TrimSpace(query)))
+	for _, s := range f.searchSrc {
+		if connector == "files" {
+			switch s.Connector {
+			case "attachment-text", "gmail-attachment", "file-import", "archive-attachment", "telegram":
+			default:
+				continue
+			}
+		} else if connector != "" && s.Connector != connector {
+			continue
+		}
+		score := 0
+		if len(terms) > 0 {
+			hay := strings.ToLower(s.Title + " " + s.Body)
+			for _, tok := range terms {
+				if strings.Contains(hay, tok) {
+					score++
+				}
+			}
+			if score == 0 {
+				continue
+			}
+		}
+		res.TotalMatched++
+		res.ByConnector[s.Connector]++
+		if limit <= 0 || len(res.Items) < limit {
+			res.Items = append(res.Items, SourceScanHit{SourceDetail: s, MatchScore: score})
+		}
+	}
+	return res, nil
+}
+
 func (f *fakeToolsStore) ListScheduleWindow(_ context.Context, _ memory.Scope, _ workspace.ScheduleQuery) (workspace.Schedule, error) {
 	return f.schedule, nil
 }
@@ -548,6 +582,85 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	})
 	if emptyTr.Count != 0 || len(prepared) != 1 {
 		t.Fatalf("expected 0-hit deep research to skip specialist LLM call, got count=%d calls=%d", emptyTr.Count, len(prepared))
+	}
+}
+
+func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *testing.T) {
+	now := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	fs := &fakeToolsStore{
+		searchSrc: []SourceDetail{
+			{
+				ID:         string(memory.NewID()),
+				Version:    1,
+				Connector:  "gmail",
+				Title:      "AirAsia Big Sale! 50% off flights exclusive offer",
+				Body:       "Limited time flash sale! Book now for bonus points. Click unsubscribe anytime.",
+				RecordedAt: now,
+			},
+			{
+				ID:         string(memory.NewID()),
+				Version:    1,
+				Connector:  "gmail",
+				Title:      "AirAsia Booking Confirmation & Travel Itinerary SYD-KUL",
+				Body:       "Booking Reference ABC123. Flight D7 223 Sydney to Kuala Lumpur. E-ticket attached.",
+				RecordedAt: now.Add(-time.Hour),
+			},
+			{
+				ID:         string(memory.NewID()),
+				Version:    1,
+				Connector:  "archive-attachment",
+				Title:      "image(20260806-111219).png",
+				Body:       "JERRY / LAYERS — LEVEL 0 SURFACE. about.jerryspace.one/surface. Snapshot: 170+ Flights logged.",
+				RecordedAt: now.Add(-2 * time.Hour),
+			},
+		},
+	}
+	sess := NewSession(SessionConfig{
+		Deps:           Dependencies{Store: fs},
+		Scope:          memory.Scope{OwnerID: memory.NewID(), PrincipalID: "secretary", IsOwner: true},
+		Agent:          workspace.Agent{ID: "secretary"},
+		Location:       time.UTC,
+		AllowWebSearch: true,
+	})
+
+	// 1. Broad cross-source scan flags AirAsia promo newsletter while preserving real itinerary & screenshot.
+	out, tr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "archivist_scan_sources",
+		Arguments: json.RawMessage(`{"query":"AirAsia Flights"}`),
+	})
+	if tr.Error != "" || tr.Count != 3 || !strings.Contains(tr.Summary, "1 份疑似促销邮件") {
+		t.Fatalf("unexpected scan trace: %+v out=%s", tr, out)
+	}
+	if !strings.Contains(out, `"promoCount":1`) || !strings.Contains(out, `"nonPromoCount":2`) || !strings.Contains(out, "image(20260806-111219).png") {
+		t.Fatalf("expected promo separation and screenshot provenance in scan output: %s", out)
+	}
+
+	// 2. connector="files" isolates screenshots/PDFs/attachments cleanly.
+	fileOut, fileTr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "archivist_scan_sources",
+		Arguments: json.RawMessage(`{"connector":"files"}`),
+	})
+	if fileTr.Error != "" || fileTr.Count != 1 || !strings.Contains(fileOut, "170+ Flights logged") {
+		t.Fatalf("expected connector=files to surface archive-attachment screenshot, got tr=%+v out=%s", fileTr, fileOut)
+	}
+
+	// 3. SSRF guard blocks private loopback/metadata URLs in scout_fetch_webpage.
+	ssrfOut, ssrfTr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "scout_fetch_webpage",
+		Arguments: json.RawMessage(`{"url":"http://127.0.0.1:8090/readyz"}`),
+	})
+	if ssrfTr.Error != "fetch_failed" || !strings.Contains(ssrfOut, "无法读取") {
+		t.Fatalf("expected SSRF block on loopback URL, got tr=%+v out=%s", ssrfTr, ssrfOut)
+	}
+
+	// 4. Phase="done" formats discovery-aware narrative progress update.
+	doneStatus := FormatProgressStatus(ai.ToolProgress{
+		Round: 1,
+		Phase: "done",
+		Calls: []ai.ToolTrace{tr},
+	})
+	if !strings.Contains(doneStatus, "第 1 轮进展") || !strings.Contains(doneStatus, "全库盘点命中 3 份资料") {
+		t.Fatalf("unexpected done progress narrative: %q", doneStatus)
 	}
 }
 

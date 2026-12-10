@@ -179,3 +179,38 @@ func (s *Session) execScoutWebSearch(ctx context.Context, rawArgs json.RawMessag
 		"hits":   outHits,
 	}), trace
 }
+
+func (s *Session) execScoutFetchWebpage(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
+	var args struct {
+		URL   string `json:"url"`
+		Query string `json:"query"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	rawURL := strings.TrimSpace(args.URL)
+	trace := ai.ToolTrace{Role: "scout", Tool: "scout_fetch_webpage", Query: clipRunes(rawURL, 72)}
+	if rawURL == "" {
+		trace.Error = "missing_url"
+		return marshalToolJSON(map[string]any{"error": "url 不能为空，请传入完整的 http:// 或 https:// 公开网址"}), trace
+	}
+	page, err := connectors.FetchPublicWebpage(ctx, rawURL, 6000)
+	if err != nil {
+		trace.Error = "fetch_failed"
+		return marshalToolJSON(map[string]any{"url": rawURL, "error": "无法读取该公开网页（可能不可达、受防爬限制或属于受限内网地址）"}), trace
+	}
+	body, clipped := formatSourceBody(page.Text, args.Query, 4200)
+	trace.Count = 1
+	if page.Title != "" {
+		trace.Summary = fmt.Sprintf("实时读取了网页《%s》", clipRunes(page.Title, 28))
+	} else {
+		trace.Summary = "实时读取了公开网页"
+	}
+	return marshalToolJSON(map[string]any{
+		"notice":     untrustedDataNotice,
+		"liveNotice": "以上为实时读取的当前网页内容，不等同于历史快照或历史截图；回答时请向用户标明为实时读取。",
+		"url":        page.URL,
+		"finalUrl":   page.FinalURL,
+		"title":      page.Title,
+		"content":    body,
+		"clipped":    clipped || page.Truncated,
+	}), trace
+}

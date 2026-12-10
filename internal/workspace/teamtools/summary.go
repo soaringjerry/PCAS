@@ -9,10 +9,34 @@ import (
 )
 
 // FormatProgressStatus turns a live ToolProgress event into a warm, human-like
-// Chinese first-round status update suitable for Telegram and Web while the
-// agent is actively searching or consulting teammates.
+// Chinese status update suitable for Telegram and Web while the agent is
+// actively searching, discovering clues, or consulting teammates.
 func FormatProgressStatus(p ai.ToolProgress) string {
-	if p.Phase != "calling" || len(p.Calls) == 0 {
+	if len(p.Calls) == 0 {
+		return ""
+	}
+	if p.Phase == "done" {
+		var highlights []string
+		seen := map[string]bool{}
+		for _, c := range p.Calls {
+			if c.Error != "" || c.Summary == "" || c.Summary == "跳过重复查询" {
+				continue
+			}
+			line := roleDisplayName(c.Role) + strings.TrimPrefix(c.Summary, roleDisplayName(c.Role))
+			if !seen[line] {
+				seen[line] = true
+				highlights = append(highlights, clipRunes(line, 44))
+			}
+			if len(highlights) >= 2 {
+				break
+			}
+		}
+		if len(highlights) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("🔍 第 %d 轮进展：%s，正在交叉核对…", max(p.Round, 1), strings.Join(highlights, "；"))
+	}
+	if p.Phase != "calling" {
 		return ""
 	}
 	if pre := strings.TrimSpace(p.Preamble); pre != "" {
@@ -40,12 +64,20 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 			}
 		case "archivist_search_sources":
 			add("让司卷全文搜原始资料")
+		case "archivist_scan_sources":
+			if strings.EqualFold(c.Query, "files") {
+				add("让司卷盘点所有截图与附件")
+			} else {
+				add("让司卷全库盘点各渠道记录与邮件")
+			}
 		case "archivist_deep_research":
-			add("让司卷深度翻查档案与原件并汇总")
+			add("让司卷深度盘点档案并交叉核对")
 		case "scout_check_gmail":
 			add("让驿使去查 Gmail 邮箱")
 		case "scout_web_search", "web_search":
 			add("让驿使联网查公开资料")
+		case "scout_fetch_webpage":
+			add("让驿使实时读取公开网页")
 		case "butler_check_schedule":
 			add("让度支核对日程与冲突")
 		case "butler_check_context":
@@ -67,7 +99,7 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 	if p.Round <= 1 {
 		return "🔍 我先" + strings.Join(actions, "、") + "，稍等我几秒～"
 	}
-	return "🔍 正在继续查证：" + strings.Join(actions, "、") + "…"
+	return fmt.Sprintf("🔍 第 %d 轮继续查证：%s…", p.Round, strings.Join(actions, "、"))
 }
 
 // BuildTeamSummary distills raw multi-turn tool traces into one compact
@@ -79,8 +111,8 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	}
 	steps := make([]workspace.TeamStep, 0, len(traces))
 
-	archRead, archMem, archGrp, archSrc, archDeep := 0, 0, 0, 0, 0
-	scoutGmailLive, scoutGmailLocal, scoutGmailNew, scoutWeb := 0, 0, 0, 0
+	archRead, archMem, archGrp, archSrc, archScan, archDeep := 0, 0, 0, 0, 0, 0
+	scoutGmailLive, scoutGmailLocal, scoutGmailNew, scoutWeb, scoutFetch := 0, 0, 0, 0, 0
 	butlerCount, shopCount := 0, 0
 	consultRoles := []string{}
 	seenConsult := map[string]bool{}
@@ -111,6 +143,8 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 			archGrp++
 		case "archivist_search_sources":
 			archSrc++
+		case "archivist_scan_sources":
+			archScan++
 		case "archivist_deep_research":
 			archDeep++
 		case "scout_check_gmail":
@@ -126,6 +160,8 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 			}
 		case "scout_web_search", "web_search":
 			scoutWeb++
+		case "scout_fetch_webpage":
+			scoutFetch++
 		case "butler_check_schedule", "butler_check_context":
 			butlerCount++
 		case "shopkeeper_inspect":
@@ -145,6 +181,9 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	var archParts []string
 	if archDeep > 0 {
 		archParts = append(archParts, fmt.Sprintf("深度研判了 %d 次档案", archDeep))
+	}
+	if archScan > 0 {
+		archParts = append(archParts, fmt.Sprintf("全库盘点了 %d 次", archScan))
 	}
 	if archRead > 0 {
 		archParts = append(archParts, fmt.Sprintf("翻看了 %d 份原文", archRead))
@@ -174,6 +213,9 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	}
 	if scoutWeb > 0 {
 		scoutParts = append(scoutParts, fmt.Sprintf("联网查了 %d 次公开资料", scoutWeb))
+	}
+	if scoutFetch > 0 {
+		scoutParts = append(scoutParts, fmt.Sprintf("实时读取了 %d 个公开网页", scoutFetch))
 	}
 	if len(scoutParts) > 0 {
 		parts = append(parts, "驿使"+strings.Join(scoutParts, "、"))

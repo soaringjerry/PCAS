@@ -36,7 +36,7 @@ func decodeLegacyDocument(name string, data []byte) (Batch, error) {
 	if b, matched, err := ParseIMArchive(name, data); matched {
 		return b, err
 	}
-	if ext == ".txt" || ext == ".md" {
+	if ext == ".txt" || ext == ".md" || ext == ".csv" {
 		out.Records = append(out.Records, Record{ID: name, Title: filepath.Base(name), Text: string(data), MediaType: "text/plain"})
 		return finishBatch(out)
 	}
@@ -123,7 +123,29 @@ func decodeLegacyDocument(name string, data []byte) (Batch, error) {
 					if text, ok := part.(string); ok {
 						texts = append(texts, text)
 					} else {
+						if partMap, ok := part.(map[string]any); ok {
+							if pt := strings.TrimSpace(str(partMap["text"])); pt != "" {
+								texts = append(texts, pt)
+							}
+						}
 						gaps = appendGap(gaps, "该消息含图片或其他非文本内容，需从原始归档核对")
+					}
+				}
+				// Preserve ChatGPT metadata attachment filenames (e.g. image(20260806-111219).png)
+				// so screenshot provenance remains searchable in archive records.
+				if meta, ok := message["metadata"].(map[string]any); ok {
+					if atts, ok := meta["attachments"].([]any); ok {
+						var names []string
+						for _, rawAtt := range atts {
+							if am, ok := rawAtt.(map[string]any); ok {
+								if fname := strings.TrimSpace(str(am["name"])); fname != "" {
+									names = append(names, fname)
+								}
+							}
+						}
+						if len(names) > 0 {
+							texts = append(texts, "[附件："+strings.Join(names, "、")+"]")
+						}
 					}
 				}
 				id := str(message["id"])

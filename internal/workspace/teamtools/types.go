@@ -54,6 +54,21 @@ type SourceDetail struct {
 	RecordedAt      time.Time
 }
 
+// SourceScanHit is a compact inventory hit returned by ScanSourcesForAgent for
+// high-breadth cross-source counting, promo filtering, and source provenance.
+type SourceScanHit struct {
+	SourceDetail
+	MatchScore int
+}
+
+// SourceScanResult summarizes total matching sources across channels plus
+// bounded header rows without blowing up context budgets.
+type SourceScanResult struct {
+	TotalMatched int
+	ByConnector  map[string]int
+	Items        []SourceScanHit
+}
+
 // ProjectDocSummary is a compact read-only snapshot of a workspace document.
 type ProjectDocSummary struct {
 	ID      string
@@ -93,6 +108,7 @@ type Store interface {
 	ClaimEvidenceSources(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, claimID string, claimVersion int) ([]SourceDetail, error)
 	ReadSourceForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, sourceID string, version int) (SourceDetail, []SourceDetail, error)
 	SearchSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector string, limit int) ([]SourceDetail, error)
+	ScanSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector, from, to string, limit int) (SourceScanResult, error)
 	ListScheduleWindow(ctx context.Context, scope memory.Scope, q workspace.ScheduleQuery) (workspace.Schedule, error)
 	ListSignalsAndSuggestions(ctx context.Context, scope memory.Scope) (workspace.SignalTimeline, []workspace.ProactiveSuggestion, error)
 	InspectProjectForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, projectID string) (ProjectInspection, error)

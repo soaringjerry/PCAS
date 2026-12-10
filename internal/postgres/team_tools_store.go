@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/connectors"
@@ -311,6 +312,140 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 				return err
 			}
 			out = append(out, d)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+func buildSourceSearchPatterns(query string) []string {
+	rawTerms := strings.Fields(strings.TrimSpace(query))
+	patterns := make([]string, 0, min(len(rawTerms), 8))
+	for _, tok := range rawTerms {
+		upper := strings.ToUpper(tok)
+		if upper == "OR" || upper == "AND" || strings.Contains(tok, ":") {
+			if after, ok := strings.CutPrefix(strings.ToLower(tok), "from:"); ok && strings.TrimSpace(after) != "" {
+				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
+			} else if after, ok := strings.CutPrefix(strings.ToLower(tok), "subject:"); ok && strings.TrimSpace(after) != "" {
+				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
+			}
+			continue
+		}
+		tok = strings.Trim(tok, `"'()`)
+		if tok != "" {
+			patterns = append(patterns, "%"+escapeLike(tok)+"%")
+		}
+		if len(patterns) >= 8 {
+			break
+		}
+	}
+	return patterns
+}
+
+func parseDateBound(raw string, endOfDay bool) *time.Time {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return nil
+	}
+	if t, err := time.Parse("2006-01-02", s); err == nil {
+		if endOfDay {
+			t = t.Add(24*time.Hour - time.Nanosecond)
+		}
+		return &t
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		return &t
+	}
+	return nil
+}
+
+func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector, from, to string, limit int) (teamtools.SourceScanResult, error) {
+	if limit <= 0 {
+		limit = 30
+	}
+	if limit > 60 {
+		limit = 60
+	}
+	connector = strings.TrimSpace(connector)
+	patterns := buildSourceSearchPatterns(query)
+	fromTime := parseDateBound(from, false)
+	toTime := parseDateBound(to, true)
+
+	out := teamtools.SourceScanResult{
+		ByConnector: map[string]int{},
+		Items:       []teamtools.SourceScanHit{},
+	}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		whereClause := `WHERE r.owner_id=$1 AND r.kind='source' AND r.state='active' AND rv.state='active'
+   AND s.connector NOT IN ('actions','corrections')
+   AND (
+     $2=''
+     OR ($2='files' AND s.connector IN ('attachment-text','gmail-attachment','file-import','archive-attachment','telegram'))
+     OR s.connector=$2
+   )
+   AND ($6::timestamptz IS NULL OR coalesce(rv.expressed_at, rv.recorded_at) >= $6::timestamptz)
+   AND ($7::timestamptz IS NULL OR coalesce(rv.expressed_at, rv.recorded_at) <= $7::timestamptz)
+   AND ` + vis + `
+   AND (cardinality($5::text[]) = 0 OR EXISTS (
+     SELECT 1 FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\'
+   ))`
+
+		// 1. Exact per-connector match counts across all visible sources.
+		countRows, err := tx.Query(ctx, `SELECT s.connector, count(*)::int
+ FROM memory_records r
+ JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
+ JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
+ JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ `+whereClause+`
+ GROUP BY s.connector`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime)
+		if err != nil {
+			return err
+		}
+		for countRows.Next() {
+			var conn string
+			var cnt int
+			if err := countRows.Scan(&conn, &cnt); err != nil {
+				countRows.Close()
+				return err
+			}
+			out.ByConnector[conn] = cnt
+			out.TotalMatched += cnt
+		}
+		if err := countRows.Err(); err != nil {
+			countRows.Close()
+			return err
+		}
+		countRows.Close()
+		if out.TotalMatched == 0 {
+			return nil
+		}
+
+		// 2. Bounded compact rows ranked by match coverage and recency.
+		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
+ coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
+ rv.expressed_at, rv.recorded_at,
+ CASE WHEN cardinality($5::text[]) = 0 THEN 0
+      ELSE (SELECT count(*)::int FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\')
+ END AS match_score
+ FROM memory_records r
+ JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
+ JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
+ JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(r.owner_id,r.id,r.version)
+ `+whereClause+`
+ ORDER BY match_score DESC, coalesce(rv.expressed_at, rv.recorded_at) DESC, r.id DESC
+ LIMIT $8`, string(scope.OwnerID), connector, agent.ID, thing, patterns, fromTime, toTime, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var hit teamtools.SourceScanHit
+			if err := rows.Scan(&hit.ID, &hit.Version, &hit.Connector, &hit.Title, &hit.Body, &hit.Role, &hit.Branch, &hit.ConversationKey, &hit.ExpressedAt, &hit.RecordedAt, &hit.MatchScore); err != nil {
+				return err
+			}
+			out.Items = append(out.Items, hit)
 		}
 		return rows.Err()
 	})

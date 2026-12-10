@@ -730,11 +730,10 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		}
 	})
 
-	out, err := p.store.DeskTurn(turnCtx, p.scope, request)
-	stopTyping()
-	if err != nil {
+	clearProgress := func() {
 		progressMu.Lock()
 		msgID := progressMsgID
+		progressMsgID = 0
 		progressMu.Unlock()
 		if msgID > 0 {
 			delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -742,12 +741,20 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 			cancel()
 		}
 	}
+
+	out, err := p.store.DeskTurn(turnCtx, p.scope, request)
+	stopTyping()
+	if err != nil {
+		clearProgress()
+	}
 	if errors.Is(err, memory.ErrConflict) {
 		// Another accepted turn may have committed between lookup and execution.
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
-			return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
+			deliverErr := p.deliver(ctx, c, savedID, replyToID, saved, prefix)
+			clearProgress()
+			return deliverErr
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
 			return lookupErr
@@ -756,7 +763,9 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 	if err != nil {
 		return err
 	}
-	return p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
+	deliverErr := p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
+	clearProgress()
+	return deliverErr
 }
 
 func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {

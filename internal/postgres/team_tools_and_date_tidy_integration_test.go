@@ -124,7 +124,7 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	}
 
 	// 5b. Cross-source inventory scan reports exact per-connector counts and honors access isolation.
-	scanRes, err := ts.ScanSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "硅胶配件 DHL", "", "", "", 20)
+	scanRes, err := ts.ScanSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "硅胶配件 派送", "", "", "", 20)
 	if err != nil || scanRes.TotalMatched < 2 || scanRes.ByConnector["gmail"] < 2 || len(scanRes.Items) < 2 {
 		t.Fatalf("ScanSourcesForAgent failed: res=%+v err=%v", scanRes, err)
 	}

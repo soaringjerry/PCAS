@@ -907,9 +907,11 @@ export function TraceWorkbench({
                   <div className="obs-tree-tools" aria-label="多轮工具调用">
                     {toolTraces.map((tr, idx) => {
                       const kindMeta = toolKindInfo(tr.tool)
-                      const tip = tr.error
-                        ? `${kindMeta.badge} · ${formatToolErrorText(tr)}`
-                        : `${kindMeta.badge} · ${kindMeta.hint}`
+                      const reasonText = tr.reason?.trim() || ''
+                      const tipParts = [kindMeta.badge]
+                      if (reasonText) tipParts.push(`原因：${reasonText}`)
+                      tipParts.push(tr.error ? formatToolErrorText(tr) : kindMeta.hint)
+                      const tip = tipParts.join(' · ')
                       return (
                         <button
                           key={`${tr.round}-${idx}-${tr.tool}`}
@@ -942,15 +944,20 @@ export function TraceWorkbench({
                             })
                           }}
                         >
-                          <span className="obs-tree-tool-arrow" aria-hidden="true">↳</span>
-                          <span className={`obs-tool-kind-tag ${kindMeta.kind}`}>{kindMeta.shortBadge}</span>
-                          <span className="obs-tree-tool-text">
-                            R{tr.round || 1} {traceRoleLabel(tr.role) || '团队'} · {toolActionLabel(tr.tool)}
-                            {tr.query ? `「${tr.query}」` : ''}
+                          <span className="obs-tree-tool-main">
+                            <span className="obs-tree-tool-arrow" aria-hidden="true">↳</span>
+                            <span className={`obs-tool-kind-tag ${kindMeta.kind}`}>{kindMeta.shortBadge}</span>
+                            <span className="obs-tree-tool-text">
+                              R{tr.round || 1} {traceRoleLabel(tr.role) || '团队'} · {toolActionLabel(tr.tool)}
+                              {tr.query ? `「${tr.query}」` : ''}
+                            </span>
+                            {tr.durationMs ? (
+                              <span className="obs-mono obs-tree-ms">{formatDurationMs(tr.durationMs)}</span>
+                            ) : null}
                           </span>
-                          {tr.durationMs ? (
-                            <span className="obs-mono obs-tree-ms">{formatDurationMs(tr.durationMs)}</span>
-                          ) : null}
+                          {reasonText && (
+                            <span className="obs-tree-tool-reason">原因：{reasonText}</span>
+                          )}
                         </button>
                       )
                     })}
@@ -1633,6 +1640,17 @@ export function TraceWorkbench({
                         </span>
                         {st.durationMs ? <span className="obs-mono obs-meta-text">{formatDurationMs(st.durationMs)}</span> : null}
                       </div>
+                      {st.reason?.trim() ? (
+                        <div className="obs-tool-reason">
+                          <span className="obs-tool-reason-label">原因备注</span>
+                          <span>{st.reason.trim()}</span>
+                        </div>
+                      ) : st.summary !== '跳过重复查询' ? (
+                        <div className="obs-tool-reason missing">
+                          <span className="obs-tool-reason-label">原因备注</span>
+                          <span>模型未填写原因</span>
+                        </div>
+                      ) : null}
                       {st.error && st.errorDetail && (
                         <div className="obs-tool-error-detail obs-mono">
                           具体报错：{st.errorDetail}

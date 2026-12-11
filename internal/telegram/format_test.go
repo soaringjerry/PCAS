@@ -57,3 +57,24 @@ func TestFormatHandOffAndLinks(t *testing.T) {
 		t.Fatalf("brief or bare host leaked:\n%s", text)
 	}
 }
+
+func TestFormatTeamSummaryIncludesCollapsibleStepReasons(t *testing.T) {
+	turn := workspace.SecretaryTurn{
+		Reply:       "已查到最新发货信息。",
+		TeamSummary: "🤝 本轮协作：司卷翻看了 1 份原文 · 驿使实时查了 Gmail",
+		TeamSteps: []workspace.TeamStep{
+			{Round: 1, Role: "archivist", RoleName: "司卷", Tool: "archivist_read_evidence", Reason: "核对原文里的 <运单号> 与商品名", Summary: "翻看了原件《Order #8821》", DurationMS: 64},
+			{Round: 1, Role: "scout", RoleName: "驿使", Tool: "scout_check_gmail", Summary: "实时查了 Gmail（命中 1 封）", DurationMS: 310},
+		},
+	}
+	text, _ := format(turn, "", "Asia/Shanghai")
+	if !strings.Contains(text, "<blockquote expandable>") {
+		t.Fatalf("expected expandable blockquote for team summary, got:\n%s", text)
+	}
+	if !strings.Contains(text, "<i>↳ 原因：核对原文里的 &lt;运单号&gt; 与商品名</i>") {
+		t.Fatalf("expected escaped reason note in team summary, got:\n%s", text)
+	}
+	if strings.Count(text, "↳ 原因：") != 1 {
+		t.Fatalf("expected reason note only on steps with a reason, got:\n%s", text)
+	}
+}

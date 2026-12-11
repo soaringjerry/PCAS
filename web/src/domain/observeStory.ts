@@ -1136,7 +1136,11 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
       const q = tr.query ? ` 「${tr.query}」` : ''
       const res = tr.error ? formatToolErrorText(tr) : tr.summary || (tr.count ? `命中 ${tr.count} 条` : '已完成')
       const ms = tr.durationMs ? ` (${formatDurationMs(tr.durationMs)})` : ''
-      return `第 ${round} 轮 · [${kindMeta.shortBadge} · ${role}] ${action}${q} → ${res}${ms}`
+      const head = `第 ${round} 轮 · [${kindMeta.shortBadge} · ${role}] ${action}${q} → ${res}${ms}`
+      const reason = tr.reason?.trim()
+      if (reason) return `${head}\n   原因备注：${reason}`
+      if (tr.summary === '跳过重复查询') return head
+      return `${head}\n   原因备注：（未填写）`
     })
     const toolText = lines.join('\n')
     const maxRound = toolTraces.reduce((m, t) => Math.max(m, t.round || 1), 1)

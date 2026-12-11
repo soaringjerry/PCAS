@@ -225,6 +225,7 @@ function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolea
                   <span className="sec-team-role">{step.roleName || step.role || step.tool}</span>
                   <span className="sec-team-detail">{step.summary || step.tool}</span>
                   {step.durationMs ? <span className="sec-team-dur">{step.durationMs}ms</span> : null}
+                  {step.reason && <span className="sec-team-reason">原因：{step.reason}</span>}
                 </li>
               ))}
             </ul>

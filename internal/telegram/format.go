@@ -598,7 +598,11 @@ func formatTeamSummaryBlock(summary string, steps []workspace.TeamStep) string {
 		if round <= 0 {
 			round = 1
 		}
-		lines = append(lines, fmt.Sprintf("• <code>R%d</code> %s：%s%s%s", round, tghtml.Escape(who), tghtml.Escape(clip(detail, 100)), dur, errTag))
+		line := fmt.Sprintf("• <code>R%d</code> %s：%s%s%s", round, tghtml.Escape(who), tghtml.Escape(clip(detail, 100)), dur, errTag)
+		if reason := singleLine(st.Reason); reason != "" {
+			line += "\n   <i>↳ 原因：" + tghtml.Escape(clip(reason, 80)) + "</i>"
+		}
+		lines = append(lines, line)
 	}
 	return tghtml.ExpandableBlockquote(header + "\n" + strings.Join(lines, "\n"))
 }

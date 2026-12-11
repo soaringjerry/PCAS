@@ -40,10 +40,12 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 		Group          string   `json:"group"`
 		IncludeSources *bool    `json:"include_sources"`
 		IncludeRetired bool     `json:"include_retired"`
+		Reason         string   `json:"reason"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
 
 	question := strings.TrimSpace(args.Question)
+	reason := extractCallReason(rawArgs)
 	includeSources := true
 	if args.IncludeSources != nil {
 		includeSources = *args.IncludeSources
@@ -51,9 +53,10 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 
 	queries := dedupeQueries(args.Queries, question, 4)
 	trace := ai.ToolTrace{
-		Role:  "archivist",
-		Tool:  "archivist_deep_research",
-		Query: clipRunes(strings.Join(queries, " / "), 72),
+		Role:   "archivist",
+		Tool:   "archivist_deep_research",
+		Reason: reason,
+		Query:  clipRunes(strings.Join(queries, " / "), 72),
 	}
 	if question == "" && len(queries) == 0 && strings.TrimSpace(args.Group) == "" {
 		trace.Error = "missing_question"
@@ -97,7 +100,7 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 	}
 
 	// Offload bulky evidence reading & synthesis to the archivist specialist model.
-	if report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, groupName, memories, sources, scanHeaders, channelCounts, totalScanned); ok {
+	if report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, reason, groupName, memories, sources, scanHeaders, channelCounts, totalScanned); ok {
 		trace.Count = totalHits
 		trace.Summary = fmt.Sprintf("%s(%s)深查 %d 条记忆·%d 份原件（全库盘点 %d 份）并完成研判", displayName, modelName, len(memories), len(sources), max(totalScanned, len(sources)))
 		return marshalToolJSON(map[string]any{
@@ -334,7 +337,7 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 	return memories, sources, scanHeaders, channelCounts, totalScanned, groupName
 }
 
-func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, groupName string, memories []retrievedMemory, sources []retrievedSource, scanHeaders []scannedHeader, channelCounts map[string]int, totalScanned int) (report, modelName, displayName string, ok bool) {
+func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, reason, groupName string, memories []retrievedMemory, sources []retrievedSource, scanHeaders []scannedHeader, channelCounts map[string]int, totalScanned int) (report, modelName, displayName string, ok bool) {
 	if s.cfg.Deps.Gateway == nil || !s.cfg.AllowConsult {
 		return "", "", "", false
 	}
@@ -368,6 +371,9 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, gr
 		for _, r := range roleCtx.StandingRules {
 			fmt.Fprintf(&promptBuf, "- %s\n", r)
 		}
+	}
+	if reason != "" {
+		fmt.Fprintf(&promptBuf, "\n前台调起本项深度查证的原因：%s\n", reason)
 	}
 	fmt.Fprintf(&promptBuf, "\n前台总管请司卷深度查证的问题：\n%s\n", question)
 	if groupName != "" {
@@ -442,13 +448,17 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, gr
 		TurnID:  s.cfg.TurnID,
 		RunID:   s.cfg.RunID,
 	}
-	record, _ := json.Marshal(map[string]any{
+	recordMap := map[string]any{
 		"role":            "archivist",
 		"mode":            "deep_research",
 		"question":        question,
 		"memoriesChecked": len(memories),
 		"sourcesChecked":  len(sources),
-	})
+	}
+	if reason != "" {
+		recordMap["reason"] = reason
+	}
+	record, _ := json.Marshal(recordMap)
 	req := execReq
 	req.Function = "specialist"
 	req.Stage = "specialist:archivist"

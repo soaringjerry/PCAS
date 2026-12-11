@@ -2,6 +2,36 @@ package teamtools
 
 import "github.com/soaringjerry/PCAS/internal/ai"
 
+// withReasonParam injects the always-on required "reason" parameter into every
+// tool schema so the model states why each memory lookup, external fetch, or
+// sub-agent invocation is necessary for traceability and micro-CoT clarity.
+func withReasonParam(params map[string]any, example string) map[string]any {
+	if params == nil {
+		params = map[string]any{"type": "object"}
+	}
+	props, ok := params["properties"].(map[string]any)
+	if !ok || props == nil {
+		props = map[string]any{}
+		params["properties"] = props
+	}
+	props["reason"] = map[string]any{
+		"type":        "string",
+		"description": "必填备注（10-30字）：简短说明本步为何必须调用此工具或子代理（例如：" + example + "）。",
+	}
+	req, _ := params["required"].([]string)
+	hasReason := false
+	for _, r := range req {
+		if r == "reason" {
+			hasReason = true
+			break
+		}
+	}
+	if !hasReason {
+		params["required"] = append(req, "reason")
+	}
+	return params
+}
+
 // Tools returns the curated set of team specialist tools enabled for this session.
 func (s *Session) Tools() []ai.ToolDef {
 	if s == nil || s.cfg.Deps.Store == nil {
@@ -11,7 +41,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		{
 			Name:        "archivist_read_evidence",
 			Description: "【司卷·档案官】顺着指针读取完整原文。传入任意记忆短别名（如 M12）或来源短别名（如 S3），即可直接翻开它背后的完整原始邮件、聊天记录、附件正文及同线程上下文（不受初始摘要 900 字截断限制）。当记忆里缺少商品明细、运单号、精确日期或上下文限定时，优先调用此工具核对原文。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"ref": map[string]any{
@@ -24,12 +54,12 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"ref"},
-			},
+			}, "核对 M12 原文里的订单号、商品名或精确日期"),
 		},
 		{
 			Name:        "archivist_search_memories",
 			Description: "【司卷·档案官】按新关键词、分组、时间范围再次深入检索记忆库，返回带 M* 别名与来源标题的记忆列表（可继续用 archivist_read_evidence 翻原文）。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
@@ -58,12 +88,12 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"query"},
-			},
+			}, "初始上下文未覆盖，换用英文品牌名检索相关记忆"),
 		},
 		{
 			Name:        "archivist_browse_group",
 			Description: "【司卷·档案官】直接翻阅某个记忆分组（如 邮箱、物流配送、成人用品信息、或目录中的 G*）里最新的记忆条目，可附带筛选关键词。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"group": map[string]any{
@@ -80,12 +110,12 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"group"},
-			},
+			}, "直接翻看「物流配送」分组核对最近记录"),
 		},
 		{
 			Name:        "archivist_search_sources",
 			Description: "【司卷·档案官】直接在原始资料库（邮件全文、对话记录、附件解析文本）中做全文搜索，即使后台尚未抽取成记忆或摘要漏掉了商品明细/运单号也能直接找到原件，返回带 S* 别名的原文片段。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
@@ -102,12 +132,12 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"query"},
-			},
+			}, "记忆摘要缺少明细，全文搜原始邮件确认运单号"),
 		},
 		{
 			Name:        "archivist_scan_sources",
 			Description: "【司卷·档案官全库盘点】低体积、高覆盖跨渠道盘点（一次最多扫 50 条目录摘要并给出全库各渠道精确命中数 + 自动标出促销/推广邮件）。适合统计次数/排名、排查截图与附件（传 connector=\"files\"）、核对渠道覆盖及定位具体文件名与日期。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
@@ -131,12 +161,12 @@ func (s *Session) Tools() []ai.ToolDef {
 						"description": "返回摘要条数上限（默认 30，最大 50）。",
 					},
 				},
-			},
+			}, "跨全库渠道盘点历史记录并剔除促销邮件"),
 		},
 		{
 			Name:        "scout_check_gmail",
 			Description: "【驿使·情报与外联】核查用户 Gmail 邮箱（严格只读）。默认先查本地已同步邮件；当 sync_now=true 或本地没找到且用户提到新邮件/查邮箱时，实时连线 Gmail API 拉取最新/匹配邮件入库并返回主题、发件人、日期与正文摘要（带 S* 别名，可用 archivist_read_evidence 读全文）。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"query": map[string]any{
@@ -152,12 +182,12 @@ func (s *Session) Tools() []ai.ToolDef {
 						"description": "最多拉取/返回封数（默认 10，实时拉取上限 20）。",
 					},
 				},
-			},
+			}, "本地未查到新订单，实时只读拉取近14天Gmail"),
 		},
 		{
 			Name:        "butler_check_schedule",
 			Description: "【度支·管家与日程】查询指定日期范围内的待办排期、记忆期限、外部日历事件、日程冲突雷达及未定日期。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"from": map[string]any{
@@ -169,20 +199,20 @@ func (s *Session) Tools() []ai.ToolDef {
 						"description": "结束日期 YYYY-MM-DD（默认 7 天后，最多跨度 60 天）。",
 					},
 				},
-			},
+			}, "核对下周日程安排与是否存在时间冲突"),
 		},
 		{
 			Name:        "butler_check_context",
 			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号以及当前活跃的主动建议。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
-			},
+			}, "查看近期定位围栏信号与待处理主动建议"),
 		},
 		{
 			Name:        "shopkeeper_inspect",
 			Description: "【项目掌门】同步向某个项目的掌门人调取该项目完整现状：项目交接结论/卡点/下一步、未完成待办、关联文件及最新文档正文摘要。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"project": map[string]any{
@@ -191,7 +221,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"project"},
-			},
+			}, "调取该项目最新交接结论、卡点与关联文档"),
 		},
 	}
 	if s.cfg.AllowWebSearch {
@@ -199,7 +229,7 @@ func (s *Session) Tools() []ai.ToolDef {
 			defs = append(defs, ai.ToolDef{
 				Name:        "scout_web_search",
 				Description: "【驿使·情报与外联】调用联网搜索引擎查公开实时信息（商品发售/物流政策/新闻/文档/价格等）。严禁把用户姓名、单号、电话、住址等私密信息放进搜索词。",
-				Parameters: map[string]any{
+				Parameters: withReasonParam(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"query": map[string]any{
@@ -208,13 +238,13 @@ func (s *Session) Tools() []ai.ToolDef {
 						},
 					},
 					"required": []string{"query"},
-				},
+				}, "查证最新公开政策、价格或官方说明"),
 			})
 		}
 		defs = append(defs, ai.ToolDef{
 			Name:        "scout_fetch_webpage",
 			Description: "【驿使·公开网页实时读取】安全只读抓取并提取指定公开 HTTP(S) 网页的正文文本（适用于用户提到的公开网址、用户自己的公开个人主页如 about.xxx、公开文档或搜索结果页）。严禁在 URL 中拼接私密个人数据，且回答时须区分「网页当前实时内容」与「历史档案/截图」。",
-			Parameters: map[string]any{
+			Parameters: withReasonParam(map[string]any{
 				"type": "object",
 				"properties": map[string]any{
 					"url": map[string]any{
@@ -227,7 +257,7 @@ func (s *Session) Tools() []ai.ToolDef {
 					},
 				},
 				"required": []string{"url"},
-			},
+			}, "读取用户提到的公开网页获取实时正文"),
 		})
 	}
 	if s.cfg.AllowConsult && s.cfg.Deps.Gateway != nil {
@@ -235,7 +265,7 @@ func (s *Session) Tools() []ai.ToolDef {
 			ai.ToolDef{
 				Name:        "archivist_deep_research",
 				Description: "【司卷·档案官深度研判（强烈推荐用于多邮件/历史行程/完整时间线查询）】一次并发检索记忆库与原始邮件全文，并将查到的原件交给司卷团队的后台模型做交叉核对与精炼总结，自动注册可点击的 M*/S* 依据编号。遇到需要翻看多条历史记录或跨多封邮件汇总的问题（如历史航班、全部订单、完整经过），优先一步调用本工具，避免在前台多轮零散搜。",
-				Parameters: map[string]any{
+				Parameters: withReasonParam(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"question": map[string]any{
@@ -261,12 +291,12 @@ func (s *Session) Tools() []ai.ToolDef {
 						},
 					},
 					"required": []string{"question", "queries"},
-				},
+				}, "涉及多封历史邮件与截图，请司卷子模型交叉汇总"),
 			},
 			ai.ToolDef{
 				Name:        "consult_specialist",
 				Description: "【呼叫团队专家会诊】当某个复杂问题需要调用团队里指定专家自身的模型、岗位说明书和主人便签来做深度分析/归纳时（例如请司卷 archivist 综合分析档案、请度支 butler 结合习惯给建议、请执笔 deputy 评估方案要点、请项目掌门 shop:P1 给项目建议），同步发起一次只读专家会诊。",
-				Parameters: map[string]any{
+				Parameters: withReasonParam(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
 						"role": map[string]any{
@@ -283,7 +313,7 @@ func (s *Session) Tools() []ai.ToolDef {
 						},
 					},
 					"required": []string{"role", "question"},
-				},
+				}, "需要该岗位专家结合便签规则做深度研判"),
 			},
 		)
 	}

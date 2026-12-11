@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) {
@@ -91,6 +92,18 @@ func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) 
 					}
 					n2, e := workspacestore.EnqueueEffortTx(ctx, tx, owner, anchor, now)
 					return n1 + n2, e
+				},
+			},
+			{
+				stage: graphintel.WeaveStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueGraphWeaveTx(ctx, tx, owner, anchor, now)
+				},
+			},
+			{
+				stage: graphintel.DetectiveStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueGraphDetectiveTx(ctx, tx, owner, anchor, now)
 				},
 			},
 		}

@@ -3,6 +3,7 @@ import { Link } from 'react-router'
 import {
   ArrowUpRight,
   BookOpen,
+  Building2,
   CalendarClock,
   ChevronDown,
   ChevronRight,
@@ -39,7 +40,7 @@ export interface PlaceGeo {
 
 export interface KnowledgeTreeEntry {
   key: string
-  kind: 'self' | 'project' | 'person' | 'area' | 'topic' | 'place' | string
+  kind: 'self' | 'project' | 'organization' | 'person' | 'area' | 'topic' | 'place' | string
   name: string
   path: string
   entityId?: string
@@ -61,6 +62,7 @@ export interface KnowledgeTree {
     referenceCount: number
     entityCount: number
     projectCount: number
+    organizationCount?: number
     peopleCount: number
     placeCount: number
     areaCount: number
@@ -73,6 +75,7 @@ export interface KnowledgeTree {
   }
   me: KnowledgeTreeEntry[]
   projects: KnowledgeTreeEntry[]
+  organizations?: KnowledgeTreeEntry[]
   people: KnowledgeTreeEntry[]
   areas: KnowledgeTreeEntry[]
   places: KnowledgeTreeEntry[]
@@ -126,6 +129,7 @@ const layerMeta: Record<string, { label: string; tone: string }> = {
 const kindLabel: Record<string, string> = {
   self: '我本人',
   project: '工作室',
+  organization: '机构',
   person: '人物',
   area: '领域',
   topic: '主题',
@@ -134,6 +138,7 @@ const kindLabel: Record<string, string> = {
 
 function NodeIcon({ kind, size = 14 }: { kind: string; size?: number }) {
   if (kind === 'project') return <Folder size={size} className="kr-ic-project" aria-hidden />
+  if (kind === 'organization') return <Building2 size={size} className="kr-ic-organization" aria-hidden />
   if (kind === 'person') return <UserRound size={size} className="kr-ic-person" aria-hidden />
   if (kind === 'area') return <LayoutGrid size={size} className="kr-ic-area" aria-hidden />
   if (kind === 'place') return <MapPin size={size} className="kr-ic-place" aria-hidden />
@@ -578,6 +583,9 @@ export function KnowledgeRepoView({
           <div className="kr-tree-scroll">
             <FolderGroup title="我本人" dirLabel="me/" entries={tree.me} selectedKey={activeKey} onSelect={onSelectKey} searchTerm={search.trim()} />
             <FolderGroup title="工作室 / 项目" dirLabel="projects/" entries={tree.projects} selectedKey={activeKey} onSelect={onSelectKey} searchTerm={search.trim()} />
+            {(tree.organizations?.length ?? 0) > 0 && (
+              <FolderGroup title="机构与公司" dirLabel="organizations/" entries={tree.organizations ?? []} selectedKey={activeKey} onSelect={onSelectKey} limit={12} searchTerm={search.trim()} />
+            )}
             <FolderGroup title="人物圈" dirLabel="people/" entries={tree.people} selectedKey={activeKey} onSelect={onSelectKey} limit={10} searchTerm={search.trim()} />
             <FolderGroup title="生活与工作领域" dirLabel="areas/" entries={tree.areas} selectedKey={activeKey} onSelect={onSelectKey} limit={12} searchTerm={search.trim()} />
             {(tree.topics?.length ?? 0) > 0 && (

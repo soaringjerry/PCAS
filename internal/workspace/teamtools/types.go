@@ -13,6 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 const (
@@ -115,6 +116,16 @@ type Store interface {
 	ExistingExternalIDs(ctx context.Context, scope memory.Scope, connector string, externalIDs []string) (map[string]bool, error)
 	IngestConnectorRecord(ctx context.Context, scope memory.Scope, connector string, rec connectors.Record) (memory.IngestResult, error)
 	ReadRoleConsultContext(ctx context.Context, scope memory.Scope, roleKey string) (RoleConsultContext, error)
+}
+
+// GraphInvestigator is an optional Store capability exposing the relational
+// knowledge graph (1-2 hop neighborhood, shortest path / dark semantic bridge,
+// and detective insights) to the Archivist specialist tool.
+type GraphInvestigator interface {
+	ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, nameOrKey string) (string, error)
+	ReadGraphSubgraph(ctx context.Context, scope memory.Scope, key string, hops, limit int) (workspace.KnowledgeSubgraph, error)
+	ReadGraphPath(ctx context.Context, scope memory.Scope, fromKey, toKey string) (workspace.KnowledgePathResult, error)
+	ListGraphInsights(ctx context.Context, scope memory.Scope, state string) ([]graphintel.Insight, error)
 }
 
 // Dependencies holds shared application-level capabilities wired once in app.

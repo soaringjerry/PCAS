@@ -145,6 +145,12 @@ type SourceUnit interface {
 	Complete(ctx context.Context) error
 }
 
+// RelationSaver is an optional SourceUnit capability that persists directional
+// entity relations explicitly grounded in the source text.
+type RelationSaver interface {
+	SaveRelations(ctx context.Context, source memory.Ref, rels []RelationHint) error
+}
+
 // ApplySource writes the answer for one source. Under the owner lock it
 // checks again that the source is current and whether an undo removed its
 // secretary turn while the model was asked. Each item is decided; a memory
@@ -222,6 +228,13 @@ func ApplySource(ctx context.Context, u SourceUnit, job memory.Ref, result Resul
 	if wake {
 		if err := u.ApplySignals(ctx, source.Source, UsableSignals(result.Output, source, facts.Imported)); err != nil {
 			return err
+		}
+	}
+	if saver, ok := u.(RelationSaver); ok && !facts.Undone {
+		if rels := NormalizeRelations(result.Output.Relations, source.Source.Text); len(rels) > 0 {
+			if err := saver.SaveRelations(ctx, source.Source.Ref, rels); err != nil {
+				return err
+			}
 		}
 	}
 	// The original unclassified capture remains until extraction succeeds.

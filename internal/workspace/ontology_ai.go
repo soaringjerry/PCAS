@@ -95,6 +95,9 @@ func (r gatewayOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
 		}
 	}
 	for _, p := range r.reg.Providers() {
+		if p.Embedding || p.Transcription {
+			continue
+		}
 		if r.reg.Available(p.ID) {
 			return p, true
 		}

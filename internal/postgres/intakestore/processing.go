@@ -17,6 +17,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 func (s *Intake) ProcessIndex(ctx context.Context, j worker.Job) error {
@@ -427,6 +428,69 @@ func (u sourceUnit) Remember(ctx context.Context, decision extraction.Decision, 
 
 func (u sourceUnit) ApplySignals(ctx context.Context, source memory.Source, signals []extraction.Signal) error {
 	return u.store.ApplySignalsTx(ctx, u.tx, u.scope, source, signals)
+}
+
+func (u sourceUnit) SaveRelations(ctx context.Context, source memory.Ref, rels []extraction.RelationHint) error {
+	if len(rels) == 0 {
+		return nil
+	}
+	ownerStr := u.owner()
+	srcIDs := []string{}
+	if source.ID.Valid() {
+		srcIDs = append(srcIDs, string(source.ID))
+	}
+	for _, r := range rels {
+		fromID, err := claimstore.EntityTx(ctx, u.tx, u.job.OwnerID, r.FromType, r.From)
+		if err != nil {
+			continue
+		}
+		toID, err := claimstore.EntityTx(ctx, u.tx, u.job.OwnerID, r.ToType, r.To)
+		if err != nil || fromID == toID {
+			continue
+		}
+		var validFrom, validTo *time.Time
+		if r.ValidFrom != "" {
+			if t, e := time.Parse("2006-01-02", r.ValidFrom); e == nil {
+				validFrom = &t
+			}
+		}
+		if r.ValidTo != "" {
+			if t, e := time.Parse("2006-01-02", r.ValidTo); e == nil {
+				validTo = &t
+			}
+		}
+		label := strings.TrimSpace(r.Label)
+		if label == "" {
+			label = graphintel.DefaultPredicateLabel(r.Relation)
+		}
+		propsJSON, _ := json.Marshal(map[string]any{"quote": r.Quote})
+		srcJSON, _ := json.Marshal(srcIDs)
+		if _, err := u.tx.Exec(ctx, `INSERT INTO entity_relations(
+  owner_id, from_entity_id, to_entity_id, relation_type, confidence, origin,
+  epistemic_tier, label, valid_from, valid_to, evidence_source_ids, properties, updated_at
+) VALUES($1, $2, $3, $4, 0.90, 'extraction', 'fact', $5, $6, $7, $8::jsonb, $9::jsonb, now())
+ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type) DO UPDATE SET
+  confidence = GREATEST(entity_relations.confidence, excluded.confidence),
+  epistemic_tier = CASE WHEN entity_relations.origin = 'manual' THEN entity_relations.epistemic_tier ELSE 'fact' END,
+  label = CASE WHEN entity_relations.label = '' THEN excluded.label ELSE entity_relations.label END,
+  valid_from = COALESCE(entity_relations.valid_from, excluded.valid_from),
+  valid_to = COALESCE(entity_relations.valid_to, excluded.valid_to),
+  evidence_source_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_source_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(excluded.evidence_source_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
+  properties = entity_relations.properties || excluded.properties,
+  undone_at = NULL,
+  updated_at = now()`,
+			ownerStr, string(fromID), string(toID), r.Relation, label, validFrom, validTo, string(srcJSON), string(propsJSON)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (u sourceUnit) MergeCapture(ctx context.Context) error {

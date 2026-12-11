@@ -15,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 	"github.com/soaringjerry/PCAS/internal/workspace/topicproject"
 )
@@ -87,4 +88,14 @@ func Embedding(db Store) retrieval.Indexer {
 // Voice transcribes the voice messages of a channel.
 func Voice(db Store) voice.Transcriber {
 	return voice.Transcriber{Models: db.Models, Calls: Gateway(db)}
+}
+
+// GraphWeave connects the AI Knowledge Graph Weaver service to storage and model calls.
+func GraphWeave(db Store) graphintel.WeaveService {
+	return graphintel.WeaveService{Store: db.Store.State, Generator: JobCalls(db), Gateway: Gateway(db)}
+}
+
+// GraphDetective connects the criminological/behavioral graph detective service to storage and model calls.
+func GraphDetective(db Store) graphintel.DetectiveService {
+	return graphintel.DetectiveService{Store: db.Store.State, Generator: JobCalls(db), Gateway: Gateway(db), Now: db.BusinessNow}
 }

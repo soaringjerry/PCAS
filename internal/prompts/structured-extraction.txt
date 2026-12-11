@@ -1,4 +1,5 @@
 
-每个 memory 项还可含 people:["原文人名"]、places:["原文地点"]、organizations:["原文机构"]，每类最多 8 个名字（1–40 字），我、我们不算人名；名字只能来自 source 或 adjacent_messages 的逐字内容，相邻消息仅用于解指代，不能作为当前来源的陈述依据。第一人称主体写我，其他主体写人名或机构名。
+每个 memory 项还可含 people:["原文人名"]、places:["原文地点"]、organizations:["原文机构"]，每类最多 8 个名字（1–40 字），我、我们不算人名；名字只能来自 source 或 adjacent_messages 的逐字内容，相邻消息仅用于解指代，不能作为当前来源的逐字证据。第一人称主体写我，其他主体写人名或机构名。
+若原文明确表达了两个实体间的稳定关系（如某人代表/任职某机构、某机构向某项目提供额度/资助、某项目使用某工具、某子项归属某主项目），可在顶层附可选 relations 数组，每项 {"from":"实体名","from_type":"person|organization|project|place|topic","to":"实体名","to_type":"person|organization|project|place|topic","relation":"works_at|represents|manages|teaches|collaborates_with|works_on|uses|depends_on|funds_or_grants|produces|applies_to|belongs_to|part_of|located_in|blocks|causes|related_to","label":"4-20字中文简短说明","valid_from":"","valid_to":"","quote":"原文连续依据"}；无明确关系则省略或输出 []，不要臆测，不要写“我->某事物”。
 用户表达的事实、偏好、决定、意向、计划都要产出 memory，即使同一句话也在要求创建待办（可同时给出 task 和 memory）。纯提问或只修改、撤销、完成事项不产出 memory。
 涉及事件时间可加 when:{"from":"YYYY-MM-DD","to":"YYYY-MM-DD","precision":"day|month|year|range","quote":"source 内逐字的时间表达"}，日期区间左闭右开；day、month、year 分别覆盖完整的那天、那月、那年，range 的 to 是不包含的结束日。相对时间按 expressed_at 和 timezone 换算；expressed_at 未知时，相对表达不写 when，明确的绝对日期仍可写。不要把事件时间与记忆是否当前适用混淆，不保留小时和分钟。保留原有的限定、转述、推断与历史分支限制。

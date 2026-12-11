@@ -14,6 +14,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -560,4 +561,56 @@ func (t teamToolsStore) ReadRoleConsultContext(ctx context.Context, scope memory
 	out.Name = name
 	out.StandingRules = rules
 	return out, nil
+}
+
+func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, nameOrKey string) (string, error) {
+	q := strings.TrimSpace(nameOrKey)
+	if q == "" {
+		return "", memory.ErrInvalid
+	}
+	if strings.HasPrefix(q, "entity:") || strings.HasPrefix(q, "place:") || strings.HasPrefix(q, "project:") || q == "self" {
+		return q, nil
+	}
+	var entityID, entityType string
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `
+SELECT er.id::text, ev.entity_type
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
+  AND (
+    lower(ev.name) = lower($2)
+    OR EXISTS (
+      SELECT 1 FROM aliases a
+      WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)
+    )
+    OR ev.name ILIKE '%' || $2 || '%'
+  )
+ORDER BY
+  CASE WHEN lower(ev.name) = lower($2) THEN 0
+       WHEN EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)) THEN 1
+       ELSE 2 END,
+  length(ev.name) ASC
+LIMIT 1`, string(scope.OwnerID), q).Scan(&entityID, &entityType)
+	})
+	if err != nil {
+		return "", memory.ErrNotFound
+	}
+	if entityType == "place" {
+		return "place:" + entityID, nil
+	}
+	return "entity:" + entityID, nil
+}
+
+func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scope, key string, hops, limit int) (workspace.KnowledgeSubgraph, error) {
+	return t.store.ReadKnowledgeSubgraph(ctx, scope, key, hops, limit)
+}
+
+func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, fromKey, toKey string) (workspace.KnowledgePathResult, error) {
+	return t.store.ReadKnowledgePath(ctx, scope, fromKey, toKey)
+}
+
+func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scope, state string) ([]graphintel.Insight, error) {
+	return t.store.ListInsights(ctx, scope, state)
 }

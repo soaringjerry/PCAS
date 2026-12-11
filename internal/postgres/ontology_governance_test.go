@@ -55,19 +55,19 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 		return sid
 	}
 
-	// Seed entities: two real courses, one ambiguous "A1", one cross-type duplicate "ToolX" (project + person),
-	// one course professor in same conversation as PSY2041 (zero direct claim co-occurrence!), and one area.
+	// Seed entities: two fictional courses, one ambiguous "A1", one cross-type duplicate "ToolX" (project + person),
+	// one course professor in same conversation as STAT202 (zero direct claim co-occurrence!), and one area.
 	areaStudy := b3Entity(t, s, scope, "area", "学业")
-	psy2041 := b3Entity(t, s, scope, "project", "PSY2041")
-	sci1000 := b3Entity(t, s, scope, "project", "SCI1000")
+	stat202 := b3Entity(t, s, scope, "project", "STAT202")
+	cs101 := b3Entity(t, s, scope, "project", "CS101")
 	ambigA1 := b3Entity(t, s, scope, "project", "A1")
-	profFord := b3Entity(t, s, scope, "person", "Dr Ford")
+	profLin := b3Entity(t, s, scope, "person", "Dr Lin")
 	toolProj := b3Entity(t, s, scope, "project", "ToolX")
 	toolPersonDup := b3Entity(t, s, scope, "person", "toolx")
-	subDeliverable := b3Entity(t, s, scope, "project", "防晒信息图")
+	subDeliverable := b3Entity(t, s, scope, "project", "生态信息图")
 
-	srcPsy := insertSource("ext-psy", "PSY2041 Week 3 Notes", "conv-psy-2041")
-	srcSci := insertSource("ext-sci", "SCI1000 Science Comms", "conv-sci-1000")
+	srcStat := insertSource("ext-stat", "STAT202 Week 3 Notes", "conv-stat-202")
+	srcCS := insertSource("ext-cs", "CS101 Science Comms", "conv-cs-101")
 	srcTool := insertSource("ext-tool", "ToolX Dev Log", "conv-toolx")
 
 	insertClaim := func(srcID, subjectID memory.ID, text string, mentions map[memory.ID]string) memory.ID {
@@ -102,30 +102,30 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	}
 
 	// Course base claims
-	insertClaim(srcPsy, areaStudy, "PSY2041 covers developmental psychology", map[memory.ID]string{psy2041: "project", areaStudy: "area"})
-	insertClaim(srcPsy, areaStudy, "PSY2041 weekly tutorial attendance", map[memory.ID]string{psy2041: "project", areaStudy: "area"})
-	insertClaim(srcSci, areaStudy, "SCI1000 science communication module", map[memory.ID]string{sci1000: "project", areaStudy: "area"})
-	insertClaim(srcSci, areaStudy, "SCI1000 visual poster grading rubric", map[memory.ID]string{sci1000: "project", areaStudy: "area"})
+	insertClaim(srcStat, areaStudy, "STAT202 covers applied statistics", map[memory.ID]string{stat202: "project", areaStudy: "area"})
+	insertClaim(srcStat, areaStudy, "STAT202 weekly tutorial attendance", map[memory.ID]string{stat202: "project", areaStudy: "area"})
+	insertClaim(srcCS, areaStudy, "CS101 science communication module", map[memory.ID]string{cs101: "project", areaStudy: "area"})
+	insertClaim(srcCS, areaStudy, "CS101 visual poster grading rubric", map[memory.ID]string{cs101: "project", areaStudy: "area"})
 
 	// Ambiguous "A1" claims from BOTH courses!
-	insertClaim(srcPsy, areaStudy, "A1 essay draft needs APA 7 citations", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
-	insertClaim(srcPsy, areaStudy, "A1 outline due Friday", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
-	insertClaim(srcSci, areaStudy, "A1 infographic layout feedback", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
-	insertClaim(srcSci, areaStudy, "A1 peer review checklist", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
+	insertClaim(srcStat, areaStudy, "A1 essay draft needs APA 7 citations", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
+	insertClaim(srcStat, areaStudy, "A1 outline due Friday", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
+	insertClaim(srcCS, areaStudy, "A1 poster layout feedback", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
+	insertClaim(srcCS, areaStudy, "A1 peer review checklist", map[memory.ID]string{ambigA1: "project", areaStudy: "area"})
 
-	// Single-course deliverable "防晒信息图" exclusively inside SCI1000 conversation!
-	insertClaim(srcSci, areaStudy, "防晒信息图初稿完成", map[memory.ID]string{subDeliverable: "project", areaStudy: "area"})
-	insertClaim(srcSci, areaStudy, "防晒信息图需要补充数据来源", map[memory.ID]string{subDeliverable: "project", areaStudy: "area"})
+	// Single-course deliverable "生态信息图" exclusively inside CS101 conversation!
+	insertClaim(srcCS, areaStudy, "生态信息图初稿完成", map[memory.ID]string{subDeliverable: "project", areaStudy: "area"})
+	insertClaim(srcCS, areaStudy, "生态信息图需要补充数据来源", map[memory.ID]string{subDeliverable: "project", areaStudy: "area"})
 
-	// Professor mentioned in PSY2041 conversation WITHOUT mentioning PSY2041 in the same sentence!
-	insertClaim(srcPsy, profFord, "Dr Ford hosts office hours on Tuesdays", map[memory.ID]string{profFord: "person"})
+	// Professor mentioned in STAT202 conversation WITHOUT mentioning STAT202 in the same sentence!
+	insertClaim(srcStat, profLin, "Dr Lin hosts office hours on Tuesdays", map[memory.ID]string{profLin: "person"})
 
 	// Cross-type duplicate ToolX (project + misclassified person)
 	insertClaim(srcTool, toolProj, "ToolX architecture v2", map[memory.ID]string{toolProj: "project"})
 	insertClaim(srcTool, toolPersonDup, "ToolX CLI flag fix", map[memory.ID]string{toolPersonDup: "person"})
 
 	// 1. Verify Conversation-level Orphan Rescue in ReadKnowledgeGraph:
-	// Dr Ford has zero direct claim co-occurrence with PSY2041, yet shares conv-psy-2041 -> MUST connect!
+	// Dr Lin has zero direct claim co-occurrence with STAT202, yet shares conv-stat-202 -> MUST connect!
 	gBefore, err := s.ReadKnowledgeGraph(ctx, scope, 95)
 	if err != nil {
 		t.Fatalf("ReadKnowledgeGraph: %v", err)
@@ -133,13 +133,13 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	foundConvEdge := false
 	for _, e := range gBefore.Edges {
 		if e.Kind == "conversation" &&
-			((e.Source == "entity:"+string(profFord) && e.Target == "entity:"+string(psy2041)) ||
-				(e.Source == "entity:"+string(psy2041) && e.Target == "entity:"+string(profFord))) {
+			((e.Source == "entity:"+string(profLin) && e.Target == "entity:"+string(stat202)) ||
+				(e.Source == "entity:"+string(stat202) && e.Target == "entity:"+string(profLin))) {
 			foundConvEdge = true
 		}
 	}
 	if !foundConvEdge {
-		t.Fatalf("expected conversation-level edge rescuing Dr Ford -> PSY2041, got edges=%+v", gBefore.Edges)
+		t.Fatalf("expected conversation-level edge rescuing Dr Lin -> STAT202, got edges=%+v", gBefore.Edges)
 	}
 
 	// 2. Run 0-LLM AuditOntology via HTTP API and verify proposals discovered!
@@ -163,18 +163,18 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 			splitProp = p
 		case p.Action == "merge" && p.SourceEntityID == string(toolPersonDup) && p.TargetEntityID == string(toolProj):
 			mergeProp = p
-		case p.Action == "reparent" && p.SourceEntityID == string(subDeliverable) && p.TargetEntityID == string(sci1000):
+		case p.Action == "reparent" && p.SourceEntityID == string(subDeliverable) && p.TargetEntityID == string(cs101):
 			reparentProp = p
 		}
 	}
 	if splitProp == nil || len(splitProp.Payload.SplitTargets) != 2 {
-		t.Fatalf("expected split_by_source proposal for A1 into PSY2041 & SCI1000, got %+v", report.Pending)
+		t.Fatalf("expected split_by_source proposal for A1 into STAT202 & CS101, got %+v", report.Pending)
 	}
 	if mergeProp == nil {
 		t.Fatalf("expected cross-type merge proposal for toolx(person) -> ToolX(project), got %+v", report.Pending)
 	}
 	if reparentProp == nil {
-		t.Fatalf("expected reparent proposal for 防晒信息图 -> SCI1000, got %+v", report.Pending)
+		t.Fatalf("expected reparent proposal for 生态信息图 -> CS101, got %+v", report.Pending)
 	}
 
 	// 3. Apply all three proposals and verify graph + tree + dossier immediately reflect the clean ontology!
@@ -195,13 +195,13 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	for _, n := range gAfter.Nodes {
 		nodeMap[n.Key] = n
 	}
-	// Ambiguous A1 should now be hidden/empty, while PSY2041 & SCI1000 absorbed its claims (+2 each => 4 each)!
+	// Ambiguous A1 should now be hidden/empty, while STAT202 & CS101 absorbed its claims (+2 each => 4 each)!
 	if _, stillVisible := nodeMap["entity:"+string(ambigA1)]; stillVisible {
 		t.Fatalf("expected split A1 shell to be folded out of graph")
 	}
-	if nodeMap["entity:"+string(psy2041)].Count < 4 || nodeMap["entity:"+string(sci1000)].Count < 4 {
-		t.Fatalf("expected PSY2041 & SCI1000 to absorb A1 claims, got psy=%d sci=%d",
-			nodeMap["entity:"+string(psy2041)].Count, nodeMap["entity:"+string(sci1000)].Count)
+	if nodeMap["entity:"+string(stat202)].Count < 4 || nodeMap["entity:"+string(cs101)].Count < 4 {
+		t.Fatalf("expected STAT202 & CS101 to absorb A1 claims, got stat=%d cs=%d",
+			nodeMap["entity:"+string(stat202)].Count, nodeMap["entity:"+string(cs101)].Count)
 	}
 	// Duplicate toolx person should be gone, ToolX project should have 2 claims!
 	if _, dupVisible := nodeMap["entity:"+string(toolPersonDup)]; dupVisible {
@@ -210,22 +210,22 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	if nodeMap["entity:"+string(toolProj)].Count != 2 {
 		t.Fatalf("expected ToolX project to hold both claims after cross-type merge, got %d", nodeMap["entity:"+string(toolProj)].Count)
 	}
-	// 防晒信息图 should carry ParentKey = entity:<sci1000> and a hierarchy edge!
+	// 生态信息图 should carry ParentKey = entity:<cs101> and a hierarchy edge!
 	subNode := nodeMap["entity:"+string(subDeliverable)]
-	if subNode.ParentKey != "entity:"+string(sci1000) {
-		t.Fatalf("expected 防晒信息图 ParentKey=%s, got %q", "entity:"+string(sci1000), subNode.ParentKey)
+	if subNode.ParentKey != "entity:"+string(cs101) {
+		t.Fatalf("expected 生态信息图 ParentKey=%s, got %q", "entity:"+string(cs101), subNode.ParentKey)
 	}
 	if gAfter.HierarchyEdgeCount < 1 {
 		t.Fatalf("expected at least 1 hierarchy edge in graph")
 	}
 
-	// Verify ReadKnowledgeNode reflects Parent & Children, and ReadKnowledgeTree nests 防晒信息图 under SCI1000!
-	sciDossier, err := s.ReadKnowledgeNode(ctx, scope, "entity:"+string(sci1000), 20)
+	// Verify ReadKnowledgeNode reflects Parent & Children, and ReadKnowledgeTree nests 生态信息图 under CS101!
+	csDossier, err := s.ReadKnowledgeNode(ctx, scope, "entity:"+string(cs101), 20)
 	if err != nil {
-		t.Fatalf("ReadKnowledgeNode SCI1000: %v", err)
+		t.Fatalf("ReadKnowledgeNode CS101: %v", err)
 	}
-	if len(sciDossier.Children) != 1 || sciDossier.Children[0].Name != "防晒信息图" {
-		t.Fatalf("expected SCI1000 dossier children=[防晒信息图], got %+v", sciDossier.Children)
+	if len(csDossier.Children) != 1 || csDossier.Children[0].Name != "生态信息图" {
+		t.Fatalf("expected CS101 dossier children=[生态信息图], got %+v", csDossier.Children)
 	}
 	tree, err := s.ReadKnowledgeTree(ctx, scope)
 	if err != nil {
@@ -233,16 +233,16 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	}
 	nestedInTree := false
 	for _, p := range tree.Projects {
-		if p.Name == "SCI1000" {
+		if p.Name == "CS101" {
 			for _, ch := range p.Children {
-				if ch.Name == "防晒信息图" {
+				if ch.Name == "生态信息图" {
 					nestedInTree = true
 				}
 			}
 		}
 	}
 	if !nestedInTree {
-		t.Fatalf("expected 防晒信息图 nested inside SCI1000 in KnowledgeTree, got %+v", tree.Projects)
+		t.Fatalf("expected 生态信息图 nested inside CS101 in KnowledgeTree, got %+v", tree.Projects)
 	}
 
 	// 4. Verify 1-click Undo restores split_by_source & cross-type merge losslessly!

@@ -14,7 +14,7 @@ func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *test
 		{ID: "e-acmelabs", Kind: "project", Name: "AcmeLabs"},
 		{ID: "e-Pulse", Kind: "project", Name: "Pulse"},
 		{ID: "e-alice", Kind: "person", Name: "Alice Chen"},
-		{ID: "e-course", Kind: "project", Name: "INFO90002 数据库系统"},
+		{ID: "e-course", Kind: "project", Name: "COMP1010 数据库系统"},
 		{ID: "e-lab", Kind: "topic", Name: "SQL 作业"},
 	}
 	sources := []SourceHeaderCandidate{
@@ -37,8 +37,8 @@ func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *test
 		{
 			SourceID:  "src-3",
 			Connector: "desk",
-			Title:     "INFO90002 作业提醒",
-			Body:      "INFO90002 的 SQL 作业下周五截止",
+			Title:     "COMP1010 作业提醒",
+			Body:      "COMP1010 的 SQL 作业下周五截止",
 			EntityIDs: []string{"e-course", "e-lab"},
 		},
 	}
@@ -80,8 +80,8 @@ func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *test
 	if !hasRel("e-acmelabs", "e-nv", "uses") || !hasRel("e-Pulse", "e-nv", "uses") {
 		t.Fatalf("expected selector links AcmeLabs/Pulse --uses--> NovaVoice; got %+v", rels)
 	}
-	if !hasSelector("e-course", "course_code", "info90002") {
-		t.Fatalf("expected course_code selector INFO90002 on e-course; got %+v", sels)
+	if !hasSelector("e-course", "course_code", "comp1010") {
+		t.Fatalf("expected course_code selector COMP1010 on e-course; got %+v", sels)
 	}
 }
 
@@ -148,7 +148,7 @@ func TestCommunityDetectionBetweennessAndShortestPath(t *testing.T) {
 		{Key: "a2", Name: "Pulse", Kind: "project", Count: 15},
 		{Key: "a3", Name: "NovaVoice", Kind: "organization", Count: 12},
 		{Key: "bridge", Name: "Alex", Kind: "person", Count: 10},
-		{Key: "b1", Name: "墨尔本大学", Kind: "organization", Count: 18},
+		{Key: "b1", Name: "星海大学", Kind: "organization", Count: 18},
 		{Key: "b2", Name: "计算机硕士", Kind: "area", Count: 16},
 		{Key: "b3", Name: "语音试点", Kind: "topic", Count: 14},
 	}

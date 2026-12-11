@@ -254,7 +254,7 @@ func TestUsageCallRefsResolveChunkEpisodeSummaryEntityAndDayActivityOrdersNewest
 		if _, err := tx.Exec(ctx, `INSERT INTO entities(owner_id,id) VALUES($1,$2)`, string(scope.OwnerID), string(entityID)); err != nil {
 			return err
 		}
-		_, err := tx.Exec(ctx, `INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES($1,$2,1,'project','PSY2042')`,
+		_, err := tx.Exec(ctx, `INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES($1,$2,1,'project','STAT202')`,
 			string(scope.OwnerID), string(entityID))
 		return err
 	})
@@ -326,7 +326,7 @@ func TestUsageCallRefsResolveChunkEpisodeSummaryEntityAndDayActivityOrdersNewest
 	if got.Refs[2].Deleted || got.Refs[2].Text != "学业阶段摘要预览" {
 		t.Fatalf("active summary failed resolution: %+v", got.Refs[2])
 	}
-	if got.Refs[3].Deleted || got.Refs[3].Text != "PSY2042" {
+	if got.Refs[3].Deleted || got.Refs[3].Text != "STAT202" {
 		t.Fatalf("active entity failed resolution: %+v", got.Refs[3])
 	}
 	if !got.Refs[4].Deleted {

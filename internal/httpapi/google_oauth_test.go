@@ -43,7 +43,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 	t.Setenv("PCAS_GOOGLE_CLIENT_ID", "")
 	t.Setenv("PCAS_GOOGLE_CLIENT_SECRET", "")
 
-	bodyB64 := base64.RawURLEncoding.EncodeToString([]byte("Please submit PSY2041 Assignment 2 within 5 days (1500 words)."))
+	bodyB64 := base64.RawURLEncoding.EncodeToString([]byte("Please submit STAT202 Assignment 2 within 5 days (1500 words)."))
 	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
@@ -66,7 +66,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 				"payload": map[string]any{
 					"mimeType": "text/plain",
 					"headers": []map[string]string{
-						{"name": "Subject", "value": "PSY2041 Assignment 2 due in 5 days"},
+						{"name": "Subject", "value": "STAT202 Assignment 2 due in 5 days"},
 						{"name": "From", "value": "lecturer@uni.edu"},
 						{"name": "Date", "value": "Mon, 07 Dec 2026 08:00:00 +0000"},
 					},

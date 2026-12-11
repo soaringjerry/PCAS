@@ -137,15 +137,15 @@ func TestSuperBotSlashCommandsInlineActionsAndMenu(t *testing.T) {
 			BudgetUsage: 4.5,
 			Settings:    workspace.Settings{Timezone: "Asia/Shanghai", DailyBudget: 20},
 			Tasks: []workspace.Item{
-				{ID: "task-overdue-1", Kind: "task", Title: "提交 SCI1000 实验报告", Status: "open", Due: now.Add(-2 * time.Hour).Format(time.RFC3339), Urgent: true},
-				{ID: "task-today-2", Kind: "task", Title: "复习 PSY2041 讲义", Status: "open", Due: now.Add(2 * time.Hour).Format(time.RFC3339)},
+				{ID: "task-overdue-1", Kind: "task", Title: "提交 CS101 实验报告", Status: "open", Due: now.Add(-2 * time.Hour).Format(time.RFC3339), Urgent: true},
+				{ID: "task-today-2", Kind: "task", Title: "复习 STAT202 讲义", Status: "open", Due: now.Add(2 * time.Hour).Format(time.RFC3339)},
 			},
 			Ideas:    []workspace.Item{{ID: "idea-1", Kind: "idea", Title: "整理知识图谱"}},
 			Projects: []workspace.Item{{ID: "proj-1", Kind: "project", Name: "期末复习"}},
-			Runs:     []workspace.Run{{ID: "run-1", Status: "running", Prompt: "总结 SCI1000 资料", Output: "正在检索 12 份来源"}},
+			Runs:     []workspace.Run{{ID: "run-1", Status: "running", Prompt: "总结 CS101 资料", Output: "正在检索 12 份来源"}},
 		},
 		suggestions: []workspace.ProactiveSuggestion{
-			{ID: "sug-1", Kind: "assignment", Title: "建议优先完成 SCI1000 报告", Status: "active"},
+			{ID: "sug-1", Kind: "assignment", Title: "建议优先完成 CS101 报告", Status: "active"},
 		},
 		calImported: []connectors.CalendarEvent{
 			{UID: "ev-1", Title: "算法研讨课", Location: "Room 301", StartsAt: now.Add(3 * time.Hour), EndsAt: now.Add(4 * time.Hour), Status: "confirmed"},
@@ -201,12 +201,12 @@ func TestSuperBotSlashCommandsInlineActionsAndMenu(t *testing.T) {
 		want string
 	}{
 		{0, "PCAS 随身秘书"},
-		{1, "提交 SCI1000 实验报告"},
+		{1, "提交 CS101 实验报告"},
 		{2, "已添加待办"},
 		{3, "已记录想法"},
 		{4, "燕麦拿铁少冰"},
 		{5, "算法研讨课"},
-		{6, "总结 SCI1000 资料"},
+		{6, "总结 CS101 资料"},
 		{7, "420"},
 	}
 	for _, ch := range checks {

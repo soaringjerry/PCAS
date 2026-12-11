@@ -414,7 +414,7 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			}
 		}
 
-		// 4. Course codes (e.g. SCI1000, PSY2041) & Gmail threads as selectors.
+		// 4. Course codes (e.g. CS101, STAT202) & Gmail threads as selectors.
 		if strings.HasPrefix(src.ConversationKey, "gmail-thread:") && len(src.EntityIDs) >= 2 && len(src.EntityIDs) <= 8 {
 			for _, eid := range src.EntityIDs {
 				if _, ok := byID[eid]; ok {

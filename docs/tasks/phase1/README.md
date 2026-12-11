@@ -110,9 +110,9 @@ flowchart LR
 | `docs/` | 各任务只改自己在任务文档里被要求改的文档 |
 
 **环境（这台机器）**
-- 线上 PCAS 就在这台机器上：`pcas-api-1`、`pcas-worker-1`、`pcas-db-1`，对外是 `https://pcas.coyumelabs.com`。
+- 线上 PCAS 就在这台机器上：`pcas-api-1`、`pcas-worker-1`、`pcas-db-1`，对外域名在 `.env` 的 `PCAS_PUBLIC_URL` 配置（示例：`https://pcas.example.com`）。
   **不要重启、重建或连接它们**；部署只在用户明确要求时进行。
-- 机器上的其他容器（`dreamtrans-*`、`dt-*`、`glowtype-*`）属于别的项目，不要动。
+- 机器上的其他项目容器属于别的项目，不要动。
 - **结束进程只能按你自己记下的 PID**（启动时保存 `$!`，或写进 pid 文件）。禁止使用 `pkill`、`killall`、`kill $(pgrep …)` 这类按名字或模式匹配的命令：线上容器里的进程同样叫 `pcas`，宿主机上能匹配到（2026-09-30 发生过一次误杀）。
 - 磁盘空间有限：测试库用 tmpfs，跑完立即删除容器和卷；不要在 `/tmp` 留下大体积缓存。
 - 测试数据库自己起一个，用完删掉：

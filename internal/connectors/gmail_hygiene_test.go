@@ -8,13 +8,13 @@ import (
 )
 
 func TestIsAutomatedSocialNoiseFiltersThirdPartyBroadcastsAndKeepsRealMail(t *testing.T) {
-	if !IsAutomatedSocialNoise("LinkedIn <updates-noreply@linkedin.com>", "Ai Horikoshi shared a post", "auto-generated", "bulk", "") {
+	if !IsAutomatedSocialNoise("LinkedIn <updates-noreply@linkedin.com>", "Sam Park shared a post", "auto-generated", "bulk", "") {
 		t.Fatal("expected LinkedIn feed update to be filtered as social noise")
 	}
-	if !IsAutomatedSocialNoise("Duolingo <no-reply@duolingo.com>", "Kory Lum reached a 1,111 day streak!", "auto-generated", "bulk", "") {
+	if !IsAutomatedSocialNoise("Duolingo <no-reply@duolingo.com>", "Taylor Wu reached a 1,111 day streak!", "auto-generated", "bulk", "") {
 		t.Fatal("expected Duolingo friend streak nudge to be filtered as social noise")
 	}
-	if IsAutomatedSocialNoise("Alice Chen <alice@monash.edu>", "PSY2042 Assignment 1 Re-mark Decision", "", "", "") {
+	if IsAutomatedSocialNoise("Alice Chen <alice@university.example>", "STAT202 Assignment 1 Re-mark Decision", "", "", "") {
 		t.Fatal("direct academic email must never be filtered")
 	}
 	if IsAutomatedSocialNoise("Anthropic Billing <billing@anthropic.com>", "Your Claude Pro subscription receipt", "auto-generated", "", "") {
@@ -47,8 +47,8 @@ func TestFoldCIMachineEmailsCollapsesMatrixIntoOneSummary(t *testing.T) {
 		emails = append(emails, em)
 		records = append(records, Record{ID: "gmail:" + em.MessageID, Title: subj, Text: em.BodyText})
 	}
-	emails = append(emails, ParsedEmail{MessageID: "real-1", From: "prof@monash.edu", Subject: "SCI1000 feedback", Date: now, BodyText: "Great infographic."})
-	records = append(records, Record{ID: "gmail:real-1", Title: "SCI1000 feedback", Text: "Great infographic."})
+	emails = append(emails, ParsedEmail{MessageID: "real-1", From: "prof@university.example", Subject: "CS101 feedback", Date: now, BodyText: "Great poster."})
+	records = append(records, Record{ID: "gmail:real-1", Title: "CS101 feedback", Text: "Great poster."})
 
 	outEmails, outRecs, folded := FoldCIMachineEmails(emails, records)
 	if folded != 15 || len(outEmails) != 2 || len(outRecs) != 2 {

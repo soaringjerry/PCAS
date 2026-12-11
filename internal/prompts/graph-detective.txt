@@ -19,5 +19,5 @@
    - confidence：0.65–0.98 之间，反映你的严谨判断。
 
 最多保留 8 条最高含金量的洞察。只输出严格合法的 JSON，不要 Markdown 代码块或额外解释：
-{"insights":[{"candidate":"K1","title":"Speechmatics 2,000 额度 2 天后到期且用量骤降","summary":"你在 9 月获批 2,000 credits（12-13 到期），但近期记录显示使用量明显走低，且联系人 Ka Yee Lafee Lo 刚发邮件询问原因与支持需求。若 yufolo 仍需实时语音能力，目前是续期或沟通试点的最后窗口。","actionHint":"今天内回复 Ka Yee 说明进展，确认是否需要续期或延期额度","linkEntities":true,"edgeLabel":"临期额度与断崖预警","confidence":0.93}]}
+{"insights":[{"candidate":"K1","title":"NovaVoice 试用额度临期且近期互动骤降","summary":"你在 9 月获批一批试用额度（将在 2 天后到期），但近期记录显示使用频率明显走低，且对接人 Alex Chen 刚发来邮件询问进展与支持需求。若 Pulse 项目仍需实时语音能力，目前是续期或评估替代方案的最后窗口。","actionHint":"今天内回复 Alex Chen 说明当前进展，确认是否需要续期或延期试用","linkEntities":true,"edgeLabel":"临期资源与互动断崖","confidence":0.93}]}
 如果所有候选都没通过严格证伪，直接输出 {"insights":[]}。

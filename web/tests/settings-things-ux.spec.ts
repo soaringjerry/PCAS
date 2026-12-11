@@ -381,6 +381,11 @@ test('a model row keeps its switch in sight, summarizes memory scope with a link
   expect(m.commands).toEqual([])
   await adjustLink.click()
   await expect(page).toHaveURL(/\/observe\?tab=memory/)
+  // Observe v3 folds per-model fine-grained overrides under an on-demand section.
+  const advancedFold = page.getByText('高级：单模型细粒度覆写 & 单条记忆权重微调')
+  if (await advancedFold.isVisible()) {
+    await advancedFold.click()
+  }
   const kinds = page.getByRole('group', { name: 'gpt-fake 可读取的记忆类型' })
   await expect(kinds.getByRole('button', { pressed: true })).toHaveText(['事实', '偏好'])
   await expect(page.getByRole('switch', { name: 'gpt-fake 包含推测' })).toHaveAttribute('aria-checked', 'false')

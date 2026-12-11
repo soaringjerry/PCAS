@@ -25,25 +25,40 @@ var (
 const (
 	graphWeavePriority     = kernel.HandoverPriority + 2
 	graphDetectivePriority = kernel.HandoverPriority + 3
+	weaveMinInterval       = 3 * time.Minute
 	detectiveMinInterval   = 12 * time.Hour
 )
 
-// EnqueueGraphWeaveTx schedules one incremental AI graph-weaving job when unwoven entities exist.
+// EnqueueGraphWeaveTx schedules one incremental AI graph-weaving job when at
+// least two unwoven entities with active claims exist and no weave job ran
+// recently.
 func EnqueueGraphWeaveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor memory.Ref, now time.Time) (int, error) {
 	if !owner.Valid() || !anchor.ID.Valid() {
 		return 0, nil
 	}
-	var pending bool
+	var installed bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('graph_weaver_state') IS NOT NULL").Scan(&installed); err != nil || !installed {
+		return 0, err
+	}
+	var pendingOrRecent bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(
   SELECT 1 FROM memory_jobs
-  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%' AND state IN ('queued','leased')
-)`, string(owner)).Scan(&pending); err != nil || pending {
+  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
+    AND (state IN ('queued','leased') OR (state = 'done' AND updated_at > $2))
+)`, string(owner), now.Add(-weaveMinInterval)).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
 		return 0, err
 	}
 
-	var hasUnwoven bool
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(
-  SELECT 1
+	var claimCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_records r
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired = ''`, string(owner)).Scan(&claimCount); err != nil || claimCount < 6 {
+		return 0, err
+	}
+
+	var unwovenCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+  SELECT er.id
   FROM memory_records er
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
   LEFT JOIN graph_weaver_state ws ON (ws.owner_id, ws.entity_id) = (er.owner_id, er.id)
@@ -58,7 +73,8 @@ func EnqueueGraphWeaveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor
       JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
       WHERE cm.owner_id = er.owner_id AND cm.entity_id = er.id AND cr.state = 'active' AND cl.retired = ''
     )
-)`, string(owner), graphintel.WeaveRuleVersion).Scan(&hasUnwoven); err != nil || !hasUnwoven {
+  LIMIT 2
+) sub`, string(owner), graphintel.WeaveRuleVersion).Scan(&unwovenCount); err != nil || unwovenCount < 2 {
 		return 0, err
 	}
 
@@ -79,6 +95,10 @@ VALUES($1,$2,$3,$4,$5,$6,$7)`,
 func EnqueueGraphDetectiveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor memory.Ref, now time.Time) (int, error) {
 	if !owner.Valid() || !anchor.ID.Valid() {
 		return 0, nil
+	}
+	var installed bool
+	if err := tx.QueryRow(ctx, "SELECT to_regclass('graph_weaver_state') IS NOT NULL").Scan(&installed); err != nil || !installed {
+		return 0, err
 	}
 	var pendingOrRecent bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(

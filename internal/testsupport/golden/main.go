@@ -140,12 +140,24 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		} else if strings.Contains(system, "从原文提取独立线索") {
 			kind = "extraction"
+		} else if strings.Contains(system, "关系图数据库编织官") {
+			kind = "graph_weave"
+		} else if strings.Contains(system, "隐性关联反证侦探") {
+			kind = "graph_detective"
+		} else if strings.Contains(system, "副手") {
+			kind = "assistant"
 		} else if strings.Contains(system, "摘要") {
 			kind = "summary"
 		}
 		selected := rule{Content: "- [ ] 核对资料\n- [ ] 写出方案\n- [ ] 复核提交"}
 		if kind == "extraction" {
 			selected.Content = `{"items":[]}`
+		}
+		if kind == "graph_weave" {
+			selected.Content = `{"relations":[],"curations":[]}`
+		}
+		if kind == "graph_detective" {
+			selected.Content = `{"insights":[]}`
 		}
 		if kind == "secretary" {
 			selected.Content = `{"reply":"收到。","actions":[]}`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -250,7 +252,7 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 	if !ok {
 		t.Fatal("TeamToolsStore must implement teamtools.GraphInvestigator")
 	}
-	resolved, err := inv.ResolveGraphEntityKey(ctx, scope, "NovaVoice")
+	resolved, err := inv.ResolveGraphEntityKey(ctx, scope, workspace.Agent{ID: "secretary", Channel: "api"}, "NovaVoice")
 	if err != nil || resolved != smKey {
 		t.Fatalf("ResolveGraphEntityKey(NovaVoice) = (%q, %v), want %q", resolved, err, smKey)
 	}
@@ -511,4 +513,215 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	if survProps != `{"keep": "ok"}` {
 		t.Fatalf("expected quote/selectorValue stripped from surviving edge properties, got %s", survProps)
 	}
+}
+
+func TestGraphV2SensitivityFirewallAndBackgroundEraseScrub(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	scope := owner()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	pubA := b3Entity(t, s, scope, "project", "PublicProjectA")
+	pubB := b3Entity(t, s, scope, "organization", "PublicOrgB")
+	secretClinic := b3Entity(t, s, scope, "organization", "PrivateClinicX")
+	secretPartner := b3Entity(t, s, scope, "person", "DrPrivateY")
+	secretGroup := b3Entity(t, s, scope, "topic", "PrivateFinanceVault")
+
+	pubSrc := insertGraphTestSource(t, s, scope, "desk", "ext-pub-1", "conv-pub", "Public Update", "PublicProjectA collaborates with PublicOrgB", now.AddDate(0, 0, -2))
+	privSrc := insertGraphTestSource(t, s, scope, "private-diary", "ext-priv-1", "conv-priv", "Private Medical Entry", "Visited PrivateClinicX with DrPrivateY", now.AddDate(0, 0, -1))
+	finSrc := insertGraphTestSource(t, s, scope, "desk", "ext-fin-1", "conv-fin", "Finance Note", "Reviewed PrivateFinanceVault balance", now.AddDate(0, 0, -1))
+
+	pubClaim := insertGraphTestClaim(t, s, scope, pubSrc, pubA, "fact",
+		"PublicProjectA 与 PublicOrgB 正式签约合作", now.AddDate(0, 0, -2),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{{pubA, "project"}, {pubB, "organization"}})
+	privClaim := insertGraphTestClaim(t, s, scope, privSrc, secretClinic, "fact",
+		"在 PrivateClinicX 找 DrPrivateY 复诊的私密记录", now.AddDate(0, 0, -1),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{{secretClinic, "organization"}, {secretPartner, "person"}})
+	finClaim := insertGraphTestClaim(t, s, scope, finSrc, secretGroup, "fact",
+		"PrivateFinanceVault 私密资产核对", now.AddDate(0, 0, -1),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{{secretGroup, "topic"}, {pubA, "project"}})
+	_ = pubClaim
+
+	// Configure owner_memory_policy: private-diary connector + PrivateFinanceVault group blocked from cloud.
+	pol, err := memorypolicy.Validate(memorypolicy.UpdateInput{
+		Decay: memorypolicy.DefaultPolicy().Decay,
+		Trust: memorypolicy.DefaultPolicy().Trust,
+		Sensitivity: memorypolicy.SensitivityPolicy{
+			SensitiveConnectors:        []string{"private-diary"},
+			SensitiveGroups:            []string{"entity:" + string(secretGroup)},
+			AllowTrustedCloudSensitive: false,
+			BlockSensitiveWebSearch:    true,
+			ModelTrustTiers: map[string]string{
+				"cloud-sec": "trusted_cloud",
+				"local-llm": "local",
+			},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.UpsertMemoryPolicy(ctx, scope, pol, false); err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 1 public + 2 sensitive active high-confidence detective insights.
+	insertInsight := func(eid memory.ID, title, conn string, cid, sid memory.ID) {
+		ev, _ := json.Marshal([]graphintel.InsightSource{{ClaimID: string(cid), SourceID: string(sid), Connector: conn, Excerpt: title}})
+		if _, err := s.Pool.Exec(ctx, `
+			INSERT INTO memory_patterns(owner_id, id, kind, title, trigger_json, action_text, entity_id, sample_count, window_days, confidence, state, evidence_refs, dedupe_key)
+			VALUES ($1,$2,'say_do_gap',$3,'{"summary":"test"}'::jsonb,'跟进',$4,4,30,0.92,'active',$5::jsonb,$6)
+		`, string(scope.OwnerID), string(memory.NewID()), title, string(eid), ev, "dk:"+title); err != nil {
+			t.Fatalf("seed insight %s: %v", title, err)
+		}
+	}
+	insertInsight(pubA, "PublicProjectA 公开线索", "desk", pubClaim, pubSrc)
+	insertInsight(secretClinic, "PrivateClinicX 私密复诊线索", "private-diary", privClaim, privSrc)
+	insertInsight(secretGroup, "PrivateFinanceVault 私密财务线索", "desk", finClaim, finSrc)
+
+	// 1. PrepareWeaveCluster must NEVER include sensitive connector or sensitive group entities/claims.
+	cluster, found, err := s.PrepareWeaveCluster(ctx, scope.OwnerID, "", 20)
+	if err != nil {
+		t.Fatalf("PrepareWeaveCluster: %v", err)
+	}
+	if !found {
+		t.Fatal("expected public cluster to still be weaveable")
+	}
+	for _, e := range cluster.Payload.Entities {
+		if e.EntityID == string(secretClinic) || e.EntityID == string(secretPartner) || e.EntityID == string(secretGroup) {
+			t.Fatalf("sensitive entity leaked into PrepareWeaveCluster payload: %+v", e)
+		}
+	}
+	for _, c := range cluster.Payload.Claims {
+		if c.ClaimID == string(privClaim) || c.ClaimID == string(finClaim) {
+			t.Fatalf("sensitive claim leaked into PrepareWeaveCluster payload: %+v", c)
+		}
+	}
+
+	// 2. LoadDetectiveDataset must NEVER include sensitive entities or claims.
+	ds, err := s.LoadDetectiveDataset(ctx, scope.OwnerID, now)
+	if err != nil {
+		t.Fatalf("LoadDetectiveDataset: %v", err)
+	}
+	for _, eid := range []string{string(secretClinic), string(secretPartner), string(secretGroup)} {
+		if len(ds.ActivityByEntity[eid]) > 0 {
+			t.Fatalf("sensitive entity %s leaked into LoadDetectiveDataset ActivityByEntity", eid)
+		}
+	}
+
+	// 3. GraphInvestigator (archivist_investigate_graph) enforces agent trust circle: cloud blocked, local allowed.
+	inv := s.TeamToolsStore().(teamtools.GraphInvestigator)
+	cloudAgent := workspace.Agent{ID: "cloud-sec", Channel: "api"}
+	localAgent := workspace.Agent{ID: "local-llm", Channel: "local"}
+
+	if _, err := inv.ResolveGraphEntityKey(ctx, scope, cloudAgent, "PrivateClinicX"); err == nil {
+		t.Fatal("cloud agent must NOT resolve sensitive-connector entity PrivateClinicX")
+	}
+	if _, err := inv.ResolveGraphEntityKey(ctx, scope, cloudAgent, "PrivateFinanceVault"); err == nil {
+		t.Fatal("cloud agent must NOT resolve sensitive-group entity PrivateFinanceVault")
+	}
+	if key, err := inv.ResolveGraphEntityKey(ctx, scope, localAgent, "PrivateClinicX"); err != nil || key != "entity:"+string(secretClinic) {
+		t.Fatalf("local agent must be allowed to resolve PrivateClinicX, got (%q, %v)", key, err)
+	}
+
+	cloudInsights, err := inv.ListGraphInsights(ctx, scope, cloudAgent, "active")
+	if err != nil {
+		t.Fatalf("ListGraphInsights(cloud): %v", err)
+	}
+	if len(cloudInsights) != 1 || cloudInsights[0].Title != "PublicProjectA 公开线索" {
+		t.Fatalf("cloud agent must only see public insight, got %+v", cloudInsights)
+	}
+	localInsights, err := inv.ListGraphInsights(ctx, scope, localAgent, "active")
+	if err != nil || len(localInsights) != 3 {
+		t.Fatalf("local agent must see all 3 insights, got len=%d err=%v", len(localInsights), err)
+	}
+
+	// 4. Secretary situational anchor must NOT inject sensitive high-confidence insights.
+	_, _, _, secRules, err := s.ReadContextAnchorRaw(ctx, scope.OwnerID, "secretary", "")
+	if err != nil {
+		t.Fatalf("ReadContextAnchorRaw: %v", err)
+	}
+	joinedRules := strings.Join(secRules, "\n")
+	if strings.Contains(joinedRules, "PrivateClinicX") || strings.Contains(joinedRules, "PrivateFinanceVault") {
+		t.Fatalf("sensitive detective insight leaked into Secretary situational anchor: %q", joinedRules)
+	}
+	if !strings.Contains(joinedRules, "PublicProjectA") {
+		t.Fatalf("expected public detective insight cue in Secretary anchor, got %q", joinedRules)
+	}
+
+	// 5. Verify Delete scrubs background-input-v1 & direct-input-v1 model_call_payloads, background_model_results,
+	// entity_curation_proposals, and memory_signals!
+	bgCallID, bgExecID := memory.NewID(), memory.NewID()
+	dirCallID, dirExecID := memory.NewID(), memory.NewID()
+	manifestBG := fmt.Sprintf(`{"version":"background-input-v1","memoryRefs":[{"id":"%s","version":1,"kind":"claim"}]}`, privClaim)
+	manifestDir := fmt.Sprintf(`{"version":"direct-input-v1","memoryRefs":[{"id":"%s","version":1,"kind":"source"}]}`, privSrc)
+	for _, row := range []struct {
+		cid, eid memory.ID
+		fn, man  string
+	}{
+		{bgCallID, bgExecID, "graph_weave", manifestBG},
+		{dirCallID, dirExecID, "specialist", manifestDir},
+	} {
+		if _, err := s.Pool.Exec(ctx, `
+			INSERT INTO model_calls(owner_id, id, execution_id, root_execution_id, attempt_number, attempt_limit, function_name, stage, provider_id, model, prompt_name, instruction_hash, context_builder_version, input_manifest, required_capabilities, actual_mode, outcome, accounting_state, created_at, started_at, finished_at)
+			VALUES ($1,$2,$3,$3,1,1,$4,'answer','p','m','graph-weave',repeat('a',64),'v2',$5::jsonb,'[]'::jsonb,'{}'::jsonb,'returned','settled',$6,$6,$6)
+		`, string(scope.OwnerID), string(row.cid), string(row.eid), row.fn, row.man, now); err != nil {
+			t.Fatalf("seed model_calls: %v", err)
+		}
+		if _, err := s.Pool.Exec(ctx, `
+			INSERT INTO model_call_payloads(owner_id, call_id, instructions, model_input, raw_output)
+			VALUES ($1,$2,'sys','PrivateClinicX secret prompt','secret output')
+		`, string(scope.OwnerID), string(row.cid)); err != nil {
+			t.Fatalf("seed model_call_payloads: %v", err)
+		}
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO background_model_results(owner_id, job_id, purpose, prompt, output, reservation_id, provider_id, model, input_tokens, output_tokens, cost, refs)
+		VALUES ($1,$2,'graph_weave','{"secret":true}'::jsonb,'{}',$3,'p','m',10,5,0,$4::jsonb)
+	`, string(scope.OwnerID), string(bgExecID), string(memory.NewID()), fmt.Sprintf(`[{"id":"%s","version":1,"kind":"claim"}]`, privClaim)); err != nil {
+		t.Fatalf("seed background_model_results: %v", err)
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO entity_curation_proposals(owner_id, id, dedupe_key, action, source_entity_id, reason, state)
+		VALUES ($1,$2,'prop-priv','retype',$3,'PrivateClinicX secret reason','pending')
+	`, string(scope.OwnerID), string(memory.NewID()), string(secretClinic)); err != nil {
+		t.Fatalf("seed entity_curation_proposals: %v", err)
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO memory_signals(owner_id, id, kind, entity_id, source_id, source_version, occurred_at, payload)
+		VALUES ($1,$2,'location',$3,$4,1,$5,'{"note":"PrivateClinicX"}'::jsonb)
+	`, string(scope.OwnerID), string(memory.NewID()), string(secretClinic), string(privSrc), now); err != nil {
+		t.Fatalf("seed memory_signals: %v", err)
+	}
+
+	if err := s.Delete(ctx, scope, memory.DeleteRequest{
+		Targets:        []memory.Ref{{ID: privSrc, Version: 1, Kind: memory.SourceKind}},
+		IncludeSources: true,
+	}); err != nil {
+		t.Fatalf("Delete(privSrc): %v", err)
+	}
+
+	checkZero := func(label, q string, args ...any) {
+		t.Helper()
+		var cnt int
+		if err := s.Pool.QueryRow(ctx, q, args...).Scan(&cnt); err != nil || cnt != 0 {
+			t.Fatalf("expected 0 leftover rows in %s after erase, got %d (err=%v)", label, cnt, err)
+		}
+	}
+	checkZero("model_call_payloads(bg+direct)", `SELECT count(*) FROM model_call_payloads WHERE owner_id=$1 AND call_id = ANY($2::uuid[])`,
+		string(scope.OwnerID), []string{string(bgCallID), string(dirCallID)})
+	checkZero("background_model_results", `SELECT count(*) FROM background_model_results WHERE owner_id=$1 AND job_id=$2`,
+		string(scope.OwnerID), string(bgExecID))
+	checkZero("entity_curation_proposals", `SELECT count(*) FROM entity_curation_proposals WHERE owner_id=$1 AND source_entity_id=$2`,
+		string(scope.OwnerID), string(secretClinic))
+	checkZero("memory_signals", `SELECT count(*) FROM memory_signals WHERE owner_id=$1 AND (source_id=$2 OR entity_id=$3)`,
+		string(scope.OwnerID), string(privSrc), string(secretClinic))
 }

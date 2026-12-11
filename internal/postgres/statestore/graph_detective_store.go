@@ -30,8 +30,39 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 		if err != nil {
 			return err
 		}
-		ds.Nodes = snap.topoNodes
-		ds.Edges = snap.allEdges
+		sensFilter, err := LoadGraphSensitivityFilterTx(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		blockedEntitySet, err := ComputeBlockedEntitySetTx(ctx, tx, ownerStr, sensFilter)
+		if err != nil {
+			return err
+		}
+		blockedConns := sensFilter.BlockedConnectorsSlice()
+		blockedCats := sensFilter.BlockedCategoriesSlice()
+		blockedEnts := make([]string, 0, len(blockedEntitySet))
+		for id := range blockedEntitySet {
+			blockedEnts = append(blockedEnts, id)
+		}
+
+		if len(blockedEntitySet) == 0 {
+			ds.Nodes = snap.topoNodes
+			ds.Edges = snap.allEdges
+		} else {
+			allowedKeys := make(map[string]bool, len(snap.topoNodes))
+			for _, n := range snap.topoNodes {
+				if blockedEntitySet[n.EntityID] {
+					continue
+				}
+				ds.Nodes = append(ds.Nodes, n)
+				allowedKeys[n.Key] = true
+			}
+			for _, e := range snap.allEdges {
+				if allowedKeys[e.Source] && allowedKeys[e.Target] {
+					ds.Edges = append(ds.Edges, e)
+				}
+			}
+		}
 
 		// Suppressed dedupe keys (dismissed, confirmed, resolved) & per-kind feedback stats for Beta prior calibration.
 		dRows, err := tx.Query(ctx, `SELECT kind, state, dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state IN ('confirmed', 'dismissed', 'resolved')`, ownerStr)
@@ -73,6 +104,21 @@ WITH current_claims AS MATERIALIZED (
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
     AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+    AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
+    AND (cardinality($3::text[]) = 0 OR NOT EXISTS (
+      SELECT 1 FROM evidence es
+      JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+      WHERE es.owner_id = r.owner_id AND es.target_id = r.id AND es.target_version = r.version
+        AND ss.connector = ANY($3::text[])
+    ))
+    AND (cardinality($4::uuid[]) = 0 OR (
+      (c.subject_id IS NULL OR NOT (c.subject_id = ANY($4::uuid[])))
+      AND NOT EXISTS (
+        SELECT 1 FROM claim_mentions cmx
+        WHERE cmx.owner_id = r.owner_id AND cmx.claim_id = r.id AND cmx.claim_version = r.version
+          AND cmx.entity_id = ANY($4::uuid[])
+      )
+    ))
 ),
 claim_src AS MATERIALIZED (
   SELECT DISTINCT ON (c.claim_id) c.claim_id, e.source_id::text AS source_id,
@@ -96,7 +142,8 @@ SELECT l.entity_id::text, l.claim_id::text, l.claim_version, coalesce(cs.source_
   l.nature, l.category, l.memory_layer, l.text, coalesce(cs.title, ''), l.ts
 FROM links l
 LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id
-ORDER BY l.ts DESC`, ownerStr)
+WHERE (cardinality($4::uuid[]) = 0 OR NOT (l.entity_id = ANY($4::uuid[])))
+ORDER BY l.ts DESC`, ownerStr, blockedCats, blockedConns, blockedEnts)
 		if err != nil {
 			return err
 		}
@@ -146,8 +193,23 @@ JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (d.owner_id, d.claim_id, d.claim_version)
 WHERE d.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
   AND d.at IS NOT NULL AND d.at >= $2 AND d.at <= $3
-  AND NOT (coalesce(c.scope->>'deadline_completed', 'false') = 'true' AND c.scope->>'deadline_completed_version' = c.version::text)`,
-			ownerStr, now.AddDate(0, 0, -3), now.AddDate(0, 0, 15))
+  AND NOT (coalesce(c.scope->>'deadline_completed', 'false') = 'true' AND c.scope->>'deadline_completed_version' = c.version::text)
+  AND (cardinality($4::text[]) = 0 OR NOT (c.category = ANY($4::text[])))
+  AND (cardinality($5::text[]) = 0 OR NOT EXISTS (
+    SELECT 1 FROM evidence es
+    JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+    WHERE es.owner_id = d.owner_id AND es.target_id = d.claim_id AND es.target_version = d.claim_version
+      AND ss.connector = ANY($5::text[])
+  ))
+  AND (cardinality($6::uuid[]) = 0 OR (
+    (c.subject_id IS NULL OR NOT (c.subject_id = ANY($6::uuid[])))
+    AND NOT EXISTS (
+      SELECT 1 FROM claim_mentions cmx
+      WHERE cmx.owner_id = d.owner_id AND cmx.claim_id = d.claim_id AND cmx.claim_version = d.claim_version
+        AND cmx.entity_id = ANY($6::uuid[])
+    )
+  ))`,
+			ownerStr, now.AddDate(0, 0, -3), now.AddDate(0, 0, 15), blockedCats, blockedConns, blockedEnts)
 		if err != nil {
 			return err
 		}
@@ -180,13 +242,26 @@ ent_claims AS (
   FROM claim_mentions cm
   JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   WHERE cm.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
+    AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
+    AND (cardinality($3::text[]) = 0 OR NOT EXISTS (
+      SELECT 1 FROM evidence es JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+      WHERE es.owner_id = r.owner_id AND es.target_id = r.id AND es.target_version = r.version AND ss.connector = ANY($3::text[])
+    ))
+    AND (cardinality($4::uuid[]) = 0 OR NOT (cm.entity_id = ANY($4::uuid[])))
   UNION
   SELECT c.subject_id AS entity_id, r.id AS claim_id, r.version AS claim_version
   FROM claim_revisions c
   JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   WHERE c.owner_id = $1 AND c.subject_id IS NOT NULL AND r.state = 'active' AND cl.retired = ''
+    AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
+    AND (cardinality($3::text[]) = 0 OR NOT EXISTS (
+      SELECT 1 FROM evidence es JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+      WHERE es.owner_id = r.owner_id AND es.target_id = r.id AND es.target_version = r.version AND ss.connector = ANY($3::text[])
+    ))
+    AND (cardinality($4::uuid[]) = 0 OR NOT (c.subject_id = ANY($4::uuid[])))
 )
 SELECT ec.entity_id::text, count(DISTINCT ec.claim_id), avg(e.embedding)::text
 FROM ent_claims ec
@@ -195,7 +270,7 @@ JOIN embeddings e ON (e.owner_id, e.record_id, e.record_version, e.model) = ($1,
 GROUP BY ec.entity_id
 HAVING count(DISTINCT ec.claim_id) >= 2
 ORDER BY count(DISTINCT ec.claim_id) DESC
-LIMIT 160`, ownerStr)
+LIMIT 160`, ownerStr, blockedCats, blockedConns, blockedEnts)
 		if cErr != nil {
 			return cErr
 		}
@@ -244,6 +319,18 @@ rules_goals AS (
   JOIN embeddings e ON (e.owner_id, e.record_id, e.record_version, e.model) = (r.owner_id, r.id, r.version, am.model)
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
     AND (c.category IN ('rule', 'goal') OR c.nature = 'decision')
+    AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
+    AND (cardinality($3::text[]) = 0 OR NOT EXISTS (
+      SELECT 1 FROM evidence es JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+      WHERE es.owner_id = r.owner_id AND es.target_id = r.id AND es.target_version = r.version AND ss.connector = ANY($3::text[])
+    ))
+    AND (cardinality($4::uuid[]) = 0 OR (
+      (c.subject_id IS NULL OR NOT (c.subject_id = ANY($4::uuid[])))
+      AND NOT EXISTS (
+        SELECT 1 FROM claim_mentions cmx
+        WHERE cmx.owner_id = r.owner_id AND cmx.claim_id = r.id AND cmx.claim_version = r.version AND cmx.entity_id = ANY($4::uuid[])
+      )
+    ))
   ORDER BY ts DESC
   LIMIT 80
 )
@@ -256,7 +343,7 @@ JOIN rules_goals b ON a.id < b.id
 WHERE (a.embedding <=> b.embedding) < 0.24
   AND a.text <> b.text
 ORDER BY sim DESC
-LIMIT 12`, ownerStr)
+LIMIT 12`, ownerStr, blockedCats, blockedConns, blockedEnts)
 		if cfErr != nil {
 			return cfErr
 		}

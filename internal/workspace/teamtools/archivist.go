@@ -531,7 +531,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 			trace.Error = "missing_entity"
 			return marshalToolJSON(map[string]any{"error": "neighborhood 模式需要提供 entity 参数"}), trace
 		}
-		key, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, query)
+		key, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, s.cfg.Agent, query)
 		if err != nil {
 			s.failTrace(ctx, &trace, "entity_not_found", err)
 			return marshalToolJSON(map[string]any{"error": "在知识图谱中未找到匹配实体：" + query}), trace
@@ -540,7 +540,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		if hops < 1 || hops > 2 {
 			hops = 2
 		}
-		sub, err := inv.ReadGraphSubgraph(ctx, s.cfg.Scope, key, hops, 36)
+		sub, err := inv.ReadGraphSubgraph(ctx, s.cfg.Scope, s.cfg.Agent, key, hops, 36)
 		if err != nil {
 			s.failTrace(ctx, &trace, "subgraph_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取关系图谱邻域失败"}), trace
@@ -583,7 +583,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		}
 		// Surface active detective insights touching the focused entity (matched by exact key/ID, never ambiguous name).
 		var focusInsights []map[string]any
-		if allIns, iErr := inv.ListGraphInsights(ctx, s.cfg.Scope, "active"); iErr == nil {
+		if allIns, iErr := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, "active"); iErr == nil {
 			for _, ins := range allIns {
 				if (ins.EntityKey != "" && ins.EntityKey == sub.CenterKey) ||
 					(ins.SecondaryEntityKey != "" && ins.SecondaryEntityKey == sub.CenterKey) {
@@ -618,17 +618,17 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 			trace.Error = "missing_endpoints"
 			return marshalToolJSON(map[string]any{"error": "path 模式需要同时提供 entity 与 target 参数"}), trace
 		}
-		fromKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, fromQ)
+		fromKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, s.cfg.Agent, fromQ)
 		if err != nil {
 			s.failTrace(ctx, &trace, "entity_not_found", err)
 			return marshalToolJSON(map[string]any{"error": "未找到起点实体：" + fromQ}), trace
 		}
-		toKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, toQ)
+		toKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, s.cfg.Agent, toQ)
 		if err != nil {
 			s.failTrace(ctx, &trace, "entity_not_found", err)
 			return marshalToolJSON(map[string]any{"error": "未找到终点实体：" + toQ}), trace
 		}
-		res, err := inv.ReadGraphPath(ctx, s.cfg.Scope, fromKey, toKey)
+		res, err := inv.ReadGraphPath(ctx, s.cfg.Scope, s.cfg.Agent, fromKey, toKey)
 		if err != nil {
 			s.failTrace(ctx, &trace, "path_failed", err)
 			return marshalToolJSON(map[string]any{"error": "查询两点关系链失败"}), trace
@@ -669,7 +669,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		}), trace
 
 	case "insights":
-		list, err := inv.ListGraphInsights(ctx, s.cfg.Scope, "active")
+		list, err := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, "active")
 		if err != nil {
 			s.failTrace(ctx, &trace, "insights_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取图谱侦探洞察失败"}), trace

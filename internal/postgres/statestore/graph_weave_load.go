@@ -29,6 +29,14 @@ func (s *State) PrepareWeaveCluster(ctx context.Context, owner memory.ID, focusK
 
 	var found bool
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		sensFilter, err := LoadGraphSensitivityFilterTx(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		blockedConns := sensFilter.BlockedConnectorsSlice()
+		blockedCats := sensFilter.BlockedCategoriesSlice()
+		blockedEnts := sensFilter.BlockedEntityIDsSlice()
+
 		// Load all active entities with their claim lists, aliases, selectors, and weaver watermarks.
 		type entRow struct {
 			id         string
@@ -47,7 +55,13 @@ func (s *State) PrepareWeaveCluster(ctx context.Context, owner memory.ID, focusK
 SELECT er.id::text, ev.entity_type, ev.name,
   coalesce((SELECT p.name FROM entity_relations rel JOIN memory_records pr ON (pr.owner_id, pr.id) = (rel.owner_id, rel.to_entity_id) AND pr.state = 'active' JOIN entity_versions p ON (p.owner_id, p.entity_id, p.version) = (pr.owner_id, pr.id, pr.version) WHERE rel.owner_id = er.owner_id AND rel.from_entity_id = er.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of') LIMIT 1), ''),
   coalesce((SELECT jsonb_agg(a.alias) FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.entity_version = er.version), '[]'::jsonb),
-  coalesce((SELECT jsonb_agg(es.selector_kind || ':' || es.selector_value) FROM entity_selectors es WHERE es.owner_id = er.owner_id AND es.entity_id = er.id), '[]'::jsonb),
+  coalesce((
+    SELECT jsonb_agg(es.selector_kind || ':' || es.selector_value)
+    FROM entity_selectors es
+    LEFT JOIN sources ss ON es.source_id IS NOT NULL AND (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+    WHERE es.owner_id = er.owner_id AND es.entity_id = er.id
+      AND (cardinality($2::text[]) = 0 OR ss.id IS NULL OR NOT (ss.connector = ANY($2::text[])))
+  ), '[]'::jsonb),
   coalesce(ws.rule_version, 0),
   coalesce(ws.input_hash, ''),
   ws.woven_at
@@ -57,7 +71,9 @@ LEFT JOIN graph_weaver_state ws ON (ws.owner_id, ws.entity_id) = (er.owner_id, e
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
   AND ev.entity_type IN ('project','area','organization','person','place','topic')
   AND coalesce(ev.disambiguation->>'hidden_in_graph', 'false') <> 'true'
-  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)`, ownerStr)
+  AND (cardinality($3::uuid[]) = 0 OR NOT (er.id = ANY($3::uuid[])))
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)`,
+			ownerStr, blockedConns, blockedEnts)
 		if err != nil {
 			return err
 		}
@@ -101,6 +117,21 @@ WITH current_claims AS MATERIALIZED (
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
     AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+    AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
+    AND (cardinality($3::text[]) = 0 OR NOT EXISTS (
+      SELECT 1 FROM evidence es
+      JOIN sources ss ON (ss.owner_id, ss.id) = (es.owner_id, es.source_id)
+      WHERE es.owner_id = r.owner_id AND es.target_id = r.id AND es.target_version = r.version
+        AND ss.connector = ANY($3::text[])
+    ))
+    AND (cardinality($4::uuid[]) = 0 OR (
+      (c.subject_id IS NULL OR NOT (c.subject_id = ANY($4::uuid[])))
+      AND NOT EXISTS (
+        SELECT 1 FROM claim_mentions cmx
+        WHERE cmx.owner_id = r.owner_id AND cmx.claim_id = r.id AND cmx.claim_version = r.version
+          AND cmx.entity_id = ANY($4::uuid[])
+      )
+    ))
 ),
 claim_src AS MATERIALIZED (
   SELECT DISTINCT ON (c.claim_id) c.claim_id,
@@ -125,7 +156,7 @@ links AS (
 SELECT l.claim_id::text, l.claim_version, l.text, l.ts, l.entity_id::text,
   coalesce(cs.source_id, ''), coalesce(cs.title, ''), coalesce(cs.connector, '')
 FROM links l
-LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, ownerStr)
+LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, ownerStr, blockedCats, blockedConns, blockedEnts)
 		if err != nil {
 			return err
 		}

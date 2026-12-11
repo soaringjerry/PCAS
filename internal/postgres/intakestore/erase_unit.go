@@ -249,6 +249,16 @@ func (u eraseUnit) Detach(ctx context.Context, ids []string) error {
 		     )
 		   )
 		 )`,
+		`DELETE FROM entity_curation_proposals
+		 WHERE owner_id=$1 AND (source_entity_id=ANY($2::uuid[]) OR target_entity_id=ANY($2::uuid[]))`,
+		`UPDATE entity_curation_proposals
+		 SET reason='', snapshot='{}'::jsonb, payload='{}'::jsonb, updated_at=now()
+		 WHERE owner_id=$1 AND EXISTS (
+		   SELECT 1 FROM unnest($2::text[]) eid
+		   WHERE snapshot::text LIKE '%' || eid || '%' OR payload::text LIKE '%' || eid || '%'
+		 )`,
+		`DELETE FROM memory_signals
+		 WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR entity_id=ANY($2::uuid[]) OR place_id=ANY($2::uuid[]))`,
 		`DELETE FROM graph_weaver_state WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])`,
 		`DELETE FROM evidence WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR target_id=ANY($2::uuid[]))`,
 		`DELETE FROM episode_members WHERE owner_id=$1 AND member_id=ANY($2::uuid[])`,

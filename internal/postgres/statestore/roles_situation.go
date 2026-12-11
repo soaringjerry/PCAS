@@ -449,24 +449,80 @@ func ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, role
 	if roleKey == "secretary" {
 		iSp, spErr := sp.Begin(ctx)
 		if spErr == nil {
-			iRows, iErr := iSp.Query(ctx, `
-SELECT title, action_text
+			sensFilter, sfErr := LoadGraphSensitivityFilterTx(ctx, iSp, memory.ID(owner))
+			var blockedEnts map[string]bool
+			if sfErr == nil && sensFilter.Active {
+				blockedEnts, sfErr = ComputeBlockedEntitySetTx(ctx, iSp, owner, sensFilter)
+			}
+			if sfErr != nil {
+				_ = iSp.Rollback(ctx)
+			} else {
+				iRows, iErr := iSp.Query(ctx, `
+SELECT title, action_text, coalesce(entity_id::text, ''), coalesce(secondary_entity_id::text, ''), coalesce(evidence_refs, '[]'::jsonb)
 FROM memory_patterns
 WHERE owner_id = $1 AND state = 'active' AND confidence >= 0.85
   AND kind IN ('silence_cliff', 'say_do_gap', 'conflict_double_bind')
 ORDER BY confidence DESC, updated_at DESC
-LIMIT 2`, owner)
-			if iErr == nil {
-				for iRows.Next() {
-					var title, hint string
-					if iRows.Scan(&title, &hint) == nil && strings.TrimSpace(title) != "" {
-						rules = append(rules, graphintel.FormatDetectiveSituationCue(title, hint))
+LIMIT 8`, owner)
+				if iErr == nil {
+					type cueRow struct {
+						title, hint, e1, e2 string
+						evRaw               []byte
 					}
+					var cands []cueRow
+					for iRows.Next() {
+						var cr cueRow
+						if iRows.Scan(&cr.title, &cr.hint, &cr.e1, &cr.e2, &cr.evRaw) == nil && strings.TrimSpace(cr.title) != "" {
+							cands = append(cands, cr)
+						}
+					}
+					iRows.Close()
+					added := 0
+					for _, cr := range cands {
+						if added >= 2 {
+							break
+						}
+						if sensFilter.Active {
+							if (cr.e1 != "" && blockedEnts[cr.e1]) || (cr.e2 != "" && blockedEnts[cr.e2]) {
+								continue
+							}
+							var evs []graphintel.InsightSource
+							_ = json.Unmarshal(cr.evRaw, &evs)
+							blocked := false
+							var cids, sids []string
+							for _, ev := range evs {
+								if sensFilter.ConnectorBlocked(ev.Connector) {
+									blocked = true
+									break
+								}
+								if ev.ClaimID != "" {
+									cids = append(cids, ev.ClaimID)
+								}
+								if ev.SourceID != "" {
+									sids = append(sids, ev.SourceID)
+								}
+							}
+							if !blocked && len(cids) > 0 {
+								if bc, err := BlockedEvidenceClaimsTx(ctx, iSp, owner, cids, sensFilter); err == nil && len(bc) > 0 {
+									blocked = true
+								}
+							}
+							if !blocked && len(sids) > 0 {
+								if bs, err := BlockedEvidenceSourcesTx(ctx, iSp, owner, sids, sensFilter); err == nil && len(bs) > 0 {
+									blocked = true
+								}
+							}
+							if blocked {
+								continue
+							}
+						}
+						rules = append(rules, graphintel.FormatDetectiveSituationCue(cr.title, cr.hint))
+						added++
+					}
+					_ = iSp.Commit(ctx)
+				} else {
+					_ = iSp.Rollback(ctx)
 				}
-				iRows.Close()
-				_ = iSp.Commit(ctx)
-			} else {
-				_ = iSp.Rollback(ctx)
 			}
 		}
 	}

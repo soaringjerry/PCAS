@@ -241,7 +241,7 @@ var coreSpecs = []coreSpec{
 			"L2 冻结快照：实体目录摘要 + 既有层级关系",
 			"L3 动态尾部：待查问题 / 待整理声明批次",
 		},
-		promptNames: []string{"memory-reader", "ontology-audit", "organize", "compare"},
+		promptNames: []string{"memory-reader", "ontology-audit", "organize", "compare", "graph-weave", "graph-detective"},
 	},
 	{
 		key:            "scout",
@@ -448,7 +448,7 @@ func FunctionToRoleKey(function, stage string) string {
 		return "secretary"
 	case "deputy", "effort", "project_handover", "document_revise", "revise":
 		return "deputy"
-	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary":
+	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary", "graph_weave", "graph_detective":
 		return "archivist"
 	case "extract", "extraction", "conversation_extract", "embed", "embedding", "query_embedding", "vision", "transcription", "attachment":
 		return "scout"

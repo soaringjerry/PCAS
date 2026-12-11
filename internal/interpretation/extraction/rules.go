@@ -12,6 +12,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 // Long sources are read in windows that overlap, each by its own job.
@@ -74,10 +75,105 @@ type Signal struct {
 	Confidence  float64 `json:"confidence"`
 }
 
+// RelationHint is an optional directional property-graph relation grounded in the source text.
+type RelationHint struct {
+	From      string `json:"from"`
+	FromType  string `json:"from_type,omitempty"`
+	To        string `json:"to"`
+	ToType    string `json:"to_type,omitempty"`
+	Relation  string `json:"relation"`
+	Label     string `json:"label,omitempty"`
+	ValidFrom string `json:"valid_from,omitempty"`
+	ValidTo   string `json:"valid_to,omitempty"`
+	Quote     string `json:"quote"`
+}
+
 // Output is the model's answer for one source text.
 type Output struct {
-	Signals []Signal `json:"signals"`
-	Items   []Item   `json:"items"`
+	Signals   []Signal       `json:"signals"`
+	Items     []Item         `json:"items"`
+	Relations []RelationHint `json:"relations,omitempty"`
+}
+
+// NormalizeRelations keeps only source-grounded, non-self, typed relations with valid predicates.
+func NormalizeRelations(raw []RelationHint, source string) []RelationHint {
+	if len(raw) == 0 || strings.TrimSpace(source) == "" {
+		return nil
+	}
+	out := make([]RelationHint, 0, min(len(raw), 12))
+	seen := map[string]bool{}
+	for _, r := range raw {
+		if len(out) >= 12 {
+			break
+		}
+		from := strings.TrimSpace(r.From)
+		to := strings.TrimSpace(r.To)
+		quote := strings.TrimSpace(r.Quote)
+		if from == "" || to == "" || quote == "" || strings.EqualFold(from, to) {
+			continue
+		}
+		if utf8.RuneCountInString(from) > 40 || utf8.RuneCountInString(to) > 40 {
+			continue
+		}
+		if SelfSubject(from) || SelfSubject(to) || strings.EqualFold(from, "self") || strings.EqualFold(to, "self") || strings.EqualFold(from, "me") || strings.EqualFold(to, "me") {
+			continue
+		}
+		if !strings.Contains(source, quote) {
+			continue
+		}
+		pred, ok := graphintel.NormalizePredicate(r.Relation)
+		if !ok {
+			continue
+		}
+		fromType := normalizeRelationEntityType(r.FromType)
+		toType := normalizeRelationEntityType(r.ToType)
+		label := strings.TrimSpace(r.Label)
+		if label == "" {
+			label = graphintel.DefaultPredicateLabel(pred)
+		}
+		if utf8.RuneCountInString(label) > 30 {
+			label = string([]rune(label)[:30])
+		}
+		vf := normalizeOptionalISODate(r.ValidFrom)
+		vt := normalizeOptionalISODate(r.ValidTo)
+		key := strings.ToLower(from) + "|" + pred + "|" + strings.ToLower(to)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, RelationHint{
+			From:      from,
+			FromType:  fromType,
+			To:        to,
+			ToType:    toType,
+			Relation:  pred,
+			Label:     label,
+			ValidFrom: vf,
+			ValidTo:   vt,
+			Quote:     quote,
+		})
+	}
+	return out
+}
+
+func normalizeRelationEntityType(raw string) string {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "person", "organization", "project", "place", "topic", "area":
+		return strings.ToLower(strings.TrimSpace(raw))
+	default:
+		return "topic"
+	}
+}
+
+func normalizeOptionalISODate(raw string) string {
+	s := strings.TrimSpace(raw)
+	if len(s) < 10 {
+		return ""
+	}
+	if _, err := time.Parse("2006-01-02", s[:10]); err != nil {
+		return ""
+	}
+	return s[:10]
 }
 
 // ParseOutput reads the model's answer. A code fence around the answer is

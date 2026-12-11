@@ -1,0 +1,418 @@
+package postgres
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
+	"github.com/soaringjerry/PCAS/internal/prompts"
+	"github.com/soaringjerry/PCAS/internal/worker"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
+)
+
+type fakeGraphJobGen struct {
+	reply func(purpose, input string) string
+}
+
+func (f fakeGraphJobGen) GenerateForJob(_ context.Context, _ worker.Job, purpose string, _ prompts.Definition, modelInput string, record json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
+	return record, f.reply(purpose, modelInput), nil
+}
+
+func insertGraphTestSource(t *testing.T, s *Store, scope memory.Scope, connector, extID, convKey, title, body string, at time.Time) memory.ID {
+	t.Helper()
+	ctx := context.Background()
+	sid := memory.NewID()
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO memory_records(owner_id, id, kind, version, state) VALUES ($1,$2,'source',1,'active')`, []any{string(scope.OwnerID), string(sid)}},
+		{`INSERT INTO record_versions(owner_id, record_id, version, expressed_at, recorded_at, state, actor) VALUES ($1,$2,1,$3,$3,'active','user')`, []any{string(scope.OwnerID), string(sid), at}},
+		{`INSERT INTO sources(owner_id, id, connector, external_id) VALUES ($1,$2,$3,$4)`, []any{string(scope.OwnerID), string(sid), connector, extID}},
+		{`INSERT INTO source_versions(owner_id, source_id, version, external_version, content_hash, title, body, media_type) VALUES ($1,$2,1,'v1',decode(repeat('ab',32),'hex'),$3,$4,'text/plain')`, []any{string(scope.OwnerID), string(sid), title, body}},
+	} {
+		if _, err := tx.Exec(ctx, stmt.q, stmt.args...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+	}
+	if convKey != "" {
+		if _, err := tx.Exec(ctx, `INSERT INTO source_contexts(owner_id, source_id, source_version, conversation_key, role, branch) VALUES ($1,$2,1,$3,'user','main')`, string(scope.OwnerID), string(sid), convKey); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return sid
+}
+
+func insertGraphTestClaim(t *testing.T, s *Store, scope memory.Scope, sid memory.ID, subjectID memory.ID, nature, text string, at time.Time, mentions []struct {
+	ID   memory.ID
+	Role string
+}) memory.ID {
+	t.Helper()
+	ctx := context.Background()
+	cid := memory.NewID()
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, stmt := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO memory_records(owner_id, id, kind, version, state) VALUES ($1,$2,'claim',1,'active')`, []any{string(scope.OwnerID), string(cid)}},
+		{`INSERT INTO record_versions(owner_id, record_id, version, expressed_at, recorded_at, state, actor) VALUES ($1,$2,1,$3,$3,'active','user')`, []any{string(scope.OwnerID), string(cid), at}},
+		{`INSERT INTO claims(owner_id, id, organized) VALUES ($1,$2,1)`, []any{string(scope.OwnerID), string(cid)}},
+		{`INSERT INTO claim_revisions(owner_id, claim_id, version, subject_id, predicate, value, scope, nature, acquisition, confirmation, change_type, category, durable, memory_layer) VALUES ($1,$2,1,$3,'statement',to_jsonb($4::text),'{}'::jsonb,$5,'direct','adopted','initial','progress',true,'episodic')`, []any{string(scope.OwnerID), string(cid), string(subjectID), text, nature}},
+		{`INSERT INTO evidence(owner_id, id, source_id, source_version, target_id, target_version, locator, acquisition, stance) VALUES ($1,$2,$3,1,$4,1,'{}'::jsonb,'direct','supports')`, []any{string(scope.OwnerID), string(memory.NewID()), string(sid), string(cid)}},
+	} {
+		if _, err := tx.Exec(ctx, stmt.q, stmt.args...); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+	}
+	for _, m := range mentions {
+		if _, err := tx.Exec(ctx, `INSERT INTO claim_mentions(owner_id, claim_id, claim_version, entity_id, role) VALUES ($1,$2,1,$3,$4) ON CONFLICT DO NOTHING`, string(scope.OwnerID), string(cid), string(m.ID), m.Role); err != nil {
+			_ = tx.Rollback(ctx)
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	return cid
+}
+
+func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPath(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	scope := owner()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	kayee := b3Entity(t, s, scope, "person", "Ka Yee Lafee Lo")
+	speechmatics := b3Entity(t, s, scope, "organization", "Speechmatics")
+	coyume := b3Entity(t, s, scope, "project", "COYUME")
+	yufolo := b3Entity(t, s, scope, "project", "yufolo")
+
+	emailSrc := insertGraphTestSource(
+		t, s, scope, "gmail", "ext-sm-1", "gmail-thread:sm-credits-1",
+		"Re: Speechmatics Startup Program Credits",
+		"From: Ka Yee Lafee Lo <kayee@speechmatics.com>\nTo: Yifan Wu <yifan@coyume.com>\nConfirming 2,000 Speechmatics credits for COYUME yufolo valid until 2026-12-13.",
+		now.AddDate(0, 0, -2),
+	)
+	deskSrc := insertGraphTestSource(
+		t, s, scope, "desk", "ext-desk-1", "desk:coyume",
+		"yufolo 语音项目笔记",
+		"yufolo 属于 COYUME，正在测试 Speechmatics 实时语音接口。",
+		now.AddDate(0, 0, -1),
+	)
+
+	insertGraphTestClaim(t, s, scope, emailSrc, kayee, "fact",
+		"Ka Yee Lafee Lo 确认向 yifan@coyume.com 充值 2,000 Speechmatics credits，有效至 2026-12-13",
+		now.AddDate(0, 0, -2),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{
+			{kayee, "person"},
+			{speechmatics, "organization"},
+			{coyume, "project"},
+		},
+	)
+	insertGraphTestClaim(t, s, scope, deskSrc, coyume, "fact",
+		"COYUME 旗下 yufolo 正在接入 Speechmatics 实时语音转录",
+		now.AddDate(0, 0, -1),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{
+			{coyume, "project"},
+			{yufolo, "project"},
+			{speechmatics, "organization"},
+		},
+	)
+
+	// Add 25 high-frequency hub entities to verify that heavy global hubs NEVER starve low-count Ka Yee!
+	hubSrc := insertGraphTestSource(t, s, scope, "desk", "ext-hubs", "", "Daily Hubs", "Daily routine hub records", now.AddDate(0, 0, -5))
+	hubIDs := make([]memory.ID, 0, 25)
+	for i := 0; i < 25; i++ {
+		hubIDs = append(hubIDs, b3Entity(t, s, scope, "topic", fmt.Sprintf("高频主题-%02d", i)))
+	}
+	for i := 0; i < 24; i++ {
+		for rep := 0; rep < 4; rep++ {
+			insertGraphTestClaim(t, s, scope, hubSrc, hubIDs[i], "fact",
+				fmt.Sprintf("高频主题 %d 和 %d 同步记录 #%d", i, i+1, rep),
+				now.AddDate(0, 0, -5),
+				[]struct {
+					ID   memory.ID
+					Role string
+				}{
+					{hubIDs[i], "topic"},
+					{hubIDs[i+1], "topic"},
+				},
+			)
+		}
+	}
+
+	// 1. Run zero-LLM selector sync.
+	selEdges, err := s.SyncSelectorsForOwner(ctx, scope.OwnerID)
+	if err != nil {
+		t.Fatalf("SyncSelectorsForOwner: %v", err)
+	}
+	if selEdges == 0 {
+		t.Fatal("expected SyncSelectorsForOwner to create at least one selector edge (Ka Yee -> Speechmatics)")
+	}
+
+	// 2. Tree must include organization folder.
+	tree, err := s.ReadKnowledgeTree(ctx, scope)
+	if err != nil {
+		t.Fatalf("ReadKnowledgeTree: %v", err)
+	}
+	if tree.Stats.OrganizationCount < 1 || len(tree.Organizations) < 1 {
+		t.Fatalf("expected Speechmatics in tree.Organizations, got count=%d len=%d", tree.Stats.OrganizationCount, len(tree.Organizations))
+	}
+
+	// 3. Global Graph must display Speechmatics (organization) and give Ka Yee degree >= 1 (0 false orphans!).
+	graph, err := s.ReadKnowledgeGraphWithOptions(ctx, scope, workspace.KnowledgeGraphOptions{MaxNodes: 90})
+	if err != nil {
+		t.Fatalf("ReadKnowledgeGraphWithOptions: %v", err)
+	}
+	nodeByKey := map[string]workspace.KnowledgeGraphNode{}
+	for _, n := range graph.Nodes {
+		nodeByKey[n.Key] = n
+	}
+	smKey := "entity:" + string(speechmatics)
+	kayeeKey := "entity:" + string(kayee)
+	yufoloKey := "entity:" + string(yufolo)
+	if _, ok := nodeByKey[smKey]; !ok {
+		t.Fatalf("expected Speechmatics (organization) node on graph; got %d nodes", len(graph.Nodes))
+	}
+	kn, ok := nodeByKey[kayeeKey]
+	if !ok {
+		t.Fatalf("expected Ka Yee node on graph")
+	}
+	if kn.Degree < 1 {
+		t.Fatalf("Ka Yee must NOT be a false orphan on graph; got degree=%d", kn.Degree)
+	}
+
+	// 4. Node Dossier must expose Selectors and TypedRelations.
+	dossier, err := s.ReadKnowledgeNode(ctx, scope, kayeeKey, 20)
+	if err != nil {
+		t.Fatalf("ReadKnowledgeNode: %v", err)
+	}
+	if len(dossier.Selectors) == 0 {
+		t.Fatal("expected Ka Yee dossier to include extracted email/domain selectors")
+	}
+	if len(dossier.TypedRelations) == 0 {
+		t.Fatal("expected Ka Yee dossier to include typed selector relation to Speechmatics")
+	}
+
+	// 5. Subgraph 2-hop expansion around Ka Yee must reach Speechmatics, COYUME, and yufolo.
+	sub, err := s.ReadKnowledgeSubgraph(ctx, scope, kayeeKey, 2, 60)
+	if err != nil {
+		t.Fatalf("ReadKnowledgeSubgraph: %v", err)
+	}
+	subSet := map[string]bool{}
+	for _, n := range sub.Nodes {
+		subSet[n.Key] = true
+	}
+	for _, want := range []string{kayeeKey, smKey, "entity:" + string(coyume), yufoloKey} {
+		if !subSet[want] {
+			t.Fatalf("expected 2-hop subgraph around Ka Yee to include %s; got %+v", want, subSet)
+		}
+	}
+
+	// 6. Shortest path between Ka Yee and yufolo must connect in <= 2 hops.
+	pathRes, err := s.ReadKnowledgePath(ctx, scope, kayeeKey, yufoloKey)
+	if err != nil {
+		t.Fatalf("ReadKnowledgePath: %v", err)
+	}
+	if !pathRes.Found || pathRes.Hops == 0 || pathRes.Hops > 2 {
+		t.Fatalf("expected path Ka Yee -> yufolo in 1..2 hops, got found=%v hops=%d", pathRes.Found, pathRes.Hops)
+	}
+
+	// 7. TeamTools GraphInvestigator adapter resolves entity names cleanly.
+	inv, ok := s.TeamToolsStore().(teamtools.GraphInvestigator)
+	if !ok {
+		t.Fatal("TeamToolsStore must implement teamtools.GraphInvestigator")
+	}
+	resolved, err := inv.ResolveGraphEntityKey(ctx, scope, "Speechmatics")
+	if err != nil || resolved != smKey {
+		t.Fatalf("ResolveGraphEntityKey(Speechmatics) = (%q, %v), want %q", resolved, err, smKey)
+	}
+}
+
+func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	scope := owner()
+	now := time.Now().UTC().Truncate(time.Second)
+
+	kayee := b3Entity(t, s, scope, "person", "Ka Yee Lafee Lo")
+	speechmatics := b3Entity(t, s, scope, "organization", "Speechmatics")
+	coyume := b3Entity(t, s, scope, "project", "COYUME")
+	rust := b3Entity(t, s, scope, "project", "学习 Rust")
+
+	src := insertGraphTestSource(t, s, scope, "gmail", "ext-weave-1", "", "Speechmatics Startup Program",
+		"Ka Yee Lafee Lo granted 2000 Speechmatics credits to COYUME valid until 2026-12-13.", now.AddDate(0, 0, -2))
+	insertGraphTestClaim(t, s, scope, src, kayee, "fact",
+		"Ka Yee Lafee Lo 代表 Speechmatics 向 COYUME 授予 2,000 credits，有效至 2026-12-13",
+		now.AddDate(0, 0, -2),
+		[]struct {
+			ID   memory.ID
+			Role string
+		}{{kayee, "person"}, {speechmatics, "organization"}, {coyume, "project"}},
+	)
+
+	// Seed 10 claims total so EnqueueGraphDetectiveTx threshold (>=10) is met,
+	// including 5 Say-Do Gap intention claims on "学习 Rust" across 40 days.
+	for i := 0; i < 6; i++ {
+		ts := now.AddDate(0, 0, -(42 - i*6))
+		s2 := insertGraphTestSource(t, s, scope, "desk", fmt.Sprintf("ext-rust-%d", i), "", "Rust 计划", "打算开始学 Rust", ts)
+		insertGraphTestClaim(t, s, scope, s2, rust, "intention",
+			fmt.Sprintf("第 %d 次计划这周系统学 Rust 并写一个小工具", i+1),
+			ts,
+			[]struct {
+				ID   memory.ID
+				Role string
+			}{{rust, "project"}},
+		)
+	}
+	for i := 0; i < 4; i++ {
+		ts := now.AddDate(0, 0, -(70 - i*5))
+		s3 := insertGraphTestSource(t, s, scope, "gmail", fmt.Sprintf("ext-kayee-old-%d", i), "", "Speechmatics 跟进", "跟进 credits", ts)
+		insertGraphTestClaim(t, s, scope, s3, kayee, "fact",
+			fmt.Sprintf("与 Ka Yee 讨论 Speechmatics 额度 #%d", i+1),
+			ts,
+			[]struct {
+				ID   memory.ID
+				Role string
+			}{{kayee, "person"}, {speechmatics, "organization"}},
+		)
+	}
+
+	// Enqueue & run AI Graph Weave job with deterministic fake model.
+	anchor := memory.Ref{ID: kayee, Version: 1, Kind: memory.EntityKind}
+	var enqWeave int
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var e error
+		enqWeave, e = statestore.EnqueueGraphWeaveTx(ctx, tx, scope.OwnerID, anchor, now)
+		return e
+	})
+	if err != nil || enqWeave != 1 {
+		t.Fatalf("EnqueueGraphWeaveTx = (%d, %v), want (1, nil)", enqWeave, err)
+	}
+	job, err := s.Claim(ctx, time.Minute)
+	if err != nil || job == nil {
+		t.Fatalf("Claim weave job = (%+v, %v)", job, err)
+	}
+
+	weaveSvc := graphintel.WeaveService{
+		Store: s.State,
+		Generator: fakeGraphJobGen{reply: func(purpose, input string) string {
+			var p graphintel.WeaveClusterPayload
+			_ = json.Unmarshal([]byte(input), &p)
+			aliasOf := func(name string) string {
+				for _, e := range p.Entities {
+					if e.Name == name {
+						return e.Alias
+					}
+				}
+				return ""
+			}
+			cAlias := "C1"
+			for _, c := range p.Claims {
+				if len(c.Entities) >= 2 {
+					cAlias = c.Alias
+					break
+				}
+			}
+			eSM, eCoy := aliasOf("Speechmatics"), aliasOf("COYUME")
+			if eSM != "" && eCoy != "" {
+				return fmt.Sprintf(`{"relations":[{"from":"%s","to":"%s","relation":"funds_or_grants","label":"授额 2000 credits","validFrom":"2026-09-14","validTo":"2026-12-13","evidence":["%s"],"confidence":0.95}],"curations":[]}`, eSM, eCoy, cAlias)
+			}
+			return `{"relations":[],"curations":[]}`
+		}},
+	}
+	if err := weaveSvc.Process(ctx, *job); err != nil {
+		t.Fatalf("WeaveService.Process: %v", err)
+	}
+
+	// Verify graph_weaver_state watermark was saved and typed edge persisted.
+	var wovenCount int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM graph_weaver_state WHERE owner_id = $1`, string(scope.OwnerID)).Scan(&wovenCount); err != nil || wovenCount == 0 {
+		t.Fatalf("expected graph_weaver_state watermarks, got count=%d err=%v", wovenCount, err)
+	}
+	var validToStr string
+	err = s.Pool.QueryRow(ctx, `SELECT to_char(valid_to AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM entity_relations WHERE owner_id=$1 AND from_entity_id=$2 AND to_entity_id=$3 AND relation_type='funds_or_grants' AND origin='graph_weaver'`,
+		string(scope.OwnerID), string(speechmatics), string(coyume)).Scan(&validToStr)
+	if err != nil || validToStr != "2026-12-13" {
+		t.Fatalf("expected AI-woven funds_or_grants edge with valid_to=2026-12-13, got %q err=%v", validToStr, err)
+	}
+
+	// Enqueue & run AI Detective job with deterministic fake model.
+	var enqDet int
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var e error
+		enqDet, e = statestore.EnqueueGraphDetectiveTx(ctx, tx, scope.OwnerID, anchor, now)
+		return e
+	})
+	if err != nil || enqDet != 1 {
+		t.Fatalf("EnqueueGraphDetectiveTx = (%d, %v), want (1, nil)", enqDet, err)
+	}
+	detJob, err := s.Claim(ctx, time.Minute)
+	if err != nil || detJob == nil {
+		t.Fatalf("Claim detective job = (%+v, %v)", detJob, err)
+	}
+
+	detSvc := graphintel.DetectiveService{
+		Store: s.State,
+		Now:   func() time.Time { return now },
+		Generator: fakeGraphJobGen{reply: func(purpose, input string) string {
+			var env struct {
+				Candidates []graphintel.DetectiveCandidate `json:"candidates"`
+			}
+			_ = json.Unmarshal([]byte(input), &env)
+			if len(env.Candidates) == 0 {
+				return `{"insights":[]}`
+			}
+			c := env.Candidates[0]
+			return fmt.Sprintf(`{"insights":[{"candidate":"%s","title":"反复计划学习 Rust 却零落地","summary":"过去 42 天反复提及 6 次学习 Rust，但未记录任何已完成任务。","actionHint":"拆出 1 个 20 分钟最小起步动作或移入孵化池。","linkEntities":false,"confidence":0.91}]}`, c.Alias)
+		}},
+	}
+	if err := detSvc.Process(ctx, *detJob); err != nil {
+		t.Fatalf("DetectiveService.Process: %v", err)
+	}
+
+	insights, err := s.ListInsights(ctx, scope, "active")
+	if err != nil || len(insights) == 0 {
+		t.Fatalf("expected active detective insight, got len=%d err=%v", len(insights), err)
+	}
+
+	// Dismiss the insight and verify LoadDetectiveDataset permanently suppresses its dedupe_key.
+	dismissed, err := s.SubmitInsightFeedback(ctx, scope, insights[0].ID, "dismiss", "只是随口提提")
+	if err != nil || dismissed.State != "dismissed" {
+		t.Fatalf("SubmitInsightFeedback(dismiss) = (%+v, %v)", dismissed, err)
+	}
+	ds, err := s.LoadDetectiveDataset(ctx, scope.OwnerID, now)
+	if err != nil {
+		t.Fatalf("LoadDetectiveDataset: %v", err)
+	}
+	if !ds.DismissedKeys[dismissed.DedupeKey] {
+		t.Fatalf("expected dismissed dedupe_key %q to appear in DismissedKeys", dismissed.DedupeKey)
+	}
+}

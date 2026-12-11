@@ -20,6 +20,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 )
 
@@ -305,8 +306,9 @@ func TestPhase3G7ExistingStagesActualFinalSlotAndExhaustion(t *testing.T) {
 func TestEachLimitedStageKeepsItsContractCeiling(t *testing.T) {
 	phase3Finding(t, "S-P3-001")
 	// Phase 3 fixed seven ceilings. Phase 3.5 added topic projects at two calls
-	// in one hour, and phase 3.6 added the date review with its own ceiling.
-	expected := map[string]int{organize.Stage: 40, comparison.Stage: 40, comparison.EntityStage: 30, interpstore.EntityCandidatesStage: 6, handover.Stage: 2, phase3StageName(t, "project_handover"): 10, phase3StageName(t, "effort"): 10, workspacestore.TopicProjectStage: 2, statestore.DateTidyStage: statestore.DateTidyHourly}
+	// in one hour, phase 3.6 added date review, and Relational Knowledge Graph v2
+	// added incremental AI graph weaving (20/hr) and detective scans (4/hr).
+	expected := map[string]int{organize.Stage: 40, comparison.Stage: 40, comparison.EntityStage: 30, interpstore.EntityCandidatesStage: 6, handover.Stage: 2, phase3StageName(t, "project_handover"): 10, phase3StageName(t, "effort"): 10, workspacestore.TopicProjectStage: 2, statestore.DateTidyStage: statestore.DateTidyHourly, graphintel.WeaveStage: graphintel.WeaveHourlyCalls, graphintel.DetectiveStage: graphintel.DetectiveHourlyCalls}
 	if !reflect.DeepEqual(stagelimits.Hourly(), expected) {
 		t.Fatal("stage ceilings differ from contract", stagelimits.Hourly())
 	}

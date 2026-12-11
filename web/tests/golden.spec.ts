@@ -174,12 +174,12 @@ test('G8 完成即撤销：首页勾选、toast、回到原位', async ({ page }
 })
 
 test('G9 不丢话：模型真实超时后收到保存回执并能查原话', async ({ page }) => {
-  test.setTimeout(115000)
+  test.setTimeout(185000)
   const text = `超时也要保留这句原话-${Date.now()}`
-  await fixture(page, [{ kind: 'secretary', match: text, delay: 95000, content: '{}' }])
+  await fixture(page, [{ kind: 'secretary', match: text, delay: 155000, content: '{}' }])
   await input(page).fill(text)
   await input(page).press('Enter')
-  await expect(page.getByText('已记下原话；模型响应超时，稍后会自动整理', { exact: true })).toBeVisible({ timeout: 105000 })
+  await expect(page.getByText('已记下原话；模型响应超时，稍后会自动整理', { exact: true })).toBeVisible({ timeout: 170000 })
   await evidence(page, test.info(), 'captured')
   const state = await snapshot(page)
   const sourceID = state.candidates.find(c => c.text === text)!.source.sourceId

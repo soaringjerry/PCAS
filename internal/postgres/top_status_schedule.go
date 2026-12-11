@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) {
@@ -95,6 +96,84 @@ func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) 
 			},
 		}
 		for _, step := range steps {
+			var n int
+			err := kernel.BackgroundResultTx(ctx, s.Pool, owner, func(ctx context.Context, tx pgx.Tx) error {
+				var e error
+				n, e = step.run(ctx, tx)
+				return e
+			})
+			if err != nil {
+				if s.ScheduleYielded(ctx, owner, step.stage, err) {
+					continue
+				}
+				return count, err
+			}
+			count += n
+		}
+	}
+	return count, nil
+}
+
+// ScheduleGraphIntel schedules autonomous background AI graph weaving and
+// periodic criminological/behavioral detective scans separately from
+// ScheduleStatus so legacy handover-only evaluation harnesses never receive
+// unexpected graph-intelligence jobs.
+func (s *Store) ScheduleGraphIntel(ctx context.Context, now time.Time) (int, error) {
+	if now.IsZero() {
+		return 0, memory.ErrInvalid
+	}
+	if _, ok := s.TextModel(); !ok {
+		return 0, nil
+	}
+	count := 0
+	rows, err := s.Pool.Query(ctx, "SELECT owner_id::text FROM workspace_owners ORDER BY owner_id")
+	if err != nil {
+		return 0, err
+	}
+	owners := []memory.ID{}
+	for rows.Next() {
+		var owner memory.ID
+		if err := rows.Scan(&owner); err != nil {
+			rows.Close()
+			return count, err
+		}
+		owners = append(owners, owner)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return count, err
+	}
+	for _, owner := range owners {
+		var anchor memory.Ref
+		err := kernel.BackgroundResultTx(ctx, s.Pool, owner, func(ctx context.Context, tx pgx.Tx) error {
+			var e error
+			anchor, e = interpstore.SeedOrganizeGroupsTx(ctx, tx, owner)
+			return e
+		})
+		if err != nil {
+			if s.ScheduleYielded(ctx, owner, graphintel.WeaveStage, err) {
+				continue
+			}
+			return count, err
+		}
+		for _, step := range []struct {
+			stage string
+			run   func(context.Context, pgx.Tx) (int, error)
+		}{
+			{
+				stage: graphintel.WeaveStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueGraphWeaveTx(ctx, tx, owner, anchor, now)
+				},
+			},
+			{
+				stage: graphintel.DetectiveStage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueueGraphDetectiveTx(ctx, tx, owner, anchor, now)
+				},
+			},
+		} {
 			var n int
 			err := kernel.BackgroundResultTx(ctx, s.Pool, owner, func(ctx context.Context, tx pgx.Tx) error {
 				var e error

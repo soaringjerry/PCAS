@@ -13,6 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 	"github.com/soaringjerry/PCAS/internal/workspace/topicproject"
 )
@@ -56,6 +57,8 @@ var Responses = []Response{
 	{projecthandover.Stage, "Scheduled freshness check: project input changed", "Workspace", "Project handover specialist", jobKey + "; the stage names the project", func(db Store) worker.Handler { return ProjectHandover(db).Process }},
 	{effort.Stage, "Scheduled freshness check: a project has tasks without an estimate", "Workspace", "Effort specialist", jobKey + "; the stage names the project", func(db Store) worker.Handler { return Effort(db).Process }},
 	{topicproject.Stage, "Scheduled freshness check: a topic's evidence changed", "Workspace", "Project candidate specialist", jobKey + "; the stage names the topic, its input hash, and the project page", func(db Store) worker.Handler { return TopicProject(db).Process }},
+	{graphintel.WeaveStage, "Scheduled freshness check: unwoven knowledge graph entities exist", "Workspace", "Knowledge graph weaving specialist", jobKey + "; the stage names the rule version and batch", func(db Store) worker.Handler { return GraphWeave(db).Process }},
+	{graphintel.DetectiveStage, "Scheduled freshness check: periodic behavioral and link-analysis detective scan", "Workspace", "Knowledge graph detective specialist", jobKey + "; the stage names the scan batch", func(db Store) worker.Handler { return GraphDetective(db).Process }},
 }
 
 // Handlers gives the background worker one handler for each queue stage,

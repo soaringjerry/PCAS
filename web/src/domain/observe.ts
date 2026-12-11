@@ -260,6 +260,7 @@ export interface ToolTraceItem {
   round: number
   role?: string
   tool: string
+  reason?: string
   summary?: string
   query?: string
   count?: number

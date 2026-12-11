@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,7 @@ type ToolTrace struct {
 	Round           int    `json:"round"`
 	Role            string `json:"role,omitempty"`
 	Tool            string `json:"tool"`
+	Reason          string `json:"reason,omitempty"`
 	Summary         string `json:"summary,omitempty"`
 	Query           string `json:"query,omitempty"`
 	Count           int    `json:"count,omitempty"`
@@ -97,16 +99,47 @@ func webSearchToolDef() ToolDef {
 					"type":        "string",
 					"description": "Focused web search query for up-to-date information.",
 				},
+				"reason": map[string]any{
+					"type":        "string",
+					"description": "必填备注（10-30字）：简短说明为何必须进行本步联网检索（例如：查证最新公开政策或价格）。",
+				},
 			},
-			"required": []string{"query"},
+			"required": []string{"query", "reason"},
 		},
 	}
+}
+
+var toolReasonUUIDRe = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+func extractToolReason(args json.RawMessage) string {
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	if len(args) == 0 || json.Unmarshal(args, &parsed) != nil {
+		return ""
+	}
+	cleaned := strings.TrimSpace(strings.Join(strings.Fields(toolReasonUUIDRe.ReplaceAllString(parsed.Reason, "（标识已隐藏）")), " "))
+	if cleaned == "" {
+		return ""
+	}
+	return truncateRunes(cleaned, 120)
 }
 
 func normalizeToolCallKey(name string, args json.RawMessage) string {
 	trimmed := bytes.TrimSpace(args)
 	if len(trimmed) == 0 {
 		return name + ":{}"
+	}
+	// Strip the explanatory "reason" note before deduplication so rewording the
+	// note cannot bypass the duplicate-call breaker for identical parameters.
+	dec := json.NewDecoder(bytes.NewReader(trimmed))
+	dec.UseNumber()
+	var obj map[string]any
+	if dec.Decode(&obj) == nil && obj != nil {
+		delete(obj, "reason")
+		if encoded, err := json.Marshal(obj); err == nil {
+			return name + ":" + string(encoded)
+		}
 	}
 	var compact bytes.Buffer
 	if json.Compact(&compact, trimmed) == nil {
@@ -271,10 +304,11 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 	pending := make([]ToolTrace, len(calls))
 	for i, c := range calls {
 		pending[i] = ToolTrace{
-			Round: round + 1,
-			Role:  inferRoleFromToolName(c.Name),
-			Tool:  c.Name,
-			Query: extractPreviewQuery(c.Arguments),
+			Round:  round + 1,
+			Role:   inferRoleFromToolName(c.Name),
+			Tool:   c.Name,
+			Reason: extractToolReason(c.Arguments),
+			Query:  extractPreviewQuery(c.Arguments),
 		}
 	}
 	if rt.onProgress != nil {
@@ -307,6 +341,7 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 				Round:   round + 1,
 				Role:    inferRoleFromToolName(c.Name),
 				Tool:    c.Name,
+				Reason:  extractToolReason(c.Arguments),
 				Query:   extractPreviewQuery(c.Arguments),
 				Summary: "跳过重复查询",
 			}
@@ -331,6 +366,9 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 			}
 			if tr.Role == "" {
 				tr.Role = inferRoleFromToolName(call.Name)
+			}
+			if tr.Reason == "" {
+				tr.Reason = extractToolReason(call.Arguments)
 			}
 			if tr.StartedOffsetMS == 0 {
 				tr.StartedOffsetMS = offsetMS

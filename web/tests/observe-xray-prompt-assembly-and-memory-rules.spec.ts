@@ -859,6 +859,7 @@ test('Trace Workbench shows concrete tool errorDetail and distinguishes local lo
                 round: 1,
                 role: 'shopkeeper',
                 tool: 'shopkeeper_inspect',
+                reason: '调取 P4 项目最新交接结论与文档卡点',
                 query: 'P4',
                 durationMs: 3,
                 error: 'read_failed',
@@ -885,22 +886,31 @@ test('Trace Workbench shows concrete tool errorDetail and distinguishes local lo
 
   await page.goto(`/observe/trace?call=${callId}&usage=usage-err&date=${DAY}`)
 
-  // 1. Left Call Tree shows distinct short tags ("查库" vs "子AI") under answer node.
+  // 1. Left Call Tree shows distinct short tags ("查库" vs "子AI") and concise tool call reason under answer node.
   const toolsList = page.getByLabel('多轮工具调用')
   await expect(toolsList).toContainText('查库')
   await expect(toolsList).toContainText('子AI')
+  await expect(toolsList).toContainText('原因：调取 P4 项目最新交接结论与文档卡点')
 
-  // 2. Tools layer auto-expands because of the error and displays the real errorDetail + local vs subagent summary!
+  // 2. Tools layer auto-expands because of the error and displays reason notes + real errorDetail + local vs subagent summary!
   const toolsLayer = page.locator('#obs-layer-tools-runtime')
   await expect(toolsLayer).toContainText('1 次本地查库 + 1 次 AI 子助手')
+  await expect(toolsLayer).toContainText('原因备注：调取 P4 项目最新交接结论与文档卡点')
+  await expect(toolsLayer).toContainText('原因备注：（未填写）')
   await expect(toolsLayer).toContainText('读取失败（read_failed） — ERROR: column "updated_at" does not exist (SQLSTATE 42703)')
 
-  // 3. Evidence tab displays explicit tool kind badges AND dedicated errorDetail box!
+  // 3. Evidence tab displays explicit tool kind badges, reason notes (including graceful missing-reason tag), AND dedicated errorDetail box!
   await page.getByRole('tab', { name: /依据/ }).click()
   const roundSection = page.getByLabel('多轮思考与工具查证')
   await expect(roundSection).toContainText('本地查库工具 · 无独立模型')
   await expect(roundSection).toContainText('AI 子助手 · 独立模型')
+  await expect(roundSection).toContainText('调取 P4 项目最新交接结论与文档卡点')
+  await expect(roundSection).toContainText('模型未填写原因')
   await expect(roundSection).toContainText('具体报错：ERROR: column "updated_at" does not exist (SQLSTATE 42703)')
+
+  // 4. Mobile 390px layout check on Trace Workbench with tool reason notes: zero horizontal overflow!
+  await page.setViewportSize({ width: 390, height: 844 })
+  await noSidewaysScroll(page)
 
   expect(errors).toEqual([])
 })

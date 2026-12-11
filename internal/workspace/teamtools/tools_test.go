@@ -759,3 +759,109 @@ func TestToolTracePreservesConcreteErrorDetailAndMasksUUIDs(t *testing.T) {
 		t.Fatalf("expected project_not_found with detail, got %+v", missingTr)
 	}
 }
+
+func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.T) {
+	owner := memory.NewID()
+	projID := string(memory.NewID())
+	srcID := string(memory.NewID())
+	fs := &fakeToolsStore{
+		memories: []workspace.Memory{{ID: string(memory.NewID()), Version: 1, Text: "2025 年 7 月乘亚航赴吉隆坡"}},
+		searchSrc: []SourceDetail{{
+			ID:         srcID,
+			Version:    1,
+			Connector:  "gmail",
+			Title:      "AirAsia Itinerary",
+			Body:       "Flight D7 223 SYD-KUL",
+			RecordedAt: time.Now().UTC(),
+		}},
+		projectErr: errors.New("db temporarily busy"),
+	}
+	var prepared []modelcall.Request
+	gw := modelcall.New(&stubProviders{}, &stubAccounting{}, &stubResults{}, &stubJournal{onPrepare: func(r modelcall.Request) {
+		prepared = append(prepared, r)
+	}})
+	sess := NewSession(SessionConfig{
+		Deps: Dependencies{
+			Store:     fs,
+			Gateway:   gw,
+			WebSearch: func(context.Context, string, int) ([]ai.SearchHit, error) { return nil, nil },
+			HasWeb:    func() bool { return true },
+		},
+		Scope:          memory.Scope{OwnerID: owner, PrincipalID: "secretary", IsOwner: true},
+		Agent:          workspace.Agent{ID: "secretary"},
+		Projects:       []workspace.Item{{ID: projID, Kind: "project", Title: "PCAS"}},
+		AllowWebSearch: true,
+		AllowConsult:   true,
+	})
+
+	// 1. Every exposed team tool schema must declare & require "reason".
+	defs := sess.Tools()
+	if len(defs) != 13 {
+		t.Fatalf("expected 13 team tools with web search + consult enabled, got %d", len(defs))
+	}
+	for _, d := range defs {
+		props, _ := d.Parameters["properties"].(map[string]any)
+		if _, hasProp := props["reason"]; !hasProp {
+			t.Fatalf("tool %s missing reason property in schema", d.Name)
+		}
+		req, _ := d.Parameters["required"].([]string)
+		found := false
+		for _, r := range req {
+			if r == "reason" {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Fatalf("tool %s missing reason in required list: %+v", d.Name, req)
+		}
+	}
+
+	// 2. Reason is preserved & UUID-masked even on failed tools and copied into TeamStep.
+	_, failTr := sess.Execute(context.Background(), ai.ToolCall{
+		Name:      "shopkeeper_inspect",
+		Arguments: json.RawMessage(`{"project":"P1","reason":"核对项目 ` + projID + ` 交接卡点"}`),
+	})
+	if failTr.Error != "read_failed" {
+		t.Fatalf("expected read_failed, got %+v", failTr)
+	}
+	if !strings.Contains(failTr.Reason, "核对项目") || strings.Contains(failTr.Reason, projID) {
+		t.Fatalf("expected UUID-masked reason on failed trace, got %q", failTr.Reason)
+	}
+	_, steps := BuildTeamSummary([]ai.ToolTrace{failTr})
+	if len(steps) != 1 || steps[0].Reason != failTr.Reason {
+		t.Fatalf("expected BuildTeamSummary to preserve Reason, got %+v", steps)
+	}
+
+	// 3. Sub-agent invocations forward reason into specialist prompt and audit payload.
+	execCtx := modelcall.WithExecution(context.Background(), modelcall.Request{
+		OwnerID:         owner,
+		ExecutionID:     memory.NewID(),
+		RootExecutionID: memory.NewID(),
+		Function:        "secretary",
+		Policy:          modelcall.InteractivePolicy{Kind: "secretary"},
+	})
+	_, drTr := sess.Execute(execCtx, ai.ToolCall{
+		Name:      "archivist_deep_research",
+		Arguments: json.RawMessage(`{"question":"亚航行程","queries":["AirAsia"],"reason":"跨多封邮件汇总全部亚航航段"}`),
+	})
+	if drTr.Error != "" || drTr.Reason != "跨多封邮件汇总全部亚航航段" {
+		t.Fatalf("unexpected deep research trace: %+v", drTr)
+	}
+	_, csTr := sess.Execute(execCtx, ai.ToolCall{
+		Name:      "consult_specialist",
+		Arguments: json.RawMessage(`{"role":"butler","question":"下周安排建议","reason":"请度支结合日常习惯评估排期"}`),
+	})
+	if csTr.Error != "" || csTr.Reason != "请度支结合日常习惯评估排期" {
+		t.Fatalf("unexpected consult trace: %+v", csTr)
+	}
+	if len(prepared) != 2 {
+		t.Fatalf("expected 2 specialist gateway calls, got %d", len(prepared))
+	}
+	if !strings.Contains(prepared[0].ModelInput, "跨多封邮件汇总全部亚航航段") || !strings.Contains(string(prepared[0].Prompt), "跨多封邮件汇总全部亚航航段") {
+		t.Fatalf("deep research specialist request missing reason: input=%s prompt=%s", prepared[0].ModelInput, string(prepared[0].Prompt))
+	}
+	if !strings.Contains(prepared[1].ModelInput, "请度支结合日常习惯评估排期") || !strings.Contains(string(prepared[1].Prompt), "请度支结合日常习惯评估排期") {
+		t.Fatalf("consult specialist request missing reason: input=%s prompt=%s", prepared[1].ModelInput, string(prepared[1].Prompt))
+	}
+}

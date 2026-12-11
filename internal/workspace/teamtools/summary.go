@@ -127,6 +127,7 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 			Role:        tr.Role,
 			RoleName:    roleName,
 			Tool:        tr.Tool,
+			Reason:      tr.Reason,
 			Summary:     tr.Summary,
 			Count:       tr.Count,
 			DurationMS:  tr.DurationMS,

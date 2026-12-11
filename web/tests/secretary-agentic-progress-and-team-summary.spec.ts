@@ -67,8 +67,8 @@ test('Secretary shows live first-round tool progress, multi-bubble replies, and 
             bubbles: ['刚帮你查到了！你的新玩具配件昨天已发出。', '承运商是 DHL，运单号 5093591156。'],
             teamSummary: '🤝 本轮协作：司卷翻看了 2 份原文 · 驿使实时查了 Gmail（新入库 1 封）',
             teamSteps: [
-              { round: 1, role: 'archivist', roleName: '司卷', tool: 'archivist_read_evidence', summary: '翻看 2 份原文', durationMs: 92 },
-              { round: 1, role: 'scout', roleName: '驿使', tool: 'scout_check_gmail', summary: '实时查了 Gmail（新入库 1 封）', durationMs: 410 },
+              { round: 1, role: 'archivist', roleName: '司卷', tool: 'archivist_read_evidence', reason: '核对原始订单邮件里的商品明细与运单号', summary: '翻看 2 份原文', durationMs: 92 },
+              { round: 1, role: 'scout', roleName: '驿使', tool: 'scout_check_gmail', reason: '本地未命中新邮件，实时只读查近14天Gmail', summary: '实时查了 Gmail（新入库 1 封）', durationMs: 410 },
             ],
             cards: [],
             receipts: [],
@@ -107,6 +107,8 @@ test('Secretary shows live first-round tool progress, multi-bubble replies, and 
   await summary.click()
   await expect(page.locator('.sec-team-steps')).toBeVisible()
   await expect(page.locator('.sec-team-steps')).toContainText('司卷')
+  await expect(page.locator('.sec-team-steps')).toContainText('原因：核对原始订单邮件里的商品明细与运单号')
   await expect(page.locator('.sec-team-steps')).toContainText('驿使')
+  await expect(page.locator('.sec-team-steps')).toContainText('原因：本地未命中新邮件，实时只读查近14天Gmail')
   await expect(page.getByRole('link', { name: /去观测台查看完整调用轨迹/ })).toBeVisible()
 })

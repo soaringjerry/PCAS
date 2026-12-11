@@ -98,16 +98,34 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 	case "consult_specialist":
 		out, tr = s.execConsultSpecialist(ctx, call.Arguments)
 	default:
-		return marshalToolJSON(map[string]any{"error": "unsupported tool"}), ai.ToolTrace{
+		out = marshalToolJSON(map[string]any{"error": "unsupported tool"})
+		tr = ai.ToolTrace{
 			Tool:        call.Name,
 			Error:       "unsupported_tool",
 			ErrorDetail: "未注册的工具名：" + clipRunes(call.Name, 64),
 		}
 	}
+	if tr.Reason == "" {
+		tr.Reason = extractCallReason(call.Arguments)
+	}
 	if tr.Error == "" && strings.TrimSpace(out) != "" {
 		s.recordFinding(tr, out)
 	}
 	return out, tr
+}
+
+func extractCallReason(rawArgs json.RawMessage) string {
+	var parsed struct {
+		Reason string `json:"reason"`
+	}
+	if len(rawArgs) == 0 || json.Unmarshal(rawArgs, &parsed) != nil {
+		return ""
+	}
+	cleaned := strings.TrimSpace(strings.Join(strings.Fields(hideUUIDs(parsed.Reason)), " "))
+	if cleaned == "" {
+		return ""
+	}
+	return clipRunes(cleaned, 120)
 }
 
 func formatToolErrorDetail(err error) string {

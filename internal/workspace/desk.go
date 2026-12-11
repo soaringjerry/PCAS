@@ -43,6 +43,7 @@ type TeamStep struct {
 	Role        string `json:"role,omitempty"`
 	RoleName    string `json:"roleName,omitempty"`
 	Tool        string `json:"tool"`
+	Reason      string `json:"reason,omitempty"`
 	Summary     string `json:"summary,omitempty"`
 	Count       int    `json:"count,omitempty"`
 	DurationMS  int64  `json:"durationMs,omitempty"`

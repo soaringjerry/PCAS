@@ -574,3 +574,154 @@ func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 		t.Fatalf("expected cumulative tool byte cap to stop offering tools on round 3")
 	}
 }
+
+func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T) {
+	// Builtin web_search schema always requires reason alongside query.
+	wsDef := webSearchToolDef()
+	reqFields, _ := wsDef.Parameters["required"].([]string)
+	hasReasonReq := false
+	for _, f := range reqFields {
+		if f == "reason" {
+			hasReasonReq = true
+		}
+	}
+	if !hasReasonReq {
+		t.Fatalf("expected web_search tool schema to require reason, got %+v", wsDef.Parameters)
+	}
+
+	// Dedup key must ignore reason wording and key order so rephrasing reason cannot bypass duplicate protection.
+	k1 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"AirAsia","limit":10,"reason":"首次检索"}`))
+	k2 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"reason":"换个理由再搜一次","limit":10,"query":"AirAsia"}`))
+	k3 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"AirAsia","limit":10}`))
+	if k1 != k2 || k1 != k3 {
+		t.Fatalf("expected identical dedup keys ignoring reason, got k1=%q k2=%q k3=%q", k1, k2, k3)
+	}
+
+	var roundNum atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cur := roundNum.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		switch cur {
+		case 1:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role": "assistant",
+						"tool_calls": []map[string]any{
+							{
+								"id":   "c1",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "archivist_search_memories",
+									"arguments": `{"query":"AirAsia","reason":"核对用户历史亚航记录 550e8400-e29b-41d4-a716-446655440000"}`,
+								},
+							},
+							{
+								"id":   "c2",
+								"type": "function",
+								"function": map[string]any{
+									"name":      "butler_check_context",
+									"arguments": `{}`,
+								},
+							},
+						},
+					},
+				}},
+			})
+		case 2:
+			// Repeat same archivist_search_memories query with a different reason wording -> must be deduped!
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "tool_calls",
+					"message": map[string]any{
+						"role": "assistant",
+						"tool_calls": []map[string]any{{
+							"id":   "c3",
+							"type": "function",
+							"function": map[string]any{
+								"name":      "archivist_search_memories",
+								"arguments": `{"query":"AirAsia","reason":"换个理由再查一遍"}`,
+							},
+						}},
+					},
+				}},
+			})
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"choices": []map[string]any{{
+					"finish_reason": "stop",
+					"message":       map[string]any{"role": "assistant", "content": "已整理完毕。"},
+				}},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	reg := &Registry{
+		HTTP: srv.Client(),
+		Config: Configuration{
+			Providers: []Provider{{
+				ID:       "oai",
+				Protocol: "openai",
+				BaseURL:  srv.URL,
+				Model:    "gpt-test",
+				CostMode: "free",
+			}},
+		},
+	}
+	var searchExecCount atomic.Int32
+	var contextExecCount atomic.Int32
+	var callingReasons []string
+	var progMu sync.Mutex
+
+	p, _ := reg.Get("oai")
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查亚航", GenerationMode{
+		MaxRounds: 5,
+		Tools: []ToolDef{
+			{Name: "archivist_search_memories", Description: "search"},
+			{Name: "butler_check_context", Description: "context"},
+		},
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			if call.Name == "archivist_search_memories" {
+				searchExecCount.Add(1)
+				return `{"count":1}`, ToolTrace{Role: "archivist", Tool: call.Name, Summary: "检出 1 条", Count: 1}
+			}
+			contextExecCount.Add(1)
+			return `{"signals":0}`, ToolTrace{Role: "butler", Tool: call.Name, Summary: "查看现场"}
+		},
+		OnProgress: func(ev ToolProgress) {
+			if ev.Phase == "calling" {
+				progMu.Lock()
+				for _, c := range ev.Calls {
+					callingReasons = append(callingReasons, c.Reason)
+				}
+				progMu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatalf("GenerateProvider failed: %v", err)
+	}
+	if searchExecCount.Load() != 1 {
+		t.Fatalf("expected duplicate search with different reason to execute once, got %d", searchExecCount.Load())
+	}
+	if contextExecCount.Load() != 1 {
+		t.Fatalf("expected omitted reason to remain soft-enforced (not blocked), got contextExecCount=%d", contextExecCount.Load())
+	}
+	if len(res.ToolTraces) != 3 {
+		t.Fatalf("expected 3 tool traces (2 executed + 1 dup skipped), got %+v", res.ToolTraces)
+	}
+	if !strings.Contains(res.ToolTraces[0].Reason, "核对用户历史亚航记录") || strings.Contains(res.ToolTraces[0].Reason, "550e8400") {
+		t.Fatalf("expected sanitized reason without raw UUID, got %q", res.ToolTraces[0].Reason)
+	}
+	if res.ToolTraces[1].Reason != "" {
+		t.Fatalf("expected empty reason when omitted, got %q", res.ToolTraces[1].Reason)
+	}
+	if res.ToolTraces[2].Summary != "跳过重复查询" || res.ToolTraces[2].Reason != "换个理由再查一遍" {
+		t.Fatalf("expected duplicate trace to preserve reason note, got %+v", res.ToolTraces[2])
+	}
+	if len(callingReasons) < 1 || !strings.Contains(callingReasons[0], "核对用户历史亚航记录") {
+		t.Fatalf("expected calling progress to include reason, got %+v", callingReasons)
+	}
+}

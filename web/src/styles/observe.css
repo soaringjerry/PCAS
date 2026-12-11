@@ -1055,10 +1055,11 @@
 
 .obs-tree-tool {
   display: flex;
-  align-items: center;
-  gap: 5px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
   width: 100%;
-  padding: 4px 8px;
+  padding: 5px 8px;
   border: 0;
   border-radius: 6px;
   background: var(--elevated-2);
@@ -1067,6 +1068,26 @@
   text-align: left;
   cursor: pointer;
   transition: background 120ms ease;
+}
+.obs-tree-tool-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  width: 100%;
+}
+.obs-tree-tool-reason {
+  display: block;
+  padding-left: 14px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--label-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.obs-tree-tool.error .obs-tree-tool-reason {
+  color: color-mix(in srgb, var(--red) 82%, var(--label-2));
 }
 .obs-tree-tool:hover {
   background: var(--sep);
@@ -1625,6 +1646,32 @@
 }
 .obs-tool-line.error {
   color: var(--red);
+}
+.obs-tool-reason {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  color: var(--label-2);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  word-break: break-word;
+}
+.obs-tool-reason.missing {
+  background: transparent;
+  border-style: dashed;
+  color: var(--label-3);
+}
+.obs-tool-reason-label {
+  flex-shrink: 0;
+  font-weight: 600;
+  color: var(--label);
+}
+.obs-tool-reason.missing .obs-tool-reason-label {
+  color: var(--label-3);
 }
 .obs-tool-error-detail {
   padding: 6px 10px;

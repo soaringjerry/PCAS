@@ -60,6 +60,7 @@ export interface TeamStep {
   role?: string
   roleName?: string
   tool: string
+  reason?: string
   summary?: string
   count?: number
   durationMs?: number

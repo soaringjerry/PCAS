@@ -581,12 +581,12 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 			}
 			edges = append(edges, row)
 		}
-		// Surface active detective insights touching the focused entity so the secretary can act proactively.
+		// Surface active detective insights touching the focused entity (matched by exact key/ID, never ambiguous name).
 		var focusInsights []map[string]any
 		if allIns, iErr := inv.ListGraphInsights(ctx, s.cfg.Scope, "active"); iErr == nil {
-			lowCenter := strings.ToLower(strings.TrimSpace(sub.CenterName))
 			for _, ins := range allIns {
-				if strings.ToLower(strings.TrimSpace(ins.EntityName)) == lowCenter || strings.ToLower(strings.TrimSpace(ins.SecondaryEntityName)) == lowCenter {
+				if (ins.EntityKey != "" && ins.EntityKey == sub.CenterKey) ||
+					(ins.SecondaryEntityKey != "" && ins.SecondaryEntityKey == sub.CenterKey) {
 					focusInsights = append(focusInsights, map[string]any{
 						"kind":       ins.KindLabel,
 						"title":      ins.Title,

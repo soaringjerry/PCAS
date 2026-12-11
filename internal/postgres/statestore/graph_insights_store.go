@@ -43,13 +43,23 @@ WHERE p.owner_id = $1
   )
   AND NOT (
     $2 = '' AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.entity_id IS NOT NULL
-    AND EXISTS (
-      SELECT 1 FROM claim_mentions cm
-      JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-      JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
-      WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
-        AND r.state = 'active' AND rv.state = 'active'
-        AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+    AND (
+      EXISTS (
+        SELECT 1 FROM claim_mentions cm
+        JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+        JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+        WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
+          AND r.state = 'active' AND rv.state = 'active'
+          AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+      )
+      OR EXISTS (
+        SELECT 1 FROM claim_revisions c
+        JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+        JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+        WHERE c.owner_id = p.owner_id AND c.subject_id = p.entity_id
+          AND r.state = 'active' AND rv.state = 'active'
+          AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+      )
     )
   )
 ORDER BY (p.state = 'active') DESC, p.confidence DESC, p.updated_at DESC
@@ -209,7 +219,7 @@ WHERE owner_id = $1
 			"toState":   targetState,
 			"dedupeKey": dedupeKey,
 		}})
-		if _, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes) VALUES ($1, $2, 'command', $3, $4)`,
+		if _, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes, expired_at) VALUES ($1, $2, 'command', $3, $4, now())`,
 			ownerStr, string(memory.NewID()), graphintel.FormatInsightFeedbackAction(title, targetState), changesJSON); err != nil {
 			return err
 		}
@@ -249,7 +259,8 @@ func (s *State) PromoteInsightToTask(ctx context.Context, scope memory.Scope, in
 		if err := tx.QueryRow(ctx, `
 SELECT title, action_text, trigger_json::text, coalesce(action_item_id::text, '')
 FROM memory_patterns
-WHERE owner_id = $1 AND id = $2::uuid`, ownerStr, insightID).Scan(&title, &actionText, &trigRaw, &existingItem); err != nil {
+WHERE owner_id = $1 AND id = $2::uuid
+FOR UPDATE`, ownerStr, insightID).Scan(&title, &actionText, &trigRaw, &existingItem); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return memory.ErrNotFound
 			}
@@ -300,7 +311,7 @@ WHERE owner_id = $1 AND id = $2::uuid`, ownerStr, insightID, itemID); err != nil
 			"insightId": insightID,
 			"itemId":    itemID,
 		}})
-		_, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes) VALUES ($1, $2, 'command', $3, $4)`,
+		_, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes, expired_at) VALUES ($1, $2, 'command', $3, $4, now())`,
 			ownerStr, string(memory.NewID()), graphintel.FormatInsightTaskAction(taskTitle), changesJSON)
 		return err
 	})
@@ -330,15 +341,24 @@ func (s *State) CorrectGraphRelation(ctx context.Context, scope memory.Scope, ed
 	act := strings.ToLower(strings.TrimSpace(action))
 
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		var fromID, toID, curRel, curLabel string
+		var fromID, toID, curRel, curLabel, fromKind, toKind string
+		var undoneAt *time.Time
 		if err := tx.QueryRow(ctx, `
-SELECT from_entity_id::text, to_entity_id::text, relation_type, label
-FROM entity_relations
-WHERE owner_id = $1 AND id = $2::uuid`, ownerStr, edgeID).Scan(&fromID, &toID, &curRel, &curLabel); err != nil {
+SELECT er.from_entity_id::text, er.to_entity_id::text, er.relation_type, er.label, er.undone_at,
+  coalesce(ev1.entity_type, ''), coalesce(ev2.entity_type, '')
+FROM entity_relations er
+LEFT JOIN memory_records r1 ON (r1.owner_id, r1.id) = (er.owner_id, er.from_entity_id) AND r1.state = 'active'
+LEFT JOIN entity_versions ev1 ON r1.id IS NOT NULL AND (ev1.owner_id, ev1.entity_id, ev1.version) = (r1.owner_id, r1.id, r1.version)
+LEFT JOIN memory_records r2 ON (r2.owner_id, r2.id) = (er.owner_id, er.to_entity_id) AND r2.state = 'active'
+LEFT JOIN entity_versions ev2 ON r2.id IS NOT NULL AND (ev2.owner_id, ev2.entity_id, ev2.version) = (r2.owner_id, r2.id, r2.version)
+WHERE er.owner_id = $1 AND er.id = $2::uuid`, ownerStr, edgeID).Scan(&fromID, &toID, &curRel, &curLabel, &undoneAt, &fromKind, &toKind); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return memory.ErrNotFound
 			}
 			return err
+		}
+		if undoneAt != nil && act != "delete" && act != "undo" && act != "reject" {
+			return memory.ErrNotFound
 		}
 		switch act {
 		case "delete", "undo", "reject":
@@ -363,6 +383,9 @@ WHERE owner_id = $1 AND id = $2::uuid AND undone_at IS NULL`, ownerStr, edgeID);
 					return memory.ErrInvalid
 				}
 				nextRel = p
+			}
+			if fromKind != "" && toKind != "" && !graphintel.ValidPredicateSignature(fromKind, toKind, nextRel) {
+				return memory.ErrInvalid
 			}
 			nextLabel := strings.TrimSpace(label)
 			if nextLabel == "" {
@@ -399,6 +422,9 @@ WHERE owner_id = $1 AND id = $2::uuid AND undone_at IS NULL`, ownerStr, edgeID, 
 				}
 			}
 		case "reverse":
+			if fromKind != "" && toKind != "" && !graphintel.ValidPredicateSignature(toKind, fromKind, curRel) {
+				return memory.ErrInvalid
+			}
 			if _, err := tx.Exec(ctx, `UPDATE entity_relations SET undone_at = now(), updated_at = now() WHERE owner_id = $1 AND id = $2::uuid`, ownerStr, edgeID); err != nil {
 				return err
 			}
@@ -422,7 +448,7 @@ ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type) DO UPDATE SE
 			"kind":   "graph_relation_" + act,
 			"edgeId": edgeID,
 		}})
-		_, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes) VALUES ($1, $2, 'command', $3, $4)`,
+		_, err := tx.Exec(ctx, `INSERT INTO action_log (owner_id, id, source, summary, changes, expired_at) VALUES ($1, $2, 'command', $3, $4, now())`,
 			ownerStr, string(memory.NewID()), graphintel.FormatRelationCorrectionAction(act), changesJSON)
 		return err
 	})

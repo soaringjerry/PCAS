@@ -52,6 +52,8 @@ SELECT
   coalesce((SELECT max(woven_at)::text || ':' || count(*)::text FROM graph_weaver_state WHERE owner_id = $1), '0') || '|' ||
   coalesce((SELECT max(updated_at)::text || ':' || count(*) FILTER (WHERE state='pending')::text || ':' || count(*)::text FROM entity_curation_proposals WHERE owner_id = $1), '0') || '|' ||
   coalesce((SELECT max(updated_at)::text || ':' || count(*)::text FROM work_items WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT count(*)::text || ':' || count(*) FILTER (WHERE undone_at IS NULL)::text FROM entity_merges WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text FROM owner_situation WHERE owner_id = $1), '0') || '|' ||
   coalesce((SELECT revision::text FROM workspace_owners WHERE owner_id = $1), '0')`, owner).Scan(&ver)
 	return ver, err
 }
@@ -349,9 +351,18 @@ links AS (
     ev.name, '' AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
-  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version) AND cm.role = 'place'
+  JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
   JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE cm.role = 'place' OR ev.entity_type = 'place'
+  UNION
+  SELECT c.claim_id, 'place:' || er.id::text AS key, 'place' AS kind, er.id::text AS entity_id,
+    ev.name, '' AS work_item_id,
+    coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
+  FROM current_claims c
+  JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
+  WHERE c.subject_id IS NOT NULL AND ev.entity_type = 'place'
 )
 SELECT l.claim_id::text, l.key, l.kind, l.entity_id, l.name, l.work_item_id, l.hidden, l.ts,
   coalesce(cs.conv_key, ''), coalesce(cs.connector, '')

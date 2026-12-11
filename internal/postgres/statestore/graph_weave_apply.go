@@ -172,6 +172,14 @@ func (s *State) FinishEmptyWeaveJob(ctx context.Context, job worker.Job) error {
 		if err := kernel.LockJob(ctx, tx, job); err != nil {
 			return err
 		}
+		// Advance watermarks for already-checked entities whose claim updated_at bumped without changing
+		// their content hash so EnqueueGraphWeaveTx does not re-queue empty no-op jobs every 3 minutes.
+		if _, err := tx.Exec(ctx, `
+UPDATE graph_weaver_state
+SET woven_at = now(), rule_version = GREATEST(rule_version, $2)
+WHERE owner_id = $1`, string(job.OwnerID), graphintel.WeaveRuleVersion); err != nil {
+			return err
+		}
 		return kernel.Acknowledge(ctx, tx, job)
 	})
 }

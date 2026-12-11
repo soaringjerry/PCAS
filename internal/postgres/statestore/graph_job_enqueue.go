@@ -51,7 +51,7 @@ WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired
 	}
 
 	// Match seed-selection criteria strictly: require at least one active graph entity that
-	// (a) shares an active claim with at least one other active graph entity (so weaving can form edges), and
+	// (a) shares an active claim (with 2..20 graph entities) with at least one other active graph entity, and
 	// (b) has never been woven at this rule_version OR has newer claim activity since its last weave.
 	var weavable bool
 	if err := tx.QueryRow(ctx, `
@@ -65,21 +65,25 @@ WITH active_ents AS (
     AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
 ),
 ent_claims AS (
-  SELECT cm.entity_id, cr.id AS claim_id, cr.updated_at
+  SELECT DISTINCT cm.entity_id, cr.id AS claim_id, cr.updated_at
   FROM claim_mentions cm
   JOIN active_ents ae ON ae.id = cm.entity_id
   JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
-  WHERE cm.owner_id = $1 AND cr.state = 'active' AND cl.retired = ''
+  WHERE cm.owner_id = $1 AND cr.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+),
+eligible_claims AS (
+  SELECT claim_id
+  FROM ent_claims
+  GROUP BY claim_id
+  HAVING count(*) BETWEEN 2 AND 20
 ),
 co_ents AS (
-  SELECT a.entity_id, max(a.updated_at) AS latest_claim_at
-  FROM ent_claims a
-  WHERE EXISTS (
-    SELECT 1 FROM ent_claims b
-    WHERE b.claim_id = a.claim_id AND b.entity_id <> a.entity_id
-  )
-  GROUP BY a.entity_id
+  SELECT ec.entity_id, max(ec.updated_at) AS latest_claim_at
+  FROM ent_claims ec
+  JOIN eligible_claims el ON el.claim_id = ec.claim_id
+  GROUP BY ec.entity_id
 )
 SELECT EXISTS(
   SELECT 1

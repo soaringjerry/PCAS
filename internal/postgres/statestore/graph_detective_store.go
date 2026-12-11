@@ -33,8 +33,8 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 		ds.Nodes = snap.topoNodes
 		ds.Edges = snap.allEdges
 
-		// Dismissed dedupe keys & historical per-kind feedback stats for Beta prior calibration.
-		dRows, err := tx.Query(ctx, `SELECT kind, state, dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state IN ('confirmed', 'dismissed')`, ownerStr)
+		// Suppressed dedupe keys (dismissed, confirmed, resolved) & per-kind feedback stats for Beta prior calibration.
+		dRows, err := tx.Query(ctx, `SELECT kind, state, dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state IN ('confirmed', 'dismissed', 'resolved')`, ownerStr)
 		if err != nil {
 			return err
 		}
@@ -44,13 +44,14 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 				dRows.Close()
 				return err
 			}
+			if dk != "" {
+				ds.DismissedKeys[dk] = true
+			}
 			fb := ds.KindFeedback[kind]
-			if st == "dismissed" {
+			switch st {
+			case "dismissed":
 				fb.Dismissed++
-				if dk != "" {
-					ds.DismissedKeys[dk] = true
-				}
-			} else if st == "confirmed" {
+			case "confirmed":
 				fb.Confirmed++
 			}
 			ds.KindFeedback[kind] = fb
@@ -278,19 +279,32 @@ LIMIT 12`, ownerStr)
 }
 
 func saveDetectiveTx(ctx context.Context, tx pgx.Tx, ownerStr string, items []graphintel.VerifiedInsight) (saved int, linked int, err error) {
-	// Auto-resolve stale silence_cliff insights whose primary entity received newer active claims.
-	_, _ = tx.Exec(ctx, `
+	// Auto-resolve stale silence_cliff insights whose primary entity received newer active claims
+	// (either via claim_mentions or claim_revisions.subject_id). Never swallow errors inside a PG tx.
+	if _, err = tx.Exec(ctx, `
 UPDATE memory_patterns p
 SET state = 'resolved', resolved_at = now(), resolved_reason = 'new_entity_activity', updated_at = now()
 WHERE p.owner_id = $1 AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.entity_id IS NOT NULL
-  AND EXISTS (
-    SELECT 1 FROM claim_mentions cm
-    JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-    JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
-    WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
-      AND r.state = 'active' AND rv.state = 'active'
-      AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
-  )`, ownerStr)
+  AND (
+    EXISTS (
+      SELECT 1 FROM claim_mentions cm
+      JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+      JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+      WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
+        AND r.state = 'active' AND rv.state = 'active'
+        AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+    )
+    OR EXISTS (
+      SELECT 1 FROM claim_revisions c
+      JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+      JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+      WHERE c.owner_id = p.owner_id AND c.subject_id = p.entity_id
+        AND r.state = 'active' AND rv.state = 'active'
+        AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+    )
+  )`, ownerStr); err != nil {
+		return 0, 0, err
+	}
 
 	for _, item := range items {
 		c := item.Candidate

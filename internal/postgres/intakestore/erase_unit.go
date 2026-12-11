@@ -220,18 +220,33 @@ func (u eraseUnit) Detach(ctx context.Context, ids []string) error {
 		   evidence_claim_ids = coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(er.evidence_claim_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb),
 		   evidence_source_ids = coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(er.evidence_source_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb),
 		   label = CASE WHEN er.origin = 'manual' THEN er.label ELSE '' END,
+		   evidence_quote = CASE WHEN er.origin = 'manual' THEN er.evidence_quote ELSE '' END,
+		   evidence_note = CASE WHEN er.origin = 'manual' THEN er.evidence_note ELSE '' END,
+		   intervals = CASE WHEN er.origin = 'manual' THEN er.intervals ELSE '[]'::jsonb END,
+		   properties = CASE WHEN er.origin = 'manual' THEN er.properties ELSE (er.properties - 'quote' - 'selectorValue' - 'note') END,
 		   updated_at = now()
 		 WHERE er.owner_id=$1 AND (
 		   EXISTS (SELECT 1 FROM jsonb_array_elements_text(er.evidence_claim_ids) v WHERE v = ANY($2::text[]))
 		   OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(er.evidence_source_ids) v WHERE v = ANY($2::text[]))
 		 )`,
+		`UPDATE memory_patterns
+		 SET title = '', action_text = '', trigger_json = '{}'::jsonb, evidence_refs = '[]'::jsonb, updated_at = now()
+		 WHERE owner_id=$1 AND state = 'dismissed'
+		   AND NOT (entity_id = ANY($2::uuid[]) OR secondary_entity_id = ANY($2::uuid[]))
+		   AND EXISTS (
+		     SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
+		     WHERE ref->>'claimId' = ANY($2::text[]) OR ref->>'sourceId' = ANY($2::text[])
+		   )`,
 		`DELETE FROM memory_patterns
 		 WHERE owner_id=$1 AND (
 		   entity_id = ANY($2::uuid[])
 		   OR secondary_entity_id = ANY($2::uuid[])
-		   OR EXISTS (
-		     SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
-		     WHERE ref->>'claimId' = ANY($2::text[]) OR ref->>'sourceId' = ANY($2::text[])
+		   OR (
+		     state <> 'dismissed'
+		     AND EXISTS (
+		       SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
+		       WHERE ref->>'claimId' = ANY($2::text[]) OR ref->>'sourceId' = ANY($2::text[])
+		     )
 		   )
 		 )`,
 		`DELETE FROM graph_weaver_state WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])`,

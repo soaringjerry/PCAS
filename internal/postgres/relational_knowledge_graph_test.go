@@ -403,6 +403,10 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_relations WHERE owner_id=$1 AND id=$2 AND undone_at IS NOT NULL`, string(scope.OwnerID), edgeID).Scan(&undoneCount); err != nil || undoneCount != 1 {
 		t.Fatalf("expected deleted edge to have undone_at set, got count=%d err=%v", undoneCount, err)
 	}
+	// Deleted edge must NOT be resurrectable via confirm or reverse.
+	if err := s.CorrectGraphRelation(ctx, scope, edgeID, "confirm", "", "", ""); err == nil {
+		t.Fatal("expected CorrectGraphRelation(confirm) on deleted edge to fail")
+	}
 
 	// Enqueue & run AI Detective job with deterministic fake model.
 	var enqDet int
@@ -443,10 +447,14 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 		t.Fatalf("expected active detective insight, got len=%d err=%v", len(insights), err)
 	}
 
-	// Promote insight to a real workspace task and verify action_item_id linkage.
+	// Promote insight to a real workspace task and verify idempotent double-click returns the same item.
 	promoted, taskItem, err := s.PromoteInsightToTask(ctx, scope, insights[0].ID)
 	if err != nil || promoted.ActionItemID == "" || taskItem.ID != promoted.ActionItemID {
 		t.Fatalf("PromoteInsightToTask = (%+v, %+v, %v)", promoted, taskItem, err)
+	}
+	promoted2, taskItem2, err := s.PromoteInsightToTask(ctx, scope, insights[0].ID)
+	if err != nil || taskItem2.ID != taskItem.ID || promoted2.ActionItemID != promoted.ActionItemID {
+		t.Fatalf("idempotent PromoteInsightToTask = (%+v, %+v, %v), want item %q", promoted2, taskItem2, err, taskItem.ID)
 	}
 
 	// Dismiss the insight and verify LoadDetectiveDataset permanently suppresses its dedupe_key.
@@ -462,7 +470,7 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 		t.Fatalf("expected dismissed dedupe_key %q to appear in DismissedKeys", dismissed.DedupeKey)
 	}
 
-	// Verify Delete (eraseUnit) cascades cleanly into entity_selectors, entity_relations, and memory_patterns.
+	// Verify Delete (eraseUnit) cascades cleanly into entity_selectors, entity_relations (wiping quote/note/properties on surviving edges), and memory_patterns.
 	if _, err := s.SyncSelectorsForOwner(ctx, scope.OwnerID); err != nil {
 		t.Fatalf("SyncSelectorsForOwner: %v", err)
 	}
@@ -473,6 +481,15 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	`, string(scope.OwnerID), string(alex), string(src)); err != nil {
 		t.Fatalf("seed selector: %v", err)
 	}
+	keepSrc := insertGraphTestSource(t, s, scope, "desk", "ext-keep-1", "", "Retained Note", "Kept source", now)
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO entity_relations(owner_id, from_entity_id, to_entity_id, relation_type, epistemic_tier, label, confidence, origin, evidence_source_ids, evidence_quote, evidence_note, properties)
+		VALUES ($1,$2,$3,'represents','inferred','敏感标签',0.9,'graph_weaver',jsonb_build_array($4::text,$5::text),'敏感原文摘录','敏感备注',jsonb_build_object('quote','敏感原文摘录','selectorValue','alex@novavoice.example','keep','ok'))
+		ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type) DO UPDATE SET
+		  evidence_source_ids = EXCLUDED.evidence_source_ids, evidence_quote = EXCLUDED.evidence_quote, evidence_note = EXCLUDED.evidence_note, properties = EXCLUDED.properties, undone_at = NULL
+	`, string(scope.OwnerID), string(alex), string(novavoice), string(src), string(keepSrc)); err != nil {
+		t.Fatalf("seed surviving relation: %v", err)
+	}
 	if err := s.Delete(ctx, scope, memory.DeleteRequest{
 		Targets:        []memory.Ref{{ID: src, Version: 1, Kind: memory.SourceKind}},
 		IncludeSources: true,
@@ -482,5 +499,16 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	var leftoverSel int
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_selectors WHERE owner_id=$1 AND source_id=$2`, string(scope.OwnerID), string(src)).Scan(&leftoverSel); err != nil || leftoverSel != 0 {
 		t.Fatalf("expected Delete to purge entity_selectors for erased source, got %d err=%v", leftoverSel, err)
+	}
+	var survQuote, survNote, survLabel, survProps string
+	if err := s.Pool.QueryRow(ctx, `SELECT evidence_quote, evidence_note, label, properties::text FROM entity_relations WHERE owner_id=$1 AND from_entity_id=$2 AND to_entity_id=$3 AND relation_type='represents'`,
+		string(scope.OwnerID), string(alex), string(novavoice)).Scan(&survQuote, &survNote, &survLabel, &survProps); err != nil {
+		t.Fatalf("load surviving relation: %v", err)
+	}
+	if survQuote != "" || survNote != "" || survLabel != "" {
+		t.Fatalf("expected erased source text fields to be scrubbed on surviving edge, got quote=%q note=%q label=%q", survQuote, survNote, survLabel)
+	}
+	if survProps != `{"keep": "ok"}` {
+		t.Fatalf("expected quote/selectorValue stripped from surviving edge properties, got %s", survProps)
 	}
 }

@@ -268,24 +268,38 @@ WITH matched AS (
       ev.name ILIKE $3 ESCAPE '\'
       OR EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.alias ILIKE $3 ESCAPE '\')
     )
+),
+scored AS (
+  SELECT m.id, m.entity_type, m.name, m.match_rank,
+    coalesce((
+      SELECT count(DISTINCT x.claim_id)
+      FROM (
+        SELECT cm.claim_id
+        FROM claim_mentions cm
+        JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+        JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
+        WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND cl.retired = ''
+        UNION
+        SELECT c.claim_id
+        FROM claim_revisions c
+        JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (c.owner_id, c.claim_id, c.version)
+        JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
+        WHERE c.owner_id = $1 AND c.subject_id = m.id AND cr.state = 'active' AND cl.retired = ''
+      ) x
+    ), 0) AS claim_count,
+    (
+      SELECT max(coalesce(rv.expressed_at, cr.updated_at))
+      FROM claim_mentions cm
+      JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+      JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
+      WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND rv.state = 'active'
+    ) AS latest_at
+  FROM matched m
 )
-SELECT m.id::text, m.entity_type, m.name,
-  coalesce((
-    SELECT count(DISTINCT cm.claim_id)
-    FROM claim_mentions cm
-    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-    JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
-    WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND cl.retired = ''
-  ), 0) AS claim_count,
-  (
-    SELECT max(coalesce(rv.expressed_at, cr.updated_at))
-    FROM claim_mentions cm
-    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-    JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
-    WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND rv.state = 'active'
-  ) AS latest_at
-FROM matched m
-ORDER BY m.match_rank ASC, claim_count DESC, length(m.name) ASC
+SELECT s.id::text, s.entity_type, s.name, s.claim_count, s.latest_at
+FROM scored s
+WHERE s.claim_count > 0
+ORDER BY s.match_rank ASC, s.claim_count DESC, length(s.name) ASC
 LIMIT $5`, owner, q, escaped, prefix, limit)
 		if err != nil {
 			return err
@@ -340,13 +354,20 @@ func (s *State) ReadEdgeEvidence(ctx context.Context, scope memory.Scope, claimI
 		if len(validClaims) > 0 {
 			rows, err := tx.Query(ctx, `
 SELECT r.id::text, coalesce(c.value #>> '{}', ''), coalesce(rv.expressed_at, r.updated_at),
-  coalesce((SELECT e.source_id::text FROM evidence e WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), ''),
-  coalesce((SELECT sv.title FROM evidence e JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (e.owner_id, e.source_id, e.source_version) WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), ''),
-  coalesce((SELECT s.connector FROM evidence e JOIN sources s ON (s.owner_id, s.id) = (e.owner_id, e.source_id) WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), '')
+  coalesce(ev1.source_id, ''), coalesce(ev1.title, ''), coalesce(ev1.connector, '')
 FROM memory_records r
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+LEFT JOIN LATERAL (
+  SELECT e.source_id::text AS source_id, coalesce(sv.title, '') AS title, coalesce(s.connector, '') AS connector
+  FROM evidence e
+  LEFT JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (e.owner_id, e.source_id, e.source_version)
+  LEFT JOIN sources s ON (s.owner_id, s.id) = (e.owner_id, e.source_id)
+  WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version
+  ORDER BY e.id ASC
+  LIMIT 1
+) ev1 ON true
 WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[]) AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
 ORDER BY coalesce(rv.expressed_at, r.updated_at) DESC`, owner, validClaims)
 			if err != nil {

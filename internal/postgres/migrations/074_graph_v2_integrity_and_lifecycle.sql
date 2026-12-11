@@ -43,6 +43,29 @@ UPDATE entity_relations
 SET epistemic_tier = 'inferred'
 WHERE origin = 'graph_weaver' AND epistemic_tier = 'fact';
 
+-- Migrate legacy detective hypothesis edges off generic 'related_to' into 'hypothesized_link'
+-- (guarded against colliding with an existing hypothesized_link row on the same endpoints).
+UPDATE entity_relations er
+SET relation_type = 'hypothesized_link'
+WHERE er.origin = 'detective'
+  AND er.relation_type = 'related_to'
+  AND er.epistemic_tier = 'hypothesis'
+  AND NOT EXISTS (
+    SELECT 1 FROM entity_relations dup
+    WHERE dup.owner_id = er.owner_id
+      AND dup.from_entity_id = er.from_entity_id
+      AND dup.to_entity_id = er.to_entity_id
+      AND dup.relation_type = 'hypothesized_link'
+  );
+
+-- Soft-undo legacy v1 AI-woven generic 'related_to' filler edges (reversible via undone_at;
+-- v2 weaving now emits specific directional predicates while PMI covers undirected co-occurrence).
+UPDATE entity_relations
+SET undone_at = now(), updated_at = now()
+WHERE origin = 'graph_weaver'
+  AND relation_type = 'related_to'
+  AND undone_at IS NULL;
+
 -- 2. Extend entity_selectors kinds for cross-channel CJK/phone/handle resolution.
 DO $$
 DECLARE
@@ -80,7 +103,7 @@ BEGIN
         FROM pg_constraint c
         WHERE c.conrelid = 'memory_patterns'::regclass
           AND c.contype = 'c'
-          AND pg_get_constraintdef(c.oid) LIKE '%state%'
+          AND (c.conname = 'memory_patterns_state_check' OR pg_get_constraintdef(c.oid) ~ '\mstate\M')
     LOOP
         EXECUTE format('ALTER TABLE memory_patterns DROP CONSTRAINT %I', con_name);
     END LOOP;

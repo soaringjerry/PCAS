@@ -1,11 +1,12 @@
 import { useMemo } from 'react'
 import {
-  COMMUNITY_PALETTE,
+  communityColor,
   computeBackboneEdges,
   computeLayout,
   edgePairKey,
   edgeUniqueKey,
   estimateTextWidth,
+  hasCommunityId,
 } from './layout'
 import type {
   CommunityBadge,
@@ -159,7 +160,7 @@ export function useGraphLayout({
     if (visibleNodes.length < 8) return []
     const groups = new Map<number, { name: string; xs: number[]; ys: number[] }>()
     for (const n of visibleNodes) {
-      if (!n.communityId || !n.communityName) continue
+      if (!hasCommunityId(n.communityId) || !n.communityName) continue
       const g = groups.get(n.communityId) ?? { name: n.communityName, xs: [], ys: [] }
       g.xs.push(n.x)
       g.ys.push(n.y)
@@ -175,7 +176,7 @@ export function useGraphLayout({
         name: g.name,
         x: ax,
         y: minY - 26,
-        color: COMMUNITY_PALETTE[(id - 1) % COMMUNITY_PALETTE.length],
+        color: communityColor(id),
       })
     }
     return badges.slice(0, 7)

@@ -26,6 +26,17 @@ export const SELECTOR_LABELS: Record<string, string> = {
   course_code: '课程号',
   url_host: '站点',
   work_item_id: '事项',
+  phone: '电话',
+  handle: '账号',
+  display_name: '署名',
+}
+
+export function hasCommunityId(id: number | undefined): id is number {
+  return typeof id === 'number' && Number.isFinite(id) && id >= 0
+}
+
+export function communityColor(id: number): string {
+  return COMMUNITY_PALETTE[Math.abs(id) % COMMUNITY_PALETTE.length]
 }
 
 export const COMMUNITY_PALETTE = ['#2563eb', '#7c3aed', '#0d9488', '#d97706', '#e11d48', '#0284c7', '#16a34a', '#9333ea']
@@ -48,7 +59,13 @@ export function edgeUniqueKey(e: KnowledgeGraphEdge): string {
 }
 
 export function isExplicitEdge(e: KnowledgeGraphEdge): boolean {
-  return e.kind === 'hierarchy' || e.kind === 'relation' || e.kind === 'selector' || e.kind === 'hypothesis'
+  return (
+    e.kind === 'hierarchy' ||
+    e.kind === 'relation' ||
+    e.kind === 'selector' ||
+    e.kind === 'hypothesis' ||
+    e.epistemicTier === 'inferred'
+  )
 }
 
 /** Preserve ALL explicit typed/selector/hierarchy/hypothesis edges + MSF + per-node connectivity floor. */
@@ -133,10 +150,10 @@ export function computeLayout(
   const layoutEdges = computeBackboneEdges(nodes, edges)
   const maxWeight = Math.max(1, ...layoutEdges.map((e) => e.weight))
 
-  // Build community island anchors when Louvain communities are available.
+  // Build community island anchors when Louvain communities are available (including community 0!).
   const commCounts = new Map<number, number>()
   for (const n of nodes) {
-    if (n.communityId && n.communityId > 0) {
+    if (hasCommunityId(n.communityId)) {
       commCounts.set(n.communityId, (commCounts.get(n.communityId) ?? 0) + 1)
     }
   }
@@ -192,7 +209,7 @@ export function computeLayout(
       return { ...n, x: cx, y: cy, r: Math.max(r, 11.5) }
     }
     const seedAngle = idx * 2.399963229728653 + hashSeed(n.key) * 0.55
-    if (n.communityId && commCenter.has(n.communityId)) {
+    if (hasCommunityId(n.communityId) && commCenter.has(n.communityId)) {
       const base = commCenter.get(n.communityId)!
       const dist = 56 + hashSeed(n.key + ':cd') * 124
       return {
@@ -233,7 +250,7 @@ export function computeLayout(
         let dy = b.y - a.y
         const distSq = dx * dx + dy * dy + 0.01
         const dist = Math.sqrt(distSq)
-        const sameComm = a.communityId && a.communityId === b.communityId
+        const sameComm = hasCommunityId(a.communityId) && a.communityId === b.communityId
         const minGap = a.r + b.r + (sameComm ? 64 : 84)
         let repulse = (sameComm ? 11000 : 14200) / distSq
         if (dist < minGap) {
@@ -279,8 +296,9 @@ export function computeLayout(
         vy[i] = 0
         continue
       }
-      const target = n.communityId && commCenter.has(n.communityId) ? commCenter.get(n.communityId)! : { x: cx, y: cy }
-      const pull = n.communityId && commCenter.has(n.communityId) ? 0.011 : 0.006
+      const hasCommAnchor = hasCommunityId(n.communityId) && commCenter.has(n.communityId)
+      const target = hasCommAnchor ? commCenter.get(n.communityId!)! : { x: cx, y: cy }
+      const pull = hasCommAnchor ? 0.011 : 0.006
       vx[i] += (target.x - n.x) * pull * 0.52 + (cx - n.x) * 0.002
       vy[i] += (target.y - n.y) * pull * 1.15 + (cy - n.y) * 0.003
       vx[i] *= 0.82

@@ -1,8 +1,11 @@
+import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
+  Compass,
   Download,
   EyeOff,
   GitBranch,
+  HelpCircle,
   Radar,
   Route,
   Search,
@@ -10,14 +13,15 @@ import {
   UserCheck,
   UserX,
 } from 'lucide-react'
+import { api } from '../../store/api'
 import { Button, Tag } from '../ui'
 import { KIND_META } from './layout'
 import type {
   KnowledgeGraphData,
   KnowledgeGraphNode,
   KnowledgePathData,
+  KnowledgeSearchHit,
   KnowledgeSubgraphData,
-  PositionedNode,
 } from './types'
 
 interface GraphToolbarProps {
@@ -25,7 +29,7 @@ interface GraphToolbarProps {
   subgraph: KnowledgeSubgraphData | null
   activeNodesRaw: KnowledgeGraphNode[]
   search: string
-  searchHits: PositionedNode[]
+  searchHits: KnowledgeSearchHit[]
   kindFilter: string
   limit: 50 | 90 | 150
   showAllEdges: boolean
@@ -89,6 +93,54 @@ export function GraphToolbar({
   onOpenInsights,
   onOpenCurator,
 }: GraphToolbarProps) {
+  const [pathQuery, setPathQuery] = useState('')
+  const [pathRemoteState, setPathRemoteState] = useState<{ q: string; items: KnowledgeSearchHit[] }>({ q: '', items: [] })
+  const [extraPathOptions, setExtraPathOptions] = useState<Record<string, { key: string; kind: string; name: string }>>({})
+
+  useEffect(() => {
+    const q = pathQuery.trim()
+    if (!pathBarOpen || !q) return
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => {
+      api<{ items: KnowledgeSearchHit[] }>(
+        `/v1/workspace/knowledge/search?q=${encodeURIComponent(q)}&limit=8`,
+        undefined,
+        'GET',
+        { signal: ctrl.signal },
+      )
+        .then((res) => setPathRemoteState({ q, items: res.items ?? [] }))
+        .catch(() => {})
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [pathBarOpen, pathQuery])
+
+  const pathRemoteHits =
+    pathBarOpen && pathQuery.trim() && pathRemoteState.q === pathQuery.trim() ? pathRemoteState.items : []
+
+  const pathOptions = useMemo(() => {
+    const map = new Map<string, { key: string; kind: string; name: string }>()
+    for (const n of activeNodesRaw) {
+      map.set(n.key, { key: n.key, kind: n.kind, name: n.name })
+    }
+    for (const opt of Object.values(extraPathOptions)) {
+      if (!map.has(opt.key)) map.set(opt.key, opt)
+    }
+    return [...map.values()]
+  }, [activeNodesRaw, extraPathOptions])
+
+  const assignPathEndpoint = (slot: 'from' | 'to', hit: KnowledgeSearchHit) => {
+    setExtraPathOptions((prev) => ({
+      ...prev,
+      [hit.key]: { key: hit.key, kind: hit.kind, name: hit.name },
+    }))
+    if (slot === 'from') onPathFromChange(hit.key)
+    else onPathToChange(hit.key)
+    setPathQuery('')
+  }
+
   return (
     <>
       <div className="gkg-toolbar">
@@ -105,7 +157,7 @@ export function GraphToolbar({
                   onFlyToNode(searchHits[0].key)
                 }
               }}
-              placeholder="定位节点：项目、机构、领域、人、地点…"
+              placeholder="全库定位节点：项目、机构、领域、人、地点…"
             />
             {searchHits.length > 0 && (
               <div className="gkg-search-hits" role="listbox">
@@ -113,11 +165,16 @@ export function GraphToolbar({
                   const meta = KIND_META[hit.kind] ?? KIND_META.topic
                   return (
                     <button key={hit.key} type="button" className="gkg-search-hit" onClick={() => onFlyToNode(hit.key)}>
-                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                         <span className="gkg-dot" style={{ background: meta.color }} />
-                        {hit.name}
+                        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hit.name}</span>
+                        {hit.onCanvas === false && (
+                          <span className="gkg-search-offcanvas">
+                            <Compass size={10} /> 全库展开
+                          </span>
+                        )}
                       </span>
-                      <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>
+                      <span style={{ fontSize: 11.5, color: 'var(--label-3)', flexShrink: 0 }}>
                         {meta.label} · {hit.count}
                       </span>
                     </button>
@@ -224,6 +281,16 @@ export function GraphToolbar({
               <span className="gkg-badge gkg-badge-intel">{data?.activeInsightCount}</span>
             )}
           </button>
+          {(data?.unknownEntityCount ?? 0) > 0 && !subgraph && (
+            <button
+              type="button"
+              className="gkg-pill"
+              title="有实体尚未定型归类，点击进入智能整理进行一键归类"
+              onClick={onOpenCurator}
+            >
+              <HelpCircle size={12} /> 待定型 {data?.unknownEntityCount}
+            </button>
+          )}
           <button type="button" className="gkg-pill gkg-curator-btn" onClick={onOpenCurator}>
             <Sparkles size={13} /> 智能整理
             {(data?.pendingProposalCount ?? 0) > 0 && (
@@ -247,7 +314,7 @@ export function GraphToolbar({
               onChange={(e) => onPathFromChange(e.target.value)}
             >
               <option value="">选择起点实体…</option>
-              {activeNodesRaw.map((n) => (
+              {pathOptions.map((n) => (
                 <option key={`from-${n.key}`} value={n.key}>
                   [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name}
                 </option>
@@ -261,7 +328,7 @@ export function GraphToolbar({
               onChange={(e) => onPathToChange(e.target.value)}
             >
               <option value="">选择终点实体…</option>
-              {activeNodesRaw.map((n) => (
+              {pathOptions.map((n) => (
                 <option key={`to-${n.key}`} value={n.key}>
                   [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name}
                 </option>
@@ -280,6 +347,39 @@ export function GraphToolbar({
                 清除高亮
               </Button>
             )}
+            <div className="gkg-path-search-wrap">
+              <Search size={12} className="gkg-search-icon" aria-hidden />
+              <input
+                className="gkg-path-search"
+                aria-label="全库检索暗线实体"
+                value={pathQuery}
+                onChange={(e) => setPathQuery(e.target.value)}
+                placeholder="全库搜索任意节点设为起/终点…"
+              />
+              {pathRemoteHits.length > 0 && (
+                <div className="gkg-search-hits" role="listbox">
+                  {pathRemoteHits.map((hit) => {
+                    const meta = KIND_META[hit.kind] ?? KIND_META.topic
+                    return (
+                      <div key={hit.key} className="gkg-path-hit-row">
+                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <span className="gkg-dot" style={{ background: meta.color }} />
+                          <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hit.name}</span>
+                        </span>
+                        <span style={{ display: 'inline-flex', gap: 4, flexShrink: 0 }}>
+                          <button type="button" className="gkg-mini-clear" onClick={() => assignPathEndpoint('from', hit)}>
+                            起点
+                          </button>
+                          <button type="button" className="gkg-mini-clear" onClick={() => assignPathEndpoint('to', hit)}>
+                            终点
+                          </button>
+                        </span>
+                      </div>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
           </div>
           {pathError && <span className="small" style={{ color: 'var(--red)' }}>{pathError}</span>}
           {pathResult && (

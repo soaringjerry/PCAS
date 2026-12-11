@@ -22,6 +22,7 @@ export interface KnowledgeGraphNode {
 }
 
 export interface KnowledgeGraphEdge {
+  id?: string
   source: string
   target: string
   weight: number
@@ -30,8 +31,10 @@ export interface KnowledgeGraphEdge {
   channelCount?: number
   kind?: 'hierarchy' | 'relation' | 'selector' | 'hypothesis' | 'claim' | 'conversation'
   relationType?: string
-  epistemicTier?: 'fact' | 'selector' | 'hypothesis' | string
+  epistemicTier?: 'fact' | 'inferred' | 'selector' | 'hypothesis' | string
+  origin?: string
   label?: string
+  evidenceQuote?: string
   confidence?: number
   validFrom?: string
   validTo?: string
@@ -44,8 +47,28 @@ export interface KnowledgeGraphEdge {
 export interface KnowledgeCommunity {
   id: number
   name: string
-  colorIndex: number
-  nodeCount: number
+  count: number
+  colorIndex?: number
+  nodeCount?: number
+}
+
+export interface KnowledgeSearchHit {
+  key: string
+  entityId: string
+  kind: 'project' | 'area' | 'organization' | 'person' | 'place' | 'topic' | string
+  name: string
+  count: number
+  latestAt?: string
+  onCanvas?: boolean
+}
+
+export interface EdgeEvidenceItem {
+  claimId?: string
+  sourceId?: string
+  text: string
+  sourceTitle?: string
+  connector?: string
+  expressedAt?: string
 }
 
 export interface KnowledgeGraphData {
@@ -82,6 +105,7 @@ export interface KnowledgeGraphData {
   wovenEntityCount?: number
   selfNodeHidden?: boolean
   selfNodeName?: string
+  unknownEntityCount?: number
 }
 
 export interface KnowledgeSubgraphData {

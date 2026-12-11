@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Compass, ListTodo, Radar } from 'lucide-react'
 import { api } from '../../store/api'
 import { OntologyCuratorModal } from '../OntologyCuratorModal'
-import { GraphInsightsDrawer } from '../GraphInsightsDrawer'
+import { GraphInsightsDrawer, type GraphInsight } from '../GraphInsightsDrawer'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphNodeDossier } from './GraphNodeDossier'
 import { GraphToolbar } from './GraphToolbar'
@@ -12,6 +13,7 @@ import type {
   KnowledgeGraphData,
   KnowledgeGraphEdge,
   KnowledgePathData,
+  KnowledgeSearchHit,
   KnowledgeSubgraphData,
   NodeDossier,
   PositionedNode,
@@ -38,7 +40,10 @@ export function GlobalKnowledgeGraph({
   const [collapseChildren, setCollapseChildren] = useState(false)
   const [curatorOpen, setCuratorOpen] = useState(false)
   const [insightsOpen, setInsightsOpen] = useState(false)
+  const [topLead, setTopLead] = useState<GraphInsight | null>(null)
+  const [leadBusy, setLeadBusy] = useState(false)
   const [search, setSearch] = useState('')
+  const [remoteSearchState, setRemoteSearchState] = useState<{ q: string; items: KnowledgeSearchHit[] }>({ q: '', items: [] })
   const [hoveredKey, setHoveredKey] = useState<string>('')
   const [selectedEdge, setSelectedEdge] = useState<KnowledgeGraphEdge | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
@@ -57,9 +62,12 @@ export function GlobalKnowledgeGraph({
   const [pathBusy, setPathBusy] = useState(false)
   const [pathError, setPathError] = useState('')
 
-  const [dossier, setDossier] = useState<NodeDossier | null>(null)
-  const [dossierLoading, setDossierLoading] = useState(false)
-  const [dossierError, setDossierError] = useState<{ key: string; msg: string } | null>(null)
+  const [dossierState, setDossierState] = useState<{
+    key: string
+    tick: number
+    data: NodeDossier | null
+    error: string
+  } | null>(null)
   const [layerFilter, setLayerFilter] = useState<'all' | 'semantic' | 'episodic' | 'reference'>('all')
   const [editOpen, setEditOpen] = useState(false)
   const [govBusy, setGovBusy] = useState(false)
@@ -71,6 +79,9 @@ export function GlobalKnowledgeGraph({
   const stageRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
   const zoomRef = useRef(zoom)
+  const subgraphCtrlRef = useRef<AbortController | null>(null)
+  const pathCtrlRef = useRef<AbortController | null>(null)
+  const autoExpandedKeyRef = useRef('')
   const panState = useRef<{
     mode: 'none' | 'pan' | 'node'
     key?: string
@@ -95,47 +106,76 @@ export function GlobalKnowledgeGraph({
   }, [zoom])
 
   useEffect(() => {
-    let alive = true
+    const ctrl = new AbortController()
     const params = new URLSearchParams({ limit: String(limit) })
     if (includeSelf) params.set('includeSelf', '1')
     if (untilMonth) params.set('until', untilMonth)
-    api<KnowledgeGraphData>(`/v1/workspace/knowledge/graph?${params.toString()}`)
+    api<KnowledgeGraphData>(`/v1/workspace/knowledge/graph?${params.toString()}`, undefined, 'GET', { signal: ctrl.signal })
       .then((res) => {
-        if (!alive) return
         setData(res)
         setError('')
         setDragOverrides({})
         setLoading(false)
       })
       .catch((e: Error) => {
-        if (!alive) return
+        if (e.name === 'AbortError') return
         setError(e.message)
         setLoading(false)
       })
-    return () => {
-      alive = false
-    }
+    return () => ctrl.abort()
   }, [limit, includeSelf, untilMonth, reloadTick])
 
   useEffect(() => {
-    if (!selectedKey) return
-    let alive = true
-    api<NodeDossier>(`/v1/workspace/knowledge/node?key=${encodeURIComponent(selectedKey)}&limit=30`)
+    const activeCount = data?.activeInsightCount ?? 0
+    if (activeCount <= 0) return
+    const ctrl = new AbortController()
+    api<{ insights: GraphInsight[] }>('/v1/workspace/knowledge/insights?state=active', undefined, 'GET', { signal: ctrl.signal })
       .then((res) => {
-        if (!alive) return
-        setDossier(res)
-        setDossierError(null)
-        setDossierLoading(false)
+        const first = (res.insights ?? [])[0] ?? null
+        setTopLead(first)
+      })
+      .catch(() => {})
+    return () => ctrl.abort()
+  }, [data?.activeInsightCount, reloadTick])
+
+  useEffect(() => {
+    if (!selectedKey) return
+    const ctrl = new AbortController()
+    api<NodeDossier>(
+      `/v1/workspace/knowledge/node?key=${encodeURIComponent(selectedKey)}&limit=30`,
+      undefined,
+      'GET',
+      { signal: ctrl.signal },
+    )
+      .then((res) => {
+        setDossierState({ key: selectedKey, tick: reloadTick, data: res, error: '' })
       })
       .catch((e: Error) => {
-        if (!alive) return
-        setDossierError({ key: selectedKey, msg: e.message || '节点档案加载失败' })
-        setDossierLoading(false)
+        if (e.name === 'AbortError') return
+        setDossierState({ key: selectedKey, tick: reloadTick, data: null, error: e.message || '节点档案加载失败' })
       })
-    return () => {
-      alive = false
-    }
+    return () => ctrl.abort()
   }, [selectedKey, reloadTick])
+
+  useEffect(() => {
+    const q = search.trim()
+    if (!q) return
+    const ctrl = new AbortController()
+    const timer = window.setTimeout(() => {
+      api<{ items: KnowledgeSearchHit[] }>(
+        `/v1/workspace/knowledge/search?q=${encodeURIComponent(q)}&limit=10`,
+        undefined,
+        'GET',
+        { signal: ctrl.signal },
+      )
+        .then((res) => setRemoteSearchState({ q, items: res.items ?? [] }))
+        .catch(() => {})
+    }, 180)
+    return () => {
+      window.clearTimeout(timer)
+      ctrl.abort()
+    }
+  }, [search])
 
   useEffect(() => {
     if (!fullscreen) return
@@ -145,6 +185,13 @@ export function GlobalKnowledgeGraph({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [fullscreen])
+
+  useEffect(() => {
+    return () => {
+      subgraphCtrlRef.current?.abort()
+      pathCtrlRef.current?.abort()
+    }
+  }, [])
 
   const {
     activeNodesRaw,
@@ -159,7 +206,7 @@ export function GlobalKnowledgeGraph({
     communityBadges,
     visibleLabelMap,
     hoveredNode,
-    searchHits,
+    searchHits: localSearchHits,
   } = useGraphLayout({
     data,
     subgraph,
@@ -174,6 +221,78 @@ export function GlobalKnowledgeGraph({
     search,
     zoom,
   })
+
+  const mergedSearchHits = useMemo<KnowledgeSearchHit[]>(() => {
+    const q = search.trim()
+    if (!q) return []
+    const seen = new Set<string>()
+    const out: KnowledgeSearchHit[] = []
+    for (const n of localSearchHits) {
+      seen.add(n.key)
+      out.push({
+        key: n.key,
+        entityId: n.entityId ?? '',
+        kind: n.kind,
+        name: n.name,
+        count: n.count,
+        latestAt: n.latestAt,
+        onCanvas: true,
+      })
+    }
+    const remoteItems = remoteSearchState.q === q ? remoteSearchState.items : []
+    for (const r of remoteItems) {
+      if (seen.has(r.key)) continue
+      seen.add(r.key)
+      out.push({ ...r, onCanvas: nodeByKey.has(r.key) })
+    }
+    return out.slice(0, 10)
+  }, [search, localSearchHits, remoteSearchState, nodeByKey])
+
+  const expandSubgraph = useCallback(async (key: string, hops: 1 | 2 = 2, silent = false) => {
+    subgraphCtrlRef.current?.abort()
+    const ctrl = new AbortController()
+    subgraphCtrlRef.current = ctrl
+    setSubgraphBusy(true)
+    if (!silent) setSubgraphError('')
+    setSelectedEdge(null)
+    try {
+      const res = await api<KnowledgeSubgraphData>(
+        `/v1/workspace/knowledge/subgraph?key=${encodeURIComponent(key)}&hops=${hops}&limit=60`,
+        undefined,
+        'GET',
+        { signal: ctrl.signal },
+      )
+      setSubgraph(res)
+      setKindFilter('all')
+      setHideOrphans(false)
+      setCollapseChildren(false)
+      setDragOverrides({})
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+      setLayerFilter('all')
+      if (!silent) onSelectKey(key)
+    } catch (e) {
+      if ((e as Error).name === 'AbortError') return
+      if (!silent) setSubgraphError((e as Error).message || '全库案板展开失败')
+    } finally {
+      if (subgraphCtrlRef.current === ctrl) setSubgraphBusy(false)
+    }
+  }, [onSelectKey])
+
+  // Auto-expand off-canvas nodes selected from the Directory Tree when the overview is truncated.
+  useEffect(() => {
+    if (!selectedKey) {
+      autoExpandedKeyRef.current = ''
+      return
+    }
+    if (loading || !data || subgraphBusy) return
+    if (nodeByKey.has(selectedKey)) return
+    if (subgraph?.centerKey === selectedKey) return
+    if (data.totalNodes <= data.nodes.length) return
+    if (autoExpandedKeyRef.current === selectedKey) return
+    autoExpandedKeyRef.current = selectedKey
+    void expandSubgraph(selectedKey, 2, true)
+  }, [selectedKey, loading, data, subgraphBusy, nodeByKey, subgraph?.centerKey, expandSubgraph])
 
   useEffect(() => {
     const svg = svgRef.current
@@ -207,32 +326,8 @@ export function GlobalKnowledgeGraph({
     return Math.max(VB_W / rect.width, VB_H / rect.height)
   }
 
-  const expandSubgraph = async (key: string, hops: 1 | 2 = 2) => {
-    setSubgraphBusy(true)
-    setSubgraphError('')
-    setSelectedEdge(null)
-    try {
-      const res = await api<KnowledgeSubgraphData>(
-        `/v1/workspace/knowledge/subgraph?key=${encodeURIComponent(key)}&hops=${hops}&limit=60`,
-      )
-      setSubgraph(res)
-      setKindFilter('all')
-      setHideOrphans(false)
-      setCollapseChildren(false)
-      setDragOverrides({})
-      setZoom(1)
-      setPan({ x: 0, y: 0 })
-      setDossierLoading(true)
-      setLayerFilter('all')
-      onSelectKey(key)
-    } catch (e) {
-      setSubgraphError((e as Error).message || '全库案板展开失败')
-    } finally {
-      setSubgraphBusy(false)
-    }
-  }
-
   const exitSubgraph = () => {
+    subgraphCtrlRef.current?.abort()
     setSubgraph(null)
     setSubgraphError('')
     setDragOverrides({})
@@ -242,6 +337,9 @@ export function GlobalKnowledgeGraph({
 
   const runPathSearch = async (fromKey: string, toKey: string) => {
     if (!fromKey || !toKey || fromKey === toKey) return
+    pathCtrlRef.current?.abort()
+    const ctrl = new AbortController()
+    pathCtrlRef.current = ctrl
     setPathBarOpen(true)
     setPathFromKey(fromKey)
     setPathToKey(toKey)
@@ -250,6 +348,9 @@ export function GlobalKnowledgeGraph({
     try {
       const res = await api<KnowledgePathData>(
         `/v1/workspace/knowledge/path?from=${encodeURIComponent(fromKey)}&to=${encodeURIComponent(toKey)}`,
+        undefined,
+        'GET',
+        { signal: ctrl.signal },
       )
       setPathResult(res)
       if (res.nodes.length > 0 && res.nodes.some((n) => !nodeByKey.has(n.key))) {
@@ -264,9 +365,10 @@ export function GlobalKnowledgeGraph({
         setPan({ x: 0, y: 0 })
       }
     } catch (e) {
+      if ((e as Error).name === 'AbortError') return
       setPathError((e as Error).message || '路径查询失败')
     } finally {
-      setPathBusy(false)
+      if (pathCtrlRef.current === ctrl) setPathBusy(false)
     }
   }
 
@@ -282,7 +384,6 @@ export function GlobalKnowledgeGraph({
         x: VB_W / 2 + xOffset - target.x * nextZoom,
         y: VB_H / 2 - target.y * nextZoom,
       })
-      setDossierLoading(true)
       setLayerFilter('all')
       onSelectKey(key)
       setSearch('')
@@ -299,7 +400,13 @@ export function GlobalKnowledgeGraph({
   }
 
   const onCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if ((e.target as Element).closest('.gkg-node') || (e.target as Element).closest('.gkg-edge-hit')) return
+    if (
+      (e.target as Element).closest('.gkg-node') ||
+      (e.target as Element).closest('.gkg-edge-hit') ||
+      (e.target as Element).closest('.gkg-edge-pill-g')
+    ) {
+      return
+    }
     e.currentTarget.setPointerCapture(e.pointerId)
     panState.current = {
       mode: 'pan',
@@ -312,9 +419,11 @@ export function GlobalKnowledgeGraph({
     }
   }
 
-  const onNodePointerDown = (e: React.PointerEvent<SVGGElement>, n: PositionedNode) => {
+  const onNodePointerDown = useCallback((e: React.PointerEvent<SVGGElement>, n: PositionedNode) => {
     e.stopPropagation()
     e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId)
+    const rect = svgRef.current?.getBoundingClientRect()
+    const scale = !rect || rect.width === 0 || rect.height === 0 ? 1 : Math.max(VB_W / rect.width, VB_H / rect.height)
     panState.current = {
       mode: 'node',
       key: n.key,
@@ -322,10 +431,10 @@ export function GlobalKnowledgeGraph({
       startY: e.clientY,
       origX: n.x,
       origY: n.y,
-      scale: getSvgScale(),
+      scale,
       moved: false,
     }
-  }
+  }, [])
 
   const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     const st = panState.current
@@ -351,7 +460,6 @@ export function GlobalKnowledgeGraph({
         setSelectedEdge(null)
       } else if (selectedKey) {
         onSelectKey('')
-        setDossier(null)
       }
     }
     panState.current = { mode: 'none', startX: 0, startY: 0, origX: 0, origY: 0, scale: 1, moved: false }
@@ -362,7 +470,13 @@ export function GlobalKnowledgeGraph({
     }
   }
 
-  const activeDossier = selectedKey && dossier?.node.key === selectedKey ? dossier : null
+  const activeDossier = selectedKey && dossierState?.key === selectedKey ? dossierState.data : null
+  const dossierLoading = Boolean(selectedKey) && (!dossierState || dossierState.key !== selectedKey || dossierState.tick !== reloadTick)
+  const dossierError =
+    selectedKey && dossierState?.key === selectedKey && dossierState.error
+      ? { key: selectedKey, msg: dossierState.error }
+      : null
+  const visibleTopLead = (data?.activeInsightCount ?? 0) > 0 ? topLead : null
   const filteredDossierMemories = useMemo(() => {
     if (!activeDossier) return []
     if (layerFilter === 'all') return activeDossier.memories
@@ -381,14 +495,30 @@ export function GlobalKnowledgeGraph({
     }
   }
 
+  const promoteTopLead = async () => {
+    if (!visibleTopLead || visibleTopLead.actionItemId) return
+    setLeadBusy(true)
+    try {
+      const res = await api<{ insight: GraphInsight }>(`/v1/workspace/knowledge/insights/${encodeURIComponent(visibleTopLead.id)}/act`, {}, 'POST')
+      setTopLead((prev) => (prev ? { ...prev, actionItemId: res.insight?.actionItemId || 'created' } : prev))
+      refreshGraph()
+    } catch {
+      setInsightsOpen(true)
+    } finally {
+      setLeadBusy(false)
+    }
+  }
+
   const runNodeWeave = async (key: string) => {
     setNodeWeaving(true)
     setGovMsg('')
     try {
-      const res = await api<{ relationsAdded: number; selectorsSynced: number }>('/v1/workspace/knowledge/weave', {
+      const res = await api<{ relationsSaved?: number; relationsAdded?: number; selectorsSynced?: number }>('/v1/workspace/knowledge/weave', {
         focusKey: key,
       })
-      setGovMsg(`AI 编织完成：新增 ${res.relationsAdded} 条有向关系、同步 ${res.selectorsSynced} 条硬标识`)
+      const rels = res.relationsSaved ?? res.relationsAdded ?? 0
+      const sels = res.selectorsSynced ?? 0
+      setGovMsg(`AI 编织完成：新增 ${rels} 条有向关系、同步 ${sels} 条硬标识`)
       refreshGraph()
     } catch (e) {
       setGovMsg(`AI 编织未完成：${(e as Error).message}`)
@@ -405,7 +535,6 @@ export function GlobalKnowledgeGraph({
       setGovMsg(successText)
       if (clearSelection) {
         onSelectKey('')
-        setDossier(null)
         setEditOpen(false)
       }
       refreshGraph()
@@ -433,7 +562,7 @@ export function GlobalKnowledgeGraph({
         subgraph={subgraph}
         activeNodesRaw={activeNodesRaw}
         search={search}
-        searchHits={searchHits}
+        searchHits={mergedSearchHits}
         kindFilter={kindFilter}
         limit={limit}
         showAllEdges={showAllEdges}
@@ -474,6 +603,42 @@ export function GlobalKnowledgeGraph({
         onOpenInsights={() => setInsightsOpen(true)}
         onOpenCurator={() => setCuratorOpen(true)}
       />
+
+      {visibleTopLead && !subgraph && (
+        <div className="gkg-lead-strip" role="region" aria-label="首要侦探线索">
+          <div className="gkg-lead-main">
+            <span className="gkg-lead-badge">
+              <Radar size={12} /> {visibleTopLead.kindLabel || '侦探线索'}
+            </span>
+            <strong className="gkg-lead-title">{visibleTopLead.title}</strong>
+            <span className="gkg-lead-summary">{visibleTopLead.summary}</span>
+          </div>
+          <div className="gkg-lead-actions">
+            {visibleTopLead.entityKey && (
+              <button
+                type="button"
+                className="gkg-pill"
+                onClick={() => void expandSubgraph(visibleTopLead.entityKey!, 2)}
+              >
+                <Compass size={12} /> 定位案板
+              </button>
+            )}
+            {!visibleTopLead.actionItemId && (
+              <button
+                type="button"
+                className="gkg-pill"
+                disabled={leadBusy}
+                onClick={() => void promoteTopLead()}
+              >
+                <ListTodo size={12} /> {leadBusy ? '创建中…' : '一键转待办'}
+              </button>
+            )}
+            <button type="button" className="gkg-pill gkg-intel-btn" onClick={() => setInsightsOpen(true)}>
+              全部洞察 ({data?.activeInsightCount ?? 1})
+            </button>
+          </div>
+        </div>
+      )}
 
       <div className="gkg-stage" ref={stageRef}>
         <GraphCanvas
@@ -518,6 +683,8 @@ export function GlobalKnowledgeGraph({
           onFlyToNode={flyToNode}
           onRunPathSearch={(a, b) => void runPathSearch(a, b)}
           onOpenInsights={() => setInsightsOpen(true)}
+          onOpenMemory={onOpenMemory}
+          onMutated={refreshGraph}
           onZoomIn={() => setZoom((z) => Math.min(3.2, z * 1.22))}
           onZoomOut={() => setZoom((z) => Math.max(0.35, z * 0.82))}
           onResetCamera={resetCamera}
@@ -546,7 +713,6 @@ export function GlobalKnowledgeGraph({
             otherGraphEntities={otherGraphEntities}
             onClose={() => {
               onSelectKey('')
-              setDossier(null)
             }}
             onRetry={() => setReloadTick((n) => n + 1)}
             onExpandSubgraph={(k, h) => void expandSubgraph(k, h)}
@@ -589,6 +755,7 @@ export function GlobalKnowledgeGraph({
         onClose={() => setInsightsOpen(false)}
         onFocusNode={(k) => flyToNode(k)}
         onExpandSubgraph={(k) => void expandSubgraph(k, 2)}
+        onOpenMemory={onOpenMemory}
         onMutated={refreshGraph}
       />
     </div>

@@ -13,8 +13,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
-const persistentJobStageSQL = "j.stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy):'"
-const persistentStageSQL = "stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy):'"
+const persistentJobStageSQL = "j.stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective):'"
+const persistentStageSQL = "stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective):'"
 
 func (s *Store) Claim(ctx context.Context, lease time.Duration) (*worker.Job, error) {
 	return s.claim(ctx, lease, false)

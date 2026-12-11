@@ -389,7 +389,7 @@ func normalizeRoutingRole(raw string) string {
 		return "secretary"
 	case "deputy":
 		return "deputy"
-	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview", "archivist", "scout", "butler", "auditor", "selfcheck":
+	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview", "graph_weave", "graph_detective", "archivist", "scout", "butler", "auditor", "selfcheck":
 		return "background"
 	case "private":
 		return "private"

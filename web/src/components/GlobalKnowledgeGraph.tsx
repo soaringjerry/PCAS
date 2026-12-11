@@ -1,32 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
+  Brain,
+  CalendarClock,
+  Compass,
   Download,
   EyeOff,
   FolderGit2,
   GitBranch,
+  Link2,
   ListFilter,
   Maximize2,
   Minimize2,
   Minus,
   Plus,
+  Radar,
   RotateCcw,
+  Route,
   Scissors,
   Search,
   SlidersHorizontal,
   Sparkles,
+  UserCheck,
+  UserX,
   X,
 } from 'lucide-react'
 import { api } from '../store/api'
 import { Button, Spinner, Tag } from './ui'
 import type { KnowledgeTreeEntry } from './KnowledgeRepoView'
 import { OntologyCuratorModal } from './OntologyCuratorModal'
+import { GraphInsightsDrawer } from './GraphInsightsDrawer'
+import { GraphEdgeSheet } from './GraphEdgeSheet'
 import '../styles/graph.css'
 
 export interface KnowledgeGraphNode {
   key: string
-  kind: 'project' | 'area' | 'person' | 'place' | 'topic'
+  kind: 'project' | 'area' | 'organization' | 'person' | 'place' | 'topic'
   name: string
   count: number
   degree: number
@@ -38,14 +50,38 @@ export interface KnowledgeGraphNode {
   parentName?: string
   childrenCount?: number
   hidden?: boolean
+  communityId?: number
+  communityName?: string
+  betweenness?: number
+  hasAlert?: boolean
+  woven?: boolean
 }
 
 export interface KnowledgeGraphEdge {
   source: string
   target: string
   weight: number
-  kind?: 'hierarchy' | 'claim' | 'conversation'
+  score?: number
+  pmi?: number
+  channelCount?: number
+  kind?: 'hierarchy' | 'relation' | 'selector' | 'hypothesis' | 'claim' | 'conversation'
   relationType?: string
+  epistemicTier?: 'fact' | 'selector' | 'hypothesis' | string
+  label?: string
+  confidence?: number
+  validFrom?: string
+  validTo?: string
+  evidenceCount?: number
+  evidenceClaimIds?: string[]
+  evidenceSourceIds?: string[]
+  metrics?: Record<string, unknown>
+}
+
+export interface KnowledgeCommunity {
+  id: number
+  name: string
+  colorIndex: number
+  nodeCount: number
 }
 
 export interface KnowledgeGraphData {
@@ -56,6 +92,7 @@ export interface KnowledgeGraphData {
     referenceCount: number
     entityCount: number
     projectCount: number
+    organizationCount?: number
     peopleCount: number
     placeCount: number
     areaCount: number
@@ -64,6 +101,8 @@ export interface KnowledgeGraphData {
   }
   nodes: KnowledgeGraphNode[]
   edges: KnowledgeGraphEdge[]
+  communities?: KnowledgeCommunity[]
+  months?: string[]
   totalNodes: number
   totalEdges: number
   maxWeight: number
@@ -71,7 +110,53 @@ export interface KnowledgeGraphData {
   hiddenCount?: number
   orphanCount?: number
   hierarchyEdgeCount?: number
+  typedEdgeCount?: number
+  selectorEdgeCount?: number
+  hypothesisEdgeCount?: number
   pendingProposalCount?: number
+  activeInsightCount?: number
+  wovenEntityCount?: number
+  selfNodeHidden?: boolean
+  selfNodeName?: string
+}
+
+interface KnowledgeSubgraphData {
+  centerKey: string
+  centerName: string
+  hops: number
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  communities?: KnowledgeCommunity[]
+}
+
+interface KnowledgePathData {
+  fromKey: string
+  toKey: string
+  found: boolean
+  hops: number
+  nodes: KnowledgeGraphNode[]
+  edges: KnowledgeGraphEdge[]
+  semanticSimilarity?: number
+  semanticBridge?: boolean
+}
+
+interface TypedRelationItem {
+  key: string
+  kind: string
+  name: string
+  sharedCount: number
+  relationType?: string
+  epistemicTier?: string
+  label?: string
+  direction?: 'out' | 'in' | 'co' | string
+  validFrom?: string
+  validTo?: string
+  evidenceCount?: number
+}
+
+interface SelectorBadge {
+  kind: string
+  value: string
 }
 
 interface NodeDossier {
@@ -84,6 +169,8 @@ interface NodeDossier {
   layerBreakdown: { semantic: number; episodic: number; reference: number }
   monthlyActivity: { month: string; count: number }[]
   relatedNodes: { key: string; kind: string; name: string; sharedCount: number }[]
+  typedRelations?: TypedRelationItem[]
+  selectors?: SelectorBadge[]
   memories: {
     id: string
     text: string
@@ -108,10 +195,11 @@ const VB_H = 720
 
 const KIND_META: Record<string, { label: string; color: string; sector: number }> = {
   area: { label: '领域', color: '#16a34a', sector: 0 },
-  project: { label: '工作室', color: '#0071e3', sector: 1.25 },
-  person: { label: '人物', color: '#7c3aed', sector: 2.5 },
-  place: { label: '地点', color: '#ea580c', sector: 3.75 },
-  topic: { label: '话题', color: '#0891b2', sector: 5.0 },
+  project: { label: '工作室', color: '#0071e3', sector: 1.05 },
+  organization: { label: '机构', color: '#d97706', sector: 2.1 },
+  person: { label: '人物', color: '#7c3aed', sector: 3.15 },
+  place: { label: '地点', color: '#ea580c', sector: 4.2 },
+  topic: { label: '话题', color: '#0891b2', sector: 5.25 },
 }
 
 const LAYER_LABELS: Record<string, string> = {
@@ -119,6 +207,18 @@ const LAYER_LABELS: Record<string, string> = {
   episodic: '情节经历',
   reference: '参考资料',
 }
+
+const SELECTOR_LABELS: Record<string, string> = {
+  email_address: '邮箱',
+  email_domain: '域名',
+  gmail_thread: '邮件线程',
+  calendar_uid: '日程',
+  course_code: '课程号',
+  url_host: '站点',
+  work_item_id: '事项',
+}
+
+const COMMUNITY_PALETTE = ['#2563eb', '#7c3aed', '#0d9488', '#d97706', '#e11d48', '#0284c7', '#16a34a', '#9333ea']
 
 function hashSeed(str: string): number {
   let h = 2166136261
@@ -129,16 +229,27 @@ function hashSeed(str: string): number {
   return (h >>> 0) / 4294967295
 }
 
-/** Extract a sparse, structurally clear backbone (Max Spanning Forest + top-2 strong links per node). */
+function edgePairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`
+}
+
+function edgeUniqueKey(e: KnowledgeGraphEdge): string {
+  return `${e.source}|${e.target}|${e.kind ?? ''}|${e.relationType ?? ''}`
+}
+
+function isExplicitEdge(e: KnowledgeGraphEdge): boolean {
+  return e.kind === 'hierarchy' || e.kind === 'relation' || e.kind === 'selector' || e.kind === 'hypothesis'
+}
+
+/** Preserve ALL explicit typed/selector/hierarchy/hypothesis edges + MSF + per-node connectivity floor. */
 function computeBackboneEdges(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[]): KnowledgeGraphEdge[] {
-  if (edges.length <= Math.max(24, nodes.length)) return edges
-  const sorted = [...edges].sort((a, b) => b.weight - a.weight)
+  if (edges.length <= Math.max(32, nodes.length * 1.4)) return edges
+  const rankScore = (e: KnowledgeGraphEdge) => (e.score && e.score > 0 ? e.score : e.weight)
+  const sorted = [...edges].sort((a, b) => rankScore(b) - rankScore(a))
   const parent = new Map<string, string>()
   const find = (x: string): string => {
     let cur = x
-    while (parent.get(cur) && parent.get(cur) !== cur) {
-      cur = parent.get(cur)!
-    }
+    while (parent.get(cur) && parent.get(cur) !== cur) cur = parent.get(cur)!
     let p = x
     while (parent.get(p) && parent.get(p) !== cur) {
       const next = parent.get(p)!
@@ -153,11 +264,9 @@ function computeBackboneEdges(nodes: KnowledgeGraphNode[], edges: KnowledgeGraph
   const out: KnowledgeGraphEdge[] = []
   const deg = new Map<string, number>()
 
-  // Pass 0: Always preserve explicit parent-child hierarchy edges as the structural skeleton!
-  for (const e of sorted) {
-    if (e.kind !== 'hierarchy') continue
-    const k = `${e.source}|${e.target}`
-    if (picked.has(k)) continue
+  const take = (e: KnowledgeGraphEdge) => {
+    const k = edgeUniqueKey(e)
+    if (picked.has(k)) return false
     picked.add(k)
     out.push(e)
     const ra = find(e.source)
@@ -165,57 +274,85 @@ function computeBackboneEdges(nodes: KnowledgeGraphNode[], edges: KnowledgeGraph
     if (ra !== rb) parent.set(ra, rb)
     deg.set(e.source, (deg.get(e.source) ?? 0) + 1)
     deg.set(e.target, (deg.get(e.target) ?? 0) + 1)
+    return true
   }
 
-  // Pass 1: Maximum Spanning Forest keeps every connected cluster intact without hairball loops.
+  // Pass 0: Always preserve explicit typed, hierarchy, selector, and detective hypothesis edges!
   for (const e of sorted) {
-    const k = `${e.source}|${e.target}`
-    if (picked.has(k)) continue
-    const ra = find(e.source)
-    const rb = find(e.target)
-    if (ra !== rb) {
-      parent.set(ra, rb)
-      picked.add(k)
-      out.push(e)
-      deg.set(e.source, (deg.get(e.source) ?? 0) + 1)
-      deg.set(e.target, (deg.get(e.target) ?? 0) + 1)
-    }
+    if (isExplicitEdge(e)) take(e)
   }
 
-  // Pass 2: Add top strong secondary bridges (up to degree 2 per node, weight >= 2) for true cross-hub context.
-  const maxEdges = Math.max(nodes.length * 1.45, 45)
+  // Pass 1: Maximum Spanning Forest keeps every connected component intact.
   for (const e of sorted) {
-    if (out.length >= maxEdges) break
-    if (e.weight < 2) break
-    const k = `${e.source}|${e.target}`
-    if (picked.has(k)) continue
+    if (picked.has(edgeUniqueKey(e))) continue
+    if (find(e.source) !== find(e.target)) take(e)
+  }
+
+  // Pass 2: Per-node connectivity floor (every node with edges keeps at least 2 strong links — zero false orphans!).
+  for (const e of sorted) {
+    if (picked.has(edgeUniqueKey(e))) continue
     const da = deg.get(e.source) ?? 0
     const db = deg.get(e.target) ?? 0
-    if (da < 2 || db < 2) {
-      picked.add(k)
-      out.push(e)
-      deg.set(e.source, da + 1)
-      deg.set(e.target, db + 1)
-    }
+    if (da < 2 || db < 2) take(e)
+  }
+
+  // Pass 3: Strong secondary cross-cluster bridges.
+  const maxEdges = Math.max(nodes.length * 1.9, 60)
+  for (const e of sorted) {
+    if (out.length >= maxEdges) break
+    if (e.weight < 2 && (e.score ?? 0) < 1.5) break
+    if (picked.has(edgeUniqueKey(e))) continue
+    const da = deg.get(e.source) ?? 0
+    const db = deg.get(e.target) ?? 0
+    if (da < 3 || db < 3) take(e)
   }
   return out
 }
 
-/** Deterministic wide-screen cluster-aware constellation layout settled in ~14ms. */
-function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[]): PositionedNode[] {
+/** Deterministic community-island + force-directed layout settled in ~14ms. */
+function computeLayout(
+  nodes: KnowledgeGraphNode[],
+  edges: KnowledgeGraphEdge[],
+  centerKey?: string,
+): PositionedNode[] {
   if (nodes.length === 0) return []
   const maxCount = Math.max(1, ...nodes.map((n) => n.count))
   const cx = VB_W / 2
   const cy = VB_H / 2
 
-  // Use backbone edges for physics so weak noisy co-occurrences don't collapse clusters into a central hairball.
   const layoutEdges = computeBackboneEdges(nodes, edges)
   const maxWeight = Math.max(1, ...layoutEdges.map((e) => e.weight))
 
-  // Identify up to 8 macro-anchors (major areas/hubs) and spread them harmoniously across a wide 2:1 stage.
+  // Build community island anchors when Louvain communities are available.
+  const commCounts = new Map<number, number>()
+  for (const n of nodes) {
+    if (n.communityId && n.communityId > 0) {
+      commCounts.set(n.communityId, (commCounts.get(n.communityId) ?? 0) + 1)
+    }
+  }
+  const commIds = [...commCounts.entries()]
+    .sort((a, b) => b[1] - a[1] || a[0] - b[0])
+    .slice(0, 10)
+    .map(([id]) => id)
+  const commCenter = new Map<number, { x: number; y: number }>()
+  commIds.forEach((cid, i) => {
+    if (commIds.length === 1) {
+      commCenter.set(cid, { x: cx, y: cy })
+      return
+    }
+    const angle = (i / commIds.length) * Math.PI * 2 + 0.3
+    const rx = commIds.length <= 3 ? 330 : 480
+    const ry = commIds.length <= 3 ? 130 : 205
+    commCenter.set(cid, {
+      x: cx + Math.cos(angle) * rx,
+      y: cy + Math.sin(angle) * ry,
+    })
+  })
+
+  // Fallback hub anchors when communities aren't populated (e.g. legacy fixtures).
   const sortedByHub = [...nodes].sort((a, b) => {
-    const sa = a.count * (a.kind === 'area' ? 1.6 : a.kind === 'project' ? 1.2 : 1)
-    const sb = b.count * (b.kind === 'area' ? 1.6 : b.kind === 'project' ? 1.2 : 1)
+    const sa = a.count * (a.kind === 'area' ? 1.6 : a.kind === 'project' || a.kind === 'organization' ? 1.25 : 1)
+    const sb = b.count * (b.kind === 'area' ? 1.6 : b.kind === 'project' || b.kind === 'organization' ? 1.25 : 1)
     return sb - sa
   })
   const anchorCount = Math.min(8, Math.max(1, Math.ceil(nodes.length / 8)))
@@ -226,54 +363,45 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       return
     }
     const angle = (i / anchorCount) * Math.PI * 2 + 0.35
-    const rx = anchorCount <= 3 ? 340 : 470
-    const ry = anchorCount <= 3 ? 130 : 195
     anchorPos.set(a.key, {
-      x: cx + Math.cos(angle) * rx,
-      y: cy + Math.sin(angle) * ry,
+      x: cx + Math.cos(angle) * (anchorCount <= 3 ? 340 : 470),
+      y: cy + Math.sin(angle) * (anchorCount <= 3 ? 130 : 195),
     })
   })
-
-  // Map each node to its strongest connected anchor so related topics naturally seed together.
-  const bestAnchor = new Map<string, { key: string; weight: number }>()
-  for (const e of edges) {
-    if (anchorPos.has(e.source) && !anchorPos.has(e.target)) {
-      const prev = bestAnchor.get(e.target)
-      if (!prev || e.weight > prev.weight) bestAnchor.set(e.target, { key: e.source, weight: e.weight })
-    } else if (anchorPos.has(e.target) && !anchorPos.has(e.source)) {
-      const prev = bestAnchor.get(e.source)
-      if (!prev || e.weight > prev.weight) bestAnchor.set(e.source, { key: e.target, weight: e.weight })
-    }
-  }
 
   const positioned: PositionedNode[] = nodes.map((n, idx) => {
     const meta = KIND_META[n.kind] ?? KIND_META.topic
     const norm = Math.log1p(n.count) / Math.log1p(maxCount)
-    // Sleek, jewel-like radii (5px..15px) so clusters breathe cleanly without giant overlapping balls.
-    const r = 5 + Math.pow(norm, 0.85) * 8.5 + (n.kind === 'area' ? 1.5 : n.kind === 'project' ? 0.8 : 0)
+    const bridgeBoost = n.betweenness && n.betweenness > 0.15 ? 1.4 : 0
+    const r =
+      5.2 +
+      Math.pow(norm, 0.85) * 8.4 +
+      (n.kind === 'area' ? 1.5 : n.kind === 'project' || n.kind === 'organization' ? 0.9 : 0) +
+      bridgeBoost
+    if (centerKey && n.key === centerKey) {
+      return { ...n, x: cx, y: cy, r: Math.max(r, 11.5) }
+    }
+    const seedAngle = idx * 2.399963229728653 + hashSeed(n.key) * 0.55
+    if (n.communityId && commCenter.has(n.communityId)) {
+      const base = commCenter.get(n.communityId)!
+      const dist = 56 + hashSeed(n.key + ':cd') * 124
+      return {
+        ...n,
+        x: base.x + Math.cos(seedAngle) * dist * 1.15,
+        y: base.y + Math.sin(seedAngle) * dist * 0.85,
+        r,
+      }
+    }
     const anchor = anchorPos.get(n.key)
     if (anchor) {
       return { ...n, x: anchor.x, y: anchor.y, r }
     }
-    const parentAnchor = bestAnchor.get(n.key)
-    const seedAngle = idx * 2.399963229728653 + hashSeed(n.key) * 0.5
-    if (parentAnchor) {
-      const base = anchorPos.get(parentAnchor.key)!
-      const dist = 105 + hashSeed(n.key + ':d') * 110
-      return {
-        ...n,
-        x: base.x + Math.cos(seedAngle) * dist * 1.18,
-        y: base.y + Math.sin(seedAngle) * dist * 0.86,
-        r,
-      }
-    }
-    // Unanchored satellites gently spread around the outer wide ellipse by kind sector.
-    const sectorAngle = meta.sector + (hashSeed(n.key) - 0.5) * 1.15
+    const sectorAngle = meta.sector + (hashSeed(n.key) - 0.5) * 1.1
     const spread = 0.72 + hashSeed(n.key + ':r') * 0.34
     return {
       ...n,
-      x: cx + Math.cos(sectorAngle) * 540 * spread,
-      y: cy + Math.sin(sectorAngle) * 245 * spread,
+      x: cx + Math.cos(sectorAngle) * 530 * spread,
+      y: cy + Math.sin(sectorAngle) * 240 * spread,
       r,
     }
   })
@@ -283,11 +411,10 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
 
   const vx = new Float64Array(positioned.length)
   const vy = new Float64Array(positioned.length)
-  const iterations = positioned.length > 100 ? 150 : 190
+  const iterations = positioned.length > 100 ? 145 : 185
 
   for (let step = 0; step < iterations; step++) {
     const cool = 1 - step / (iterations + 24)
-    // 1. Generous repulsion + wide collision buffer so nodes and labels have ample breathing space
     for (let i = 0; i < positioned.length; i++) {
       const a = positioned[i]
       for (let j = i + 1; j < positioned.length; j++) {
@@ -296,8 +423,9 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
         let dy = b.y - a.y
         const distSq = dx * dx + dy * dy + 0.01
         const dist = Math.sqrt(distSq)
-        const minGap = a.r + b.r + 74
-        let repulse = 12800 / distSq
+        const sameComm = a.communityId && a.communityId === b.communityId
+        const minGap = a.r + b.r + (sameComm ? 64 : 84)
+        let repulse = (sameComm ? 11000 : 14200) / distSq
         if (dist < minGap) {
           repulse += (minGap - dist) * 0.56
         }
@@ -310,7 +438,6 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       }
     }
 
-    // 2. Backbone spring attraction (tighter satellite orbit for explicit hierarchy edges!)
     for (const e of layoutEdges) {
       const si = indexByKey.get(e.source)
       const ti = indexByKey.get(e.target)
@@ -321,9 +448,9 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       const dy = b.y - a.y
       const dist = Math.sqrt(dx * dx + dy * dy) + 0.01
       const wNorm = Math.log1p(e.weight) / Math.log1p(maxWeight)
-      const isHierarchy = e.kind === 'hierarchy'
-      const ideal = isHierarchy ? 104 : 164 - wNorm * 46
-      const strength = isHierarchy ? 0.036 : 0.015 + wNorm * 0.022
+      const isStrong = e.kind === 'hierarchy' || e.kind === 'relation' || e.kind === 'selector'
+      const ideal = isStrong ? 108 : 162 - wNorm * 44
+      const strength = isStrong ? 0.036 : 0.016 + wNorm * 0.02
       const force = (dist - ideal) * strength
       const fx = (dx / dist) * force
       const fy = (dy / dist) * force
@@ -333,15 +460,22 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
       vy[ti] -= fy
     }
 
-    // 3. Landscape-aware center gravity (wide horizontal spread, tidy vertical balance)
     for (let i = 0; i < positioned.length; i++) {
       const n = positioned[i]
-      const pull = n.kind === 'area' ? 0.008 : n.kind === 'project' ? 0.0065 : 0.005
-      vx[i] += (cx - n.x) * pull * 0.44
-      vy[i] += (cy - n.y) * pull * 1.25
+      if (centerKey && n.key === centerKey) {
+        n.x = cx
+        n.y = cy
+        vx[i] = 0
+        vy[i] = 0
+        continue
+      }
+      const target = n.communityId && commCenter.has(n.communityId) ? commCenter.get(n.communityId)! : { x: cx, y: cy }
+      const pull = n.communityId && commCenter.has(n.communityId) ? 0.011 : 0.006
+      vx[i] += (target.x - n.x) * pull * 0.52 + (cx - n.x) * 0.002
+      vy[i] += (target.y - n.y) * pull * 1.15 + (cy - n.y) * 0.003
       vx[i] *= 0.82
       vy[i] *= 0.82
-      const maxStep = 30 * cool + 1.5
+      const maxStep = 28 * cool + 1.4
       const spd = Math.sqrt(vx[i] * vx[i] + vy[i] * vy[i])
       if (spd > maxStep) {
         vx[i] = (vx[i] / spd) * maxStep
@@ -352,7 +486,6 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
     }
   }
 
-  // 4. Wide-screen auto-fit into 1440x720 with gentle horizontal breathing so the whole canvas shines
   let minX = Infinity
   let maxX = -Infinity
   let minY = Infinity
@@ -366,14 +499,12 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
   const spanX = Math.max(1, maxX - minX)
   const spanY = Math.max(1, maxY - minY)
   const padX = 112
-  const padTop = 76
-  const padBottom = 72
+  const padTop = 84
+  const padBottom = 80
   const availW = VB_W - padX * 2
   const availH = VB_H - padTop - padBottom
-  const rawFitX = availW / spanX
-  const rawFitY = availH / spanY
-  const fitY = Math.min(1.16, rawFitY)
-  const fitX = Math.min(1.32, rawFitX, fitY * 1.48)
+  const fitY = Math.min(1.16, availH / spanY)
+  const fitX = Math.min(1.32, availW / spanX, fitY * 1.48)
   const midX = (minX + maxX) / 2
   const midY = (minY + maxY) / 2
   const targetMidY = padTop + availH / 2
@@ -381,7 +512,6 @@ function computeLayout(nodes: KnowledgeGraphNode[], edges: KnowledgeGraphEdge[])
     n.x = cx + (n.x - midX) * fitX
     n.y = targetMidY + (n.y - midY) * fitY
   }
-
   return positioned
 }
 
@@ -393,7 +523,15 @@ function estimateTextWidth(text: string, fontSize: number): number {
   return w
 }
 
-function curvedEdgePath(ax: number, ay: number, bx: number, by: number, seed: number): string {
+function curvedEdgeGeometry(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  targetRadius: number,
+  seed: number,
+  shortenEnd: boolean,
+): { d: string; lx: number; ly: number } {
   const dx = bx - ax
   const dy = by - ay
   const dist = Math.hypot(dx, dy) || 1
@@ -401,7 +539,25 @@ function curvedEdgePath(ax: number, ay: number, bx: number, by: number, seed: nu
   const bend = Math.min(34, dist * 0.11) * dir
   const mx = (ax + bx) / 2 - (dy / dist) * bend
   const my = (ay + by) / 2 + (dx / dist) * bend
-  return `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${bx.toFixed(1)} ${by.toFixed(1)}`
+
+  let ex = bx
+  let ey = by
+  if (shortenEnd && dist > targetRadius + 10) {
+    const tdx = bx - mx
+    const tdy = by - my
+    const td = Math.hypot(tdx, tdy) || 1
+    const pull = targetRadius + 5
+    ex = bx - (tdx / td) * pull
+    ey = by - (tdy / td) * pull
+  }
+  // Point on quadratic Bezier at t=0.5: 0.25*A + 0.5*M + 0.25*E
+  const lx = 0.25 * ax + 0.5 * mx + 0.25 * ex
+  const ly = 0.25 * ay + 0.5 * my + 0.25 * ey
+  return {
+    d: `M ${ax.toFixed(1)} ${ay.toFixed(1)} Q ${mx.toFixed(1)} ${my.toFixed(1)} ${ex.toFixed(1)} ${ey.toFixed(1)}`,
+    lx,
+    ly,
+  }
 }
 
 export function GlobalKnowledgeGraph({
@@ -418,6 +574,8 @@ export function GlobalKnowledgeGraph({
   onFilterInList: (entry: KnowledgeTreeEntry) => void
 }) {
   const [limit, setLimit] = useState<50 | 90 | 150>(50)
+  const [includeSelf, setIncludeSelf] = useState(false)
+  const [untilMonth, setUntilMonth] = useState('')
   const [data, setData] = useState<KnowledgeGraphData | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -427,14 +585,29 @@ export function GlobalKnowledgeGraph({
   const [hideOrphans, setHideOrphans] = useState(false)
   const [collapseChildren, setCollapseChildren] = useState(false)
   const [curatorOpen, setCuratorOpen] = useState(false)
+  const [insightsOpen, setInsightsOpen] = useState(false)
   const [search, setSearch] = useState('')
   const [hoveredKey, setHoveredKey] = useState<string>('')
+  const [selectedEdge, setSelectedEdge] = useState<KnowledgeGraphEdge | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const [dragOverrides, setDragOverrides] = useState<Record<string, { x: number; y: number }>>({})
 
-  // Selected node dossier & inline governance editor
+  // Investigation Board Mode (full-DB 1-2 hop subgraph around any entity)
+  const [subgraph, setSubgraph] = useState<KnowledgeSubgraphData | null>(null)
+  const [subgraphBusy, setSubgraphBusy] = useState(false)
+  const [subgraphError, setSubgraphError] = useState('')
+
+  // Find Hidden Path Mode (shortest link chain + semantic dark bridge)
+  const [pathBarOpen, setPathBarOpen] = useState(false)
+  const [pathFromKey, setPathFromKey] = useState('')
+  const [pathToKey, setPathToKey] = useState('')
+  const [pathResult, setPathResult] = useState<KnowledgePathData | null>(null)
+  const [pathBusy, setPathBusy] = useState(false)
+  const [pathError, setPathError] = useState('')
+
+  // Selected node dossier & inline governance / AI weave
   const [dossier, setDossier] = useState<NodeDossier | null>(null)
   const [dossierLoading, setDossierLoading] = useState(false)
   const [layerFilter, setLayerFilter] = useState<'all' | 'semantic' | 'episodic' | 'reference'>('all')
@@ -443,10 +616,20 @@ export function GlobalKnowledgeGraph({
   const [govMsg, setGovMsg] = useState('')
   const [parentTargetId, setParentTargetId] = useState('')
   const [mergeTargetId, setMergeTargetId] = useState('')
+  const [nodeWeaving, setNodeWeaving] = useState(false)
 
   const stageRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const panState = useRef<{ mode: 'none' | 'pan' | 'node'; key?: string; startX: number; startY: number; origX: number; origY: number; scale: number; moved: boolean }>({
+  const panState = useRef<{
+    mode: 'none' | 'pan' | 'node'
+    key?: string
+    startX: number
+    startY: number
+    origX: number
+    origY: number
+    scale: number
+    moved: boolean
+  }>({
     mode: 'none',
     startX: 0,
     startY: 0,
@@ -458,7 +641,10 @@ export function GlobalKnowledgeGraph({
 
   useEffect(() => {
     let alive = true
-    api<KnowledgeGraphData>(`/v1/workspace/knowledge/graph?limit=${limit}`)
+    const params = new URLSearchParams({ limit: String(limit) })
+    if (includeSelf) params.set('includeSelf', '1')
+    if (untilMonth) params.set('until', untilMonth)
+    api<KnowledgeGraphData>(`/v1/workspace/knowledge/graph?${params.toString()}`)
       .then((res) => {
         if (!alive) return
         setData(res)
@@ -474,7 +660,7 @@ export function GlobalKnowledgeGraph({
     return () => {
       alive = false
     }
-  }, [limit, reloadTick])
+  }, [limit, includeSelf, untilMonth, reloadTick])
 
   const [dossierError, setDossierError] = useState<{ key: string; msg: string } | null>(null)
   const zoomRef = useRef(zoom)
@@ -502,7 +688,6 @@ export function GlobalKnowledgeGraph({
     }
   }, [selectedKey, reloadTick])
 
-  // Escape exits fullscreen cleanly.
   useEffect(() => {
     if (!fullscreen) return
     const onKey = (e: KeyboardEvent) => {
@@ -512,10 +697,25 @@ export function GlobalKnowledgeGraph({
     return () => window.removeEventListener('keydown', onKey)
   }, [fullscreen])
 
+  // Choose active graph dataset: Investigation Subgraph if active, else Global Map
+  const activeNodesRaw = useMemo(() => {
+    if (subgraph) return subgraph.nodes ?? []
+    return data?.nodes ?? []
+  }, [subgraph, data])
+
+  const activeEdgesRaw = useMemo(() => {
+    if (subgraph) return subgraph.edges ?? []
+    return data?.edges ?? []
+  }, [subgraph, data])
+
+  const activeMaxWeight = useMemo(() => {
+    if (subgraph) return Math.max(1, ...(subgraph.edges ?? []).map((e) => e.weight))
+    return Math.max(1, data?.maxWeight ?? 1)
+  }, [subgraph, data])
+
   const baseLayout = useMemo(() => {
-    if (!data) return []
-    return computeLayout(data.nodes, data.edges)
-  }, [data])
+    return computeLayout(activeNodesRaw, activeEdgesRaw, subgraph?.centerKey)
+  }, [activeNodesRaw, activeEdgesRaw, subgraph?.centerKey])
 
   const positioned = useMemo(() => {
     return baseLayout.map((n) => {
@@ -548,40 +748,54 @@ export function GlobalKnowledgeGraph({
   }, [positioned, visibleKeySet])
 
   const allVisibleEdges = useMemo(() => {
-    if (!data) return []
-    return data.edges.filter((e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target))
-  }, [data, visibleKeySet])
+    return activeEdgesRaw.filter((e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target))
+  }, [activeEdgesRaw, visibleKeySet])
 
-  // Decoupled from dragOverrides so dragging a node never recomputes Union-Find + full edge sort at 60fps.
   const backboneEdges = useMemo(() => {
     return computeBackboneEdges(baseVisibleNodes, allVisibleEdges)
   }, [baseVisibleNodes, allVisibleEdges])
 
-  // Active focus key for 1-hop illumination: hover takes priority, then selected node.
+  // Highlighted path sets (when Find Hidden Path returns a chain)
+  const pathNodeKeys = useMemo(() => {
+    const s = new Set<string>()
+    if (!pathResult?.found) return s
+    for (const n of pathResult.nodes) s.add(n.key)
+    return s
+  }, [pathResult])
+
+  const pathEdgePairs = useMemo(() => {
+    const s = new Set<string>()
+    if (!pathResult?.found) return s
+    for (const e of pathResult.edges) s.add(edgePairKey(e.source, e.target))
+    return s
+  }, [pathResult])
+
   const focusKey = hoveredKey || selectedKey
 
-  // Default shows the airy sparse backbone; hovering/selecting reveals 100% of the focused node's real edges.
   const visibleEdges = useMemo(() => {
-    if (showAllEdges) return allVisibleEdges
-    if (!focusKey) return backboneEdges
+    if (showAllEdges || subgraph) return allVisibleEdges
     const out: KnowledgeGraphEdge[] = []
     const seen = new Set<string>()
-    for (const e of backboneEdges) {
-      const k = `${e.source}|${e.target}`
-      seen.add(k)
-      out.push(e)
+    const push = (e: KnowledgeGraphEdge) => {
+      const k = edgeUniqueKey(e)
+      if (!seen.has(k)) {
+        seen.add(k)
+        out.push(e)
+      }
     }
-    for (const e of allVisibleEdges) {
-      if (e.source === focusKey || e.target === focusKey) {
-        const k = `${e.source}|${e.target}`
-        if (!seen.has(k)) {
-          seen.add(k)
-          out.push(e)
-        }
+    for (const e of backboneEdges) push(e)
+    if (focusKey) {
+      for (const e of allVisibleEdges) {
+        if (e.source === focusKey || e.target === focusKey) push(e)
+      }
+    }
+    if (pathResult?.found) {
+      for (const e of allVisibleEdges) {
+        if (pathEdgePairs.has(edgePairKey(e.source, e.target))) push(e)
       }
     }
     return out
-  }, [showAllEdges, allVisibleEdges, backboneEdges, focusKey])
+  }, [showAllEdges, subgraph, allVisibleEdges, backboneEdges, focusKey, pathResult, pathEdgePairs])
 
   const focusNeighbors = useMemo(() => {
     const s = new Set<string>()
@@ -594,7 +808,34 @@ export function GlobalKnowledgeGraph({
     return s
   }, [focusKey, allVisibleEdges])
 
-  // Collision-free 2D label placement so text NEVER overlaps another label or node dot.
+  // Subtle community island centroids for cluster pills when not zoomed tightly
+  const communityBadges = useMemo(() => {
+    if (visibleNodes.length < 8) return []
+    const groups = new Map<number, { name: string; xs: number[]; ys: number[] }>()
+    for (const n of visibleNodes) {
+      if (!n.communityId || !n.communityName) continue
+      const g = groups.get(n.communityId) ?? { name: n.communityName, xs: [], ys: [] }
+      g.xs.push(n.x)
+      g.ys.push(n.y)
+      groups.set(n.communityId, g)
+    }
+    const badges: { id: number; name: string; x: number; y: number; color: string }[] = []
+    for (const [id, g] of groups.entries()) {
+      if (g.xs.length < 3) continue
+      const ax = g.xs.reduce((a, b) => a + b, 0) / g.xs.length
+      const minY = Math.min(...g.ys)
+      badges.push({
+        id,
+        name: g.name,
+        x: ax,
+        y: minY - 26,
+        color: COMMUNITY_PALETTE[(id - 1) % COMMUNITY_PALETTE.length],
+      })
+    }
+    return badges.slice(0, 7)
+  }, [visibleNodes])
+
+  // Collision-free 2D label placement
   const visibleLabelMap = useMemo(() => {
     const placed: { x1: number; y1: number; x2: number; y2: number }[] = []
     const shown = new Map<string, { text: string; fontSize: number }>()
@@ -605,27 +846,34 @@ export function GlobalKnowledgeGraph({
       const pA =
         (a.key === selectedKey ? 1e9 : 0) +
         (a.key === hoveredKey ? 5e8 : 0) +
+        (pathNodeKeys.has(a.key) ? 2e8 : 0) +
+        (subgraph?.centerKey === a.key ? 1.5e8 : 0) +
         (focusKey && focusNeighbors.has(a.key) ? 1e7 : 0) +
-        a.count * (a.kind === 'area' ? 1.5 : a.kind === 'project' ? 1.2 : 1)
+        a.count * (a.kind === 'area' ? 1.5 : a.kind === 'project' || a.kind === 'organization' ? 1.25 : 1)
       const pB =
         (b.key === selectedKey ? 1e9 : 0) +
         (b.key === hoveredKey ? 5e8 : 0) +
+        (pathNodeKeys.has(b.key) ? 2e8 : 0) +
+        (subgraph?.centerKey === b.key ? 1.5e8 : 0) +
         (focusKey && focusNeighbors.has(b.key) ? 1e7 : 0) +
-        b.count * (b.kind === 'area' ? 1.5 : b.kind === 'project' ? 1.2 : 1)
+        b.count * (b.kind === 'area' ? 1.5 : b.kind === 'project' || b.kind === 'organization' ? 1.25 : 1)
       return pB - pA
     })
 
     for (const n of ranked) {
-      const isPinned = n.key === selectedKey || n.key === hoveredKey
+      const isPinned =
+        n.key === selectedKey ||
+        n.key === hoveredKey ||
+        pathNodeKeys.has(n.key) ||
+        subgraph?.centerKey === n.key
       const isFocusNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
-      // At 100% zoom, keep dense graphs airy while letting spacious 50-node graphs label every non-colliding node.
       const maxIdleLabels =
-        zoom >= 1.5 ? 130 : zoom >= 1.15 ? 64 : visibleNodes.length <= 60 ? 52 : 38
+        subgraph || zoom >= 1.5 ? 130 : zoom >= 1.15 ? 68 : visibleNodes.length <= 60 ? 54 : 40
       if (!isPinned && !isFocusNeighbor && shown.size >= maxIdleLabels) continue
 
       const baseSize = 10.5 + (n.r - 5) * 0.24
       const fontSize = Math.max(9.5, Math.min(13.5, baseSize / Math.pow(zoom, 0.45)))
-      const text = n.name.length > 12 && !isPinned ? n.name.slice(0, 11) + '…' : n.name
+      const text = n.name.length > 13 && !isPinned ? n.name.slice(0, 12) + '…' : n.name
       const w = estimateTextWidth(text, fontSize)
       const h = fontSize * 1.22
       const box = {
@@ -644,7 +892,6 @@ export function GlobalKnowledgeGraph({
           }
         }
         if (!collides) {
-          // Ensure label doesn't paint directly over another node's dot.
           for (const other of visibleNodes) {
             if (other.key === n.key) continue
             const ox1 = other.x - other.r - 3
@@ -664,15 +911,15 @@ export function GlobalKnowledgeGraph({
       shown.set(n.key, { text, fontSize })
     }
     return shown
-  }, [visibleNodes, selectedKey, hoveredKey, focusKey, focusNeighbors, zoom])
+  }, [visibleNodes, selectedKey, hoveredKey, focusKey, focusNeighbors, pathNodeKeys, subgraph, zoom])
 
   const hoveredNode = hoveredKey ? nodeByKey.get(hoveredKey) ?? null : null
 
   const searchHits = useMemo(() => {
     const q = search.trim().toLowerCase()
-    if (!q || !data) return []
+    if (!q) return []
     return positioned.filter((n) => n.name.toLowerCase().includes(q)).slice(0, 8)
-  }, [search, data, positioned])
+  }, [search, positioned])
 
   const getSvgScale = () => {
     const rect = svgRef.current?.getBoundingClientRect()
@@ -680,23 +927,92 @@ export function GlobalKnowledgeGraph({
     return Math.max(VB_W / rect.width, VB_H / rect.height)
   }
 
+  const expandSubgraph = async (key: string, hops: 1 | 2 = 2) => {
+    setSubgraphBusy(true)
+    setSubgraphError('')
+    setSelectedEdge(null)
+    try {
+      const res = await api<KnowledgeSubgraphData>(
+        `/v1/workspace/knowledge/subgraph?key=${encodeURIComponent(key)}&hops=${hops}&limit=60`,
+      )
+      setSubgraph(res)
+      setKindFilter('all')
+      setHideOrphans(false)
+      setCollapseChildren(false)
+      setDragOverrides({})
+      setZoom(1)
+      setPan({ x: 0, y: 0 })
+      setDossierLoading(true)
+      setLayerFilter('all')
+      onSelectKey(key)
+    } catch (e) {
+      setSubgraphError((e as Error).message || '全库案板展开失败')
+    } finally {
+      setSubgraphBusy(false)
+    }
+  }
+
+  const exitSubgraph = () => {
+    setSubgraph(null)
+    setSubgraphError('')
+    setDragOverrides({})
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+  }
+
+  const runPathSearch = async (fromKey: string, toKey: string) => {
+    if (!fromKey || !toKey || fromKey === toKey) return
+    setPathBarOpen(true)
+    setPathFromKey(fromKey)
+    setPathToKey(toKey)
+    setPathBusy(true)
+    setPathError('')
+    try {
+      const res = await api<KnowledgePathData>(
+        `/v1/workspace/knowledge/path?from=${encodeURIComponent(fromKey)}&to=${encodeURIComponent(toKey)}`,
+      )
+      setPathResult(res)
+      // If endpoints aren't all visible on the current Top-N canvas, show them seamlessly as a subgraph overlay!
+      if (res.nodes.length > 0 && res.nodes.some((n) => !nodeByKey.has(n.key))) {
+        setSubgraph({
+          centerKey: fromKey,
+          centerName: `${res.nodes[0]?.name ?? fromKey} ↔ ${res.nodes[res.nodes.length - 1]?.name ?? toKey}`,
+          hops: Math.min(2, Math.max(1, res.hops || 1)),
+          nodes: res.nodes,
+          edges: res.edges,
+        })
+        setZoom(1)
+        setPan({ x: 0, y: 0 })
+      }
+    } catch (e) {
+      setPathError((e as Error).message || '路径查询失败')
+    } finally {
+      setPathBusy(false)
+    }
+  }
+
   const flyToNode = (key: string) => {
+    setSelectedEdge(null)
     const target = nodeByKey.get(key)
     if (target) {
       const stageW = stageRef.current?.clientWidth ?? 1200
-      const nextZoom = Math.max(zoom, 1.45)
-      // Shift slightly left in SVG user space when right drawer opens on desktop.
+      const nextZoom = Math.max(zoom, 1.4)
       const xOffset = stageW > 760 ? -185 : 0
       setZoom(nextZoom)
       setPan({
         x: VB_W / 2 + xOffset - target.x * nextZoom,
         y: VB_H / 2 - target.y * nextZoom,
       })
+      setDossierLoading(true)
+      setLayerFilter('all')
+      onSelectKey(key)
+      setSearch('')
+      return
     }
-    setDossierLoading(true)
-    setLayerFilter('all')
-    onSelectKey(key)
+    // Off-canvas node clicked (e.g., an organization or neighbor outside global Top-N):
+    // seamlessly open its full-DB 2-hop Investigation Board!
     setSearch('')
+    void expandSubgraph(key, 2)
   }
 
   const resetCamera = () => {
@@ -705,7 +1021,6 @@ export function GlobalKnowledgeGraph({
     setDragOverrides({})
   }
 
-  // Native non-passive wheel listener so zooming never scrolls the surrounding page.
   useEffect(() => {
     const svg = svgRef.current
     if (!svg) return
@@ -733,7 +1048,7 @@ export function GlobalKnowledgeGraph({
   }, [loading, error, visibleNodes.length])
 
   const onCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if ((e.target as Element).closest('.gkg-node')) return
+    if ((e.target as Element).closest('.gkg-node') || (e.target as Element).closest('.gkg-edge-hit')) return
     e.currentTarget.setPointerCapture(e.pointerId)
     panState.current = {
       mode: 'pan',
@@ -780,9 +1095,13 @@ export function GlobalKnowledgeGraph({
     const st = panState.current
     if (st.mode === 'node' && st.key && !st.moved) {
       flyToNode(st.key)
-    } else if (st.mode === 'pan' && !st.moved && selectedKey) {
-      onSelectKey('')
-      setDossier(null)
+    } else if (st.mode === 'pan' && !st.moved) {
+      if (selectedEdge) {
+        setSelectedEdge(null)
+      } else if (selectedKey) {
+        onSelectKey('')
+        setDossier(null)
+      }
     }
     panState.current = { mode: 'none', startX: 0, startY: 0, origX: 0, origY: 0, scale: 1, moved: false }
     try {
@@ -804,7 +1123,28 @@ export function GlobalKnowledgeGraph({
     ? Math.max(1, activeDossier.layerBreakdown.semantic + activeDossier.layerBreakdown.episodic + activeDossier.layerBreakdown.reference)
     : 1
 
-  const refreshGraph = () => setReloadTick((v) => v + 1)
+  const refreshGraph = () => {
+    setReloadTick((v) => v + 1)
+    if (subgraph) {
+      void expandSubgraph(subgraph.centerKey, subgraph.hops === 1 ? 1 : 2)
+    }
+  }
+
+  const runNodeWeave = async (key: string) => {
+    setNodeWeaving(true)
+    setGovMsg('')
+    try {
+      const res = await api<{ relationsAdded: number; selectorsSynced: number }>('/v1/workspace/knowledge/weave', {
+        focusKey: key,
+      })
+      setGovMsg(`AI 编织完成：新增 ${res.relationsAdded} 条有向关系、同步 ${res.selectorsSynced} 条硬标识`)
+      refreshGraph()
+    } catch (e) {
+      setGovMsg(`AI 编织未完成：${(e as Error).message}`)
+    } finally {
+      setNodeWeaving(false)
+    }
+  }
 
   const runEntityAction = async (fn: () => Promise<void>, successText: string, clearSelection = false) => {
     setGovBusy(true)
@@ -826,11 +1166,14 @@ export function GlobalKnowledgeGraph({
   }
 
   const otherGraphEntities = useMemo(() => {
-    if (!data || !activeDossier?.node.entityId) return []
-    return data.nodes
+    if (!activeDossier?.node.entityId) return []
+    return activeNodesRaw
       .filter((n) => n.entityId && n.entityId !== activeDossier.node.entityId)
       .sort((a, b) => b.count - a.count)
-  }, [data, activeDossier])
+  }, [activeNodesRaw, activeDossier])
+
+  const months = data?.months ?? []
+  const monthIndex = untilMonth ? months.indexOf(untilMonth) : months.length
 
   return (
     <div className={`gkg-shell${fullscreen ? ' fullscreen' : ''}`}>
@@ -849,7 +1192,7 @@ export function GlobalKnowledgeGraph({
                   flyToNode(searchHits[0].key)
                 }
               }}
-              placeholder="定位节点：项目、领域、人、地点…"
+              placeholder="定位节点：项目、机构、领域、人、地点…"
             />
             {searchHits.length > 0 && (
               <div className="gkg-search-hits" role="listbox">
@@ -861,7 +1204,9 @@ export function GlobalKnowledgeGraph({
                         <span className="gkg-dot" style={{ background: meta.color }} />
                         {hit.name}
                       </span>
-                      <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>{meta.label} · {hit.count}</span>
+                      <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>
+                        {meta.label} · {hit.count}
+                      </span>
                     </button>
                   )
                 })}
@@ -871,11 +1216,11 @@ export function GlobalKnowledgeGraph({
 
           <div className="gkg-filter-pills" role="group" aria-label="按节点类型筛选">
             <button type="button" className={`gkg-pill${kindFilter === 'all' ? ' active' : ''}`} onClick={() => setKindFilter('all')}>
-              全部 {data?.nodes.length ?? 0}
+              全部 {activeNodesRaw.length}
             </button>
-            {(['area', 'project', 'person', 'place', 'topic'] as const).map((k) => {
+            {(['area', 'project', 'organization', 'person', 'place', 'topic'] as const).map((k) => {
               const meta = KIND_META[k]
-              const cnt = data?.nodes.filter((n) => n.kind === k).length ?? 0
+              const cnt = activeNodesRaw.filter((n) => n.kind === k).length
               return (
                 <button
                   key={k}
@@ -892,30 +1237,47 @@ export function GlobalKnowledgeGraph({
         </div>
 
         <div className="gkg-toolbar-right">
-          <div className="gkg-density" role="group" aria-label="图谱节点密度">
-            {([50, 90, 150] as const).map((n) => (
-              <button
-                key={n}
-                type="button"
-                className={limit === n ? 'active' : ''}
-                onClick={() => {
-                  setLoading(true)
-                  setLimit(n)
-                }}
-              >
-                {n === 50 ? '精简' : n === 90 ? '标准' : '全景'} {n}
-              </button>
-            ))}
-          </div>
+          {!subgraph && (
+            <div className="gkg-density" role="group" aria-label="图谱节点密度">
+              {([50, 90, 150] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  className={limit === n ? 'active' : ''}
+                  onClick={() => {
+                    setLoading(true)
+                    setLimit(n)
+                  }}
+                >
+                  {n === 50 ? '精简' : n === 90 ? '标准' : '全景'} {n}
+                </button>
+              ))}
+            </div>
+          )}
           <button
             type="button"
             className={`gkg-pill${showAllEdges ? ' active' : ''}`}
-            title="默认仅展示主干脉络连线；点击可切换展示全部共现边"
+            title="默认展示显式关系边 + 主干脉络；点击可切换全部共现边"
             onClick={() => setShowAllEdges((v) => !v)}
           >
             {showAllEdges ? '全部连线' : '主干脉络'}
           </button>
-          {(data?.hierarchyEdgeCount ?? 0) > 0 && (
+          {(data?.selfNodeHidden || includeSelf) && !subgraph && (
+            <button
+              type="button"
+              className={`gkg-pill${!includeSelf ? ' active' : ''}`}
+              title={
+                includeSelf
+                  ? '点击隐藏本人节点，防止所有实体都被吸向“本人”黑洞'
+                  : `已隐藏本人中心节点（${data?.selfNodeName || '我'}），点击可重新显示`
+              }
+              onClick={() => setIncludeSelf((v) => !v)}
+            >
+              {includeSelf ? <UserCheck size={12} /> : <UserX size={12} />}
+              {includeSelf ? '显示本人' : '已去中心'}
+            </button>
+          )}
+          {(data?.hierarchyEdgeCount ?? 0) > 0 && !subgraph && (
             <button
               type="button"
               className={`gkg-pill${collapseChildren ? ' active' : ''}`}
@@ -925,11 +1287,11 @@ export function GlobalKnowledgeGraph({
               <GitBranch size={12} /> {collapseChildren ? '展开子项' : '层级聚合'}
             </button>
           )}
-          {(data?.orphanCount ?? 0) > 0 && (
+          {(data?.orphanCount ?? 0) > 0 && !subgraph && (
             <button
               type="button"
               className={`gkg-pill${hideOrphans ? ' active' : ''}`}
-              title="隐藏当前无连线的孤立长尾节点"
+              title="隐藏全库确实零关联的孤立节点"
               onClick={() => setHideOrphans((v) => !v)}
             >
               <EyeOff size={12} /> {hideOrphans ? '显示孤立' : `隐藏孤立 (${data?.orphanCount})`}
@@ -937,9 +1299,28 @@ export function GlobalKnowledgeGraph({
           )}
           <button
             type="button"
-            className="gkg-pill gkg-curator-btn"
-            onClick={() => setCuratorOpen(true)}
+            className={`gkg-pill${pathBarOpen ? ' active' : ''}`}
+            onClick={() => {
+              setPathBarOpen((v) => !v)
+              if (pathBarOpen) {
+                setPathResult(null)
+                setPathError('')
+              }
+            }}
           >
+            <Route size={13} /> 查暗线
+          </button>
+          <button
+            type="button"
+            className="gkg-pill gkg-intel-btn"
+            onClick={() => setInsightsOpen(true)}
+          >
+            <Radar size={13} /> 情报洞察
+            {(data?.activeInsightCount ?? 0) > 0 && (
+              <span className="gkg-badge gkg-badge-intel">{data?.activeInsightCount}</span>
+            )}
+          </button>
+          <button type="button" className="gkg-pill gkg-curator-btn" onClick={() => setCuratorOpen(true)}>
             <Sparkles size={13} /> 智能整理
             {(data?.pendingProposalCount ?? 0) > 0 && (
               <span className="gkg-badge">{data?.pendingProposalCount}</span>
@@ -951,9 +1332,118 @@ export function GlobalKnowledgeGraph({
         </div>
       </div>
 
-      {/* Giant Interactive Constellation Stage */}
+      {/* Find Hidden Path Floating Bar */}
+      {pathBarOpen && (
+        <div className="gkg-path-bar" role="region" aria-label="查两点暗线工具栏">
+          <div className="gkg-path-controls">
+            <Route size={14} aria-hidden />
+            <select
+              aria-label="暗线起点实体"
+              className="gkg-select"
+              value={pathFromKey}
+              onChange={(e) => setPathFromKey(e.target.value)}
+            >
+              <option value="">选择起点实体…</option>
+              {activeNodesRaw.map((n) => (
+                <option key={`from-${n.key}`} value={n.key}>
+                  [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name}
+                </option>
+              ))}
+            </select>
+            <ArrowRight size={14} className="muted" aria-hidden />
+            <select
+              aria-label="暗线终点实体"
+              className="gkg-select"
+              value={pathToKey}
+              onChange={(e) => setPathToKey(e.target.value)}
+            >
+              <option value="">选择终点实体…</option>
+              {activeNodesRaw.map((n) => (
+                <option key={`to-${n.key}`} value={n.key}>
+                  [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!pathFromKey || !pathToKey || pathFromKey === pathToKey || pathBusy}
+              onClick={() => void runPathSearch(pathFromKey, pathToKey)}
+            >
+              {pathBusy ? '检索中…' : '查找关系链'}
+            </Button>
+            {pathResult && (
+              <Button
+                size="sm"
+                onClick={() => {
+                  setPathResult(null)
+                  setPathError('')
+                }}
+              >
+                清除高亮
+              </Button>
+            )}
+          </div>
+          {pathError && <span className="small" style={{ color: 'var(--red)' }}>{pathError}</span>}
+          {pathResult && (
+            <div className="gkg-path-result">
+              {pathResult.found ? (
+                <span>
+                  找到 <strong>{pathResult.hops} 跳</strong>关系链：
+                  {pathResult.nodes.map((n, i) => (
+                    <span key={n.key}>
+                      {i > 0 && ' → '}
+                      <strong>{n.name}</strong>
+                    </span>
+                  ))}
+                </span>
+              ) : (
+                <span>这两点在全库中暂无直接图谱路径。</span>
+              )}
+              {typeof pathResult.semanticSimilarity === 'number' && pathResult.semanticSimilarity > 0 && (
+                <Tag tone={pathResult.semanticBridge ? 'warning' : 'info'}>
+                  pgvector 语义相似度 {Math.round(pathResult.semanticSimilarity * 100)}%
+                  {pathResult.semanticBridge ? ' · 跨界语义暗桥' : ''}
+                </Tag>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Giant Interactive Investigation Canvas Stage */}
       <div className="gkg-stage" ref={stageRef}>
-        {data && (
+        {/* Subgraph Investigation Banner OR Global Stats HUD */}
+        {subgraph ? (
+          <div className="gkg-subgraph-banner" role="status">
+            <button type="button" className="gkg-pill active" onClick={exitSubgraph}>
+              <ArrowLeft size={12} /> 返回全景星图
+            </button>
+            <span>
+              <Compass size={13} style={{ verticalAlign: -2, marginRight: 4 }} />
+              案板侦查：<strong>{subgraph.centerName}</strong>（全库 {subgraph.hops} 跳 ·{' '}
+              <strong>{subgraph.nodes.length}</strong> 节点 · <strong>{subgraph.edges.length}</strong> 边）
+            </span>
+            <div className="gkg-density">
+              <button
+                type="button"
+                className={subgraph.hops === 1 ? 'active' : ''}
+                disabled={subgraphBusy}
+                onClick={() => void expandSubgraph(subgraph.centerKey, 1)}
+              >
+                1 跳
+              </button>
+              <button
+                type="button"
+                className={subgraph.hops === 2 ? 'active' : ''}
+                disabled={subgraphBusy}
+                onClick={() => void expandSubgraph(subgraph.centerKey, 2)}
+              >
+                2 跳
+              </button>
+            </div>
+          </div>
+        ) : data ? (
           <div className="gkg-hud-stats">
             <span>
               <strong>{data.stats.totalMemories}</strong> 条结构化记忆
@@ -964,6 +1454,16 @@ export function GlobalKnowledgeGraph({
             <span>
               <strong>{visibleEdges.length}</strong> 条{showAllEdges ? '全部' : '主干'}连线
             </span>
+            {((data.typedEdgeCount ?? 0) + (data.selectorEdgeCount ?? 0)) > 0 && (
+              <span>
+                实证关系 <strong>{(data.typedEdgeCount ?? 0) + (data.selectorEdgeCount ?? 0)}</strong>
+              </span>
+            )}
+            {(data.hypothesisEdgeCount ?? 0) > 0 && (
+              <span style={{ color: '#7c3aed' }}>
+                侦探暗线 <strong>{data.hypothesisEdgeCount}</strong>
+              </span>
+            )}
             {(data.hierarchyEdgeCount ?? 0) > 0 && (
               <span>
                 层级 <strong>{data.hierarchyEdgeCount}</strong>
@@ -973,14 +1473,21 @@ export function GlobalKnowledgeGraph({
               语义 <strong>{data.stats.semanticCount}</strong> · 情节 <strong>{data.stats.episodicCount}</strong>
             </span>
           </div>
+        ) : null}
+
+        {subgraphError && (
+          <div className="gkg-hover-pill" style={{ borderColor: 'var(--red)', color: 'var(--red)' }}>
+            {subgraphError}
+          </div>
         )}
 
-        {hoveredNode && !selectedKey && (
+        {hoveredNode && !selectedKey && !subgraphError && (
           <div className="gkg-hover-pill" aria-live="polite">
             <span className="gkg-dot" style={{ background: (KIND_META[hoveredNode.kind] ?? KIND_META.topic).color }} />
             <strong>{hoveredNode.name}</strong>
             <span className="muted">
               {(KIND_META[hoveredNode.kind] ?? KIND_META.topic).label}
+              {hoveredNode.communityName ? ` · ${hoveredNode.communityName}` : ''}
               {hoveredNode.parentName ? ` · 属于 ${hoveredNode.parentName}` : ''}
               {` · ${hoveredNode.count} 条记忆 · ${hoveredNode.degree} 条关联`}
             </span>
@@ -1000,7 +1507,7 @@ export function GlobalKnowledgeGraph({
           <div className="gkg-empty">
             <Sparkles size={26} />
             <strong>图谱还没有可展示的节点</strong>
-            <span className="small muted">随着你和秘书对话或导入资料，人物、项目、领域和地点会自动在这里连成网。</span>
+            <span className="small muted">随着你和秘书对话或导入资料，人物、机构、项目、领域和地点会自动在这里连成网。</span>
           </div>
         ) : (
           <svg
@@ -1015,38 +1522,158 @@ export function GlobalKnowledgeGraph({
             onPointerUp={onPointerUp}
             onPointerCancel={onPointerUp}
           >
+            <defs>
+              <marker id="gkg-arrow-rel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
+              </marker>
+              <marker id="gkg-arrow-sel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488" />
+              </marker>
+              <marker id="gkg-arrow-hyp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed" />
+              </marker>
+              <marker id="gkg-arrow-path" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
+              </marker>
+            </defs>
+
             <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-              {/* Curved Multi-Signal Constellation Arcs (Hierarchy / Claim / Conversation) */}
+              {/* Subtle Louvain Community Island Labels */}
+              {!subgraph &&
+                zoom <= 1.3 &&
+                communityBadges.map((cb) => (
+                  <g key={`comm-${cb.id}`} transform={`translate(${cb.x}, ${cb.y})`} opacity={focusKey ? 0.25 : 0.72}>
+                    <text
+                      textAnchor="middle"
+                      fontSize={10.5}
+                      fontWeight={600}
+                      fill={cb.color}
+                      className="gkg-comm-label"
+                    >
+                      {cb.name}
+                    </text>
+                  </g>
+                ))}
+
+              {/* Multi-Tier Property-Graph Edges (Fact Solid / Selector Teal / Hypothesis Dashed / Co-Occurrence) */}
               {visibleEdges.map((edge) => {
                 const a = nodeByKey.get(edge.source)
                 const b = nodeByKey.get(edge.target)
                 if (!a || !b) return null
-                const isLit = focusKey !== '' && (edge.source === focusKey || edge.target === focusKey)
-                const isDim = focusKey !== '' && !isLit
+                const isPathEdge = pathEdgePairs.has(edgePairKey(edge.source, edge.target))
+                const isEdgeSelected = selectedEdge !== null && edgeUniqueKey(selectedEdge) === edgeUniqueKey(edge)
+                const isLit = isPathEdge || isEdgeSelected || (focusKey !== '' && (edge.source === focusKey || edge.target === focusKey))
+                const isDim = (pathResult?.found && !isPathEdge) || (!pathResult?.found && focusKey !== '' && !isLit)
                 const isHierarchy = edge.kind === 'hierarchy'
+                const isRelation = edge.kind === 'relation'
+                const isSelector = edge.kind === 'selector'
+                const isHypothesis = edge.kind === 'hypothesis' || edge.epistemicTier === 'hypothesis'
                 const isConversation = edge.kind === 'conversation'
-                const wRatio = Math.log1p(edge.weight) / Math.log1p(Math.max(1, data?.maxWeight ?? 1))
-                const strokeWidth = (isHierarchy ? 1.55 : 0.75 + wRatio * 1.8) / Math.sqrt(Math.max(0.65, zoom))
-                const opacity = isLit
-                  ? 0.86
-                  : isHierarchy
-                    ? 0.44
-                    : showAllEdges
-                      ? 0.1 + wRatio * 0.22
-                      : isConversation
-                        ? 0.16 + wRatio * 0.18
-                        : 0.18 + wRatio * 0.24
-                const d = curvedEdgePath(a.x, a.y, b.x, b.y, hashSeed(`${edge.source}|${edge.target}`))
+                const isDirectional = isRelation || isSelector || isHypothesis || isPathEdge
+                const wRatio = Math.log1p(edge.weight) / Math.log1p(activeMaxWeight)
+                const baseWidth = isPathEdge
+                  ? 2.8
+                  : isRelation || isSelector
+                    ? 1.9
+                    : isHypothesis
+                      ? 1.85
+                      : isHierarchy
+                        ? 1.6
+                        : 0.75 + wRatio * 1.6
+                const strokeWidth = baseWidth / Math.sqrt(Math.max(0.65, zoom))
+                const opacity = isPathEdge || isEdgeSelected
+                  ? 0.96
+                  : isLit
+                    ? 0.88
+                    : isHypothesis
+                      ? 0.76
+                      : isRelation || isSelector
+                        ? 0.68
+                        : isHierarchy
+                          ? 0.46
+                          : showAllEdges
+                            ? 0.12 + wRatio * 0.22
+                            : isConversation
+                              ? 0.16 + wRatio * 0.18
+                              : 0.2 + wRatio * 0.24
+
+                const geom = curvedEdgeGeometry(
+                  a.x,
+                  a.y,
+                  b.x,
+                  b.y,
+                  b.r,
+                  hashSeed(edgeUniqueKey(edge)),
+                  isDirectional,
+                )
+                const markerEnd = isPathEdge
+                  ? 'url(#gkg-arrow-path)'
+                  : isHypothesis
+                    ? 'url(#gkg-arrow-hyp)'
+                    : isSelector
+                      ? 'url(#gkg-arrow-sel)'
+                      : isRelation
+                        ? 'url(#gkg-arrow-rel)'
+                        : undefined
+
+                const showVerbPill =
+                  Boolean(edge.label) &&
+                  (isPathEdge || isEdgeSelected || isLit || Boolean(subgraph) || isHypothesis)
+
                 return (
-                  <path
-                    key={`${edge.source}-${edge.target}`}
-                    d={d}
-                    fill="none"
-                    className={`gkg-edge${isHierarchy ? ' hierarchy' : isConversation ? ' conversation' : ''}${isLit ? ' lit' : isDim ? ' dim' : ''}`}
-                    strokeWidth={strokeWidth}
-                    strokeDasharray={isConversation ? '3 4' : undefined}
-                    opacity={opacity}
-                  />
+                  <g key={edgeUniqueKey(edge)}>
+                    <path
+                      d={geom.d}
+                      fill="none"
+                      className={`gkg-edge${isHierarchy ? ' hierarchy' : ''}${isRelation ? ' relation' : ''}${isSelector ? ' selector' : ''}${isHypothesis ? ' hypothesis' : ''}${isConversation ? ' conversation' : ''}${isPathEdge ? ' path-lit' : ''}${isLit ? ' lit' : isDim ? ' dim' : ''}`}
+                      strokeWidth={strokeWidth}
+                      strokeDasharray={isHypothesis ? '6 4' : isConversation ? '3 4' : undefined}
+                      markerEnd={markerEnd}
+                      opacity={opacity}
+                    />
+                    {/* Wide invisible hit target so clicking any edge opens the evidence sheet */}
+                    <path
+                      d={geom.d}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={Math.max(10, 12 / Math.sqrt(Math.max(0.6, zoom)))}
+                      className="gkg-edge-hit"
+                      onClick={(ev) => {
+                        ev.stopPropagation()
+                        setSelectedEdge(edge)
+                      }}
+                    >
+                      <title>{`${a.name} — ${edge.label || edge.relationType || '关联'} → ${b.name}`}</title>
+                    </path>
+                    {showVerbPill && edge.label && (
+                      <g
+                        transform={`translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})`}
+                        className="gkg-edge-pill-g"
+                        onClick={(ev) => {
+                          ev.stopPropagation()
+                          setSelectedEdge(edge)
+                        }}
+                      >
+                        <rect
+                          x={-(estimateTextWidth(edge.label, 9.5) + 12) / 2}
+                          y={-9}
+                          width={estimateTextWidth(edge.label, 9.5) + 12}
+                          height={18}
+                          rx={9}
+                          className={`gkg-edge-pill-bg${isHypothesis ? ' hypothesis' : isSelector ? ' selector' : isPathEdge ? ' path' : ''}`}
+                        />
+                        <text
+                          textAnchor="middle"
+                          dominantBaseline="central"
+                          fontSize={9.5}
+                          fontWeight={600}
+                          className={`gkg-edge-pill-txt${isHypothesis ? ' hypothesis' : ''}`}
+                        >
+                          {edge.label}
+                        </text>
+                      </g>
+                    )}
+                  </g>
                 )
               })}
 
@@ -1055,8 +1682,10 @@ export function GlobalKnowledgeGraph({
                 const meta = KIND_META[n.kind] ?? KIND_META.topic
                 const isSelected = n.key === selectedKey
                 const isHovered = n.key === hoveredKey
+                const isPathNode = pathNodeKeys.has(n.key)
                 const isNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
-                const isDim = focusKey !== '' && !isNeighbor
+                const isDim =
+                  (pathResult?.found && !isPathNode) || (!pathResult?.found && focusKey !== '' && !isNeighbor)
                 const labelSpec = visibleLabelMap.get(n.key)
                 return (
                   <g
@@ -1068,19 +1697,30 @@ export function GlobalKnowledgeGraph({
                     onMouseLeave={() => setHoveredKey('')}
                   >
                     <title>{`${n.name}（${meta.label}${n.parentName ? ' · 属于 ' + n.parentName : ''} · ${n.count} 条记忆 · ${n.degree} 条关联）`}</title>
-                    {(isSelected || isHovered || n.r >= 10.5) && (
+                    {/* Detective Alert Ring */}
+                    {n.hasAlert && (
                       <circle
-                        r={n.r + (isSelected ? 6.5 : isHovered ? 5.5 : 4.2)}
-                        fill={meta.color}
-                        opacity={isSelected ? 0.22 : isHovered ? 0.18 : 0.11}
+                        r={n.r + 5.2}
+                        fill="none"
+                        stroke="#f59e0b"
+                        strokeWidth={1.8}
+                        strokeDasharray="3.5 2.5"
+                        opacity={0.9}
+                      />
+                    )}
+                    {(isSelected || isHovered || isPathNode || n.r >= 10.5) && (
+                      <circle
+                        r={n.r + (isSelected || isPathNode ? 7 : isHovered ? 5.5 : 4.2)}
+                        fill={isPathNode ? '#f59e0b' : meta.color}
+                        opacity={isSelected || isPathNode ? 0.24 : isHovered ? 0.18 : 0.11}
                       />
                     )}
                     <circle
                       className="gkg-node-circle"
                       r={n.r}
                       fill={meta.color}
-                      stroke={isSelected ? '#ffffff' : 'var(--elevated)'}
-                      strokeWidth={isSelected ? 2.4 : 1.5}
+                      stroke={isSelected || isPathNode ? '#ffffff' : 'var(--elevated)'}
+                      strokeWidth={isSelected || isPathNode ? 2.4 : 1.5}
                     />
                     {n.projectId && (
                       <circle cx={n.r * 0.78} cy={-n.r * 0.78} r={2.7} fill="#22c55e" stroke="var(--elevated)" strokeWidth={1.1} />
@@ -1095,7 +1735,7 @@ export function GlobalKnowledgeGraph({
                     )}
                     {labelSpec && (
                       <text
-                        className={`gkg-node-label${isSelected || isHovered ? ' emphasized' : ''}`}
+                        className={`gkg-node-label${isSelected || isHovered || isPathNode ? ' emphasized' : ''}`}
                         y={n.r + labelSpec.fontSize + 3}
                         textAnchor="middle"
                         fontSize={labelSpec.fontSize}
@@ -1108,6 +1748,25 @@ export function GlobalKnowledgeGraph({
               })}
             </g>
           </svg>
+        )}
+
+        {/* Clickable Edge Evidence Card */}
+        {selectedEdge && (
+          <GraphEdgeSheet
+            edge={selectedEdge}
+            sourceNode={nodeByKey.get(selectedEdge.source)}
+            targetNode={nodeByKey.get(selectedEdge.target)}
+            onClose={() => setSelectedEdge(null)}
+            onFocusNode={(k) => flyToNode(k)}
+            onFindPath={(a, b) => {
+              setSelectedEdge(null)
+              void runPathSearch(a, b)
+            }}
+            onOpenInsights={() => {
+              setSelectedEdge(null)
+              setInsightsOpen(true)
+            }}
+          />
         )}
 
         {/* Zoom / Reset / Fullscreen Floating HUD */}
@@ -1133,7 +1792,31 @@ export function GlobalKnowledgeGraph({
           </button>
         </div>
 
-        <div className="gkg-hint">滚轮缩放 · 拖动画布平移 · 拖动节点排布 · 点击节点展开档案</div>
+        {/* Temporal Evolution Time Scrubber (Global Mode) */}
+        {!subgraph && months.length >= 2 && !selectedEdge && (
+          <div className="gkg-time-scrubber" role="group" aria-label="知识图谱时间演化回放">
+            <CalendarClock size={13} aria-hidden />
+            <span className="gkg-time-lbl">{untilMonth ? `截至 ${untilMonth}` : '全时段'}</span>
+            <input
+              type="range"
+              aria-label="选择截止月份"
+              min={0}
+              max={months.length}
+              value={monthIndex < 0 ? months.length : monthIndex}
+              onChange={(e) => {
+                const idx = Number(e.target.value)
+                setUntilMonth(idx >= months.length ? '' : months[idx])
+              }}
+            />
+            {untilMonth && (
+              <button type="button" className="gkg-mini-clear" onClick={() => setUntilMonth('')}>
+                全部
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="gkg-hint">点击节点展开档案 · 点击连线看证据 · 展开全库案板看 1–2 跳关联</div>
 
         {/* Right Slide-Over Node Dossier Drawer */}
         {selectedKey && (
@@ -1179,16 +1862,44 @@ export function GlobalKnowledgeGraph({
                   <p className="form-error" role="alert">{dossierError.msg}</p>
                   <Button size="sm" onClick={() => setReloadTick((n) => n + 1)}>重试加载</Button>
                 </div>
-              ) : (dossierLoading || !activeDossier) ? (
+              ) : dossierLoading || !activeDossier ? (
                 <div style={{ display: 'flex', justifyContent: 'center', padding: 28 }}>
                   <Spinner />
                 </div>
-              ) : activeDossier ? (
+              ) : (
                 <>
-                  {/* Quick Action Buttons */}
+                  {/* Quick Investigation & Navigation Buttons */}
                   <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <Button
+                      size="sm"
+                      variant="primary"
+                      disabled={subgraphBusy}
+                      onClick={() => void expandSubgraph(activeDossier.node.key, 2)}
+                    >
+                      <Compass size={13} /> {subgraphBusy ? '展开中…' : '展开全库案板'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      disabled={nodeWeaving}
+                      onClick={() => void runNodeWeave(activeDossier.node.key)}
+                    >
+                      <Brain size={13} /> {nodeWeaving ? 'AI 编织中…' : 'AI 编织此节点'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        setPathBarOpen(true)
+                        if (!pathFromKey || pathFromKey === activeDossier.node.key) {
+                          setPathFromKey(activeDossier.node.key)
+                        } else {
+                          void runPathSearch(pathFromKey, activeDossier.node.key)
+                        }
+                      }}
+                    >
+                      <Route size={13} /> {pathFromKey && pathFromKey !== activeDossier.node.key ? '查到此点暗线' : '设为暗线起点'}
+                    </Button>
                     {activeDossier.node.projectId && (
-                      <Link className="btn btn-primary btn-sm" to={`/t/${activeDossier.node.projectId}`}>
+                      <Link className="btn btn-sm" to={`/t/${activeDossier.node.projectId}`}>
                         打开工作室 <ArrowUpRight size={13} />
                       </Link>
                     )}
@@ -1205,7 +1916,59 @@ export function GlobalKnowledgeGraph({
                     )}
                   </div>
 
-                  {/* Explicit Hierarchy Breadcrumb (Parent & Children) */}
+                  {govMsg && !editOpen && <div className="gkg-gov-msg">{govMsg}</div>}
+
+                  {/* Hard Selectors (Email / Domain / Thread / Course Code) */}
+                  {(activeDossier.selectors?.length ?? 0) > 0 && (
+                    <div className="gkg-hier-box">
+                      <div className="small muted" style={{ fontWeight: 600 }}>
+                        硬标识符（跨渠道关联指纹）
+                      </div>
+                      <div className="gkg-neighbors">
+                        {activeDossier.selectors!.map((sel, i) => (
+                          <span key={`${sel.kind}-${sel.value}-${i}`} className="gkg-selector-chip">
+                            <span className="gkg-selector-kind">{SELECTOR_LABELS[sel.kind] ?? sel.kind}</span>
+                            <span>{sel.value}</span>
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Explicit Typed Directional Relations */}
+                  {(activeDossier.typedRelations?.length ?? 0) > 0 && (
+                    <div>
+                      <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
+                        <Link2 size={12} /> 已识别关系边（{activeDossier.typedRelations!.length}）
+                      </div>
+                      <div className="gkg-typed-rel-list">
+                        {activeDossier.typedRelations!.slice(0, 12).map((rel, idx) => {
+                          const rm = KIND_META[rel.kind] ?? KIND_META.topic
+                          const isHyp = rel.epistemicTier === 'hypothesis'
+                          return (
+                            <button
+                              key={`${rel.key}-${rel.relationType}-${idx}`}
+                              type="button"
+                              className={`gkg-typed-rel-row${isHyp ? ' hypothesis' : ''}`}
+                              onClick={() => flyToNode(rel.key)}
+                            >
+                              <span className="gkg-typed-rel-verb">
+                                {rel.direction === 'in' ? '←' : '→'} {rel.label || rel.relationType}
+                              </span>
+                              <span className="gkg-typed-rel-target">
+                                <span className="gkg-dot" style={{ background: rm.color }} />
+                                {rel.name}
+                              </span>
+                              {rel.validTo && <span className="gkg-typed-rel-exp">至 {rel.validTo}</span>}
+                              {isHyp && <span className="gkg-typed-rel-tier">推测</span>}
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Explicit Hierarchy Breadcrumb */}
                   {(activeDossier.parent || (activeDossier.children && activeDossier.children.length > 0)) && (
                     <div className="gkg-hier-box">
                       {activeDossier.parent && (
@@ -1265,7 +2028,7 @@ export function GlobalKnowledgeGraph({
                             value={parentTargetId}
                             onChange={(e) => setParentTargetId(e.target.value)}
                           >
-                            <option value="">选择上级（课程 / 工作室 / 领域）…</option>
+                            <option value="">选择上级（机构 / 工作室 / 领域）…</option>
                             {otherGraphEntities.map((n) => (
                               <option key={n.entityId} value={n.entityId}>
                                 [{(KIND_META[n.kind] ?? KIND_META.topic).label}] {n.name} ({n.count})
@@ -1331,7 +2094,7 @@ export function GlobalKnowledgeGraph({
                       <div className="gkg-gov-row">
                         <span className="small muted">更改实体类型</span>
                         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-                          {(['area', 'project', 'person', 'place', 'topic'] as const).map((k) => (
+                          {(['area', 'project', 'organization', 'person', 'place', 'topic'] as const).map((k) => (
                             <button
                               key={k}
                               type="button"
@@ -1417,14 +2180,14 @@ export function GlobalKnowledgeGraph({
                     </div>
                   )}
 
-                  {/* Clickable 1-Hop Neighbors */}
+                  {/* Clickable 1-Hop Neighbors (auto-expands full-DB board if off-canvas!) */}
                   {activeDossier.relatedNodes.length > 0 && (
                     <div>
                       <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>
-                        强关联节点（点击飞跃聚焦）
+                        强关联节点（点击飞跃或展开案板）
                       </div>
                       <div className="gkg-neighbors">
-                        {activeDossier.relatedNodes.slice(0, 10).map((rel) => {
+                        {activeDossier.relatedNodes.slice(0, 12).map((rel) => {
                           const rm = KIND_META[rel.kind] ?? KIND_META.topic
                           return (
                             <button
@@ -1477,7 +2240,7 @@ export function GlobalKnowledgeGraph({
                     </div>
                   </div>
                 </>
-              ) : null}
+              )}
             </div>
           </aside>
         )}
@@ -1486,6 +2249,17 @@ export function GlobalKnowledgeGraph({
       <OntologyCuratorModal
         open={curatorOpen}
         onClose={() => setCuratorOpen(false)}
+        onMutated={refreshGraph}
+      />
+
+      <GraphInsightsDrawer
+        open={insightsOpen}
+        wovenCount={data?.wovenEntityCount ?? 0}
+        totalNodes={data?.totalNodes ?? 0}
+        focusKey={selectedKey}
+        onClose={() => setInsightsOpen(false)}
+        onFocusNode={(k) => flyToNode(k)}
+        onExpandSubgraph={(k) => void expandSubgraph(k, 2)}
         onMutated={refreshGraph}
       />
     </div>

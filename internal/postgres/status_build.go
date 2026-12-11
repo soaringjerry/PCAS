@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/currentstate/handover"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/worker"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 func (s *Store) RunStatus(ctx context.Context, logger *slog.Logger) {
@@ -20,6 +21,9 @@ func (s *Store) RunStatus(ctx context.Context, logger *slog.Logger) {
 		}
 		if _, err := s.ScheduleStatus(ctx, time.Now()); err != nil && ctx.Err() == nil {
 			s.RecordScheduleFailure(ctx, handover.Stage, err)
+		}
+		if _, err := s.ScheduleGraphIntel(ctx, time.Now()); err != nil && ctx.Err() == nil {
+			s.RecordScheduleFailure(ctx, graphintel.WeaveStage, err)
 		}
 		select {
 		case <-ctx.Done():

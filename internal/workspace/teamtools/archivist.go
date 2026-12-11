@@ -486,3 +486,177 @@ func (s *Session) execArchivistScanSources(ctx context.Context, rawArgs json.Raw
 		"hint":           "对关键条目可调用 archivist_read_evidence(ref=\"S*\") 读全文；统计次数时请按日期/航段/订单号去重，并排除 likelyPromo=true 的促销邮件。",
 	}), trace
 }
+
+func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
+	var args struct {
+		Mode   string `json:"mode"`
+		Entity string `json:"entity"`
+		Target string `json:"target"`
+		Hops   int    `json:"hops"`
+	}
+	_ = json.Unmarshal(rawArgs, &args)
+	mode := strings.ToLower(strings.TrimSpace(args.Mode))
+	if mode == "" {
+		mode = "neighborhood"
+	}
+	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_investigate_graph", Query: strings.TrimSpace(args.Entity)}
+	inv, ok := s.cfg.Deps.Store.(GraphInvestigator)
+	if !ok {
+		trace.Error = "graph_unavailable"
+		return marshalToolJSON(map[string]any{"error": "当前实例未启用关系图谱侦查接口"}), trace
+	}
+	switch mode {
+	case "neighborhood":
+		query := strings.TrimSpace(args.Entity)
+		if query == "" {
+			trace.Error = "missing_entity"
+			return marshalToolJSON(map[string]any{"error": "neighborhood 模式需要提供 entity 参数"}), trace
+		}
+		key, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, query)
+		if err != nil {
+			s.failTrace(ctx, &trace, "entity_not_found", err)
+			return marshalToolJSON(map[string]any{"error": "在知识图谱中未找到匹配实体：" + query}), trace
+		}
+		hops := args.Hops
+		if hops < 1 || hops > 2 {
+			hops = 2
+		}
+		sub, err := inv.ReadGraphSubgraph(ctx, s.cfg.Scope, key, hops, 36)
+		if err != nil {
+			s.failTrace(ctx, &trace, "subgraph_failed", err)
+			return marshalToolJSON(map[string]any{"error": "读取关系图谱邻域失败"}), trace
+		}
+		nodeName := map[string]string{}
+		nodes := make([]map[string]any, 0, len(sub.Nodes))
+		for _, n := range sub.Nodes {
+			nodeName[n.Key] = n.Name
+			nodes = append(nodes, map[string]any{
+				"name":      n.Name,
+				"kind":      n.Kind,
+				"count":     n.Count,
+				"community": n.CommunityName,
+				"hasAlert":  n.HasAlert,
+			})
+		}
+		edges := make([]map[string]any, 0, min(len(sub.Edges), 40))
+		for i, e := range sub.Edges {
+			if i >= 40 {
+				break
+			}
+			edges = append(edges, map[string]any{
+				"from":      nodeName[e.Source],
+				"to":        nodeName[e.Target],
+				"relation":  e.RelationType,
+				"label":     e.Label,
+				"tier":      e.EpistemicTier,
+				"weight":    e.Weight,
+				"validFrom": e.ValidFrom,
+				"validTo":   e.ValidTo,
+			})
+		}
+		trace.Count = len(edges)
+		trace.Summary = fmt.Sprintf("图谱展开「%s」%d 跳：命中 %d 个实体、%d 条关系边", sub.CenterName, sub.Hops, len(nodes), len(edges))
+		return marshalToolJSON(map[string]any{
+			"notice": untrustedDataNotice,
+			"mode":   "neighborhood",
+			"focus":  sub.CenterName,
+			"hops":   sub.Hops,
+			"nodes":  nodes,
+			"edges":  edges,
+		}), trace
+
+	case "path":
+		fromQ := strings.TrimSpace(args.Entity)
+		toQ := strings.TrimSpace(args.Target)
+		if fromQ == "" || toQ == "" {
+			trace.Error = "missing_endpoints"
+			return marshalToolJSON(map[string]any{"error": "path 模式需要同时提供 entity 与 target 参数"}), trace
+		}
+		fromKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, fromQ)
+		if err != nil {
+			s.failTrace(ctx, &trace, "entity_not_found", err)
+			return marshalToolJSON(map[string]any{"error": "未找到起点实体：" + fromQ}), trace
+		}
+		toKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, toQ)
+		if err != nil {
+			s.failTrace(ctx, &trace, "entity_not_found", err)
+			return marshalToolJSON(map[string]any{"error": "未找到终点实体：" + toQ}), trace
+		}
+		res, err := inv.ReadGraphPath(ctx, s.cfg.Scope, fromKey, toKey)
+		if err != nil {
+			s.failTrace(ctx, &trace, "path_failed", err)
+			return marshalToolJSON(map[string]any{"error": "查询两点关系链失败"}), trace
+		}
+		nodeName := map[string]string{}
+		for _, n := range res.Nodes {
+			nodeName[n.Key] = n.Name
+		}
+		chain := make([]map[string]any, 0, len(res.Edges))
+		for _, e := range res.Edges {
+			chain = append(chain, map[string]any{
+				"from":     nodeName[e.Source],
+				"to":       nodeName[e.Target],
+				"relation": e.RelationType,
+				"label":    e.Label,
+				"tier":     e.EpistemicTier,
+				"weight":   e.Weight,
+			})
+		}
+		trace.Count = len(chain)
+		if res.Found {
+			trace.Summary = fmt.Sprintf("查到「%s」到「%s」的 %d 跳关系链", fromQ, toQ, res.Hops)
+		} else {
+			trace.Summary = fmt.Sprintf("「%s」与「%s」暂无直接图谱路径（语义相似度 %.2f）", fromQ, toQ, res.SemanticSimilarity)
+		}
+		return marshalToolJSON(map[string]any{
+			"notice":             untrustedDataNotice,
+			"mode":               "path",
+			"connected":          res.Found,
+			"hops":               res.Hops,
+			"semanticSimilarity": res.SemanticSimilarity,
+			"semanticBridge":     res.SemanticBridge,
+			"chain":              chain,
+		}), trace
+
+	case "insights":
+		list, err := inv.ListGraphInsights(ctx, s.cfg.Scope, "active")
+		if err != nil {
+			s.failTrace(ctx, &trace, "insights_failed", err)
+			return marshalToolJSON(map[string]any{"error": "读取图谱侦探洞察失败"}), trace
+		}
+		filter := strings.ToLower(strings.TrimSpace(args.Entity))
+		items := make([]map[string]any, 0, min(len(list), 12))
+		for _, ins := range list {
+			if filter != "" && !strings.Contains(strings.ToLower(ins.EntityName+" "+ins.SecondaryEntityName+" "+ins.Title+" "+ins.Summary), filter) {
+				continue
+			}
+			items = append(items, map[string]any{
+				"kind":          ins.KindLabel,
+				"title":         ins.Title,
+				"summary":       ins.Summary,
+				"entity":        ins.EntityName,
+				"secondary":     ins.SecondaryEntityName,
+				"samples":       ins.SampleCount,
+				"counter":       ins.CounterexampleCount,
+				"confidence":    ins.Confidence,
+				"actionHint":    ins.ActionHint,
+				"evidenceCount": len(ins.Evidence),
+			})
+			if len(items) >= 12 {
+				break
+			}
+		}
+		trace.Count = len(items)
+		trace.Summary = fmt.Sprintf("读取到 %d 条活跃图谱侦探洞察", len(items))
+		return marshalToolJSON(map[string]any{
+			"notice":   untrustedDataNotice,
+			"mode":     "insights",
+			"count":    len(items),
+			"insights": items,
+		}), trace
+
+	default:
+		trace.Error = "invalid_mode"
+		return marshalToolJSON(map[string]any{"error": "不支持的 mode，请使用 neighborhood、path 或 insights"}), trace
+	}
+}

@@ -24,6 +24,8 @@
     "effort": "工时估算",
     "topic_project": "自动主题项目",
     "date_tidy": "日期复查",
+    "graph_weave": "图谱关系编织",
+    "graph_detective": "图谱暗线侦探",
     "command": "手动操作",
     "desk": "秘书对话",
     "worker": "后台任务",
@@ -47,7 +49,9 @@
     "memory.date_tidy": "日期复查",
     "memory.project_handover": "项目交接",
     "memory.effort": "工时估算",
-    "memory.topic_project": "自动主题项目"
+    "memory.topic_project": "自动主题项目",
+    "memory.graph_weave": "图谱关系编织",
+    "memory.graph_detective": "图谱暗线侦探"
   },
   "reasons": {
     "no_call_record": "网关上线前的历史用量，无调用流水",
@@ -61,6 +65,8 @@
     "effort_hourly_limit": "达到工时估算每小时限额，延后等待",
     "topic_project_hourly_limit": "达到自动主题项目每小时限额，延后等待",
     "date_tidy_hourly_limit": "达到日期复查每小时限额，延后等待",
+    "graph_weave_hourly_limit": "达到图谱关系编织每小时限额，延后等待",
+    "graph_detective_hourly_limit": "达到图谱暗线侦探每小时限额，延后等待",
     "topic_project_daily_limit": "达到自动主题项目每日限额，延后至次日",
     "handover_interval": "距上次全局交接间隔未到，延后等待",
     "project_handover_interval": "距上次项目交接间隔未到，延后等待",
@@ -124,6 +130,8 @@
     "topic_project_evidence_left_in_group": "主题内记忆条数超出单次送审上限，其余留在组内",
     "topic_project_characters_left_in_group": "主题内文字长度超出单次送审上限，已按预算裁剪",
     "date_tidy_output_invalid": "日期复查输出格式无效",
+    "graph_weave_output_invalid": "图谱关系编织输出格式无效",
+    "graph_detective_output_invalid": "图谱暗线侦探输出格式无效",
     "date_tidy_characters_left_in_memory": "日期复查原文超出长度上限，已按预算裁剪",
     "revise_invalid_output": "副手改稿输出格式无效",
     "selfcheck_output_rejected": "自查结果未通过校验，保留原稿",

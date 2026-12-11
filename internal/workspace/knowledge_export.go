@@ -66,6 +66,7 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 	readme.WriteString(fmt.Sprintf("| 情节经历（Episodic） | %d |\n", b.Tree.Stats.EpisodicCount))
 	readme.WriteString(fmt.Sprintf("| 参考资料（Reference） | %d |\n", b.Tree.Stats.ReferenceCount))
 	readme.WriteString(fmt.Sprintf("| 项目 / 工作室 | %d |\n", b.Tree.Stats.ProjectCount))
+	readme.WriteString(fmt.Sprintf("| 机构 / 公司 | %d |\n", b.Tree.Stats.OrganizationCount))
 	readme.WriteString(fmt.Sprintf("| 人物 | %d |\n", b.Tree.Stats.PeopleCount))
 	readme.WriteString(fmt.Sprintf("| 领域 | %d |\n", b.Tree.Stats.AreaCount))
 	readme.WriteString(fmt.Sprintf("| 地点 | %d |\n", b.Tree.Stats.PlaceCount))
@@ -76,6 +77,7 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 	readme.WriteString("## 目录导航\n\n")
 	readme.WriteString("- `me/` — 交接说明、助手规则、身份、偏好、目标与日程\n")
 	readme.WriteString("- `projects/` — 工作室与项目档案\n")
+	readme.WriteString("- `organizations/` — 机构、公司与组织档案\n")
 	readme.WriteString("- `people/` — 人物档案\n")
 	readme.WriteString("- `areas/` — 生活与工作领域\n")
 	readme.WriteString("- `places/` — 地点足迹\n")
@@ -204,6 +206,9 @@ func ExportKnowledgeZip(b KnowledgeExportBundle) ([]byte, error) {
 	}
 
 	if err := writeFolder("projects", b.Tree.Projects); err != nil {
+		return nil, err
+	}
+	if err := writeFolder("organizations", b.Tree.Organizations); err != nil {
 		return nil, err
 	}
 	if err := writeFolder("people", b.Tree.People); err != nil {

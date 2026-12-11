@@ -326,6 +326,7 @@
 .kr-tree-more:hover { text-decoration: underline; }
 
 .kr-ic-project { color: var(--blue); flex: none; }
+.kr-ic-organization { color: #d97706; flex: none; }
 .kr-ic-person { color: var(--purple); flex: none; }
 .kr-ic-area { color: var(--green); flex: none; }
 .kr-ic-place { color: var(--orange); flex: none; }
@@ -614,6 +615,7 @@
 .kr-graph-edge.kind-person { stroke: color-mix(in srgb, var(--purple) 45%, transparent); }
 .kr-graph-edge.kind-area { stroke: color-mix(in srgb, var(--green) 45%, transparent); }
 .kr-graph-edge.kind-place { stroke: color-mix(in srgb, var(--orange) 45%, transparent); }
+.kr-graph-edge.kind-organization { stroke: color-mix(in srgb, #d97706 48%, transparent); }
 
 .kr-graph-hub circle {
   fill: var(--blue);
@@ -623,6 +625,7 @@
 .kr-graph-hub.kind-person circle { fill: var(--purple); }
 .kr-graph-hub.kind-area circle { fill: var(--green); }
 .kr-graph-hub.kind-place circle { fill: var(--orange); }
+.kr-graph-hub.kind-organization circle { fill: #d97706; }
 
 .kr-graph-hub text {
   fill: #fff;
@@ -644,6 +647,7 @@
 .kr-graph-node.kind-person circle { stroke: var(--purple); }
 .kr-graph-node.kind-area circle { stroke: var(--green); }
 .kr-graph-node.kind-place circle { stroke: var(--orange); }
+.kr-graph-node.kind-organization circle { stroke: #d97706; }
 .kr-graph-node.kind-topic circle { stroke: var(--chart-5); }
 
 .kr-graph-node:hover circle {

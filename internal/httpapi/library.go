@@ -3,11 +3,15 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
 func (s *Server) libraryRoutes(mux *http.ServeMux) {
@@ -88,8 +92,147 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 				}
 				limit = n
 			}
+			if intel, ok := s.options.Workspace.(workspace.KnowledgeIntelReader); ok {
+				inc := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("includeSelf")))
+				until := strings.TrimSpace(r.URL.Query().Get("until"))
+				if until != "" {
+					if _, err := time.Parse("2006-01", until); err != nil {
+						return nil, memory.ErrInvalid
+					}
+				}
+				return intel.ReadKnowledgeGraphWithOptions(r.Context(), scope, workspace.KnowledgeGraphOptions{
+					MaxNodes:    limit,
+					IncludeSelf: inc == "1" || inc == "true",
+					UntilMonth:  until,
+				})
+			}
 			return kr.ReadKnowledgeGraph(r.Context(), scope, limit)
 		}))
+		if intel, ok := s.options.Workspace.(workspace.KnowledgeIntelReader); ok {
+			mux.HandleFunc("GET /v1/workspace/knowledge/subgraph", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+				key := strings.TrimSpace(r.URL.Query().Get("key"))
+				if key == "" {
+					return nil, memory.ErrInvalid
+				}
+				hops := 2
+				if raw := r.URL.Query().Get("hops"); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 1 || n > 2 {
+						return nil, memory.ErrInvalid
+					}
+					hops = n
+				}
+				limit := 60
+				if raw := r.URL.Query().Get("limit"); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 10 || n > 120 {
+						return nil, memory.ErrInvalid
+					}
+					limit = n
+				}
+				return intel.ReadKnowledgeSubgraph(r.Context(), scope, key, hops, limit)
+			}))
+			mux.HandleFunc("GET /v1/workspace/knowledge/path", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+				from := strings.TrimSpace(r.URL.Query().Get("from"))
+				to := strings.TrimSpace(r.URL.Query().Get("to"))
+				if from == "" || to == "" {
+					return nil, memory.ErrInvalid
+				}
+				return intel.ReadKnowledgePath(r.Context(), scope, from, to)
+			}))
+		}
+		if insights, ok := s.options.Workspace.(interface {
+			ListInsights(context.Context, memory.Scope, string) ([]graphintel.Insight, error)
+			SubmitInsightFeedback(context.Context, memory.Scope, string, string, string) (graphintel.Insight, error)
+		}); ok {
+			mux.HandleFunc("GET /v1/workspace/knowledge/insights", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+				state := strings.TrimSpace(r.URL.Query().Get("state"))
+				list, err := insights.ListInsights(r.Context(), scope, state)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"insights": list}, nil
+			}))
+			mux.HandleFunc("POST /v1/workspace/knowledge/insights/{id}/feedback", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				var req struct {
+					Action  string `json:"action"`
+					Verdict string `json:"verdict"`
+					Note    string `json:"note"`
+				}
+				if !decodeOptionalJSON(w, r, &req) {
+					return
+				}
+				act := strings.TrimSpace(req.Action)
+				if act == "" {
+					act = strings.TrimSpace(req.Verdict)
+				}
+				out, err := insights.SubmitInsightFeedback(r.Context(), scope, r.PathValue("id"), act, req.Note)
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, out)
+			}))
+		}
+		if runner, ok := s.options.Workspace.(interface {
+			WeaveGraph(context.Context, memory.Scope, string) (graphintel.WeaveApplySummary, error)
+			RunGraphDetective(context.Context, memory.Scope) (graphintel.DetectiveRunResult, error)
+		}); ok {
+			mux.HandleFunc("POST /v1/workspace/knowledge/weave", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
+				var req struct {
+					FocusKey string `json:"focusKey"`
+				}
+				if !decodeOptionalJSON(w, r, &req) {
+					return
+				}
+				ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+				defer cancel()
+				out, err := runner.WeaveGraph(ctx, scope, strings.TrimSpace(req.FocusKey))
+				if err != nil {
+					if errors.Is(err, graphintel.ErrGraphAIUnavailable) {
+						writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+							"error":   "provider_unavailable",
+							"message": "当前未配置可用的生产 AI 模型，请先在「接入 / 设置」配置模型",
+						})
+						return
+					}
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, out)
+			}))
+			mux.HandleFunc("POST /v1/workspace/knowledge/detective/run", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
+				ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+				defer cancel()
+				out, err := runner.RunGraphDetective(ctx, scope)
+				if err != nil {
+					if errors.Is(err, graphintel.ErrGraphAIUnavailable) {
+						writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+							"error":   "provider_unavailable",
+							"message": "当前未配置可用的生产 AI 模型，请先在「接入 / 设置」配置模型",
+						})
+						return
+					}
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, out)
+			}))
+		}
 		mux.HandleFunc("GET /v1/workspace/knowledge/node", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
 			key := r.URL.Query().Get("key")
 			if key == "" {

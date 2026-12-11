@@ -163,6 +163,37 @@ func (s *Session) Tools() []ai.ToolDef {
 				},
 			}, "跨全库渠道盘点历史记录并剔除促销邮件"),
 		},
+	}
+	if _, ok := s.cfg.Deps.Store.(GraphInvestigator); ok {
+		defs = append(defs, ai.ToolDef{
+			Name:        "archivist_investigate_graph",
+			Description: "【司卷·关系图谱侦查】在全库关系图谱上做多跳关系排查与情报分析：支持三种模式 neighborhood（查某人/机构/项目的 1-2 跳全库关联网络、有向关系边与邮箱/线程标识）、path（查两个实体之间的最短关系链及隐藏语义暗线相似度）、insights（查看系统已发现并附带统计证据链的言行背离/断联到期/跨界暗桥/时间共振洞察）。",
+			Parameters: withReasonParam(map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"mode": map[string]any{
+						"type":        "string",
+						"enum":        []string{"neighborhood", "path", "insights"},
+						"description": "侦查模式：neighborhood=查单实体 1-2 跳全库邻域，path=查两实体间最短路径与语义暗桥，insights=查看图谱侦探洞察。",
+					},
+					"entity": map[string]any{
+						"type":        "string",
+						"description": "实体名称、别名或图谱键（neighborhood 模式下为焦点实体；path 模式下为起点实体；insights 模式下可选按实体筛选）。",
+					},
+					"target": map[string]any{
+						"type":        "string",
+						"description": "path 模式下必填：终点实体名称、别名或图谱键。",
+					},
+					"hops": map[string]any{
+						"type":        "integer",
+						"description": "neighborhood 模式下可选：跳数 1 或 2（默认 2）。",
+					},
+				},
+				"required": []string{"mode"},
+			}, "排查人物与机构/项目之间的多跳隐藏关系或侦探洞察"),
+		})
+	}
+	defs = append(defs, []ai.ToolDef{
 		{
 			Name:        "scout_check_gmail",
 			Description: "【驿使·情报与外联】核查用户 Gmail 邮箱（严格只读）。默认先查本地已同步邮件；当 sync_now=true 或本地没找到且用户提到新邮件/查邮箱时，实时连线 Gmail API 拉取最新/匹配邮件入库并返回主题、发件人、日期与正文摘要（带 S* 别名，可用 archivist_read_evidence 读全文）。",
@@ -223,7 +254,7 @@ func (s *Session) Tools() []ai.ToolDef {
 				"required": []string{"project"},
 			}, "调取该项目最新交接结论、卡点与关联文档"),
 		},
-	}
+	}...)
 	if s.cfg.AllowWebSearch {
 		if s.cfg.Deps.WebSearch != nil && (s.cfg.Deps.HasWeb == nil || s.cfg.Deps.HasWeb()) {
 			defs = append(defs, ai.ToolDef{

@@ -15,7 +15,7 @@ func RoleForEntityType(entityType string) string {
 // ValidEntityKind reports whether k is an editable knowledge-graph entity kind.
 func ValidEntityKind(k string) bool {
 	switch k {
-	case "area", "project", "person", "place", "topic":
+	case "area", "project", "organization", "person", "place", "topic":
 		return true
 	default:
 		return false
@@ -25,7 +25,10 @@ func ValidEntityKind(k string) bool {
 // ValidRelationType reports whether r is a supported entity_relations edge type.
 func ValidRelationType(r string) bool {
 	switch r {
-	case "belongs_to", "part_of", "related_to", "works_on", "located_in", "teaches":
+	case "belongs_to", "part_of", "located_in",
+		"works_at", "represents", "manages", "teaches", "collaborates_with", "knows",
+		"works_on", "uses", "depends_on", "funds_or_grants", "produces", "applies_to",
+		"causes", "blocks", "related_to":
 		return true
 	default:
 		return false
@@ -77,9 +80,6 @@ func ComputeOntologyMetrics(nodes map[string]OntologyMetricNode, existingParent 
 		}
 		if e.Hidden {
 			m.HiddenEntities++
-			continue
-		}
-		if e.Kind == "organization" {
 			continue
 		}
 		m.TotalEntities++

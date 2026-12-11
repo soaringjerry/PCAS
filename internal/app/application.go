@@ -15,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
@@ -136,6 +137,17 @@ func (a *Application) AuditOntologyWithAI(ctx context.Context, scope memory.Scop
 	return workspace.RunOntologyAIAudit(ctx, scope, a.Store.Store, workspace.NewGatewayOntologyModels(a.Models, Gateway(a.Store)))
 }
 
+// WeaveGraph runs one interactive AI graph-weaving batch (plus deterministic selector sync)
+// through the configured model gateway & router.
+func (a *Application) WeaveGraph(ctx context.Context, scope memory.Scope, focusKey string) (graphintel.WeaveApplySummary, error) {
+	return GraphWeave(a.Store).WeaveNow(ctx, scope, focusKey)
+}
+
+// RunGraphDetective runs one interactive statistical mining + AI falsification detective pass.
+func (a *Application) RunGraphDetective(ctx context.Context, scope memory.Scope) (graphintel.DetectiveRunResult, error) {
+	return GraphDetective(a.Store).RunNow(ctx, scope)
+}
+
 // RunAgents runs the deputy's queued work until ctx ends.
 func (a *Application) RunAgents(ctx context.Context, logger *slog.Logger) error {
 	return a.Store.RunAgentJobs(ctx, logger, a.deputy)
@@ -171,4 +183,14 @@ func (w Workspace) Execute(ctx context.Context, scope memory.Scope, in workspace
 // AuditOntologyWithAI forwards the AI-assisted ontology audit to the application.
 func (w Workspace) AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (workspace.OntologyAIAuditResult, error) {
 	return w.application.AuditOntologyWithAI(ctx, scope)
+}
+
+// WeaveGraph forwards interactive AI graph weaving to the application.
+func (w Workspace) WeaveGraph(ctx context.Context, scope memory.Scope, focusKey string) (graphintel.WeaveApplySummary, error) {
+	return w.application.WeaveGraph(ctx, scope, focusKey)
+}
+
+// RunGraphDetective forwards interactive behavioral/link-analysis detective scanning to the application.
+func (w Workspace) RunGraphDetective(ctx context.Context, scope memory.Scope) (graphintel.DetectiveRunResult, error) {
+	return w.application.RunGraphDetective(ctx, scope)
 }

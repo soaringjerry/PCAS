@@ -140,6 +140,65 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 				}
 				return intel.ReadKnowledgePath(r.Context(), scope, from, to)
 			}))
+			mux.HandleFunc("GET /v1/workspace/knowledge/search", ownerRead(func(r *http.Request, scope memory.Scope) (any, error) {
+				q := strings.TrimSpace(r.URL.Query().Get("q"))
+				limit := 12
+				if raw := r.URL.Query().Get("limit"); raw != "" {
+					n, err := strconv.Atoi(raw)
+					if err != nil || n < 1 || n > 25 {
+						return nil, memory.ErrInvalid
+					}
+					limit = n
+				}
+				items, err := intel.SearchKnowledgeEntities(r.Context(), scope, q, limit)
+				if err != nil {
+					return nil, err
+				}
+				return map[string]any{"items": items}, nil
+			}))
+			mux.HandleFunc("POST /v1/workspace/knowledge/edge-evidence", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				var req struct {
+					ClaimIDs  []string `json:"claimIds"`
+					SourceIDs []string `json:"sourceIds"`
+				}
+				if !decodeOptionalJSON(w, r, &req) {
+					return
+				}
+				items, err := intel.ReadEdgeEvidence(r.Context(), scope, req.ClaimIDs, req.SourceIDs)
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"items": items})
+			}))
+		}
+		if editor, ok := s.options.Workspace.(interface {
+			CorrectGraphRelation(context.Context, memory.Scope, string, string, string, string, string) error
+		}); ok {
+			mux.HandleFunc("POST /v1/workspace/knowledge/relations/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				var req struct {
+					Action       string `json:"action"`
+					RelationType string `json:"relationType"`
+					Label        string `json:"label"`
+					ValidTo      string `json:"validTo"`
+				}
+				if !decodeOptionalJSON(w, r, &req) {
+					return
+				}
+				if err := editor.CorrectGraphRelation(r.Context(), scope, r.PathValue("id"), req.Action, req.RelationType, req.Label, req.ValidTo); err != nil {
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+			}))
 		}
 		if insights, ok := s.options.Workspace.(interface {
 			ListInsights(context.Context, memory.Scope, string) ([]graphintel.Insight, error)
@@ -178,6 +237,22 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 				writeJSON(w, http.StatusOK, out)
 			}))
 		}
+		if promoter, ok := s.options.Workspace.(interface {
+			PromoteInsightToTask(context.Context, memory.Scope, string) (graphintel.Insight, workspace.Item, error)
+		}); ok {
+			mux.HandleFunc("POST /v1/workspace/knowledge/insights/{id}/act", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+				if !scope.IsOwner {
+					s.fail(w, memory.ErrForbidden)
+					return
+				}
+				ins, item, err := promoter.PromoteInsightToTask(r.Context(), scope, r.PathValue("id"))
+				if err != nil {
+					s.fail(w, err)
+					return
+				}
+				writeJSON(w, http.StatusOK, map[string]any{"insight": ins, "item": item})
+			}))
+		}
 		if runner, ok := s.options.Workspace.(interface {
 			WeaveGraph(context.Context, memory.Scope, string) (graphintel.WeaveApplySummary, error)
 			RunGraphDetective(context.Context, memory.Scope) (graphintel.DetectiveRunResult, error)
@@ -205,6 +280,20 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 						})
 						return
 					}
+					if errors.Is(err, graphintel.ErrGraphRunInFlight) {
+						writeJSON(w, http.StatusConflict, map[string]string{
+							"error":   "already_running",
+							"message": "AI 织网正在进行中，请稍候片刻再试",
+						})
+						return
+					}
+					if errors.Is(err, graphintel.ErrGraphRateLimited) {
+						writeJSON(w, http.StatusTooManyRequests, map[string]string{
+							"error":   "rate_limited",
+							"message": "本小时 AI 织网调用已达上限，请稍后再试",
+						})
+						return
+					}
 					s.fail(w, err)
 					return
 				}
@@ -224,6 +313,20 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 						writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 							"error":   "provider_unavailable",
 							"message": "当前未配置可用的生产 AI 模型，请先在「接入 / 设置」配置模型",
+						})
+						return
+					}
+					if errors.Is(err, graphintel.ErrGraphRunInFlight) {
+						writeJSON(w, http.StatusConflict, map[string]string{
+							"error":   "already_running",
+							"message": "侦探扫描正在进行中，请稍候片刻再试",
+						})
+						return
+					}
+					if errors.Is(err, graphintel.ErrGraphRateLimited) {
+						writeJSON(w, http.StatusTooManyRequests, map[string]string{
+							"error":   "rate_limited",
+							"message": "本小时侦探扫描调用已达上限，请稍后再试",
 						})
 						return
 					}

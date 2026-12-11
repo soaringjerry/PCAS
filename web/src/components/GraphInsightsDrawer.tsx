@@ -6,6 +6,7 @@ import {
   ChevronDown,
   ChevronUp,
   Compass,
+  ListTodo,
   Radar,
   RefreshCw,
   Sparkles,
@@ -44,8 +45,11 @@ export interface GraphInsight {
   counterexampleCount: number
   windowDays: number
   confidence: number
-  state: 'active' | 'confirmed' | 'dismissed' | string
-  metrics?: Record<string, number>
+  state: 'active' | 'confirmed' | 'dismissed' | 'resolved' | 'expired' | string
+  resolvedAt?: string
+  resolvedReason?: string
+  actionItemId?: string
+  metrics?: Record<string, unknown>
   evidence: InsightSource[]
   createdAt: string
   updatedAt: string
@@ -53,8 +57,10 @@ export interface GraphInsight {
 
 interface WeaveResult {
   entitiesWoven: number
-  relationsAdded: number
-  curationsAdded: number
+  relationsSaved?: number
+  curationsSaved?: number
+  relationsAdded?: number
+  curationsAdded?: number
   selectorsSynced: number
   coverageWoven: number
   coverageTotal: number
@@ -65,10 +71,17 @@ interface WeaveResult {
   durationMs?: number
 }
 
+interface DetectiveKindFunnel {
+  mined: number
+  sent: number
+  passed: number
+}
+
 interface DetectiveRunResponse {
   candidatesMined: number
   insightsSaved: number
   hypothesesLinked: number
+  funnel?: Record<string, DetectiveKindFunnel>
   provider?: string
   model?: string
   inputTokens?: number
@@ -94,6 +107,7 @@ export function GraphInsightsDrawer({
   onClose,
   onFocusNode,
   onExpandSubgraph,
+  onOpenMemory,
   onMutated,
 }: {
   open: boolean
@@ -103,9 +117,10 @@ export function GraphInsightsDrawer({
   onClose: () => void
   onFocusNode: (key: string) => void
   onExpandSubgraph: (key: string) => void
+  onOpenMemory?: (claimId: string) => void
   onMutated: () => void
 }) {
-  const [stateTab, setStateTab] = useState<'active' | 'confirmed' | 'dismissed'>('active')
+  const [stateTab, setStateTab] = useState<'active' | 'confirmed' | 'dismissed' | 'resolved'>('active')
   const [insights, setInsights] = useState<GraphInsight[]>([])
   const [loadedKey, setLoadedKey] = useState('')
   const [refreshTick, setRefreshTick] = useState(0)
@@ -155,11 +170,13 @@ export function GraphInsightsDrawer({
     setBanner(null)
     try {
       const res = await api<WeaveResult>('/v1/workspace/knowledge/weave', focusKey ? { focusKey } : {})
+      const rels = res.relationsSaved ?? res.relationsAdded ?? 0
+      const curations = res.curationsSaved ?? res.curationsAdded ?? 0
       const cov = res.coverageTotal > 0 ? `（全库覆盖 ${res.coverageWoven}/${res.coverageTotal}）` : ''
       const meta = res.model ? ` · ${res.model}` : ''
       setBanner({
         tone: 'success',
-        text: `AI 关系编织完成：同步 ${res.selectorsSynced} 条硬标识边，新织入 ${res.relationsAdded} 条有向关系边、${res.curationsAdded} 条整理建议${cov}${meta}`,
+        text: `AI 关系编织完成：同步 ${res.selectorsSynced} 条硬标识边，新织入 ${rels} 条有向关系边、${curations} 条整理建议${cov}${meta}`,
       })
       onMutated()
     } catch (e) {
@@ -175,9 +192,15 @@ export function GraphInsightsDrawer({
     try {
       const res = await api<DetectiveRunResponse>('/v1/workspace/knowledge/detective/run', {}, 'POST')
       const meta = res.model ? ` · ${res.model}` : ''
+      const funnelParts = res.funnel
+        ? Object.entries(res.funnel)
+            .filter(([, f]) => f.mined > 0)
+            .map(([k, f]) => `${KIND_TONE[k]?.label ?? k} ${f.passed}/${f.sent}`)
+        : []
+      const funnelText = funnelParts.length > 0 ? `（漏斗：${funnelParts.join('、')}）` : ''
       setBanner({
         tone: 'success',
-        text: `侦探扫描完成：统计筛选出 ${res.candidatesMined} 条候选线索，经 AI 反证核验后保留 ${res.insightsSaved} 条证据链洞察、挂接 ${res.hypothesesLinked} 条虚线暗线${meta}`,
+        text: `侦探扫描完成：统计筛选出 ${res.candidatesMined} 条候选线索，经 AI 反证核验后保留 ${res.insightsSaved} 条证据链洞察、挂接 ${res.hypothesesLinked} 条虚线暗线${funnelText}${meta}`,
       })
       setStateTab('active')
       setInsights(res.insights ?? [])
@@ -186,6 +209,24 @@ export function GraphInsightsDrawer({
       setBanner({ tone: 'error', text: (e as Error).message || '侦探扫描暂不可用' })
     } finally {
       setScanning(false)
+    }
+  }
+
+  const promoteToTask = async (id: string) => {
+    setBusyId(id)
+    setBanner(null)
+    try {
+      const res = await api<{ insight: GraphInsight }>(`/v1/workspace/knowledge/insights/${encodeURIComponent(id)}/act`, {}, 'POST')
+      setInsights((prev) => prev.map((item) => (item.id === id ? { ...item, actionItemId: res.insight?.actionItemId || item.actionItemId } : item)))
+      setBanner({
+        tone: 'success',
+        text: '已将该洞察转为工作室待办事项，可在「此刻 / 行动」中跟进',
+      })
+      onMutated()
+    } catch (e) {
+      setBanner({ tone: 'error', text: (e as Error).message || '转为待办失败' })
+    } finally {
+      setBusyId('')
     }
   }
 
@@ -267,6 +308,7 @@ export function GraphInsightsDrawer({
               [
                 { id: 'active', label: '待核实推测' },
                 { id: 'confirmed', label: '已认同规律' },
+                { id: 'resolved', label: '已消解' },
                 { id: 'dismissed', label: '已屏蔽巧合' },
               ] as const
             ).map((t) => (
@@ -302,7 +344,9 @@ export function GraphInsightsDrawer({
                   ? '暂无待核实的隐性关联洞察'
                   : stateTab === 'confirmed'
                     ? '还没有已认同的长期模式'
-                    : '还没有已屏蔽的巧合记录'}
+                    : stateTab === 'resolved'
+                      ? '还没有已自动消解的线索'
+                      : '还没有已屏蔽的巧合记录'}
               </strong>
               <span className="small muted">
                 {stateTab === 'active'
@@ -359,13 +403,21 @@ export function GraphInsightsDrawer({
                       )}
                       {typeof m.mention_count === 'number' && m.mention_count > 0 && (
                         <span className="gkg-proof-chip">
-                          提及 <b>{m.mention_count}</b> 次 · 完成 <b>{m.done_count ?? 0}</b>
+                          提及 <b>{m.mention_count}</b> 次 · 完成 <b>{typeof m.done_count === 'number' ? m.done_count : 0}</b>
                         </span>
                       )}
                       {typeof m.days_since_last === 'number' && m.days_since_last > 0 && (
                         <span className="gkg-proof-chip">
                           已静默 <b>{Math.round(m.days_since_last)}</b> 天
                         </span>
+                      )}
+                      {typeof m.days_until === 'number' && (
+                        <span className="gkg-proof-chip warn">
+                          距到期 <b>{Math.round(m.days_until)}</b> 天
+                        </span>
+                      )}
+                      {ins.actionItemId && (
+                        <Tag tone="success">已转为待办</Tag>
                       )}
                     </div>
 
@@ -417,23 +469,36 @@ export function GraphInsightsDrawer({
                         原始证据链（{ins.evidence?.length ?? 0} 条）
                       </button>
 
-                      {stateTab === 'active' && (
+                      {(stateTab === 'active' || stateTab === 'confirmed') && (
                         <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                          <Button
-                            size="sm"
-                            variant="primary"
-                            disabled={busyId === ins.id}
-                            onClick={() => void submitVerdict(ins.id, 'confirm')}
-                          >
-                            <Check size={13} /> 一针见血
-                          </Button>
-                          <Button
-                            size="sm"
-                            disabled={busyId === ins.id}
-                            onClick={() => void submitVerdict(ins.id, 'dismiss')}
-                          >
-                            <ThumbsDown size={13} /> 纯属巧合
-                          </Button>
+                          {!ins.actionItemId && (
+                            <Button
+                              size="sm"
+                              disabled={busyId === ins.id}
+                              onClick={() => void promoteToTask(ins.id)}
+                            >
+                              <ListTodo size={13} /> 转为待办
+                            </Button>
+                          )}
+                          {stateTab === 'active' && (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="primary"
+                                disabled={busyId === ins.id}
+                                onClick={() => void submitVerdict(ins.id, 'confirm')}
+                              >
+                                <Check size={13} /> 一针见血
+                              </Button>
+                              <Button
+                                size="sm"
+                                disabled={busyId === ins.id}
+                                onClick={() => void submitVerdict(ins.id, 'dismiss')}
+                              >
+                                <ThumbsDown size={13} /> 纯属巧合
+                              </Button>
+                            </>
+                          )}
                         </div>
                       )}
                     </div>
@@ -447,7 +512,22 @@ export function GraphInsightsDrawer({
                               {ev.connector && <span>{ev.connector}</span>}
                               {ev.title && <span>{ev.title}</span>}
                             </div>
-                            <p>{ev.excerpt}</p>
+                            <p>
+                              {ev.claimId && onOpenMemory ? (
+                                <button
+                                  type="button"
+                                  className="gkg-evidence-link"
+                                  onClick={() => {
+                                    onClose()
+                                    onOpenMemory(ev.claimId!)
+                                  }}
+                                >
+                                  {ev.excerpt}
+                                </button>
+                              ) : (
+                                ev.excerpt
+                              )}
+                            </p>
                           </li>
                         ))}
                       </ul>

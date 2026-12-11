@@ -201,12 +201,12 @@ func TestSuperBotSlashCommandsInlineActionsAndMenu(t *testing.T) {
 		want string
 	}{
 		{0, "PCAS 随身秘书"},
-		{1, "提交 SCI1000 实验报告"},
+		{1, "提交 CS101 实验报告"},
 		{2, "已添加待办"},
 		{3, "已记录想法"},
 		{4, "燕麦拿铁少冰"},
 		{5, "算法研讨课"},
-		{6, "总结 SCI1000 资料"},
+		{6, "总结 CS101 资料"},
 		{7, "420"},
 	}
 	for _, ch := range checks {

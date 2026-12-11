@@ -120,12 +120,13 @@ type Store interface {
 
 // GraphInvestigator is an optional Store capability exposing the relational
 // knowledge graph (1-2 hop neighborhood, shortest path / dark semantic bridge,
-// and detective insights) to the Archivist specialist tool.
+// and detective insights) to the Archivist specialist tool, strictly filtered by
+// agent trust tier and owner_memory_policy sensitivity redlines.
 type GraphInvestigator interface {
-	ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, nameOrKey string) (string, error)
-	ReadGraphSubgraph(ctx context.Context, scope memory.Scope, key string, hops, limit int) (workspace.KnowledgeSubgraph, error)
-	ReadGraphPath(ctx context.Context, scope memory.Scope, fromKey, toKey string) (workspace.KnowledgePathResult, error)
-	ListGraphInsights(ctx context.Context, scope memory.Scope, state string) ([]graphintel.Insight, error)
+	ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, agent workspace.Agent, nameOrKey string) (string, error)
+	ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, key string, hops, limit int) (workspace.KnowledgeSubgraph, error)
+	ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, fromKey, toKey string) (workspace.KnowledgePathResult, error)
+	ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, state string) ([]graphintel.Insight, error)
 }
 
 // Dependencies holds shared application-level capabilities wired once in app.

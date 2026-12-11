@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
@@ -563,21 +564,105 @@ func (t teamToolsStore) ReadRoleConsultContext(ctx context.Context, scope memory
 	return out, nil
 }
 
-func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, nameOrKey string) (string, error) {
+func (t teamToolsStore) graphSensitivityContext(ctx context.Context, scope memory.Scope, agent workspace.Agent) (statestore.GraphSensitivityFilter, map[string]bool, error) {
+	var f statestore.GraphSensitivityFilter
+	var blocked map[string]bool
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		var e error
+		f, e = statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if e != nil || !f.Active {
+			return e
+		}
+		blocked, e = statestore.ComputeBlockedEntitySetTx(ctx, tx, string(scope.OwnerID), f)
+		return e
+	})
+	return f, blocked, err
+}
+
+func (t teamToolsStore) filterGraphEdgesForAgent(ctx context.Context, scope memory.Scope, edges []workspace.KnowledgeGraphEdge, allowedKeys map[string]bool, f statestore.GraphSensitivityFilter) ([]workspace.KnowledgeGraphEdge, error) {
+	if !f.Active {
+		return edges, nil
+	}
+	var allClaims, allSources []string
+	for _, e := range edges {
+		if !allowedKeys[e.Source] || !allowedKeys[e.Target] {
+			continue
+		}
+		allClaims = append(allClaims, e.EvidenceClaimIDs...)
+		allSources = append(allSources, e.EvidenceSourceIDs...)
+	}
+	var blockedClaims, blockedSources map[string]bool
+	if len(allClaims) > 0 || len(allSources) > 0 {
+		err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			var e error
+			blockedClaims, e = statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), allClaims, f)
+			if e != nil {
+				return e
+			}
+			blockedSources, e = statestore.BlockedEvidenceSourcesTx(ctx, tx, string(scope.OwnerID), allSources, f)
+			return e
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make([]workspace.KnowledgeGraphEdge, 0, len(edges))
+	for _, e := range edges {
+		if !allowedKeys[e.Source] || !allowedKeys[e.Target] {
+			continue
+		}
+		sensitive := false
+		for _, cid := range e.EvidenceClaimIDs {
+			if blockedClaims[cid] {
+				sensitive = true
+				break
+			}
+		}
+		if !sensitive {
+			for _, sid := range e.EvidenceSourceIDs {
+				if blockedSources[sid] {
+					sensitive = true
+					break
+				}
+			}
+		}
+		if sensitive {
+			continue
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, agent workspace.Agent, nameOrKey string) (string, error) {
 	q := strings.TrimSpace(nameOrKey)
 	if q == "" {
 		return "", memory.ErrInvalid
 	}
+	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
+	if err != nil {
+		return "", err
+	}
 	if strings.HasPrefix(q, "entity:") || strings.HasPrefix(q, "place:") || strings.HasPrefix(q, "project:") || q == "self" {
+		raw := strings.TrimPrefix(strings.TrimPrefix(q, "entity:"), "place:")
+		if f.Active && blocked[raw] {
+			return "", memory.ErrNotFound
+		}
 		return q, nil
 	}
 	var entityID, entityType string
-	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	escQ := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
+	blockedSlice := make([]string, 0, len(blocked))
+	for id := range blocked {
+		blockedSlice = append(blockedSlice, id)
+	}
+	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type
 FROM memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
+  AND (cardinality($4::uuid[]) = 0 OR NOT (er.id = ANY($4::uuid[])))
   AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
   AND (
     lower(ev.name) = lower($2)
@@ -585,14 +670,14 @@ WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
       SELECT 1 FROM aliases a
       WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)
     )
-    OR ev.name ILIKE '%' || $2 || '%'
+    OR ev.name ILIKE '%' || $3 || '%' ESCAPE '\'
   )
 ORDER BY
   CASE WHEN lower(ev.name) = lower($2) THEN 0
        WHEN EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)) THEN 1
        ELSE 2 END,
   length(ev.name) ASC
-LIMIT 1`, string(scope.OwnerID), q).Scan(&entityID, &entityType)
+LIMIT 1`, string(scope.OwnerID), q, escQ, blockedSlice).Scan(&entityID, &entityType)
 	})
 	if err != nil {
 		return "", memory.ErrNotFound
@@ -603,14 +688,129 @@ LIMIT 1`, string(scope.OwnerID), q).Scan(&entityID, &entityType)
 	return "entity:" + entityID, nil
 }
 
-func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scope, key string, hops, limit int) (workspace.KnowledgeSubgraph, error) {
-	return t.store.ReadKnowledgeSubgraph(ctx, scope, key, hops, limit)
+func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, key string, hops, limit int) (workspace.KnowledgeSubgraph, error) {
+	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
+	if err != nil {
+		return workspace.KnowledgeSubgraph{}, err
+	}
+	rawCenter := strings.TrimPrefix(strings.TrimPrefix(key, "entity:"), "place:")
+	if f.Active && blocked[rawCenter] {
+		return workspace.KnowledgeSubgraph{}, memory.ErrNotFound
+	}
+	sub, err := t.store.ReadKnowledgeSubgraph(ctx, scope, key, hops, limit)
+	if err != nil || !f.Active {
+		return sub, err
+	}
+	allowedKeys := make(map[string]bool, len(sub.Nodes))
+	keptNodes := make([]workspace.KnowledgeGraphNode, 0, len(sub.Nodes))
+	for _, n := range sub.Nodes {
+		if blocked[n.EntityID] {
+			continue
+		}
+		keptNodes = append(keptNodes, n)
+		allowedKeys[n.Key] = true
+	}
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, scope, sub.Edges, allowedKeys, f)
+	if err != nil {
+		return workspace.KnowledgeSubgraph{}, err
+	}
+	sub.Nodes = keptNodes
+	sub.Edges = keptEdges
+	return sub, nil
 }
 
-func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, fromKey, toKey string) (workspace.KnowledgePathResult, error) {
-	return t.store.ReadKnowledgePath(ctx, scope, fromKey, toKey)
+func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, fromKey, toKey string) (workspace.KnowledgePathResult, error) {
+	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
+	if err != nil {
+		return workspace.KnowledgePathResult{}, err
+	}
+	rawFrom := strings.TrimPrefix(strings.TrimPrefix(fromKey, "entity:"), "place:")
+	rawTo := strings.TrimPrefix(strings.TrimPrefix(toKey, "entity:"), "place:")
+	if f.Active && (blocked[rawFrom] || blocked[rawTo]) {
+		return workspace.KnowledgePathResult{}, memory.ErrNotFound
+	}
+	res, err := t.store.ReadKnowledgePath(ctx, scope, fromKey, toKey)
+	if err != nil || !f.Active {
+		return res, err
+	}
+	allowedKeys := make(map[string]bool, len(res.Nodes))
+	for _, n := range res.Nodes {
+		if blocked[n.EntityID] {
+			// Path passes through a sensitive intermediate node; redact path completely.
+			res.Found = false
+			res.Hops = 0
+			res.Nodes = []workspace.KnowledgeGraphNode{}
+			res.Edges = []workspace.KnowledgeGraphEdge{}
+			res.SemanticSimilarity = 0
+			res.SemanticBridge = false
+			return res, nil
+		}
+		allowedKeys[n.Key] = true
+	}
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, scope, res.Edges, allowedKeys, f)
+	if err != nil {
+		return workspace.KnowledgePathResult{}, err
+	}
+	if len(keptEdges) != len(res.Edges) {
+		res.Found = false
+		res.Hops = 0
+		res.Nodes = []workspace.KnowledgeGraphNode{}
+		res.Edges = []workspace.KnowledgeGraphEdge{}
+		return res, nil
+	}
+	return res, nil
 }
 
-func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scope, state string) ([]graphintel.Insight, error) {
-	return t.store.ListInsights(ctx, scope, state)
+func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, state string) ([]graphintel.Insight, error) {
+	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
+	if err != nil {
+		return nil, err
+	}
+	list, err := t.store.ListInsights(ctx, scope, state)
+	if err != nil || !f.Active {
+		return list, err
+	}
+	var allClaims, allSources []string
+	for _, ins := range list {
+		for _, ev := range ins.Evidence {
+			if ev.ClaimID != "" {
+				allClaims = append(allClaims, ev.ClaimID)
+			}
+			if ev.SourceID != "" {
+				allSources = append(allSources, ev.SourceID)
+			}
+		}
+	}
+	var blockedClaims, blockedSources map[string]bool
+	if len(allClaims) > 0 || len(allSources) > 0 {
+		if err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			var e error
+			blockedClaims, e = statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), allClaims, f)
+			if e != nil {
+				return e
+			}
+			blockedSources, e = statestore.BlockedEvidenceSourcesTx(ctx, tx, string(scope.OwnerID), allSources, f)
+			return e
+		}); err != nil {
+			return nil, err
+		}
+	}
+	out := make([]graphintel.Insight, 0, len(list))
+	for _, ins := range list {
+		if (ins.EntityID != "" && blocked[ins.EntityID]) || (ins.SecondaryEntityID != "" && blocked[ins.SecondaryEntityID]) {
+			continue
+		}
+		hitSensitive := false
+		for _, ev := range ins.Evidence {
+			if f.ConnectorBlocked(ev.Connector) || blockedClaims[ev.ClaimID] || blockedSources[ev.SourceID] {
+				hitSensitive = true
+				break
+			}
+		}
+		if hitSensitive {
+			continue
+		}
+		out = append(out, ins)
+	}
+	return out, nil
 }

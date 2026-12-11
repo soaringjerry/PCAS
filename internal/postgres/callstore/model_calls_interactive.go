@@ -598,7 +598,8 @@ func (a Journal) RecordApplicationTx(ctx context.Context, tx pgx.Tx, owner, exec
 }
 
 // The data owner calls this in its existing deletion transaction. Keep billing
-// metadata, but remove interactive bodies and invalidate their application receipt.
+// metadata, but remove interactive, background, and direct prompt/output bodies
+// referencing any erased record and invalidate their application receipt.
 func (a Journal) ScrubInputsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ids []string) error {
 	var exists bool
 	if err := tx.QueryRow(ctx, "SELECT to_regclass('model_calls') IS NOT NULL").Scan(&exists); err != nil {
@@ -608,29 +609,55 @@ func (a Journal) ScrubInputsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
 		return nil
 	}
 
-	rows, err := tx.Query(ctx, `SELECT c.id::text FROM model_calls c WHERE c.owner_id=$1 AND c.input_manifest->>'version'='interactive-input-v1' AND (EXISTS(SELECT 1 FROM jsonb_array_elements(c.input_manifest->'memoryRefs') ref WHERE ref->>'id'=ANY($2::text[])) OR EXISTS(SELECT 1 FROM sources s WHERE s.owner_id=$1 AND s.id=ANY($2::uuid[]) AND s.connector IN ('desk','capture','desk-incomplete') AND lower(s.external_id)=c.execution_id::text)) FOR UPDATE`, string(owner), ids)
+	rows, err := tx.Query(ctx, `
+SELECT c.id::text, c.execution_id::text
+FROM model_calls c
+WHERE c.owner_id=$1
+  AND (
+    (jsonb_typeof(c.input_manifest->'memoryRefs')='array'
+      AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.input_manifest->'memoryRefs') ref WHERE ref->>'id'=ANY($2::text[])))
+    OR EXISTS(SELECT 1 FROM sources s WHERE s.owner_id=$1 AND s.id=ANY($2::uuid[]) AND s.connector IN ('desk','capture','desk-incomplete') AND lower(s.external_id)=c.execution_id::text)
+    OR EXISTS(SELECT 1 FROM memory_jobs j WHERE j.owner_id=$1 AND j.id=c.execution_id AND j.record_id=ANY($2::uuid[]))
+  )
+FOR UPDATE`, string(owner), ids)
 	if err != nil {
 		return err
 	}
 	calls := []string{}
+	jobIDs := []string{}
+	seenJob := map[string]bool{}
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, execID string
+		if err := rows.Scan(&id, &execID); err != nil {
 			rows.Close()
 			return err
 		}
 		calls = append(calls, id)
+		if !seenJob[id] {
+			seenJob[id] = true
+			jobIDs = append(jobIDs, id)
+		}
+		if execID != "" && !seenJob[execID] {
+			seenJob[execID] = true
+			jobIDs = append(jobIDs, execID)
+		}
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return err
 	}
+	if _, err := tx.Exec(ctx, `
+DELETE FROM background_model_results
+WHERE owner_id=$1
+  AND (
+    (cardinality($2::uuid[]) > 0 AND job_id=ANY($2::uuid[]))
+    OR (jsonb_typeof(refs)='array' AND EXISTS(SELECT 1 FROM jsonb_array_elements(refs) ref WHERE ref->>'id'=ANY($3::text[])))
+  )`, string(owner), jobIDs, ids); err != nil {
+		return err
+	}
 	if len(calls) == 0 {
 		return nil
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM background_model_results WHERE owner_id=$1 AND job_id=ANY($2::uuid[])`, string(owner), calls); err != nil {
-		return err
 	}
 	if _, err := tx.Exec(ctx, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=ANY($2::uuid[])`, string(owner), calls); err != nil {
 		return err

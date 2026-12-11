@@ -55,7 +55,7 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 		return sid
 	}
 
-	// Seed entities: two real courses, one ambiguous "A1", one cross-type duplicate "ToolX" (project + person),
+	// Seed entities: two fictional courses, one ambiguous "A1", one cross-type duplicate "ToolX" (project + person),
 	// one course professor in same conversation as STAT202 (zero direct claim co-occurrence!), and one area.
 	areaStudy := b3Entity(t, s, scope, "area", "学业")
 	stat202 := b3Entity(t, s, scope, "project", "STAT202")
@@ -235,7 +235,7 @@ func TestOntologyGovernanceSplitMergeHierarchyAndConversationEdges(t *testing.T)
 	for _, p := range tree.Projects {
 		if p.Name == "CS101" {
 			for _, ch := range p.Children {
-				if ch.Name == "生态海报" {
+				if ch.Name == "生态信息图" {
 					nestedInTree = true
 				}
 			}

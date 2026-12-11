@@ -46,6 +46,10 @@ func TestRealModelGraphPromptsSanity(t *testing.T) {
 			{Alias: "E3", EntityID: "id-acme", Kind: "project", Name: "Acme Studio"},
 			{Alias: "E4", EntityID: "id-echo", Kind: "project", Name: "EchoApp"},
 		},
+		Sources: []graphintel.WeaveSourceMeta{
+			{Alias: "S1", Title: "VoiceLab Startup Credits", Connector: "gmail"},
+			{Alias: "S2", Title: "EchoApp 技术栈", Connector: "desk"},
+		},
 		Claims: []graphintel.WeaveClaimInput{
 			{
 				Alias:       "C1",
@@ -53,8 +57,7 @@ func TestRealModelGraphPromptsSanity(t *testing.T) {
 				SourceID:    "s-1",
 				Entities:    []string{"E1", "E2", "E3"},
 				Date:        "2026-09-14",
-				SourceTitle: "VoiceLab Startup Credits",
-				Connector:   "gmail",
+				SourceAlias: "S1",
 				Text:        "Alice Tan 代表 VoiceLab 确认已向 Acme Studio 发放 2,000 credits 创业额度，有效期至 2026-12-13。",
 			},
 			{
@@ -63,8 +66,7 @@ func TestRealModelGraphPromptsSanity(t *testing.T) {
 				SourceID:    "s-2",
 				Entities:    []string{"E3", "E4", "E2"},
 				Date:        "2026-11-20",
-				SourceTitle: "EchoApp 技术栈",
-				Connector:   "desk",
+				SourceAlias: "S2",
 				Text:        "EchoApp 是 Acme Studio 旗下的实时语音应用，后端使用 VoiceLab 的流式识别接口。",
 			},
 		},

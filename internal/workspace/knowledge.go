@@ -23,11 +23,33 @@ type KnowledgeRepoReader interface {
 }
 
 // KnowledgeIntelReader extends KnowledgeRepoReader with investigative subgraph expansion,
-// shortest-path/dark-bridge queries, and options-aware global graph reads.
+// shortest-path/dark-bridge queries, full-DB search, edge evidence inspection, and options-aware global graph reads.
 type KnowledgeIntelReader interface {
 	ReadKnowledgeGraphWithOptions(context.Context, memory.Scope, KnowledgeGraphOptions) (KnowledgeGraph, error)
 	ReadKnowledgeSubgraph(context.Context, memory.Scope, string, int, int) (KnowledgeSubgraph, error)
 	ReadKnowledgePath(context.Context, memory.Scope, string, string) (KnowledgePathResult, error)
+	SearchKnowledgeEntities(context.Context, memory.Scope, string, int) ([]KnowledgeSearchHit, error)
+	ReadEdgeEvidence(context.Context, memory.Scope, []string, []string) ([]EdgeEvidenceItem, error)
+}
+
+// KnowledgeSearchHit is one full-DB entity match returned by /v1/workspace/knowledge/search.
+type KnowledgeSearchHit struct {
+	Key      string `json:"key"`
+	EntityID string `json:"entityId"`
+	Kind     string `json:"kind"`
+	Name     string `json:"name"`
+	Count    int    `json:"count"`
+	LatestAt string `json:"latestAt,omitempty"`
+}
+
+// EdgeEvidenceItem is one clickable grounded claim or source excerpt shown in GraphEdgeSheet.
+type EdgeEvidenceItem struct {
+	ClaimID     string `json:"claimId,omitempty"`
+	SourceID    string `json:"sourceId,omitempty"`
+	Text        string `json:"text"`
+	SourceTitle string `json:"sourceTitle,omitempty"`
+	Connector   string `json:"connector,omitempty"`
+	ExpressedAt string `json:"expressedAt,omitempty"`
 }
 
 type KnowledgeStats struct {
@@ -189,6 +211,7 @@ type KnowledgeGraphNode struct {
 //   - "claim": direct single-claim PMI-weighted co-occurrence
 //   - "conversation": shared conversation thread association
 type KnowledgeGraphEdge struct {
+	ID                string         `json:"id,omitempty"`
 	Source            string         `json:"source"`
 	Target            string         `json:"target"`
 	Weight            int            `json:"weight"`
@@ -197,8 +220,10 @@ type KnowledgeGraphEdge struct {
 	ChannelCount      int            `json:"channelCount,omitempty"`
 	Kind              string         `json:"kind,omitempty"`          // hierarchy, relation, selector, hypothesis, claim, conversation
 	RelationType      string         `json:"relationType,omitempty"`  // works_at, represents, funds_or_grants, belongs_to, ...
-	EpistemicTier     string         `json:"epistemicTier,omitempty"` // fact, selector, hypothesis
+	EpistemicTier     string         `json:"epistemicTier,omitempty"` // fact, inferred, selector, hypothesis
+	Origin            string         `json:"origin,omitempty"`
 	Label             string         `json:"label,omitempty"`
+	EvidenceQuote     string         `json:"evidenceQuote,omitempty"`
 	Confidence        float64        `json:"confidence,omitempty"`
 	ValidFrom         string         `json:"validFrom,omitempty"`
 	ValidTo           string         `json:"validTo,omitempty"`
@@ -230,6 +255,7 @@ type KnowledgeGraph struct {
 	WovenEntityCount     int                  `json:"wovenEntityCount,omitempty"`
 	SelfNodeHidden       bool                 `json:"selfNodeHidden,omitempty"`
 	SelfNodeName         string               `json:"selfNodeName,omitempty"`
+	UnknownEntityCount   int                  `json:"unknownEntityCount,omitempty"`
 }
 
 // KnowledgeSubgraph returns the full-DB 1..2 hop neighborhood around one focused node.

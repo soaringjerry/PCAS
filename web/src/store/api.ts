@@ -21,16 +21,27 @@ const messages: Record<string, string> = {
   google_not_connected: '尚未连接 Google 账号，请先点击「使用 Google 登录并连接 Gmail」。',
   google_token_refresh_failed: 'Google 授权令牌已失效，请重新点击「使用 Google 登录」重新授权。',
   gmail_fetch_failed: '读取 Gmail 邮件失败，请检查网络连接或确认 Google Cloud 已启用 Gmail API。',
+  already_running: '当前已有同类后台分析任务正在进行中，请稍候片刻再试。',
+  rate_limited: '操作频率达到上限，请稍后再试。',
+  provider_unavailable: '当前未配置可用的生产 AI 模型，请先在「接入 / 设置」中配置。',
 }
-export async function api<T>(path: string, body?: unknown, method?: string): Promise<T> {
+export async function api<T>(path: string, body?: unknown, method?: string, init?: { signal?: AbortSignal }): Promise<T> {
   const response = await fetch(path, {
     method: method ?? (body === undefined ? 'GET' : 'POST'), credentials: 'same-origin',
+    signal: init?.signal,
     headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
       ...(path === '/v1/workspace' ? { 'X-PCAS-Timezone': Intl.DateTimeFormat().resolvedOptions().timeZone } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body, (_key, value) => value === undefined ? null : value),
   })
   const value = await response.json().catch(() => ({}))
-  if (!response.ok) throw new APIError(response.status, messages[value.error] ?? (value.error === 'chatgpt_provider_error' ? value.message : undefined) ?? '服务暂时不可用，操作没有确认保存。', typeof value.error === 'string' ? value.error : undefined)
+  if (!response.ok) {
+    const serverMsg = typeof value.message === 'string' && value.message.trim() ? value.message.trim() : undefined
+    throw new APIError(
+      response.status,
+      serverMsg ?? messages[value.error] ?? '服务暂时不可用，操作没有确认保存。',
+      typeof value.error === 'string' ? value.error : undefined,
+    )
+  }
   return value as T
 }
 /**

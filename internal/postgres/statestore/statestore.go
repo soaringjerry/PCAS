@@ -2,6 +2,8 @@
 package statestore
 
 import (
+	"sync"
+
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 )
@@ -10,4 +12,7 @@ import (
 type State struct {
 	*kernel.DB
 	*memoryread.Reader
+
+	snapCacheMu sync.RWMutex
+	snapCache   map[string]cachedGraphSnapshot
 }

@@ -4,6 +4,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 )
 
 // Public webmail / consumer email providers that must NEVER create org/domain links.
@@ -24,7 +25,22 @@ var (
 	namedEmailRe      = regexp.MustCompile(`(?i)(?:^|[\n,;:]\s*)(?:from|to|cc|reply-to|sender|发件人|收件人)?\s*[:：]?\s*"?([^"<>\r\n@,;]{2,48})"?\s*<\s*([a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,18})\s*>`)
 	courseCodeSelRe   = regexp.MustCompile(`\b([A-Z]{3,4}[0-9]{4,5})\b`)
 	urlHostRe         = regexp.MustCompile(`(?i)\bhttps?://([a-z0-9.\-]+\.[a-z]{2,18})(?::\d+)?(?:/|\b)`)
+	phoneSelRe        = regexp.MustCompile(`(?:\+?\d{1,3}[\s\-]?)?(?:\(?\d{2,4}\)?[\s\-]?)\d{3,4}[\s\-]?\d{3,4}`)
+	handleSelRe       = regexp.MustCompile(`(?:^|[\s(（\[【,;:])@([a-zA-Z][a-zA-Z0-9_]{2,31})\b`)
 	nonAlnumCompactRe = regexp.MustCompile(`[^a-z0-9]+`)
+)
+
+// Common Traditional -> Simplified Han character normalization for cross-channel CJK matching.
+var tradToSimp = strings.NewReplacer(
+	"陳", "陈", "張", "张", "劉", "刘", "黃", "黄", "趙", "赵", "吳", "吴", "周", "周",
+	"楊", "杨", "許", "许", "鄭", "郑", "謝", "谢", "馬", "马", "羅", "罗", "葉", "叶",
+	"蘇", "苏", "盧", "卢", "蔣", "蒋", "蔡", "蔡", "鄧", "邓", "馮", "冯", "鍾", "钟",
+	"賴", "赖", "譚", "谭", "陸", "陆", "韋", "韦", "顧", "顾", "溫", "温", "莊", "庄",
+	"華", "华", "國", "国", "學", "学", "會", "会", "網", "网", "電", "电", "腦", "脑",
+	"業", "业", "發", "发", "團", "团", "隊", "队", "銀", "银", "醫", "医", "院", "院",
+	"語", "语", "訊", "讯", "資", "资", "雲", "云", "創", "创", "實", "实", "驗", "验",
+	"東", "东", "區", "区", "廣", "广", "萬", "万", "達", "达", "開", "开", "關", "关",
+	"機", "机", "構", "构", "總", "总", "監", "监", "經", "经", "書", "书", "記", "记",
 )
 
 // SourceHeaderCandidate represents one source scanned for deterministic hard selectors.
@@ -70,7 +86,7 @@ func NormalizeDomain(domain string) string {
 	return d
 }
 
-// DomainStem extracts the core brand stem from a non-generic domain (e.g. "speechmatics.com" -> "speechmatics").
+// DomainStem extracts the core brand stem from a non-generic domain (e.g. "novavoice.example" -> "novavoice").
 func DomainStem(domain string) string {
 	d := NormalizeDomain(domain)
 	if d == "" || genericEmailDomains[d] {
@@ -107,6 +123,47 @@ func compactAlphaNum(s string) string {
 	return nonAlnumCompactRe.ReplaceAllString(strings.ToLower(strings.TrimSpace(s)), "")
 }
 
+// compactName preserves both ASCII alphanumerics and normalized CJK Han characters so Chinese
+// person/organization names match email headers and cross-channel sources deterministically.
+func compactName(s string) string {
+	norm := tradToSimp.Replace(strings.ToLower(strings.TrimSpace(s)))
+	var b strings.Builder
+	for _, r := range norm {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || unicode.Is(unicode.Han, r) {
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func isBulkOrNewsletterSource(title, body string) bool {
+	low := strings.ToLower(title + "\n" + body)
+	for _, sig := range []string{
+		"unsubscribe", "manage preferences", "email preferences", "list-unsubscribe",
+		"view in browser", "退订", "取消订阅", "noreply@", "no-reply@", "donotreply@",
+		"mailer-daemon@", "notifications@", "newsletter@", "digest@", "marketing@",
+	} {
+		if strings.Contains(low, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+func normalizePhone(raw string) string {
+	var b strings.Builder
+	for _, r := range raw {
+		if r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		}
+	}
+	d := b.String()
+	if len(d) < 9 || len(d) > 15 {
+		return ""
+	}
+	return d
+}
+
 // ExtractSelectorsAndLinks scans sources and entities purely deterministically
 // (zero LLM calls) to build entity_selectors rows and high-confidence selector edges.
 func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandidate) ([]SelectorRecord, []SelectorRelation) {
@@ -119,9 +176,12 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 	byWordStem := map[string][]string{}
 
 	addLookup := func(e EntityRef, raw string) {
-		c := compactAlphaNum(raw)
-		if len(c) >= 3 {
+		c := compactName(raw)
+		if len([]rune(c)) >= 2 {
 			byCompactName[c] = appendUnique(byCompactName[c], e.ID)
+		}
+		if ca := compactAlphaNum(raw); len(ca) >= 3 && ca != c {
+			byCompactName[ca] = appendUnique(byCompactName[ca], e.ID)
 		}
 		for _, tok := range strings.Fields(strings.ToLower(raw)) {
 			tc := compactAlphaNum(tok)
@@ -201,7 +261,7 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 		}
 	}
 
-	// Index org/project entities by domain stem for direct domain matching (e.g. "speechmatics.com" -> Speechmatics, "coyume.com" -> COYUME).
+	// Index org/project entities by domain stem for direct domain matching (e.g. "novavoice.example" -> NovaVoice, "acmelabs.example" -> AcmeLabs).
 	orgByDomainStem := map[string][]string{}
 	for _, e := range byID {
 		if e.Kind != "organization" && e.Kind != "project" && e.Kind != "topic" {
@@ -225,8 +285,12 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			head = head[:4000]
 		}
 		combined := src.Title + "\n" + head
+		isBulk := isBulkOrNewsletterSource(src.Title, head)
+		if isBulk {
+			continue
+		}
 
-		// 1. Parse named email headers: "Ka Yee Lafee Lo <ka.yee@speechmatics.com>".
+		// 1. Parse named email headers: "Alex Chen <alex.chen@novavoice.example>" or "陈明 <ming@acme.example>".
 		personDomainsInSource := map[string][]string{} // personID -> domains
 		orgsInSource := map[string]bool{}
 		for _, eid := range src.EntityIDs {
@@ -244,9 +308,9 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			}
 			domain := NormalizeDomain(email[at+1:])
 			stem := DomainStem(domain)
-			dispCompact := compactAlphaNum(dispName)
+			dispCompact := compactName(dispName)
 
-			// Match display name to a known person entity.
+			// Match display name to a known person entity (supports both Latin and CJK names).
 			var matchedPersons []string
 			if ids := byCompactName[dispCompact]; len(ids) > 0 {
 				for _, id := range ids {
@@ -256,14 +320,14 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 				}
 			}
 			// Fallback: check source-linked person entities whose name matches display name tokens.
-			if len(matchedPersons) == 0 && len(dispCompact) >= 4 {
+			if len(matchedPersons) == 0 && len([]rune(dispCompact)) >= 2 {
 				for _, eid := range src.EntityIDs {
 					e, ok := byID[eid]
 					if !ok || e.Kind != "person" {
 						continue
 					}
-					ec := compactAlphaNum(e.Name)
-					if ec != "" && (strings.Contains(dispCompact, ec) || strings.Contains(ec, dispCompact)) {
+					ec := compactName(e.Name)
+					if len([]rune(ec)) >= 2 && (strings.Contains(dispCompact, ec) || strings.Contains(ec, dispCompact)) {
 						matchedPersons = appendUnique(matchedPersons, eid)
 					}
 				}
@@ -286,7 +350,7 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			}
 		}
 
-		// 2. Parse bare email addresses in source text (e.g. "向 yifan@coyume.com 充值 2,000 credits").
+		// 2. Parse bare email addresses in source text (e.g. "向 founder@acmelabs.example 充值 2,000 credits").
 		domainsInSource := map[string]bool{}
 		for _, m := range emailAddrRe.FindAllStringSubmatch(combined, 16) {
 			localPart := strings.ToLower(m[1])
@@ -304,7 +368,7 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 				addSel(oid, "email_domain", domain, src.SourceID, 0.94)
 				orgsInSource[oid] = true
 			}
-			// Match local part against person entities in this source (e.g. "yifan" or "kayee").
+			// Match local part against person entities in this source (e.g. "jordan" or "alex").
 			localCompact := compactAlphaNum(localPart)
 			if len(localCompact) >= 3 {
 				for _, eid := range src.EntityIDs {
@@ -321,8 +385,8 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			}
 		}
 
-		// 3. Cross-link distinct organizations/projects that co-appear via verified domains in the same email/thread.
-		if len(orgsInSource) >= 2 && len(orgsInSource) <= 5 && len(domainsInSource) >= 1 {
+		// 3. Cross-link distinct organizations/projects that co-appear via verified domains in the same non-bulk email/thread.
+		if !isBulk && len(orgsInSource) >= 2 && len(orgsInSource) <= 5 && len(domainsInSource) >= 1 {
 			orgList := make([]string, 0, len(orgsInSource))
 			for oid := range orgsInSource {
 				orgList = append(orgList, oid)
@@ -379,6 +443,30 @@ func ExtractSelectorsAndLinks(entities []EntityRef, sources []SourceHeaderCandid
 			}
 			for _, oid := range orgByDomainStem[stem] {
 				addSel(oid, "url_host", host, src.SourceID, 0.85)
+			}
+		}
+
+		// 4b. Cross-channel @handle and phone selectors when a single person is clearly in focus in this source.
+		if !isBulk {
+			var personsInSource []string
+			for _, eid := range src.EntityIDs {
+				if e, ok := byID[eid]; ok && e.Kind == "person" {
+					personsInSource = appendUnique(personsInSource, eid)
+				}
+			}
+			if len(personsInSource) == 1 {
+				pid := personsInSource[0]
+				for _, m := range handleSelRe.FindAllStringSubmatch(combined, 4) {
+					h := strings.ToLower(strings.TrimSpace(m[1]))
+					if h != "" && !strings.Contains(combined, h+"@") {
+						addSel(pid, "handle", "@"+h, src.SourceID, 0.86)
+					}
+				}
+				for _, rawP := range phoneSelRe.FindAllString(combined, 3) {
+					if norm := normalizePhone(rawP); norm != "" {
+						addSel(pid, "phone", norm, src.SourceID, 0.85)
+					}
+				}
 			}
 		}
 	}

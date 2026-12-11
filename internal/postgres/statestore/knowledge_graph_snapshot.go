@@ -3,6 +3,7 @@ package statestore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -28,16 +29,70 @@ type rawGraphSnapshotData struct {
 	claimTS    map[string]time.Time
 	convNodes  map[string]map[string]bool
 	convConn   map[string]string
+	convTS     map[string]time.Time
 	hiddenKeys map[string]bool
 	monthSet   map[string]bool
 }
 
+type cachedGraphSnapshot struct {
+	version  string
+	loadedAt time.Time
+	snap     *fullGraphSnapshot
+}
+
+func graphDataVersionTx(ctx context.Context, tx pgx.Tx, owner string) (string, error) {
+	var ver string
+	err := tx.QueryRow(ctx, `
+SELECT
+  coalesce((SELECT max(updated_at)::text || ':' || coalesce(sum(version),0)::text || ':' || count(*) FILTER (WHERE state='active')::text || ':' || count(*)::text FROM memory_records WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT count(*)::text FROM claim_mentions WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text || ':' || count(*) FILTER (WHERE undone_at IS NULL)::text || ':' || count(*)::text FROM entity_relations WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT count(*)::text FROM entity_selectors WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text || ':' || count(*)::text FROM memory_patterns WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(woven_at)::text || ':' || count(*)::text FROM graph_weaver_state WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text || ':' || count(*) FILTER (WHERE state='pending')::text || ':' || count(*)::text FROM entity_curation_proposals WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text || ':' || count(*)::text FROM work_items WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT revision::text FROM workspace_owners WHERE owner_id = $1), '0')`, owner).Scan(&ver)
+	return ver, err
+}
+
+func (s *State) loadFullGraphSnapshotCachedTx(ctx context.Context, tx pgx.Tx, owner string, includeSelf bool, untilMonth string) (*fullGraphSnapshot, error) {
+	ver, err := graphDataVersionTx(ctx, tx, owner)
+	if err != nil {
+		return nil, err
+	}
+	cacheKey := owner + "|" + untilMonth
+	if includeSelf {
+		cacheKey += "|self"
+	}
+	now := time.Now()
+	s.snapCacheMu.RLock()
+	if hit, ok := s.snapCache[cacheKey]; ok && hit.version == ver && now.Sub(hit.loadedAt) < 60*time.Second {
+		s.snapCacheMu.RUnlock()
+		return hit.snap, nil
+	}
+	s.snapCacheMu.RUnlock()
+
+	snap, err := loadFullGraphSnapshotTx(ctx, tx, owner, includeSelf, untilMonth)
+	if err != nil {
+		return nil, err
+	}
+	s.snapCacheMu.Lock()
+	if s.snapCache == nil || len(s.snapCache) > 32 {
+		s.snapCache = map[string]cachedGraphSnapshot{}
+	}
+	s.snapCache[cacheKey] = cachedGraphSnapshot{version: ver, loadedAt: now, snap: snap}
+	s.snapCacheMu.Unlock()
+	return snap, nil
+}
+
 func loadFullGraphSnapshotTx(ctx context.Context, tx pgx.Tx, owner string, includeSelf bool, untilMonth string) (*fullGraphSnapshot, error) {
 	snap := &fullGraphSnapshot{
-		allNodes:       map[string]*workspace.KnowledgeGraphNode{},
-		keyByEntityID:  map[string]string{},
-		alertEntityIDs: map[string]bool{},
-		wovenEntityIDs: map[string]bool{},
+		allNodes:         map[string]*workspace.KnowledgeGraphNode{},
+		keyByEntityID:    map[string]string{},
+		alertEntityIDs:   map[string]bool{},
+		wovenEntityIDs:   map[string]bool{},
+		excludedSelfKeys: map[string]bool{},
 	}
 
 	// Optional YYYY-MM time scrubber upper bound (exclusive first day of next month).
@@ -76,40 +131,66 @@ SELECT
 		return nil, err
 	}
 
-	_ = tx.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1 AND state = 'pending'`, owner).Scan(&snap.pendingProposals)
-	_ = tx.QueryRow(ctx, `SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state = 'active'`, owner).Scan(&snap.activeInsights)
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1 AND state = 'pending'`, owner).Scan(&snap.pendingProposals); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state = 'active'`, owner).Scan(&snap.activeInsights); err != nil {
+		return nil, err
+	}
+	if err := tx.QueryRow(ctx, `
+SELECT count(*)
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active' AND ev.entity_type = 'unknown'
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)`, owner).Scan(&snap.unknownEntityCount); err != nil {
+		return nil, err
+	}
 
 	// Load woven entity set for coverage metrics.
 	wRows, wErr := tx.Query(ctx, `SELECT entity_id::text FROM graph_weaver_state WHERE owner_id = $1 AND rule_version >= $2`, owner, graphintel.WeaveRuleVersion)
-	if wErr == nil {
-		for wRows.Next() {
-			var eid string
-			if wRows.Scan(&eid) == nil {
-				snap.wovenEntityIDs[eid] = true
-			}
-		}
-		wRows.Close()
+	if wErr != nil {
+		return nil, wErr
 	}
+	for wRows.Next() {
+		var eid string
+		if err := wRows.Scan(&eid); err != nil {
+			wRows.Close()
+			return nil, err
+		}
+		snap.wovenEntityIDs[eid] = true
+	}
+	if err := wRows.Err(); err != nil {
+		wRows.Close()
+		return nil, err
+	}
+	wRows.Close()
 
 	// Load active alert entity IDs (active insights or deadlines/relations expiring soon).
 	alRows, alErr := tx.Query(ctx, `
 SELECT entity_id::text, coalesce(secondary_entity_id::text, '')
 FROM memory_patterns
 WHERE owner_id = $1 AND state = 'active' AND entity_id IS NOT NULL`, owner)
-	if alErr == nil {
-		for alRows.Next() {
-			var e1, e2 string
-			if alRows.Scan(&e1, &e2) == nil {
-				if e1 != "" {
-					snap.alertEntityIDs[e1] = true
-				}
-				if e2 != "" {
-					snap.alertEntityIDs[e2] = true
-				}
-			}
-		}
-		alRows.Close()
+	if alErr != nil {
+		return nil, alErr
 	}
+	for alRows.Next() {
+		var e1, e2 string
+		if err := alRows.Scan(&e1, &e2); err != nil {
+			alRows.Close()
+			return nil, err
+		}
+		if e1 != "" {
+			snap.alertEntityIDs[e1] = true
+		}
+		if e2 != "" {
+			snap.alertEntityIDs[e2] = true
+		}
+	}
+	if err := alRows.Err(); err != nil {
+		alRows.Close()
+		return nil, err
+	}
+	alRows.Close()
 
 	// Owner self hints (from self entity aliases & owner_situation) for ego-debiasing.
 	var ownerHints []string
@@ -118,17 +199,27 @@ SELECT a.alias FROM aliases a
 JOIN memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE a.owner_id = $1 AND r.state = 'active' AND ev.entity_type = 'self'`, owner)
-	if ohErr == nil {
-		for ohRows.Next() {
-			var al string
-			if ohRows.Scan(&al) == nil {
-				ownerHints = append(ownerHints, al)
-			}
-		}
-		ohRows.Close()
+	if ohErr != nil {
+		return nil, ohErr
 	}
+	for ohRows.Next() {
+		var al string
+		if err := ohRows.Scan(&al); err != nil {
+			ohRows.Close()
+			return nil, err
+		}
+		ownerHints = append(ownerHints, al)
+	}
+	if err := ohRows.Err(); err != nil {
+		ohRows.Close()
+		return nil, err
+	}
+	ohRows.Close()
 	var sitIdentity string
-	if tx.QueryRow(ctx, `SELECT identity_summary FROM owner_situation WHERE owner_id = $1`, owner).Scan(&sitIdentity) == nil && sitIdentity != "" {
+	if err := tx.QueryRow(ctx, `SELECT identity_summary FROM owner_situation WHERE owner_id = $1`, owner).Scan(&sitIdentity); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, err
+	}
+	if sitIdentity != "" {
 		ownerHints = append(ownerHints, sitIdentity)
 	}
 
@@ -165,14 +256,22 @@ WHERE w.owner_id = $1 AND w.kind = 'project'`, owner)
 	}
 	pRows.Close()
 
-	// 3. Active property-graph relations from entity_relations.
+	// 3. Active property-graph relations from entity_relations (respecting untilTime so time scrubber never leaks future edges).
 	var storedRels []graphintel.StoredRelation
 	rRows, err := tx.Query(ctx, `
-SELECT from_entity_id::text, to_entity_id::text, relation_type, epistemic_tier,
-  label, confidence, origin, evidence_note, valid_from, valid_to,
+SELECT id::text, from_entity_id::text, to_entity_id::text, relation_type, epistemic_tier,
+  label, confidence, origin, evidence_note, coalesce(evidence_quote, ''), valid_from, valid_to,
   evidence_claim_ids, evidence_source_ids, properties, updated_at
 FROM entity_relations
-WHERE owner_id = $1 AND undone_at IS NULL`, owner)
+WHERE owner_id = $1 AND undone_at IS NULL
+  AND (
+    $2::timestamptz IS NULL
+    OR (
+      (valid_from IS NULL OR valid_from < $2::timestamptz)
+      AND (epistemic_tier <> 'hypothesis' OR updated_at < $2::timestamptz)
+      AND (valid_from IS NOT NULL OR updated_at < $2::timestamptz)
+    )
+  )`, owner, untilTime)
 	if err != nil {
 		return nil, err
 	}
@@ -181,8 +280,8 @@ WHERE owner_id = $1 AND undone_at IS NULL`, owner)
 		var sr graphintel.StoredRelation
 		var claimRaw, srcRaw, propRaw []byte
 		if err := rRows.Scan(
-			&sr.FromEntityID, &sr.ToEntityID, &sr.RelationType, &sr.EpistemicTier,
-			&sr.Label, &sr.Confidence, &sr.Origin, &sr.EvidenceNote, &sr.ValidFrom, &sr.ValidTo,
+			&sr.ID, &sr.FromEntityID, &sr.ToEntityID, &sr.RelationType, &sr.EpistemicTier,
+			&sr.Label, &sr.Confidence, &sr.Origin, &sr.EvidenceNote, &sr.EvidenceQuote, &sr.ValidFrom, &sr.ValidTo,
 			&claimRaw, &srcRaw, &propRaw, &sr.UpdatedAt,
 		); err != nil {
 			rRows.Close()
@@ -269,6 +368,7 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 	claimTS := map[string]time.Time{}
 	convNodes := map[string]map[string]bool{}
 	convConn := map[string]string{}
+	convTS := map[string]time.Time{}
 	hiddenKeys := map[string]bool{}
 	monthSet := map[string]bool{}
 
@@ -334,6 +434,9 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 			if connector != "" {
 				convConn[convKey] = connector
 			}
+			if ts.After(convTS[convKey]) {
+				convTS[convKey] = ts
+			}
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -352,6 +455,7 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 		claimTS:    claimTS,
 		convNodes:  convNodes,
 		convConn:   convConn,
+		convTS:     convTS,
 		hiddenKeys: hiddenKeys,
 		monthSet:   monthSet,
 	}, includeSelf)

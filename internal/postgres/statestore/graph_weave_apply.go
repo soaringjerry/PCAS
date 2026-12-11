@@ -15,27 +15,69 @@ func applyWeaveTx(ctx context.Context, tx pgx.Tx, ownerStr string, cluster graph
 	for _, r := range rels {
 		cJSON, _ := json.Marshal(r.EvidenceClaimIDs)
 		sJSON, _ := json.Marshal(r.EvidenceSourceIDs)
+		intervalEntry := []map[string]string{}
+		if r.ValidFrom != nil || r.ValidTo != nil {
+			iv := map[string]string{"from": "", "to": ""}
+			if r.ValidFrom != nil {
+				iv["from"] = r.ValidFrom.UTC().Format("2006-01-02")
+			}
+			if r.ValidTo != nil {
+				iv["to"] = r.ValidTo.UTC().Format("2006-01-02")
+			}
+			intervalEntry = append(intervalEntry, iv)
+		}
+		ivJSON, _ := json.Marshal(intervalEntry)
 		if _, err = tx.Exec(ctx, `
 INSERT INTO entity_relations (
   owner_id, from_entity_id, to_entity_id, relation_type, epistemic_tier, label,
-  confidence, origin, evidence_note, valid_from, valid_to,
+  confidence, origin, evidence_note, valid_from, valid_to, intervals,
   evidence_claim_ids, evidence_source_ids, undone_at, updated_at
 )
-VALUES ($1, $2::uuid, $3::uuid, $4, 'fact', $5, $6, 'graph_weaver', 'graph_weaver_ai', $7, $8, $9::jsonb, $10::jsonb, NULL, now())
+VALUES ($1, $2::uuid, $3::uuid, $4, 'inferred', $5, $6, 'graph_weaver', 'graph_weaver_ai', $7, $8, $9::jsonb, $10::jsonb, $11::jsonb, NULL, now())
 ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type)
 DO UPDATE SET
-  epistemic_tier = CASE WHEN entity_relations.origin = 'manual' THEN entity_relations.epistemic_tier ELSE 'fact' END,
-  label = CASE WHEN entity_relations.origin = 'manual' AND entity_relations.label <> '' THEN entity_relations.label ELSE EXCLUDED.label END,
+  epistemic_tier = CASE
+    WHEN entity_relations.origin = 'manual' OR entity_relations.epistemic_tier IN ('fact', 'selector') THEN entity_relations.epistemic_tier
+    ELSE 'inferred'
+  END,
+  label = CASE
+    WHEN entity_relations.origin = 'graph_weaver' OR entity_relations.label = '' THEN EXCLUDED.label
+    ELSE entity_relations.label
+  END,
   confidence = GREATEST(entity_relations.confidence, EXCLUDED.confidence),
-  valid_from = coalesce(EXCLUDED.valid_from, entity_relations.valid_from),
-  valid_to = coalesce(EXCLUDED.valid_to, entity_relations.valid_to),
-  evidence_claim_ids = EXCLUDED.evidence_claim_ids,
-  evidence_source_ids = EXCLUDED.evidence_source_ids,
-  origin = CASE WHEN entity_relations.origin = 'manual' THEN 'manual' ELSE 'graph_weaver' END,
+  valid_from = CASE
+    WHEN entity_relations.origin = 'graph_weaver' THEN EXCLUDED.valid_from
+    ELSE coalesce(entity_relations.valid_from, EXCLUDED.valid_from)
+  END,
+  valid_to = CASE
+    WHEN entity_relations.origin = 'graph_weaver' THEN EXCLUDED.valid_to
+    ELSE coalesce(entity_relations.valid_to, EXCLUDED.valid_to)
+  END,
+  intervals = CASE
+    WHEN jsonb_array_length(EXCLUDED.intervals) = 0 THEN entity_relations.intervals
+    WHEN entity_relations.intervals @> EXCLUDED.intervals THEN entity_relations.intervals
+    ELSE entity_relations.intervals || EXCLUDED.intervals
+  END,
+  evidence_claim_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_claim_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(EXCLUDED.evidence_claim_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
+  evidence_source_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_source_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(EXCLUDED.evidence_source_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
   updated_at = now()
 WHERE entity_relations.undone_at IS NULL`,
 			ownerStr, r.FromEntityID, r.ToEntityID, r.RelationType, r.Label,
-			r.Confidence, r.ValidFrom, r.ValidTo, string(cJSON), string(sJSON)); err != nil {
+			r.Confidence, r.ValidFrom, r.ValidTo, string(ivJSON), string(cJSON), string(sJSON)); err != nil {
 			return relsSaved, curSaved, err
 		}
 		relsSaved++
@@ -72,7 +114,14 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		}
 	}
 
-	for _, eid := range cluster.EntityIDs {
+	// Only watermark entities whose full active evidence was inspected (never shadow-stamp partial neighbors).
+	watermarkIDs := cluster.CompleteEntityIDs
+	if len(watermarkIDs) == 0 && cluster.FocusEntity != "" {
+		watermarkIDs = []string{cluster.FocusEntity}
+	} else if len(watermarkIDs) == 0 {
+		watermarkIDs = cluster.EntityIDs
+	}
+	for _, eid := range watermarkIDs {
 		if _, err = tx.Exec(ctx, `
 INSERT INTO graph_weaver_state (owner_id, entity_id, rule_version, input_hash, woven_at)
 VALUES ($1, $2::uuid, $3, $4, now())

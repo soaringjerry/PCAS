@@ -17,8 +17,10 @@ type fullGraphSnapshot struct {
 	activeInsights       int
 	wovenCount           int
 	hiddenCount          int
+	unknownEntityCount   int
 	selfNodeHidden       bool
 	selfNodeName         string
+	excludedSelfKeys     map[string]bool
 	months               []string
 	allNodes             map[string]*workspace.KnowledgeGraphNode
 	keyByEntityID        map[string]string
@@ -68,7 +70,7 @@ func (s *State) ReadKnowledgeGraphWithOptions(ctx context.Context, scope memory.
 	owner := string(scope.OwnerID)
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		snap, err := loadFullGraphSnapshotTx(ctx, tx, owner, opts.IncludeSelf, opts.UntilMonth)
+		snap, err := s.loadFullGraphSnapshotCachedTx(ctx, tx, owner, opts.IncludeSelf, opts.UntilMonth)
 		if err != nil {
 			return err
 		}
@@ -78,6 +80,7 @@ func (s *State) ReadKnowledgeGraphWithOptions(ctx context.Context, scope memory.
 		out.ActiveInsightCount = snap.activeInsights
 		out.WovenEntityCount = snap.wovenCount
 		out.HiddenCount = snap.hiddenCount
+		out.UnknownEntityCount = snap.unknownEntityCount
 		out.SelfNodeHidden = snap.selfNodeHidden
 		out.SelfNodeName = snap.selfNodeName
 		out.Months = snap.months
@@ -229,6 +232,7 @@ func (s *State) ReadKnowledgeGraphWithOptions(ctx context.Context, scope memory.
 
 func toWorkspaceEdge(e graphintel.TopologyEdge) workspace.KnowledgeGraphEdge {
 	return workspace.KnowledgeGraphEdge{
+		ID:                e.ID,
 		Source:            e.Source,
 		Target:            e.Target,
 		Weight:            e.Weight,
@@ -238,7 +242,9 @@ func toWorkspaceEdge(e graphintel.TopologyEdge) workspace.KnowledgeGraphEdge {
 		Kind:              e.Kind,
 		RelationType:      e.RelationType,
 		EpistemicTier:     e.EpistemicTier,
+		Origin:            e.Origin,
 		Label:             e.Label,
+		EvidenceQuote:     e.EvidenceQuote,
 		Confidence:        e.Confidence,
 		ValidFrom:         e.ValidFrom,
 		ValidTo:           e.ValidTo,

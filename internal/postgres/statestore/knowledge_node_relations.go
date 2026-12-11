@@ -86,42 +86,48 @@ WHERE rel.owner_id = $1
   AND rel.undone_at IS NULL
 ORDER BY (rel.epistemic_tier = 'hypothesis') ASC, rel.confidence DESC, rel.updated_at DESC
 LIMIT 32`, owner, out.Node.EntityID)
-		if trErr == nil {
-			for trRows.Next() {
-				var dir, eid, kind, name, relType, tier, label string
-				var vf, vt *time.Time
-				var evCnt int
-				if trRows.Scan(&dir, &eid, &kind, &name, &relType, &tier, &label, &vf, &vt, &evCnt) != nil {
-					continue
-				}
-				k := "entity:" + eid
-				if kind == "place" {
-					k = "place:" + eid
-				}
-				if label == "" {
-					label = graphintel.DefaultPredicateLabel(relType)
-				}
-				re := workspace.KnowledgeRelationEdge{
-					Key:           k,
-					Kind:          kind,
-					Name:          name,
-					SharedCount:   max(1, evCnt),
-					RelationType:  relType,
-					EpistemicTier: tier,
-					Label:         label,
-					Direction:     dir,
-					EvidenceCount: evCnt,
-				}
-				if vf != nil {
-					re.ValidFrom = vf.UTC().Format("2006-01-02")
-				}
-				if vt != nil {
-					re.ValidTo = vt.UTC().Format("2006-01-02")
-				}
-				out.TypedRelations = append(out.TypedRelations, re)
-			}
-			trRows.Close()
+		if trErr != nil {
+			return trErr
 		}
+		for trRows.Next() {
+			var dir, eid, kind, name, relType, tier, label string
+			var vf, vt *time.Time
+			var evCnt int
+			if err := trRows.Scan(&dir, &eid, &kind, &name, &relType, &tier, &label, &vf, &vt, &evCnt); err != nil {
+				trRows.Close()
+				return err
+			}
+			k := "entity:" + eid
+			if kind == "place" {
+				k = "place:" + eid
+			}
+			if label == "" {
+				label = graphintel.DefaultPredicateLabel(relType)
+			}
+			re := workspace.KnowledgeRelationEdge{
+				Key:           k,
+				Kind:          kind,
+				Name:          name,
+				SharedCount:   max(1, evCnt),
+				RelationType:  relType,
+				EpistemicTier: tier,
+				Label:         label,
+				Direction:     dir,
+				EvidenceCount: evCnt,
+			}
+			if vf != nil {
+				re.ValidFrom = vf.UTC().Format("2006-01-02")
+			}
+			if vt != nil {
+				re.ValidTo = vt.UTC().Format("2006-01-02")
+			}
+			out.TypedRelations = append(out.TypedRelations, re)
+		}
+		if err := trRows.Err(); err != nil {
+			trRows.Close()
+			return err
+		}
+		trRows.Close()
 
 		selRows, selErr := tx.Query(ctx, `
 SELECT selector_kind, selector_value
@@ -129,15 +135,22 @@ FROM entity_selectors
 WHERE owner_id = $1 AND entity_id = $2::uuid
 ORDER BY confidence DESC, selector_kind, selector_value
 LIMIT 12`, owner, out.Node.EntityID)
-		if selErr == nil {
-			for selRows.Next() {
-				var sk, sv string
-				if selRows.Scan(&sk, &sv) == nil {
-					out.Selectors = append(out.Selectors, workspace.KnowledgeSelectorBadge{Kind: sk, Value: sv})
-				}
-			}
-			selRows.Close()
+		if selErr != nil {
+			return selErr
 		}
+		for selRows.Next() {
+			var sk, sv string
+			if err := selRows.Scan(&sk, &sv); err != nil {
+				selRows.Close()
+				return err
+			}
+			out.Selectors = append(out.Selectors, workspace.KnowledgeSelectorBadge{Kind: sk, Value: sv})
+		}
+		if err := selRows.Err(); err != nil {
+			selRows.Close()
+			return err
+		}
+		selRows.Close()
 	}
 
 	return nil

@@ -26,12 +26,13 @@ func pickRecentEvidence(pts []EntityActivityPoint, limit int) []InsightSource {
 		}
 		seen[key] = true
 		out = append(out, InsightSource{
-			SourceID:  p.SourceID,
-			ClaimID:   p.ClaimID,
-			Title:     clipRunes(p.SourceTitle, 80),
-			Excerpt:   clipRunes(p.Text, 220),
-			Connector: p.Connector,
-			At:        p.At.UTC().Format("2006-01-02"),
+			SourceID:     p.SourceID,
+			ClaimID:      p.ClaimID,
+			ClaimVersion: p.ClaimVersion,
+			Title:        clipRunes(p.SourceTitle, 80),
+			Excerpt:      clipRunes(p.Text, 220),
+			Connector:    p.Connector,
+			At:           p.At.UTC().Format("2006-01-02"),
 		})
 	}
 	return out
@@ -52,12 +53,13 @@ func pickSpreadEvidence(pts []EntityActivityPoint, limit int) []InsightSource {
 		}
 		seenDay[day] = true
 		out = append(out, InsightSource{
-			SourceID:  p.SourceID,
-			ClaimID:   p.ClaimID,
-			Title:     clipRunes(p.SourceTitle, 80),
-			Excerpt:   clipRunes(p.Text, 220),
-			Connector: p.Connector,
-			At:        day,
+			SourceID:     p.SourceID,
+			ClaimID:      p.ClaimID,
+			ClaimVersion: p.ClaimVersion,
+			Title:        clipRunes(p.SourceTitle, 80),
+			Excerpt:      clipRunes(p.Text, 220),
+			Connector:    p.Connector,
+			At:           day,
 		})
 	}
 	return out
@@ -148,7 +150,11 @@ func marshalDetectivePrompt(candidates []DetectiveCandidate) ([]byte, []memory.R
 		for _, ev := range c.Evidence {
 			if ev.ClaimID != "" && !seenRef[ev.ClaimID] && memory.ID(ev.ClaimID).Valid() {
 				seenRef[ev.ClaimID] = true
-				refs = append(refs, memory.Ref{ID: memory.ID(ev.ClaimID), Version: 1, Kind: memory.ClaimKind})
+				ver := ev.ClaimVersion
+				if ver <= 0 {
+					ver = 1
+				}
+				refs = append(refs, memory.Ref{ID: memory.ID(ev.ClaimID), Version: ver, Kind: memory.ClaimKind})
 			}
 		}
 	}

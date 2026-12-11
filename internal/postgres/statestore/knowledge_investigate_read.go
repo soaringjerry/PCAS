@@ -4,6 +4,8 @@ import (
 	"context"
 	"math"
 	"sort"
+	"strings"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -11,6 +13,11 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
+
+func escapeLike(q string) string {
+	r := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`)
+	return r.Replace(q)
+}
 
 func (s *State) ReadKnowledgeSubgraph(ctx context.Context, scope memory.Scope, centerKey string, hops, maxNodes int) (workspace.KnowledgeSubgraph, error) {
 	out := workspace.KnowledgeSubgraph{
@@ -32,20 +39,25 @@ func (s *State) ReadKnowledgeSubgraph(ctx context.Context, scope memory.Scope, c
 	if hops > 2 {
 		hops = 2
 	}
-	if maxNodes <= 0 || maxNodes > 80 {
+	if maxNodes <= 0 {
 		maxNodes = 48
+	}
+	if maxNodes < 10 {
+		maxNodes = 10
+	}
+	if maxNodes > 120 {
+		maxNodes = 120
 	}
 	owner := string(scope.OwnerID)
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		// Allow self node if the user explicitly focused it; otherwise stay de-biased.
-		snap, err := loadFullGraphSnapshotTx(ctx, tx, owner, false, "")
+		// Allow self node ONLY if centerKey is actually the hidden self entity (avoid 2x double-run on 404).
+		snap, err := s.loadFullGraphSnapshotCachedTx(ctx, tx, owner, false, "")
 		if err != nil {
 			return err
 		}
-		if snap.allNodes[centerKey] == nil {
-			// Retry with includeSelf=true in case the requested center node is the owner self entity.
-			snap, err = loadFullGraphSnapshotTx(ctx, tx, owner, true, "")
+		if snap.allNodes[centerKey] == nil && snap.excludedSelfKeys[centerKey] {
+			snap, err = s.loadFullGraphSnapshotCachedTx(ctx, tx, owner, true, "")
 			if err != nil {
 				return err
 			}
@@ -123,12 +135,12 @@ func (s *State) ReadKnowledgePath(ctx context.Context, scope memory.Scope, fromK
 	owner := string(scope.OwnerID)
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		snap, err := loadFullGraphSnapshotTx(ctx, tx, owner, false, "")
+		snap, err := s.loadFullGraphSnapshotCachedTx(ctx, tx, owner, false, "")
 		if err != nil {
 			return err
 		}
-		if snap.allNodes[fromKey] == nil || snap.allNodes[toKey] == nil {
-			snap, err = loadFullGraphSnapshotTx(ctx, tx, owner, true, "")
+		if (snap.allNodes[fromKey] == nil && snap.excludedSelfKeys[fromKey]) || (snap.allNodes[toKey] == nil && snap.excludedSelfKeys[toKey]) {
+			snap, err = s.loadFullGraphSnapshotCachedTx(ctx, tx, owner, true, "")
 			if err != nil {
 				return err
 			}
@@ -216,4 +228,181 @@ WHERE cent_a.v IS NOT NULL AND cent_b.v IS NOT NULL`, owner, entityA, entityB).S
 		return 0, false
 	}
 	return *sim, true
+}
+
+// SearchKnowledgeEntities searches across ALL active graph entities and aliases in PostgreSQL
+// (never trapped inside the Top-50 viewport) with escaped ILIKE matching and claim-volume ranking.
+func (s *State) SearchKnowledgeEntities(ctx context.Context, scope memory.Scope, query string, limit int) ([]workspace.KnowledgeSearchHit, error) {
+	out := []workspace.KnowledgeSearchHit{}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	q := strings.TrimSpace(query)
+	if q == "" {
+		return out, nil
+	}
+	if limit <= 0 || limit > 25 {
+		limit = 12
+	}
+	owner := string(scope.OwnerID)
+	escaped := "%" + escapeLike(q) + "%"
+	prefix := escapeLike(q) + "%"
+
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		rows, err := tx.Query(ctx, `
+WITH matched AS (
+  SELECT er.id, ev.entity_type, ev.name,
+    CASE
+      WHEN lower(ev.name) = lower($2) THEN 0
+      WHEN ev.name ILIKE $4 ESCAPE '\' THEN 1
+      WHEN EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)) THEN 2
+      ELSE 3
+    END AS match_rank
+  FROM memory_records er
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+  WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
+    AND ev.entity_type IN ('area','project','organization','person','place','topic')
+    AND coalesce(ev.disambiguation->>'hidden_in_graph', 'false') <> 'true'
+    AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
+    AND (
+      ev.name ILIKE $3 ESCAPE '\'
+      OR EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.alias ILIKE $3 ESCAPE '\')
+    )
+)
+SELECT m.id::text, m.entity_type, m.name,
+  coalesce((
+    SELECT count(DISTINCT cm.claim_id)
+    FROM claim_mentions cm
+    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+    JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
+    WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND cl.retired = ''
+  ), 0) AS claim_count,
+  (
+    SELECT max(coalesce(rv.expressed_at, cr.updated_at))
+    FROM claim_mentions cm
+    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+    JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
+    WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND rv.state = 'active'
+  ) AS latest_at
+FROM matched m
+ORDER BY m.match_rank ASC, claim_count DESC, length(m.name) ASC
+LIMIT $5`, owner, q, escaped, prefix, limit)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var h workspace.KnowledgeSearchHit
+			var latest *time.Time
+			if err := rows.Scan(&h.EntityID, &h.Kind, &h.Name, &h.Count, &latest); err != nil {
+				return err
+			}
+			if h.Kind == "place" {
+				h.Key = "place:" + h.EntityID
+			} else {
+				h.Key = "entity:" + h.EntityID
+			}
+			if latest != nil {
+				h.LatestAt = latest.UTC().Format(time.RFC3339)
+			}
+			out = append(out, h)
+		}
+		return rows.Err()
+	})
+	return out, err
+}
+
+// ReadEdgeEvidence resolves grounded claim texts and source titles for any clicked graph edge
+// so users can inspect and verify every edge directly against original records.
+func (s *State) ReadEdgeEvidence(ctx context.Context, scope memory.Scope, claimIDs, sourceIDs []string) ([]workspace.EdgeEvidenceItem, error) {
+	out := []workspace.EdgeEvidenceItem{}
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	validClaims := make([]string, 0, min(len(claimIDs), 12))
+	for _, id := range claimIDs {
+		if memory.ID(id).Valid() && len(validClaims) < 12 {
+			validClaims = append(validClaims, id)
+		}
+	}
+	validSources := make([]string, 0, min(len(sourceIDs), 8))
+	for _, id := range sourceIDs {
+		if memory.ID(id).Valid() && len(validSources) < 8 {
+			validSources = append(validSources, id)
+		}
+	}
+	if len(validClaims) == 0 && len(validSources) == 0 {
+		return out, nil
+	}
+	owner := string(scope.OwnerID)
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		seenSrc := map[string]bool{}
+		if len(validClaims) > 0 {
+			rows, err := tx.Query(ctx, `
+SELECT r.id::text, coalesce(c.value #>> '{}', ''), coalesce(rv.expressed_at, r.updated_at),
+  coalesce((SELECT e.source_id::text FROM evidence e WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), ''),
+  coalesce((SELECT sv.title FROM evidence e JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (e.owner_id, e.source_id, e.source_version) WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), ''),
+  coalesce((SELECT s.connector FROM evidence e JOIN sources s ON (s.owner_id, s.id) = (e.owner_id, e.source_id) WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version LIMIT 1), '')
+FROM memory_records r
+JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[]) AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+ORDER BY coalesce(rv.expressed_at, r.updated_at) DESC`, owner, validClaims)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var it workspace.EdgeEvidenceItem
+				var ts time.Time
+				if err := rows.Scan(&it.ClaimID, &it.Text, &ts, &it.SourceID, &it.SourceTitle, &it.Connector); err != nil {
+					rows.Close()
+					return err
+				}
+				it.ExpressedAt = ts.UTC().Format("2006-01-02")
+				if it.SourceID != "" {
+					seenSrc[it.SourceID] = true
+				}
+				out = append(out, it)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+		if len(validSources) > 0 && len(out) < 10 {
+			rows, err := tx.Query(ctx, `
+SELECT r.id::text, coalesce(sv.title, ''), coalesce(s.connector, ''), left(coalesce(sv.body, ''), 240), coalesce(rv.expressed_at, r.updated_at)
+FROM memory_records r
+JOIN sources s ON (s.owner_id, s.id) = (r.owner_id, r.id)
+JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (r.owner_id, r.id, r.version)
+JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[]) AND r.state = 'active' AND rv.state = 'active'
+ORDER BY coalesce(rv.expressed_at, r.updated_at) DESC`, owner, validSources)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var it workspace.EdgeEvidenceItem
+				var ts time.Time
+				if err := rows.Scan(&it.SourceID, &it.SourceTitle, &it.Connector, &it.Text, &ts); err != nil {
+					rows.Close()
+					return err
+				}
+				if seenSrc[it.SourceID] {
+					continue
+				}
+				it.ExpressedAt = ts.UTC().Format("2006-01-02")
+				out = append(out, it)
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return err
+			}
+			rows.Close()
+		}
+		return nil
+	})
+	return out, err
 }

@@ -38,6 +38,8 @@ func DetectCommunities(nodes []TopologyNode, edges []TopologyEdge) (commIDByKey 
 		}
 		if e.EpistemicTier == TierFact || e.EpistemicTier == TierSelector || e.Kind == "hierarchy" {
 			w *= 2.2
+		} else if e.EpistemicTier == TierInferred {
+			w *= 1.65
 		}
 		graph[u] = append(graph[u], adj{to: v, w: w})
 		graph[v] = append(graph[v], adj{to: u, w: w})
@@ -84,7 +86,8 @@ func DetectCommunities(nodes []TopologyNode, edges []TopologyEdge) (commIDByKey 
 				}
 
 				bestC := oldC
-				bestGain := 0.0
+				// Baseline gain MUST be the modularity contribution of staying in oldC (not 0.0).
+				bestGain := weightsByComm[oldC] - (commTot[oldC]*ki)/m2
 				// Iterate in sorted community order for strict determinism.
 				cKeys := make([]int, 0, len(weightsByComm))
 				for c := range weightsByComm {
@@ -107,6 +110,84 @@ func DetectCommunities(nodes []TopologyNode, edges []TopologyEdge) (commIDByKey 
 			}
 			if !moved {
 				break
+			}
+		}
+
+		// Phase 2 Louvain aggregation: collapse communities into super-nodes and run a coarse modularity pass
+		// so strongly interconnected micro-clusters merge into coherent topical islands.
+		superMap := map[int]int{}
+		var superIDs []int
+		for _, c := range comm {
+			if _, ok := superMap[c]; !ok {
+				superMap[c] = len(superIDs)
+				superIDs = append(superIDs, c)
+			}
+		}
+		if len(superIDs) > 1 && len(superIDs) < len(nodes) {
+			ns := len(superIDs)
+			type spair struct{ a, b int }
+			superEdgeW := map[spair]float64{}
+			superDeg := make([]float64, ns)
+			for u := range graph {
+				su := superMap[comm[u]]
+				for _, nb := range graph[u] {
+					sv := superMap[comm[nb.to]]
+					superDeg[su] += nb.w
+					if su < sv {
+						superEdgeW[spair{su, sv}] += nb.w
+					}
+				}
+			}
+			superAdj := make([][]adj, ns)
+			for p, w := range superEdgeW {
+				superAdj[p.a] = append(superAdj[p.a], adj{to: p.b, w: w})
+				superAdj[p.b] = append(superAdj[p.b], adj{to: p.a, w: w})
+			}
+			sComm := make([]int, ns)
+			sTot := make([]float64, ns)
+			for i := 0; i < ns; i++ {
+				sComm[i] = i
+				sTot[i] = superDeg[i]
+			}
+			for pass := 0; pass < 6; pass++ {
+				sMoved := false
+				for su := 0; su < ns; su++ {
+					if len(superAdj[su]) == 0 {
+						continue
+					}
+					oldS := sComm[su]
+					ki := superDeg[su]
+					sTot[oldS] -= ki
+					wByS := map[int]float64{}
+					for _, nb := range superAdj[su] {
+						wByS[sComm[nb.to]] += nb.w
+					}
+					bestS := oldS
+					bestG := wByS[oldS] - (sTot[oldS]*ki)/m2
+					keys := make([]int, 0, len(wByS))
+					for c := range wByS {
+						keys = append(keys, c)
+					}
+					sort.Ints(keys)
+					for _, c := range keys {
+						g := wByS[c] - (sTot[c]*ki)/m2
+						if g > bestG+1e-9 {
+							bestG = g
+							bestS = c
+						}
+					}
+					sComm[su] = bestS
+					sTot[bestS] += ki
+					if bestS != oldS {
+						sMoved = true
+					}
+				}
+				if !sMoved {
+					break
+				}
+			}
+			for i := range comm {
+				comm[i] = sComm[superMap[comm[i]]]
 			}
 		}
 	}

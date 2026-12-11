@@ -103,50 +103,50 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 	scope := owner()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	kayee := b3Entity(t, s, scope, "person", "Ka Yee Lafee Lo")
-	speechmatics := b3Entity(t, s, scope, "organization", "Speechmatics")
-	coyume := b3Entity(t, s, scope, "project", "COYUME")
-	yufolo := b3Entity(t, s, scope, "project", "yufolo")
+	alex := b3Entity(t, s, scope, "person", "Alex Chen")
+	novavoice := b3Entity(t, s, scope, "organization", "NovaVoice")
+	acmelabs := b3Entity(t, s, scope, "project", "AcmeLabs")
+	Pulse := b3Entity(t, s, scope, "project", "Pulse")
 
 	emailSrc := insertGraphTestSource(
 		t, s, scope, "gmail", "ext-sm-1", "gmail-thread:sm-credits-1",
-		"Re: Speechmatics Startup Program Credits",
-		"From: Ka Yee Lafee Lo <kayee@speechmatics.com>\nTo: Yifan Wu <yifan@coyume.com>\nConfirming 2,000 Speechmatics credits for COYUME yufolo valid until 2026-12-13.",
+		"Re: NovaVoice Startup Program Credits",
+		"From: Alex Chen <alex@novavoice.example>\nTo: Jordan Lin <jordan@acmelabs.example>\nConfirming 2,000 NovaVoice credits for AcmeLabs Pulse valid until 2026-12-13.",
 		now.AddDate(0, 0, -2),
 	)
 	deskSrc := insertGraphTestSource(
-		t, s, scope, "desk", "ext-desk-1", "desk:coyume",
-		"yufolo 语音项目笔记",
-		"yufolo 属于 COYUME，正在测试 Speechmatics 实时语音接口。",
+		t, s, scope, "desk", "ext-desk-1", "desk:acmelabs",
+		"Pulse 语音项目笔记",
+		"Pulse 属于 AcmeLabs，正在测试 NovaVoice 实时语音接口。",
 		now.AddDate(0, 0, -1),
 	)
 
-	insertGraphTestClaim(t, s, scope, emailSrc, kayee, "fact",
-		"Ka Yee Lafee Lo 确认向 yifan@coyume.com 充值 2,000 Speechmatics credits，有效至 2026-12-13",
+	insertGraphTestClaim(t, s, scope, emailSrc, alex, "fact",
+		"Alex Chen 确认向 jordan@acmelabs.example 充值 2,000 NovaVoice credits，有效至 2026-12-13",
 		now.AddDate(0, 0, -2),
 		[]struct {
 			ID   memory.ID
 			Role string
 		}{
-			{kayee, "person"},
-			{speechmatics, "organization"},
-			{coyume, "project"},
+			{alex, "person"},
+			{novavoice, "organization"},
+			{acmelabs, "project"},
 		},
 	)
-	insertGraphTestClaim(t, s, scope, deskSrc, coyume, "fact",
-		"COYUME 旗下 yufolo 正在接入 Speechmatics 实时语音转录",
+	insertGraphTestClaim(t, s, scope, deskSrc, acmelabs, "fact",
+		"AcmeLabs 旗下 Pulse 正在接入 NovaVoice 实时语音转录",
 		now.AddDate(0, 0, -1),
 		[]struct {
 			ID   memory.ID
 			Role string
 		}{
-			{coyume, "project"},
-			{yufolo, "project"},
-			{speechmatics, "organization"},
+			{acmelabs, "project"},
+			{Pulse, "project"},
+			{novavoice, "organization"},
 		},
 	)
 
-	// Add 25 high-frequency hub entities to verify that heavy global hubs NEVER starve low-count Ka Yee!
+	// Add 25 high-frequency hub entities to verify that heavy global hubs NEVER starve low-count Alex!
 	hubSrc := insertGraphTestSource(t, s, scope, "desk", "ext-hubs", "", "Daily Hubs", "Daily routine hub records", now.AddDate(0, 0, -5))
 	hubIDs := make([]memory.ID, 0, 25)
 	for i := 0; i < 25; i++ {
@@ -174,7 +174,7 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 		t.Fatalf("SyncSelectorsForOwner: %v", err)
 	}
 	if selEdges == 0 {
-		t.Fatal("expected SyncSelectorsForOwner to create at least one selector edge (Ka Yee -> Speechmatics)")
+		t.Fatal("expected SyncSelectorsForOwner to create at least one selector edge (Alex -> NovaVoice)")
 	}
 
 	// 2. Tree must include organization folder.
@@ -183,10 +183,10 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 		t.Fatalf("ReadKnowledgeTree: %v", err)
 	}
 	if tree.Stats.OrganizationCount < 1 || len(tree.Organizations) < 1 {
-		t.Fatalf("expected Speechmatics in tree.Organizations, got count=%d len=%d", tree.Stats.OrganizationCount, len(tree.Organizations))
+		t.Fatalf("expected NovaVoice in tree.Organizations, got count=%d len=%d", tree.Stats.OrganizationCount, len(tree.Organizations))
 	}
 
-	// 3. Global Graph must display Speechmatics (organization) and give Ka Yee degree >= 1 (0 false orphans!).
+	// 3. Global Graph must display NovaVoice (organization) and give Alex degree >= 1 (0 false orphans!).
 	graph, err := s.ReadKnowledgeGraphWithOptions(ctx, scope, workspace.KnowledgeGraphOptions{MaxNodes: 90})
 	if err != nil {
 		t.Fatalf("ReadKnowledgeGraphWithOptions: %v", err)
@@ -195,34 +195,34 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 	for _, n := range graph.Nodes {
 		nodeByKey[n.Key] = n
 	}
-	smKey := "entity:" + string(speechmatics)
-	kayeeKey := "entity:" + string(kayee)
-	yufoloKey := "entity:" + string(yufolo)
+	smKey := "entity:" + string(novavoice)
+	alexKey := "entity:" + string(alex)
+	PulseKey := "entity:" + string(Pulse)
 	if _, ok := nodeByKey[smKey]; !ok {
-		t.Fatalf("expected Speechmatics (organization) node on graph; got %d nodes", len(graph.Nodes))
+		t.Fatalf("expected NovaVoice (organization) node on graph; got %d nodes", len(graph.Nodes))
 	}
-	kn, ok := nodeByKey[kayeeKey]
+	kn, ok := nodeByKey[alexKey]
 	if !ok {
-		t.Fatalf("expected Ka Yee node on graph")
+		t.Fatalf("expected Alex node on graph")
 	}
 	if kn.Degree < 1 {
-		t.Fatalf("Ka Yee must NOT be a false orphan on graph; got degree=%d", kn.Degree)
+		t.Fatalf("Alex must NOT be a false orphan on graph; got degree=%d", kn.Degree)
 	}
 
 	// 4. Node Dossier must expose Selectors and TypedRelations.
-	dossier, err := s.ReadKnowledgeNode(ctx, scope, kayeeKey, 20)
+	dossier, err := s.ReadKnowledgeNode(ctx, scope, alexKey, 20)
 	if err != nil {
 		t.Fatalf("ReadKnowledgeNode: %v", err)
 	}
 	if len(dossier.Selectors) == 0 {
-		t.Fatal("expected Ka Yee dossier to include extracted email/domain selectors")
+		t.Fatal("expected Alex dossier to include extracted email/domain selectors")
 	}
 	if len(dossier.TypedRelations) == 0 {
-		t.Fatal("expected Ka Yee dossier to include typed selector relation to Speechmatics")
+		t.Fatal("expected Alex dossier to include typed selector relation to NovaVoice")
 	}
 
-	// 5. Subgraph 2-hop expansion around Ka Yee must reach Speechmatics, COYUME, and yufolo.
-	sub, err := s.ReadKnowledgeSubgraph(ctx, scope, kayeeKey, 2, 60)
+	// 5. Subgraph 2-hop expansion around Alex must reach NovaVoice, AcmeLabs, and Pulse.
+	sub, err := s.ReadKnowledgeSubgraph(ctx, scope, alexKey, 2, 60)
 	if err != nil {
 		t.Fatalf("ReadKnowledgeSubgraph: %v", err)
 	}
@@ -230,19 +230,19 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 	for _, n := range sub.Nodes {
 		subSet[n.Key] = true
 	}
-	for _, want := range []string{kayeeKey, smKey, "entity:" + string(coyume), yufoloKey} {
+	for _, want := range []string{alexKey, smKey, "entity:" + string(acmelabs), PulseKey} {
 		if !subSet[want] {
-			t.Fatalf("expected 2-hop subgraph around Ka Yee to include %s; got %+v", want, subSet)
+			t.Fatalf("expected 2-hop subgraph around Alex to include %s; got %+v", want, subSet)
 		}
 	}
 
-	// 6. Shortest path between Ka Yee and yufolo must connect in <= 2 hops.
-	pathRes, err := s.ReadKnowledgePath(ctx, scope, kayeeKey, yufoloKey)
+	// 6. Shortest path between Alex and Pulse must connect in <= 2 hops.
+	pathRes, err := s.ReadKnowledgePath(ctx, scope, alexKey, PulseKey)
 	if err != nil {
 		t.Fatalf("ReadKnowledgePath: %v", err)
 	}
 	if !pathRes.Found || pathRes.Hops == 0 || pathRes.Hops > 2 {
-		t.Fatalf("expected path Ka Yee -> yufolo in 1..2 hops, got found=%v hops=%d", pathRes.Found, pathRes.Hops)
+		t.Fatalf("expected path Alex -> Pulse in 1..2 hops, got found=%v hops=%d", pathRes.Found, pathRes.Hops)
 	}
 
 	// 7. TeamTools GraphInvestigator adapter resolves entity names cleanly.
@@ -250,9 +250,9 @@ func TestRelationalKnowledgeGraphOrganizationsSelectorsZeroOrphansSubgraphAndPat
 	if !ok {
 		t.Fatal("TeamToolsStore must implement teamtools.GraphInvestigator")
 	}
-	resolved, err := inv.ResolveGraphEntityKey(ctx, scope, "Speechmatics")
+	resolved, err := inv.ResolveGraphEntityKey(ctx, scope, "NovaVoice")
 	if err != nil || resolved != smKey {
-		t.Fatalf("ResolveGraphEntityKey(Speechmatics) = (%q, %v), want %q", resolved, err, smKey)
+		t.Fatalf("ResolveGraphEntityKey(NovaVoice) = (%q, %v), want %q", resolved, err, smKey)
 	}
 }
 
@@ -262,20 +262,20 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	scope := owner()
 	now := time.Now().UTC().Truncate(time.Second)
 
-	kayee := b3Entity(t, s, scope, "person", "Ka Yee Lafee Lo")
-	speechmatics := b3Entity(t, s, scope, "organization", "Speechmatics")
-	coyume := b3Entity(t, s, scope, "project", "COYUME")
+	alex := b3Entity(t, s, scope, "person", "Alex Chen")
+	novavoice := b3Entity(t, s, scope, "organization", "NovaVoice")
+	acmelabs := b3Entity(t, s, scope, "project", "AcmeLabs")
 	rust := b3Entity(t, s, scope, "project", "学习 Rust")
 
-	src := insertGraphTestSource(t, s, scope, "gmail", "ext-weave-1", "", "Speechmatics Startup Program",
-		"Ka Yee Lafee Lo granted 2000 Speechmatics credits to COYUME valid until 2026-12-13.", now.AddDate(0, 0, -2))
-	insertGraphTestClaim(t, s, scope, src, kayee, "fact",
-		"Ka Yee Lafee Lo 代表 Speechmatics 向 COYUME 授予 2,000 credits，有效至 2026-12-13",
+	src := insertGraphTestSource(t, s, scope, "gmail", "ext-weave-1", "", "NovaVoice Startup Program",
+		"Alex Chen granted 2000 NovaVoice credits to AcmeLabs valid until 2026-12-13.", now.AddDate(0, 0, -2))
+	insertGraphTestClaim(t, s, scope, src, alex, "fact",
+		"Alex Chen 代表 NovaVoice 向 AcmeLabs 授予 2,000 credits，有效至 2026-12-13",
 		now.AddDate(0, 0, -2),
 		[]struct {
 			ID   memory.ID
 			Role string
-		}{{kayee, "person"}, {speechmatics, "organization"}, {coyume, "project"}},
+		}{{alex, "person"}, {novavoice, "organization"}, {acmelabs, "project"}},
 	)
 
 	// Seed 10 claims total so EnqueueGraphDetectiveTx threshold (>=10) is met,
@@ -294,19 +294,19 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	}
 	for i := 0; i < 4; i++ {
 		ts := now.AddDate(0, 0, -(70 - i*5))
-		s3 := insertGraphTestSource(t, s, scope, "gmail", fmt.Sprintf("ext-kayee-old-%d", i), "", "Speechmatics 跟进", "跟进 credits", ts)
-		insertGraphTestClaim(t, s, scope, s3, kayee, "fact",
-			fmt.Sprintf("与 Ka Yee 讨论 Speechmatics 额度 #%d", i+1),
+		s3 := insertGraphTestSource(t, s, scope, "gmail", fmt.Sprintf("ext-alex-old-%d", i), "", "NovaVoice 跟进", "跟进 credits", ts)
+		insertGraphTestClaim(t, s, scope, s3, alex, "fact",
+			fmt.Sprintf("与 Alex 讨论 NovaVoice 额度 #%d", i+1),
 			ts,
 			[]struct {
 				ID   memory.ID
 				Role string
-			}{{kayee, "person"}, {speechmatics, "organization"}},
+			}{{alex, "person"}, {novavoice, "organization"}},
 		)
 	}
 
 	// Enqueue & run AI Graph Weave job with deterministic fake model.
-	anchor := memory.Ref{ID: kayee, Version: 1, Kind: memory.EntityKind}
+	anchor := memory.Ref{ID: alex, Version: 1, Kind: memory.EntityKind}
 	var enqWeave int
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var e error
@@ -341,7 +341,7 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 					break
 				}
 			}
-			eSM, eCoy := aliasOf("Speechmatics"), aliasOf("COYUME")
+			eSM, eCoy := aliasOf("NovaVoice"), aliasOf("AcmeLabs")
 			if eSM != "" && eCoy != "" {
 				return fmt.Sprintf(`{"relations":[{"from":"%s","to":"%s","relation":"funds_or_grants","label":"授额 2000 credits","validFrom":"2026-09-14","validTo":"2026-12-13","evidence":["%s"],"confidence":0.95}],"curations":[]}`, eSM, eCoy, cAlias)
 			}
@@ -357,11 +357,51 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM graph_weaver_state WHERE owner_id = $1`, string(scope.OwnerID)).Scan(&wovenCount); err != nil || wovenCount == 0 {
 		t.Fatalf("expected graph_weaver_state watermarks, got count=%d err=%v", wovenCount, err)
 	}
-	var validToStr string
-	err = s.Pool.QueryRow(ctx, `SELECT to_char(valid_to AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM entity_relations WHERE owner_id=$1 AND from_entity_id=$2 AND to_entity_id=$3 AND relation_type='funds_or_grants' AND origin='graph_weaver'`,
-		string(scope.OwnerID), string(speechmatics), string(coyume)).Scan(&validToStr)
-	if err != nil || validToStr != "2026-12-13" {
-		t.Fatalf("expected AI-woven funds_or_grants edge with valid_to=2026-12-13, got %q err=%v", validToStr, err)
+	var validToStr, epistemicTier, edgeID string
+	err = s.Pool.QueryRow(ctx, `SELECT id::text, epistemic_tier, to_char(valid_to AT TIME ZONE 'UTC', 'YYYY-MM-DD') FROM entity_relations WHERE owner_id=$1 AND from_entity_id=$2 AND to_entity_id=$3 AND relation_type='funds_or_grants' AND origin='graph_weaver'`,
+		string(scope.OwnerID), string(novavoice), string(acmelabs)).Scan(&edgeID, &epistemicTier, &validToStr)
+	if err != nil || validToStr != "2026-12-13" || epistemicTier != graphintel.TierInferred {
+		t.Fatalf("expected AI-woven funds_or_grants edge with tier=inferred & valid_to=2026-12-13, got id=%q tier=%q validTo=%q err=%v", edgeID, epistemicTier, validToStr, err)
+	}
+
+	// Verify SearchKnowledgeEntities finds entities safely (and escapes LIKE wildcards).
+	hits, err := s.SearchKnowledgeEntities(ctx, scope, "Nova%", 10)
+	if err != nil {
+		t.Fatalf("SearchKnowledgeEntities wildcard: %v", err)
+	}
+	if len(hits) != 0 {
+		t.Fatalf("literal %% must be escaped in SearchKnowledgeEntities, got %+v", hits)
+	}
+	hits, err = s.SearchKnowledgeEntities(ctx, scope, "NovaVoice", 10)
+	if err != nil || len(hits) == 0 || hits[0].Name != "NovaVoice" {
+		t.Fatalf("SearchKnowledgeEntities(NovaVoice) = (%+v, %v)", hits, err)
+	}
+
+	// Verify ReadEdgeEvidence returns grounded claim & source excerpts.
+	var claimIDsJSON []byte
+	if err := s.Pool.QueryRow(ctx, `SELECT evidence_claim_ids FROM entity_relations WHERE owner_id=$1 AND id=$2`, string(scope.OwnerID), edgeID).Scan(&claimIDsJSON); err != nil {
+		t.Fatalf("load evidence_claim_ids: %v", err)
+	}
+	var claimIDs []string
+	_ = json.Unmarshal(claimIDsJSON, &claimIDs)
+	evItems, err := s.ReadEdgeEvidence(ctx, scope, claimIDs, nil)
+	if err != nil || len(evItems) == 0 {
+		t.Fatalf("ReadEdgeEvidence = (%+v, %v), want >=1 grounded claim excerpt", evItems, err)
+	}
+
+	// Verify CorrectGraphRelation: confirm promotes inferred -> fact, delete sets undone_at & prevents SaveRelations resurrection.
+	if err := s.CorrectGraphRelation(ctx, scope, edgeID, "confirm", "", "", ""); err != nil {
+		t.Fatalf("CorrectGraphRelation(confirm): %v", err)
+	}
+	if err := s.Pool.QueryRow(ctx, `SELECT epistemic_tier FROM entity_relations WHERE owner_id=$1 AND id=$2`, string(scope.OwnerID), edgeID).Scan(&epistemicTier); err != nil || epistemicTier != graphintel.TierFact {
+		t.Fatalf("expected confirm to promote tier to fact, got %q err=%v", epistemicTier, err)
+	}
+	if err := s.CorrectGraphRelation(ctx, scope, edgeID, "delete", "", "", ""); err != nil {
+		t.Fatalf("CorrectGraphRelation(delete): %v", err)
+	}
+	var undoneCount int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_relations WHERE owner_id=$1 AND id=$2 AND undone_at IS NOT NULL`, string(scope.OwnerID), edgeID).Scan(&undoneCount); err != nil || undoneCount != 1 {
+		t.Fatalf("expected deleted edge to have undone_at set, got count=%d err=%v", undoneCount, err)
 	}
 
 	// Enqueue & run AI Detective job with deterministic fake model.
@@ -403,6 +443,12 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 		t.Fatalf("expected active detective insight, got len=%d err=%v", len(insights), err)
 	}
 
+	// Promote insight to a real workspace task and verify action_item_id linkage.
+	promoted, taskItem, err := s.PromoteInsightToTask(ctx, scope, insights[0].ID)
+	if err != nil || promoted.ActionItemID == "" || taskItem.ID != promoted.ActionItemID {
+		t.Fatalf("PromoteInsightToTask = (%+v, %+v, %v)", promoted, taskItem, err)
+	}
+
 	// Dismiss the insight and verify LoadDetectiveDataset permanently suppresses its dedupe_key.
 	dismissed, err := s.SubmitInsightFeedback(ctx, scope, insights[0].ID, "dismiss", "只是随口提提")
 	if err != nil || dismissed.State != "dismissed" {
@@ -414,5 +460,27 @@ func TestRelationalKnowledgeGraphAIWeaveAndDetectiveFeedbackLoop(t *testing.T) {
 	}
 	if !ds.DismissedKeys[dismissed.DedupeKey] {
 		t.Fatalf("expected dismissed dedupe_key %q to appear in DismissedKeys", dismissed.DedupeKey)
+	}
+
+	// Verify Delete (eraseUnit) cascades cleanly into entity_selectors, entity_relations, and memory_patterns.
+	if _, err := s.SyncSelectorsForOwner(ctx, scope.OwnerID); err != nil {
+		t.Fatalf("SyncSelectorsForOwner: %v", err)
+	}
+	if _, err := s.Pool.Exec(ctx, `
+		INSERT INTO entity_selectors(owner_id, entity_id, selector_kind, selector_value, source_id, confidence)
+		VALUES ($1,$2,'email_address','alex@novavoice.example',$3,0.98)
+		ON CONFLICT DO NOTHING
+	`, string(scope.OwnerID), string(alex), string(src)); err != nil {
+		t.Fatalf("seed selector: %v", err)
+	}
+	if err := s.Delete(ctx, scope, memory.DeleteRequest{
+		Targets:        []memory.Ref{{ID: src, Version: 1, Kind: memory.SourceKind}},
+		IncludeSources: true,
+	}); err != nil {
+		t.Fatalf("Delete(source): %v", err)
+	}
+	var leftoverSel int
+	if err := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_selectors WHERE owner_id=$1 AND source_id=$2`, string(scope.OwnerID), string(src)).Scan(&leftoverSel); err != nil || leftoverSel != 0 {
+		t.Fatalf("expected Delete to purge entity_selectors for erased source, got %d err=%v", leftoverSel, err)
 	}
 }

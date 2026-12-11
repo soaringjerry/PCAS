@@ -1,9 +1,34 @@
 package graphintel
 
-import "sort"
+import (
+	"container/heap"
+	"math"
+	"sort"
+)
 
-// FindShortestPath finds the shortest undirected path between fromKey and toKey (up to maxHops),
-// preferring explicit typed/selector edges over weak co-occurrence edges at equal hop length.
+type pathPQItem struct {
+	node  string
+	depth int
+	cost  float64
+}
+
+type pathPQ []pathPQItem
+
+func (p pathPQ) Len() int           { return len(p) }
+func (p pathPQ) Less(i, j int) bool { return p[i].cost < p[j].cost }
+func (p pathPQ) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
+func (p *pathPQ) Push(x any)        { *p = append(*p, x.(pathPQItem)) }
+func (p *pathPQ) Pop() any {
+	old := *p
+	n := len(old)
+	it := old[n-1]
+	*p = old[:n-1]
+	return it
+}
+
+// FindShortestPath runs weighted Dijkstra (bounded by maxHops) between fromKey and toKey,
+// using -log(confidence) edge weights plus hub-degree discounting so explicit semantic chains
+// beat noisy generic mega-hub shortcuts.
 func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int) (nodePath []string, edgePath []TopologyEdge, found bool) {
 	if fromKey == "" || toKey == "" || fromKey == toKey {
 		return nil, nil, false
@@ -12,42 +37,86 @@ func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int) 
 		maxHops = 5
 	}
 	adj := map[string][]TopologyEdge{}
+	deg := map[string]int{}
 	for _, e := range edges {
 		adj[e.Source] = append(adj[e.Source], e)
 		adj[e.Target] = append(adj[e.Target], e)
+		deg[e.Source]++
+		deg[e.Target]++
 	}
-	// Prefer explicit semantic/selector edges first when exploring each node's neighbors.
-	edgeRank := func(e TopologyEdge) float64 {
-		bonus := 0.0
+
+	edgeCost := func(e TopologyEdge, nextNode string) float64 {
+		conf := e.Confidence
+		if conf <= 0 {
+			switch e.EpistemicTier {
+			case TierFact, TierSelector:
+				conf = 0.90
+			case TierInferred:
+				conf = 0.80
+			case TierHypothesis:
+				conf = 0.65
+			default:
+				conf = 0.35 + math.Min(0.25, math.Log1p(float64(max(1, e.Weight)))*0.08)
+			}
+		}
+		if conf > 0.98 {
+			conf = 0.98
+		}
+		if conf < 0.15 {
+			conf = 0.15
+		}
+		tierBase := 1.0
 		switch e.EpistemicTier {
 		case TierFact, TierSelector:
-			bonus = 1000
+			tierBase = 0.45
+		case TierInferred:
+			tierBase = 0.70
 		case TierHypothesis:
-			bonus = 200
+			tierBase = 1.15
+		default:
+			tierBase = 1.85
 		}
 		if e.Kind == "hierarchy" {
-			bonus += 500
+			tierBase = 0.55
 		}
-		return bonus + e.Score + float64(e.Weight)*0.1
-	}
-	for k := range adj {
-		list := adj[k]
-		sort.Slice(list, func(i, j int) bool {
-			return edgeRank(list[i]) > edgeRank(list[j])
-		})
+		// Discount generic mega-hubs on intermediate hops (Adamic-Adar style penalty).
+		hubPenalty := 0.0
+		if nextNode != toKey && deg[nextNode] > 6 {
+			hubPenalty = 0.28 * math.Log1p(float64(deg[nextNode]-6))
+		}
+		return tierBase + (-math.Log(conf)) + hubPenalty
 	}
 
-	type step struct {
-		node  string
-		depth int
-	}
-	visited := map[string]bool{fromKey: true}
+	bestCost := map[string]float64{fromKey: 0}
 	prevNode := map[string]string{}
 	prevEdge := map[string]TopologyEdge{}
-	queue := []step{{node: fromKey, depth: 0}}
 
-	for head := 0; head < len(queue); head++ {
-		cur := queue[head]
+	pq := &pathPQ{{node: fromKey, depth: 0, cost: 0}}
+	heap.Init(pq)
+
+	for pq.Len() > 0 {
+		cur := heap.Pop(pq).(pathPQItem)
+		if cur.cost > bestCost[cur.node]+1e-9 {
+			continue
+		}
+		if cur.node == toKey {
+			var revNodes []string
+			var revEdges []TopologyEdge
+			for p := toKey; p != fromKey; p = prevNode[p] {
+				revNodes = append(revNodes, p)
+				revEdges = append(revEdges, prevEdge[p])
+			}
+			revNodes = append(revNodes, fromKey)
+			nodePath = make([]string, len(revNodes))
+			for i := range revNodes {
+				nodePath[i] = revNodes[len(revNodes)-1-i]
+			}
+			edgePath = make([]TopologyEdge, len(revEdges))
+			for i := range revEdges {
+				edgePath[i] = revEdges[len(revEdges)-1-i]
+			}
+			return nodePath, edgePath, true
+		}
 		if cur.depth >= maxHops {
 			continue
 		}
@@ -56,32 +125,13 @@ func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int) 
 			if next == cur.node {
 				next = e.Source
 			}
-			if visited[next] {
-				continue
+			nextCost := cur.cost + edgeCost(e, next)
+			if prev, seen := bestCost[next]; !seen || nextCost+1e-9 < prev {
+				bestCost[next] = nextCost
+				prevNode[next] = cur.node
+				prevEdge[next] = e
+				heap.Push(pq, pathPQItem{node: next, depth: cur.depth + 1, cost: nextCost})
 			}
-			visited[next] = true
-			prevNode[next] = cur.node
-			prevEdge[next] = e
-			if next == toKey {
-				// Reconstruct path.
-				var revNodes []string
-				var revEdges []TopologyEdge
-				for p := toKey; p != fromKey; p = prevNode[p] {
-					revNodes = append(revNodes, p)
-					revEdges = append(revEdges, prevEdge[p])
-				}
-				revNodes = append(revNodes, fromKey)
-				nodePath = make([]string, len(revNodes))
-				for i := range revNodes {
-					nodePath[i] = revNodes[len(revNodes)-1-i]
-				}
-				edgePath = make([]TopologyEdge, len(revEdges))
-				for i := range revEdges {
-					edgePath[i] = revEdges[len(revEdges)-1-i]
-				}
-				return nodePath, edgePath, true
-			}
-			queue = append(queue, step{node: next, depth: cur.depth + 1})
 		}
 	}
 	return nil, nil, false
@@ -99,8 +149,14 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 	if hops > 2 {
 		hops = 2
 	}
-	if maxNodes < 12 {
-		maxNodes = 45
+	if maxNodes <= 0 {
+		maxNodes = 48
+	}
+	if maxNodes < 10 {
+		maxNodes = 10
+	}
+	if maxNodes > 120 {
+		maxNodes = 120
 	}
 
 	adj := map[string][]TopologyEdge{}
@@ -113,6 +169,8 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 		switch e.EpistemicTier {
 		case TierFact, TierSelector:
 			b += 500
+		case TierInferred:
+			b += 420
 		case TierHypothesis:
 			b += 350
 		}
@@ -166,7 +224,7 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 		if !pickedKeys[e.Source] || !pickedKeys[e.Target] {
 			continue
 		}
-		if e.EpistemicTier == TierFact || e.EpistemicTier == TierSelector || e.EpistemicTier == TierHypothesis || e.Kind == "hierarchy" || e.Kind == "relation" {
+		if e.EpistemicTier == TierFact || e.EpistemicTier == TierInferred || e.EpistemicTier == TierSelector || e.EpistemicTier == TierHypothesis || e.Kind == "hierarchy" || e.Kind == "relation" {
 			explicit = append(explicit, e)
 		} else {
 			co = append(co, e)

@@ -19,6 +19,7 @@ type TopologyNode struct {
 
 // TopologyEdge is one weighted or typed link between two graph nodes.
 type TopologyEdge struct {
+	ID               string
 	Source           string
 	Target           string
 	Weight           int
@@ -27,8 +28,10 @@ type TopologyEdge struct {
 	ChannelCount     int
 	Kind             string // hierarchy, relation, selector, claim, conversation, hypothesis
 	RelationType     string
-	EpistemicTier    string // fact, selector, hypothesis
+	EpistemicTier    string // fact, inferred, selector, hypothesis
+	Origin           string
 	Label            string
+	EvidenceQuote    string
 	Confidence       float64
 	ValidFrom        string
 	ValidTo          string

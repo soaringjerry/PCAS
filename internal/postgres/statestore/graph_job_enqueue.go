@@ -50,25 +50,45 @@ WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired
 		return 0, err
 	}
 
-	var unwovenCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM (
+	// Match seed-selection criteria strictly: require at least one active graph entity that
+	// (a) shares an active claim with at least one other active graph entity (so weaving can form edges), and
+	// (b) has never been woven at this rule_version OR has newer claim activity since its last weave.
+	var weavable bool
+	if err := tx.QueryRow(ctx, `
+WITH active_ents AS (
   SELECT er.id
   FROM memory_records er
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
-  LEFT JOIN graph_weaver_state ws ON (ws.owner_id, ws.entity_id) = (er.owner_id, er.id)
   WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
     AND ev.entity_type IN ('project','area','organization','person','place','topic')
     AND coalesce(ev.disambiguation->>'hidden_in_graph', 'false') <> 'true'
     AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
-    AND (ws.entity_id IS NULL OR ws.rule_version < $2 OR ws.woven_at < now() - interval '7 days')
-    AND EXISTS (
-      SELECT 1 FROM claim_mentions cm
-      JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-      JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
-      WHERE cm.owner_id = er.owner_id AND cm.entity_id = er.id AND cr.state = 'active' AND cl.retired = ''
-    )
-  LIMIT 2
-) sub`, string(owner), graphintel.WeaveRuleVersion).Scan(&unwovenCount); err != nil || unwovenCount < 2 {
+),
+ent_claims AS (
+  SELECT cm.entity_id, cr.id AS claim_id, cr.updated_at
+  FROM claim_mentions cm
+  JOIN active_ents ae ON ae.id = cm.entity_id
+  JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+  JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
+  WHERE cm.owner_id = $1 AND cr.state = 'active' AND cl.retired = ''
+),
+co_ents AS (
+  SELECT a.entity_id, max(a.updated_at) AS latest_claim_at
+  FROM ent_claims a
+  WHERE EXISTS (
+    SELECT 1 FROM ent_claims b
+    WHERE b.claim_id = a.claim_id AND b.entity_id <> a.entity_id
+  )
+  GROUP BY a.entity_id
+)
+SELECT EXISTS(
+  SELECT 1
+  FROM co_ents ce
+  LEFT JOIN graph_weaver_state ws ON (ws.owner_id, ws.entity_id) = ($1, ce.entity_id)
+  WHERE ws.entity_id IS NULL
+     OR ws.rule_version < $2
+     OR ce.latest_claim_at > ws.woven_at
+)`, string(owner), graphintel.WeaveRuleVersion).Scan(&weavable); err != nil || !weavable {
 		return 0, err
 	}
 

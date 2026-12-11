@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
@@ -444,6 +445,30 @@ func ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, role
 			rules = append(rules, rr...)
 		}
 		rows.Close()
+	}
+	if roleKey == "secretary" {
+		iSp, spErr := sp.Begin(ctx)
+		if spErr == nil {
+			iRows, iErr := iSp.Query(ctx, `
+SELECT title, action_text
+FROM memory_patterns
+WHERE owner_id = $1 AND state = 'active' AND confidence >= 0.85
+  AND kind IN ('silence_cliff', 'say_do_gap', 'conflict_double_bind')
+ORDER BY confidence DESC, updated_at DESC
+LIMIT 2`, owner)
+			if iErr == nil {
+				for iRows.Next() {
+					var title, hint string
+					if iRows.Scan(&title, &hint) == nil && strings.TrimSpace(title) != "" {
+						rules = append(rules, graphintel.FormatDetectiveSituationCue(title, hint))
+					}
+				}
+				iRows.Close()
+				_ = iSp.Commit(ctx)
+			} else {
+				_ = iSp.Rollback(ctx)
+			}
+		}
 	}
 	_ = sp.Commit(ctx)
 	return pin, latestPlace, customName, rules, nil

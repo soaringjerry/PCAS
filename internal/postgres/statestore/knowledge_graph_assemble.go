@@ -18,6 +18,7 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 	claimTS := raw.claimTS
 	convNodes := raw.convNodes
 	convConn := raw.convConn
+	convTS := raw.convTS
 	hiddenKeys := raw.hiddenKeys
 	monthSet := raw.monthSet
 
@@ -39,6 +40,7 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 		isSelf := graphintel.IsOwnerSelfName(acc.node.Kind, acc.node.Name, acc.node.Count, snap.stats.TotalMemories, ownerHints)
 		if isSelf && !includeSelf {
 			excludedSelfKeys[k] = true
+			snap.excludedSelfKeys[k] = true
 			snap.selfNodeHidden = true
 			if snap.selfNodeName == "" {
 				snap.selfNodeName = acc.node.Name
@@ -73,6 +75,7 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 
 		srcKey, dstKey := fk, tk
 		kind := "relation"
+		reversedForHierarchy := false
 		if graphintel.IsHierarchyPredicate(sr.RelationType) {
 			kind = "hierarchy"
 			child := snap.allNodes[fk]
@@ -84,6 +87,7 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 			}
 			// Keep parent -> child orientation for hierarchy rendering.
 			srcKey, dstKey = tk, fk
+			reversedForHierarchy = true
 		} else if sr.EpistemicTier == graphintel.TierHypothesis {
 			kind = "hypothesis"
 		} else if sr.EpistemicTier == graphintel.TierSelector {
@@ -91,7 +95,9 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 		}
 
 		label := strings.TrimSpace(sr.Label)
-		if label == "" {
+		if reversedForHierarchy {
+			label = graphintel.FormatReversedHierarchyLabel(label)
+		} else if label == "" {
 			label = graphintel.DefaultPredicateLabel(sr.RelationType)
 		}
 		evCount := max(len(sr.EvidenceClaimIDs), len(sr.EvidenceSourceIDs))
@@ -99,6 +105,7 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 			evCount = 1
 		}
 		te := graphintel.TopologyEdge{
+			ID:               sr.ID,
 			Source:           srcKey,
 			Target:           dstKey,
 			Weight:           max(3, evCount+1),
@@ -106,7 +113,9 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 			Kind:             kind,
 			RelationType:     sr.RelationType,
 			EpistemicTier:    sr.EpistemicTier,
+			Origin:           sr.Origin,
 			Label:            label,
+			EvidenceQuote:    sr.EvidenceQuote,
 			Confidence:       sr.Confidence,
 			EvidenceCount:    evCount,
 			EvidenceClaimIDs: sr.EvidenceClaimIDs,
@@ -207,7 +216,11 @@ func assembleFullGraphSnapshot(snap *fullGraphSnapshot, raw rawGraphSnapshotData
 				if float64(aConvs)/float64(totalConvs) >= 0.35 || float64(bConvs)/float64(totalConvs) >= 0.35 {
 					continue
 				}
-				addCo(a, b, conn, "conversation", nowUTC)
+				cts := convTS[convKey]
+				if cts.IsZero() {
+					cts = nowUTC
+				}
+				addCo(a, b, conn, "conversation", cts)
 			}
 		}
 	}

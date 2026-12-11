@@ -351,7 +351,13 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, ownerStr)
 				scList = append(scList, scoredClaim{cr: cr, entAlias: ea, hits: len(ea), touchesSd: touchesSeed})
 			}
 		}
+		// Prioritize claims connecting >= 2 cluster entities FIRST so token budget goes to relational evidence,
+		// then claims touching seed, then recency. Deduplicate source metadata into compact Sources dictionary (S1..Sk).
 		sort.Slice(scList, func(i, j int) bool {
+			multiI, multiJ := scList[i].hits >= 2, scList[j].hits >= 2
+			if multiI != multiJ {
+				return multiI
+			}
 			if scList[i].touchesSd != scList[j].touchesSd {
 				return scList[i].touchesSd
 			}
@@ -366,15 +372,38 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, ownerStr)
 		if len(scList) > graphintel.WeaveBatchMaxClaims {
 			scList = scList[:graphintel.WeaveBatchMaxClaims]
 		}
-		for i, sc := range scList {
-			cAlias := fmt.Sprintf("C%d", i+1)
+		sourceAliasByKey := map[string]string{}
+		includedClaims := map[string]bool{}
+		approxBytes := len(out.Payload.Entities) * 140
+		for _, sc := range scList {
 			txt := strings.TrimSpace(sc.cr.text)
-			if r := []rune(txt); len(r) > 280 {
-				txt = string(r[:280])
+			if r := []rune(txt); len(r) > 180 {
+				txt = string(r[:180])
 			}
+			est := len(txt) + len(sc.entAlias)*8 + 64
+			if len(out.Payload.Claims) >= 8 && approxBytes+est > graphintel.WeaveBatchMaxBytes {
+				break
+			}
+			approxBytes += est
+			cAlias := fmt.Sprintf("C%d", len(out.Payload.Claims)+1)
+			var sAlias string
 			stitle := strings.TrimSpace(sc.cr.sourceTitle)
-			if r := []rune(stitle); len(r) > 70 {
-				stitle = string(r[:70])
+			if r := []rune(stitle); len(r) > 60 {
+				stitle = string(r[:60])
+			}
+			if stitle != "" || sc.cr.connector != "" {
+				sKey := sc.cr.connector + "|" + stitle
+				var ok bool
+				sAlias, ok = sourceAliasByKey[sKey]
+				if !ok {
+					sAlias = fmt.Sprintf("S%d", len(out.Payload.Sources)+1)
+					sourceAliasByKey[sKey] = sAlias
+					out.Payload.Sources = append(out.Payload.Sources, graphintel.WeaveSourceMeta{
+						Alias:     sAlias,
+						Title:     stitle,
+						Connector: sc.cr.connector,
+					})
+				}
 			}
 			out.Payload.Claims = append(out.Payload.Claims, graphintel.WeaveClaimInput{
 				Alias:       cAlias,
@@ -382,43 +411,80 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, ownerStr)
 				SourceID:    sc.cr.sourceID,
 				Entities:    sc.entAlias,
 				Date:        sc.cr.ts.UTC().Format("2006-01-02"),
-				SourceTitle: stitle,
-				Connector:   sc.cr.connector,
+				SourceAlias: sAlias,
 				Text:        txt,
 			})
+			includedClaims[sc.cr.id] = true
 			if memory.ID(sc.cr.id).Valid() {
 				out.Refs = append(out.Refs, memory.Ref{ID: memory.ID(sc.cr.id), Version: sc.cr.version, Kind: memory.ClaimKind})
 			}
 		}
 
-		// Load existing edges inside this cluster so the AI avoids duplicating already-good edges.
-		exRows, exErr := tx.Query(ctx, `
-SELECT from_entity_id::text, to_entity_id::text, relation_type, label, valid_to
-FROM entity_relations
-WHERE owner_id = $1 AND undone_at IS NULL
-  AND from_entity_id = ANY($2::uuid[]) AND to_entity_id = ANY($2::uuid[])`, ownerStr, clusterIDs)
-		if exErr == nil {
-			for exRows.Next() {
-				var fid, tid, rt, lbl string
-				var vt *time.Time
-				if exRows.Scan(&fid, &tid, &rt, &lbl, &vt) != nil {
-					continue
-				}
-				ee := graphintel.WeaveExistingEdge{
-					From:     aliasByEnt[fid],
-					To:       aliasByEnt[tid],
-					Relation: rt,
-					Label:    lbl,
-				}
-				if vt != nil {
-					ee.ValidTo = vt.UTC().Format("2006-01-02")
-				}
-				if ee.From != "" && ee.To != "" {
-					out.Payload.ExistingEdges = append(out.Payload.ExistingEdges, ee)
+		// Compute honest watermark set: always mark seedID (its top relational evidence was inspected),
+		// and ONLY mark neighbor entities whose 100% of active claims were included in this batch.
+		completeIDs := []string{seedID}
+		for _, eid := range clusterIDs {
+			if eid == seedID {
+				continue
+			}
+			e := entities[eid]
+			if e == nil || len(e.claimIDs) == 0 {
+				continue
+			}
+			allSeen := true
+			for _, cid := range e.claimIDs {
+				if !includedClaims[cid] {
+					allSeen = false
+					break
 				}
 			}
-			exRows.Close()
+			if allSeen {
+				completeIDs = append(completeIDs, eid)
+			}
 		}
+		out.CompleteEntityIDs = completeIDs
+
+		// Load existing active AND user-rejected edges inside this cluster so the AI avoids
+		// duplicating good edges and never regenerates edges the user explicitly deleted.
+		exRows, exErr := tx.Query(ctx, `
+SELECT from_entity_id::text, to_entity_id::text, relation_type, label, valid_to, undone_at IS NOT NULL AS is_rejected
+FROM entity_relations
+WHERE owner_id = $1
+  AND from_entity_id = ANY($2::uuid[]) AND to_entity_id = ANY($2::uuid[])`, ownerStr, clusterIDs)
+		if exErr != nil {
+			return exErr
+		}
+		for exRows.Next() {
+			var fid, tid, rt, lbl string
+			var vt *time.Time
+			var isRejected bool
+			if err := exRows.Scan(&fid, &tid, &rt, &lbl, &vt, &isRejected); err != nil {
+				exRows.Close()
+				return err
+			}
+			ee := graphintel.WeaveExistingEdge{
+				From:     aliasByEnt[fid],
+				To:       aliasByEnt[tid],
+				Relation: rt,
+				Label:    lbl,
+			}
+			if vt != nil {
+				ee.ValidTo = vt.UTC().Format("2006-01-02")
+			}
+			if ee.From == "" || ee.To == "" {
+				continue
+			}
+			if isRejected {
+				out.Payload.RejectedEdges = append(out.Payload.RejectedEdges, ee)
+			} else {
+				out.Payload.ExistingEdges = append(out.Payload.ExistingEdges, ee)
+			}
+		}
+		if err := exRows.Err(); err != nil {
+			exRows.Close()
+			return err
+		}
+		exRows.Close()
 
 		found = len(out.Payload.Entities) >= 2 && len(out.Payload.Claims) > 0
 		return nil

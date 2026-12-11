@@ -25,15 +25,16 @@ const (
 
 // EntityActivityPoint is one dated memory observation attached to an entity.
 type EntityActivityPoint struct {
-	ClaimID     string
-	SourceID    string
-	Connector   string
-	Nature      string // fact, preference, decision, intention, plan
-	Category    string
-	MemoryLayer string
-	Text        string
-	SourceTitle string
-	At          time.Time
+	ClaimID      string
+	ClaimVersion int
+	SourceID     string
+	Connector    string
+	Nature       string // fact, preference, decision, intention, plan
+	Category     string
+	MemoryLayer  string
+	Text         string
+	SourceTitle  string
+	At           time.Time
 }
 
 // WorkItemActivity summarizes actual execution behavior for a project/entity.
@@ -77,6 +78,20 @@ type ConflictPairInput struct {
 	Similarity float64
 }
 
+// FeedbackStats tracks historical owner confirmations vs dismissals per insight kind
+// for Beta-prior adaptive threshold tightening.
+type FeedbackStats struct {
+	Confirmed int
+	Dismissed int
+}
+
+// DetectiveKindFunnel reports per-miner funnel counts (mined -> sent -> passed) for telemetry.
+type DetectiveKindFunnel struct {
+	Mined  int `json:"mined"`
+	Sent   int `json:"sent"`
+	Passed int `json:"passed"`
+}
+
 // DetectiveDataset is the pure read-only snapshot loaded by storage for 0-LLM mining.
 type DetectiveDataset struct {
 	Now              time.Time
@@ -88,6 +103,7 @@ type DetectiveDataset struct {
 	Centroids        []EntityCentroid
 	ConflictPairs    []ConflictPairInput
 	DismissedKeys    map[string]bool
+	KindFeedback     map[string]FeedbackStats
 }
 
 // DetectiveCandidate is one statistically qualified hypothesis ready for AI falsification.
@@ -125,16 +141,17 @@ type VerifiedInsight struct {
 
 // DetectiveRunResult summarizes a detective discovery pass.
 type DetectiveRunResult struct {
-	CandidatesMined  int       `json:"candidatesMined"`
-	InsightsSaved    int       `json:"insightsSaved"`
-	HypothesesLinked int       `json:"hypothesesLinked"`
-	Provider         string    `json:"provider,omitempty"`
-	Model            string    `json:"model,omitempty"`
-	InputTokens      int       `json:"inputTokens,omitempty"`
-	OutputTokens     int       `json:"outputTokens,omitempty"`
-	Cost             float64   `json:"cost,omitempty"`
-	DurationMS       int64     `json:"durationMs,omitempty"`
-	Insights         []Insight `json:"insights"`
+	CandidatesMined  int                            `json:"candidatesMined"`
+	InsightsSaved    int                            `json:"insightsSaved"`
+	HypothesesLinked int                            `json:"hypothesesLinked"`
+	Funnel           map[string]DetectiveKindFunnel `json:"funnel,omitempty"`
+	Provider         string                         `json:"provider,omitempty"`
+	Model            string                         `json:"model,omitempty"`
+	InputTokens      int                            `json:"inputTokens,omitempty"`
+	OutputTokens     int                            `json:"outputTokens,omitempty"`
+	Cost             float64                        `json:"cost,omitempty"`
+	DurationMS       int64                          `json:"durationMs,omitempty"`
+	Insights         []Insight                      `json:"insights"`
 }
 
 // DetectiveStore is the narrow storage contract required by DetectiveService.

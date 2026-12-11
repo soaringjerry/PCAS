@@ -13,9 +13,13 @@ func mineSemanticDarkBridges(ds DetectiveDataset, nodeByID map[string]TopologyNo
 	if len(ds.Centroids) < 2 {
 		return nil
 	}
-	// Precompute unweighted adjacency for fast 2-hop distance check.
+	// Precompute unweighted adjacency using explicit/strong edges ONLY for 2-hop exclusion
+	// so weak co-occurrence hairballs don't mask real cross-domain semantic dark bridges.
 	adj := map[string]map[string]bool{}
 	for _, e := range ds.Edges {
+		if e.EpistemicTier != TierFact && e.EpistemicTier != TierInferred && e.EpistemicTier != TierSelector && e.Kind != "hierarchy" && e.Weight < 3 {
+			continue
+		}
 		if adj[e.Source] == nil {
 			adj[e.Source] = map[string]bool{}
 		}
@@ -56,6 +60,44 @@ func mineSemanticDarkBridges(ds DetectiveDataset, nodeByID map[string]TopologyNo
 		valid = valid[:160]
 	}
 
+	// Mean-center centroid vectors when corpus >= 6 entities to remove embedding anisotropy
+	// (same-user/same-language centroids otherwise inflate raw cosine similarity).
+	useCentered := len(valid) >= 6
+	centered := make([][]float64, len(valid))
+	if useCentered {
+		dims := len(valid[0].Vector)
+		mean := make([]float64, dims)
+		cnt := 0
+		for _, c := range valid {
+			if len(c.Vector) != dims {
+				continue
+			}
+			for k := 0; k < dims; k++ {
+				mean[k] += c.Vector[k]
+			}
+			cnt++
+		}
+		if cnt > 0 {
+			for k := 0; k < dims; k++ {
+				mean[k] /= float64(cnt)
+			}
+		}
+		for i, c := range valid {
+			if len(c.Vector) != dims {
+				continue
+			}
+			v := make([]float64, dims)
+			for k := 0; k < dims; k++ {
+				v[k] = c.Vector[k] - mean[k]
+			}
+			centered[i] = v
+		}
+	}
+	minSim := SemanticBridgeMinCosine
+	if useCentered {
+		minSim = 0.60
+	}
+
 	var out []DetectiveCandidate
 	for i := 0; i < len(valid); i++ {
 		na := nodeByID[valid[i].EntityID]
@@ -65,15 +107,19 @@ func mineSemanticDarkBridges(ds DetectiveDataset, nodeByID map[string]TopologyNo
 				continue
 			}
 			// Skip trivial name duplicates/substrings (ontology merge candidates, not hidden bridges).
-			la, lb := compactAlphaNum(na.Name), compactAlphaNum(nb.Name)
+			la, lb := compactName(na.Name), compactName(nb.Name)
 			if la != "" && lb != "" && (la == lb || strings.Contains(la, lb) || strings.Contains(lb, la)) {
 				continue
 			}
 			if withinTwoHops(na.Key, nb.Key) {
 				continue
 			}
-			sim := cosineSimilarity(valid[i].Vector, valid[j].Vector)
-			if sim < SemanticBridgeMinCosine {
+			va, vb := valid[i].Vector, valid[j].Vector
+			if useCentered && len(centered[i]) == len(va) && len(centered[j]) == len(vb) {
+				va, vb = centered[i], centered[j]
+			}
+			sim := cosineSimilarity(va, vb)
+			if sim < minSim {
 				continue
 			}
 			ev := append(pickRecentEvidence(ds.ActivityByEntity[na.EntityID], 3), pickRecentEvidence(ds.ActivityByEntity[nb.EntityID], 3)...)
@@ -90,13 +136,14 @@ func mineSemanticDarkBridges(ds DetectiveDataset, nodeByID map[string]TopologyNo
 				SecondaryEntityID:   nb.EntityID,
 				SecondaryEntityName: nb.Name,
 				SecondaryEntityKind: nb.Kind,
-				Headline:            fmt.Sprintf("「%s」与「%s」在图上无直接连线，但深层语义高度相通（相似度 %.2f）", na.Name, nb.Name, sim),
+				Headline:            fmt.Sprintf("「%s」与「%s」在图上无直接连线，但深层语义高度相通（去均值相似度 %.2f）", na.Name, nb.Name, sim),
 				SampleCount:         valid[i].ClaimCount + valid[j].ClaimCount,
 				CounterexampleCount: 0,
 				WindowDays:          365,
-				Score:               4.0 + (sim-SemanticBridgeMinCosine)*22.0,
+				Score:               4.0 + (sim-minSim)*22.0,
 				Metrics: map[string]any{
 					"cosineSimilarity": math.Round(sim*1000) / 1000,
+					"meanCentered":     useCentered,
 					"graphHops":        ">=3",
 					"claimsA":          valid[i].ClaimCount,
 					"claimsB":          valid[j].ClaimCount,
@@ -135,13 +182,26 @@ func mineStructuralHubs(ds DetectiveDataset, nodeByKey map[string]TopologyNode) 
 		commNeighbors[nb.Key][na.CommunityID] = true
 	}
 
+	// 5. Structural Bridge Hubs: prefer surprising cross-community bridges (high betweenness relative to degree)
+	// rather than trivial mega-hubs that fire on every run.
+	degByKey := map[string]int{}
+	for _, e := range ds.Edges {
+		degByKey[e.Source]++
+		degByKey[e.Target]++
+	}
 	var out []DetectiveCandidate
 	for _, n := range ds.Nodes {
-		if n.IsOwnerSelf || n.Kind == "area" || n.Betweenness < 0.45 || n.EntityID == "" {
+		if n.IsOwnerSelf || n.Kind == "area" || n.Betweenness < 0.35 || n.EntityID == "" {
 			continue
 		}
 		bridged := len(commNeighbors[n.Key])
 		if bridged < 2 {
+			continue
+		}
+		deg := max(1, degByKey[n.Key])
+		bridgeRatio := n.Betweenness / math.Log2(float64(deg)+2.0)
+		// Require genuine bridge leverage (not just raw degree) when graph is large.
+		if len(ds.Nodes) >= 30 && bridgeRatio < 0.10 {
 			continue
 		}
 		ev := pickRecentEvidence(ds.ActivityByEntity[n.EntityID], 5)
@@ -158,9 +218,10 @@ func mineStructuralHubs(ds DetectiveDataset, nodeByKey map[string]TopologyNode) 
 			SampleCount:         n.Count,
 			CounterexampleCount: 0,
 			WindowDays:          365,
-			Score:               4.2 + n.Betweenness*2.5 + float64(bridged)*0.4,
+			Score:               4.2 + bridgeRatio*10.0 + float64(bridged)*0.4,
 			Metrics: map[string]any{
 				"betweenness":        n.Betweenness,
+				"bridgeRatio":        math.Round(bridgeRatio*1000) / 1000,
 				"communitiesBridged": bridged,
 				"memoryCount":        n.Count,
 			},

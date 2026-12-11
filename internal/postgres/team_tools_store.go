@@ -572,6 +572,7 @@ func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.
 		return q, nil
 	}
 	var entityID, entityType string
+	escQ := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type
@@ -585,14 +586,14 @@ WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
       SELECT 1 FROM aliases a
       WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)
     )
-    OR ev.name ILIKE '%' || $2 || '%'
+    OR ev.name ILIKE '%' || $3 || '%' ESCAPE '\'
   )
 ORDER BY
   CASE WHEN lower(ev.name) = lower($2) THEN 0
        WHEN EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)) THEN 1
        ELSE 2 END,
   length(ev.name) ASC
-LIMIT 1`, string(scope.OwnerID), q).Scan(&entityID, &entityType)
+LIMIT 1`, string(scope.OwnerID), q, escQ).Scan(&entityID, &entityType)
 	})
 	if err != nil {
 		return "", memory.ErrNotFound

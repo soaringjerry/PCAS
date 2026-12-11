@@ -439,13 +439,46 @@ func (u sourceUnit) SaveRelations(ctx context.Context, source memory.Ref, rels [
 	if source.ID.Valid() {
 		srcIDs = append(srcIDs, string(source.ID))
 	}
-	for _, r := range rels {
-		fromID, err := claimstore.EntityTx(ctx, u.tx, u.job.OwnerID, r.FromType, r.From)
+	findExistingEntity := func(name, preferredType string) (string, string, bool) {
+		n := strings.TrimSpace(name)
+		if n == "" {
+			return "", "", false
+		}
+		var eid, etype string
+		err := u.tx.QueryRow(ctx, `
+SELECT er.id::text, ev.entity_type
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
+  AND ev.entity_type IN ('area','project','organization','person','place','topic')
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
+  AND (
+    lower(trim(ev.name)) = lower($2)
+    OR EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.entity_version = er.version AND lower(trim(a.alias)) = lower($2))
+  )
+ORDER BY (ev.entity_type = $3) DESC, er.updated_at DESC
+LIMIT 1`, ownerStr, n, strings.TrimSpace(strings.ToLower(preferredType))).Scan(&eid, &etype)
 		if err != nil {
+			return "", "", false
+		}
+		return eid, etype, true
+	}
+	for _, r := range rels {
+		pred, okP := graphintel.NormalizePredicate(r.Relation)
+		if !okP || !graphintel.WeaveAllowedPredicate(pred) {
 			continue
 		}
-		toID, err := claimstore.EntityTx(ctx, u.tx, u.job.OwnerID, r.ToType, r.To)
-		if err != nil || fromID == toID {
+		// Never auto-create duplicate "topic" entities for ungrounded extraction hints;
+		// only bind relations between existing active entities (or entities created by claim mentions in this tx).
+		fromID, fromKind, okF := findExistingEntity(r.From, r.FromType)
+		if !okF {
+			continue
+		}
+		toID, toKind, okT := findExistingEntity(r.To, r.ToType)
+		if !okT || fromID == toID {
+			continue
+		}
+		if !graphintel.ValidPredicateSignature(fromKind, toKind, pred) {
 			continue
 		}
 		var validFrom, validTo *time.Time
@@ -461,18 +494,29 @@ func (u sourceUnit) SaveRelations(ctx context.Context, source memory.Ref, rels [
 		}
 		label := strings.TrimSpace(r.Label)
 		if label == "" {
-			label = graphintel.DefaultPredicateLabel(r.Relation)
+			label = graphintel.DefaultPredicateLabel(pred)
 		}
-		propsJSON, _ := json.Marshal(map[string]any{"quote": r.Quote})
+		quote := strings.TrimSpace(r.Quote)
+		propsJSON, _ := json.Marshal(map[string]any{"quote": quote})
 		srcJSON, _ := json.Marshal(srcIDs)
+		tier := graphintel.TierInferred
+		if quote != "" {
+			tier = graphintel.TierFact
+		}
 		if _, err := u.tx.Exec(ctx, `INSERT INTO entity_relations(
   owner_id, from_entity_id, to_entity_id, relation_type, confidence, origin,
-  epistemic_tier, label, valid_from, valid_to, evidence_source_ids, properties, updated_at
-) VALUES($1, $2, $3, $4, 0.90, 'extraction', 'fact', $5, $6, $7, $8::jsonb, $9::jsonb, now())
+  epistemic_tier, label, evidence_quote, valid_from, valid_to, evidence_source_ids, properties, updated_at
+) VALUES($1, $2::uuid, $3::uuid, $4, 0.90, 'extraction', $5, $6, $7, $8, $9, $10::jsonb, $11::jsonb, now())
 ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type) DO UPDATE SET
   confidence = GREATEST(entity_relations.confidence, excluded.confidence),
-  epistemic_tier = CASE WHEN entity_relations.origin = 'manual' THEN entity_relations.epistemic_tier ELSE 'fact' END,
-  label = CASE WHEN entity_relations.label = '' THEN excluded.label ELSE entity_relations.label END,
+  epistemic_tier = CASE
+    WHEN entity_relations.origin = 'manual' OR entity_relations.epistemic_tier = 'fact' THEN entity_relations.epistemic_tier
+    WHEN entity_relations.epistemic_tier = 'selector' THEN 'selector'
+    WHEN excluded.epistemic_tier = 'fact' THEN 'fact'
+    ELSE entity_relations.epistemic_tier
+  END,
+  label = CASE WHEN entity_relations.origin = 'manual' OR entity_relations.label <> '' THEN entity_relations.label ELSE excluded.label END,
+  evidence_quote = CASE WHEN entity_relations.evidence_quote = '' THEN excluded.evidence_quote ELSE entity_relations.evidence_quote END,
   valid_from = COALESCE(entity_relations.valid_from, excluded.valid_from),
   valid_to = COALESCE(entity_relations.valid_to, excluded.valid_to),
   evidence_source_ids = COALESCE(
@@ -484,9 +528,9 @@ ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type) DO UPDATE SE
     '[]'::jsonb
   ),
   properties = entity_relations.properties || excluded.properties,
-  undone_at = NULL,
-  updated_at = now()`,
-			ownerStr, string(fromID), string(toID), r.Relation, label, validFrom, validTo, string(srcJSON), string(propsJSON)); err != nil {
+  updated_at = now()
+WHERE entity_relations.undone_at IS NULL`,
+			ownerStr, fromID, toID, pred, tier, label, quote, validFrom, validTo, string(srcJSON), string(propsJSON)); err != nil {
 			return err
 		}
 	}

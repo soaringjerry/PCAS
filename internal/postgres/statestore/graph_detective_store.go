@@ -21,27 +21,43 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 		Now:              now,
 		ActivityByEntity: map[string][]graphintel.EntityActivityPoint{},
 		DismissedKeys:    map[string]bool{},
+		KindFeedback:     map[string]graphintel.FeedbackStats{},
 	}
 	ownerStr := string(owner)
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		snap, err := loadFullGraphSnapshotTx(ctx, tx, ownerStr, false, "")
+		snap, err := s.loadFullGraphSnapshotCachedTx(ctx, tx, ownerStr, false, "")
 		if err != nil {
 			return err
 		}
 		ds.Nodes = snap.topoNodes
 		ds.Edges = snap.allEdges
 
-		// Dismissed dedupe keys (permanent negative feedback memory).
-		dRows, err := tx.Query(ctx, `SELECT dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state = 'dismissed' AND dedupe_key <> ''`, ownerStr)
+		// Dismissed dedupe keys & historical per-kind feedback stats for Beta prior calibration.
+		dRows, err := tx.Query(ctx, `SELECT kind, state, dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state IN ('confirmed', 'dismissed')`, ownerStr)
 		if err != nil {
 			return err
 		}
 		for dRows.Next() {
-			var dk string
-			if dRows.Scan(&dk) == nil {
-				ds.DismissedKeys[dk] = true
+			var kind, st, dk string
+			if err := dRows.Scan(&kind, &st, &dk); err != nil {
+				dRows.Close()
+				return err
 			}
+			fb := ds.KindFeedback[kind]
+			if st == "dismissed" {
+				fb.Dismissed++
+				if dk != "" {
+					ds.DismissedKeys[dk] = true
+				}
+			} else if st == "confirmed" {
+				fb.Confirmed++
+			}
+			ds.KindFeedback[kind] = fb
+		}
+		if err := dRows.Err(); err != nil {
+			dRows.Close()
+			return err
 		}
 		dRows.Close()
 
@@ -67,15 +83,15 @@ claim_src AS MATERIALIZED (
   ORDER BY c.claim_id, e.id
 ),
 links AS (
-  SELECT c.claim_id, cm.entity_id, c.nature, c.category, c.memory_layer, c.text, c.ts
+  SELECT c.claim_id, c.claim_version, cm.entity_id, c.nature, c.category, c.memory_layer, c.text, c.ts
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
   UNION
-  SELECT c.claim_id, c.subject_id AS entity_id, c.nature, c.category, c.memory_layer, c.text, c.ts
+  SELECT c.claim_id, c.claim_version, c.subject_id AS entity_id, c.nature, c.category, c.memory_layer, c.text, c.ts
   FROM current_claims c
   WHERE c.subject_id IS NOT NULL
 )
-SELECT l.entity_id::text, l.claim_id::text, coalesce(cs.source_id, ''), coalesce(cs.connector, ''),
+SELECT l.entity_id::text, l.claim_id::text, l.claim_version, coalesce(cs.source_id, ''), coalesce(cs.connector, ''),
   l.nature, l.category, l.memory_layer, l.text, coalesce(cs.title, ''), l.ts
 FROM links l
 LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id
@@ -86,7 +102,7 @@ ORDER BY l.ts DESC`, ownerStr)
 		for aRows.Next() {
 			var eid string
 			var pt graphintel.EntityActivityPoint
-			if err := aRows.Scan(&eid, &pt.ClaimID, &pt.SourceID, &pt.Connector, &pt.Nature, &pt.Category, &pt.MemoryLayer, &pt.Text, &pt.SourceTitle, &pt.At); err != nil {
+			if err := aRows.Scan(&eid, &pt.ClaimID, &pt.ClaimVersion, &pt.SourceID, &pt.Connector, &pt.Nature, &pt.Category, &pt.MemoryLayer, &pt.Text, &pt.SourceTitle, &pt.At); err != nil {
 				aRows.Close()
 				return err
 			}
@@ -262,6 +278,20 @@ LIMIT 12`, ownerStr)
 }
 
 func saveDetectiveTx(ctx context.Context, tx pgx.Tx, ownerStr string, items []graphintel.VerifiedInsight) (saved int, linked int, err error) {
+	// Auto-resolve stale silence_cliff insights whose primary entity received newer active claims.
+	_, _ = tx.Exec(ctx, `
+UPDATE memory_patterns p
+SET state = 'resolved', resolved_at = now(), resolved_reason = 'new_entity_activity', updated_at = now()
+WHERE p.owner_id = $1 AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.entity_id IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM claim_mentions cm
+    JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+    JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+    WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
+      AND r.state = 'active' AND rv.state = 'active'
+      AND coalesce(rv.expressed_at, r.updated_at) > p.created_at
+  )`, ownerStr)
+
 	for _, item := range items {
 		c := item.Candidate
 		var e1, e2 any
@@ -304,7 +334,7 @@ DO UPDATE SET
   metrics_json = EXCLUDED.metrics_json,
   counterexample_count = EXCLUDED.counterexample_count,
   updated_at = now()
-WHERE memory_patterns.state <> 'dismissed'`,
+WHERE memory_patterns.state NOT IN ('dismissed', 'resolved')`,
 			ownerStr, c.Kind, item.Title, string(triggerJSON), item.ActionHint,
 			e1, e2, max(0, c.SampleCount), winDays,
 			item.Confidence, string(evJSON), c.DedupeKey, string(metricsJSON), max(0, c.CounterexampleCount))
@@ -335,13 +365,27 @@ INSERT INTO entity_relations (
   confidence, origin, evidence_note, evidence_claim_ids, evidence_source_ids,
   properties, undone_at, updated_at
 )
-VALUES ($1, $2::uuid, $3::uuid, 'related_to', 'hypothesis', $4, $5, 'detective', $6, $7::jsonb, $8::jsonb, $9::jsonb, NULL, now())
+VALUES ($1, $2::uuid, $3::uuid, 'hypothesized_link', 'hypothesis', $4, $5, 'detective', $6, $7::jsonb, $8::jsonb, $9::jsonb, NULL, now())
 ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type)
 DO UPDATE SET
-  label = CASE WHEN entity_relations.epistemic_tier = 'hypothesis' THEN EXCLUDED.label ELSE entity_relations.label END,
+  label = CASE WHEN entity_relations.origin = 'detective' THEN EXCLUDED.label ELSE entity_relations.label END,
   confidence = GREATEST(entity_relations.confidence, EXCLUDED.confidence),
-  evidence_claim_ids = CASE WHEN entity_relations.epistemic_tier = 'hypothesis' THEN EXCLUDED.evidence_claim_ids ELSE entity_relations.evidence_claim_ids END,
-  evidence_source_ids = CASE WHEN entity_relations.epistemic_tier = 'hypothesis' THEN EXCLUDED.evidence_source_ids ELSE entity_relations.evidence_source_ids END,
+  evidence_claim_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_claim_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(EXCLUDED.evidence_claim_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
+  evidence_source_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_source_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(EXCLUDED.evidence_source_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
   properties = entity_relations.properties || EXCLUDED.properties,
   updated_at = now()
 WHERE entity_relations.undone_at IS NULL`,

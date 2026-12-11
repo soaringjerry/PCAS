@@ -13,9 +13,17 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
-// MineCandidates executes all 5 deterministic zero-LLM criminological & behavioral miners
-// with strict anti-pseudoscience thresholds and returns ranked candidates for AI falsification.
+// MineCandidates executes all 6 deterministic zero-LLM criminological & behavioral miners
+// with strict anti-pseudoscience thresholds, per-miner diversity quotas (min 1, max 4),
+// within-miner percentile ranking, and Beta feedback prior weighting.
 func MineCandidates(ds DetectiveDataset) []DetectiveCandidate {
+	cands, _ := MineCandidatesWithFunnel(ds)
+	return cands
+}
+
+// MineCandidatesWithFunnel executes all 6 miners and returns both the diversified candidates
+// and the per-miner funnel counts (Mined / Sent) for observability.
+func MineCandidatesWithFunnel(ds DetectiveDataset) ([]DetectiveCandidate, map[string]DetectiveKindFunnel) {
 	now := ds.Now
 	if now.IsZero() {
 		now = time.Now().UTC()
@@ -32,38 +40,117 @@ func MineCandidates(ds DetectiveDataset) []DetectiveCandidate {
 		nodeByKey[n.Key] = n
 	}
 
-	var all []DetectiveCandidate
-	all = append(all, mineSilenceAndExpiryCliffs(ds, nodeByID, now)...)
-	all = append(all, mineSayDoGaps(ds, nodeByID, now)...)
-	all = append(all, mineSemanticDarkBridges(ds, nodeByID, nodeByKey)...)
-	all = append(all, mineTemporalResonance(ds, nodeByID, now)...)
-	all = append(all, mineStructuralHubs(ds, nodeByKey)...)
-	all = append(all, mineConflicts(ds, nodeByID)...)
+	minerOrder := []string{
+		InsightSilenceCliff,
+		InsightSayDoGap,
+		InsightTemporalResonance,
+		InsightSemanticBridge,
+		InsightStructuralHub,
+		InsightConflict,
+	}
+	rawByKind := map[string][]DetectiveCandidate{
+		InsightSilenceCliff:      mineSilenceAndExpiryCliffs(ds, nodeByID, now),
+		InsightSayDoGap:          mineSayDoGaps(ds, nodeByID, now),
+		InsightSemanticBridge:    mineSemanticDarkBridges(ds, nodeByID, nodeByKey),
+		InsightTemporalResonance: mineTemporalResonance(ds, nodeByID, now),
+		InsightStructuralHub:     mineStructuralHubs(ds, nodeByKey),
+		InsightConflict:          mineConflicts(ds, nodeByID),
+	}
 
-	// Drop previously user-dismissed patterns (permanent negative feedback memory).
-	filtered := make([]DetectiveCandidate, 0, len(all))
+	funnel := map[string]DetectiveKindFunnel{}
 	seenKey := map[string]bool{}
-	for _, c := range all {
-		if c.DedupeKey == "" || seenKey[c.DedupeKey] || ds.DismissedKeys[c.DedupeKey] {
-			continue
+	cleanByKind := map[string][]DetectiveCandidate{}
+
+	// Feedback Beta prior: high user dismiss rate tightens acceptance weight for that insight kind.
+	priorWeight := func(kind string) float64 {
+		fb := ds.KindFeedback[kind]
+		total := fb.Confirmed + fb.Dismissed
+		if total < 3 {
+			return 1.0
 		}
-		seenKey[c.DedupeKey] = true
-		filtered = append(filtered, c)
+		acceptRate := float64(fb.Confirmed+1) / float64(total+2)
+		return 0.55 + acceptRate*0.65
 	}
 
-	sort.Slice(filtered, func(i, j int) bool {
-		if filtered[i].Score != filtered[j].Score {
-			return filtered[i].Score > filtered[j].Score
+	for _, kind := range minerOrder {
+		raw := rawByKind[kind]
+		list := make([]DetectiveCandidate, 0, len(raw))
+		for _, c := range raw {
+			if c.DedupeKey == "" || seenKey[c.DedupeKey] || ds.DismissedKeys[c.DedupeKey] {
+				continue
+			}
+			seenKey[c.DedupeKey] = true
+			list = append(list, c)
 		}
-		return filtered[i].DedupeKey < filtered[j].DedupeKey
+		sort.Slice(list, func(i, j int) bool {
+			if list[i].Score != list[j].Score {
+				return list[i].Score > list[j].Score
+			}
+			return list[i].DedupeKey < list[j].DedupeKey
+		})
+		// Cap each individual miner to at most 4 candidates so no single miner starves the other 5.
+		const maxPerKind = 4
+		funnel[kind] = DetectiveKindFunnel{Mined: len(list)}
+		if len(list) > maxPerKind {
+			list = list[:maxPerKind]
+		}
+		cleanByKind[kind] = list
+	}
+
+	// Pass 1: Guarantee at least 1 top slot for every miner that produced a valid candidate.
+	selected := make([]DetectiveCandidate, 0, DetectiveMaxCandidates)
+	takenPerKind := map[string]int{}
+	for _, kind := range minerOrder {
+		if len(selected) >= DetectiveMaxCandidates {
+			break
+		}
+		if len(cleanByKind[kind]) > 0 {
+			selected = append(selected, cleanByKind[kind][0])
+			takenPerKind[kind] = 1
+		}
+	}
+
+	// Pass 2: Fill remaining slots by within-miner normalized percentile * Beta prior weight.
+	type rankedCand struct {
+		cand     DetectiveCandidate
+		normRank float64
+	}
+	var overflow []rankedCand
+	for _, kind := range minerOrder {
+		list := cleanByKind[kind]
+		pw := priorWeight(kind)
+		for idx := takenPerKind[kind]; idx < len(list); idx++ {
+			pct := 1.0 - float64(idx)/float64(max(1, len(list)))
+			overflow = append(overflow, rankedCand{
+				cand:     list[idx],
+				normRank: pct * pw,
+			})
+		}
+	}
+	sort.Slice(overflow, func(i, j int) bool {
+		if overflow[i].normRank != overflow[j].normRank {
+			return overflow[i].normRank > overflow[j].normRank
+		}
+		if overflow[i].cand.Score != overflow[j].cand.Score {
+			return overflow[i].cand.Score > overflow[j].cand.Score
+		}
+		return overflow[i].cand.DedupeKey < overflow[j].cand.DedupeKey
 	})
-	if len(filtered) > DetectiveMaxCandidates {
-		filtered = filtered[:DetectiveMaxCandidates]
+	for _, r := range overflow {
+		if len(selected) >= DetectiveMaxCandidates {
+			break
+		}
+		selected = append(selected, r.cand)
+		takenPerKind[r.cand.Kind]++
 	}
-	for i := range filtered {
-		filtered[i].Alias = fmt.Sprintf("K%d", i+1)
+
+	for i := range selected {
+		selected[i].Alias = fmt.Sprintf("K%d", i+1)
+		f := funnel[selected[i].Kind]
+		f.Sent++
+		funnel[selected[i].Kind] = f
 	}
-	return filtered
+	return selected, funnel
 }
 
 // DetectiveService runs the 2-stage criminological/behavioral discovery pipeline
@@ -91,7 +178,7 @@ func (s DetectiveService) Process(ctx context.Context, job worker.Job) error {
 	if err != nil {
 		return err
 	}
-	candidates := MineCandidates(ds)
+	candidates, _ := MineCandidatesWithFunnel(ds)
 	if len(candidates) == 0 {
 		return s.Store.FinishEmptyDetectiveJob(ctx, job)
 	}
@@ -119,7 +206,8 @@ func (s DetectiveService) Process(ctx context.Context, job worker.Job) error {
 	return s.Store.SaveDetectiveJobInsights(ctx, job, verified)
 }
 
-// RunNow runs one owner-triggered detective discovery pass through modelcall.Gateway.
+// RunNow runs one owner-triggered detective discovery pass through modelcall.Gateway
+// with in-flight deduplication and per-hour call cap enforcement.
 func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (DetectiveRunResult, error) {
 	var out DetectiveRunResult
 	out.Insights = []Insight{}
@@ -129,12 +217,19 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	if s.Store == nil {
 		return out, memory.ErrInvalid
 	}
+	release, err := acquireManualGuard("detective", scope.OwnerID, DetectiveHourlyCalls)
+	if err != nil {
+		return out, err
+	}
+	defer release()
+
 	ds, err := s.Store.LoadDetectiveDataset(ctx, scope.OwnerID, s.now())
 	if err != nil {
 		return out, err
 	}
-	candidates := MineCandidates(ds)
+	candidates, funnel := MineCandidatesWithFunnel(ds)
 	out.CandidatesMined = len(candidates)
+	out.Funnel = funnel
 	if len(candidates) == 0 {
 		list, _ := s.Store.ListInsights(ctx, scope, "")
 		out.Insights = list
@@ -158,7 +253,7 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 		ProviderID:            "auto",
 		Instructions:          prompts.Must("graph-detective"),
 		ModeFallback:          true,
-		ContextBuilderVersion: "graph-detective-v1",
+		ContextBuilderVersion: "graph-detective-v2",
 		Prompt:                payloadBytes,
 		ModelInput:            string(payloadBytes),
 		Refs:                  refs,
@@ -188,6 +283,11 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	if !ok {
 		return out, memory.ErrInvalid
 	}
+	for _, v := range verified {
+		f := funnel[v.Candidate.Kind]
+		f.Passed++
+		funnel[v.Candidate.Kind] = f
+	}
 	saved, linked, err := s.Store.SaveDetectiveInsights(ctx, scope.OwnerID, verified)
 	if err != nil {
 		return out, err
@@ -198,6 +298,7 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	}
 	out.InsightsSaved = saved
 	out.HypothesesLinked = linked
+	out.Funnel = funnel
 	out.Provider = paid.Provider
 	out.Model = paid.Model
 	out.InputTokens = paid.InputTokens

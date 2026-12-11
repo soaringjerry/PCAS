@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// 1. Silence Cliff & Expiring Resource Radar (e.g. Speechmatics credits expiring in 2 days + drop/warning).
+// 1. Silence Cliff & Expiring Resource Radar (e.g. trial credits expiring in 2 days + drop/warning).
 func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]TopologyNode, now time.Time) []DetectiveCandidate {
 	var out []DetectiveCandidate
 
@@ -83,6 +83,13 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 		if len(pts) < 2 {
 			continue
 		}
+		// Sort earliest-expiring item first so items[0] is deterministically the most urgent deadline.
+		sort.Slice(items, func(i, j int) bool {
+			if !items[i].at.Equal(items[j].at) {
+				return items[i].at.Before(items[j].at)
+			}
+			return items[i].label < items[j].label
+		})
 		first := items[0]
 		daysLeft := int(math.Round(first.at.Sub(now).Hours() / 24.0))
 		ev := pickRecentEvidence(pts, 5)
@@ -92,9 +99,13 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 				secID, secName, secKind = pn.EntityID, pn.Name, pn.Kind
 			}
 		}
+		lblTag := compactName(clipRunes(first.label, 16))
+		if lblTag == "" {
+			lblTag = "item"
+		}
 		out = append(out, DetectiveCandidate{
 			Kind:                InsightSilenceCliff,
-			DedupeKey:           fmt.Sprintf("expiry:%s:%s", eid, first.at.Format("2006-01")),
+			DedupeKey:           fmt.Sprintf("expiry:%s:%s:%s", eid, first.at.Format("2006-01-02"), lblTag),
 			EntityID:            eid,
 			EntityName:          n.Name,
 			EntityKind:          n.Kind,
@@ -187,11 +198,24 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 func mineSayDoGaps(ds DetectiveDataset, nodeByID map[string]TopologyNode, now time.Time) []DetectiveCandidate {
 	var out []DetectiveCandidate
 
-	// Match work items by lowercase title fragment.
+	// Match work items via explicit ProjectID first (no short Chinese substring false positives).
+	doneByProjID := map[string]int{}
+	openByProjID := map[string]int{}
+	projTitleToID := map[string]string{}
 	doneCountByTerm := map[string]int{}
 	openCountByTerm := map[string]int{}
 	for _, wi := range ds.WorkItems {
 		low := strings.ToLower(strings.TrimSpace(wi.Title))
+		if wi.Kind == "project" && low != "" && wi.ItemID != "" {
+			projTitleToID[low] = wi.ItemID
+		}
+		if wi.ProjectID != "" {
+			if wi.Status == "done" {
+				doneByProjID[wi.ProjectID]++
+			} else if wi.Status == "todo" || wi.Status == "doing" || wi.Status == "waiting" {
+				openByProjID[wi.ProjectID]++
+			}
+		}
 		if low == "" {
 			continue
 		}
@@ -229,18 +253,23 @@ func mineSayDoGaps(ds DetectiveDataset, nodeByID map[string]TopologyNode, now ti
 		if len(distinctDays) < 3 || len(intents) < 3 {
 			continue
 		}
-		// Check if matching work items were actually completed.
+		// Prefer explicit project ID match; only fall back to title matching for sufficiently specific names.
 		lowName := strings.ToLower(strings.TrimSpace(n.Name))
 		doneTasks := 0
 		openTasks := 0
-		for title, cnt := range doneCountByTerm {
-			if lowName != "" && strings.Contains(title, lowName) {
-				doneTasks += cnt
+		if pid := projTitleToID[lowName]; pid != "" {
+			doneTasks = doneByProjID[pid]
+			openTasks = openByProjID[pid]
+		} else if len([]rune(lowName)) >= 3 {
+			for title, cnt := range doneCountByTerm {
+				if title == lowName || (len([]rune(lowName)) >= 4 && strings.Contains(title, lowName)) {
+					doneTasks += cnt
+				}
 			}
-		}
-		for title, cnt := range openCountByTerm {
-			if lowName != "" && strings.Contains(title, lowName) {
-				openTasks += cnt
+			for title, cnt := range openCountByTerm {
+				if title == lowName || (len([]rune(lowName)) >= 4 && strings.Contains(title, lowName)) {
+					openTasks += cnt
+				}
 			}
 		}
 		if doneTasks > 0 || factProgressCount >= len(intents) {
@@ -313,9 +342,41 @@ func mineTemporalResonance(ds DetectiveDataset, nodeByID map[string]TopologyNode
 		}
 		return series[i].eid < series[j].eid
 	})
-	if len(series) > 60 {
-		series = series[:60]
+	if len(series) > 90 {
+		series = series[:90]
 	}
+
+	// Build user active-day mask ONCE (ignoring bulk-import burst days with >25 claims across >10 entities)
+	// so temporal resonance never confuses "days user was online" with genuine lead-lag lift.
+	dayClaimCount := map[int]int{}
+	dayEntitySet := map[int]map[string]bool{}
+	for eid, pts := range ds.ActivityByEntity {
+		for _, p := range pts {
+			d := int(p.At.UTC().Truncate(24*time.Hour).Sub(startDay).Hours() / 24.0)
+			if d < 0 || d > lookbackDays {
+				continue
+			}
+			dayClaimCount[d]++
+			if dayEntitySet[d] == nil {
+				dayEntitySet[d] = map[string]bool{}
+			}
+			dayEntitySet[d][eid] = true
+		}
+	}
+	activeDay := make([]bool, lookbackDays+1)
+	activeDayCount := 0
+	for d := 0; d <= lookbackDays; d++ {
+		if dayClaimCount[d] == 0 {
+			continue
+		}
+		if dayClaimCount[d] > 25 && len(dayEntitySet[d]) > 10 {
+			continue
+		}
+		activeDay[d] = true
+		activeDayCount++
+	}
+	// Fallback when dataset is sparse/synthetic with only a few active days.
+	useActiveMask := activeDayCount >= 14
 
 	type rawHit struct {
 		cand DetectiveCandidate
@@ -346,14 +407,19 @@ func mineTemporalResonance(ds DetectiveDataset, nodeByID map[string]TopologyNode
 			b := series[j]
 			totalTests++
 
-			// 2x2 contingency table over days [0..lookbackDays]:
+			// Restrict 2x2 contingency table to active user days (or calendar days when sparse):
 			//   k11: exposed & B occurred
 			//   k10: exposed & B did NOT occur
 			//   k01: not exposed & B occurred
 			//   k00: not exposed & B did NOT occur
 			var k11, k10, k01, k00 int
 			hitWeeks := map[int]bool{}
+			denomDays := 0
 			for d := 0; d <= lookbackDays; d++ {
+				if useActiveMask && !activeDay[d] {
+					continue
+				}
+				denomDays++
 				inExp := exposed[d]
 				hasB := b.daySet[d]
 				switch {
@@ -368,8 +434,32 @@ func mineTemporalResonance(ds DetectiveDataset, nodeByID map[string]TopologyNode
 					k00++
 				}
 			}
-			if k11 < 3 || len(hitWeeks) < ResonanceMinWeeks {
+			if k11 < 3 || len(hitWeeks) < ResonanceMinWeeks || denomDays <= 0 {
 				continue
+			}
+			// Circular-shift permutation guard (8 deterministic shifts): reject if random phase shifts
+			// produce nearly as many coincidences (autocorrelation / periodic calendar artifact).
+			if useActiveMask {
+				shifts := []int{11, 23, 37, 53, 67, 83, 101, 127}
+				permExceed := 0
+				span := lookbackDays + 1
+				for _, sh := range shifts {
+					shHits := 0
+					for d := 0; d <= lookbackDays; d++ {
+						if !activeDay[d] {
+							continue
+						}
+						if exposed[(d+sh)%span] && b.daySet[d] {
+							shHits++
+						}
+					}
+					if shHits >= k11 {
+						permExceed++
+					}
+				}
+				if permExceed >= 2 {
+					continue
+				}
 			}
 			// Count how many A-burst events were followed by B vs NOT followed by B (transparent counterexamples!).
 			aHits, aMisses := 0, 0
@@ -391,7 +481,7 @@ func mineTemporalResonance(ds DetectiveDataset, nodeByID map[string]TopologyNode
 				continue
 			}
 
-			pBase := float64(k11+k01) / float64(lookbackDays+1)
+			pBase := float64(k11+k01) / float64(denomDays)
 			pCond := float64(k11) / float64(k11+k10)
 			if pBase <= 0 {
 				continue

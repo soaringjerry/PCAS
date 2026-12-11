@@ -122,7 +122,9 @@ VALUES ($1, $2::uuid, $3, $4, $5::uuid, $6, now())
 ON CONFLICT (owner_id, entity_id, selector_kind, selector_value)
 DO UPDATE SET confidence = GREATEST(entity_selectors.confidence, EXCLUDED.confidence),
   source_id = coalesce(entity_selectors.source_id, EXCLUDED.source_id),
-  updated_at = now()`, ownerStr, sel.EntityID, sel.SelectorKind, sel.SelectorValue, srcArg, sel.Confidence); err != nil {
+  updated_at = now()
+WHERE EXCLUDED.confidence > entity_selectors.confidence
+   OR (entity_selectors.source_id IS NULL AND EXCLUDED.source_id IS NOT NULL)`, ownerStr, sel.EntityID, sel.SelectorKind, sel.SelectorValue, srcArg, sel.Confidence); err != nil {
 				return err
 			}
 			written++
@@ -141,12 +143,24 @@ INSERT INTO entity_relations (
 VALUES ($1, $2::uuid, $3::uuid, $4, 'selector', $5, $6, 'selector', $7, $8::jsonb, $9::jsonb, NULL, now())
 ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type)
 DO UPDATE SET
-  label = CASE WHEN entity_relations.origin IN ('manual', 'graph_weaver') AND entity_relations.label <> '' THEN entity_relations.label ELSE EXCLUDED.label END,
+  label = CASE WHEN entity_relations.origin IN ('manual', 'graph_weaver', 'extraction') AND entity_relations.label <> '' THEN entity_relations.label ELSE EXCLUDED.label END,
   confidence = GREATEST(entity_relations.confidence, EXCLUDED.confidence),
-  evidence_source_ids = CASE WHEN jsonb_array_length(entity_relations.evidence_source_ids) = 0 THEN EXCLUDED.evidence_source_ids ELSE entity_relations.evidence_source_ids END,
+  evidence_source_ids = COALESCE(
+    (SELECT jsonb_agg(DISTINCT v) FROM (
+      SELECT jsonb_array_elements_text(entity_relations.evidence_source_ids) AS v
+      UNION
+      SELECT jsonb_array_elements_text(EXCLUDED.evidence_source_ids) AS v
+    ) s),
+    '[]'::jsonb
+  ),
   properties = entity_relations.properties || EXCLUDED.properties,
   updated_at = now()
-WHERE entity_relations.undone_at IS NULL`,
+WHERE entity_relations.undone_at IS NULL
+  AND (
+    EXCLUDED.confidence > entity_relations.confidence
+    OR NOT (entity_relations.evidence_source_ids @> EXCLUDED.evidence_source_ids)
+    OR (entity_relations.origin = 'selector' AND entity_relations.label IS DISTINCT FROM EXCLUDED.label)
+  )`,
 				ownerStr, r.FromEntityID, r.ToEntityID, r.RelationType, r.Label,
 				r.Confidence, r.SelectorKind+":"+r.SelectorVal, string(srcJSON), string(propsJSON)); err != nil {
 				return err

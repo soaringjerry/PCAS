@@ -57,7 +57,7 @@ func TestOrganizeRuleVersion4RetiresUnprotectedNoiseShieldsProtectedAndUndoesCle
 		var items []string
 		for _, m := range payload.Memories {
 			switch {
-			case strings.Contains(m.Text, "Ai Horikoshi"):
+			case strings.Contains(m.Text, "Sam Park"):
 				items = append(items, fmt.Sprintf(`{"n":%d,"category":"other_person","durable":false,"layer":"episodic","hygiene":"noise_third_party","area":"学业","topics":[],"deadlines":[]}`, m.N))
 			case strings.Contains(m.Text, "墨尔本"):
 				// Model aggressively proposes noise on a protected claim — must be shielded!
@@ -73,8 +73,8 @@ func TestOrganizeRuleVersion4RetiresUnprotectedNoiseShieldsProtectedAndUndoesCle
 	// 1. Unprotected legacy third-party LinkedIn broadcast (candidate).
 	// 2. Owner-confirmed claim (protected shield).
 	// 3. Literature reference entry (should receive memory_layer='reference').
-	noiseSrc := b1Source(t, s, scope, "LinkedIn 更新", "Ai Horikoshi 刚刚入选悉尼大学委员会。", "gmail")
-	noiseRef := b1Claim(t, s, scope, "Ai Horikoshi 入选悉尼大学委员会", "fact", "candidate", noiseSrc)
+	noiseSrc := b1Source(t, s, scope, "LinkedIn 更新", "Sam Park 刚刚入选北桥大学委员会。", "gmail")
+	noiseRef := b1Claim(t, s, scope, "Sam Park 入选北桥大学委员会", "fact", "candidate", noiseSrc)
 
 	protSrc := b1Source(t, s, scope, "个人笔记", "我计划十月去墨尔本。", "desk")
 	protRef := b1Claim(t, s, scope, "我计划十月去墨尔本", "plan", "confirmed", protSrc)
@@ -85,7 +85,7 @@ func TestOrganizeRuleVersion4RetiresUnprotectedNoiseShieldsProtectedAndUndoesCle
 	// Attach a stranger person entity to the noise claim so we verify it disappears
 	// from status_current_members once the noise claim is soft-retired.
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		stranger, err := claimstore.EntityTx(ctx, tx, scope.OwnerID, "person", "Ai Horikoshi")
+		stranger, err := claimstore.EntityTx(ctx, tx, scope.OwnerID, "person", "Sam Park")
 		if err != nil {
 			return err
 		}
@@ -125,7 +125,7 @@ func TestOrganizeRuleVersion4RetiresUnprotectedNoiseShieldsProtectedAndUndoesCle
 
 	// Verify stranger entity vanished from status_current_members automatically!
 	var strangerMembers int
-	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM status_current_members WHERE owner_id=$1 AND name='Ai Horikoshi'", string(scope.OwnerID)).Scan(&strangerMembers); err != nil {
+	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM status_current_members WHERE owner_id=$1 AND name='Sam Park'", string(scope.OwnerID)).Scan(&strangerMembers); err != nil {
 		t.Fatal(err)
 	}
 	if strangerMembers != 0 {

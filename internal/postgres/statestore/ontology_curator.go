@@ -475,7 +475,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 	})
 
 	// -------------------------------------------------------------------------
-	// Detector B: Generic / Ambiguous Deliverable Splitter (e.g., "A1", "防晒信息图", "作业")
+	// Detector B: Generic / Ambiguous Deliverable Splitter (e.g., "A1", "生态海报", "作业")
 	// Uses conversation_key + source_versions.title + claim text to route each claim accurately!
 	// -------------------------------------------------------------------------
 	splitHandled := map[string]bool{}
@@ -585,7 +585,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 			}
 		}
 
-		// C2: Top-level project/course -> dominant Area (e.g., PSY2041 -> 学业, COYUME -> 创业).
+		// C2: Top-level project/course -> dominant Area (e.g., CS101 -> 学业, AcmeLabs -> 创业).
 		if e.kind == "project" && len(e.claims) >= 4 {
 			areaCounts := map[string]int{}
 			for cid := range e.claims {

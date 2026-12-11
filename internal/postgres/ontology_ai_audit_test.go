@@ -41,7 +41,7 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 	}
 
 	// Create source & claims for 3 entities where pure string matching cannot link them:
-	// "防晒信息图" (project) and "SCI1000" (project) and "莫纳什" vs "Monash" (place/topic synonym).
+	// "生态海报" (project) and "CS101" (project) and "北桥" vs "Northbridge" (place/topic synonym).
 	sid := memory.NewID()
 	tx, err := s.Pool.Begin(ctx)
 	if err != nil {
@@ -54,7 +54,7 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 		{`INSERT INTO memory_records(owner_id, id, kind, version, state) VALUES ($1,$2,'source',1,'active')`, []any{string(scope.OwnerID), string(sid)}},
 		{`INSERT INTO record_versions(owner_id, record_id, version, expressed_at, recorded_at, state, actor) VALUES ($1,$2,1,$3,$3,'active','user')`, []any{string(scope.OwnerID), string(sid), now}},
 		{`INSERT INTO sources(owner_id, id, connector, external_id) VALUES ($1,$2,'desk','ext-ai-audit')`, []any{string(scope.OwnerID), string(sid)}},
-		{`INSERT INTO source_versions(owner_id, source_id, version, external_version, content_hash, title, body, media_type) VALUES ($1,$2,1,'v1',decode(repeat('ef',32),'hex'),'Science Poster','Science communication infographic work','text/plain')`, []any{string(scope.OwnerID), string(sid)}},
+		{`INSERT INTO source_versions(owner_id, source_id, version, external_version, content_hash, title, body, media_type) VALUES ($1,$2,1,'v1',decode(repeat('ef',32),'hex'),'Course Poster','Science communication poster work','text/plain')`, []any{string(scope.OwnerID), string(sid)}},
 	} {
 		if _, err := tx.Exec(ctx, stmt.q, stmt.args...); err != nil {
 			_ = tx.Rollback(ctx)
@@ -65,10 +65,10 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sci1000 := b3Entity(t, s, scope, "project", "SCI1000")
-	poster := b3Entity(t, s, scope, "project", "防晒信息图")
-	monashCN := b3Entity(t, s, scope, "topic", "莫纳什")
-	monashEN := b3Entity(t, s, scope, "place", "Monash")
+	cs101 := b3Entity(t, s, scope, "project", "CS101")
+	poster := b3Entity(t, s, scope, "project", "生态海报")
+	uniCN := b3Entity(t, s, scope, "topic", "北桥")
+	uniEN := b3Entity(t, s, scope, "place", "Northbridge")
 
 	insertClaim := func(eid memory.ID, role, text string) {
 		cid := memory.NewID()
@@ -98,10 +98,10 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 			string(scope.OwnerID), string(cid), string(eid), role)
 	}
 
-	insertClaim(sci1000, "project", "SCI1000 science communication unit")
-	insertClaim(poster, "project", "防晒信息图需要按科学传播评分标准排版")
-	insertClaim(monashCN, "topic", "莫纳什大学开学时间")
-	insertClaim(monashEN, "place", "Monash Clayton campus")
+	insertClaim(cs101, "project", "CS101 science communication unit")
+	insertClaim(poster, "project", "生态海报需要按科学传播评分标准排版")
+	insertClaim(uniCN, "topic", "北桥大学开学时间")
+	insertClaim(uniEN, "place", "Northbridge Main campus")
 
 	// Read digest first to learn exact entity indices for our fake model response.
 	digest, err := s.ReadOntologyDigest(ctx, scope, 50)
@@ -112,8 +112,8 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 	for _, e := range digest.Entities {
 		idxByID[e.EntityID] = e.N
 	}
-	if idxByID[string(poster)] == 0 || idxByID[string(sci1000)] == 0 {
-		t.Fatalf("expected poster and sci1000 in digest, got %+v", digest.Entities)
+	if idxByID[string(poster)] == 0 || idxByID[string(cs101)] == 0 {
+		t.Fatalf("expected poster and cs101 in digest, got %+v", digest.Entities)
 	}
 
 	fake := fakeOntologyModel{
@@ -123,12 +123,12 @@ func TestOntologyAIDeepAuditSavesValidatedProposalsAndLogsUsage(t *testing.T) {
 				Provider: "fast-test",
 				Model:    "gpt-test-mini",
 				Output: fmt.Sprintf(`{"proposals":[
-					{"action":"reparent","source":%d,"target":%d,"relationType":"belongs_to","confidence":0.93,"reason":"防晒信息图是 SCI1000 科学传播课程的具体作业"},
-					{"action":"merge","source":%d,"target":%d,"confidence":0.91,"reason":"莫纳什与 Monash 指代同一所大学"},
+					{"action":"reparent","source":%d,"target":%d,"relationType":"belongs_to","confidence":0.93,"reason":"生态海报是 CS101 科学传播课程的具体作业"},
+					{"action":"merge","source":%d,"target":%d,"confidence":0.91,"reason":"北桥与 Northbridge 指代同一所大学"},
 					{"action":"reparent","source":%d,"target":%d,"confidence":0.50,"reason":"低置信度应被过滤"}
-				]}`, idxByID[string(poster)], idxByID[string(sci1000)],
-					idxByID[string(monashCN)], idxByID[string(monashEN)],
-					idxByID[string(sci1000)], idxByID[string(poster)]),
+				]}`, idxByID[string(poster)], idxByID[string(cs101)],
+					idxByID[string(uniCN)], idxByID[string(uniEN)],
+					idxByID[string(cs101)], idxByID[string(poster)]),
 				InputTokens:  1200,
 				OutputTokens: 180,
 				Cost:         0.0024,

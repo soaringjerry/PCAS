@@ -206,7 +206,7 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 	case "mem", "search", "recall":
 		if strings.TrimSpace(arg) == "" {
 			_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
-				"🔍 <b>检索个人记忆</b>\n"+tghtml.Blockquote("用法：<code>/mem SCI1000</code> 或 <code>/mem 咖啡偏好</code>"),
+				"🔍 <b>检索个人记忆</b>\n"+tghtml.Blockquote("用法：<code>/mem CS101</code> 或 <code>/mem 咖啡偏好</code>"),
 				[][]button{dashboardNavRow("")},
 			)
 			return true, err

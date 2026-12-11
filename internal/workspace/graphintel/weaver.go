@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -21,9 +22,11 @@ const (
 	// WeaveBatchMaxEntities caps how many related entities one AI weave call inspects.
 	WeaveBatchMaxEntities = 22
 	// WeaveBatchMaxClaims caps how many representative claims are included in one weave call.
-	WeaveBatchMaxClaims = 65
+	WeaveBatchMaxClaims = 48
+	// WeaveBatchMaxBytes caps JSON payload size to keep input tokens compact and focused.
+	WeaveBatchMaxBytes = 20000
 	// WeaveMaxRelationsPerCall caps validated relations persisted per batch.
-	WeaveMaxRelationsPerCall = 35
+	WeaveMaxRelationsPerCall = 25
 	// WeaveMaxCurationsPerCall caps curation proposals emitted per batch.
 	WeaveMaxCurationsPerCall = 8
 	// WeaveMinConfidence is the hard floor for AI-woven relations.
@@ -42,6 +45,13 @@ type WeaveEntityInput struct {
 	Parent    string   `json:"parent,omitempty"`
 }
 
+// WeaveSourceMeta is one deduplicated source entry referenced by WeaveClaimInput.SourceAlias.
+type WeaveSourceMeta struct {
+	Alias     string `json:"s"`
+	Title     string `json:"title,omitempty"`
+	Connector string `json:"connector,omitempty"`
+}
+
 // WeaveClaimInput is one grounded claim passed to the AI Graph Weaver prompt.
 type WeaveClaimInput struct {
 	Alias       string   `json:"c"`
@@ -49,6 +59,7 @@ type WeaveClaimInput struct {
 	SourceID    string   `json:"-"`
 	Entities    []string `json:"entities"`
 	Date        string   `json:"date,omitempty"`
+	SourceAlias string   `json:"s,omitempty"`
 	SourceTitle string   `json:"sourceTitle,omitempty"`
 	Connector   string   `json:"connector,omitempty"`
 	Text        string   `json:"text"`
@@ -66,18 +77,21 @@ type WeaveExistingEdge struct {
 // WeaveClusterPayload is the complete deterministic JSON prompt sent to the AI Graph Weaver.
 type WeaveClusterPayload struct {
 	Entities      []WeaveEntityInput  `json:"entities"`
+	Sources       []WeaveSourceMeta   `json:"sources,omitempty"`
 	Claims        []WeaveClaimInput   `json:"claims"`
 	ExistingEdges []WeaveExistingEdge `json:"existingEdges,omitempty"`
+	RejectedEdges []WeaveExistingEdge `json:"rejectedEdges,omitempty"`
 }
 
 // WeaveClusterData bundles the prompt payload alongside DB entity IDs & hashes for watermarking.
 type WeaveClusterData struct {
-	ClusterKey  string
-	EntityIDs   []string
-	EntityHash  map[string]string
-	Payload     WeaveClusterPayload
-	Refs        []memory.Ref
-	FocusEntity string
+	ClusterKey        string
+	EntityIDs         []string
+	CompleteEntityIDs []string
+	EntityHash        map[string]string
+	Payload           WeaveClusterPayload
+	Refs              []memory.Ref
+	FocusEntity       string
 }
 
 // WovenRelation is one strictly validated, evidence-backed directional edge emitted by the AI Weaver.
@@ -197,6 +211,33 @@ func ParseWeaveOutput(raw string, payload WeaveClusterPayload) ([]WovenRelation,
 		return false
 	}
 
+	rejectedSet := make(map[string]bool, len(payload.RejectedEdges))
+	for _, re := range payload.RejectedEdges {
+		if fe, ok1 := entityByAlias[strings.ToUpper(strings.TrimSpace(re.From))]; ok1 {
+			if te, ok2 := entityByAlias[strings.ToUpper(strings.TrimSpace(re.To))]; ok2 {
+				if p, okP := NormalizePredicate(re.Relation); okP {
+					rejectedSet[fe.EntityID+"->"+te.EntityID+":"+p] = true
+				}
+			}
+		}
+	}
+
+	sharesSelector := func(a, b WeaveEntityInput) bool {
+		if len(a.Selectors) == 0 || len(b.Selectors) == 0 {
+			return false
+		}
+		set := make(map[string]bool, len(a.Selectors))
+		for _, s := range a.Selectors {
+			set[strings.ToLower(strings.TrimSpace(s))] = true
+		}
+		for _, s := range b.Selectors {
+			if set[strings.ToLower(strings.TrimSpace(s))] {
+				return true
+			}
+		}
+		return false
+	}
+
 	rels := make([]WovenRelation, 0, min(len(env.Relations), WeaveMaxRelationsPerCall))
 	seenRel := map[string]bool{}
 	for _, r := range env.Relations {
@@ -215,15 +256,23 @@ func ParseWeaveOutput(raw string, payload WeaveClusterPayload) ([]WovenRelation,
 			continue
 		}
 		pred, okP := NormalizePredicate(r.Relation)
-		if !okP {
+		if !okP || !WeaveAllowedPredicate(pred) || !ValidPredicateSignature(fromE.Kind, toE.Kind, pred) {
+			continue
+		}
+		dk := fromE.EntityID + "->" + toE.EntityID + ":" + pred
+		if rejectedSet[dk] {
 			continue
 		}
 		if IsHierarchyPredicate(pred) && wouldCycle(fromE.EntityID, toE.EntityID) {
 			continue
 		}
-		// Grounding check: require at least one valid C* claim citation (and at least one endpoint mentioned, or selector-backed).
+		// Strict dual-endpoint grounding: require at least one cited C* claim mentioning BOTH endpoints,
+		// OR one endpoint mentioned in C* when the two entities share a deterministic hard selector.
 		var claimIDs, sourceIDs []string
-		mentionsEndpoint := false
+		fromAliasUpper := strings.ToUpper(fromE.Alias)
+		toAliasUpper := strings.ToUpper(toE.Alias)
+		dualHit := false
+		singleHit := false
 		for _, rawC := range r.Evidence {
 			c, ok := claimByAlias[strings.ToUpper(strings.TrimSpace(rawC))]
 			if !ok || c.ClaimID == "" {
@@ -233,14 +282,24 @@ func ParseWeaveOutput(raw string, payload WeaveClusterPayload) ([]WovenRelation,
 			if c.SourceID != "" {
 				sourceIDs = appendUnique(sourceIDs, c.SourceID)
 			}
+			hasFrom, hasTo := false, false
 			for _, ea := range c.Entities {
 				u := strings.ToUpper(strings.TrimSpace(ea))
-				if u == strings.ToUpper(fromE.Alias) || u == strings.ToUpper(toE.Alias) {
-					mentionsEndpoint = true
+				if u == fromAliasUpper {
+					hasFrom = true
+				}
+				if u == toAliasUpper {
+					hasTo = true
 				}
 			}
+			if hasFrom && hasTo {
+				dualHit = true
+			}
+			if hasFrom || hasTo {
+				singleHit = true
+			}
 		}
-		if len(claimIDs) == 0 || !mentionsEndpoint {
+		if len(claimIDs) == 0 || (!dualHit && !(singleHit && sharesSelector(fromE, toE))) {
 			continue
 		}
 
@@ -254,7 +313,6 @@ func ParseWeaveOutput(raw string, payload WeaveClusterPayload) ([]WovenRelation,
 			vt = nil
 		}
 
-		dk := fromE.EntityID + "->" + toE.EntityID + ":" + pred
 		if seenRel[dk] {
 			continue
 		}
@@ -382,7 +440,46 @@ type WeaveService struct {
 	Gateway   *modelcall.Gateway
 }
 
-var ErrGraphAIUnavailable = errors.New("graph_ai_provider_unavailable")
+var (
+	ErrGraphAIUnavailable = errors.New("graph_ai_provider_unavailable")
+	ErrGraphRunInFlight   = errors.New("graph_ai_run_already_in_flight")
+	ErrGraphRateLimited   = errors.New("graph_ai_hourly_limit_reached")
+
+	manualRunMu      sync.Mutex
+	manualInFlight   = map[string]bool{}
+	manualHourlyHits = map[string][]time.Time{}
+)
+
+// acquireManualGuard enforces singleflight in-flight deduplication and per-hour call ceilings
+// on owner-triggered manual WeaveNow / RunNow requests so rapid clicks cannot bypass billing caps.
+func acquireManualGuard(kind string, owner memory.ID, maxPerHour int) (release func(), err error) {
+	key := kind + ":" + string(owner)
+	now := time.Now().UTC()
+	cutoff := now.Add(-time.Hour)
+	manualRunMu.Lock()
+	defer manualRunMu.Unlock()
+	if manualInFlight[key] {
+		return nil, ErrGraphRunInFlight
+	}
+	hits := manualHourlyHits[key]
+	kept := hits[:0]
+	for _, t := range hits {
+		if t.After(cutoff) {
+			kept = append(kept, t)
+		}
+	}
+	if maxPerHour > 0 && len(kept) >= maxPerHour {
+		manualHourlyHits[key] = kept
+		return nil, ErrGraphRateLimited
+	}
+	manualHourlyHits[key] = append(kept, now)
+	manualInFlight[key] = true
+	return func() {
+		manualRunMu.Lock()
+		delete(manualInFlight, key)
+		manualRunMu.Unlock()
+	}, nil
+}
 
 // Process executes one background memory.graph_weave job via jobcall.Generator.
 func (s WeaveService) Process(ctx context.Context, job worker.Job) error {
@@ -434,6 +531,11 @@ func (s WeaveService) WeaveNow(ctx context.Context, scope memory.Scope, focusKey
 	if s.Store == nil {
 		return out, memory.ErrInvalid
 	}
+	release, err := acquireManualGuard("weave", scope.OwnerID, WeaveHourlyCalls)
+	if err != nil {
+		return out, err
+	}
+	defer release()
 	selCount, err := s.Store.SyncSelectorsForOwner(ctx, scope.OwnerID)
 	if err != nil {
 		return out, err
@@ -468,7 +570,7 @@ func (s WeaveService) WeaveNow(ctx context.Context, scope memory.Scope, focusKey
 		ProviderID:            "auto",
 		Instructions:          prompts.Must("graph-weave"),
 		ModeFallback:          true,
-		ContextBuilderVersion: "graph-weave-v1",
+		ContextBuilderVersion: "graph-weave-v2",
 		Prompt:                payloadBytes,
 		ModelInput:            string(payloadBytes),
 		Refs:                  cluster.Refs,

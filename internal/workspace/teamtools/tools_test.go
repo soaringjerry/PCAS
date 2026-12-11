@@ -178,8 +178,8 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 				ID:         srcID,
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "JPGOODBUY 订单 26120314027 已发货",
-				Body:       "订单 26120314027 内含：硅胶配件 x2，运单号 DHL 5093591156。内部ID 550e8400-e29b-41d4-a716-446655440000。",
+				Title:      "AcmeShop 订单 ORD-10001 已发货",
+				Body:       "订单 ORD-10001 内含：机械键盘键帽套装 x2，运单号 FastShip TRACK-88001。内部ID 550e8400-e29b-41d4-a716-446655440000。",
 				RecordedAt: now,
 			}},
 		},
@@ -188,8 +188,8 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 				ID:         srcID,
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "JPGOODBUY 订单 26120314027 已发货",
-				Body:       "订单 26120314027 内含：硅胶配件 x2，运单号 DHL 5093591156。内部ID 550e8400-e29b-41d4-a716-446655440000。",
+				Title:      "AcmeShop 订单 ORD-10001 已发货",
+				Body:       "订单 ORD-10001 内含：机械键盘键帽套装 x2，运单号 FastShip TRACK-88001。内部ID 550e8400-e29b-41d4-a716-446655440000。",
 				RecordedAt: now,
 			},
 		},
@@ -198,7 +198,7 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 				ID:         sibID,
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "Re: JPGOODBUY 订单 26120314027",
+				Title:      "Re: AcmeShop 订单 ORD-10001",
 				Body:       "客服补充：预计明天 10:00 送达。",
 				RecordedAt: now.Add(time.Hour),
 			}},
@@ -206,7 +206,7 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 	}
 
 	sent := map[string]workspace.Memory{
-		"M1": {ID: claimID, Version: 1, Text: "JPGOODBUY 订单 26120314027 已发货"},
+		"M1": {ID: claimID, Version: 1, Text: "AcmeShop 订单 ORD-10001 已发货"},
 	}
 	sources := map[string]workspace.DeskSourceItem{}
 	deps := []memory.Ref{}
@@ -220,12 +220,12 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 
 	out, trace := sess.Execute(context.Background(), ai.ToolCall{
 		Name:      "archivist_read_evidence",
-		Arguments: json.RawMessage(`{"ref":"M1","query":"硅胶配件"}`),
+		Arguments: json.RawMessage(`{"ref":"M1","query":"键帽套装"}`),
 	})
 	if trace.Error != "" || trace.Role != "archivist" || trace.Count != 1 {
 		t.Fatalf("unexpected trace: %+v out=%s", trace, out)
 	}
-	if !strings.Contains(out, "硅胶配件 x2") {
+	if !strings.Contains(out, "键帽套装 x2") {
 		t.Fatalf("expected full source body for M1 pointer, got: %s", out)
 	}
 	if strings.Contains(out, "550e8400-e29b-41d4-a716-446655440000") {
@@ -248,13 +248,13 @@ func TestArchivistFollowsMemoryAndSourcePointers(t *testing.T) {
 	if len(deps) == 0 {
 		t.Fatalf("expected newly read source added to Dependencies")
 	}
-	if findings := sess.FindingsContext(); !strings.Contains(findings, "硅胶配件") {
+	if findings := sess.FindingsContext(); !strings.Contains(findings, "键帽套装") {
 		t.Fatalf("expected FindingsContext to capture tool output for selfcheck, got %q", findings)
 	}
 }
 
 func TestArchivistSearchBrowseAndSources(t *testing.T) {
-	m1 := workspace.Memory{ID: string(memory.NewID()), Version: 1, Text: "RandyFox 配件补发通知", ExpressedAt: "2026-12-09T09:00:00Z"}
+	m1 := workspace.Memory{ID: string(memory.NewID()), Version: 1, Text: "AcmeGear 键帽补发通知", ExpressedAt: "2026-12-09T09:00:00Z"}
 	src1 := SourceDetail{ID: string(memory.NewID()), Version: 1, Connector: "gmail", Title: "Order #9988 Shipped", Body: "Tracking: AU123456", RecordedAt: time.Now().UTC()}
 
 	st := &fakeToolsStore{
@@ -273,7 +273,7 @@ func TestArchivistSearchBrowseAndSources(t *testing.T) {
 	})
 
 	out, tr := sess.Execute(context.Background(), ai.ToolCall{Name: "archivist_browse_group", Arguments: json.RawMessage(`{"group":"物流配送"}`)})
-	if tr.Error != "" || !strings.Contains(out, "RandyFox") || len(sent) != 1 {
+	if tr.Error != "" || !strings.Contains(out, "AcmeGear") || len(sent) != 1 {
 		t.Fatalf("browse_group failed: tr=%+v out=%s", tr, out)
 	}
 	out2, tr2 := sess.Execute(context.Background(), ai.ToolCall{Name: "archivist_search_sources", Arguments: json.RawMessage(`{"query":"Order #9988"}`)})
@@ -283,7 +283,7 @@ func TestArchivistSearchBrowseAndSources(t *testing.T) {
 }
 
 func TestScoutChecksLiveGmailReadOnlyAndIngestsNewMessages(t *testing.T) {
-	rawBody := base64.RawURLEncoding.EncodeToString([]byte("Your new toy accessory order #8821 shipped today via Express Post!"))
+	rawBody := base64.RawURLEncoding.EncodeToString([]byte("Your new keyboard keycap order #8821 shipped today via Express Post!"))
 	gmailSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			t.Errorf("live Gmail tool MUST be strictly read-only, got %s %s", r.Method, r.URL.Path)

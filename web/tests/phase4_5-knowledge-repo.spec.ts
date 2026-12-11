@@ -198,8 +198,8 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
     sourceCount: 8,
     payload: {
       splitTargets: [
-        { targetEntityId: 'e-psy', targetName: 'PSY2041', targetKind: 'project', claimCount: 5 },
-        { targetEntityId: 'e-sci', targetName: 'SCI1000', targetKind: 'project', claimCount: 3 },
+        { targetEntityId: 'e-stat', targetName: 'STAT202', targetKind: 'project', claimCount: 5 },
+        { targetEntityId: 'e-cs', targetName: 'CS101', targetKind: 'project', claimCount: 3 },
       ],
     },
     reason: '「A1」混杂了多门课程的记忆，可按原始对话精准拆分归位',
@@ -312,8 +312,8 @@ test('知识仓库视图支持树状目录、网状图谱跳转、分层筛选�
   await page.getByRole('button', { name: /智能整理/ }).click()
   const modal = page.getByRole('dialog', { name: '图谱智能整理台' })
   await expect(modal).toBeVisible()
-  await expect(modal).toContainText('PSY2041')
-  await expect(modal).toContainText('SCI1000')
+  await expect(modal).toContainText('STAT202')
+  await expect(modal).toContainText('CS101')
   await modal.getByRole('button', { name: /AI 深度巡检/ }).click()
   await expect(modal).toContainText('AI 深度发现')
   await modal.getByRole('button', { name: '应用', exact: true }).first().click()

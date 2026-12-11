@@ -196,6 +196,70 @@ func (u eraseUnit) Detach(ctx context.Context, ids []string) error {
 	return u.exec(ctx, ids,
 		`INSERT INTO blob_cleanup_jobs(owner_id,blob_key) SELECT owner_id,blob_key FROM source_versions WHERE owner_id=$1 AND source_id=ANY($2::uuid[]) AND blob_key IS NOT NULL ON CONFLICT DO NOTHING`,
 		`DELETE FROM capture_candidates WHERE owner_id=$1 AND document->>'resolvedInto'=ANY($2::text[])`,
+		`DELETE FROM entity_selectors WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR entity_id=ANY($2::uuid[]))`,
+		`DELETE FROM entity_relations WHERE owner_id=$1 AND (from_entity_id=ANY($2::uuid[]) OR to_entity_id=ANY($2::uuid[]))`,
+		`WITH affected AS (
+		   SELECT id, origin,
+		     coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(evidence_claim_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb) AS keep_claims,
+		     coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(evidence_source_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb) AS keep_sources
+		   FROM entity_relations
+		   WHERE owner_id=$1 AND (
+		     EXISTS (SELECT 1 FROM jsonb_array_elements_text(evidence_claim_ids) v WHERE v = ANY($2::text[]))
+		     OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(evidence_source_ids) v WHERE v = ANY($2::text[]))
+		   )
+		 )
+		 DELETE FROM entity_relations er
+		 USING affected a
+		 WHERE er.owner_id=$1
+		   AND er.id=a.id
+		   AND a.origin <> 'manual'
+		   AND jsonb_array_length(a.keep_claims) = 0
+		   AND jsonb_array_length(a.keep_sources) = 0`,
+		`UPDATE entity_relations er
+		 SET
+		   evidence_claim_ids = coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(er.evidence_claim_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb),
+		   evidence_source_ids = coalesce((SELECT jsonb_agg(v) FROM jsonb_array_elements_text(er.evidence_source_ids) v WHERE NOT (v = ANY($2::text[]))), '[]'::jsonb),
+		   label = CASE WHEN er.origin = 'manual' THEN er.label ELSE '' END,
+		   evidence_quote = CASE WHEN er.origin = 'manual' THEN er.evidence_quote ELSE '' END,
+		   evidence_note = CASE WHEN er.origin = 'manual' THEN er.evidence_note ELSE '' END,
+		   intervals = CASE WHEN er.origin = 'manual' THEN er.intervals ELSE '[]'::jsonb END,
+		   properties = CASE WHEN er.origin = 'manual' THEN er.properties ELSE (er.properties - 'quote' - 'selectorValue' - 'note') END,
+		   updated_at = now()
+		 WHERE er.owner_id=$1 AND (
+		   EXISTS (SELECT 1 FROM jsonb_array_elements_text(er.evidence_claim_ids) v WHERE v = ANY($2::text[]))
+		   OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(er.evidence_source_ids) v WHERE v = ANY($2::text[]))
+		 )`,
+		`UPDATE memory_patterns
+		 SET title = '', action_text = '', trigger_json = '{}'::jsonb, evidence_refs = '[]'::jsonb, updated_at = now()
+		 WHERE owner_id=$1 AND state = 'dismissed'
+		   AND NOT (entity_id = ANY($2::uuid[]) OR secondary_entity_id = ANY($2::uuid[]))
+		   AND EXISTS (
+		     SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
+		     WHERE ref->>'claimId' = ANY($2::text[]) OR ref->>'sourceId' = ANY($2::text[])
+		   )`,
+		`DELETE FROM memory_patterns
+		 WHERE owner_id=$1 AND (
+		   entity_id = ANY($2::uuid[])
+		   OR secondary_entity_id = ANY($2::uuid[])
+		   OR (
+		     state <> 'dismissed'
+		     AND EXISTS (
+		       SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
+		       WHERE ref->>'claimId' = ANY($2::text[]) OR ref->>'sourceId' = ANY($2::text[])
+		     )
+		   )
+		 )`,
+		`DELETE FROM entity_curation_proposals
+		 WHERE owner_id=$1 AND (source_entity_id=ANY($2::uuid[]) OR target_entity_id=ANY($2::uuid[]))`,
+		`UPDATE entity_curation_proposals
+		 SET reason='', snapshot='{}'::jsonb, payload='{}'::jsonb, updated_at=now()
+		 WHERE owner_id=$1 AND EXISTS (
+		   SELECT 1 FROM unnest($2::text[]) eid
+		   WHERE snapshot::text LIKE '%' || eid || '%' OR payload::text LIKE '%' || eid || '%'
+		 )`,
+		`DELETE FROM memory_signals
+		 WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR entity_id=ANY($2::uuid[]) OR place_id=ANY($2::uuid[]))`,
+		`DELETE FROM graph_weaver_state WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])`,
 		`DELETE FROM evidence WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR target_id=ANY($2::uuid[]))`,
 		`DELETE FROM episode_members WHERE owner_id=$1 AND member_id=ANY($2::uuid[])`,
 		`DELETE FROM derived_dependencies WHERE owner_id=$1 AND dependency_id=ANY($2::uuid[])`,

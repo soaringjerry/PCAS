@@ -63,11 +63,11 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	res1, err := ts.IngestConnectorRecord(f.ctx, f.scope, "gmail", connectors.Record{
 		ID:             "gmail-msg-1",
 		Version:        "1",
-		Title:          "JPGOODBUY 订单 26120314027 已发货",
-		Text:           "订单 26120314027 商品明细：定制硅胶配件 x2，承运商 DHL 5093591156。",
+		Title:          "AcmeShop 订单 ORD-10001 已发货",
+		Text:           "订单 ORD-10001 商品明细：机械键盘键帽套装 x2，承运商 FastShip TRACK-88001。",
 		MediaType:      "text/plain",
 		ExpressedAt:    &now,
-		ConversationID: "gmail-thread-order-26120314027",
+		ConversationID: "gmail-thread-order-10001",
 		Role:           "external",
 		Branch:         "owner@example.com",
 	})
@@ -78,11 +78,11 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	_, err = ts.IngestConnectorRecord(f.ctx, f.scope, "gmail", connectors.Record{
 		ID:             "gmail-msg-2",
 		Version:        "1",
-		Title:          "Re: JPGOODBUY 订单 26120314027 已发货",
+		Title:          "Re: AcmeShop 订单 ORD-10001 已发货",
 		Text:           "补充追踪：预计明天上午 09:00-11:00 派送。",
 		MediaType:      "text/plain",
 		ExpressedAt:    &later,
-		ConversationID: "gmail-thread-order-26120314027",
+		ConversationID: "gmail-thread-order-10001",
 		Role:           "external",
 		Branch:         "owner@example.com",
 	})
@@ -98,7 +98,7 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 
 	// 2. Commit a claim linked to res1.Ref via evidence, granted only to ownerAgent.
 	vendorID := memory.NewID()
-	claimRef := commitEntityAndClaimWithSource(t, f, res1.Ref, vendorID, "JPGOODBUY", true, "JPGOODBUY 订单 26120314027 已发货")
+	claimRef := commitEntityAndClaimWithSource(t, f, res1.Ref, vendorID, "AcmeShop", true, "AcmeShop 订单 ORD-10001 已发货")
 	ownerAgent := workspace.Agent{
 		ID:              "secretary",
 		MemoryKinds:     []string{"fact", "preference", "decision", "goal", "relationship", "event", "constraint"},
@@ -108,24 +108,24 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 
 	// 3. Follow claim pointer -> full email body.
 	evSources, err := ts.ClaimEvidenceSources(f.ctx, f.scope, ownerAgent, nil, string(claimRef.ID), claimRef.Version)
-	if err != nil || len(evSources) != 1 || !strings.Contains(evSources[0].Body, "定制硅胶配件 x2") {
+	if err != nil || len(evSources) != 1 || !strings.Contains(evSources[0].Body, "机械键盘键帽套装 x2") {
 		t.Fatalf("ClaimEvidenceSources failed: len=%d err=%v sources=%+v", len(evSources), err, evSources)
 	}
 
 	// 4. Read source directly -> full body + thread sibling!
 	detail, siblings, err := ts.ReadSourceForAgent(f.ctx, f.scope, ownerAgent, nil, string(res1.Ref.ID), res1.Ref.Version)
-	if err != nil || !strings.Contains(detail.Body, "5093591156") || len(siblings) != 1 || !strings.Contains(siblings[0].Body, "09:00-11:00") {
+	if err != nil || !strings.Contains(detail.Body, "TRACK-88001") || len(siblings) != 1 || !strings.Contains(siblings[0].Body, "09:00-11:00") {
 		t.Fatalf("ReadSourceForAgent failed: detail=%+v siblings=%+v err=%v", detail, siblings, err)
 	}
 
 	// 5. Full-text search over raw sources (finds details not present in claim summary).
-	hits, err := ts.SearchSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "硅胶配件", "gmail", 10)
+	hits, err := ts.SearchSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "键帽套装", "gmail", 10)
 	if err != nil || len(hits) != 1 || hits[0].ID != string(res1.Ref.ID) {
 		t.Fatalf("SearchSourcesForAgent failed: hits=%+v err=%v", hits, err)
 	}
 
 	// 5b. Cross-source inventory scan reports exact per-connector counts and honors access isolation.
-	scanRes, err := ts.ScanSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "硅胶配件 派送", "", "", "", 20)
+	scanRes, err := ts.ScanSourcesForAgent(f.ctx, f.scope, ownerAgent, nil, "键帽套装 派送", "", "", "", 20)
 	if err != nil || scanRes.TotalMatched < 2 || scanRes.ByConnector["gmail"] < 2 || len(scanRes.Items) < 2 {
 		t.Fatalf("ScanSourcesForAgent failed: res=%+v err=%v", scanRes, err)
 	}
@@ -145,11 +145,11 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	if _, _, err := ts.ReadSourceForAgent(f.ctx, f.scope, restricted, nil, string(res1.Ref.ID), res1.Ref.Version); err == nil {
 		t.Fatal("restricted agent should not be able to read hidden source")
 	}
-	hiddenHits, err := ts.SearchSourcesForAgent(f.ctx, f.scope, restricted, nil, "硅胶配件", "gmail", 10)
+	hiddenHits, err := ts.SearchSourcesForAgent(f.ctx, f.scope, restricted, nil, "键帽套装", "gmail", 10)
 	if err != nil || len(hiddenHits) != 0 {
 		t.Fatalf("restricted agent search leaked hidden source: hits=%+v err=%v", hiddenHits, err)
 	}
-	hiddenScan, err := ts.ScanSourcesForAgent(f.ctx, f.scope, restricted, nil, "硅胶配件", "", "", "", 20)
+	hiddenScan, err := ts.ScanSourcesForAgent(f.ctx, f.scope, restricted, nil, "键帽套装", "", "", "", 20)
 	if err != nil || hiddenScan.TotalMatched != 0 || len(hiddenScan.Items) != 0 {
 		t.Fatalf("restricted agent scan leaked hidden source: scan=%+v err=%v", hiddenScan, err)
 	}

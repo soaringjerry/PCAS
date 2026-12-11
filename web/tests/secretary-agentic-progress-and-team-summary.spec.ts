@@ -63,8 +63,8 @@ test('Secretary shows live first-round tool progress, multi-bubble replies, and 
           turn: {
             id: 'turn-agentic-1',
             text: body.text,
-            reply: '刚帮你查到了！你的新玩具配件昨天已发出。\n\n承运商是 DHL，运单号 5093591156。',
-            bubbles: ['刚帮你查到了！你的新玩具配件昨天已发出。', '承运商是 DHL，运单号 5093591156。'],
+            reply: '刚帮你查到了！你的键盘键帽套装昨天已发出。\n\n承运商是 FastShip，运单号 TRACK-88001。',
+            bubbles: ['刚帮你查到了！你的键盘键帽套装昨天已发出。', '承运商是 FastShip，运单号 TRACK-88001。'],
             teamSummary: '🤝 本轮协作：司卷翻看了 2 份原文 · 驿使实时查了 Gmail（新入库 1 封）',
             teamSteps: [
               { round: 1, role: 'archivist', roleName: '司卷', tool: 'archivist_read_evidence', reason: '核对原始订单邮件里的商品明细与运单号', summary: '翻看 2 份原文', durationMs: 92 },
@@ -85,7 +85,7 @@ test('Secretary shows live first-round tool progress, multi-bubble replies, and 
 
   await page.goto('/')
   const textbox = page.getByRole('textbox', { name: '跟秘书说' })
-  await textbox.fill('我买的玩具啥时候能发货啊，帮我看看邮箱')
+  await textbox.fill('我买的键帽啥时候能发货啊，帮我看看邮箱')
   await page.getByRole('button', { name: '发送' }).click()
 
   // Live first-round progress shows immediately while /v1/desk/turn is still running.
@@ -97,8 +97,8 @@ test('Secretary shows live first-round tool progress, multi-bubble replies, and 
   releaseTurn!()
   const bubbles = page.locator('.sec-bubble')
   await expect(bubbles).toHaveCount(2)
-  await expect(bubbles.nth(0)).toContainText('刚帮你查到了！你的新玩具配件昨天已发出。')
-  await expect(bubbles.nth(1)).toContainText('承运商是 DHL，运单号 5093591156。')
+  await expect(bubbles.nth(0)).toContainText('刚帮你查到了！你的键盘键帽套装昨天已发出。')
+  await expect(bubbles.nth(1)).toContainText('承运商是 FastShip，运单号 TRACK-88001。')
 
   const summary = page.locator('.sec-team-summary')
   await expect(summary).toContainText('🤝 本轮协作：司卷翻看了 2 份原文 · 驿使实时查了 Gmail（新入库 1 封）')

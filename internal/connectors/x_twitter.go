@@ -927,16 +927,20 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			}
 			break
 		}
-		records := make([]Record, 0, len(page.Data))
+		type entry struct {
+			record   Record
+			streamID string // Empty for expanded originals.
+		}
+		records := make([]entry, 0, len(page.Data))
 		seen := map[string]bool{}
 		ids := make([]string, 0, len(page.Data))
-		var streamIDs []string
+		listed, lastID := 0, ""
 		partial := false
 		for _, t := range page.Data {
 			if cursor != nil && slices.Contains(cursor.Consumed, t.ID) {
 				continue
 			}
-			if len(streamIDs) >= remaining {
+			if listed >= remaining {
 				partial = true
 				break
 			}
@@ -959,27 +963,30 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 						seen[q.ID] = true
 						related := page.record(a, q, "reference")
 						related.ConversationID = r.ConversationID
-						records = append(records, related)
+						records = append(records, entry{record: related})
 					}
 				}
 			}
-			records = append(records, r)
-			streamIDs = append(streamIDs, t.ID)
+			records = append(records, entry{record: r, streamID: t.ID})
+			listed++
+			lastID = t.ID
 		}
-		listed := len(streamIDs)
-		for _, r := range records {
-			ids = append(ids, r.ID)
+		for _, item := range records {
+			ids = append(ids, item.record.ID)
 		}
 		known, err := store.ExistingExternalIDs(ctx, scope, "x", ids)
 		if err != nil {
 			return err
 		}
-		for i, r := range records {
-			p.Listed++
+		for _, item := range records {
+			r := item.record
+			if item.streamID != "" {
+				p.Listed++
+			}
 			if known[r.ID] {
 				p.Duplicates++
-				if cursor != nil {
-					cursor.Consumed = append(cursor.Consumed, streamIDs[i])
+				if cursor != nil && item.streamID != "" {
+					cursor.Consumed = append(cursor.Consumed, item.streamID)
 					cursor.Overlap++
 					// Three consecutive matches tolerate isolated re-likes and re-bookmarks.
 					if cursor.Overlap >= 3 {
@@ -993,8 +1000,8 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			if err != nil && !errors.Is(err, memory.ErrBlocked) {
 				return err
 			}
-			if cursor != nil {
-				cursor.Consumed = append(cursor.Consumed, streamIDs[i])
+			if cursor != nil && item.streamID != "" {
+				cursor.Consumed = append(cursor.Consumed, item.streamID)
 				cursor.Overlap = 0
 			}
 			if result.Duplicate || errors.Is(err, memory.ErrBlocked) {
@@ -1018,10 +1025,10 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			if remaining == 0 {
 				return nil
 			}
-		} else if a.SinceID != "" {
+		} else if a.SinceID != "" && listed > 0 {
 			// Timeline requests can return at least five posts. Resume below
 			// the last committed ID, never past an unseen post.
-			a.UntilID, a.Newest = streamIDs[listed-1], newest
+			a.UntilID, a.Newest = lastID, newest
 			if remaining == 0 {
 				return nil
 			}

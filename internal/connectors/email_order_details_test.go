@@ -45,8 +45,23 @@ func TestOrderDetailsSurviveShortPlainAlternativesAndLargeStylesheets(t *testing
 	}
 }
 
+func TestItemizedOrderTableReplacesBoilerplateReceipt(t *testing.T) {
+	plain := strings.Repeat("Thank you for your order. Sign in to view your receipt and track delivery. ", 5)
+	table := "<table>" + strings.Repeat("<tr><td>Replacement water filter cartridge</td><td>2</td><td>$19.90</td></tr>", 20) + "</table>"
+	raw := "Content-Type: multipart/alternative; boundary=parts\r\n\r\n" +
+		"--parts\r\nContent-Type: text/plain\r\n\r\n" + plain + "\r\n" +
+		"--parts\r\nContent-Type: text/html\r\n\r\n" + table + "\r\n--parts--\r\n"
+	em, _, err := ParseEmail([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(em.BodyText, "Replacement water filter cartridge 2 $19.90") {
+		t.Fatalf("missing order details: %.100s", em.BodyText)
+	}
+}
+
 func TestEmailAlternativesKeepSubstantialPlainTextAndIgnoreInvisiblePadding(t *testing.T) {
-	plain := strings.Repeat("商品与金额均已确认。", 25)
+	plain := strings.Repeat("商品与金额均已确认。", 80) + "完"
 	if got := chooseEmailBody(plain, strings.Repeat("promotions", 200)); got != plain {
 		t.Fatal("lost complete plain body")
 	}

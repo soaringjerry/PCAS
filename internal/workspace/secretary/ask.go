@@ -32,6 +32,8 @@ type Asking struct {
 	Use  contextbuilder.UseContext
 	// Sent are the memories that the turn showed, by their alias.
 	Sent map[string]workspace.Memory
+	// Clipped marks aliases shown only as shortened summaries.
+	Clipped map[string]bool
 	// Sources are the source excerpts and tool-read originals, by alias S*.
 	Sources map[string]workspace.DeskSourceItem
 	// Projects are the active projects shown to the turn, by alias P*.
@@ -119,7 +121,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 		picked, refs, groups := m.HeavyRead(ctx, st.Started.Add(limits.HeavyReader), HeavyTaskText(st.Text, st.This), st, "reader:prepare")
 		st.Use.Groups = groups
 		st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-		st.Input += AddRead(st.Sent, picked, st.Location, true)
+		st.Input += addRead(st.Sent, picked, st.Location, true, st.Clipped)
 	}
 	m.Prepared()
 	modelStarted := time.Now()
@@ -154,7 +156,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 			m.Reading(time.Since(readingStarted))
 			st.Use.Groups = groups
 			st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-			supplement := AddRead(st.Sent, picked, st.Location, false)
+			supplement := addRead(st.Sent, picked, st.Location, false, st.Clipped)
 			st.Input += supplement
 			addedMemory = supplement != ""
 		}

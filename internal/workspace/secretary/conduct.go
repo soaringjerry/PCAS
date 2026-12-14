@@ -63,8 +63,9 @@ type Conducting struct {
 	HasText, CheckOnly bool
 	Limits             Limits
 	// Recall searches memory for the context of the turn.
-	Recall Recall
-	Judge  EvidenceJudge
+	Recall   Recall
+	Judge    EvidenceJudge
+	CanJudge func() bool
 }
 
 // EvidenceJudge reviews only the dynamic aliases of this turn.
@@ -103,7 +104,11 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 	var asked Asked
 	var state *Asking
 	if failure == nil {
-		state, stage, failure = s.Input(ctx, in.Recall, in.Judge)
+		judge := in.Judge
+		if judge != nil && in.CanJudge != nil && !in.CanJudge() {
+			judge = nil
+		}
+		state, stage, failure = s.Input(ctx, in.Recall, judge)
 		if failure == nil {
 			var err error
 			asked, err = Ask(ctx, m, state, in.Limits)

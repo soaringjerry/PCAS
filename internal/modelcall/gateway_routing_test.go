@@ -226,3 +226,22 @@ func TestGatewayPreservesRoutineJobPurposeWithoutChangingInteractiveAudits(t *te
 		t.Fatal(paid, err)
 	}
 }
+
+func TestToolSupportFollowsSearchAndRoleRouting(t *testing.T) {
+	reg := newTestRoutingRegistry(t, false)
+	reg.Codex = &ai.Codex{}
+	reg.Config.Providers = []ai.Provider{{ID: "subscription", Protocol: "codex"}}
+	journal := &routingFakeJournal{}
+	gateway := New(reg, nil, nil, journal)
+	owner := memory.NewID()
+	if !gateway.SupportsTools(t.Context(), owner, "secretary", "balanced-default", true) {
+		t.Fatal("explicit HTTP provider should support tools")
+	}
+	if gateway.SupportsTools(t.Context(), owner, "secretary", "auto", true) {
+		t.Fatal("only Codex supports search in this pool")
+	}
+	journal.hint = RoleRoutingHint{RoleKey: "secretary", PreferredProvider: "subscription"}
+	if gateway.SupportsTools(t.Context(), owner, "secretary", "balanced-default", true) {
+		t.Fatal("role override selects Codex")
+	}
+}

@@ -20,6 +20,7 @@ type fakeModel struct {
 	checkErr  error
 	tierErr   error
 	emptyRead bool
+	picked    []workspace.Memory
 	log       []string
 	tiers     []string
 	inputs    []string
@@ -30,6 +31,9 @@ func (f *fakeModel) HeavyRead(_ context.Context, deadline time.Time, task string
 	f.log = append(f.log, stage)
 	if f.emptyRead {
 		return nil, nil, nil
+	}
+	if f.picked != nil {
+		return f.picked, nil, nil
 	}
 	return []workspace.Memory{{ID: "h-" + stage, Text: "读到的记忆", Trust: "confirmed"}}, []memory.Ref{{ID: "r", Version: 1}}, []string{"entity:x"}
 }

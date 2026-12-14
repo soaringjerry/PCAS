@@ -39,7 +39,8 @@ const recallQueryBytes = 4000
 // the input then gives the model: the agent, the settings, the items by
 // alias, the history, the memories, the sources, and the dependencies.
 type Context struct {
-	Judge             EvidenceJudge `json:"-"`
+	Judge             EvidenceJudge   `json:"-"`
+	Clipped           map[string]bool `json:"-"`
 	Documents         map[string]workspace.Doc
 	TargetItems       map[string]workspace.Item
 	ConversationID    string

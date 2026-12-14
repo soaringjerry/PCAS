@@ -149,7 +149,7 @@ func cleanEmailHTML(raw string) string {
 	return strings.Join(out, "\n")
 }
 
-// Prefer plain text unless it looks like a short link to the actual message.
+// Prefer plain text unless it looks like a stub or boilerplate receipt.
 // Count visible characters so tracking URLs and template whitespace do not win.
 func chooseEmailBody(plain, rich string) string {
 	plain = strings.TrimSpace(plain)
@@ -169,9 +169,10 @@ func chooseEmailBody(plain, rich string) string {
 		return n
 	}
 	n := visible(plain)
-	if n <= 180 {
+	if n <= 800 {
 		m := visible(rich)
-		if m >= 3*n && (m-n >= 200 || n <= 40 && m-n >= 40) {
+		stub := n <= 180 && m >= 3*n && (m-n >= 200 || n <= 40 && m-n >= 40)
+		if stub || m >= 2*n && m-n >= 240 {
 			return rich
 		}
 	}

@@ -124,12 +124,14 @@ export function XFeedSheet({ x, onClose }: Props) {
     const query = new URLSearchParams({ ...filter, limit: '20' })
     void api<ChannelSourcePage>(xPath + '/items?' + query, undefined, 'GET', { signal: controller.signal })
       .then((data) => {
-        if (!controller.signal.aborted) setPage((prev) => filter.cursor ? { ...data, items: [...(prev?.items ?? []), ...data.items] } : data)
+        if (!controller.signal.aborted) setPage((prev) => filter.cursor ? { ...data, items: [...(prev?.items ?? []), ...(data.items ?? [])] } : data)
       })
       .catch(() => { if (!controller.signal.aborted) setError('读取 X 内容失败，请重试') })
       .finally(() => { if (!controller.signal.aborted) setLoading(false) })
     return () => controller.abort()
   }, [filter])
+
+  const items = page?.items ?? []
 
   function load(account = filter.account, cursor = '') {
     setLoading(true)
@@ -152,18 +154,18 @@ export function XFeedSheet({ x, onClose }: Props) {
         </div>
         {error && <p className="form-error" role="alert">{error}</p>}
         {page && <div className="tiny muted">账号范围内共 {page.total} 条 · 已提炼 {page.extractedCount} 条</div>}
-        {page?.items.map((item) => <button key={item.id} type="button" className="in-email-row" onClick={() => setSource(item)}>
+        {items.map((item) => <button key={item.id} type="button" className="in-email-row" onClick={() => setSource(item)}>
           <div className="in-email-head">
             <strong className="in-email-subject">{item.title}</strong>
             <span className="tiny muted">{formatTimestamp(item.expressedAt, tz)}</span>
           </div>
           <p className="tiny muted in-email-excerpt">{item.excerpt}</p>
           <div className="in-email-meta">
-            <Tag tone="neutral">{item.externalId.startsWith('x:post:') ? '本人推文' : '参考资料'}</Tag>
+            <Tag tone="neutral">{(item.externalId ?? '').startsWith('x:post:') ? '本人推文' : '参考资料'}</Tag>
             {item.account && <span className="tiny muted">@{item.account}</span>}
           </div>
         </button>)}
-        {!loading && page?.items.length === 0 && <p className="small muted">暂无匹配的 X 内容。</p>}
+        {!loading && page && items.length === 0 && <p className="small muted">暂无匹配的 X 内容。</p>}
         {loading ? <Spinner /> : page?.next && <Button size="sm" onClick={() => load(filter.account, page.next)}>加载更多</Button>}
       </div>
     </SideSheet>

@@ -64,8 +64,9 @@ func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request works
 		in := unit.Conducting
 		in.Limits, in.Recall = Limits{Model: ModelTimeout, HeavyReader: reader.Budget, Total: TurnTimeout}, s.Recall
 		// Only tool-enabled turns can follow pointers to omitted originals.
-		if s.Stages != nil && s.Tools != nil && s.Tools.Store != nil && !in.CheckOnly && in.HasText {
+		if s.Stages != nil && !in.CheckOnly && in.HasText {
 			in.Judge = asker.judgeEvidence
+			in.CanJudge = asker.canUseTools
 		}
 		return Conduct(ctx, unit.Session, &asker, in)
 	}})

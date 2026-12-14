@@ -204,6 +204,7 @@ func RenderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 // Only aliases rendered for the answer may authorize actions or citations.
 // The review journal has its own references for the full candidate set.
 func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVTrace, shown *RenderedMemories, excerpts []memory.RecallExcerpt) ([]contextbuilder.Claim, int) {
+	c.Clipped = make(map[string]bool)
 	visible := make(map[string]bool, len(trace.Candidates))
 	for _, candidate := range trace.Candidates {
 		if trace.Fallback != "" || slices.Contains(trace.Keep, candidate.ID) {
@@ -255,6 +256,9 @@ func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVT
 			continue
 		}
 		fmt.Fprintln(out, candidate.Line)
+		if candidate.Clipped {
+			c.Clipped[id] = true
+		}
 		if open {
 			claims = append(claims, claim(id, shown.Sent[id]))
 		}

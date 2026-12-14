@@ -79,6 +79,17 @@ type Asker struct {
 	jev *contextbuilder.JEVTrace
 }
 
+func (m *Asker) canUseTools() bool {
+	if m.Tools == nil || m.Tools.Store == nil {
+		return false
+	}
+	agent := m.Store.Agent()
+	if oneOf(agent.Channel, "codex", "siwc", "manual") {
+		return false
+	}
+	return m.Calls == nil || m.Calls.SupportsTools(m.Request, m.Scope.OwnerID, "secretary", agent.ID, true)
+}
+
 func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contextbuilder.JEVTrace) contextbuilder.JEVTrace {
 	refs := make([]memory.Ref, len(trace.Candidates))
 	for i, candidate := range trace.Candidates {

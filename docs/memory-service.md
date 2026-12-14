@@ -181,9 +181,12 @@ These values are implemented in [Evidence Context](../internal/postgres/evidence
 The model must not treat an excerpt as the complete conversation.
 
 The secretary reads item snapshots, document versions, and access checks in batches during preparation.
+For ordinary text turns, the secretary checks whether the selected provider can use tools to follow evidence pointers.
+Without tool support, the secretary supplies bounded excerpts directly.
 The [JEV review](../internal/contextbuilder/jev.go) considers up to 16 dynamic candidates to limit the review input.
 It keeps up to six summaries and opens up to two originals. Stable rules and deadlines remain available.
 The secretary shares 1,400 characters across original excerpts and conversation windows to bound the initial answer context.
+If `reader:plan` selects a memory shortened by the 90-character summary limit, the secretary supplies its full text under the same alias.
 The secretary requests `selfcheck` for new evidence after drafting, risky actions, or actions with missing key information.
 
 Before a global identity lookup, PCAS checks the subject name against the original source.

@@ -304,15 +304,15 @@ func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall, j
 	if usestore.MemoryTier(ctx, "", "") == "" && !s.store.HasBusinessClock() &&
 		ctx.Value(intakestore.ActivityRankingKey{}) == nil && s.store.Models.EmbeddingID() != "eval-vector" {
 		ctx = intakestore.WithInteractiveRecall(ctx)
-		// The two local pcas-eval capture providers accept only the answer
-		// call. Check both identities so a real agent can use the same name.
-		if judge != nil && (c.Agent.ID == "eval" || c.Agent.ID == "v2-capture") {
-			if info, ok := s.store.Model(c.Agent.ID); ok && (info.Model == "synthetic-reflector" || info.Model == "v2-capture") {
-				judge = nil
-			}
-		}
-		c.Judge = judge
 	}
+	// The two local pcas-eval capture providers accept only the answer
+	// call. Check both identities so a real agent can use the same name.
+	if judge != nil && (c.Agent.ID == "eval" || c.Agent.ID == "v2-capture") {
+		if info, ok := s.store.Model(c.Agent.ID); ok && (info.Model == "synthetic-reflector" || info.Model == "v2-capture") {
+			judge = nil
+		}
+	}
+	c.Judge = judge
 	prompt, sent, err := t.input.compose(ctx, s.req, c, recall)
 	if err != nil {
 		return nil, "context", err
@@ -321,7 +321,7 @@ func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall, j
 	if err := s.store.checkSecretaryUseContextTx(ctx, s.tx, s.scope, *c); err != nil {
 		return nil, "verify", err
 	}
-	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Sources: c.Sources, Projects: c.Projects, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
+	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Clipped: c.Clipped, Sources: c.Sources, Projects: c.Projects, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
 	if item, ok := c.Aliases["THIS"]; ok {
 		state.This = &item
 	}

@@ -202,7 +202,7 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 		}
 	}
 	p, err := m.Sync(t.Context(), scope, s, "", "all", 0)
-	if err != nil || p.Imported != 5 || p.Duplicates != 6 || p.Failed != 0 {
+	if err != nil || p.Listed != 10 || p.Imported != 5 || p.Duplicates != 6 || p.Failed != 0 {
 		t.Fatalf("%+v %v", p, err)
 	}
 	for i, key := range []string{"x:reference:7:2", "x:post:9", "x:retweet:7:8", "x:bookmark:7:4", "x:like:7:4"} {

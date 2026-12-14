@@ -136,24 +136,31 @@ func HeavyTaskText(text string, this *workspace.Item) string {
 // already showed it, and returns the lines that are added to the model input.
 // withTrust is true for the reading before the answer.
 func AddRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool) string {
+	return addRead(sent, picked, loc, withTrust, nil)
+}
+
+func addRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool, clipped map[string]bool) string {
 	var out strings.Builder
 	for _, m := range picked {
-		exists := false
-		for _, old := range sent {
+		alias := ""
+		for id, old := range sent {
 			if old.ID == m.ID {
-				exists = true
+				alias = id
 				break
 			}
 		}
-		if exists {
+		if alias == "" {
+			alias = contextbuilder.NextAlias("M", sent)
+			sent[alias] = m
+		} else if !clipped[alias] {
 			continue
-		}
-		alias := contextbuilder.NextAlias("M", sent)
-		sent[alias] = m
-		if withTrust {
-			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
 		} else {
-			fmt.Fprintf(&out, "\n重读补充 [%s] %s\n", alias, m.Text)
+			delete(clipped, alias)
+		}
+		if withTrust {
+			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, HideIdentifiers(m.Text+contextbuilder.MemorySuffix(m, loc)))
+		} else {
+			fmt.Fprintf(&out, "\n重读补充 [%s] %s\n", alias, HideIdentifiers(m.Text))
 		}
 	}
 	return out.String()

@@ -166,6 +166,10 @@ Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` wi
 - **Multi-Model Pool, OpenRouter Full-Platform Hub, Managed ASR, Multi-Search Pool & Automatic Router**: [router.go](../internal/ai/router.go), [openrouter.go](../internal/ai/openrouter.go), [transcription.go](../internal/ai/transcription.go), [search_provider.go](../internal/ai/search_provider.go), [search_tool.go](../internal/ai/search_tool.go), `/v1/models/openrouter{,/catalog}`, `/v1/models/transcription{,/test}`, `/v1/models/pool{,/{id}/test}`, `/v1/models/routing{,/preview}`, and `/v1/models/search{,/providers,/providers/{id},/providers/{id}/test,/test}` manage a shared OpenRouter master key with live USD credit check and 3-modality live catalog (chat/vision/reasoning, embeddings including `:free`, and ASR), managed audio transcription (native OpenRouter JSON `input_audio` defaulting to `qwen/qwen-audio-3.1-asr-flash` with `ffmpeg` WAV fallback, plus OpenAI/Groq/SiliconFlow/local multipart), 22 curated LLM presets, 11 embedding presets (all priced in USD `$`), live provider connectivity probes, multiple simultaneous external web search providers wired via native `web_search` tool calling into all HTTP models, per-role/shop tiers, 24-hour cache stickiness, and daily budget-utilization auto-downgrade.
 - **Unified Inputs & Drawers UI**: External inputs at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)) are organized into clean channel status cards with single-purpose drawers (`GmailSettingsSheet`, `GmailInboxSheet`, `CalendarDrawer`, `SensorsDrawer` with live active arrival suggestions & dismiss, and `ConnectorModal`), inline per-connector connectivity testing (`测试连通`), and a shared global file import drawer (`ImportCenterTab`) opened from Library, Inputs, and `⌘K`. Voice memos record directly inside the Secretary composer (`useVoiceMemo`) and post to `POST /v1/workspace/transcribe` → `voice.Transcriber` → `modelcall.Gateway.CallTranscription`. Legacy `/inputs?tab=*` query parameters redirect cleanly via [canonical.ts](../web/src/routes/canonical.ts); all OpenRouter, model, ASR, embedding, routing, and web search settings live solely at `/settings?tab=models` ([ModelsRoutingHub](../web/src/components/settings/ModelsRoutingHub.tsx)).
 
+To retain itemized receipts, Gmail and email imports compare visible characters after excluding URLs and whitespace.
+For plain text up to 800 characters, PCAS selects HTML if it has twice as many characters and at least 240 more.
+Shorter stubs can also qualify under the [short message rule](../internal/connectors/email.go).
+
 ## 9 Derived Summaries and Activity
 
 `POST /v1/memory/summary` returns an extractive summary with dependencies, coverage gaps, and cache state.
@@ -191,6 +195,8 @@ Select the streams in External Inputs. PCAS never posts, replies, likes, or chan
 The service checks connected accounts every 30 minutes. The owner can also start a sync.
 The default limit is 100 timeline or reaction entries per stream and account. The configurable range is 1 to 1,000.
 This limit bounds each sync. Progress reports listed records, imports, duplicates, failures, and deferrals.
+Only stream entries count toward the limit, listed total, and cursor position.
+Expanded originals count separately as imports or duplicates.
 The API does not provide a count of all remaining entries.
 
 PCAS resumes an incomplete incremental timeline before it advances the newest post ID.

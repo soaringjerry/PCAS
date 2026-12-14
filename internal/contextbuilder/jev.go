@@ -31,9 +31,10 @@ func HideIdentifiers(text string) string {
 // JEVCandidate carries a server-side permission reference. Only the alias
 // and single-line description enter the model input or the training record.
 type JEVCandidate struct {
-	ID   string     `json:"id"`
-	Line string     `json:"line"`
-	Ref  memory.Ref `json:"-"`
+	ID      string     `json:"id"`
+	Line    string     `json:"line"`
+	Ref     memory.Ref `json:"-"`
+	Clipped bool       `json:"-"`
 }
 
 // JEVTrace separates validated decisions from failed or skipped judgments.
@@ -76,7 +77,10 @@ func NewJEVTrace(query string, claims []Claim, sent map[string]workspace.Memory,
 			date = at.In(loc).Format(time.DateOnly)
 		}
 		line := fmt.Sprintf("%s | %s | %s | %s", id, date, jevClip(jevLine(tag), 24), jevLine(summary))
-		t.Candidates = append(t.Candidates, JEVCandidate{ID: id, Line: jevClip(line, 90), Ref: ref})
+		const limit = 90
+		t.Candidates = append(t.Candidates, JEVCandidate{
+			ID: id, Line: jevClip(line, limit), Ref: ref, Clipped: utf8.RuneCountInString(line) > limit,
+		})
 	}
 	for i := 0; i < max(len(claims), len(excerpts)) && len(t.Candidates) < jevCandidates; i++ {
 		if i < len(claims) {

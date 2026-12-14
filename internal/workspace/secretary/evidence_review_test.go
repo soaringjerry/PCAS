@@ -16,6 +16,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 type reviewUnit struct {
@@ -152,6 +153,56 @@ func TestOfflineEvidenceFitsTheSameOriginalTextBudget(t *testing.T) {
 	input, _, _ := u.compose(t, workspace.DeskTurnRequest{Text: "账单"}, nil)
 	if len(u.opened) != 1 || !strings.Contains(input, "广告正文") || strings.Count(input, "款") != 600 || strings.Count(input, "证") != 795 {
 		t.Fatal(input)
+	}
+}
+
+func TestCodexUsesBoundedExcerptsWithoutEvidencePointers(t *testing.T) {
+	f := &fakeAsk{}
+	a := asker(f)
+	a.Tools = &teamtools.Dependencies{Store: struct{ teamtools.Store }{}}
+	reg := &ai.Registry{Codex: &ai.Codex{}, Config: ai.Configuration{
+		Providers: []ai.Provider{{ID: "secretary", Protocol: "codex"}},
+	}}
+	a.Calls = modelcall.New(reg, nil, nil, nil)
+	s := session(`{"reply":"好"}`)
+	conduct(s, Conducting{HasText: true, Judge: a.judgeEvidence, CanJudge: a.canUseTools})
+	u := reviewFixture()
+	input, _, _ := u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, s.judge)
+	if len(f.calls) != 0 || len(u.opened) != 1 || strings.Count(input, "款") != 600 || strings.Count(input, "证") != 795 {
+		t.Fatal(f.calls, u.opened, input)
+	}
+}
+
+func TestEvidenceReviewMarksOnlyShortenedMemoryAliases(t *testing.T) {
+	u := reviewFixture()
+	u.memories[0].Text = "账单\n编号 0f8fad5b-d9cb-469f-a165-70867728950e"
+	long := recalled("details", strings.Repeat("商品", 50)+"合计")
+	u.use = contextbuilder.UseContext{Ready: true, Supplemental: []workspace.Memory{u.memories[0], long}}
+	a := asker(&fakeAsk{answer: `{"keep":["M1","M2"],"open":[],"reason":"核对明细"}`})
+	input, c, sent := u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, a.judgeEvidence)
+	if len(c.Clipped) != 1 || !c.Clipped["M2"] || sent["M2"].ID != long.ID || strings.Contains(input, long.Text) {
+		t.Fatal(c.Clipped, sent, input)
+	}
+}
+
+func TestReaderPlanExpandsClippedMemoryOnceUnderItsAliasForSelfcheck(t *testing.T) {
+	u := reviewFixture()
+	long := recalled("details", strings.Repeat("商品", 50)+"合计 120 元")
+	u.use = contextbuilder.UseContext{Ready: true, Supplemental: []workspace.Memory{u.memories[0], long}}
+	a := asker(&fakeAsk{answer: `{"keep":["M1","M2"],"open":[],"reason":"核对明细"}`})
+	input, c, sent := u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, a.judgeEvidence)
+	st := asking(c.Tier, true)
+	st.Input, st.Sent, st.Clipped, st.Use = input, sent, c.Clipped, c.Use
+	m := &fakeModel{text: `{"reply":"查到明细","memoryPlan":{"depth":"heavy"}}`, picked: []workspace.Memory{u.memories[0], long, long}}
+	got, err := Ask(t.Context(), m, st, limits)
+	if err != nil || !got.Checked || strings.Join(m.log, ",") != "prepared,generate,reader:plan,check" {
+		t.Fatal(err, got, m.log)
+	}
+	if len(st.Sent) != 2 || st.Sent["M2"].ID != long.ID || st.Clipped["M2"] {
+		t.Fatal(st.Sent, st.Clipped)
+	}
+	if strings.Contains(m.inputs[0], long.Text) || m.inputs[1] != input+"\n重读补充 [M2] "+long.Text+"\n" {
+		t.Fatal(m.inputs)
 	}
 }
 

@@ -9,6 +9,10 @@ export const streamNames: Record<string, string> = {
   posts: '推文与回复', bookmarks: '收藏', likes: '点赞', identity: '账号验证', token: '授权刷新',
 }
 
+function normalizeXStatus(status: XStatus | null | undefined): XStatus | null {
+  return status ? { ...status, accounts: Array.isArray(status.accounts) ? status.accounts : [] } : null
+}
+
 export function useXConnection() {
   const [status, setStatus] = useState<XStatus | null>(null)
   const [busy, setBusy] = useState(false)
@@ -20,7 +24,7 @@ export function useXConnection() {
   useEffect(() => {
     let active = true
     api<XStatus>(xPath + '/status').then((v) => {
-      if (active && Array.isArray(v?.accounts)) setStatus(v)
+      if (active) setStatus(normalizeXStatus(v))
     }).catch(() => { if (active) setSummary('无法读取 X 连接状态') })
     return () => { active = false }
   }, [])
@@ -65,7 +69,7 @@ export function useXConnection() {
   }
 
   const save = (patch: Record<string, string | number | boolean>) => run(async () => {
-    setStatus(await api<XStatus>(xPath + '/config', patch, 'PUT'))
+    setStatus(normalizeXStatus(await api<XStatus>(xPath + '/config', patch, 'PUT')))
     toast.show('已保存 X 配置')
   })
   const authorize = () => run(async () => {
@@ -74,15 +78,15 @@ export function useXConnection() {
   })
   const disconnect = (account: string) => run(async () => {
     const query = account ? '?account=' + encodeURIComponent(account) : ''
-    setStatus(await api<XStatus>(xPath + '/connection' + query, undefined, 'DELETE'))
+    setStatus(normalizeXStatus(await api<XStatus>(xPath + '/connection' + query, undefined, 'DELETE')))
     toast.show('已断开 X 连接，已入库内容保留')
   })
   const test = (account: string) => run(async () => {
     try {
       const v = await api<{ username: string; latencyMs: number; streams: string[] }>(xPath + '/test', { account })
-      setSummary(`@${v.username} 连接正常 · ${v.latencyMs} ms · ${v.streams.map((s) => streamNames[s]).join('、')}`)
+      setSummary(`@${v.username} 连接正常 · ${v.latencyMs} ms · ${(v.streams ?? []).map((s) => streamNames[s]).join('、')}`)
     } finally {
-      setStatus(await api<XStatus>(xPath + '/status'))
+      setStatus(normalizeXStatus(await api<XStatus>(xPath + '/status')))
     }
   })
   const sync = (account = '') => run(async () => {
@@ -94,7 +98,7 @@ export function useXConnection() {
         (p.deferred ? ` · ${p.deferred} 项限流，稍后重试` : '') + (p.failed ? ` · ${p.failed} 项失败` : ''))
     } finally {
       setSyncing(false)
-      setStatus(await api<XStatus>(xPath + '/status'))
+      setStatus(normalizeXStatus(await api<XStatus>(xPath + '/status')))
     }
   })
   return { status, busy, summary, save, authorize, disconnect, test, sync }

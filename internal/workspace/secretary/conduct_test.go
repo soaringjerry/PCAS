@@ -15,6 +15,7 @@ type fakeSession struct {
 	*fakeModel
 	*fakeTurn
 	contextErr, inputErr, targetErr error
+	judge                           EvidenceJudge
 	calls                           []string
 }
 
@@ -24,7 +25,8 @@ func session(text string) *fakeSession {
 func (f *fakeSession) Context(context.Context) (View, error) {
 	return View{Agent: "虚构秘书", Aliases: map[string]workspace.Item{}}, f.contextErr
 }
-func (f *fakeSession) Input(_ context.Context, _ Recall, _ EvidenceJudge) (*Asking, string, error) {
+func (f *fakeSession) Input(_ context.Context, _ Recall, judge EvidenceJudge) (*Asking, string, error) {
+	f.judge = judge
 	if f.inputErr != nil {
 		return nil, "verify", f.inputErr
 	}

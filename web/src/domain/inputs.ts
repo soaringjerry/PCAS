@@ -234,7 +234,18 @@ export interface ProviderTestResult {
   error?: string
 }
 
-export interface GoogleAccountSummary {
+interface GmailBackfillProgress {
+  fullBackfill?: boolean
+  backfillPageToken?: string
+  backfillCompletedAt?: string
+  backfillListed?: number
+  backfillImported?: number
+  backfillDuplicates?: number
+  backfillFilteredNoise?: number
+  backfillFailed?: number
+}
+
+export interface GoogleAccountSummary extends GmailBackfillProgress {
   email: string
   connected: boolean
   primary: boolean
@@ -249,7 +260,7 @@ export interface GoogleAccountSummary {
   lastError?: string
 }
 
-export interface GoogleStatusView {
+export interface GoogleStatusView extends GmailBackfillProgress {
   configured: boolean
   envConfigured: boolean
   clientId?: string
@@ -318,6 +329,8 @@ export interface SyncedEmailBrief {
 }
 
 export interface GoogleSyncResponse {
+  backfill?: boolean
+  filteredNoise?: number
   account?: string
   fetched: number
   listed?: number

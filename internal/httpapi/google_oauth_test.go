@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -39,12 +40,21 @@ func (s *stubGoogleSources) GetSource(context.Context, memory.Scope, memory.ID, 
 	return memory.SourceResult{}, memory.ErrNotFound
 }
 
+// Exercise the Gmail HTTP contract in process without a TCP listener.
+type gmailTransport http.HandlerFunc
+
+func (f gmailTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	w := httptest.NewRecorder()
+	f(w, r)
+	return w.Result(), nil
+}
+
 func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 	t.Setenv("PCAS_GOOGLE_CLIENT_ID", "")
 	t.Setenv("PCAS_GOOGLE_CLIENT_SECRET", "")
 
 	bodyB64 := base64.RawURLEncoding.EncodeToString([]byte("Please submit STAT202 Assignment 2 within 5 days (1500 words)."))
-	mockGoogle := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	mockGoogle := gmailTransport(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/token":
 			_ = json.NewEncoder(w).Encode(map[string]any{
@@ -68,7 +78,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 					"headers": []map[string]string{
 						{"name": "Subject", "value": "STAT202 Assignment 2 due in 5 days"},
 						{"name": "From", "value": "lecturer@uni.edu"},
-						{"name": "Date", "value": "Mon, 07 Dec 2026 08:00:00 +0000"},
+						{"name": "Date", "value": time.Now().UTC().Format(time.RFC1123Z)},
 					},
 					"body": map[string]string{"data": bodyB64},
 				},
@@ -78,16 +88,13 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 		default:
 			http.NotFound(w, r)
 		}
-	}))
-	defer mockGoogle.Close()
+	})
 
 	mgr := connectors.NewGoogleGmailManager(filepath.Join(t.TempDir(), "google-oauth.json"))
-	mgr.AuthURL = mockGoogle.URL + "/auth"
-	mgr.TokenURL = mockGoogle.URL + "/token"
-	mgr.RevokeURL = mockGoogle.URL + "/revoke"
-	mgr.UserInfoURL = mockGoogle.URL + "/userinfo"
-	mgr.GmailBase = mockGoogle.URL
-	mgr.CalBase = mockGoogle.URL
+	mgr.HTTP.Transport = mockGoogle
+	mgr.TokenURL = "https://google.test/token"
+	mgr.RevokeURL = "https://google.test/revoke"
+	mgr.UserInfoURL = "https://google.test/userinfo"
 
 	ownerID := memory.NewID()
 	creds, err := LoadCredentials("test-secret-token-1234567890123456", ownerID, "")

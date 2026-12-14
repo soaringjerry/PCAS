@@ -145,6 +145,39 @@ PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorizati
   - `DELETE /v1/connectors/google/connection` — revokes Google tokens via `application/x-www-form-urlencoded` POST body (`?email=...` disconnects one account and promotes remaining accounts cleanly; omitted disconnects all) without affecting previously imported memories.
 - **Background Auto-Sync, On-Demand Read-Only Chat Check & Library Grouping**: `RunGoogleAutoSync` runs inside `pcas serve` to sync due connected accounts automatically when `autoSync` is enabled. During interactive Secretary turns, `scout_check_gmail` ([scout.go](../internal/workspace/teamtools/scout.go)) checks local synced emails first and can execute a bounded read-only live Gmail API fetch (`≤15s`, `≤20` messages) on demand (`sync_now=true` or zero local hits), auto-ingesting new messages into canonical `sources` so `archivist_read_evidence` can inspect full order/tracking bodies immediately without ever sending or modifying email. In `/library?tab=sources`, synced Gmail messages (`gmail`), imported emails (`email-import`), and connector streams (`connection:<id>`) are grouped cleanly by channel rather than flooding standalone document rows.
 
+### Read-only Gmail history
+
+In **同步设置**, enable **全量历史补捞（含账单、续费与合作邮件）** for one account.
+Alternatively, send `{"fullBackfill":true}` to the configuration route or `{"backfill":true}` to the sync route.
+The sync request also starts one batch immediately. Omit `account` to select the primary mailbox.
+Re-enabling the option or sending `resetBackfill: true` restarts the sweep and clears its counters. Existing sources remain available.
+
+The sweep uses `-in:spam -in:trash` across all Gmail categories and archives.
+Each batch saves the account's `backfillPageToken` and totals together in `google-oauth.json`.
+With automatic sync enabled, each continuation checks up to 100 recent messages first to leave time for history.
+Otherwise, select **继续补捞**. An interrupted batch retains its previous cursor.
+An empty final cursor sets `backfillCompletedAt`. The default incremental query is `newer_than:30d -in:spam -in:trash`, including for accounts with the old default.
+
+[Email classification](../internal/connectors/email_classify.go) protects billing, renewal, quota, security, reply, academic and partnership messages.
+With full backfill enabled, PCAS filters other bulk promotions using Gmail categories and list headers.
+Status reports scanned messages as imports, duplicates (including folded CI alerts), filtered noise and failures (including blocked imports).
+Completion marks the end of the scan. Check `backfillFailed` for gaps.
+Mail older than 30 days at ingestion retains facts, relationships and future deadlines without creating retroactive tasks, ideas or assignment projects.
+
+### Separate Gmail sender for Butler
+
+The [sender](../internal/connectors/google_sender.go) uses its own OAuth client configuration, PKCE state, and `google-sender-oauth.json` file (mode `0600`).
+The file stays beside `google-oauth.json`. Read-only Gmail sync cannot supply the sender token.
+
+1. Read `GET /v1/connectors/google-sender/status`. Register its `redirectUri` with the sender OAuth client.
+2. Send `clientId` and `clientSecret` to `PUT /v1/connectors/google-sender/config` as JSON.
+3. Call `POST /v1/connectors/google-sender/auth-url`. Open the returned `authUrl` in the same browser.
+4. Grant only `userinfo.email` and `gmail.send`. The `GET .../callback` endpoint checks the single-use state and browser cookie.
+5. Review each outgoing message before approval. Use `POST .../disconnect` to remove local sender tokens.
+
+The sender uses the connected account. It sends a Gmail thread ID only for a matching source account.
+New imports preserve RFC message IDs and references. Older imports can lack those headers.
+
 ## 7 Telegram Super-Bot (0-Token Commands, Rich HTML/Quotes, Inline Workbench & Multimodal Drop)
 
 The private Telegram companion bot ([poller.go](../internal/telegram/poller.go), [commands.go](../internal/telegram/commands.go), [format.go](../internal/telegram/format.go), [api.go](../internal/telegram/api.go), [tghtml](../internal/telegram/tghtml/tghtml.go), and [notify/telegram.go](../internal/notify/telegram.go)) automatically registers a native Telegram slash command menu (`setMyCommands`) and sends live `typing` chat-action heartbeats while transcribing or reasoning:
@@ -154,6 +187,18 @@ The private Telegram companion bot ([poller.go](../internal/telegram/poller.go),
 - **Native Threading & Partial Quote Context (`reply_parameters` + `TextQuote`)**: Outbound replies thread directly onto the user's message via `reply_parameters` (`allow_sending_without_reply: true`); inbound swipe-replies prioritize Telegram Replies 2.0 highlighted partial quotes (`message.quote`) over the full replied message while preserving forwarded-message (`forward_origin`) provenance.
 - **0-Token Instant Commands & In-Place Interactive Cards**: `/start`, `/help`, `/today`, `/inbox`, `/todo <title>`, `/idea <text>`, `/cal` (date-grouped with time ranges), `/mem <query>` (localized nature tags), `/runs` (Chinese status badges + expandable output previews), `/status` (itemized USD `$` budget breakdown & cache savings), and `/new`. Inline buttons (`✓ 完成`, `+1天`, `✓ 采纳建议`, dashboard tabs) edit cards in place (`editMessageText`, treating `message is not modified` as a clean no-op) without cluttering the chat or spending LLM tokens.
 - **Notifications & Direct File Drop**: Reminder and deputy-result pushes render rich HTML quote cards with public-URL inline link buttons; native Telegram Location pins trigger 0-LLM geofence check-ins (`RecordSignal`); dropped `.ics` calendar files import into Conflict Radar and `.eml` files ingest into canonical memory + assignment Studio detection; consumed Undo/Option buttons are automatically cleared.
+
+### Butler approval cards
+
+Only the configured private chat can act on a card.
+Select **修改草稿** and reply to the bot's prompt with the complete replacement body.
+Start a reply with `修改要求：` to request a rewrite. The worker prepares a new version under the same budget.
+While the rewrite waits, approval is disabled. Each edit invalidates earlier buttons.
+Select **批准发送** on the current version to submit one reply. Connecting the sender alone sends nothing.
+For an uncertain submission, check Gmail Sent before taking further action.
+
+Bill cards offer **建待办跟进**, **已处理**, and **忽略**. Butler never opens checkout links, submits payment forms, or pays bills.
+See [Butler actions](memory-service.md#butler-actions) for API fields and patrol limits.
 
 ## 8 Phase 5 Native Adapters, Companion Signals, and Routing
 

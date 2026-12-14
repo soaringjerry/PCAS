@@ -21,6 +21,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 )
 
 // VoiceTranscriber routes web voice-memo audio through the unified model gateway.
@@ -29,18 +30,21 @@ type VoiceTranscriber interface {
 }
 
 type Options struct {
-	Continuity  memory.Continuity
-	Connectors  connectors.API
-	Google      *connectors.GoogleGmailManager
-	Attachments memory.Attachments
-	Writer      memory.Writer
-	Workspace   workspace.API
-	Voice       VoiceTranscriber
-	Editor      memory.Editor
-	Activity    memory.Activity
-	Models      *ai.Registry
-	WebDir      string
-	PublicURL   string
+	GoogleSender *connectors.GoogleSenderManager
+	Butler       butler.Review
+	Patrol       butler.Patrol
+	Continuity   memory.Continuity
+	Connectors   connectors.API
+	Google       *connectors.GoogleGmailManager
+	Attachments  memory.Attachments
+	Writer       memory.Writer
+	Workspace    workspace.API
+	Voice        VoiceTranscriber
+	Editor       memory.Editor
+	Activity     memory.Activity
+	Models       *ai.Registry
+	WebDir       string
+	PublicURL    string
 }
 
 func (s *Server) workspaceRoutes(mux *http.ServeMux) {

@@ -54,6 +54,10 @@ func AnalyzeEmailForStudio(em ParsedEmail, now time.Time) StudioProposal {
 	if now.IsZero() {
 		now = time.Now().UTC()
 	}
+	if HistoricalEmail(em.Date, now) {
+		// Extraction still records dates. Do not revive old assignments here.
+		return StudioProposal{}
+	}
 	combined := em.Subject + "\n" + em.BodyText
 	out := StudioProposal{
 		Materials: append([]string{}, em.Attachments...),

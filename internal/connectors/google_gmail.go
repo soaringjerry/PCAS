@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,7 +24,9 @@ import (
 )
 
 const (
-	DefaultGmailQuery               = "newer_than:30d -category:promotions -category:social"
+	FullBackfillGmailQuery          = "-in:spam -in:trash"
+	DefaultGmailQuery               = "newer_than:30d " + FullBackfillGmailQuery
+	legacyGmailQuery                = "newer_than:30d -category:promotions -category:social"
 	DefaultGmailMaxResults          = 100
 	MaxGmailMaxResults              = 1000
 	DefaultGmailSyncIntervalMinutes = 15
@@ -48,7 +51,8 @@ var (
 	ErrGoogleInvalidState  = errors.New("google_invalid_oauth_state")
 	ErrGoogleSyncRunning   = errors.New("google_sync_already_running")
 
-	reReplyPrefix = regexp.MustCompile(`(?i)^\s*((re|fwd?|aw|sv|回复|答复|转发)\s*[:：]\s*)+`)
+	gmailCategoryExclusion = regexp.MustCompile(`(?i)(^|\s)-category:(promotions|social)\b`)
+	reReplyPrefix          = regexp.MustCompile(`(?i)^\s*((re|fwd?|aw|sv|回复|答复|转发)\s*[:：]\s*)+`)
 )
 
 // GoogleSettingsPath returns the server-side 0600 file path storing Google OAuth
@@ -64,8 +68,25 @@ func GoogleSettingsPath() string {
 	return filepath.Join(filepath.Dir(p), "google-oauth.json")
 }
 
+// GmailBackfill belongs to one mailbox. Only a completed sync batch
+// can advance the cursor and its counters together.
+type GmailBackfill struct {
+	BackfillPageToken     string `json:"backfillPageToken"`
+	BackfillCompletedAt   string `json:"backfillCompletedAt"`
+	BackfillListed        int    `json:"backfillListed"`
+	BackfillImported      int    `json:"backfillImported"`
+	BackfillDuplicates    int    `json:"backfillDuplicates"`
+	BackfillFilteredNoise int    `json:"backfillFilteredNoise"`
+	BackfillFailed        int    `json:"backfillFailed"`
+}
+
 // GoogleConfigInput updates OAuth client credentials and Gmail sync preferences.
 type GoogleConfigInput struct {
+	// Progress fields are read-only if a client sends a status snapshot back.
+	GmailBackfill
+	Account             string   `json:"account,omitempty"`
+	FullBackfill        *bool    `json:"fullBackfill,omitempty"`
+	ResetBackfill       bool     `json:"resetBackfill,omitempty"`
 	ClientID            string   `json:"clientId"`
 	ClientSecret        string   `json:"clientSecret,omitempty"`
 	GmailQuery          string   `json:"gmailQuery,omitempty"`
@@ -80,6 +101,8 @@ type GoogleConfigInput struct {
 
 // GoogleAccountSummary is a secret-free per-account summary returned in GoogleStatusView.
 type GoogleAccountSummary struct {
+	GmailBackfill
+	FullBackfill       bool     `json:"fullBackfill"`
 	Email              string   `json:"email"`
 	Connected          bool     `json:"connected"`
 	Primary            bool     `json:"primary"`
@@ -96,6 +119,8 @@ type GoogleAccountSummary struct {
 
 // GoogleStatusView is the safe, secret-free view returned to the UI.
 type GoogleStatusView struct {
+	GmailBackfill
+	FullBackfill        bool                   `json:"fullBackfill"`
 	Configured          bool                   `json:"configured"`
 	EnvConfigured       bool                   `json:"envConfigured"`
 	ClientID            string                 `json:"clientId,omitempty"`
@@ -125,12 +150,16 @@ type GoogleStatusView struct {
 
 // GoogleSyncStats holds observability counters persisted after each Gmail sync.
 type GoogleSyncStats struct {
-	Fetched    int
-	Imported   int
-	Duplicates int
-	Failed     int
-	DurationMs int64
-	Error      string
+	// A nil checkpoint identifies an incremental sync.
+	Backfill      *GmailBackfill
+	NextPageToken string
+	FilteredNoise int
+	Fetched       int
+	Imported      int
+	Duplicates    int
+	Failed        int
+	DurationMs    int64
+	Error         string
 }
 
 // GmailSyncProgress represents live in-flight progress of a Gmail sync.
@@ -164,6 +193,8 @@ type GoogleAuthOptions struct {
 }
 
 type GoogleAccount struct {
+	GmailBackfill
+	FullBackfill        bool      `json:"fullBackfill"`
 	Email               string    `json:"email,omitempty"`
 	AccessToken         string    `json:"access_token,omitempty"`
 	RefreshToken        string    `json:"refresh_token,omitempty"`
@@ -189,6 +220,25 @@ type GoogleAccount struct {
 
 func (a GoogleAccount) isConnected() bool {
 	return a.RefreshToken != "" || (a.AccessToken != "" && time.Now().Before(a.ExpiresAt))
+}
+
+// IncrementalQuery upgrades the previous default already saved by OAuth.
+// Keep custom searches, removing category exclusions for opted-in mailboxes.
+func (a GoogleAccount) IncrementalQuery(query string) string {
+	if strings.TrimSpace(query) == "" {
+		query = a.GmailQuery
+	}
+	query = strings.TrimSpace(query)
+	if query == "" || query == legacyGmailQuery {
+		return DefaultGmailQuery
+	}
+	if a.FullBackfill {
+		query = strings.TrimSpace(gmailCategoryExclusion.ReplaceAllString(query, "$1"))
+		if query == "" {
+			return DefaultGmailQuery
+		}
+	}
+	return query
 }
 
 func (a GoogleAccount) EffectiveMaxResults() int {
@@ -373,10 +423,14 @@ func (m *GoogleGmailManager) readFileLocked() (googleOAuthFile, error) {
 }
 
 func (m *GoogleGmailManager) writeFileLocked(f googleOAuthFile) error {
-	if m.Path == "" {
+	return writeGoogleCredentials(m.Path, f)
+}
+
+func writeGoogleCredentials(path string, f any) error {
+	if path == "" {
 		return errors.New("google_oauth_path_unset")
 	}
-	dir := filepath.Dir(m.Path)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
@@ -409,7 +463,7 @@ func (m *GoogleGmailManager) writeFileLocked(f googleOAuthFile) error {
 		_ = os.Remove(tmpName)
 		return err
 	}
-	return os.Rename(tmpName, m.Path)
+	return os.Rename(tmpName, path)
 }
 
 func (m *GoogleGmailManager) resolveCredentialsLocked(f googleOAuthFile) (clientID, clientSecret string, fromEnv bool) {
@@ -435,6 +489,8 @@ func accountSummary(a GoogleAccount, primary bool) GoogleAccountSummary {
 		nextAt = a.NextSyncAt.UTC().Format(time.RFC3339)
 	}
 	return GoogleAccountSummary{
+		FullBackfill:       a.FullBackfill,
+		GmailBackfill:      a.GmailBackfill,
 		Email:              a.Email,
 		Connected:          a.isConnected(),
 		Primary:            primary,
@@ -453,10 +509,6 @@ func accountSummary(a GoogleAccount, primary bool) GoogleAccountSummary {
 func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, redirectURI string) GoogleStatusView {
 	cid, sec, fromEnv := m.resolveCredentialsLocked(f)
 	acc := f.Accounts[ownerID]
-	query := strings.TrimSpace(acc.GmailQuery)
-	if query == "" {
-		query = DefaultGmailQuery
-	}
 	connected := acc.isConnected()
 	var accounts []GoogleAccountSummary
 	if connected || acc.Email != "" {
@@ -475,6 +527,8 @@ func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, r
 		nextSyncAt = acc.NextSyncAt.UTC().Format(time.RFC3339)
 	}
 	return GoogleStatusView{
+		FullBackfill:        acc.FullBackfill,
+		GmailBackfill:       acc.GmailBackfill,
 		Configured:          cid != "" && sec != "",
 		EnvConfigured:       fromEnv,
 		ClientID:            cid,
@@ -482,7 +536,7 @@ func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, r
 		Connected:           connected,
 		Email:               acc.Email,
 		Scopes:              acc.Scopes,
-		GmailQuery:          query,
+		GmailQuery:          acc.IncrementalQuery(""),
 		MaxResults:          acc.EffectiveMaxResults(),
 		AutoSync:            acc.EffectiveAutoSync(),
 		SyncIntervalMinutes: acc.EffectiveSyncIntervalMinutes(),
@@ -569,6 +623,27 @@ func (m *GoogleGmailManager) SaveConfig(ownerID, redirectURI string, in GoogleCo
 		}
 		if in.AutoCreateStudio != nil {
 			acc.AutoCreateStudio = *in.AutoCreateStudio
+		}
+	}
+
+	// Unlike shared preferences, a sweep is always scoped to one account.
+	if in.FullBackfill != nil || in.ResetBackfill {
+		acc, idx, found := findAccountLocked(f, ownerID, in.Account)
+		if !found {
+			return GoogleStatusView{}, ErrGoogleNotConnected
+		}
+		if in.ResetBackfill || (in.FullBackfill != nil && *in.FullBackfill && !acc.FullBackfill) {
+			acc.GmailBackfill = GmailBackfill{}
+		}
+		if in.FullBackfill != nil {
+			acc.FullBackfill = *in.FullBackfill
+		} else if in.ResetBackfill {
+			acc.FullBackfill = true
+		}
+		if idx < 0 {
+			f.Accounts[ownerID] = acc
+		} else {
+			f.ExtraAccounts[ownerID][idx] = acc
 		}
 	}
 
@@ -672,7 +747,7 @@ func (m *GoogleGmailManager) BeginAuthWithOptions(ownerID, redirectURI string, o
 	} else {
 		q.Set("prompt", "consent")
 	}
-	q.Set("include_granted_scopes", "true")
+	q.Set("include_granted_scopes", "false")
 	q.Set("state", state)
 	q.Set("code_challenge", challenge)
 	q.Set("code_challenge_method", "S256")
@@ -743,6 +818,9 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 	scopes := strings.Fields(tok.Scope)
 	hasCal := pend.IncludeCalendar
 	for _, sc := range scopes {
+		if sc == googleScopeSend {
+			return "", "", errors.New("unexpected_google_send_scope")
+		}
 		if strings.Contains(sc, "calendar") {
 			hasCal = true
 		}
@@ -807,6 +885,14 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 		f.ExtraAccounts[pend.OwnerID] = extras
 	} else {
 		switchingAccount := emailAddr != "" && primary.Email != "" && !strings.EqualFold(primary.Email, emailAddr)
+		if switchingAccount {
+			primary.FullBackfill = false
+			primary.GmailBackfill = GmailBackfill{}
+			if prev, _, found := findAccountLocked(f, pend.OwnerID, emailAddr); found {
+				primary.FullBackfill = prev.FullBackfill
+				primary.GmailBackfill = prev.GmailBackfill
+			}
+		}
 		primary.Email = emailAddr
 		primary.AccessToken = tok.AccessToken
 		if tok.RefreshToken != "" {
@@ -846,12 +932,16 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 }
 
 func (m *GoogleGmailManager) fetchUserEmail(ctx context.Context, accessToken string) (string, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.userInfoURL(), nil)
+	return googleUserEmail(ctx, m.httpClient(), m.userInfoURL(), accessToken)
+}
+
+func googleUserEmail(ctx context.Context, client *http.Client, endpoint, accessToken string) (string, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return "", err
 	}
 	req.Header.Set("Authorization", "Bearer "+accessToken)
-	resp, err := m.httpClient().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
 	}
@@ -903,7 +993,7 @@ func (m *GoogleGmailManager) ValidAccessTokenForAccount(ctx context.Context, own
 	cid, sec, _ := m.resolveCredentialsLocked(f)
 	m.mu.Unlock()
 
-	if !found || (acc.AccessToken == "" && acc.RefreshToken == "") {
+	if !found || slices.Contains(acc.Scopes, googleScopeSend) || (acc.AccessToken == "" && acc.RefreshToken == "") {
 		return "", acc, ErrGoogleNotConnected
 	}
 	if acc.AccessToken != "" && time.Now().Add(90*time.Second).Before(acc.ExpiresAt) {
@@ -941,10 +1031,11 @@ func (m *GoogleGmailManager) ValidAccessTokenForAccount(ctx context.Context, own
 		return "", acc, fmt.Errorf("google_token_refresh_failed: status=%d", resp.StatusCode)
 	}
 	var refreshed struct {
+		Scope       string `json:"scope"`
 		AccessToken string `json:"access_token"`
 		ExpiresIn   int    `json:"expires_in"`
 	}
-	if err := json.Unmarshal(body, &refreshed); err != nil || refreshed.AccessToken == "" {
+	if err := json.Unmarshal(body, &refreshed); err != nil || refreshed.AccessToken == "" || slices.Contains(strings.Fields(refreshed.Scope), googleScopeSend) {
 		return "", acc, errors.New("google_invalid_refresh_response")
 	}
 
@@ -985,18 +1076,36 @@ func (m *GoogleGmailManager) RecordSyncResult(ownerID string, imported int, sync
 }
 
 // RecordAccountSyncStats persists detailed sync metrics and schedules the next auto-sync.
-func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats GoogleSyncStats) {
+func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats GoogleSyncStats) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	f, err := m.readFileLocked()
 	if err != nil {
-		return
+		return err
 	}
 	acc, idx, found := findAccountLocked(f, ownerID, email)
-	if !found && email != "" {
-		return
+	if !found {
+		return ErrGoogleNotConnected
 	}
 	now := time.Now().UTC()
+	if stats.Backfill != nil {
+		// An intervening reset, disconnect or toggle wins over an old batch.
+		if !acc.FullBackfill || acc.GmailBackfill != *stats.Backfill {
+			return errors.New("gmail_backfill_changed")
+		}
+		if stats.Fetched != stats.Imported+stats.Duplicates+stats.FilteredNoise+stats.Failed {
+			return errors.New("gmail_backfill_unaccounted_messages")
+		}
+		acc.BackfillListed += stats.Fetched
+		acc.BackfillImported += stats.Imported
+		acc.BackfillDuplicates += stats.Duplicates
+		acc.BackfillFilteredNoise += stats.FilteredNoise
+		acc.BackfillFailed += stats.Failed
+		acc.BackfillPageToken = stats.NextPageToken
+		if stats.NextPageToken == "" {
+			acc.BackfillCompletedAt = now.Format(time.RFC3339)
+		}
+	}
 	acc.LastSyncAt = now.Format(time.RFC3339)
 	acc.LastSyncFetched = stats.Fetched
 	acc.LastSyncImported = stats.Imported
@@ -1012,7 +1121,7 @@ func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats
 	} else {
 		f.ExtraAccounts[ownerID][idx] = acc
 	}
-	_ = m.writeFileLocked(f)
+	return m.writeFileLocked(f)
 }
 
 // DueAutoSyncAccounts returns all connected accounts across owners whose auto-sync is due.
@@ -1150,6 +1259,8 @@ func (m *GoogleGmailManager) DisconnectAccount(ctx context.Context, ownerID, ema
 		acc.AccessToken = ""
 		acc.RefreshToken = ""
 		acc.Email = ""
+		acc.FullBackfill = false
+		acc.GmailBackfill = GmailBackfill{}
 		acc.Scopes = nil
 		acc.ExpiresAt = time.Time{}
 		acc.NextSyncAt = time.Time{}
@@ -1176,6 +1287,8 @@ func (m *GoogleGmailManager) DisconnectAccount(ctx context.Context, ownerID, ema
 				primary.AccessToken = ""
 				primary.RefreshToken = ""
 				primary.Email = ""
+				primary.FullBackfill = false
+				primary.GmailBackfill = GmailBackfill{}
 				primary.Scopes = nil
 				primary.ExpiresAt = time.Time{}
 				primary.NextSyncAt = time.Time{}
@@ -1229,6 +1342,7 @@ type GmailAttachmentRef struct {
 
 // GmailFetchOptions configures paginated, incremental Gmail retrieval.
 type GmailFetchOptions struct {
+	FullBackfill   bool
 	Query          string
 	MaxResults     int
 	PageToken      string
@@ -1271,6 +1385,7 @@ type gmailMessagePart struct {
 }
 
 type gmailMessageResp struct {
+	LabelIDs     []string         `json:"labelIds"`
 	ID           string           `json:"id"`
 	ThreadID     string           `json:"threadId"`
 	Snippet      string           `json:"snippet"`
@@ -1340,6 +1455,9 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 	query := strings.TrimSpace(opts.Query)
 	if query == "" {
 		query = DefaultGmailQuery
+		if opts.FullBackfill {
+			query = FullBackfillGmailQuery
+		}
 	}
 	limit := ClampGmailMaxResults(opts.MaxResults)
 	notify := func(phase string, listed, skipped, fetched, errs, est int) {
@@ -1355,9 +1473,11 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 	var stubs []msgStub
 	seenStub := map[string]bool{}
 	pageToken := strings.TrimSpace(opts.PageToken)
+	seenPages := map[string]bool{}
 	resultEstimate := 0
 
 	for len(stubs) < limit {
+		seenPages[pageToken] = true
 		remaining := limit - len(stubs)
 		perPage := 100
 		if remaining < perPage {
@@ -1397,6 +1517,9 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 			}
 		}
 		pageToken = strings.TrimSpace(page.NextPageToken)
+		if pageToken != "" && seenPages[pageToken] {
+			return GmailFetchResult{}, errors.New("gmail_repeated_page_token")
+		}
 		notify("listing", len(stubs), 0, 0, 0, resultEstimate)
 		if pageToken == "" || len(page.Messages) == 0 {
 			break
@@ -1494,7 +1617,7 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 				notify("fetching", len(stubs), out.SkippedExisting, int(fetchedCount.Load()), ec, resultEstimate)
 				return
 			}
-			parsed, rec, atts, isNoise := gmailRespToParsedWithAccountChecked(gm, opts.AccountEmail)
+			parsed, rec, atts, isNoise := gmailRespToParsedWithAccountChecked(gm, opts.AccountEmail, opts.FullBackfill)
 			if isNoise {
 				results[idx] = fetchedItem{noise: true}
 			} else {
@@ -1605,11 +1728,11 @@ func gmailRespToParsed(gm gmailMessageResp) (ParsedEmail, Record) {
 }
 
 func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (ParsedEmail, Record, []GmailAttachmentRef) {
-	parsed, rec, atts, _ := gmailRespToParsedWithAccountChecked(gm, accountEmail)
+	parsed, rec, atts, _ := gmailRespToParsedWithAccountChecked(gm, accountEmail, false)
 	return parsed, rec, atts
 }
 
-func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail string) (ParsedEmail, Record, []GmailAttachmentRef, bool) {
+func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail string, fullBackfill bool) (ParsedEmail, Record, []GmailAttachmentRef, bool) {
 	header := func(name string) string {
 		for _, h := range gm.Payload.Headers {
 			if strings.EqualFold(h.Name, name) {
@@ -1624,7 +1747,6 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 	}
 	from := header("From")
 	to := header("To")
-	isNoise := IsAutomatedSocialNoise(from, subject, header("Auto-Submitted"), header("Precedence"), header("List-Id"))
 
 	var sentAt time.Time
 	if rawDate := header("Date"); rawDate != "" {
@@ -1727,7 +1849,14 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 		convID = "gmail-thread:" + gm.ThreadID
 		episodeKey = convID
 	}
+	headers := mailHeaders(header)
+	for _, label := range gm.LabelIDs {
+		if label == "SENT" || label == "DRAFT" {
+			headers.Sent = true
+		}
+	}
 	rec := Record{
+		Mail:               headers,
 		ID:                 "gmail:" + gm.ID,
 		Title:              subject,
 		Text:               formatted.String(),
@@ -1740,7 +1869,15 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 		EpisodeTitle:       cleanSubjectForEpisode(subject),
 		MissingAttachments: unsupportedAtts,
 	}
-	return parsed, rec, attRefs, isNoise
+	value := ClassifyEmailValue(parsed, EmailSignals{
+		Labels: gm.LabelIDs, ListUnsubscribe: header("List-Unsubscribe"), Precedence: header("Precedence"),
+		InReplyTo: header("In-Reply-To"), References: header("References"),
+	})
+	if fullBackfill {
+		return parsed, rec, attRefs, value == EmailBulkNoise
+	}
+	social := IsAutomatedSocialNoise(from, subject, header("Auto-Submitted"), header("Precedence"), header("List-Id"))
+	return parsed, rec, attRefs, social && value != EmailHighValue
 }
 
 func decodeGmailBase64Bytes(data string) ([]byte, error) {

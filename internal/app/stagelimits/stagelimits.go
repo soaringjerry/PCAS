@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/interpretation/aliasscan"
 	"github.com/soaringjerry/PCAS/internal/interpretation/comparison"
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
+	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
@@ -20,6 +21,7 @@ import (
 // capacity is never borrowed by another stage.
 func Hourly() map[string]int {
 	return map[string]int{
+		butler.Stage:              butler.HourlyCalls,
 		organize.Stage:            organize.HourlyCalls,
 		comparison.Stage:          comparison.HourlyCalls,
 		comparison.EntityStage:    comparison.EntityHourlyCalls,

@@ -35,8 +35,9 @@ type Store interface {
 // Generator submits the model calls of background jobs.
 type Generator struct {
 	// Calls is nil when no gateway is configured.
-	Calls *modelcall.Gateway
-	Store Store
+	Calls  *modelcall.Gateway
+	Schema prompts.Schema
+	Store  Store
 }
 
 // HasSavedResult reports whether the job already has a paid result to apply.
@@ -72,7 +73,7 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 	if g.Calls == nil {
 		return nil, &worker.JobError{Code: "provider_not_configured"}
 	}
-	result, err := g.Calls.Call(ctx, modelcall.Request{OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID, Function: purpose, Stage: job.Stage, Instructions: instructions, Prompt: record, ModelInput: modelInput, Refs: refs, Policy: job})
+	result, err := g.Calls.Call(ctx, modelcall.Request{OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID, Function: purpose, Stage: job.Stage, Instructions: instructions, Schema: g.Schema, Prompt: record, ModelInput: modelInput, Refs: refs, Policy: job})
 	if errors.Is(err, modelcall.ErrNotConfigured) {
 		return nil, &worker.JobError{Code: "provider_not_configured"}
 	}

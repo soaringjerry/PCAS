@@ -146,6 +146,8 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			kind = "graph_weave"
 		} else if strings.Contains(system, "隐性关联反证侦探") {
 			kind = "graph_detective"
+		} else if strings.Contains(system, "You are the owner's Butler.") {
+			kind = "butler"
 		} else if strings.Contains(system, "副手") {
 			kind = "assistant"
 		} else if strings.Contains(system, "摘要") {
@@ -160,6 +162,9 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if kind == "graph_detective" {
 			selected.Content = `{"insights":[]}`
+		}
+		if kind == "butler" {
+			selected.Content = `{"relevant":false,"rationale":"","draftBody":"","expiresOrDueAt":""}`
 		}
 		if kind == "secretary" {
 			selected.Content = `{"reply":"收到。","actions":[]}`

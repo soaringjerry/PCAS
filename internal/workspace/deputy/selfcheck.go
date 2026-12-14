@@ -31,18 +31,17 @@ func SelfcheckPrompt(brief, draft string) string {
 	return brief + "\n待自查草稿：\n" + draft + "\n\n" + strings.TrimSpace(prompts.Part("deputy-selfcheck"))
 }
 
-// AcceptSelfcheck returns the text that the run keeps. The checked text
-// replaces the draft only when the check finished, gave text, and kept the
-// count of checklist entries. In each other case the draft stays, and
-// fallback names why.
+// AcceptSelfcheck keeps the draft if the review failed, added commentary,
+// returned no text, or changed the number of checklist entries.
 func AcceptSelfcheck(draft, checked string, err error) (text, fallback string) {
-	if err == nil && strings.TrimSpace(checked) != "" && len(Checklist(checked)) == len(Checklist(draft)) {
-		return checked, ""
+	if err != nil {
+		return draft, secretary.ErrorType("selfcheck", err)
 	}
-	if err == nil {
+	if strings.TrimSpace(checked) == "" || secretary.HasEditorialLeak("", draft, checked) ||
+		len(Checklist(checked)) != len(Checklist(draft)) {
 		return draft, "selfcheck_output_rejected"
 	}
-	return draft, secretary.ErrorType("selfcheck", err)
+	return checked, ""
 }
 
 // SettledCost is the cost of a run's answer call. A recorded bill replaces

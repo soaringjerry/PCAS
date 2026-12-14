@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -37,6 +39,8 @@ const recallQueryBytes = 4000
 // the input then gives the model: the agent, the settings, the items by
 // alias, the history, the memories, the sources, and the dependencies.
 type Context struct {
+	Judge             EvidenceJudge   `json:"-"`
+	Clipped           map[string]bool `json:"-"`
 	Documents         map[string]workspace.Doc
 	TargetItems       map[string]workspace.Item
 	ConversationID    string
@@ -353,9 +357,43 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			return u.Readable(ctx, *req.ThingID, c.Agent.ID, memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind})
 		}
 	}
+	skipReview := req.SmokeID != "" || strings.TrimSpace(req.Text) == ""
+	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
+	if err != nil {
+		return "", nil, err
+	}
+	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
+	characters := sourceCharacters
+	if !skipReview && c.Judge == nil {
+		characters = contextbuilder.JEVRunes
+	}
+	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
+	if err != nil {
+		return "", nil, err
+	}
+
+	given.Pointers = c.Judge != nil || skipReview
+	if given.Pointers && c.Use.ProjectHandover != nil {
+		// The handover renders its own supporting memories after the review.
+		protected := map[string]bool{}
+		for _, line := range handoverLines(c.Use.ProjectHandover) {
+			for _, e := range line.Evidence {
+				if e.Kind == "memory" {
+					protected[e.ID] = true
+				}
+			}
+		}
+		given.Use.Supplemental = slices.DeleteFunc(slices.Clone(c.Use.Supplemental), func(m workspace.Memory) bool { return protected[m.ID] })
+	}
+	// Probe with dynamic lines deferred so only distinct, readable aliases count.
 	shown := RenderMemories(given)
+	if !skipReview && c.Judge != nil && !needsEvidenceReview(shown.DynamicClaims, excerpts) {
+		given.Pointers = false
+		if len(shown.DynamicClaims) > 0 {
+			shown = RenderMemories(given)
+		}
+	}
 	sent := shown.Sent
-	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
 
 	// Assemble in strict Static-First, Dynamic-Last order for Prefix Caching:
 	// L1+L2 (Stable Prefix): Rules, Handovers, Merged Deadlines, Resident
@@ -375,26 +413,49 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	// memories, Source excerpts, Source evidence + single-line gap notice,
 	// Handover evidence, Context anchor, and THIS.
 	prompt.WriteString(shown.DynamicText)
-	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
-	if err != nil {
-		return "", nil, err
-	}
-	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
-	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, sourceCharacters)
-	if err != nil {
-		return "", nil, err
-	}
 	c.Sources = map[string]workspace.DeskSourceItem{}
-	excerptText, excerptRefs := RenderExcerpts(excerpts, loc, c.Sources)
-	prompt.WriteString(excerptText)
-	c.Dependencies = append(c.Dependencies, excerptRefs...)
-	groups, gaps, err := u.Evidence(ctx, c.Agent.ID, req.ThingID, shown.Claims, c.Use.Ready)
-	if err != nil {
-		return "", nil, err
+	var claims []contextbuilder.Claim
+	remaining := contextbuilder.JEVRunes
+	if given.Pointers {
+		trace := contextbuilder.NewJEVTrace(req.Text, shown.DynamicClaims, sent, excerpts, loc)
+		if omitted := len(shown.DynamicClaims) + len(excerpts) - len(trace.Candidates); omitted > 0 {
+			if err := u.Overflow(ctx, "recall_budget", omitted); err != nil {
+				return "", nil, err
+			}
+		}
+		expandable := len(excerpts) > 0 || slices.ContainsFunc(trace.Candidates, func(candidate contextbuilder.JEVCandidate) bool {
+			return len(sent[candidate.ID].Sources) > 0
+		})
+		if !skipReview && expandable {
+			trace = c.Judge(ctx, c.Tier, trace)
+		} else {
+			trace.Fallback = "skipped"
+		}
+		claims, remaining = c.renderPointers(&prompt, trace, &shown, excerpts)
+	} else {
+		// Direct excerpts share the original-text budget with conversation windows.
+		excerptText, excerptRefs := RenderExcerpts(excerpts, loc, c.Sources)
+		prompt.WriteString(excerptText)
+		c.Dependencies = append(c.Dependencies, excerptRefs...)
+		for _, src := range c.Sources {
+			remaining -= utf8.RuneCountInString(src.Text)
+		}
+		for _, claim := range shown.DynamicClaims {
+			if c.Judge == nil || len(sent[claim.Label].Sources) > 0 {
+				claims = append(claims, claim)
+			}
+		}
 	}
-	evidenceText, evidenceRefs := RenderEvidence(groups, gaps, loc, c.Sources)
-	prompt.WriteString(evidenceText)
-	c.Dependencies = append(c.Dependencies, evidenceRefs...)
+	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
+	if len(claims) > 0 && remaining > 0 {
+		groups, gaps, err := u.Evidence(ctx, c.Agent.ID, req.ThingID, claims, c.Use.Ready)
+		if err != nil {
+			return "", nil, err
+		}
+		evidenceText, evidenceRefs := RenderEvidence(contextbuilder.BudgetEvidence(groups, remaining), gaps, loc, c.Sources)
+		prompt.WriteString(evidenceText)
+		c.Dependencies = append(c.Dependencies, evidenceRefs...)
+	}
 	if err := handoverEvidence(ctx, u, c, &prompt, sent); err != nil {
 		return "", nil, err
 	}
@@ -420,6 +481,20 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	prompt.WriteString(RenderRequest(request))
 	return HideIdentifiers(prompt.String()), sent, nil
+}
+
+func needsEvidenceReview(claims []contextbuilder.Claim, excerpts []memory.RecallExcerpt) bool {
+	if len(claims)+len(excerpts) >= 3 {
+		return true
+	}
+	rawDynamicRunes := 0
+	for _, claim := range claims {
+		rawDynamicRunes += utf8.RuneCountInString(claim.Text)
+	}
+	for _, excerpt := range excerpts {
+		rawDynamicRunes += utf8.RuneCountInString(excerpt.Text)
+	}
+	return rawDynamicRunes > contextbuilder.JEVRunes
 }
 
 // buildRecallQuery keeps the retrieval query focused on the owner's current
@@ -611,6 +686,13 @@ func documentCatalog(ctx context.Context, u InputUnit, req workspace.DeskTurnReq
 	return b.String(), nil
 }
 
+func handoverLines(h *workspace.ProjectHandover) []workspace.ProjectSentence {
+	if h == nil || h.WrittenAt == nil {
+		return nil
+	}
+	return slices.Concat(h.Conclusion, h.Blockers, h.NextSteps)
+}
+
 // handoverEvidence gives the current evidence behind the project handover,
 // including completed items that are absent from the ordinary unfinished task
 // list. Aliases remain server-owned; the model decides which evidence the
@@ -623,7 +705,7 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 	memoryIDs := []string{}
 	items := map[string]bool{}
 	labels := map[string]string{}
-	lines := append(append(append([]workspace.ProjectSentence{}, h.Conclusion...), h.Blockers...), h.NextSteps...)
+	lines := handoverLines(h)
 	for _, line := range lines {
 		for _, e := range line.Evidence {
 			switch e.Kind {
@@ -682,7 +764,7 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 				}
 			}
 			if alias == "" {
-				alias = fmt.Sprintf("M%d", len(sent)+1)
+				alias = contextbuilder.NextAlias("M", sent)
 				sent[alias] = m
 				fmt.Fprintf(b, "\n交接说明依据当前记忆 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, c.Settings.Location()))
 			}

@@ -167,6 +167,11 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 		}
 	}
 
+	if groupKey == "" && !args.IncludeRetired && args.From == "" && args.To == "" && s.memoryAlreadyEmpty(query, limit) {
+		trace.Summary = "检出 0 条相关记忆"
+		return marshalToolJSON(map[string]any{"notice": untrustedDataNotice, "count": 0, "items": []any{}}), trace
+	}
+
 	seen := map[string]bool{}
 	combined := make([]workspace.Memory, 0, limit)
 
@@ -316,6 +321,10 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 		limit = 8
 	}
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_search_sources", Query: query}
+	if s.archiveAlreadyEmpty(query) {
+		trace.Summary = "全文搜到 0 份原始资料"
+		return marshalToolJSON(map[string]any{"notice": untrustedDataNotice, "count": 0, "items": []any{}}), trace
+	}
 	sources, err := s.cfg.Deps.Store.SearchSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, limit)
 	if err != nil {
 		s.failTrace(ctx, &trace, "search_failed", err)
@@ -434,10 +443,14 @@ func (s *Session) execArchivistScanSources(ctx context.Context, rawArgs json.Raw
 		trace.ErrorDetail = "query 与 connector 至少需要提供一个"
 		return marshalToolJSON(map[string]any{"error": "query 或 connector 至少提供一个（如 connector=\"files\" 查看所有截图与附件）"}), trace
 	}
-	res, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, args.From, args.To, limit)
-	if err != nil {
-		s.failTrace(ctx, &trace, "scan_failed", err)
-		return marshalToolJSON(map[string]any{"error": "全库盘点原始资料失败"}), trace
+	res := SourceScanResult{ByConnector: map[string]int{}}
+	if !s.archiveAlreadyEmpty(query) {
+		var err error
+		res, err = s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, query, connector, args.From, args.To, limit)
+		if err != nil {
+			s.failTrace(ctx, &trace, "scan_failed", err)
+			return marshalToolJSON(map[string]any{"error": "全库盘点原始资料失败"}), trace
+		}
 	}
 	promoCount := 0
 	items := make([]map[string]any, 0, len(res.Items))

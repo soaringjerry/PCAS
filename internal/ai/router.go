@@ -185,7 +185,7 @@ func inferProviderTier(p Provider) string {
 }
 
 func providerCostScore(p Provider) float64 {
-	if p.Local || p.CostMode == "free" {
+	if p.Local || (p.CostMode == "free" && p.Protocol != "codex" && p.Protocol != "siwc") {
 		return 0
 	}
 	in, out, _ := p.accountingRates()
@@ -379,17 +379,29 @@ func (r *Registry) SelectProvider(req SelectionRequest) SelectionDecision {
 	return r.selectFromSnapshot(routingPolicyFromSettings(settings), r.providersFromSettings(settings), req)
 }
 
+// RoutineBackground reports which generation purposes prefer low-cost providers.
+func RoutineBackground(purpose string) bool {
+	switch strings.ToLower(strings.TrimSpace(purpose)) {
+	case "organize", "alias_scan", "alias_confirm", "extraction", "date_tidy", "topic_project", "compare":
+		return true
+	}
+	return false
+}
+
 func normalizeRoutingRole(raw string) string {
 	role := strings.ToLower(strings.TrimSpace(raw))
 	if strings.HasPrefix(role, "shop:") {
 		return "deputy"
+	}
+	if RoutineBackground(role) {
+		return "background"
 	}
 	switch role {
 	case "", "secretary":
 		return "secretary"
 	case "deputy":
 		return "deputy"
-	case "background", "organize", "ontology", "extraction", "compare", "handover", "datereview", "graph_weave", "graph_detective", "archivist", "scout", "butler", "auditor", "selfcheck":
+	case "background", "ontology", "handover", "datereview", "graph_weave", "graph_detective", "archivist", "scout", "butler", "auditor", "selfcheck":
 		return "background"
 	case "private":
 		return "private"
@@ -520,6 +532,41 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 				return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), fallback, false)
 			}
 		}
+	}
+
+	if preferredTier == "" && RoutineBackground(req.Role) {
+		if policy.PreferLocalBackground {
+			for _, p := range pool {
+				if p.Local {
+					return pick(p, "后台任务优先使用本地模型", fallback, p.ID == req.StickyProviderID)
+				}
+			}
+		}
+		preferredTier = "fast"
+	}
+	// A warm but expensive provider should not anchor routine work. Prefer
+	// fast models, then the lowest accounting cost across the remaining tiers.
+	if role == "background" && preferredTier == "fast" {
+		sort.SliceStable(pool, func(i, j int) bool {
+			a, b := pool[i], pool[j]
+			if fastA, fastB := inferProviderTier(a) == "fast", inferProviderTier(b) == "fast"; fastA != fastB {
+				return fastA
+			}
+			if ca, cb := providerCostScore(a), providerCostScore(b); ca != cb {
+				return ca < cb
+			}
+			if a.ID == req.StickyProviderID || b.ID == req.StickyProviderID {
+				return a.ID == req.StickyProviderID && b.ID != req.StickyProviderID
+			}
+			return a.ID < b.ID
+		})
+		best := pool[0]
+		reason := "后台整理优先选用低成本快速模型"
+		if inferProviderTier(best) != "fast" {
+			fallback = true
+			reason = "快速模型不可用，已回退至当前可用的最低成本模型"
+		}
+		return pick(best, reason, fallback, best.ID == req.StickyProviderID)
 	}
 
 	// 5. Prompt-cache stickiness: reuse this role's recent provider when it is still

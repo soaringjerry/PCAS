@@ -34,6 +34,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workstore"
+	"github.com/soaringjerry/PCAS/internal/workspace/settings"
 )
 
 //go:embed migrations/*.sql
@@ -183,7 +184,7 @@ var _ memory.Repository = (*Store)(nil)
 func newStore(db *kernel.DB) *Store {
 	activityPart := &activitystore.Activity{DB: db}
 	ownersPart := &ownerstore.Owners{DB: db}
-	budgetsPart := &budgetstore.Budgets{DB: db, Owners: ownersPart}
+	budgetsPart := &budgetstore.Budgets{DB: db, Owners: ownersPart, BackgroundLimit: settings.BackgroundLimit}
 	usagePart := &usagelog.Usage{DB: db, CallLinks: callstore.CallLinksForUsageTx}
 	callsPart := &callstore.Calls{DB: db, Usage: usagePart, Budgets: budgetsPart}
 	sourcesPart := &sourcestore.Sources{DB: db}

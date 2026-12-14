@@ -1675,7 +1675,7 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 					case "text/plain", "":
 						plainParts = append(plainParts, trimmed)
 					case "text/html":
-						htmlParts = append(htmlParts, trimmed)
+						htmlParts = append(htmlParts, cleanEmailHTML(trimmed))
 					}
 				}
 			}
@@ -1686,10 +1686,7 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 	}
 	walk(gm.Payload)
 
-	bodyText := strings.TrimSpace(strings.Join(plainParts, "\n\n"))
-	if bodyText == "" && len(htmlParts) > 0 {
-		bodyText = stripHTMLClean(strings.Join(htmlParts, "\n"))
-	}
+	bodyText := chooseEmailBody(strings.Join(plainParts, "\n\n"), strings.Join(htmlParts, "\n\n"))
 	if bodyText == "" {
 		bodyText = strings.TrimSpace(gm.Snippet)
 	}

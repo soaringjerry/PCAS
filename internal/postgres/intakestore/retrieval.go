@@ -7,10 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
@@ -20,6 +22,50 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
+
+type interactiveRecallKey struct{}
+
+// WithInteractiveRecall opts the live secretary into a short query-vector
+// deadline. Team scope alone also covers queued work and offline evaluations.
+func WithInteractiveRecall(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveRecallKey{}, true)
+}
+
+const queryEmbeddingTimeout = 1500 * time.Millisecond
+
+func queryEmbedding(ctx context.Context, scope memory.Scope, team *memory.TeamRecall, query string, embed retrieval.QueryEmbed) ([]float32, string, string, error) {
+	if !scope.Team || team == nil || ctx.Value(interactiveRecallKey{}) != true {
+		return embed(ctx, scope, query)
+	}
+	child := ctx
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > queryEmbeddingTimeout {
+		var cancel context.CancelFunc
+		child, cancel = context.WithTimeout(ctx, queryEmbeddingTimeout)
+		defer cancel()
+	}
+	values, model, gap, err := embed(child, scope, query)
+	// Journal failures remain fatal under the gateway accounting contract.
+	var persistence *modelcall.PersistenceError
+	if errors.As(err, &persistence) {
+		return nil, "", "", err
+	}
+	if ctx.Err() != nil {
+		return nil, "", "", ctx.Err()
+	}
+	if child.Err() == nil && err == nil && (len(values) > 0 || gap == retrieval.GapNoVector) {
+		return values, model, gap, nil
+	}
+	reason := "unavailable"
+	if errors.Is(child.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		reason = "timeout"
+	}
+	slog.WarnContext(ctx, "query_embedding unavailable, continuing recall without vector",
+		"stage", "recall", "error_type", reason)
+	if gap == "" {
+		gap = "query_embedding_" + reason
+	}
+	return nil, "", gap, nil
+}
 
 // RecallWith searches memory. embed gives the vector of the query; it is
 // called once at most, after the request was checked.
@@ -77,7 +123,7 @@ func (s *Intake) RecallWith(ctx context.Context, scope memory.Scope, in memory.R
 	var vector []byte
 	var model string
 	if query != "" {
-		values, embeddingModel, gap, e := embed(ctx, scope, query)
+		values, embeddingModel, gap, e := queryEmbedding(ctx, scope, in.Team, query, embed)
 		if e != nil {
 			return out, e
 		}

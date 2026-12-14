@@ -190,6 +190,7 @@ func RunOntologyAIAudit(
 
 	// 4. Strictly parse & validate AI proposals against digest indices.
 	parsed := ParseOntologyAIOutput(paid.Output, digest.Entities)
+	parsed = complementaryIdentityProposals(parsed, baseReport.Pending)
 	added := 0
 	if len(parsed) > 0 {
 		added, err = store.SaveLLMOntologyProposals(ctx, scope, parsed)
@@ -215,6 +216,42 @@ func RunOntologyAIAudit(
 	out.Cost = paid.Cost
 	out.DurationMS = durMS
 	return out, nil
+}
+
+// A semantic pass must not redirect a pending twin merge, retype its
+// source, or absorb the chosen keeper into a different node.
+func complementaryIdentityProposals(items []OntologyLLMProposalInput, pending []OntologyProposal) []OntologyLLMProposalInput {
+	assigned, merged, kept := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	for _, p := range pending {
+		if p.Action == "merge" {
+			merged[p.SourceEntityID] = true
+			kept[p.TargetEntityID] = true
+		}
+		if p.Action == "retype" || p.Action == "merge" {
+			assigned[p.SourceEntityID] = true
+		}
+	}
+	out := items[:0]
+	for _, p := range items {
+		if merged[p.SourceEntityID] || merged[p.TargetEntityID] {
+			continue
+		}
+		switch p.Action {
+		case "merge":
+			if assigned[p.SourceEntityID] || kept[p.SourceEntityID] {
+				continue
+			}
+			merged[p.SourceEntityID] = true
+			kept[p.TargetEntityID] = true
+		case "retype":
+			if assigned[p.SourceEntityID] {
+				continue
+			}
+			assigned[p.SourceEntityID] = true
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 // ParseOntologyAIOutput extracts and strictly validates JSON proposals returned by the LLM.
@@ -301,7 +338,7 @@ func ParseOntologyAIOutput(raw string, entities []OntologyDigestEntity) []Ontolo
 			if !ok || tgt.EntityID == "" || tgt.EntityID == src.EntityID {
 				continue
 			}
-			if src.Kind == "area" || tgt.Kind == "area" {
+			if src.Kind == "area" || tgt.Kind == "area" || tgt.Kind == "unknown" && src.Kind != "unknown" {
 				continue
 			}
 			dk := "merge:" + src.EntityID + "->" + tgt.EntityID
@@ -319,9 +356,7 @@ func ParseOntologyAIOutput(raw string, entities []OntologyDigestEntity) []Ontolo
 
 		case "retype":
 			nt := strings.TrimSpace(item.NewType)
-			switch nt {
-			case "area", "project", "person", "place", "topic":
-			default:
+			if !ValidEntityKind(nt) {
 				continue
 			}
 			if nt == src.Kind {

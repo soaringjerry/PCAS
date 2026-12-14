@@ -18,15 +18,69 @@ func intPointerValue(v *int) int {
 	return *v
 }
 
-// NeedsCheck reports whether an answer must be checked before it is applied:
-// it holds an action that deletes or sends.
+// ShouldSelfcheck separates the cost of reading memory from the need to
+// reconsider a draft. Only evidence added after generation counts.
+func ShouldSelfcheck(answer Output, addedMemory bool) bool {
+	return addedMemory || (answer.MissingKeyInfo && len(answer.Actions) > 0) || NeedsCheck(answer)
+}
+
+// NeedsCheck flags destructive or external proposals even from providers
+// without schema enforcement. It does not authorize any new operation.
 func NeedsCheck(out Output) bool {
+	removals := 0
 	for _, a := range out.Actions {
-		if strings.Contains(a.Op, "delete") || strings.Contains(a.Op, "send") {
+		op := strings.ToLower(strings.TrimSpace(a.Op))
+		if strings.Contains(op, "delete") || strings.Contains(op, "send") {
+			return true
+		}
+		for part := range strings.SplitSeq(op, "_") {
+			switch part {
+			case "remove", "erase", "purge", "wipe", "clear", "destroy", "overwrite", "drop", "revoke",
+				"external", "publish", "share", "forward", "submit", "post", "broadcast", "export",
+				"pay", "payment", "transfer", "purchase", "refund", "bulk", "batch":
+				return true
+			}
+		}
+		// A single cancellation or date dismissal is reversible. Review
+		// batches that would remove several commitments from view.
+		switch op {
+		case "close_date":
+			if a.As == "dropped" {
+				removals++
+			}
+		case "update":
+			if status, _ := TextField(a.Set, "status"); status == "cancelled" {
+				removals++
+			}
+		}
+		if removals > 1 {
 			return true
 		}
 	}
 	return false
+}
+
+// HasEditorialLeak detects review commentary introduced by a self-check.
+// A term already used by the owner or the draft can be part of the subject.
+func HasEditorialLeak(userText, beforeText, afterText string) bool {
+	for _, marker := range []string{"上一版", "原草稿", "初稿", "待自查", "自查后", "自查发现", "已修正", "已自查", "经自查", "复核后", "复核发现"} {
+		if strings.Contains(afterText, marker) && !strings.Contains(userText, marker) && !strings.Contains(beforeText, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// Keep the constrained action slots, including skips, even if the text
+// and its accompanying citations must revert to the draft.
+func guardCheckedReply(userText string, before, after Output) Output {
+	draft := before.Reply + "\n" + strings.Join(before.Bubbles, "\n")
+	checked := after.Reply + "\n" + strings.Join(after.Bubbles, "\n")
+	if HasEditorialLeak(userText, draft, checked) {
+		before.Actions = after.Actions
+		return before
+	}
+	return after
 }
 
 // Slots stay in their original order so N references cannot be rebound. A
@@ -82,24 +136,31 @@ func HeavyTaskText(text string, this *workspace.Item) string {
 // already showed it, and returns the lines that are added to the model input.
 // withTrust is true for the reading before the answer.
 func AddRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool) string {
+	return addRead(sent, picked, loc, withTrust, nil)
+}
+
+func addRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool, clipped map[string]bool) string {
 	var out strings.Builder
 	for _, m := range picked {
-		exists := false
-		for _, old := range sent {
+		alias := ""
+		for id, old := range sent {
 			if old.ID == m.ID {
-				exists = true
+				alias = id
 				break
 			}
 		}
-		if exists {
+		if alias == "" {
+			alias = contextbuilder.NextAlias("M", sent)
+			sent[alias] = m
+		} else if !clipped[alias] {
 			continue
-		}
-		alias := fmt.Sprintf("M%d", len(sent)+1)
-		sent[alias] = m
-		if withTrust {
-			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
 		} else {
-			fmt.Fprintf(&out, "\n重读补充 [%s] %s\n", alias, m.Text)
+			delete(clipped, alias)
+		}
+		if withTrust {
+			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, HideIdentifiers(m.Text+contextbuilder.MemorySuffix(m, loc)))
+		} else {
+			fmt.Fprintf(&out, "\n重读补充 [%s] %s\n", alias, HideIdentifiers(m.Text))
 		}
 	}
 	return out.String()

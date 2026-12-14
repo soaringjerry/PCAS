@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -132,6 +133,52 @@ func ParseEmail(data []byte) (ParsedEmail, Record, error) {
 	return parsed, rec, nil
 }
 
+// Email metadata and CSS must not consume the visible body budget. The
+// shared cleaner breaks block tags into lines and separates adjacent cells.
+var emailHiddenBlocks = regexp.MustCompile(`(?is)<!--.*?-->|<head\b[^>]*>.*?</head\s*>|<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>`)
+
+func cleanEmailHTML(raw string) string {
+	text := stripHTMLClean(emailHiddenBlocks.ReplaceAllString(raw, " "))
+	lines := strings.Split(text, "\n")
+	out := lines[:0]
+	for _, line := range lines {
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return strings.Join(out, "\n")
+}
+
+// Prefer plain text unless it looks like a stub or boilerplate receipt.
+// Count visible characters so tracking URLs and template whitespace do not win.
+func chooseEmailBody(plain, rich string) string {
+	plain = strings.TrimSpace(plain)
+	if plain == "" {
+		return rich
+	}
+	if rich == "" {
+		return plain
+	}
+	visible := func(text string) int {
+		n := 0
+		for _, r := range emailRawURLPattern.ReplaceAllString(text, "") {
+			if !unicode.IsSpace(r) {
+				n++
+			}
+		}
+		return n
+	}
+	n := visible(plain)
+	if n <= 800 {
+		m := visible(rich)
+		stub := n <= 180 && m >= 3*n && (m-n >= 200 || n <= 40 && m-n >= 40)
+		if stub || m >= 2*n && m-n >= 240 {
+			return rich
+		}
+	}
+	return plain
+}
+
 const maxMIMEDepth = 16
 
 func extractEmailBody(h mail.Header, body io.Reader, depth int) (string, []string) {
@@ -183,20 +230,17 @@ func extractEmailBody(h mail.Header, body io.Reader, depth int) (string, []strin
 			part.Close()
 			text := decodeTransfer(raw, part.Header.Get("Content-Transfer-Encoding"))
 			if strings.HasPrefix(pmt, "text/html") {
-				htmlParts = append(htmlParts, stripHTMLClean(text))
+				htmlParts = append(htmlParts, cleanEmailHTML(text))
 			} else if pmt == "" || strings.HasPrefix(pmt, "text/plain") {
 				plainParts = append(plainParts, text)
 			}
 		}
-		if len(plainParts) > 0 {
-			return strings.Join(plainParts, "\n\n"), attachments
-		}
-		return strings.Join(htmlParts, "\n\n"), attachments
+		return chooseEmailBody(strings.Join(plainParts, "\n\n"), strings.Join(htmlParts, "\n\n")), attachments
 	}
 	raw, _ := io.ReadAll(io.LimitReader(body, 512<<10))
 	text := decodeTransfer(raw, h.Get("Content-Transfer-Encoding"))
 	if strings.HasPrefix(mediaType, "text/html") {
-		text = stripHTMLClean(text)
+		text = cleanEmailHTML(text)
 	}
 	return text, nil
 }

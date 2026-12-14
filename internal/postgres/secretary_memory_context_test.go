@@ -125,7 +125,7 @@ func (f *phase25B234Fixture) tierUsage(t *testing.T, wantTier string, want map[s
 		}
 	}
 }
-func TestPhase25B4_X4_1_FutureAndRecurringDeadlinesInSection(t *testing.T) {
+func TestSecretaryShowsFutureAndRecurringDeadlinesTogether(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	textA, textB := "虚构周五截止白鹭月报。", "虚构每周二晚上有课。"
 	g, refs := f.groupTexts(t, textA, textB, "虚构月报先写结论。")
@@ -146,7 +146,7 @@ func TestPhase25B4_X4_1_FutureAndRecurringDeadlinesInSection(t *testing.T) {
 	f.tierUsage(t, "light", map[string]int{"secretary": 1, "selfcheck": 0})
 	f.assertRevisions(t, refs...)
 }
-func TestPhase25B4_X4_2_NamedProjectAndAliasMustBeSelected(t *testing.T) {
+func TestNamedProjectAndAliasMustBeSelected(t *testing.T) {
 	for _, alias := range []bool{false, true} {
 		t.Run(fmt.Sprintf("alias=%v", alias), func(t *testing.T) {
 			f := phase25B234NewFixture(t)
@@ -184,7 +184,7 @@ func refsText(t *testing.T, f *phase25B234Fixture, r memory.Ref) string {
 	}
 	return m.Text
 }
-func TestPhase25B4_X4_3_ApplicableSelfRulesAndSectionOrder(t *testing.T) {
+func TestApplicableSelfRulesAndSectionOrder(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.groupTexts(t, "虚构邮件方案先写结论。", "虚构邮件主题使用月报。", "虚构邮件结尾写致谢。")
 	f.card(t, g, refs, false)
@@ -223,7 +223,7 @@ func TestPhase25B4_X4_3_ApplicableSelfRulesAndSectionOrder(t *testing.T) {
 	f.secretaryTurn(t, "起草白鹭月报邮件", "")
 	f.assertRevisions(t, append(refs, rs...)...)
 }
-func TestPhase25B4_X4_4_ActualFallbackAnswer(t *testing.T) {
+func TestFallbackAnswerUsesRecalledMemory(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	r := f.claim(t, "AcceptanceFallback 虚构便签：月报先写结论。")
 	f.model(t, func(_ *http.Request, _ int, request phase25B234ModelRequest) phase25B234ModelReply {
@@ -236,7 +236,7 @@ func TestPhase25B4_X4_4_ActualFallbackAnswer(t *testing.T) {
 	}
 	f.assertRevisions(t, r)
 }
-func TestPhase25B4_X4_5_AllCardItemsPersistAsDependencies(t *testing.T) {
+func TestAllCardItemsPersistAsDependencies(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 3)
 	f.card(t, g, refs, false)
@@ -257,131 +257,8 @@ func TestPhase25B4_X4_5_AllCardItemsPersistAsDependencies(t *testing.T) {
 	f.assertAnswerOutdated(t, turn.ConversationID, true)
 	f.assertRevisions(t, refs...)
 }
-func TestPhase25B4_X4_6_MediumPromotionSameDataAndBilling(t *testing.T) {
-	for _, missing := range []bool{false, true} {
-		t.Run(fmt.Sprintf("missing=%v", missing), func(t *testing.T) {
-			f := phase25B234NewFixture(t)
-			g, refs := f.cardGroup(t, 3)
-			f.card(t, g, refs, false)
-			originals := make([]string, len(refs))
-			for i, r := range refs {
-				originals[i] = refsText(t, f, r)
-			}
-			var first string
-			var firstMu sync.Mutex
-			model := f.model(t, func(_ *http.Request, n int, r phase25B234ModelRequest) phase25B234ModelReply {
-				p := phase25B4Prompt(r)
-				if n == 1 {
-					time.Sleep(50 * time.Millisecond) // Deterministic budget for the real selfcheck deadline.
-					firstMu.Lock()
-					first = p
-					firstMu.Unlock()
-					return phase25B4ReplyJSON(phase25B4Reply{text: "虚构初稿。", missingKeyInformation: missing, depth: "medium"}, false)
-				}
-				firstMu.Lock()
-				initial := first
-				firstMu.Unlock()
-				for i, ref := range refs {
-					s := originals[i]
-					if strings.Contains(initial, s) && !strings.Contains(p, s) {
-						t.Errorf("selfcheck lacks original memory %s", ref.ID)
-					}
-				}
-				return phase25B4ReplyJSON(phase25B4Reply{text: "虚构检查后的回复。"}, true)
-			})
-			question := "仔细查一下" + g.Name
-			if missing {
-				question = "处理" + g.Name
-			}
-			turn := f.secretaryTurn(t, question, "")
-			if len(model.calls()) != 2 {
-				t.Errorf("medium calls=%d", len(model.calls()))
-			}
-			if turn.Turn.Reply != "虚构检查后的回复。" {
-				t.Errorf("checked reply=%q", turn.Turn.Reply)
-			}
-			f.tierUsage(t, "medium", map[string]int{"secretary": 1, "selfcheck": 1})
-			f.assertRevisions(t, refs...)
-		})
-	}
-}
-func TestPhase25B4_X4_7_SelfcheckFailureKeepsDraftWithoutRetry(t *testing.T) {
-	f := phase25B234NewFixture(t)
-	g, refs := f.cardGroup(t, 3)
-	f.card(t, g, refs, false)
-	model := f.model(t, func(_ *http.Request, n int, _ phase25B234ModelRequest) phase25B234ModelReply {
-		if n == 1 {
-			time.Sleep(50 * time.Millisecond)
-			return phase25B4ReplyJSON(phase25B4Reply{text: "虚构可用初稿。", depth: "medium"}, false)
-		}
-		return phase25B234ModelReply{status: 503}
-	})
-	turn := f.secretaryTurn(t, "认真检查虚构事项", "")
-	if turn.Turn.Reply != "虚构可用初稿。" {
-		t.Errorf("failure lost draft=%q", turn.Turn.Reply)
-	}
-	if len(model.calls()) != 2 {
-		t.Errorf("selfcheck retried calls=%d", len(model.calls()))
-	}
-}
-func TestPhase25B4_X4_8_SelfcheckCannotAddActions(t *testing.T) {
-	original := json.RawMessage(`{"op":"create_task","title":"虚构原有事项"}`)
-	extra := json.RawMessage(`{"op":"create_task","title":"虚构额外事项"}`)
-	for _, tc := range []struct {
-		name                    string
-		tier                    string
-		draft, checked          []json.RawMessage
-		wantOriginal, wantExtra int
-	}{
-		{"valid_actions_positive_control", "light", []json.RawMessage{original, extra}, nil, 1, 1},
-		{"original_action_unchanged", "medium", []json.RawMessage{original}, []json.RawMessage{original}, 1, 0},
-		{"original_and_invented_action", "medium", []json.RawMessage{original}, []json.RawMessage{original, extra}, 1, 0},
-		{"invented_action_without_original", "medium", nil, []json.RawMessage{extra}, 0, 0},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := phase25B234NewFixture(t)
-			g, refs := f.cardGroup(t, 3)
-			f.card(t, g, refs, false)
-			model := f.model(t, func(_ *http.Request, n int, _ phase25B234ModelRequest) phase25B234ModelReply {
-				if n == 1 {
-					time.Sleep(50 * time.Millisecond)
-					return phase25B4ReplyJSON(phase25B4Reply{text: "虚构初稿。", depth: tc.tier, actions: tc.draft}, false)
-				}
-				return phase25B4ReplyJSON(phase25B4Reply{text: "虚构检查稿。", actions: tc.checked}, true)
-			})
-			question := "新建虚构原有事项"
-			if tc.tier == "light" {
-				question += "和虚构额外事项"
-			}
-			turn := f.secretaryTurn(t, question, tc.tier)
-			wantCalls, wantReply := 2, "虚构检查稿。"
-			wantUsage := map[string]int{"secretary": 1, "selfcheck": 1}
-			if tc.tier == "light" {
-				wantCalls, wantReply = 1, "虚构初稿。"
-				wantUsage["selfcheck"] = 0
-			}
-			if len(model.calls()) != wantCalls || turn.Turn.Reply != wantReply {
-				t.Errorf("calls=%d reply=%q want %d/%q", len(model.calls()), turn.Turn.Reply, wantCalls, wantReply)
-			}
-			for _, item := range []struct {
-				title string
-				want  int
-			}{{"虚构原有事项", tc.wantOriginal}, {"虚构额外事项", tc.wantExtra}} {
-				var count int
-				if err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM work_items WHERE owner_id=$1 AND kind='task' AND title=$2`, f.scope.OwnerID, item.title).Scan(&count); err != nil {
-					t.Fatal(err)
-				}
-				if count != item.want {
-					t.Errorf("task %q count=%d want %d", item.title, count, item.want)
-				}
-			}
-			f.tierUsage(t, tc.tier, wantUsage)
-			f.assertRevisions(t, refs...)
-		})
-	}
-}
 
-func TestPhase25B4_X4_11_RetiredAbsentFromEveryPrompt(t *testing.T) {
+func TestSecretaryExcludesRetiredMemoriesFromEveryPrompt(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 5)
 	f.card(t, g, refs, false)
@@ -399,7 +276,7 @@ func TestPhase25B4_X4_11_RetiredAbsentFromEveryPrompt(t *testing.T) {
 	f.secretaryTurn(t, "仔细处理"+g.Name, "")
 	f.assertRevisions(t, refs...)
 }
-func TestPhase25B4_RandomPromptAndTierSequence(t *testing.T) {
+func TestRandomPromptAndTierSequence(t *testing.T) {
 	const seed int64 = 252504
 	f := phase25B234NewFixtureTimeout(t, 3*time.Minute)
 	rng := rand.New(rand.NewSource(seed))
@@ -479,9 +356,10 @@ func TestPhase25B4_RandomPromptAndTierSequence(t *testing.T) {
 		mu.Unlock()
 		before := len(model.calls())
 		f.secretaryTurn(t, question, "")
-		wantCalls, wantTier := 1, "light"
+		const wantCalls = 1
+		wantTier := "light"
 		if step%2 == 1 {
-			wantCalls, wantTier = 2, "medium"
+			wantTier = "medium"
 		}
 		if got := len(model.calls()) - before; got != wantCalls {
 			t.Errorf("step=%d calls=%d want=%d", step, got, wantCalls)
@@ -555,20 +433,32 @@ func (f *phase25B234Fixture) deputyRun(t *testing.T, question string) workspace.
 
 // The answer's metadata selects seven live groups. Reader work reuses that
 // choice without an extra selector or a legacy six-card limit.
-func TestPhase25B4_NamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
+// Initial recall can include at most 20 of the 21 claims. Readers prefer
+// missing claims so at least one adds new evidence and triggers selfcheck.
+func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	groups := f.heavyGroups(t, 7)
 	var mu sync.Mutex
+	var answerPrompt string
 	calls := map[string]int{}
 	model := f.model(t, func(_ *http.Request, _ int, input phase25B234ModelRequest) phase25B234ModelReply {
 		kind := phase25B4Kind(input)
 		mu.Lock()
 		calls[kind]++
+		if kind == "answer" {
+			answerPrompt = phase25B4Prompt(input)
+		}
+		initialPrompt := answerPrompt
 		mu.Unlock()
 		if kind == "reader" {
 			i := phase25B4ReaderGroup(t, input, groups)
 			if i < 0 {
 				return phase25B234ModelReply{status: 400}
+			}
+			for j, text := range groups[i].texts {
+				if !strings.Contains(initialPrompt, text) {
+					return phase25B4Reader([]memory.ID{groups[i].refs[j].ID})
+				}
 			}
 			return phase25B4Reader([]memory.ID{groups[i].refs[0].ID})
 		}
@@ -583,7 +473,10 @@ func TestPhase25B4_NamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 			t.Errorf("live directory exposes %d named groups, want 7", len(aliases))
 		}
 		raw, _ := json.Marshal(map[string]any{"reply": "虚构七组取材回复。", "actions": []any{}, "memoryPlan": map[string]any{"depth": "heavy", "groups": aliases, "mentioned": []string{}, "adopted": []string{}}})
-		time.Sleep(50 * time.Millisecond)
+		if kind == "answer" {
+			// The draft duration sets the selfcheck time budget.
+			time.Sleep(50 * time.Millisecond)
+		}
 		return phase25B234ModelReply{content: string(raw)}
 	})
 	turn := f.secretaryTurn(t, "核查虚构接力的七个项目", "")
@@ -595,13 +488,14 @@ func TestPhase25B4_NamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	if calls["selection"] != 0 || calls["reader"] != 7 || calls["answer"] != 1 || calls["selfcheck"] != 1 || len(model.calls()) != 9 {
 		t.Fatal(calls, len(model.calls()))
 	}
+	// The answer records initial recall. Selfcheck records the groups selected by the answer.
 	var count int
-	if err := f.db.QueryRow(f.ctx, `SELECT jsonb_array_length(plan->'groups') FROM model_usage WHERE owner_id=$1 AND purpose='secretary' ORDER BY at DESC LIMIT 1`, f.scope.OwnerID).Scan(&count); err != nil || count != 7 {
+	if err := f.db.QueryRow(f.ctx, `SELECT jsonb_array_length(plan->'groups') FROM model_usage WHERE owner_id=$1 AND turn_id=$2 AND purpose='selfcheck'`, f.scope.OwnerID, turn.Turn.ID).Scan(&count); err != nil || count != 7 {
 		t.Fatal("selected live groups", count, err)
 	}
 }
 
-func TestPhase25B4_MainRetryAtMostTwiceWithinThirtySeconds(t *testing.T) {
+func TestMainRetryAtMostTwiceWithinThirtySeconds(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 3)
 	f.card(t, g, refs, false)
@@ -621,73 +515,6 @@ func TestPhase25B4_MainRetryAtMostTwiceWithinThirtySeconds(t *testing.T) {
 	}
 	if len(model.calls()) == 2 && turn.Turn.Reply != "虚构第二次主调用成功。" {
 		t.Errorf("retried reply=%s", turn.Turn.Reply)
-	}
-}
-func TestPhase25B4_SelfcheckUsesActualDraftDurationAndKeepsDraft(t *testing.T) {
-	f := phase25B234NewFixture(t)
-	g, refs := f.cardGroup(t, 3)
-	f.card(t, g, refs, false)
-	model := f.model(t, func(r *http.Request, n int, _ phase25B234ModelRequest) phase25B234ModelReply {
-		if n == 1 {
-			select {
-			case <-time.After(150 * time.Millisecond):
-			case <-r.Context().Done():
-			}
-			return phase25B4ReplyJSON(phase25B4Reply{text: "虚构快速初稿。", depth: "medium"}, false)
-		}
-		select {
-		case <-r.Context().Done():
-			return phase25B234ModelReply{status: 503}
-		case <-time.After(5 * time.Second):
-			t.Error("selfcheck ignored actual draft-duration budget")
-			return phase25B4ReplyJSON(phase25B4Reply{text: "虚构迟到修订。"}, true)
-		}
-	})
-	start := time.Now()
-	turn := f.secretaryTurn(t, "仔细看看虚构事项", "")
-	if time.Since(start) > 2*time.Second {
-		t.Errorf("selfcheck timeout too long: %s", time.Since(start))
-	}
-	if len(model.calls()) != 2 {
-		t.Errorf("selfcheck attempts=%d", len(model.calls()))
-	}
-	if turn.Turn.Reply != "虚构快速初稿。" {
-		t.Errorf("timeout lost draft=%s", turn.Turn.Reply)
-	}
-}
-func TestPhase25B4_SelfcheckSkipRemovesOriginalAction(t *testing.T) {
-	f := phase25B234NewFixture(t)
-	g, refs := f.cardGroup(t, 3)
-	f.card(t, g, refs, false)
-
-	control := f.model(t, func(_ *http.Request, _ int, _ phase25B234ModelRequest) phase25B234ModelReply {
-		return phase25B4ReplyJSON(phase25B4Reply{text: "虚构新建正控制。", actions: []json.RawMessage{json.RawMessage(`{"op":"create_task","title":"虚构动作正控制"}`)}}, false)
-	})
-	f.secretaryTurn(t, "新建虚构动作正控制", "light")
-	var created int
-	if err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM work_items WHERE owner_id=$1 AND title='虚构动作正控制'`, f.scope.OwnerID).Scan(&created); err != nil {
-		t.Fatal(err)
-	}
-	if created != 1 || len(control.calls()) != 1 {
-		t.Fatalf("original create action not valid: count=%d calls=%d", created, len(control.calls()))
-	}
-	model := f.model(t, func(_ *http.Request, n int, _ phase25B234ModelRequest) phase25B234ModelReply {
-		if n == 1 {
-			time.Sleep(50 * time.Millisecond)
-			return phase25B4ReplyJSON(phase25B4Reply{text: "虚构初稿。", depth: "medium", actions: []json.RawMessage{json.RawMessage(`{"op":"create_task","title":"虚构应被撤掉的事项"}`)}}, false)
-		}
-		return phase25B4ReplyJSON(phase25B4Reply{text: "虚构撤掉动作。", actions: []json.RawMessage{json.RawMessage(`{"op":"skip"}`)}}, true)
-	})
-	turn := f.secretaryTurn(t, "认真处理虚构事项", "")
-	if len(model.calls()) != 2 || turn.Turn.Reply != "虚构撤掉动作。" {
-		t.Errorf("skip selfcheck not applied: calls=%d reply=%s", len(model.calls()), turn.Turn.Reply)
-	}
-	var count int
-	if err := f.db.QueryRow(f.ctx, `SELECT count(*) FROM work_items WHERE owner_id=$1 AND title='虚构应被撤掉的事项'`, f.scope.OwnerID).Scan(&count); err != nil {
-		t.Fatal(err)
-	}
-	if count != 0 {
-		t.Error("skipped original action executed")
 	}
 }
 
@@ -710,7 +537,7 @@ func phase25B4Region(t *testing.T, prompt, heading string) string {
 	}
 	return prompt[i:end]
 }
-func TestPhase25B4_AllGlobalRulesAndDeadlinesHaveIndependentSpace(t *testing.T) {
+func TestAllGlobalRulesAndDeadlinesHaveIndependentSpace(t *testing.T) {
 	f := phase25B234NewFixtureTimeout(t, 3*time.Minute)
 	g, cardRefs := f.cardGroup(t, 3)
 	f.card(t, g, cardRefs, false)

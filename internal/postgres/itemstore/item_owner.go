@@ -19,6 +19,20 @@ func GetItem(ctx context.Context, tx pgx.Tx, scope memory.Scope, id string) (wor
 	return kernel.QueryDocument[workspace.Item](ctx, tx, "SELECT document FROM work_items WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id)
 }
 
+// GetItemsByIDsTx returns the stored documents that still exist for this owner.
+// The caller resolves missing IDs according to the read that requested them.
+func GetItemsByIDsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ids []string) ([]workspace.Item, error) {
+	if len(ids) == 0 {
+		return []workspace.Item{}, nil
+	}
+	for _, id := range ids {
+		if !memory.ID(id).Valid() {
+			return nil, memory.ErrInvalid
+		}
+	}
+	return kernel.QueryDocuments[workspace.Item](ctx, tx, "SELECT document FROM work_items WHERE owner_id=$1 AND id=ANY($2::uuid[])", string(scope.OwnerID), ids)
+}
+
 // SaveItem is the one write of an item. It applies the plan rule of a task,
 // keeps the item's text blocks in step, checks the item, and writes its row.
 func SaveItem(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace.Item) error {

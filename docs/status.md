@@ -1,12 +1,23 @@
 # PCAS Project Status
 
-Current status snapshot. Updated 2026-12-11 (Relational Knowledge Graph v2.1 integrity, lifecycle & UX overhaul through migration `074` — epistemic `inferred` vs `fact` separation, `hypothesized_link` collision fix, erase-unit cascade cleanup, CJK/newsletter-safe selectors, dual-endpoint grounded AI Graph Weaver with singleflight/rate guard, versioned snapshot cache, active-day permutation & mean-centered Detective with per-miner diversity quotas, full-DB `/search`, `/edge-evidence`, inline `/relations/{id}` correction, `/insights/{id}/act` task promotion, Archivist `S*` citations & Secretary high-confidence anchor cues, plus monolith splits across `graphintel/`, `statestore/`, `web/src/components/graph/`, and `web/src/styles/graph/`; Relational Knowledge Graph v2 base `073`; Observation Panel v3 & Full-Screen Trace Workbench, Rule-Level Memory Policy Engine (`071`), Team Tool SQL/Diagnostics & `specialist` Usage Migration (`072`), Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail Check & Async Multi-Bubble Delivery, Phase 5.5+, Site-wide UI/UX Launchpad Overhaul, Budget Precision & 5-Layer HTTP 429 Hardening, Unified Model & Multi-Search Pool, Telegram Super-Bot Rich HTML & Quotes Overhaul, and Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade; Phase 6 Butler next).
+Current status snapshot. Updated 2026-12-14 (Relational Knowledge Graph v2.1 integrity, lifecycle & UX overhaul through migration `074` — epistemic `inferred` vs `fact` separation, `hypothesized_link` collision fix, erase-unit cascade cleanup, CJK/newsletter-safe selectors, dual-endpoint grounded AI Graph Weaver with singleflight/rate guard, versioned snapshot cache, active-day permutation & mean-centered Detective with per-miner diversity quotas, full-DB `/search`, `/edge-evidence`, inline `/relations/{id}` correction, `/insights/{id}/act` task promotion, Archivist `S*` citations & Secretary high-confidence anchor cues, plus monolith splits across `graphintel/`, `statestore/`, `web/src/components/graph/`, and `web/src/styles/graph/`; Relational Knowledge Graph v2 base `073`; Observation Panel v3 & Full-Screen Trace Workbench, Rule-Level Memory Policy Engine (`071`), Team Tool SQL/Diagnostics & `specialist` Usage Migration (`072`), Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail Check & Async Multi-Bubble Delivery, Phase 5.5+, Site-wide UI/UX Launchpad Overhaul, Budget Precision & 5-Layer HTTP 429 Hardening, Unified Model & Multi-Search Pool, Telegram Super-Bot Rich HTML & Quotes Overhaul, and Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade; Phase 6 Butler next).
 Historical capability baseline started from `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
 This page gives product targets, implemented functions, and recorded deployment evidence with different status labels.
 Each delivery record identifies its checks. Historical results apply to their stated data, channel, and date.
 The [Whitepaper](whitepaper.md) gives product requirements.
 The [Roadmap](whitepaper.md#10-roadmap) gives the phase sequence, delivery scopes, and acceptance targets. [Open Issues](tasks/backlog.md) records unresolved findings.
+
+## Integration branch
+
+These changes are implemented on the integration branch. Deployment and live model acceptance remain unverified.
+
+- The [read-only X connector](connectors.md#10-read-only-x-twitter-connector) adds `/v1/connectors/x/*` and `scout_check_x`. Public timelines and quoted originals remain separate from owner statements.
+- The secretary batches context reads, filters dynamic evidence with JEV, and requests `selfcheck` on demand.
+- Routine jobs prefer economical providers under explicit routing policies. A daily background ceiling and a maintenance limit protect interactive capacity.
+- The ontology curator checks `unknown` identities for merges and type changes. Extraction requires source evidence before global subject matching.
+
+See the [service reference](memory-service.md#3-execution-and-evidence) for processing limits and access rules.
 
 ## Capability Status
 

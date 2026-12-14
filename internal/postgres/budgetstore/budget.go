@@ -88,7 +88,21 @@ func (s *Budgets) ReserveModelCostID(ctx context.Context, owner memory.ID, cost 
 		if err != nil {
 			return err
 		}
-		if spent+cost > settings.DailyBudget {
+		overBudget := spent+cost > settings.DailyBudget
+		if !overBudget && j != nil && cost > 0 {
+			limit := s.BackgroundLimit(stage, settings.DailyBudget)
+			// The owner lock serializes admission. Settlement replaces each
+			// reservation in place. Never add model_usage to this total.
+			if spent+cost > limit {
+				var background float64
+				if err := tx.QueryRow(ctx, `SELECT coalesce(sum(reserved_cost),0) FROM background_usage
+ WHERE owner_id=$1 AND created_at >= $2 AND (job_id IS NOT NULL OR stage <> '')`, string(owner), start).Scan(&background); err != nil {
+					return err
+				}
+				overBudget = background+cost > limit
+			}
+		}
+		if overBudget {
 			if j == nil {
 				return memory.ErrUnavailable
 			}

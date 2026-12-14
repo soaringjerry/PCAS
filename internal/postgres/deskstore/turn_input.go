@@ -2,6 +2,7 @@ package deskstore
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
@@ -26,9 +27,37 @@ type inputUnit struct {
 	store *Desk
 	tx    pgx.Tx
 	scope memory.Scope
+	agent string
+	// These snapshots live only through Gather and Compose. Verification and
+	// writeback always read the transaction again.
+	raw      map[string]workspace.Item
+	visible  map[string]accessstore.SanitizedItem
+	versions map[string][]int
+
+	ranked        []workspace.Memory
+	readable      map[memory.Ref]bool
+	readableThing string
 }
 
 var _ secretary.InputUnit = (*inputUnit)(nil)
+
+func (u *inputUnit) compose(ctx context.Context, req workspace.DeskTurnRequest, c *secretary.Context, search secretary.Recall) (string, map[string]workspace.Memory, error) {
+	var ids []string
+	for _, turn := range c.History {
+		if turn.Text == "" {
+			continue
+		}
+		for _, receipt := range turn.Receipts {
+			if receipt.ThingID != nil {
+				ids = append(ids, *receipt.ThingID)
+			}
+		}
+	}
+	if err := u.prefetch(ctx, ids); err != nil {
+		return "", nil, err
+	}
+	return secretary.Compose(ctx, u, req, c, search, u.store.BusinessNow())
+}
 
 func (u *inputUnit) owner() string    { return string(u.scope.OwnerID) }
 func (u *inputUnit) Owner() memory.ID { return u.scope.OwnerID }
@@ -55,14 +84,18 @@ func (u *inputUnit) OpenTasks(ctx context.Context, agent string, limit int) ([]w
 	if err != nil {
 		return nil, nil, err
 	}
+	if u.agent != agent {
+		u.agent = agent
+		u.raw, u.visible, u.readable = nil, nil, nil
+	}
+	if err := u.cacheItems(ctx, tasks); err != nil {
+		return nil, nil, err
+	}
 	dependencies := []memory.Ref{}
-	for i := range tasks {
-		var refs []memory.Ref
-		tasks[i], refs, err = accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, tasks[i])
-		if err != nil {
-			return nil, nil, err
-		}
-		dependencies = append(dependencies, refs...)
+	for i, task := range tasks {
+		v := u.visible[task.ID]
+		tasks[i] = v.Item
+		dependencies = append(dependencies, v.Dependencies...)
 	}
 	return tasks, dependencies, nil
 }
@@ -70,6 +103,10 @@ func (u *inputUnit) OpenTasks(ctx context.Context, agent string, limit int) ([]w
 func (u *inputUnit) ActiveProjects(ctx context.Context, limit int) ([]workspace.Item, error) {
 	projects, err := kernel.QueryDocuments[workspace.Item](ctx, u.tx, "SELECT document FROM work_items WHERE owner_id=$1 AND kind='project' AND status='active' ORDER BY created_at,id LIMIT $2", u.owner(), limit)
 	if err != nil {
+		return nil, err
+	}
+	// ProjectMeaning is a display value. Preserve the stored goal for CAS.
+	if err := u.cacheItems(ctx, projects); err != nil {
 		return nil, err
 	}
 	goals, err := workspacestore.ProjectGoalEvidenceTx(ctx, u.tx, u.scope.OwnerID)
@@ -88,22 +125,105 @@ func (u *inputUnit) ActiveProjects(ctx context.Context, limit int) ([]workspace.
 }
 
 func (u *inputUnit) RecentIdeas(ctx context.Context, limit int) ([]workspace.Item, error) {
-	return kernel.QueryDocuments[workspace.Item](ctx, u.tx, "SELECT document FROM (SELECT document,created_at,id FROM work_items WHERE owner_id=$1 AND kind='idea' ORDER BY created_at DESC,id DESC LIMIT $2) recent ORDER BY created_at,id", u.owner(), limit)
+	items, err := kernel.QueryDocuments[workspace.Item](ctx, u.tx, "SELECT document FROM (SELECT document,created_at,id FROM work_items WHERE owner_id=$1 AND kind='idea' ORDER BY created_at DESC,id DESC LIMIT $2) recent ORDER BY created_at,id", u.owner(), limit)
+	if err != nil {
+		return nil, err
+	}
+	return items, u.cacheItems(ctx, items)
 }
 
 func (u *inputUnit) RecentItems(ctx context.Context, conversation string, limit int) ([]workspace.Item, error) {
-	return kernel.QueryDocuments[workspace.Item](ctx, u.tx, `SELECT w.document FROM work_items w JOIN (
+	items, err := kernel.QueryDocuments[workspace.Item](ctx, u.tx, `SELECT w.document FROM work_items w JOIN (
  SELECT c->>'id' AS id,max(l.created_at) AS at FROM action_log l JOIN desk_turns t ON (t.owner_id,t.id)=(l.owner_id,l.turn_id)
  CROSS JOIN LATERAL jsonb_array_elements(l.changes) c
  WHERE l.owner_id=$1 AND t.conversation_id=$2 AND l.undone_at IS NULL AND c->>'table'='work_items' GROUP BY c->>'id'
  ) r ON r.id=w.id::text WHERE w.owner_id=$1 ORDER BY r.at DESC,w.created_at,w.id LIMIT $3`, u.owner(), conversation, limit)
+	if err != nil {
+		return nil, err
+	}
+	return items, u.cacheItems(ctx, items)
+}
+
+// The list queries already returned complete documents. Keep the first
+// snapshot when a task or project also appears in the recent list.
+func (u *inputUnit) cacheItems(ctx context.Context, items []workspace.Item) error {
+	if u.raw == nil {
+		u.raw = make(map[string]workspace.Item)
+		u.visible = make(map[string]accessstore.SanitizedItem)
+	}
+	var fresh []workspace.Item
+	for i, item := range items {
+		id := strings.ToLower(item.ID)
+		if raw, ok := u.raw[id]; ok && raw.ID != "" {
+			items[i] = raw
+			continue
+		}
+		fresh = append(fresh, item)
+	}
+	results, err := accessstore.SanitizeItemsBatchTx(ctx, u.tx, u.scope, u.agent, fresh)
+	if err != nil {
+		return err
+	}
+	for i, result := range results {
+		u.raw[strings.ToLower(fresh[i].ID)] = fresh[i]
+		u.visible[result.Item.ID] = result
+	}
+	return nil
+}
+
+// Receipts and handover evidence can refer to deleted items. Cache misses
+// too, leaving the caller to decide whether a missing item is an error.
+func (u *inputUnit) prefetch(ctx context.Context, ids []string) error {
+	var missing []string
+	seen := make(map[string]bool)
+	for _, id := range ids {
+		id = strings.ToLower(id)
+		if _, found := u.raw[id]; !found && !seen[id] && memory.ID(id).Valid() {
+			seen[id] = true
+			missing = append(missing, id)
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	items, err := itemstore.GetItemsByIDsTx(ctx, u.tx, u.scope, missing)
+	if err != nil {
+		return err
+	}
+	if err := u.cacheItems(ctx, items); err != nil {
+		return err
+	}
+	for _, id := range missing {
+		if _, ok := u.raw[id]; !ok {
+			u.raw[id] = workspace.Item{}
+		}
+	}
+	return nil
 }
 
 func (u *inputUnit) Item(ctx context.Context, id string) (workspace.Item, error) {
-	return itemstore.GetItem(ctx, u.tx, u.scope, id)
+	id = strings.ToLower(id)
+	if _, ok := u.raw[id]; !ok {
+		if !memory.ID(id).Valid() {
+			return workspace.Item{}, memory.ErrInvalid
+		}
+		if err := u.prefetch(ctx, []string{id}); err != nil {
+			return workspace.Item{}, err
+		}
+	}
+	item := u.raw[id]
+	if item.ID == "" {
+		return workspace.Item{}, memory.ErrNotFound
+	}
+	return item, nil
 }
 
 func (u *inputUnit) Sanitize(ctx context.Context, agent string, item workspace.Item) (workspace.Item, []memory.Ref, error) {
+	if v, ok := u.visible[item.ID]; ok && agent == u.agent {
+		clean := v.Item
+		clean.Goal = item.Goal
+		return clean, v.References(item), nil
+	}
 	return accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, item)
 }
 
@@ -163,18 +283,44 @@ func (u *inputUnit) Studio(ctx context.Context) (bool, error) {
 }
 
 func (u *inputUnit) Documents(ctx context.Context, thing *string) ([]workspace.Doc, error) {
-	return kernel.QueryDocuments[workspace.Doc](ctx, u.tx, `SELECT d.document FROM work_documents d JOIN work_items w ON(w.owner_id,w.id)=(d.owner_id,d.thing_id)
+	rows, err := u.tx.Query(ctx, `SELECT d.document, ARRAY(
+ SELECT version FROM document_versions v WHERE v.owner_id=d.owner_id AND v.document_id=d.id ORDER BY version DESC)
+ FROM work_documents d JOIN work_items w ON(w.owner_id,w.id)=(d.owner_id,d.thing_id)
  WHERE d.owner_id=$1 AND ($2::uuid IS NULL OR w.id=$2 OR w.project_id=$2 OR w.project_id=(SELECT CASE WHEN kind='project' THEN id ELSE project_id END FROM work_items WHERE owner_id=$1 AND id=$2)) ORDER BY d.document->>'updatedAt' DESC,d.id`, u.owner(), thing)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	docs := []workspace.Doc{}
+	u.versions = map[string][]int{}
+	var ids []string
+	for rows.Next() {
+		var doc workspace.Doc
+		var versions []int
+		if err := rows.Scan(&doc, &versions); err != nil {
+			return nil, err
+		}
+		docs = append(docs, doc)
+		u.versions[doc.ID] = versions
+		ids = append(ids, doc.ThingID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return docs, u.prefetch(ctx, ids)
 }
 
 func (u *inputUnit) DocumentVersions(ctx context.Context, id string) ([]int, error) {
+	if versions, ok := u.versions[id]; ok {
+		return versions, nil
+	}
 	return kernel.QueryDocuments[int](ctx, u.tx, `SELECT to_jsonb(version) FROM document_versions WHERE owner_id=$1 AND document_id=$2 ORDER BY version DESC`, u.owner(), id)
 }
 
 func (u *inputUnit) Tier(ctx context.Context) string { return usestore.MemoryTier(ctx, "", "") }
 
 func (u *inputUnit) StartUse(ctx context.Context) (contextbuilder.UseContext, error) {
-	return u.store.StartUseContextTx(ctx, u.tx, u.scope)
+	return u.store.StartSecretaryUseTx(ctx, u.tx, u.scope)
 }
 
 func (u *inputUnit) Memories(ctx context.Context, agent string, ids []string) ([]workspace.Memory, error) {
@@ -182,10 +328,47 @@ func (u *inputUnit) Memories(ctx context.Context, agent string, ids []string) ([
 }
 
 func (u *inputUnit) FinishUse(ctx context.Context, agent workspace.Agent, thing *string, text string, ranked []workspace.Memory, use *contextbuilder.UseContext) error {
-	return u.store.FinishUseContextTx(ctx, u.tx, u.scope, agent, thing, text, ranked, use)
+	if err := u.store.FinishUseContextTx(ctx, u.tx, u.scope, agent, thing, text, ranked, use); err != nil {
+		return err
+	}
+	// Only the fallback memory view calls Readable. Wait for its first
+	// request before loading the grants for all recalled claims.
+	u.ranked = ranked
+	h := use.ProjectHandover
+	if h == nil || h.WrittenAt == nil {
+		return nil
+	}
+	var ids []string
+	for _, section := range [][]workspace.ProjectSentence{h.Conclusion, h.Blockers, h.NextSteps} {
+		for _, sentence := range section {
+			for _, ref := range sentence.Evidence {
+				if ref.Kind == "item" {
+					ids = append(ids, ref.ID)
+				}
+			}
+		}
+	}
+	return u.prefetch(ctx, ids)
 }
 
 func (u *inputUnit) Readable(ctx context.Context, thing, agent string, ref memory.Ref) bool {
+	if agent == u.agent && u.readable == nil && len(u.ranked) > 0 {
+		sets := make([][]memory.Ref, len(u.ranked))
+		for i, m := range u.ranked {
+			sets[i] = []memory.Ref{{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}}
+		}
+		u.readableThing = thing
+		u.readable = make(map[memory.Ref]bool, len(sets))
+		allowed, err := accessstore.VerifyReferenceSetsTx(ctx, u.tx, u.scope, agent, thing, sets)
+		if err == nil {
+			for i, set := range sets {
+				u.readable[set[0]] = allowed[i]
+			}
+		}
+	}
+	if allowed, ok := u.readable[ref]; ok && agent == u.agent && thing == u.readableThing {
+		return allowed
+	}
 	return accessstore.VerifyRunTx(ctx, u.tx, u.scope, workspace.Run{ThingID: thing, AgentID: agent, ContextVersions: []memory.Ref{ref}}) == nil
 }
 

@@ -2,6 +2,7 @@ package claim
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -45,6 +46,8 @@ type RememberUnit interface {
 	Self(ctx context.Context) (memory.ID, error)
 	// Entity is the entity of the type and the name, made when there is none.
 	Entity(ctx context.Context, kind, name string) (memory.ID, error)
+	// TypedEntities gives at most two distinct active, non-owner matches.
+	TypedEntities(ctx context.Context, name string) ([]memory.ID, error)
 	// SourceEntity is the entity of the name that the source introduced.
 	SourceEntity(ctx context.Context, name string, source memory.ID) (memory.ID, bool, error)
 	// NewSourceEntity makes an entity of unknown type that the source introduced.
@@ -117,7 +120,7 @@ func Remember(ctx context.Context, u RememberUnit, in Statement) (memory.Ref, er
 		}
 		return prior, nil
 	}
-	subject, err := subjectOf(ctx, u, in)
+	subject, err := subjectOf(ctx, u, in, original.Body)
 	if err != nil {
 		return memory.Ref{}, err
 	}
@@ -133,15 +136,35 @@ func Remember(ctx context.Context, u RememberUnit, in Statement) (memory.Ref, er
 	return ref, nil
 }
 
-// subjectOf is who a new memory is about: the owner or the named entity of
-// a structured statement, else the entity of the name that the source
-// introduced, made when there is none.
-func subjectOf(ctx context.Context, u RememberUnit, in Statement) (memory.ID, error) {
+// NamedSubject excludes speaker labels and unresolved references from global identity lookups.
+func NamedSubject(name string) bool {
+	name = strings.TrimSpace(name)
+	return !memory.AmbiguousEntityName(name) && !oneOf(strings.ToLower(name),
+		"", "未解析主体", "ai 或工具（非用户）", "我", "我们", "用户", "本人", "用户本人", "你", "你们", "您",
+		"self", "owner", "user", "i", "me", "we", "us", "you", "he", "she", "it", "they", "them", "unknown")
+}
+
+// GroundedSubject checks the source itself before any global name lookup.
+func GroundedSubject(name, body string) bool {
+	return NamedSubject(name) && strings.Contains(strings.ToLower(body), strings.ToLower(strings.TrimSpace(name)))
+}
+
+// Only one exact typed match can supersede a source-local identity.
+func subjectOf(ctx context.Context, u RememberUnit, in Statement, body string) (memory.ID, error) {
 	if in.Structured && in.SubjectType != "" {
 		if in.SubjectType == "self" {
 			return u.Self(ctx)
 		}
 		return u.Entity(ctx, in.SubjectType, in.Subject)
+	}
+	if in.SubjectType == "" && GroundedSubject(in.Subject, body) {
+		matches, err := u.TypedEntities(ctx, strings.TrimSpace(in.Subject))
+		if err != nil {
+			return "", err
+		}
+		if len(matches) == 1 {
+			return matches[0], nil
+		}
 	}
 	id, ok, err := u.SourceEntity(ctx, in.Subject, in.Source.ID)
 	if err != nil || ok {

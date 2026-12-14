@@ -3,6 +3,7 @@ package connectors
 import (
 	"bytes"
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,31 @@ func TestSSRFHostGuardBlocksPrivateAndMetadataHosts(t *testing.T) {
 	}
 	if isBlockedHostLiteral("api.example.com") {
 		t.Fatalf("expected public host api.example.com not to be blocked")
+	}
+}
+
+func TestWrappedDefaultTransportKeepsConnectorDialGuards(t *testing.T) {
+	original := http.DefaultTransport
+	http.DefaultTransport = struct{ http.RoundTripper }{original}
+	t.Cleanup(func() { http.DefaultTransport = original })
+	t.Setenv("PCAS_ALLOW_LOCAL_POLL", "true")
+	for _, tc := range []struct {
+		client *http.Client
+		addr   string
+	}{
+		{NewXManager("").HTTP, "127.0.0.1:80"},
+		{pollHTTPClient(time.Second), "169.254.169.254:80"},
+	} {
+		tr, ok := tc.client.Transport.(*http.Transport)
+		if !ok || tr.DialContext == nil {
+			t.Fatalf("missing guarded dialer on %T", tc.client.Transport)
+		}
+		if conn, err := tr.DialContext(t.Context(), "tcp", tc.addr); err == nil {
+			conn.Close()
+			t.Fatalf("allowed connection to %s", tc.addr)
+		} else if err.Error() != "blocked_remote_host" {
+			t.Fatalf("unexpected dial error for %s: %v", tc.addr, err)
+		}
 	}
 }
 

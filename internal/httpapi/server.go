@@ -25,6 +25,7 @@ type Server struct {
 	ready     func(context.Context) error
 	logger    *slog.Logger
 	options   Options
+	x         *connectors.XManager
 	progress  *deskProgressHub
 }
 
@@ -62,6 +63,13 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.notifyRoutes(mux)
 	s.phase5Routes(mux)
 	s.googleOAuthRoutes(mux)
+	if provider, ok := s.options.Workspace.(interface{ XManager() *connectors.XManager }); ok {
+		s.x = provider.XManager()
+	}
+	if s.x == nil {
+		s.x = connectors.NewXManager("")
+	}
+	s.xOAuthRoutes(mux)
 	s.roleAndSituationRoutes(mux)
 	s.ordersAndDossierRoutes(mux)
 	s.memoryPolicyRoutes(mux)

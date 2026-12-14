@@ -20,28 +20,33 @@ type OntologyAIAuditor interface {
 }
 
 type OntologyDigestEntity struct {
-	N             int      `json:"n"`
-	EntityID      string   `json:"-"`
-	Kind          string   `json:"kind"`
-	Name          string   `json:"name"`
-	Count         int      `json:"count"`
-	CurrentParent string   `json:"currentParent,omitempty"`
-	Samples       []string `json:"samples,omitempty"`
-	Titles        []string `json:"titles,omitempty"`
+	N                         int      `json:"n"`
+	EntityID                  string   `json:"-"`
+	Aliases, Selectors, Roles []string `json:"-"`
+	Kind                      string   `json:"kind"`
+	Name                      string   `json:"name"`
+	Count                     int      `json:"count"`
+	CurrentParent             string   `json:"currentParent,omitempty"`
+	Samples                   []string `json:"samples,omitempty"`
+	Titles                    []string `json:"titles,omitempty"`
 }
 
 type OntologyDigest struct {
-	Entities []OntologyDigestEntity `json:"entities"`
+	ClosedProposalKeys []string               `json:"-"`
+	Entities           []OntologyDigestEntity `json:"entities"`
 }
 
 type OntologyLLMProposalInput struct {
-	Action         string
-	SourceEntityID string
-	TargetEntityID string
-	RelationType   string
-	NewType        string
-	Confidence     float64
-	Reason         string
+	ExpectedSourceKind string
+	ExpectedTargetKind string
+	Origin             string
+	Action             string
+	SourceEntityID     string
+	TargetEntityID     string
+	RelationType       string
+	NewType            string
+	Confidence         float64
+	Reason             string
 }
 
 type OntologyAIAuditResult struct {
@@ -288,7 +293,7 @@ func ParseOntologyAIOutput(raw string, entities []OntologyDigestEntity) []Ontolo
 		if len(out) >= 25 {
 			break
 		}
-		if item.Confidence < 0.80 {
+		if item.Confidence < 0.80 || item.Confidence > 1 {
 			continue
 		}
 		if item.Confidence > 0.99 {
@@ -377,4 +382,111 @@ func ParseOntologyAIOutput(raw string, entities []OntologyDigestEntity) []Ontolo
 		}
 	}
 	return out
+}
+
+// Each call has its own 1-based indices. Only matching typed identities share
+// the bounded context with unresolved sources. Identity evidence stays local.
+func (out *OntologyUnknownSweepResult) scanUnknownsWithAI(ctx context.Context, scope memory.Scope, models OntologyModelSelector, batches int, remaining, all []OntologyDigestEntity, accept func([]OntologyLLMProposalInput) error) error {
+	if models == nil {
+		out.AIIncomplete = true
+		return nil
+	}
+	provider, ok := models.SelectOntologyProvider()
+	if !ok {
+		out.AIIncomplete = true
+		return nil
+	}
+	targets := map[string][]OntologyDigestEntity{}
+	for _, e := range all {
+		if ValidEntityKind(e.Kind) && e.Kind != "area" {
+			for _, k := range identityKeys(e.identity()) {
+				targets[k] = append(targets[k], e)
+			}
+		}
+	}
+	for len(remaining) > 0 && batches > 0 {
+		batches--
+		var sources, twins []OntologyDigestEntity
+		included := map[string]bool{}
+		candidates := map[string]map[string]bool{}
+		for len(remaining) > 0 && len(sources) < maxUnknownSourcesPerAIBatch && len(sources)+len(twins) < ontologySweepBatchSize {
+			e := remaining[0]
+			var extra []OntologyDigestEntity
+			candidates[e.EntityID] = map[string]bool{}
+			for _, k := range identityKeys(e.identity()) {
+				for _, t := range targets[k] {
+					candidates[e.EntityID][t.EntityID] = true
+					if !included[t.EntityID] {
+						included[t.EntityID] = true
+						extra = append(extra, t)
+					}
+				}
+			}
+			if len(sources)+len(twins)+len(extra) >= ontologySweepBatchSize {
+				if len(sources) > 0 {
+					break
+				}
+				// Never show only part of an ambiguous candidate set.
+				out.AIIncomplete = true
+				clear(included)
+				remaining = remaining[1:]
+				continue
+			}
+			sources = append(sources, e)
+			twins = append(twins, extra...)
+			remaining = remaining[1:]
+		}
+		if len(sources) == 0 {
+			continue
+		}
+		entities := append(sources, twins...)
+		byID := map[string]OntologyDigestEntity{}
+		for i, e := range entities {
+			entities[i].N = i + 1
+			byID[e.EntityID] = e
+		}
+		raw, err := json.Marshal(OntologyDigest{Entities: entities})
+		if err != nil {
+			return err
+		}
+		paid, err := models.CallOntologyModel(ctx, scope, provider, prompts.Must("ontology-audit"), raw)
+		if paid != nil {
+			out.InputTokens += paid.InputTokens
+			out.OutputTokens += paid.OutputTokens
+			out.Cost += paid.Cost
+		}
+		if err != nil || paid == nil {
+			out.AIIncomplete = true
+			return ctx.Err()
+		}
+		var items []OntologyLLMProposalInput
+		parsed := ParseOntologyAIOutput(paid.Output, entities)
+		if parsed == nil {
+			out.AIIncomplete = true
+			continue
+		}
+		for _, p := range parsed {
+			src := byID[p.SourceEntityID]
+			if src.Kind != "unknown" {
+				continue
+			}
+			if p.Action == "merge" {
+				// An unrelated candidate for another source in this batch is not a twin.
+				if !candidates[p.SourceEntityID][p.TargetEntityID] {
+					continue
+				}
+				p.ExpectedTargetKind = byID[p.TargetEntityID].Kind
+			} else if p.Action != "retype" {
+				continue
+			}
+			p.ExpectedSourceKind = src.Kind
+			p.Origin = "llm_curator"
+			items = append(items, p)
+		}
+		if err := accept(complementaryIdentityProposals(items, nil)); err != nil {
+			return err
+		}
+	}
+	out.AIIncomplete = out.AIIncomplete || len(remaining) > 0
+	return nil
 }

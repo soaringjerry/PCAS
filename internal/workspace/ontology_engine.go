@@ -75,6 +75,10 @@ func ComputeOntologyMetrics(nodes map[string]OntologyMetricNode, existingParent 
 	m := OntologyHealthMetrics{}
 	byLowName := map[string]map[string]bool{}
 	for _, e := range nodes {
+		// The backlog includes active source-local identities without live claims.
+		if e.Kind == "unknown" {
+			m.UnknownEntities++
+		}
 		if e.ClaimCount == 0 {
 			continue
 		}

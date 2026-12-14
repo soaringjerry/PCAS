@@ -80,6 +80,10 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 type endpoint func(http.ResponseWriter, *http.Request, memory.Scope)
 
 func (s *Server) authorize(next endpoint) http.HandlerFunc {
+	return s.authorizeWithTimeout(25*time.Second, next)
+}
+
+func (s *Server) authorizeWithTimeout(timeout time.Duration, next endpoint) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -97,7 +101,7 @@ func (s *Server) authorize(next endpoint) http.HandlerFunc {
 			s.fail(w, memory.ErrForbidden)
 			return
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		next(w, r.WithContext(ctx), scope)
 	}

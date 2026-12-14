@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -32,6 +33,27 @@ func (s *Server) ontologyRoutes(mux *http.ServeMux) {
 		refresh := r.URL.Query().Get("refresh") == "true" || r.URL.Query().Get("refresh") == "1"
 		return mgr.AuditOntology(r.Context(), scope, refresh)
 	}))
+
+	if sweeper, ok := s.options.Workspace.(workspace.OntologyUnknownSweeper); ok {
+		mux.HandleFunc("POST /v1/workspace/knowledge/audit/unknowns", s.authorizeWithTimeout(9*time.Minute, func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+			if !scope.IsOwner {
+				s.fail(w, memory.ErrForbidden)
+				return
+			}
+			opts := workspace.OntologyUnknownSweepOptions{UseAI: true}
+			if !decodeOptionalJSON(w, r, &opts) {
+				return
+			}
+			// Several sequential gateway calls can exceed the server's default 30s.
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(10 * time.Minute))
+			out, err := sweeper.SweepOntologyUnknowns(r.Context(), scope, opts)
+			if err != nil {
+				s.fail(w, err)
+				return
+			}
+			writeJSON(w, http.StatusOK, out)
+		}))
+	}
 
 	if aiAuditor, hasAI := s.options.Workspace.(workspace.OntologyAIAuditor); hasAI {
 		mux.HandleFunc("POST /v1/workspace/knowledge/audit/ai", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {

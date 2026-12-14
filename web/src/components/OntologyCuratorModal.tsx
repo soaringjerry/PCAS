@@ -23,6 +23,7 @@ export interface OntologyHealthMetrics {
   crossTypeDuplicates: number
   genericLabels: number
   hiddenEntities: number
+  unknownEntities: number
 }
 
 export interface SplitTargetPreview {
@@ -80,7 +81,24 @@ interface OntologyAIAuditResult {
   durationMs: number
 }
 
+interface UnknownSweepResult {
+  report: OntologyAuditReport
+  scannedUnknowns: number
+  proposedRetypes: number
+  proposedMerges: number
+  autoApplied: number
+  appliedProposalIds: string[]
+  remainingUnknowns: number
+  sampleProposals?: OntologyProposal[]
+  cost: number
+  inputTokens: number
+  outputTokens: number
+  aiIncomplete?: boolean
+  skipped?: number
+}
+
 const KIND_LABELS: Record<string, { label: string; color: string }> = {
+  unknown: { label: '待定型', color: '#94a3b8' },
   area: { label: '领域', color: '#16a34a' },
   project: { label: '工作室', color: '#0071e3' },
   person: { label: '人物', color: '#7c3aed' },
@@ -126,12 +144,18 @@ export function OntologyCuratorModal({
   const [aiBusy, setAiBusy] = useState(false)
   const [busyId, setBusyId] = useState('')
   const [batchBusy, setBatchBusy] = useState(false)
+  const [sweepBusy, setSweepBusy] = useState<'preview' | 'apply' | 'undo' | null>(null)
+  const [sweepIds, setSweepIds] = useState<string[]>([])
+  const [samples, setSamples] = useState<OntologyProposal[]>([])
+  const [useAI, setUseAI] = useState(true)
+  const busy = loading || aiBusy || batchBusy || !!busyId || !!sweepBusy
   const [tab, setTab] = useState<'pending' | 'applied'>('pending')
   const [actionFilter, setActionFilter] = useState<string>('all')
   const [error, setError] = useState('')
   const [toast, setToast] = useState('')
 
   const loadAudit = useCallback(async (refresh: boolean) => {
+    setSamples([])
     setLoading(true)
     setError('')
     try {
@@ -152,6 +176,7 @@ export function OntologyCuratorModal({
         if (!alive) return
         setReport(res)
         setError('')
+        setSamples([])
         setToast('')
         setLoading(false)
       })
@@ -212,6 +237,7 @@ export function OntologyCuratorModal({
     setToast('')
     try {
       await api(`/v1/workspace/knowledge/proposals/${p.id}/undo`, undefined, 'POST')
+      setSweepIds((ids) => ids.filter((id) => id !== p.id))
       setToast(`已完整撤销「${p.sourceName}」的整理操作`)
       await loadAudit(false)
       onMutated()
@@ -242,6 +268,7 @@ export function OntologyCuratorModal({
   }
 
   const runAIDeepAudit = async () => {
+    setSamples([])
     setAiBusy(true)
     setError('')
     setToast('')
@@ -261,6 +288,68 @@ export function OntologyCuratorModal({
       setError((e as Error).message)
     } finally {
       setAiBusy(false)
+    }
+  }
+
+  const runSweep = async (dryRun: boolean) => {
+    setSweepBusy(dryRun ? 'preview' : 'apply')
+    setError('')
+    setToast('')
+    setSamples([])
+    try {
+      const res = await api<UnknownSweepResult>('/v1/workspace/knowledge/audit/unknowns', {
+        dryRun, autoApply: !dryRun, useAI,
+      })
+      setReport(res.report)
+      setSamples(res.sampleProposals ?? [])
+      const tokens = res.inputTokens + res.outputTokens
+      const summary = [
+        dryRun ? '预览完成，未保存提案或修改图谱' : `已自动应用 ${res.autoApplied} 条`,
+        `扫描 ${res.scannedUnknowns} 个待定型，建议定型 ${res.proposedRetypes} 个、合并 ${res.proposedMerges} 个`,
+        `剩余待定型 ${res.remainingUnknowns} 个`,
+        res.skipped && `跳过 ${res.skipped} 条`,
+        res.aiIncomplete && 'AI 未完成全部扫描',
+        tokens > 0 && `${tokens} tokens`,
+        res.cost > 0 && `$${res.cost.toFixed(4)}`,
+      ]
+      setToast(summary.filter(Boolean).join(' · '))
+      if (!dryRun) {
+        if (res.appliedProposalIds.length > 0) {
+          setSweepIds(res.appliedProposalIds)
+          setTab('applied')
+        } else {
+          setTab('pending')
+          setActionFilter('all')
+        }
+        onMutated()
+      }
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setSweepBusy(null)
+    }
+  }
+
+  const undoSweep = async () => {
+    setSweepBusy('undo')
+    setToast('')
+    setError('')
+    let undone = 0
+    try {
+      // Merges can depend on an earlier retype or share the same keeper.
+      for (const id of [...sweepIds].reverse()) {
+        await api(`/v1/workspace/knowledge/proposals/${id}/undo`, undefined, 'POST')
+        undone++
+      }
+      setToast(`已撤销本次清洗的 ${undone} 条改动`)
+    } catch (e) {
+      await loadAudit(false)
+      setError(`已撤销 ${undone} 条，剩余 ${sweepIds.length - undone} 条可重试。${(e as Error).message}`)
+    } finally {
+      setSweepIds(sweepIds.slice(0, sweepIds.length - undone))
+      if (undone === sweepIds.length) await loadAudit(false)
+      if (undone > 0) onMutated()
+      setSweepBusy(null)
     }
   }
 
@@ -285,7 +374,7 @@ export function OntologyCuratorModal({
             <div>
               <h2 style={{ margin: 0, fontSize: 18, fontWeight: 700 }}>记忆图谱智能整理台</h2>
               <p className="small muted" style={{ margin: '2px 0 0' }}>
-                快速规则扫描 + 单次轻量 AI 深度语义巡检（最优质价比）· 按对话拆分、细化课程父子层级、合并同义重复 · 100% 可随时撤销
+                扫描待定型与重复实体，整理层级和记忆归属。可在「已执行」中撤销改动。
               </p>
             </div>
           </div>
@@ -311,6 +400,10 @@ export function OntologyCuratorModal({
                 <span>父子层级边</span>
               </div>
               <div className="gkg-kpi">
+                <strong>{metrics.unknownEntities ?? 0}</strong>
+                <span>待定型</span>
+              </div>
+              <div className="gkg-kpi">
                 <strong>{metrics.crossTypeDuplicates}</strong>
                 <span>跨类型重复</span>
               </div>
@@ -320,19 +413,19 @@ export function OntologyCuratorModal({
               </div>
             </div>
             <div className="gkg-health-actions">
-              <Button size="sm" onClick={() => void loadAudit(true)} disabled={loading || aiBusy}>
+              <Button size="sm" onClick={() => void loadAudit(true)} disabled={busy}>
                 <RefreshCw size={13} /> 快速扫描
               </Button>
               <Button
                 size="sm"
                 onClick={() => void runAIDeepAudit()}
-                disabled={aiBusy || loading}
+                disabled={busy}
                 title="消耗约 1 次轻量调用，用线上生产 AI 深度识别课程子作业归属、语义同义词与错放类型"
               >
                 <Sparkles size={13} /> {aiBusy ? 'AI 巡检中…' : 'AI 深度巡检'}
               </Button>
               {highConfCount > 0 && (
-                <Button size="sm" variant="primary" onClick={() => void applyHighConfidence()} disabled={batchBusy || aiBusy}>
+                <Button size="sm" variant="primary" onClick={() => void applyHighConfidence()} disabled={busy}>
                   <Check size={13} /> 一键应用高置信度 ({highConfCount})
                 </Button>
               )}
@@ -340,7 +433,40 @@ export function OntologyCuratorModal({
           </div>
         )}
 
-        {toast && <div className="gkg-banner success">{toast}</div>}
+        {metrics && (
+          <div className="gkg-sweep">
+            <div className="gkg-health-actions">
+              <Button size="sm" variant="primary" disabled={busy} onClick={() => void runSweep(false)}>
+                <GitMerge size={13} /> {sweepBusy === 'apply' ? '清洗中…' : '一键清洗待定型与双胞胎'}
+              </Button>
+              <Button size="sm" disabled={busy} onClick={() => void runSweep(true)}>
+                {sweepBusy === 'preview' ? '扫描中…' : '仅扫描预览'}
+              </Button>
+              <label className="small">
+                <input type="checkbox" checked={useAI} disabled={busy} onChange={(e) => setUseAI(e.target.checked)} /> AI 辅助
+              </label>
+              {sweepIds.length > 0 && (
+                <Button size="sm" disabled={busy} onClick={() => void undoSweep()}>
+                  <RotateCcw size={13} /> {sweepBusy === 'undo' ? '撤销中…' : '批量撤销本次自动清洗'} ({sweepIds.length})
+                </Button>
+              )}
+            </div>
+            <span className="small muted">
+              仅自动应用置信度 ≥ 90% 的定型和合并建议。{useAI ? '预览和清洗分别最多调用 AI 12 次，可能产生费用。' : '仅使用规则，不调用 AI。'}
+            </span>
+          </div>
+        )}
+        {toast && <div role="status" className="gkg-banner success">{toast}</div>}
+        {samples.length > 0 && (
+          <details className="gkg-samples">
+            <summary>查看预览示例（{samples.length} 条）</summary>
+            {samples.map((p) => (
+              <div key={p.sourceEntityId}>
+                {p.sourceName} → {p.targetName ?? KIND_LABELS[p.payload.newType ?? '']?.label} · {Math.round(p.confidence * 100)}% · {p.reason}
+              </div>
+            ))}
+          </details>
+        )}
         {error && <div className="gkg-banner error">{error}</div>}
 
         {/* Tabs & Action Filter */}
@@ -367,6 +493,7 @@ export function OntologyCuratorModal({
                 { key: 'all', label: '全部' },
                 { key: 'split_by_source', label: '拆分归位' },
                 { key: 'merge', label: '合并去重' },
+                { key: 'retype', label: '修正类型' },
                 { key: 'reparent', label: '父子层级' },
                 { key: 'hide', label: '折叠孤立' },
               ].map((f) => (
@@ -417,6 +544,7 @@ export function OntologyCuratorModal({
                             <strong>{p.sourceName}</strong>
                             <span className="muted">{sm.label} · {p.sourceCount}条</span>
                           </span>
+                          {p.payload.newType && <strong>→ {KIND_LABELS[p.payload.newType]?.label}</strong>}
                           {p.targetName && tm && (
                             <>
                               <span className="muted">→</span>
@@ -431,10 +559,10 @@ export function OntologyCuratorModal({
                           {p.origin === 'llm_curator' && <span className="gkg-ai-badge">AI 深度发现</span>}
                         </div>
                         <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
-                          <Button size="sm" variant="primary" disabled={busyId === p.id} onClick={() => void applyOne(p)}>
+                          <Button size="sm" variant="primary" disabled={busy} onClick={() => void applyOne(p)}>
                             应用
                           </Button>
-                          <Button size="sm" disabled={busyId === p.id} onClick={() => void dismissOne(p)}>
+                          <Button size="sm" disabled={busy} onClick={() => void dismissOne(p)}>
                             忽略
                           </Button>
                         </div>
@@ -473,6 +601,7 @@ export function OntologyCuratorModal({
                       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
                         <Tag tone="neutral">{am.label}</Tag>
                         <strong>{p.sourceName}</strong>
+                        {p.payload.newType && <strong>→ {KIND_LABELS[p.payload.newType]?.label}</strong>}
                         {p.targetName && (
                           <>
                             <span className="muted">→</span>
@@ -481,7 +610,7 @@ export function OntologyCuratorModal({
                         )}
                         {p.appliedAt && <span className="small muted">{p.appliedAt.slice(0, 16).replace('T', ' ')}</span>}
                       </div>
-                      <Button size="sm" disabled={busyId === p.id} onClick={() => void undoOne(p)}>
+                      <Button size="sm" disabled={busy} onClick={() => void undoOne(p)}>
                         <RotateCcw size={13} /> 一键撤销
                       </Button>
                     </div>

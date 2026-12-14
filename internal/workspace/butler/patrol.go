@@ -16,11 +16,16 @@ import (
 )
 
 const (
-	Stage       = "memory.butler"
-	HourlyCalls = 10
-	Interval    = 30 * time.Minute
-	Window      = 14 * 24 * time.Hour
+	Stage           = "memory.butler"
+	HourlyCalls     = 10
+	Interval        = 30 * time.Minute
+	Window          = 14 * 24 * time.Hour
+	ignoreThreshold = 3
 )
+
+type SenderOutcome struct {
+	From, State string
+}
 
 type Candidate struct {
 	Ref                                              memory.Ref
@@ -36,6 +41,8 @@ type PatrolStore interface {
 	FinishRewrite(context.Context, worker.Job, Key, Action) error
 	ButlerOwners(context.Context) ([]memory.ID, error)
 	ButlerInputs(context.Context, memory.ID, time.Time, time.Time, time.Time, memory.ID) ([]Candidate, error)
+	// Return the latest outcomes per From header in chronological order.
+	ButlerSenderOutcomes(context.Context, memory.ID, int) ([]SenderOutcome, error)
 	QueueButler(context.Context, memory.ID, []Candidate) (int, error)
 	FinishButler(context.Context, worker.Job, *Action) error
 }
@@ -146,6 +153,34 @@ func (p Patrol) ScheduleAll(ctx context.Context) (int, error) {
 	return total, nil
 }
 
+func senderAddress(from string) string {
+	addr, err := mail.ParseAddress(from)
+	if err != nil {
+		return ""
+	}
+	return strings.ToLower(addr.Address)
+}
+
+func (p Patrol) consecutiveIgnores(ctx context.Context, owner memory.ID) (map[string]int, error) {
+	outcomes, err := p.Store.ButlerSenderOutcomes(ctx, owner, ignoreThreshold)
+	if err != nil {
+		return nil, err
+	}
+	counts := make(map[string]int)
+	for _, outcome := range outcomes {
+		address := senderAddress(outcome.From)
+		if address == "" {
+			continue
+		}
+		if outcome.State == Ignored {
+			counts[address]++
+		} else {
+			delete(counts, address)
+		}
+	}
+	return counts, nil
+}
+
 func (p Patrol) Schedule(ctx context.Context, scope memory.Scope) (int, error) {
 	if !scope.IsOwner || !scope.Valid() {
 		return 0, memory.ErrForbidden
@@ -156,12 +191,25 @@ func (p Patrol) Schedule(ctx context.Context, scope memory.Scope) (int, error) {
 	}
 	selected := []Candidate{}
 	seen := map[string]bool{}
+	var ignores map[string]int
 	for _, c := range inputs {
-		if _, ok := c.classify(); !ok {
+		a, ok := c.classify()
+		if !ok {
 			continue
 		}
 		if c.SourceID != "" && seen[c.SourceID] {
 			continue
+		}
+		if c.DeadlineID == "" && a.From != "" {
+			if ignores == nil {
+				ignores, err = p.consecutiveIgnores(ctx, scope.OwnerID)
+				if err != nil {
+					return 0, err
+				}
+			}
+			if ignores[senderAddress(a.From)] >= ignoreThreshold {
+				continue
+			}
 		}
 		seen[c.SourceID] = true
 		selected = append(selected, c)

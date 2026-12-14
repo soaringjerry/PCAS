@@ -112,17 +112,58 @@ Missing, duplicate, failed or unknown responses stop aggregation.
 Batch pricing uses the reported cost when present. Otherwise the runner halves the configured token rates.
 
 The JSON report contains per-query scores and overall and category metrics.
-Markdown and CSV summarize the metrics. The two SVG files show the ladder and Pareto frontier.
+Markdown and CSV summarize the metrics. The SVG files show the ladder, Pareto frontier and JEV efficiency.
+The `_jev_efficiency.svg` chart compares both L4 arms for each model.
+It shows mean answer prompt tokens, P95 latency in milliseconds and accuracy.
+Live `latency_ms` includes the shared recall and JEV time plus the individual answer call. It excludes the judge.
+Each group uses the nearest rank for `p95_latency_ms`. Zero in batch reports means the latency was unavailable.
 Each point charges query embeddings, JEV and answer generation, excluding preparation and judging.
 The JEV token reduction compares the answer prompts of the two L4 arms.
 The score log is `<out>_scores.jsonl`.
 
+## Score the untuned holdout
+
+Use the JSON report from the tuning run. Prepare a template that covers all 500 questions first.
+A template prepared for only 100 questions cannot serve the full run.
+
+```sh
+/tmp/pcas-eval benchmark --dataset "$data" --sample 0 --template-dsn "$dsn" \
+  --prices "$rates" --models gpt-4o-mini,qwen-2.5-14b --judge gpt-4o-mini \
+  --holdout-from /var/tmp/memory-live.json --out /var/tmp/memory-full
+```
+
+Alternatively, supply `--tune-ids q1,q2` or a file with comma-separated or newline-separated IDs.
+The runner reads distinct `scores[].question_id` values across models and arms.
+It rejects missing questions, an empty tuning list or an empty holdout.
+Supply the selection at batch export or import. Later imports retain the saved selection.
+The Markdown report shows **All Questions (500)** and **Untuned Holdout Set (400)** for 100 distinct tuning questions.
+JSON keeps the full `question_count` and `metrics` at the top level. The `holdout` object contains both fields for untuned questions.
+CSV and charts cover all questions.
+
 ## Harvest reviewed examples
 
-Use the recorded JSONL path. No database connection is needed.
-The current schema stores [training sample state](../internal/postgres/migrations/002_workspace.sql) and [call payloads](../internal/postgres/migrations/068_model_call_payloads.sql) separately.
-No migration creates a `training_exclusions` table.
-The exporter of the recorded calls must supply current owner exclusions and complete transitive lineage.
+Use a private PostgreSQL snapshot or a read-only account. Limit that account to the approved owners.
+The command reads every visible owner. Keep credentials out of command history and process arguments.
+For example, use a PostgreSQL password file and a DSN without a password.
+
+```sh
+/tmp/pcas-eval harvest --database-url "$PCAS_READONLY_DSN" --allow-partial --out /var/tmp/increment
+/tmp/pcas-eval harvest --database-url "$PCAS_READONLY_DSN" --traces /var/tmp/reviewed.jsonl \
+  --min-samples 500 --out /var/tmp/combined
+```
+
+The database reader uses one read-only, repeatable-read transaction and rolls it back.
+It reads [call payloads](../internal/postgres/migrations/068_model_call_payloads.sql), settled usage and application outcomes.
+It follows versioned dependencies, including reader candidates, desk history, run references and source evidence.
+Secretary and deputy answers require an applied result. Tool plans can come from request metadata or the result receipt.
+Structured extraction requires a completed source extraction. The reader matches each statement and quotation to a current, compared claim.
+Missing or stale dependencies, incomplete adjacent-message evidence, smoke requests and X sources disqualify examples.
+The reader checks excluded or stale `training_samples`, context exclusions and optional `training_excluded` flags on turns and sources.
+If visible, `record_exclusions(owner_id, record_id)` also applies. The repository migrations do not require this table.
+The reader can check only recorded dependencies. Review the export for unrecorded context before training.
+
+JSONL works separately or alongside the database. Both sources share filtering, deduplication and splitting.
+The JSONL producer must supply current owner exclusions and complete transitive lineage.
 Include dependencies from tools, earlier turns, candidate memories and source evidence, including discarded candidates.
 Never infer eligibility from the masked aliases. Regenerate traces after exclusions, corrections or erasure.
 
@@ -158,7 +199,10 @@ Use one [Trace](../cmd/pcas-eval/harvest/filter.go) per JSONL line. This fiction
 The exporter masks UUIDs, deduplicates normalized input and takes high-quality examples in rotation across tracks.
 JEV quality indicates a validated decision. Tool quality measures the fraction of calls with hits.
 Extraction quality uses the lowest item confidence. These scores do not indicate owner confirmation.
+The default minimum is 500. Use `--allow-partial` or `--min-samples 1` for an incremental snapshot.
 The exporter fails below the minimum. It never pads a dataset.
+The manifest records `source_mode` as `database_readonly`, `jsonl` or `database_readonly+jsonl`.
+Each entry in `tracks` records the training and validation counts separately.
 The split targets 10% validation per track and keeps linked conversations and sessions together.
 A single conversation produces an empty validation file.
 The manifest records the actual counts, label ratios and [Axolotl](https://docs.axolotl.ai/docs/dataset-formats/conversation.html) configurations.
@@ -168,3 +212,49 @@ Review the text for other personal information before training. UUID masking doe
 jq -r '.axolotl_yaml["14B"]' /var/tmp/gold_manifest.json > /var/tmp/gold-14b.yml
 axolotl train /var/tmp/gold-14b.yml
 ```
+
+## Compare a local JEV adapter and roll it out
+
+Serve the tuned adapter through a trusted vLLM or Ollama OpenAI-compatible endpoint.
+Use the served model ID for the adapter. Verify that the PCAS process can reach the endpoint.
+Merge this example into the existing `PCAS_MODELS_FILE` (`models.json`). Keep the existing primary provider and other settings.
+
+```json
+{
+  "jevShadowProvider": "local-jev",
+  "jevCanaryPercent": 0,
+  "providers": [
+    {
+      "id": "local-jev",
+      "name": "Local JEV",
+      "protocol": "openai",
+      "base_url": "http://127.0.0.1:8000/v1",
+      "model": "jev-lora-14b",
+      "max_output_tokens": 256,
+      "local": true,
+      "cost_mode": "free"
+    }
+  ]
+}
+```
+
+For Ollama, use the local API root, for example `http://127.0.0.1:11434/v1`, and the installed model name.
+Set `key_env` if the endpoint requires a key. Use a dedicated text provider with zero token prices.
+The automatic router skips this provider. Do not assign it to another role.
+Restart PCAS after each configuration change.
+
+At zero percent, the local shadow and the primary reader receive the same masked digest through the gateway.
+Only the primary decides which evidence to use. The secretary cancels unfinished shadow work when the primary returns.
+Inspect the answer payload under `prompt_json.jev.shadow` in `/observe`.
+The comparison includes provider and model IDs, elapsed milliseconds, keep-set intersection over union and exact open-set agreement.
+Two empty sets agree. Exclude comparisons with a fallback label, including `not_ready`, from agreement rates.
+The harvest manifest groups `jev_shadow` observations by provider and model before sample selection.
+Check `compared`, `mean_keep_overlap_pct`, `open_matches` and `fallbacks` together. Slow shadows can bias the completed comparisons.
+
+After checking agreement and answer quality, increase `jevCanaryPercent` in steps, for example 5, 25 and 100.
+The first eight SHA-256 bytes of the turn ID, read as a big-endian integer modulo 100, select the bucket.
+Buckets below the percentage use the local reader. Other buckets retain shadow comparison.
+A canary gets up to 300 ms. Failure or invalid labels send the review to the primary within the original 600 ms.
+If both fail, the secretary uses its existing evidence fallback.
+The call journal separates `reader:jev:shadow`, `reader:jev:canary` and `reader:jev` to preserve recovery and accounting.
+For rollback, set the percentage to zero. Remove both JEV settings and the dedicated provider to stop local calls.

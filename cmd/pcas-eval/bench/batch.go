@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"strings"
 
@@ -138,7 +139,7 @@ func (r *Run) Import(reader io.Reader, judge bool) error {
 	return nil
 }
 
-func Resume(out, input, export string) error {
+func Resume(out, input, export string, tuned ...map[string]bool) error {
 	judge := export == ""
 	state := out + "_answers.state.json"
 	if judge {
@@ -151,6 +152,15 @@ func Resume(out, input, export string) error {
 	var run Run
 	if err = json.Unmarshal(b, &run); err != nil {
 		return err
+	}
+	for _, ids := range tuned {
+		if len(ids) == 0 {
+			continue
+		}
+		if len(run.TuneIDs) > 0 && !maps.Equal(ids, run.TuneIDs) {
+			return fmt.Errorf("tuning IDs differ from saved batch")
+		}
+		run.TuneIDs = ids
 	}
 	if !run.Batch || len(run.Cells) == 0 {
 		return fmt.Errorf("invalid batch state")

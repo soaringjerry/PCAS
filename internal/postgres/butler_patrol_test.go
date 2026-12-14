@@ -39,6 +39,49 @@ func TestButlerPatrolDiscoversNewWorkspaceOwners(t *testing.T) {
 	}
 }
 
+func TestButlerPatrolKeepsSenderFeedbackWithinOneOwner(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	first, second := owner(), owner()
+	at := time.Now().Add(-time.Hour)
+	notice := connectors.Record{
+		ID: "gmail:renewal", Title: "Domain renewal", Text: "Renewal due soon",
+		MediaType: "message/rfc822", ExpressedAt: &at, Role: "email",
+		Mail: &connectors.MailHeaders{From: "Vendor <billing@example.org>"},
+	}
+	for _, sc := range []memory.Scope{first, second} {
+		if _, err := s.IngestConnectorRecord(ctx, sc, "gmail", notice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record := func(from, state string, offset time.Duration) {
+		t.Helper()
+		_, err := s.Pool.Exec(ctx, `INSERT INTO butler_actions
+ (owner_id,id,kind,state,from_header,subject,rationale,dedup_key,callback_token,created_at)
+ VALUES ($1,$2,$3,$4,$5,'Renewal','Check expiry',$6,md5($6),$7)`,
+			string(first.OwnerID), string(memory.NewID()), butler.Bill, state, from, string(memory.NewID()), at.Add(offset))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	const from = "billing@example.org"
+	record(from, butler.Approved, 0)
+	record(from, butler.Ignored, time.Minute)
+	record("Billing <BILLING@example.org>", butler.Ignored, 2*time.Minute)
+	record(from, butler.Ignored, 3*time.Minute)
+	p := butler.Patrol{Store: s, Now: time.Now}
+	check := func(sc memory.Scope, want int) {
+		t.Helper()
+		if n, err := p.Schedule(ctx, sc); err != nil || n != want {
+			t.Fatalf("queued %d, want %d, err = %v", n, want, err)
+		}
+	}
+	check(first, 0)
+	check(second, 1)
+	record(from, butler.Awaiting, 4*time.Minute)
+	check(first, 1)
+}
+
 func TestButlerPatrolDeduplicatesSourceAndCommitsTaskWithAlert(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

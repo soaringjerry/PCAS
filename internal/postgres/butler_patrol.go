@@ -19,6 +19,20 @@ func (s *Store) ButlerOwners(ctx context.Context) ([]memory.ID, error) {
 	return pgx.CollectRows(rows, pgx.RowTo[memory.ID])
 }
 
+// Retain enough rows per raw header for the domain to merge display-name
+// and case variants without losing any of the latest outcomes per address.
+func (s *Store) ButlerSenderOutcomes(ctx context.Context, owner memory.ID, limit int) ([]butler.SenderOutcome, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT from_header,state FROM (
+ SELECT from_header,state,created_at,id,
+ row_number() OVER (PARTITION BY from_header ORDER BY created_at DESC,id DESC) AS position
+ FROM butler_actions WHERE owner_id=$1 AND from_header<>''
+) history WHERE position <= $2 ORDER BY created_at,id`, string(owner), limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[butler.SenderOutcome])
+}
+
 // Select the last imported message before filtering by record ID so that
 // a later reply can invalidate a queued candidate.
 const butlerInputs = `WITH mail AS (

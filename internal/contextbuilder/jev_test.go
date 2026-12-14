@@ -1,0 +1,82 @@
+package contextbuilder
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+)
+
+func TestJEVReviewsBoundedMaskedSummariesFromBothRankings(t *testing.T) {
+	const uuid = "0f8fad5b-d9cb-469f-a165-70867728950e"
+	at := time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC)
+	var claims []Claim
+	sent := map[string]workspace.Memory{}
+	for i := 4; i <= 23; i++ {
+		id := fmt.Sprintf("M%d", i)
+		claims = append(claims, Claim{Label: id, Ref: memory.Ref{ID: uuid, Version: 1, Kind: memory.ClaimKind}})
+		sent[id] = workspace.Memory{ExpressedAt: at.Format(time.RFC3339), Trust: "stated", Text: "金额\n" + uuid + strings.Repeat("字", 200)}
+	}
+	excerpts := []memory.RecallExcerpt{{Ref: source(uuid), Connector: "gmail", Title: "账单\n" + uuid, Text: "未展开的原文", ExpressedAt: &at}}
+	trace := NewJEVTrace("核对\n"+uuid, claims, sent, excerpts, time.FixedZone("UTC+8", 8*3600))
+	if len(trace.Candidates) != 16 || trace.Candidates[0].ID != "M4" || trace.Candidates[1].ID != "S1" {
+		t.Fatalf("unexpected review order: %+v", trace.Candidates)
+	}
+	for _, c := range trace.Candidates {
+		if !strings.HasPrefix(c.Line, c.ID+" | 2026-12-04 | ") || utf8.RuneCountInString(c.Line) > 90 || strings.ContainsAny(c.Line, "\n\r") {
+			t.Fatal(c)
+		}
+	}
+	trace.Decide(`{"keep":["M4","M4","M1","S1","M5","M6","M7","M8","M9"],"open":["S3","M9","M4","M4","S1","M5"],"reason":"` + uuid + strings.Repeat("合", 100) + `"}`)
+	if !slices.Equal(trace.Keep, []string{"M4", "S1", "M5", "M6", "M7", "M8"}) || !slices.Equal(trace.Open, []string{"M4", "S1"}) || len(trace.Dropped) != 10 || trace.Dropped[0] != "M9" || utf8.RuneCountInString(trace.Reason) != 80 {
+		t.Fatal(trace)
+	}
+	record, err := json.Marshal(trace)
+	if err != nil || !strings.Contains(string(record), `"_reason":`) || strings.Contains(trace.Prompt(), "_reason") {
+		t.Fatal(err, string(record))
+	}
+	for _, data := range []string{string(record), trace.Prompt()} {
+		if !json.Valid([]byte(data)) || strings.Contains(data, uuid) || strings.Contains(data, "未展开的原文") {
+			t.Fatal(data)
+		}
+	}
+}
+
+func TestJEVSeparatesAnEmptySelectionFromAnInvalidReply(t *testing.T) {
+	for _, raw := range []string{`{}`, `{"keep":null,"open":[],"reason":"x"}`, `{"keep":["S1"],"open":["S1"]}`, `{"keep":[],"open":[],"reason":"x","extra":0}`, `{"keep":[],"open":[],"reason":"x"}{}`} {
+		trace := NewJEVTrace("问题", nil, nil, []memory.RecallExcerpt{{Title: "票据"}}, time.UTC)
+		trace.Decide(raw)
+		if trace.Fallback == "" || len(trace.Open)+len(trace.Keep)+len(trace.Dropped) != 0 {
+			t.Fatal(raw, trace)
+		}
+	}
+	trace := NewJEVTrace("问题", nil, nil, []memory.RecallExcerpt{{Title: "票据"}}, time.UTC)
+	trace.Decide(`{"keep":[],"open":["S1"],"reason":"无关"}`)
+	if trace.Fallback != "" || len(trace.Open) != 0 || !slices.Equal(trace.Dropped, []string{"S1"}) {
+		t.Fatal(trace)
+	}
+}
+
+func TestBudgetEvidencePreservesAnchorsAndPermissionProofs(t *testing.T) {
+	long := strings.Repeat("账", 900)
+	window := memory.ConversationResult{ProofRefs: []memory.Ref{source("proof")}, Messages: []memory.ConversationMessage{
+		{Text: long}, {Text: "条款" + long, Anchor: true}, {Text: "邻居"},
+	}}
+	groups := []EvidenceGroup{{Label: "M1", Window: window}, {Label: "M2", Window: window}}
+	got := BudgetEvidence(groups, 1400)
+	if len(got) != 2 || groups[0].Window.Messages[1].Text != "条款"+long {
+		t.Fatal("lost a window or mutated the source")
+	}
+	for _, group := range got {
+		w := group.Window
+		if len(w.Messages) != 1 || !w.Messages[0].Anchor || !strings.HasPrefix(w.Messages[0].Text, "条款") || utf8.RuneCountInString(w.Messages[0].Text) != 700 || len(w.Gaps) == 0 || !slices.Equal(w.ProofRefs, window.ProofRefs) {
+			t.Fatal(w)
+		}
+	}
+}

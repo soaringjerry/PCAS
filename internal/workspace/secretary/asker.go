@@ -74,6 +74,51 @@ type Asker struct {
 	// Thing is the open item, or nil.
 	Thing  *string
 	TurnID string
+	// Set once during composition. The answer journal retains the validated
+	// labels without exposing the discarded candidates to the answer model.
+	jev *contextbuilder.JEVTrace
+}
+
+func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contextbuilder.JEVTrace) contextbuilder.JEVTrace {
+	refs := make([]memory.Ref, len(trace.Candidates))
+	for i, candidate := range trace.Candidates {
+		refs[i] = candidate.Ref
+	}
+	usage := modelcall.Usage{Purpose: "reader", Tier: tier, TurnID: m.TurnID, MemoryRefs: refs}
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(m.Request, 600*time.Millisecond)
+	defer cancel()
+	// A late reader must not hold up the answer. Only pass immutable
+	// inputs across the deadline, never the turn's store or transaction.
+	agent, stages, scope, input := m.Store.Agent().ID, m.Stages, m.Scope, trace.Prompt()
+	type response struct {
+		text string
+		err  error
+	}
+	done := make(chan response, 1)
+	go func() {
+		raw, err := stages.Call(ctx, persist, scope, agent, "reader:jev",
+			prompts.Must("jev-sieve"), input, prompts.MustSchema("jev-sieve"), usage)
+		done <- response{raw.Text, err}
+	}()
+	var result response
+	select {
+	case result = <-done:
+	case <-ctx.Done():
+	}
+	trace.DurationMS = time.Since(start).Milliseconds()
+	switch {
+	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(result.err, context.DeadlineExceeded):
+		trace.Fallback = "timeout"
+	case result.err != nil || ctx.Err() != nil:
+		trace.Fallback = "call_failed"
+	default:
+		trace.Decide(result.text)
+	}
+	m.jev = &trace
+	slog.InfoContext(persist, "secretary evidence review", "jev_ms", trace.DurationMS, "candidates", len(trace.Candidates),
+		"keep", trace.Keep, "open", trace.Open, "dropped", trace.Dropped, "fallback", trace.Fallback)
+	return trace
 }
 
 func (m Asker) HeavyRead(ctx context.Context, deadline time.Time, task string, state *Asking, stage string) ([]workspace.Memory, []memory.Ref, []string) {
@@ -120,7 +165,10 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	request.Instructions, request.Schema = prompts.Must("secretary"), prompts.MustSchema("secretary-output")
 	// The reply parser validates the output, so an ordinary provider can answer.
 	request.Search, request.ModeFallback, request.ContextBuilderVersion = true, true, "secretary-answer-v1"
-	record, _ := json.Marshal(map[string]string{"rawPrompt": state.Input})
+	record, _ := json.Marshal(struct {
+		RawPrompt string                   `json:"rawPrompt"`
+		JEV       *contextbuilder.JEVTrace `json:"jev,omitempty"`
+	}{state.Input, m.jev})
 	request.Prompt, request.ModelInput = record, state.Input
 	request.CachePrefixBytes = state.CachePrefixBytes
 	request.Refs = uniqueRefs(state.Dependencies)

@@ -433,20 +433,32 @@ func (f *phase25B234Fixture) deputyRun(t *testing.T, question string) workspace.
 
 // The answer's metadata selects seven live groups. Reader work reuses that
 // choice without an extra selector or a legacy six-card limit.
+// Initial recall can include at most 20 of the 21 claims. Readers prefer
+// missing claims so at least one adds new evidence and triggers selfcheck.
 func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	groups := f.heavyGroups(t, 7)
 	var mu sync.Mutex
+	var answerPrompt string
 	calls := map[string]int{}
 	model := f.model(t, func(_ *http.Request, _ int, input phase25B234ModelRequest) phase25B234ModelReply {
 		kind := phase25B4Kind(input)
 		mu.Lock()
 		calls[kind]++
+		if kind == "answer" {
+			answerPrompt = phase25B4Prompt(input)
+		}
+		initialPrompt := answerPrompt
 		mu.Unlock()
 		if kind == "reader" {
 			i := phase25B4ReaderGroup(t, input, groups)
 			if i < 0 {
 				return phase25B234ModelReply{status: 400}
+			}
+			for j, text := range groups[i].texts {
+				if !strings.Contains(initialPrompt, text) {
+					return phase25B4Reader([]memory.ID{groups[i].refs[j].ID})
+				}
 			}
 			return phase25B4Reader([]memory.ID{groups[i].refs[0].ID})
 		}
@@ -461,7 +473,10 @@ func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 			t.Errorf("live directory exposes %d named groups, want 7", len(aliases))
 		}
 		raw, _ := json.Marshal(map[string]any{"reply": "虚构七组取材回复。", "actions": []any{}, "memoryPlan": map[string]any{"depth": "heavy", "groups": aliases, "mentioned": []string{}, "adopted": []string{}}})
-		time.Sleep(50 * time.Millisecond)
+		if kind == "answer" {
+			// The draft duration sets the selfcheck time budget.
+			time.Sleep(50 * time.Millisecond)
+		}
 		return phase25B234ModelReply{content: string(raw)}
 	})
 	turn := f.secretaryTurn(t, "核查虚构接力的七个项目", "")
@@ -473,8 +488,9 @@ func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	if calls["selection"] != 0 || calls["reader"] != 7 || calls["answer"] != 1 || calls["selfcheck"] != 1 || len(model.calls()) != 9 {
 		t.Fatal(calls, len(model.calls()))
 	}
+	// The answer records initial recall. Selfcheck records the groups selected by the answer.
 	var count int
-	if err := f.db.QueryRow(f.ctx, `SELECT jsonb_array_length(plan->'groups') FROM model_usage WHERE owner_id=$1 AND purpose='secretary' ORDER BY at DESC LIMIT 1`, f.scope.OwnerID).Scan(&count); err != nil || count != 7 {
+	if err := f.db.QueryRow(f.ctx, `SELECT jsonb_array_length(plan->'groups') FROM model_usage WHERE owner_id=$1 AND turn_id=$2 AND purpose='selfcheck'`, f.scope.OwnerID, turn.Turn.ID).Scan(&count); err != nil || count != 7 {
 		t.Fatal("selected live groups", count, err)
 	}
 }

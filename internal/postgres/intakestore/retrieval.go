@@ -43,7 +43,6 @@ func queryEmbedding(ctx context.Context, scope memory.Scope, team *memory.TeamRe
 		child, cancel = context.WithTimeout(ctx, queryEmbeddingTimeout)
 		defer cancel()
 	}
-	start := time.Now()
 	values, model, gap, err := embed(child, scope, query)
 	// Journal failures remain fatal under the gateway accounting contract.
 	var persistence *modelcall.PersistenceError
@@ -61,7 +60,7 @@ func queryEmbedding(ctx context.Context, scope memory.Scope, team *memory.TeamRe
 		reason = "timeout"
 	}
 	slog.WarnContext(ctx, "query_embedding unavailable, continuing recall without vector",
-		"reason", reason, "elapsed_ms", time.Since(start).Milliseconds())
+		"stage", "recall", "error_type", reason)
 	if gap == "" {
 		gap = "query_embedding_" + reason
 	}

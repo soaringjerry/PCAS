@@ -7,8 +7,8 @@
 2. merge（语义同义/双语/别名合并）：
    - 仅当两个实体明确指代**完全同一个对象**（如中英文译名、全称简称、明显同义词、重复创建的同名概念）时才建议合并，将次要/记忆少的 source 合并到规范的 target。
    - 严禁把“只是相关但不同”的两个实体合并（例如绝不把一门课的作业合并到课程里——作业应用 reparent，只有同义对象才用 merge）。
-3. retype（纠正明显错放的类型）：
-   - 若某个软件、产品、课程或抽象概念被误标为 person，或某个地名被误标为 topic，请建议修正为正确类型（newType 只能是 area/project/person/place/topic）。
+3. retype（纠正明显错放或待定型 unknown 的类型）：
+   - 若某个实体当前为 unknown（待定型），或某个公司/机构/平台被误标为 topic/person，或某个软件、产品、课程被误标为 person，或某个地名被误标为 topic，请建议修正为正确类型（newType 只能是 area/project/person/place/organization/topic）。
 
 严格保守原则：
 - 只输出确信度 >= 0.82 的高把握提案，宁缺毋滥，最多输出 25 条最有价值的提案。

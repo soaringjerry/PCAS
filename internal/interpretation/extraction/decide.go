@@ -86,6 +86,16 @@ func Decide(item Item, facts Facts) Decision {
 		return Decision{Item: item}
 	}
 	item = Normalize(item, source.Context)
+	if source.Context != nil && source.Context.Role == "x_reference" {
+		// Never turn a third party's intentions into owner actions, even for review.
+		if !Statement(item) {
+			return Decision{Item: item}
+		}
+		item.MemoryLayer, item.Acquisition, item.Explicit = "reference", "reported", false
+		if !claim.NamedSubject(item.Subject) {
+			item.Subject = "未解析主体"
+		}
+	}
 	d := Decision{Item: item}
 	if !Grounded(item, source.Source.Text) {
 		return d

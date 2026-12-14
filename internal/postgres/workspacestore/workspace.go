@@ -283,11 +283,11 @@ func (s *Workspace) Export(ctx context.Context, scope memory.Scope, training, co
 		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
 			return err
 		}
-		state, err := s.SnapshotTx(ctx, tx, scope)
-		if err != nil {
-			return err
-		}
 		if !training {
+			state, err := s.SnapshotTx(ctx, tx, scope)
+			if err != nil {
+				return err
+			}
 			sources, err := kernel.QueryDocuments[json.RawMessage](ctx, tx, `SELECT jsonb_build_object('id',s.id,'connector',s.connector,'external_id',s.external_id,'version',v.version,'external_version',v.external_version,'title',v.title,'text',v.body,'media_type',v.media_type,'expressed_at',rv.expressed_at,'recorded_at',rv.recorded_at)
 			FROM sources s JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) WHERE s.owner_id=$1 ORDER BY s.id,v.version`, string(scope.OwnerID))
 			if err != nil {
@@ -305,10 +305,33 @@ func (s *Workspace) Export(ctx context.Context, scope memory.Scope, training, co
 			data = kernel.JSON(map[string]any{"format": "pcas-export-1", "createdAt": kernel.Stamp(), "state": state, "sourceVersions": sources, "canonical": canonical, "attachments": "Binary originals must be backed up from the memory-files volume."})
 			return nil
 		}
+		// Keep the same owner lock as SnapshotTx until the manifest is written.
+		if _, err := tx.Exec(ctx, "SELECT 1 FROM workspace_owners WHERE owner_id=$1 FOR SHARE", string(scope.OwnerID)); err != nil {
+			return err
+		}
+		// Exclude both original X sources and claims supported by them. Runs can
+		// depend on either, even when the sample itself has no memory_id.
+		samples, err := kernel.QueryDocuments[workspace.Sample](ctx, tx, `WITH x_records AS (
+            SELECT id FROM sources WHERE owner_id=$1 AND connector='x'
+            UNION
+            SELECT e.target_id FROM evidence e JOIN sources s
+              ON (s.owner_id,s.id)=(e.owner_id,e.source_id)
+            WHERE e.owner_id=$1 AND s.connector='x'
+        )
+        SELECT t.document || jsonb_build_object('stale',t.stale,'state',t.state)
+        FROM training_samples t
+        WHERE t.owner_id=$1 AND t.state='included' AND NOT t.stale
+          AND NOT EXISTS (SELECT 1 FROM x_records x WHERE x.id=t.memory_id)
+          AND NOT EXISTS (SELECT 1 FROM run_dependencies d JOIN x_records x ON x.id=d.memory_id
+                          WHERE d.owner_id=t.owner_id AND d.run_id=t.run_id)
+        ORDER BY t.document->>'createdAt' DESC,t.id`, string(scope.OwnerID))
+		if err != nil {
+			return err
+		}
 		manifest := []map[string]any{}
 		var buf bytes.Buffer
-		for _, sample := range state.Samples {
-			if sample.State != "included" || sample.Stale || confirmedOnly && sample.Epistemic != "confirmed" {
+		for _, sample := range samples {
+			if confirmedOnly && sample.Epistemic != "confirmed" {
 				continue
 			}
 			if err := json.NewEncoder(&buf).Encode(map[string]any{"messages": []map[string]string{{"role": "user", "content": sample.Prompt}, {"role": "assistant", "content": sample.Response}}, "metadata": sample}); err != nil {

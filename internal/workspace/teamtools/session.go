@@ -137,6 +137,8 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 		out, tr = s.execArchivistDeepResearch(ctx, call.Arguments)
 	case "archivist_investigate_graph":
 		out, tr = s.execArchivistInvestigateGraph(ctx, call.Arguments)
+	case "scout_check_x":
+		out, tr = s.execScoutCheckX(ctx, call.Arguments)
 	case "scout_check_gmail":
 		out, tr = s.execScoutCheckGmail(ctx, call.Arguments)
 	case "scout_web_search":

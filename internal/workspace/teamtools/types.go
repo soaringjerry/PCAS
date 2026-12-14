@@ -155,6 +155,7 @@ type Dependencies struct {
 	Store     Store
 	Recall    RecallFunc
 	Google    *connectors.GoogleGmailManager
+	X         *connectors.XManager
 	WebSearch WebSearchFunc
 	HasWeb    func() bool
 	Gateway   *modelcall.Gateway

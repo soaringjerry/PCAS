@@ -5,6 +5,7 @@ x-memory: &memory
   image: pcas-memory:local
   init: true
   environment: &environment
+    PCAS_DAILY_BACKGROUND_BUDGET_USD: ${PCAS_DAILY_BACKGROUND_BUDGET_USD:-}
     PCAS_DATABASE_URL: postgres://pcas:${PCAS_DB_PASSWORD:?Set PCAS_DB_PASSWORD in .env}@db:5432/pcas?sslmode=disable
     PCAS_MODELS_FILE: /etc/pcas/models.json
     PCAS_MODEL_SETTINGS_FILE: /var/lib/pcas/model-api.json

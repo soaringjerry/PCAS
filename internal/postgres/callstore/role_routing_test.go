@@ -7,11 +7,11 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
-func TestEconomyRoutingOnlyAppliesToRoutineJobs(t *testing.T) {
+func TestRoleRoutingReturnsOnlySavedPreferences(t *testing.T) {
 	j := Journal{}
 	for _, purpose := range []string{"organize", "alias_scan", "alias_confirm", "extraction", "date_tidy", "topic_project", "compare"} {
 		h := j.RoleRouting(t.Context(), modelcall.Request{Function: purpose, Policy: worker.Job{}})
-		if h.PreferredTier != "fast" || h.PreferredProvider != "" {
+		if h.PreferredTier != "" || h.PreferredProvider != "" {
 			t.Errorf("%s: %+v", purpose, h)
 		}
 	}

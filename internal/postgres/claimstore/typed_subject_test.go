@@ -80,3 +80,40 @@ CREATE TEMP TABLE entity_merges (owner_id uuid,merged_id uuid,undone_at timestam
 		t.Fatalf("ambiguous matches=%v err=%v", ids, err)
 	}
 }
+
+func TestSourceEntityFollowsActiveMergesToKeeper(t *testing.T) {
+	dsn := os.Getenv("PCAS_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("set PCAS_TEST_DATABASE_URL for PostgreSQL lookup tests")
+	}
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(context.Background())
+	tx, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	_, err = tx.Exec(ctx, `
+CREATE TEMP TABLE memory_records(owner_id uuid,id uuid,version int,state text,created_at timestamptz);
+CREATE TEMP TABLE entity_versions(owner_id uuid,entity_id uuid,version int,entity_type text,name text,disambiguation jsonb);
+CREATE TEMP TABLE entity_merges(owner_id uuid,merged_id uuid,kept_id uuid,undone_at timestamptz);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner, source, old, mid, keeper := memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID()
+	u := rememberUnit{tx: tx, scope: memory.Scope{OwnerID: owner}}
+	if _, err = tx.Exec(ctx, `WITH original AS (INSERT INTO memory_records VALUES ($1,$2,1,'active',now()) RETURNING *)
+INSERT INTO entity_versions SELECT owner_id,id,version,'unknown','Acme',jsonb_build_object('source_id',$3::text) FROM original`, owner, old, string(source)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO entity_merges VALUES ($1,$2,$3,NULL),($1,$3,$4,NULL),($1,$4,$2,now())`, owner, old, mid, keeper); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok, err := u.SourceEntity(ctx, "Acme", source); err != nil || !ok || got != keeper {
+		t.Fatal(got, ok, err)
+	}
+}

@@ -37,10 +37,7 @@ func (s *Session) execScoutCheckX(ctx context.Context, raw json.RawMessage) (str
 			progress, err := mgr.Sync(run, s.cfg.Scope, s.cfg.Deps.Store, "", args.Type, 20)
 			cancel()
 			if progress.Imported > 0 {
-				s.mu.Lock()
-				s.archiveGeneration++
-				s.emptyArchives = nil
-				s.mu.Unlock()
+				s.invalidateArchive()
 			}
 			switch {
 			case err != nil || progress.Failed > 0:

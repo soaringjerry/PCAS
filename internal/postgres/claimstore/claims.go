@@ -156,7 +156,11 @@ func (u rememberUnit) SourceEntity(ctx context.Context, name string, source memo
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
-	return memory.ID(id), err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	keeper, err := memoryread.ResolveMergedEntityTx(ctx, u.tx, u.scope.OwnerID, memory.ID(id))
+	return keeper, err == nil, err
 }
 
 func (u rememberUnit) NewSourceEntity(ctx context.Context, name string, source memory.ID, actor string) (memory.ID, error) {

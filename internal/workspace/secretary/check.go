@@ -148,7 +148,7 @@ func AddRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *t
 		if exists {
 			continue
 		}
-		alias := fmt.Sprintf("M%d", len(sent)+1)
+		alias := contextbuilder.NextAlias("M", sent)
 		sent[alias] = m
 		if withTrust {
 			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))

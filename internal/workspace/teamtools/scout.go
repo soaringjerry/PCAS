@@ -86,10 +86,7 @@ func (s *Session) execScoutCheckGmail(ctx context.Context, rawArgs json.RawMessa
 					}
 					if res, ingErr := s.cfg.Deps.Store.IngestConnectorRecord(liveCtx, s.cfg.Scope, "gmail", rec); ingErr == nil && !res.Duplicate {
 						liveImported++
-						s.mu.Lock()
-						s.archiveGeneration++
-						s.emptyArchives = nil
-						s.mu.Unlock()
+						s.invalidateArchive()
 					}
 				}
 			}

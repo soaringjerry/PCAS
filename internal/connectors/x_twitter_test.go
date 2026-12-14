@@ -202,19 +202,23 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 		}
 	}
 	p, err := m.Sync(t.Context(), scope, s, "", "all", 0)
-	if err != nil || p.Imported != 4 || p.Duplicates != 6 || p.Failed != 0 {
+	if err != nil || p.Imported != 5 || p.Duplicates != 6 || p.Failed != 0 {
 		t.Fatalf("%+v %v", p, err)
 	}
-	for i, key := range []string{"x:post:9", "x:retweet:7:8", "x:bookmark:7:4", "x:like:7:4"} {
+	for i, key := range []string{"x:reference:7:2", "x:post:9", "x:retweet:7:8", "x:bookmark:7:4", "x:like:7:4"} {
 		r := s.rows[i]
 		if r.ID != key || r.Branch != "me" {
 			t.Fatal(r)
 		}
 		if i == 0 {
-			if r.Role != "user" || r.ConversationID != "x-conv:2" || r.ExpressedAt == nil || r.ParentID != "2" || !strings.HasPrefix(r.Title, "X 推文 (@me):") {
+			if r.Role != "x_reference" || !strings.Contains(r.Text, "parent") || r.ConversationID != "x-conv:2" {
 				t.Fatal(r)
 			}
-			for _, part := range []string{"long text https://example.com/long", "sunset", "@other", "parent"} {
+		} else if i == 1 {
+			if strings.Contains(r.Text, "parent") || r.Role != "user" || r.ConversationID != "x-conv:2" || r.ExpressedAt == nil || r.ParentID != "2" || !strings.HasPrefix(r.Title, "X 推文 (@me):") {
+				t.Fatal(r)
+			}
+			for _, part := range []string{"long text https://example.com/long", "sunset", "@other", "https://x.com/i/status/2"} {
 				if !strings.Contains(r.Text, part) {
 					t.Fatal(r)
 				}
@@ -359,5 +363,87 @@ func TestXMultipleAccountsKeepSeparateTokensOnDisconnect(t *testing.T) {
 	}
 	if a, err := m.Probe(t.Context(), "a", "2"); err != nil || a.Username != "second" {
 		t.Fatal(a, err)
+	}
+}
+
+func TestPublicTimelineAndQuotedWordsNeverBecomeOwnerStatements(t *testing.T) {
+	var page xPage
+	if err := json.Unmarshal([]byte(`{"data":[{"id":"3","author_id":"7","text":"My reply","referenced_tweets":[{"type":"quoted","id":"2"}]}],"includes":{"tweets":[{"id":"2","author_id":"8","text":"I promise tomorrow"}]}}`), &page); err != nil {
+		t.Fatal(err)
+	}
+	a := &xAccount{XAccountSummary: XAccountSummary{Mode: "app", UserID: "7"}}
+	if r := page.record(a, page.Data[0], "posts"); r.Role != "x_reference" || r.ID != "x:reference:7:3" {
+		t.Fatal(r)
+	}
+	a.Mode = "oauth"
+	if r := page.record(a, page.Data[0], "posts"); r.Role != "user" || strings.Contains(r.Text, "I promise") {
+		t.Fatal(r)
+	}
+}
+
+func TestXReactionsResumeAtPageAndWithinPageAcrossRestarts(t *testing.T) {
+	scope := memory.Scope{OwnerID: memory.NewID(), IsOwner: true, PrincipalID: "owner"}
+	id := string(scope.OwnerID)
+	for _, stream := range []string{"bookmarks", "likes"} {
+		calls := 0
+		m := xTestManager(t, func(r *http.Request) *http.Response {
+			if r.URL.Path == "/2/users/me" {
+				return xResponse(200, `{"data":{"id":"7","username":"me"}}`)
+			}
+			calls++
+			token := r.URL.Query().Get("pagination_token")
+			switch calls {
+			case 1, 2:
+				if token != "" {
+					t.Error(token)
+				}
+				return xResponse(200, `{"data":[{"id":"6"},{"id":"5"},{"id":"4"},{"id":"3"},{"id":"2"}],"meta":{"next_token":"tail"}}`)
+			case 3:
+				if token != "tail" {
+					t.Error(token)
+				}
+				return xResponse(429, "")
+			case 4:
+				if token != "tail" {
+					t.Error(token)
+				}
+				return xResponse(200, `{"data":[{"id":"1"}]}`)
+			}
+			if token != "" {
+				t.Error(token)
+			}
+			return xResponse(200, `{"data":[]}`)
+		})
+		if err := m.SaveConfig(t.Context(), id, XConfigInput{AccessToken: "token"}); err != nil {
+			t.Fatal(err)
+		}
+		store := &xRecords{}
+		for i, limit := range []int{4, 3, 3, 3} {
+			p, err := m.Sync(t.Context(), scope, store, "", stream, limit)
+			if err != nil || p.Failed != 0 || (p.Deferred == 1) != (i == 1) {
+				t.Fatal(p, err)
+			}
+			if i == 1 {
+				o, err := m.owner(id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				delete(o.Accounts["7"].RateLimitedUntil, stream)
+				if err = m.save(id, o); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := NewXManager(m.Path)
+			n.HTTP = m.HTTP
+			m = n
+		}
+		if calls != 5 || len(store.rows) != 6 {
+			t.Fatal(stream, calls, store.rows)
+		}
+		for i, r := range store.rows {
+			if !strings.HasSuffix(r.ID, ":"+strconv.Itoa(6-i)) {
+				t.Fatal(r)
+			}
+		}
 	}
 }

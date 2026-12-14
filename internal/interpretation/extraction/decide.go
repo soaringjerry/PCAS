@@ -127,6 +127,8 @@ func Decide(item Item, facts Facts) Decision {
 	}
 	if SelfSubject(item.Subject) && owner {
 		d.SubjectType = "self"
+	} else if !owner && claim.NamedSubject(item.Subject) && !claim.GroundedSubject(item.Subject, source.Source.Text) {
+		d.Subject, d.Item.Subject = "未解析主体", "未解析主体"
 	} else if claim.NamedSubject(item.Subject) {
 		for _, mention := range d.Mentions {
 			if strings.EqualFold(mention.Name, strings.TrimSpace(item.Subject)) {

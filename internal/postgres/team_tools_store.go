@@ -2,6 +2,8 @@ package postgres
 
 import (
 	"context"
+	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -560,47 +562,66 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 		if err != nil {
 			return err
 		}
-		out.Project, err = inspectItemTx(ctx, tx, scope, agent, proj, filter)
+		items, err := kernel.QueryDocuments[workspace.Item](ctx, tx, `SELECT document FROM work_items
+ WHERE owner_id=$1 AND project_id=$2::uuid
+ ORDER BY coalesce(due_at, '9999-12-31'::timestamptz), updated_at DESC, id`, string(scope.OwnerID), projectID)
 		if err != nil {
 			return err
 		}
-		h, hErr := workspacestore.ProjectHandoverTx(ctx, tx, scope, projectID)
-		if hErr != nil {
-			return hErr
+		items = append(items, proj)
+		inputs := slices.Clone(items)
+		for i, item := range inputs {
+			// Read-only inspection cannot repair legacy promoted notes.
+			if item.Kind == "task" && item.IdeaID != "" {
+				inputs[i].IdeaID, inputs[i].Notes = "", ""
+			}
 		}
-		if h.WrittenAt != nil {
-			out.Handover = &h
-		}
-		tasks, err := kernel.QueryDocuments[workspace.Item](ctx, tx, `SELECT document FROM work_items
- WHERE owner_id=$1 AND kind='task' AND project_id=$2::uuid AND status NOT IN ('done','cancelled')
- ORDER BY coalesce(due_at, '9999-12-31'::timestamptz), updated_at DESC LIMIT 25`, string(scope.OwnerID), projectID)
+		sanitized, err := accessstore.SanitizeItemsBatchTx(ctx, tx, scope, agent.ID, inputs)
 		if err != nil {
 			return err
 		}
-		hidden := []string{}
-		for _, task := range tasks {
-			clean, err := inspectItemTx(ctx, tx, scope, agent, task, filter)
-			if err == memory.ErrForbidden {
-				hidden = append(hidden, task.ID)
+		visible := make([]string, 0, len(items))
+		for i, item := range items {
+			clean := sanitized[i].Item
+			clean.IdeaID = item.IdeaID
+			clean.ProjectHandover = nil
+			err := checkItemEvidenceTx(ctx, tx, scope, agent, clean, sanitized[i].Dependencies, filter)
+			if errors.Is(err, memory.ErrForbidden) && item.ID != projectID {
 				continue
 			}
 			if err != nil {
 				return err
 			}
-			if task.Title != clean.Title || task.Notes != clean.Notes {
-				hidden = append(hidden, task.ID)
+			if item.Title == clean.Title && item.Notes == clean.Notes && item.Body == clean.Body && item.Progress == clean.Progress && slices.Equal(item.Checklist, clean.Checklist) {
+				visible = append(visible, item.ID)
 			}
-			out.Tasks = append(out.Tasks, clean)
+			if item.ID == projectID {
+				out.Project = clean
+			}
+			if clean.Kind == "task" && clean.Status != "done" && clean.Status != "cancelled" && len(out.Tasks) < 25 {
+				out.Tasks = append(out.Tasks, clean)
+			}
 		}
-
-		// An unfiltered project summary can quote withheld task text.
-		if len(hidden) > 0 || filter.Active || proj.Body != out.Project.Body || proj.Progress != out.Project.Progress {
-			out.Handover = nil
+		// A summary can quote any project input, including closed tasks.
+		if len(visible) == len(items) && !filter.Active {
+			h, err := workspacestore.ProjectHandoverTx(ctx, tx, scope, projectID)
+			if err != nil {
+				return err
+			}
+			if h.WrittenAt != nil {
+				allowed, err := handoverVisibleTx(ctx, tx, scope, agent, visible, h)
+				if err != nil {
+					return err
+				}
+				if allowed {
+					out.Handover = &h
+				}
+			}
 		}
 		rows, err := tx.Query(ctx, `SELECT id::text, coalesce(document->>'title',''), coalesce((document->>'version')::int, 1), left(coalesce(document->>'body',''), 1200)
  FROM work_documents
- WHERE owner_id=$1 AND NOT (thing_id=ANY($3::uuid[])) AND (thing_id=$2::uuid OR thing_id IN (SELECT id FROM work_items WHERE owner_id=$1 AND project_id=$2::uuid))
- ORDER BY coalesce(document->>'updatedAt','') DESC, id DESC LIMIT 10`, string(scope.OwnerID), projectID, hidden)
+ WHERE owner_id=$1 AND thing_id=ANY($2::uuid[])
+ ORDER BY coalesce(document->>'updatedAt','') DESC, id DESC LIMIT 10`, string(scope.OwnerID), visible)
 		if err != nil {
 			return err
 		}
@@ -641,47 +662,122 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 	return out, nil
 }
 
-func inspectItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, item workspace.Item, filter statestore.GraphSensitivityFilter) (workspace.Item, error) {
-	// SanitizeItemTx repairs legacy promoted notes when IdeaID is set.
-	// This reader cannot repair lineage. Only verified blocks may restore notes.
-	ideaID := item.IdeaID
-	if item.Kind == "task" && ideaID != "" {
-		item.IdeaID, item.Notes = "", ""
+func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, visible []string, h workspace.ProjectHandover) (bool, error) {
+	var refs []memory.Ref
+	for _, line := range slices.Concat(h.Conclusion, h.Blockers, h.NextSteps) {
+		for _, e := range line.Evidence {
+			if !memory.ID(e.ID).Valid() {
+				return false, nil
+			}
+			switch e.Kind {
+			case "item":
+				if !slices.Contains(visible, e.ID) {
+					return false, nil
+				}
+			case "memory":
+				refs = append(refs, memory.Ref{ID: memory.ID(e.ID), Version: e.Version, Kind: memory.ClaimKind})
+			case "documentVersion":
+				var ok bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_documents WHERE owner_id=$1 AND id=$2 AND thing_id=ANY($3::uuid[]) AND greatest(coalesce((document->>'version')::int,1),1)=$4)`, scope.OwnerID, e.ID, visible, e.Version).Scan(&ok); err != nil || !ok {
+					return false, err
+				}
+			case "run":
+				run, err := kernel.QueryDocument[workspace.Run](ctx, tx, `SELECT document FROM agent_runs WHERE owner_id=$1 AND id=$2 AND thing_id=ANY($3::uuid[]) AND status='done'`, scope.OwnerID, e.ID, visible)
+				if errors.Is(err, memory.ErrNotFound) {
+					return false, nil
+				}
+				if err != nil {
+					return false, err
+				}
+				run.AgentID = agent.ID
+				if err = accessstore.VerifyRunTx(ctx, tx, scope, run); err != nil {
+					if errors.Is(err, memory.ErrConflict) || errors.Is(err, memory.ErrForbidden) || errors.Is(err, memory.ErrNotFound) {
+						return false, nil
+					}
+					return false, err
+				}
+			default:
+				return false, nil
+			}
+		}
 	}
-	clean, refs, err := accessstore.SanitizeItemTx(ctx, tx, scope, agent.ID, item)
-	if err != nil {
-		return workspace.Item{}, err
+	if len(refs) == 0 {
+		return true, nil
 	}
-	clean.IdeaID = ideaID
+	allowed, err := accessstore.VerifyReferenceSetsTx(ctx, tx, scope, agent.ID, h.ProjectID, [][]memory.Ref{refs})
+	if errors.Is(err, memory.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil && allowed[0], err
+}
+
+func checkItemEvidenceTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, clean workspace.Item, refs []memory.Ref, filter statestore.GraphSensitivityFilter) error {
+	// The batch sanitizer already verified adopted artifact dependencies.
+	// Direct item provenance needs a separate grant and exclusion check.
+	var provenance []memory.Ref
+	addSource := func(id string) {
+		if id != "" {
+			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.SourceKind})
+		}
+	}
+	if clean.Creation != nil {
+		for _, id := range clean.Creation.MemoryIDs {
+			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.ClaimKind})
+		}
+		if clean.Creation.Source != nil {
+			addSource(clean.Creation.Source.SourceID)
+		}
+	}
+	for _, source := range clean.Sources {
+		addSource(source.SourceID)
+	}
+	for _, revisions := range [][]workspace.Revision{clean.History, clean.Evolution} {
+		for _, revision := range revisions {
+			addSource(revision.SourceID)
+		}
+	}
+	for _, condition := range clean.Conditions {
+		if condition.MetBy != nil {
+			addSource(condition.MetBy.SourceID)
+		}
+	}
+	if len(provenance) > 0 {
+		for _, ref := range provenance {
+			if !ref.ID.Valid() {
+				return memory.ErrForbidden
+			}
+		}
+		err := accessstore.VerifyRunAccessTx(ctx, tx, scope, workspace.Run{AgentID: agent.ID, ThingID: clean.ID, ContextVersions: provenance})
+		if errors.Is(err, memory.ErrConflict) || errors.Is(err, memory.ErrNotFound) {
+			return memory.ErrForbidden
+		}
+		if err != nil {
+			return err
+		}
+	}
+	if !filter.Active {
+		return nil
+	}
 	var claims, sources []string
-	for _, ref := range refs {
+	for _, ref := range append(provenance, refs...) {
 		if ref.Kind == memory.SourceKind {
 			sources = append(sources, string(ref.ID))
 		} else {
 			claims = append(claims, string(ref.ID))
 		}
 	}
-	if clean.Creation != nil {
-		claims = append(claims, clean.Creation.MemoryIDs...)
-		if clean.Creation.Source != nil {
-			sources = append(sources, clean.Creation.Source.SourceID)
-		}
-	}
-	for _, source := range clean.Sources {
-		sources = append(sources, source.SourceID)
-	}
 	blockedClaims, err := statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), claims, filter)
 	if err != nil {
-		return workspace.Item{}, err
+		return err
 	}
 	blockedSources, err := statestore.BlockedEvidenceSourcesTx(ctx, tx, string(scope.OwnerID), sources, filter)
 	if err != nil {
-		return workspace.Item{}, err
+		return err
 	}
 	if len(blockedClaims) > 0 || len(blockedSources) > 0 {
-		return workspace.Item{}, memory.ErrForbidden
+		return memory.ErrForbidden
 	}
-	return clean, nil
+	return nil
 }
 
 func (t teamToolsStore) ExistingExternalIDs(ctx context.Context, scope memory.Scope, connector string, externalIDs []string) (map[string]bool, error) {

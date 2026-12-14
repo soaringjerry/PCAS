@@ -535,6 +535,13 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	}
 
 	if preferredTier == "" && RoutineBackground(req.Role) {
+		if policy.PreferLocalBackground {
+			for _, p := range pool {
+				if p.Local {
+					return pick(p, "后台任务优先使用本地模型", fallback, p.ID == req.StickyProviderID)
+				}
+			}
+		}
 		preferredTier = "fast"
 	}
 	// A warm but expensive provider should not anchor routine work. Prefer

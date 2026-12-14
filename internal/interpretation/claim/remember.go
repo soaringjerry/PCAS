@@ -120,7 +120,7 @@ func Remember(ctx context.Context, u RememberUnit, in Statement) (memory.Ref, er
 		}
 		return prior, nil
 	}
-	subject, err := subjectOf(ctx, u, in)
+	subject, err := subjectOf(ctx, u, in, original.Body)
 	if err != nil {
 		return memory.Ref{}, err
 	}
@@ -144,15 +144,20 @@ func NamedSubject(name string) bool {
 		"self", "owner", "user", "i", "me", "we", "us", "you", "he", "she", "it", "they", "them", "unknown")
 }
 
+// GroundedSubject checks the source itself before any global name lookup.
+func GroundedSubject(name, body string) bool {
+	return NamedSubject(name) && strings.Contains(strings.ToLower(body), strings.ToLower(strings.TrimSpace(name)))
+}
+
 // Only one exact typed match can supersede a source-local identity.
-func subjectOf(ctx context.Context, u RememberUnit, in Statement) (memory.ID, error) {
+func subjectOf(ctx context.Context, u RememberUnit, in Statement, body string) (memory.ID, error) {
 	if in.Structured && in.SubjectType != "" {
 		if in.SubjectType == "self" {
 			return u.Self(ctx)
 		}
 		return u.Entity(ctx, in.SubjectType, in.Subject)
 	}
-	if in.SubjectType == "" && NamedSubject(in.Subject) {
+	if in.SubjectType == "" && GroundedSubject(in.Subject, body) {
 		matches, err := u.TypedEntities(ctx, strings.TrimSpace(in.Subject))
 		if err != nil {
 			return "", err

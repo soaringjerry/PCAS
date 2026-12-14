@@ -10,4 +10,5 @@ import (
 type Budgets struct {
 	*kernel.DB
 	*ownerstore.Owners
+	BackgroundLimit func(stage string, daily float64) float64
 }

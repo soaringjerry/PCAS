@@ -27,3 +27,24 @@ func TestRoutineRoutingRespectsPinsAndFallsBackByPrice(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRoutineEconomyYieldsToExplicitRoutingAndLocalPreference(t *testing.T) {
+	pool := []Provider{{ID: "paid", Protocol: "openai", Tier: "balanced"}, {ID: "local", Protocol: "openai", Local: true, Tier: "local", CostMode: "free"}, {ID: "cheap", Protocol: "openai", Tier: "fast"}}
+	r := &Registry{}
+	for _, tc := range []struct {
+		provider, tier, pin string
+		local               bool
+		want                string
+	}{
+		{"paid", "fast", "cheap", true, "paid"},
+		{"", "balanced", "cheap", true, "paid"},
+		{"", "", "paid", true, "paid"},
+		{"", "", "", true, "local"},
+		{"", "", "", false, "cheap"},
+	} {
+		result := r.selectFromSnapshot(RoutingPolicy{BackgroundProvider: tc.pin, PreferLocalBackground: tc.local}, pool, SelectionRequest{Role: "compare", ManualProviderID: tc.provider, PreferredTier: tc.tier, StickyProviderID: "cheap"})
+		if result.ProviderID != tc.want {
+			t.Errorf("%+v: %+v", tc, result)
+		}
+	}
+}

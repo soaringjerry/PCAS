@@ -57,7 +57,7 @@ func TestJEVSeparatesAnEmptySelectionFromAnInvalidReply(t *testing.T) {
 		}
 	}
 	trace := NewJEVTrace("问题", nil, nil, []memory.RecallExcerpt{{Title: "票据"}}, time.UTC)
-	trace.Decide(`{"keep":[],"open":["S1"],"reason":"无关"}`)
+	trace.Decide(`{"keep":[],"open":[],"reason":"无关"}`)
 	if trace.Fallback != "" || len(trace.Open) != 0 || !slices.Equal(trace.Dropped, []string{"S1"}) {
 		t.Fatal(trace)
 	}
@@ -77,6 +77,20 @@ func TestBudgetEvidencePreservesAnchorsAndPermissionProofs(t *testing.T) {
 		w := group.Window
 		if len(w.Messages) != 1 || !w.Messages[0].Anchor || !strings.HasPrefix(w.Messages[0].Text, "条款") || utf8.RuneCountInString(w.Messages[0].Text) != 700 || len(w.Gaps) == 0 || !slices.Equal(w.ProofRefs, window.ProofRefs) {
 			t.Fatal(w)
+		}
+	}
+}
+
+func TestFencedReviewKeepsValidOpenRequestsAndRejectsExtraFields(t *testing.T) {
+	for _, extra := range []string{"", `,"other":true`} {
+		trace := NewJEVTrace("q", nil, nil, []memory.RecallExcerpt{{Title: "receipt"}}, time.UTC)
+		trace.Decide("```json\n" + `{"keep":[],"open":["S3","S1","S1"],"reason":"check"` + extra + "}\n```")
+		if extra != "" {
+			if trace.Fallback != "invalid_output" {
+				t.Fatal(trace)
+			}
+		} else if !slices.Equal(trace.Keep, []string{"S1"}) || !slices.Equal(trace.Open, trace.Keep) || len(trace.Dropped) != 0 {
+			t.Fatal(trace)
 		}
 	}
 }

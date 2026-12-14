@@ -251,7 +251,9 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			policy := router.RoutingPolicy()
 			hasRoleOverride := hint.PreferredProvider != "" || hint.PreferredTier != ""
 			isDefaultOrAuto := providerID == "" || providerID == "auto"
-			shouldRoute := false
+			bp, background := request.Policy.(backgroundPolicy)
+			routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
+			shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
 			switch {
 			case providerID == "auto":
 				shouldRoute = true
@@ -269,6 +271,10 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				}
 				if hint.RoleKey != "" && (role == "background" || hint.RoleKey == "auditor") {
 					role = hint.RoleKey
+				}
+				if routine {
+					// Keep the purpose for the router and the role key for cache accounting.
+					role = request.Function
 				}
 				var util float64
 				if bu, ok := g.journal.(interface {

@@ -283,12 +283,14 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 	}
 
 	for qi, q := range queries {
+		emptyList := false
 		if listed, err := s.cfg.Deps.Store.ListMemoriesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, workspace.MemoryQuery{
 			Q:       q,
 			Group:   groupKey,
 			Retired: includeRetired,
 			Limit:   12,
 		}); err == nil {
+			emptyList = len(listed) == 0
 			for _, m := range listed {
 				addMemory(m)
 			}
@@ -305,6 +307,12 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 				Context: memory.WorkingContext{Objects: []memory.ID{}},
 				Budget:  memory.Budget{Candidates: 12, Tokens: 4000, Edges: 10, Hops: 1},
 			})
+			coverage := res.Coverage
+			if emptyList && strings.TrimSpace(rawGroup) == "" && rErr == nil && ctx.Err() == nil && len(res.Memories) == 0 &&
+				coverage.Complete && coverage.Omitted == 0 && coverage.OmittedSources == 0 &&
+				len(coverage.Gaps) == 0 && len(coverage.PendingSources) == 0 && coverage.NextCursor == "" {
+				s.recordEmptyMemory(q, 12, generation)
+			}
 			if rErr != nil || len(res.Memories) > 0 {
 				complete = false
 			}

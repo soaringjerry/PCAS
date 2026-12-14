@@ -167,7 +167,7 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 		}
 	}
 
-	if groupKey == "" && !args.IncludeRetired && args.From == "" && args.To == "" && s.archiveAlreadyEmpty(query) {
+	if groupKey == "" && !args.IncludeRetired && args.From == "" && args.To == "" && s.memoryAlreadyEmpty(query, limit) {
 		trace.Summary = "检出 0 条相关记忆"
 		return marshalToolJSON(map[string]any{"notice": untrustedDataNotice, "count": 0, "items": []any{}}), trace
 	}

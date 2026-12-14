@@ -36,6 +36,7 @@ type Session struct {
 	findings          []string
 	archiveGeneration uint64
 	emptyArchives     []map[string]bool
+	emptyMemories     map[string]int
 }
 
 // NewSession constructs a thread-safe tool execution session for one turn/run.
@@ -116,6 +117,32 @@ func (s *Session) archiveAlreadyEmpty(query string) bool {
 		}
 	}
 	return false
+}
+
+// Semantic recall depends on the entire query and candidate budget.
+func (s *Session) memoryAlreadyEmpty(query string, limit int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return query != "" && s.emptyMemories[query] >= limit
+}
+
+func (s *Session) recordEmptyMemory(query string, limit int, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation == s.archiveGeneration {
+		if s.emptyMemories == nil {
+			s.emptyMemories = map[string]int{}
+		}
+		s.emptyMemories[query] = max(limit, s.emptyMemories[query])
+	}
+}
+
+func (s *Session) invalidateArchive() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.archiveGeneration++
+	s.emptyArchives = nil
+	s.emptyMemories = nil
 }
 
 // Execute dispatches one tool call to the corresponding named team specialist.
@@ -236,7 +263,7 @@ func (s *Session) registerMemory(m workspace.Memory) string {
 	if alias, ok := s.memByID[m.ID]; ok {
 		return alias
 	}
-	alias := fmt.Sprintf("M%d", len(s.cfg.Sent)+1)
+	alias := contextbuilder.NextAlias("M", s.cfg.Sent)
 	s.cfg.Sent[alias] = m
 	s.memByID[m.ID] = alias
 	if s.cfg.Dependencies != nil {
@@ -255,7 +282,7 @@ func (s *Session) registerSource(src SourceDetail) string {
 	if alias, ok := s.srcByKey[key]; ok {
 		return alias
 	}
-	alias := fmt.Sprintf("S%d", len(s.cfg.Sources)+1)
+	alias := contextbuilder.NextAlias("S", s.cfg.Sources)
 	at := src.RecordedAt
 	if src.ExpressedAt != nil {
 		at = *src.ExpressedAt

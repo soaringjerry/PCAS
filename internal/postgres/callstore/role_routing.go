@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 )
@@ -51,11 +50,6 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) modelcall.RoleRoutingHint {
 	baseKey := baseRoleKeyForRequest(request)
 	hint := modelcall.RoleRoutingHint{RoleKey: baseKey}
-	// Interactive ontology audits also use "organize". Only jobs get this
-	// default, which activates gateway routing even with auto routing off.
-	if _, interactive := request.Policy.(InteractiveCallPolicy); !interactive && baseKey == "archivist" && ai.RoutineBackground(request.Function) {
-		hint.PreferredTier = "fast"
-	}
 	if a.Store == nil || a.Store.Pool == nil || !request.OwnerID.Valid() {
 		return hint
 	}
@@ -114,7 +108,7 @@ func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) mod
 	}
 	if shopTier != "" {
 		hint.PreferredTier = shopTier
-	} else if baseTier != "" || baseProv != "" && baseProv != "auto" {
+	} else {
 		hint.PreferredTier = baseTier
 	}
 

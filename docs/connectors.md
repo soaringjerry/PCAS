@@ -1,6 +1,6 @@
 # PCAS Input Reference
 
-Current implementation reference. Updated 2026-12-10.
+Current implementation reference. Updated 2026-12-14.
 
 PCAS supports Sign in with Google (multi-account OAuth 2.0 + PKCE direct Gmail & multi-calendar sync with background auto-sync, paginated incremental fetch, attachment ingestion, and synced-inbox inspection), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP with custom mailbox + assignment proposals, `.eml` auto-studio, `.ics` calendar with RFC 5545 `RRULE`/`EXDATE` expansion & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, SSRF-guarded HTTP polling, folders, and conversation archives.
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
@@ -176,3 +176,35 @@ A summary is not an independent fact store.
 `POST /v1/memory/activity` changes the applicable decay, reinforcement, and pin settings.
 User adoption can strengthen activity. Retrieval and display do not count as adoption.
 Reminder state, memory validity, and task status are different properties.
+
+## 10 Read-only X (Twitter) connector
+
+The [X connector](../internal/connectors/x_twitter.go) reads posts, bookmarks, and likes.
+Select the streams in External Inputs. PCAS never posts, replies, likes, or changes bookmarks on X.
+
+| Connection | Account and access |
+|---|---|
+| OAuth 2.0 with PKCE | Register the callback URL from `status`. PCAS verifies the account through `/users/me` and saves each rotated refresh token before use. Granted scopes determine stream access. |
+| Manual user token | PCAS checks the token through `/users/me`. The token must permit each selected stream. Replace expired tokens manually. |
+| App Bearer token | Supply a public `@username`. PCAS can read that timeline only. The selected account does not establish the owner's identity. |
+
+The service checks connected accounts every 30 minutes. The owner can also start a sync.
+The default limit is 100 timeline or reaction entries per stream and account. The configurable range is 1 to 1,000.
+This limit bounds each sync. Progress reports listed records, imports, duplicates, failures, and deferrals.
+The API does not provide a count of all remaining entries.
+
+PCAS resumes an incomplete incremental timeline before it advances the newest post ID.
+Bookmarks and likes have separate page tokens. Three consecutive known entries end a scan to limit repeated reads.
+After a limit or interruption, PCAS resumes the unfinished page or the next page.
+After overlap or the last page, the next sync starts at the top.
+HTTP 429 or zero remaining requests starts a cooldown for that account and endpoint.
+PCAS uses the reset time from X or waits 15 minutes if that time is unavailable.
+
+Only verified user accounts can supply owner statements from their own posts, replies, and quotes.
+PCAS keeps expanded originals in separate `x_reference` records in the same conversation.
+App timelines, reposts, bookmarks, and likes also use `x_reference`.
+Extraction stores reported information in the reference layer and prevents personal tasks and ideas from these records.
+
+Disconnecting removes the connection and retains imported records.
+Training exports exclude samples that depend on X sources or statements supported by X, including dependencies of runs.
+See the [service reference](memory-service.md#2-http-interfaces) for the HTTP operations.

@@ -127,6 +127,12 @@ func (t *JEVTrace) Decide(raw string) {
 		Open   []string `json:"open"`
 		Reason string   `json:"reason"`
 	}
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "```") && strings.HasSuffix(raw, "```") {
+		if first, last := strings.IndexByte(raw, '{'), strings.LastIndexByte(raw, '}'); first >= 0 && last > first {
+			raw = raw[first : last+1]
+		}
+	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if !json.Valid([]byte(raw)) || dec.Decode(&result) != nil || result.Keep == nil || result.Open == nil || strings.TrimSpace(result.Reason) == "" {
@@ -143,7 +149,13 @@ func (t *JEVTrace) Decide(raw string) {
 		}
 	}
 	for _, id := range result.Open {
-		if slices.Contains(t.Keep, id) && !slices.Contains(t.Open, id) && len(t.Open) < jevOpen {
+		if !valid[id] || slices.Contains(t.Open, id) || len(t.Open) >= jevOpen {
+			continue
+		}
+		if !slices.Contains(t.Keep, id) && len(t.Keep) < jevKeep {
+			t.Keep = append(t.Keep, id)
+		}
+		if slices.Contains(t.Keep, id) {
 			t.Open = append(t.Open, id)
 		}
 	}

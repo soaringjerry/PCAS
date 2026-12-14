@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -22,6 +23,18 @@ var (
 	datesInstructions        = prompts.Must("context-dates").Text()
 	groupsInstructions       = prompts.Must("context-groups").Text()
 )
+
+// NextAlias preserves existing labels when a review leaves gaps in the map.
+func NextAlias[T any](prefix string, entries map[string]T) string {
+	last := 0
+	for label := range entries {
+		if suffix, ok := strings.CutPrefix(label, prefix); ok {
+			n, _ := strconv.Atoi(suffix)
+			last = max(last, n)
+		}
+	}
+	return prefix + strconv.Itoa(last+1)
+}
 
 func asJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 func oneOf(value string, values ...string) bool {

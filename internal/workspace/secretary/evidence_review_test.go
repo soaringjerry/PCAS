@@ -205,3 +205,25 @@ func TestAnswerJournalContainsReviewLabelsOutsideModelInput(t *testing.T) {
 		t.Fatal(err, record, input)
 	}
 }
+
+func TestReviewDoesNotAuthorizeDroppedOrUnreviewedAliases(t *testing.T) {
+	u := reviewFixture()
+	for range 18 {
+		u.memories = append(u.memories, recalled(string(memory.NewID()), "other"))
+	}
+	u.use = contextbuilder.UseContext{Ready: true, Rules: []workspace.Memory{recalled("rule", "always")}, Supplemental: u.memories}
+	for _, m := range u.memories {
+		u.use.Dependencies = append(u.use.Dependencies, claim("", m).Ref)
+	}
+	a := asker(&fakeAsk{answer: `{"keep":["S2","M3"],"open":[],"reason":"selected"}`})
+	_, c, sent := u.compose(t, workspace.DeskTurnRequest{Text: "review"}, a.judgeEvidence)
+	if len(sent) != 2 || sent["M1"].ID != "rule" || sent["M3"].ID != u.memories[1].ID || len(c.Sources) != 1 || c.Sources["S2"].SourceID != "second" {
+		t.Fatal(sent, c.Sources)
+	}
+	if len(c.Use.Dependencies) != 2 || slices.Contains(c.Use.Dependencies, claim("", u.memories[0]).Ref) {
+		t.Fatal(c.Use.Dependencies)
+	}
+	if len(c.Dependencies) != 3 || slices.Contains(c.Dependencies, u.excerpts[0].Ref) || slices.Contains(c.Dependencies, claim("", u.memories[0]).Ref) {
+		t.Fatal(c.Dependencies)
+	}
+}

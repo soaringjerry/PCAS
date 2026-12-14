@@ -201,7 +201,7 @@ func TestUntypedSubjectPrefersOnlyOneActiveIdentityAcrossSources(t *testing.T) {
 		s := &rememberStore{sourceSeen: tc.seen, matches: tc.matches}
 		in := statement()
 		in.Structured, in.Subject = true, " GoDaddy "
-		id, err := subjectOf(t.Context(), s, in)
+		id, err := subjectOf(t.Context(), s, in, "Contact GoDaddy")
 		if err != nil || id != tc.want || s.lookupName != "GoDaddy" {
 			t.Fatalf("matches %v: id=%q lookup=%q err=%v", tc.matches, id, s.lookupName, err)
 		}
@@ -211,12 +211,22 @@ func TestUntypedSubjectPrefersOnlyOneActiveIdentityAcrossSources(t *testing.T) {
 func TestSpeakerAndPlaceholderSubjectsStayLocalAndLookupErrorsStopCreation(t *testing.T) {
 	s := &rememberStore{lookupErr: memory.ErrConflict}
 	for _, name := range []string{"", "  ", "未解析主体", " 我 ", "用户本人", "我们", "那位同事", "他", "SELF", "they", "AI 或工具（非用户）"} {
-		id, err := subjectOf(t.Context(), s, Statement{Subject: name})
+		id, err := subjectOf(t.Context(), s, Statement{Subject: name}, name)
 		if err != nil || id != memory.ID("new:"+name) {
 			t.Fatalf("%q: id=%q err=%v", name, id, err)
 		}
 	}
-	if id, err := subjectOf(t.Context(), s, Statement{Subject: "Speechmatics"}); id != "" || !errors.Is(err, memory.ErrConflict) {
+	if id, err := subjectOf(t.Context(), s, Statement{Subject: "Speechmatics"}, "Speechmatics"); id != "" || !errors.Is(err, memory.ErrConflict) {
 		t.Fatalf("lookup failed: id=%q err=%v", id, err)
+	}
+}
+
+func TestInventedSubjectDoesNotUseGlobalIdentity(t *testing.T) {
+	in := statement()
+	in.Subject, in.Structured = "GoDaddy", true
+	s := &rememberStore{matches: []memory.ID{"company"}}
+	remember(t, s, in)
+	if s.lookupName != "" || s.subject != "new:GoDaddy" {
+		t.Fatal(s.lookupName, s.subject)
 	}
 }

@@ -372,7 +372,6 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	shown := RenderMemories(given)
 	sent := shown.Sent
-	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
 
 	// Assemble in strict Static-First, Dynamic-Last order for Prefix Caching:
 	// L1+L2 (Stable Prefix): Rules, Handovers, Merged Deadlines, Resident
@@ -423,7 +422,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		} else {
 			trace.Fallback = "skipped"
 		}
-		claims, remaining = c.renderPointers(&prompt, trace, shown, excerpts)
+		claims, remaining = c.renderPointers(&prompt, trace, &shown, excerpts)
 	} else {
 		// Offline readers without the evidence tool need deterministic
 		// excerpts. Share the same character ceiling with their windows.
@@ -435,6 +434,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		claims = shown.DynamicClaims
 	}
+	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
 	if len(claims) > 0 && remaining > 0 {
 		groups, gaps, err := u.Evidence(ctx, c.Agent.ID, req.ThingID, claims, c.Use.Ready)
 		if err != nil {
@@ -738,7 +738,7 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 				}
 			}
 			if alias == "" {
-				alias = fmt.Sprintf("M%d", len(sent)+1)
+				alias = contextbuilder.NextAlias("M", sent)
 				sent[alias] = m
 				fmt.Fprintf(b, "\n交接说明依据当前记忆 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, c.Settings.Location()))
 			}

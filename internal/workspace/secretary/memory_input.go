@@ -186,7 +186,7 @@ func RenderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 		deps = append(deps, group.Window.ProofRefs...)
 		fmt.Fprintf(&out, "%s 的原对话片段：\n", group.Label)
 		for _, message := range group.Window.Messages {
-			alias := fmt.Sprintf("S%d", len(sources)+1)
+			alias := contextbuilder.NextAlias("S", sources)
 			out.WriteString(contextbuilder.MessageLine(alias, message, loc))
 			at := message.RecordedAt
 			if message.ExpressedAt != nil {
@@ -201,12 +201,35 @@ func RenderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 	return out.String(), deps
 }
 
-// renderPointers keeps alias maps dense for subsequent tool calls. A valid
-// decision exposes only kept summaries. A failure exposes summaries only.
-func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVTrace, shown RenderedMemories, excerpts []memory.RecallExcerpt) ([]contextbuilder.Claim, int) {
+// Only aliases rendered for the answer may authorize actions or citations.
+// The review journal has its own references for the full candidate set.
+func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVTrace, shown *RenderedMemories, excerpts []memory.RecallExcerpt) ([]contextbuilder.Claim, int) {
+	visible := make(map[string]bool, len(trace.Candidates))
+	for _, candidate := range trace.Candidates {
+		if trace.Fallback != "" || slices.Contains(trace.Keep, candidate.ID) {
+			visible[candidate.ID] = true
+		}
+	}
+	omitted := map[memory.Ref]bool{}
+	for _, dynamic := range shown.DynamicClaims {
+		if !visible[dynamic.Label] {
+			delete(shown.Sent, dynamic.Label)
+			omitted[dynamic.Ref] = true
+		}
+	}
+	shown.Dependencies = slices.DeleteFunc(shown.Dependencies, func(ref memory.Ref) bool { return omitted[ref] })
+	for _, m := range shown.Claims {
+		if _, ok := shown.Sent[m.Label]; ok {
+			shown.Dependencies = append(shown.Dependencies, m.Ref)
+		}
+	}
+	c.Use.Dependencies = uniqueRefs(shown.Dependencies)
 	for i, e := range excerpts {
 		at, _ := contextbuilder.ExcerptTime(e)
 		alias := fmt.Sprintf("S%d", i+1)
+		if !visible[alias] {
+			continue
+		}
 		c.Sources[alias] = sourceItem(e.ID, e.Version, contextbuilder.FoldLongURLs(HideIdentifiers(e.Text)), at)
 		c.Dependencies = append(c.Dependencies, e.Ref)
 	}
@@ -215,7 +238,7 @@ func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVT
 	var sources strings.Builder
 	for _, candidate := range trace.Candidates {
 		id := candidate.ID
-		if trace.Fallback == "" && !slices.Contains(trace.Keep, id) {
+		if !visible[id] {
 			continue
 		}
 		open := trace.Fallback == "" && slices.Contains(trace.Open, id)

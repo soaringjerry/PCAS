@@ -13,7 +13,7 @@ func TestExternalSubjectsRequireGroundedTypedMentions(t *testing.T) {
 		{"陈松", "陈松", "person"},
 		{"杭州", "杭州", "place"},
 		{"Speechmatics", "Speechmatics", ""},
-		{"不存在的机构", "不存在的机构", ""},
+		{"不存在的机构", "未解析主体", ""},
 	} {
 		for _, role := range []string{"email", "external", "calendar"} {
 			facts := Facts{Source: source("connector", text, &memory.SourceContext{Role: role}), MentionText: text}

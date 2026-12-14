@@ -82,12 +82,21 @@ type xToken struct {
 	Scope   string    `json:"scope,omitempty"`
 }
 
+// The API can return a minimum page larger than the remaining allowance.
+// Retry that page without counting committed rows as overlap.
+type xCursor struct {
+	Token    string
+	Consumed []string
+	Overlap  int
+}
+
 type xAccount struct {
 	XAccountSummary
 	Token   xToken
 	SinceID string
 	// Resume a capped incremental window before committing its high-water mark.
-	UntilID, Newest string
+	UntilID, Newest            string
+	BookmarkCursor, LikeCursor xCursor
 }
 
 type xOwner struct {
@@ -657,7 +666,7 @@ func (p *xPage) record(a *xAccount, t xTweet, stream string) Record {
 		if ref.Type == "replied_to" {
 			parentID = ref.ID
 		}
-		if ref.Type != "retweeted" {
+		if ref.Type != "retweeted" || stream == "reference" {
 			continue
 		}
 		if kind == "post" {
@@ -682,7 +691,7 @@ func (p *xPage) record(a *xAccount, t xTweet, stream string) Record {
 		ExpressedAt: t.Created, ConversationID: "x-conv:" + conv, ParentID: parentID,
 		Branch: a.Username, Role: "x_reference",
 	}
-	if kind == "post" && t.Author == a.UserID {
+	if kind == "post" && a.Mode != "app" && a.UserID != "" && t.Author == a.UserID && stream == "posts" {
 		r.ID = "x:post:" + t.ID
 		r.Role = "user"
 	} else if kind == "post" {
@@ -720,6 +729,10 @@ func (p *xPage) record(a *xAccount, t xTweet, stream string) Record {
 				continue
 			}
 			u := p.author(q.Author, a)
+			if r.Role == "user" {
+				fmt.Fprintf(&b, "\n关联原帖：https://x.com/i/status/%s (@%s)", q.ID, u.Username)
+				continue
+			}
 			relation := "引用"
 			if ref.Type == "replied_to" {
 				relation = "回复"
@@ -880,7 +893,16 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			q.Set("until_id", a.UntilID)
 		}
 	}
-	overlap := 0
+	var cursor *xCursor
+	switch stream {
+	case "bookmarks":
+		cursor = &a.BookmarkCursor
+	case "likes":
+		cursor = &a.LikeCursor
+	}
+	if cursor != nil {
+		next = cursor.Token
+	}
 	for remaining := limit; remaining > 0; {
 		if next != "" {
 			q.Set("pagination_token", next)
@@ -906,8 +928,18 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			break
 		}
 		records := make([]Record, 0, len(page.Data))
+		seen := map[string]bool{}
 		ids := make([]string, 0, len(page.Data))
-		for _, t := range page.Data[:min(len(page.Data), remaining)] {
+		var streamIDs []string
+		partial := false
+		for _, t := range page.Data {
+			if cursor != nil && slices.Contains(cursor.Consumed, t.ID) {
+				continue
+			}
+			if len(streamIDs) >= remaining {
+				partial = true
+				break
+			}
 			if t.ID == "" {
 				return errors.New("missing X post id")
 			}
@@ -915,29 +947,55 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 				newest = t.ID
 			}
 			r := page.record(a, t, stream)
+			if r.Role == "user" {
+				for _, ref := range t.Refs {
+					if ref.Type != "quoted" && ref.Type != "replied_to" {
+						continue
+					}
+					for _, q := range page.Includes.Tweets {
+						if q.ID == "" || q.ID != ref.ID || seen[q.ID] {
+							continue
+						}
+						seen[q.ID] = true
+						related := page.record(a, q, "reference")
+						related.ConversationID = r.ConversationID
+						records = append(records, related)
+					}
+				}
+			}
 			records = append(records, r)
+			streamIDs = append(streamIDs, t.ID)
+		}
+		listed := len(streamIDs)
+		for _, r := range records {
 			ids = append(ids, r.ID)
 		}
 		known, err := store.ExistingExternalIDs(ctx, scope, "x", ids)
 		if err != nil {
 			return err
 		}
-		for _, r := range records {
+		for i, r := range records {
 			p.Listed++
-			remaining--
 			if known[r.ID] {
 				p.Duplicates++
-				overlap++
-				// Three consecutive matches tolerate isolated re-likes and re-bookmarks.
-				if stream != "posts" && overlap >= 3 {
-					return nil
+				if cursor != nil {
+					cursor.Consumed = append(cursor.Consumed, streamIDs[i])
+					cursor.Overlap++
+					// Three consecutive matches tolerate isolated re-likes and re-bookmarks.
+					if cursor.Overlap >= 3 {
+						*cursor = xCursor{}
+						return nil
+					}
 				}
 				continue
 			}
-			overlap = 0
 			result, err := store.IngestConnectorRecord(ctx, scope, "x", r)
 			if err != nil && !errors.Is(err, memory.ErrBlocked) {
 				return err
+			}
+			if cursor != nil {
+				cursor.Consumed = append(cursor.Consumed, streamIDs[i])
+				cursor.Overlap = 0
 			}
 			if result.Duplicate || errors.Is(err, memory.ErrBlocked) {
 				p.Duplicates++
@@ -946,24 +1004,32 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			}
 		}
 		m.report(string(scope.OwnerID), *p)
-		if page.Meta.Next == "" && len(records) == len(page.Data) {
+		remaining -= listed
+		if !partial && page.Meta.Next == "" {
 			break
 		}
-		// The timeline API can return at least five posts even if fewer
-		// fit. Resume below the last committed ID, never past an unseen post.
-		if stream == "posts" && a.SinceID != "" {
-			a.UntilID, a.Newest = page.Data[len(records)-1].ID, newest
+		if page.Meta.Next != "" && next == page.Meta.Next {
+			return errors.New("X repeated page token")
+		}
+		if cursor != nil {
+			if !partial {
+				cursor.Token, cursor.Consumed = page.Meta.Next, nil
+			}
+			if remaining == 0 {
+				return nil
+			}
+		} else if a.SinceID != "" {
+			// Timeline requests can return at least five posts. Resume below
+			// the last committed ID, never past an unseen post.
+			a.UntilID, a.Newest = streamIDs[listed-1], newest
 			if remaining == 0 {
 				return nil
 			}
 		}
-		if remaining == 0 {
-			break
-		}
-		if next == page.Meta.Next {
-			return errors.New("X repeated page token")
-		}
 		next = page.Meta.Next
+	}
+	if cursor != nil {
+		*cursor = xCursor{}
 	}
 	if stream == "posts" && newest != "" {
 		a.SinceID, a.UntilID, a.Newest = newest, "", ""

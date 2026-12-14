@@ -12,11 +12,14 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  Send,
   Settings2,
   Sliders,
   Trash2,
   Upload,
 } from 'lucide-react'
+import { ButlerDrawer } from '../components/inputs/ButlerDrawer'
+import { useButler } from '../components/inputs/useButler'
 import { CalendarDrawer } from '../components/inputs/CalendarDrawer'
 import { ChannelItemsSheet } from '../components/inputs/ChannelItemsSheet'
 import { ConnectorModal } from '../components/inputs/ConnectorModal'
@@ -54,7 +57,7 @@ const STATUS_LABELS: Record<string, string> = {
   error: '异常',
 }
 
-type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbox' | 'calendar' | 'sensors'
+type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbox' | 'butler' | 'calendar' | 'sensors'
 
 /**
  * Clean Channel List & Drawer Hub for external inputs (/inputs).
@@ -103,6 +106,7 @@ export function InputsPage() {
   }, [])
 
   const x = useXConnection()
+  const butler = useButler()
   const gm = useGoogleConnection(() => void refreshOverview())
 
   useEffect(() => {
@@ -161,7 +165,7 @@ export function InputsPage() {
   }, [rawPanel, openImport, setParams])
 
   const activePanel: InputsPanel =
-    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'calendar' || rawPanel === 'sensors'
+    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'butler' || rawPanel === 'calendar' || rawPanel === 'sensors'
       ? rawPanel
       : ''
 
@@ -363,6 +367,30 @@ export function InputsPage() {
             )}
             <Button size="sm" variant="quiet" onClick={() => openPanel('gmail-settings')}>
               <Settings2 size={12} /> 同步设置
+            </Button>
+          </div>
+        </article>
+
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><Send size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">Butler 邮件巡检与发信审批</h2>
+                <Tag tone={butler.sender?.connected ? 'success' : 'neutral'}>
+                  gmail.send {butler.sender ? (butler.sender.connected ? '已连接' : '未连接') : (butler.error ? '状态未知' : '读取中')}
+                </Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">
+                {butler.loaded && <strong>{butler.pendingCount} 项待审批 · </strong>}
+                巡检来信与账单到期日，逐封批准后发信
+              </p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Button size="sm" variant="primary" onClick={() => openPanel('butler')}>审批与发信设置</Button>
+            <Button size="sm" variant="quiet" disabled={butler.busy} onClick={() => void butler.patrol()}>
+              <RefreshCw size={12} />立即巡检
             </Button>
           </div>
         </article>
@@ -590,11 +618,13 @@ export function InputsPage() {
       </section>
 
       {/* Single-Purpose Drawers */}
+      {activePanel === 'butler' && <ButlerDrawer butler={butler} onClose={() => openPanel('')} />}
       {activePanel === 'x-settings' && <XSettingsSheet x={x} onClose={() => openPanel('')} />}
       {activePanel === 'x-feed' && <XFeedSheet x={x} onClose={() => openPanel('')} />}
       {activePanel === 'gmail-settings' && (
         <GmailSettingsSheet
           gm={gm}
+          onOpenButler={() => openPanel('butler')}
           onOpenCalendar={() => openPanel('calendar')}
           onClose={() => openPanel('')}
         />

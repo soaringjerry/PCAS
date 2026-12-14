@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import type { State } from '../src/domain/types'
 import { noSidewaysScroll, singleMainLandmark } from './support/layout'
 
-test('inputs shows clean channel status cards and opens single-purpose drawers for Gmail, calendar, sensors and connectors', async ({ page }) => {
+test.beforeEach(async ({ page }) => {
   const state: State = {
     version: 1,
     revision: 1,
@@ -80,7 +80,9 @@ test('inputs shows clean channel status cards and opens single-purpose drawers f
     if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     return route.fulfill({ json: {} })
   })
+})
 
+test('inputs shows clean channel status cards and opens single-purpose drawers for Gmail, calendar, sensors and connectors', async ({ page }) => {
   await page.goto('/inputs')
   await singleMainLandmark(page)
 
@@ -114,4 +116,118 @@ test('inputs shows clean channel status cards and opens single-purpose drawers f
 
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page, 'inputs channel cards 390px')
+})
+
+test('Gmail links to independent sender setup and OAuth returns directly to Butler', async ({ page }) => {
+  let sender = { configured: false, connected: false, email: '', redirectUri: 'https://pcas.example/v1/connectors/google-sender/callback' }
+  await page.route('**/v1/connectors/google-sender/**', async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path.endsWith('/config')) {
+      expect(request.method()).toBe('PUT')
+      expect(request.postDataJSON()).toEqual({ clientId: 'sender-id', clientSecret: 'sender-secret' })
+      sender.configured = true
+    } else if (path.endsWith('/auth-url')) {
+      expect(request.method()).toBe('POST')
+      sender = { ...sender, connected: true, email: 'outgoing@example.org' }
+      return route.fulfill({ json: { authUrl: '/inputs?googleSender=connected', redirectUri: sender.redirectUri } })
+    } else if (path.endsWith('/disconnect')) {
+      expect(request.method()).toBe('POST')
+      sender = { ...sender, connected: false, email: '' }
+    } else {
+      expect(path).toBe('/v1/connectors/google-sender/status')
+      expect(request.method()).toBe('GET')
+    }
+    return route.fulfill({ json: sender })
+  })
+  await page.goto('/inputs?panel=gmail-settings')
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: /设置独立发信授权/ }).click()
+  await expect(page).toHaveURL(/\/inputs\?panel=butler$/)
+  await expect(dialog).toContainText(sender.redirectUri)
+  await dialog.getByLabel('Client ID').fill('sender-id')
+  await dialog.getByLabel('Client Secret').fill('sender-secret')
+  await dialog.getByRole('button', { name: '保存发信配置' }).click()
+  await dialog.getByRole('button', { name: '授权 Gmail 发信' }).click()
+  await expect(dialog).toContainText('outgoing@example.org')
+  await expect(page).toHaveURL(/\/inputs\?panel=butler$/)
+  await dialog.getByRole('button', { name: '断开发信授权' }).click()
+  await page.getByRole('button', { name: '确认断开' }).click()
+  await expect(dialog.getByRole('button', { name: '授权 Gmail 发信' })).toBeEnabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('button', { name: /查看邮件/ })).toBeVisible()
+})
+
+test('Butler patrol and approvals use the latest reviewed revision and do not replay uncertain sends', async ({ page }) => {
+  const base = '/v1/workspace/butler/actions'
+  const email = {
+    id: 'mail', kind: 'email_reply_draft', state: 'awaiting_approval', revision: 1, callbackToken: 'a'.repeat(32),
+    subject: '回复报价', recipient: 'sales@example.org', from: 'Sales <sales@example.org>', rationale: '对方需要确认', draftBody: '原稿',
+  }
+  const bills = ['task', 'handled', 'ignore'].map((id) => ({
+    ...email, id, kind: 'bill_expiry_alert', subject: '续费 ' + id, draftBody: '', callbackToken: id[0].repeat(32),
+  }))
+  const actions = [email, ...bills, { ...email, id: 'failed', subject: '未送达', state: 'failed' }]
+  let approvals = 0
+  let patrols = 0
+  const sender = { configured: true, connected: false, email: '' }
+  await page.route('**/v1/connectors/google-sender/status', (route) => route.fulfill({ json: sender }))
+  await page.route(/\/v1\/workspace\/butler\/actions(\/.*)?$/, async (route) => {
+    const request = route.request()
+    const path = new URL(request.url()).pathname
+    if (path === base) return route.fulfill({ json: { actions } })
+    expect(request.method()).toBe('POST')
+    if (path === base + '/patrol') {
+      patrols++
+      return route.fulfill({ status: 202, json: { queued: 2 } })
+    }
+    const [id, op] = path.slice(base.length + 1).split('/')
+    const action = actions.find((a) => a.id === id)!
+    expect(request.postDataJSON()).toEqual({
+      revision: action.revision, callbackToken: action.callbackToken, ...(op === 'edit' && { draftBody: '核对后的正文' }),
+    })
+    if (op === 'edit') {
+      Object.assign(action, { revision: 2, callbackToken: 'b'.repeat(32), draftBody: '核对后的正文' })
+    } else if (op === 'approve') {
+      approvals++
+      if (approvals === 1) return route.fulfill({ status: 409, json: { error: 'gmail_send_authorization_required' } })
+      action.state = 'uncertain'
+      return route.fulfill({ status: 502, json: { error: 'send_uncertain' } })
+    } else {
+      expect(op).toBe(id)
+      action.state = op === 'ignore' ? 'ignored' : 'approved'
+    }
+    return route.fulfill({ json: action })
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/inputs')
+  const channel = page.getByRole('article').filter({ hasText: 'Butler 邮件巡检与发信审批' })
+  await expect(channel).toContainText('4 项待审批')
+  await channel.getByRole('button', { name: '立即巡检' }).click()
+  await expect.poll(() => patrols).toBe(1)
+  await channel.getByRole('button', { name: '审批与发信设置' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: '修改草稿' }).click()
+  await dialog.getByRole('textbox').fill('核对后的正文')
+  await dialog.getByRole('button', { name: '保存草稿' }).click()
+  await expect(dialog).toContainText('待批准回复 · 第 2 版')
+  await expect(dialog).toContainText('核对后的正文')
+  await dialog.getByRole('button', { name: '批准发送' }).click()
+  await expect(dialog).toContainText('请先在上方授权 Gmail 发信')
+  sender.connected = true
+  sender.email = 'approved@example.org'
+  await dialog.getByRole('button', { name: '刷新' }).click()
+  await expect(dialog).toContainText(sender.email)
+  await dialog.getByRole('button', { name: '批准发送' }).click()
+  await expect(dialog).toContainText('发送结果未知')
+  for (const [id, name] of [['task', '建待办跟进'], ['handled', '已处理'], ['ignore', '忽略']]) {
+    await dialog.getByRole('article', { name: '续费 ' + id }).getByRole('button', { name }).click()
+  }
+  await expect(dialog).toContainText('暂无待处理')
+  await dialog.getByRole('button', { name: /历史记录/ }).click()
+  await expect(dialog).toContainText('发送结果未知，请先核对已发送邮件，系统不会自动重发')
+  await expect(dialog).toContainText('发送失败')
+  await expect(dialog.getByRole('button', { name: '批准发送' })).toHaveCount(0)
+  expect(approvals).toBe(2)
+  await noSidewaysScroll(page, 'Butler history 390px')
 })

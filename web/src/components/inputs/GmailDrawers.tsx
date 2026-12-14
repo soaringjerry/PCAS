@@ -82,10 +82,12 @@ function GmailBackfill({ gm, account, timezone }: {
 /** Single-purpose drawer for Gmail accounts, sync filters, preferences, and OAuth credentials. */
 export function GmailSettingsSheet({
   gm,
+  onOpenButler,
   onOpenCalendar,
   onClose,
 }: {
   gm: GoogleConnectionState
+  onOpenButler: () => void
   onOpenCalendar: () => void
   onClose: () => void
 }) {
@@ -159,6 +161,13 @@ export function GmailSettingsSheet({
               )}
             </div>
           )}
+
+          <div className="in-subpanel stack-sm">
+            <p className="small">Gmail 只读同步与 Butler 发信审批使用独立的 OAuth 凭据，分别保存在两个文件中。同步授权不能用于发信。</p>
+            <div>
+              <Button size="sm" onClick={onOpenButler}>设置独立发信授权（gmail.send）<ArrowUpRight size={12} /></Button>
+            </div>
+          </div>
 
           {/* Query presets + search syntax + scale */}
           <div className="stack-sm">

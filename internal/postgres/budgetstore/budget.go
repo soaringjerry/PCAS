@@ -5,16 +5,39 @@ import (
 	"crypto/rand"
 	"math"
 	"math/big"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/currentstate/handover"
+	"github.com/soaringjerry/PCAS/internal/interpretation/aliasscan"
+	"github.com/soaringjerry/PCAS/internal/interpretation/comparison"
+	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 )
+
+// The optional dollar ceiling covers all jobs. Routine maintenance also
+// yields the last fifth of the daily allowance to interactive work.
+func backgroundLimit(stage string, daily float64) float64 {
+	limit, err := strconv.ParseFloat(strings.TrimSpace(os.Getenv("PCAS_DAILY_BACKGROUND_BUDGET_USD")), 64)
+	if err != nil || limit <= 0 || math.IsNaN(limit) || math.IsInf(limit, 0) {
+		limit = math.Inf(1)
+	}
+	switch stage {
+	case comparison.Stage, organize.Stage, aliasscan.Stage, projecthandover.Stage, graphintel.WeaveStage, graphintel.DetectiveStage:
+		if daily > 0 {
+			limit = min(limit, daily*0.8)
+		}
+	}
+	return limit
+}
 
 func (s *Budgets) reserveBackgroundCost(ctx context.Context, j worker.Job, cost float64) error {
 	return s.ReserveModelCost(ctx, j.OwnerID, cost, &j)
@@ -88,7 +111,21 @@ func (s *Budgets) ReserveModelCostID(ctx context.Context, owner memory.ID, cost 
 		if err != nil {
 			return err
 		}
-		if spent+cost > settings.DailyBudget {
+		overBudget := spent+cost > settings.DailyBudget
+		if !overBudget && j != nil && cost > 0 {
+			limit := backgroundLimit(stage, settings.DailyBudget)
+			// The owner lock serializes admission. Settlement replaces each
+			// reservation in place. Never add model_usage to this total.
+			if spent+cost > limit {
+				var background float64
+				if err := tx.QueryRow(ctx, `SELECT coalesce(sum(reserved_cost),0) FROM background_usage
+ WHERE owner_id=$1 AND created_at >= $2 AND (job_id IS NOT NULL OR stage <> '')`, string(owner), start).Scan(&background); err != nil {
+					return err
+				}
+				overBudget = background+cost > limit
+			}
+		}
+		if overBudget {
 			if j == nil {
 				return memory.ErrUnavailable
 			}

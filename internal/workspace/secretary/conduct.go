@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
@@ -34,7 +35,7 @@ type Session interface {
 	// Input builds the model input and checks that the agent may use what
 	// it holds. It searches memory with recall. stage names the place of a
 	// failure.
-	Input(ctx context.Context, recall Recall) (state *Asking, stage string, failure error)
+	Input(ctx context.Context, recall Recall, judge EvidenceJudge) (state *Asking, stage string, failure error)
 	// Asked gives the session the state after the model was asked.
 	Asked(state *Asking)
 	// BeginWrite starts the writes of the turn. From here the owner's
@@ -63,7 +64,11 @@ type Conducting struct {
 	Limits             Limits
 	// Recall searches memory for the context of the turn.
 	Recall Recall
+	Judge  EvidenceJudge
 }
+
+// EvidenceJudge reviews only the dynamic aliases of this turn.
+type EvidenceJudge func(ctx context.Context, tier string, input contextbuilder.JEVTrace) contextbuilder.JEVTrace
 
 // Recall searches memory. It can make a recorded model call for the vector
 // of the query.
@@ -98,7 +103,7 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 	var asked Asked
 	var state *Asking
 	if failure == nil {
-		state, stage, failure = s.Input(ctx, in.Recall)
+		state, stage, failure = s.Input(ctx, in.Recall, in.Judge)
 		if failure == nil {
 			var err error
 			asked, err = Ask(ctx, m, state, in.Limits)

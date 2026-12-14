@@ -222,6 +222,20 @@ func (u projectHandoverUnit) Input(project string) (projecthandover.Input, []mem
 	return u.store.projectHandoverInputTx(u.ctx, u.tx, u.scope, project)
 }
 
+func (u projectHandoverUnit) WrittenInput(project string) (string, int64, error) {
+	var hash string
+	var events int64
+	err := u.tx.QueryRow(u.ctx, `SELECT input_hash,input_events FROM project_handovers WHERE owner_id=$1 AND project_id=$2`, string(u.job.OwnerID), project).Scan(&hash, &events)
+	return hash, events, err
+}
+
+// The repeatable-read snapshot covers only events visible when the input was
+// read. Later commits remain stale. Keep the original body and write time.
+func (u projectHandoverUnit) MarkCurrent(project, hash string, events int64) error {
+	_, err := u.tx.Exec(u.ctx, `UPDATE project_handovers SET input_hash=$3,input_events=$4 WHERE owner_id=$1 AND project_id=$2`, string(u.job.OwnerID), project, hash, events)
+	return err
+}
+
 func (u projectHandoverUnit) CurrentEvidence(input projecthandover.Input, handover workspace.ProjectHandover) (projecthandover.Input, error) {
 	return currentProjectEvidenceTx(u.ctx, u.tx, u.scope, input, handover)
 }
@@ -231,7 +245,11 @@ func (u projectHandoverUnit) Event(outcome, reason string, count int) error {
 }
 
 func (u projectHandoverUnit) SaveHandover(project string, handover workspace.ProjectHandover, input projecthandover.Input) error {
-	_, err := u.tx.Exec(u.ctx, `INSERT INTO project_handovers(owner_id,project_id,body,written_at,input_events,input_hash) VALUES($1,$2,$3,clock_timestamp(),$4,$5) ON CONFLICT(owner_id,project_id) DO UPDATE SET body=excluded.body,written_at=excluded.written_at,input_events=excluded.input_events,input_hash=excluded.input_hash`, string(u.job.OwnerID), project, kernel.JSON(handover), input.Events, input.Hash)
+	hash, err := projecthandover.Fingerprint(input)
+	if err != nil {
+		return err
+	}
+	_, err = u.tx.Exec(u.ctx, `INSERT INTO project_handovers(owner_id,project_id,body,written_at,input_events,input_hash) VALUES($1,$2,$3,clock_timestamp(),$4,$5) ON CONFLICT(owner_id,project_id) DO UPDATE SET body=excluded.body,written_at=excluded.written_at,input_events=excluded.input_events,input_hash=excluded.input_hash`, string(u.job.OwnerID), project, kernel.JSON(handover), input.Events, hash)
 	return err
 }
 

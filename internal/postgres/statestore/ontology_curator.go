@@ -34,17 +34,18 @@ func kindMergePriority(kind string, hasWorkItem bool) int {
 }
 
 type auditEntity struct {
-	id          string
-	version     int
-	kind        string
-	name        string
-	lowName     string
-	hasWorkItem bool
-	hidden      bool
-	claims      map[string]bool
-	convs       map[string]bool
-	parentID    string
-	degree      int
+	id                        string
+	version                   int
+	kind                      string
+	name                      string
+	lowName                   string
+	hasWorkItem               bool
+	hidden                    bool
+	claims                    map[string]bool
+	convs                     map[string]bool
+	parentID                  string
+	degree                    int
+	aliases, selectors, roles []string
 }
 
 type auditClaim struct {
@@ -161,11 +162,17 @@ func loadOntologySnapshotTx(ctx context.Context, tx pgx.Tx, owner string) (
 	eRows, err := tx.Query(ctx, `
 SELECT er.id::text, er.version, ev.entity_type, ev.name,
   (coalesce(ev.disambiguation->>'work_item_id', '') <> '') AS has_work_item,
-  (coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true') AS hidden
+  (coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true') AS hidden,
+  ARRAY(SELECT a.alias FROM aliases a
+        WHERE (a.owner_id,a.entity_id,a.entity_version)=(er.owner_id,er.id,er.version)),
+  ARRAY(SELECT s.selector_value FROM entity_selectors s
+        WHERE (s.owner_id,s.entity_id)=(er.owner_id,er.id) AND ev.entity_type='unknown'
+          AND s.selector_kind IN ('email_address','email_domain','url_host'))
 FROM memory_records er
+JOIN record_versions erver ON (erver.owner_id,erver.record_id,erver.version)=(er.owner_id,er.id,er.version) AND erver.state='active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
-  AND ev.entity_type IN ('area', 'project', 'person', 'place', 'topic', 'organization')
+  AND ev.entity_type IN ('area', 'project', 'person', 'place', 'topic', 'organization', 'unknown')
   AND NOT EXISTS (
     SELECT 1 FROM entity_merges m
     WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL
@@ -175,7 +182,7 @@ WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
 	}
 	for eRows.Next() {
 		var e auditEntity
-		if err := eRows.Scan(&e.id, &e.version, &e.kind, &e.name, &e.hasWorkItem, &e.hidden); err != nil {
+		if err := eRows.Scan(&e.id, &e.version, &e.kind, &e.name, &e.hasWorkItem, &e.hidden, &e.aliases, &e.selectors); err != nil {
 			eRows.Close()
 			return nil, nil, nil, nil, err
 		}
@@ -240,16 +247,16 @@ claim_src AS MATERIALIZED (
   ORDER BY c.claim_id, (coalesce(sc.conversation_key, '') = ''), e.id
 ),
 links AS (
-  SELECT c.claim_id, c.claim_version, c.text, cm.entity_id
+  SELECT c.claim_id, c.claim_version, c.text, cm.entity_id, cm.role
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
   UNION
-  SELECT c.claim_id, c.claim_version, c.text, c.subject_id AS entity_id
+  SELECT c.claim_id, c.claim_version, c.text, c.subject_id AS entity_id, '' AS role
   FROM current_claims c
   WHERE c.subject_id IS NOT NULL
 )
 SELECT l.claim_id::text, l.claim_version, l.text, l.entity_id::text,
-  coalesce(cs.conv_key, ''), coalesce(cs.src_title, '')
+  coalesce(cs.conv_key, ''), coalesce(cs.src_title, ''), l.role
 FROM links l
 LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner)
 	if err != nil {
@@ -260,9 +267,9 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner)
 	convEntities := map[string]map[string]int{} // convKey -> entityID -> claimCount in conv
 
 	for cRows.Next() {
-		var cid, text, eid, convKey, srcTitle string
+		var cid, text, eid, convKey, srcTitle, role string
 		var cver int
-		if err := cRows.Scan(&cid, &cver, &text, &eid, &convKey, &srcTitle); err != nil {
+		if err := cRows.Scan(&cid, &cver, &text, &eid, &convKey, &srcTitle, &role); err != nil {
 			cRows.Close()
 			return nil, nil, nil, nil, err
 		}
@@ -282,10 +289,15 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner)
 			}
 			claims[cid] = cl
 		}
-		if !cl.entitySet[eid] {
-			cl.entitySet[eid] = true
-			cl.entityIDs = append(cl.entityIDs, eid)
+		if e.kind == "unknown" && role != "" {
+			e.roles = append(e.roles, role)
 		}
+		if cl.entitySet[eid] {
+			continue
+		}
+
+		cl.entitySet[eid] = true
+		cl.entityIDs = append(cl.entityIDs, eid)
 		e.claims[cid] = true
 		if convKey != "" {
 			e.convs[convKey] = true
@@ -381,12 +393,29 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		return err
 	}
 
+	identities := make([]workspace.OntologyIdentity, 0, len(entities))
+	for _, e := range entities {
+		if !e.hidden {
+			identities = append(identities, workspace.OntologyIdentity{ID: e.id, Name: e.name, Kind: e.kind, Claims: len(e.claims), Aliases: e.aliases, Selectors: e.selectors, Roles: e.roles})
+		}
+	}
+	for _, p := range workspace.UnknownIdentityProposals(identities) {
+		target := p.TargetEntityID
+		if p.Action == "retype" {
+			target = p.Payload.NewType
+		}
+		key := fmt.Sprintf("%s:%s->%s", p.Action, p.SourceEntityID, target)
+		if err := insertProposal(key, p.Action, p.SourceEntityID, p.TargetEntityID, p.Payload, p.Reason, p.Confidence); err != nil {
+			return err
+		}
+	}
+
 	// -------------------------------------------------------------------------
 	// Detector A: Cross-type exact duplicates (same lower(trim(name)), different types)
 	// -------------------------------------------------------------------------
 	byLowName := map[string][]*auditEntity{}
 	for _, e := range entities {
-		if len(e.claims) == 0 || e.hidden || e.lowName == "" {
+		if e.kind == "unknown" || len(e.claims) == 0 || e.hidden || e.lowName == "" {
 			continue
 		}
 		byLowName[e.lowName] = append(byLowName[e.lowName], e)
@@ -530,7 +559,7 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		if e.hidden || len(e.claims) < 2 || existingParent[e.id] != "" || splitHandled[e.id] {
 			continue
 		}
-		if e.kind == "area" || e.kind == "place" || e.kind == "organization" {
+		if e.kind == "unknown" || e.kind == "area" || e.kind == "place" || e.kind == "organization" {
 			continue
 		}
 
@@ -820,10 +849,11 @@ LEFT JOIN entity_versions tev ON (tev.owner_id, tev.entity_id, tev.version) = (t
 WHERE p.owner_id = $1 AND p.state IN ('pending', 'applied')
 ORDER BY
   CASE p.state WHEN 'pending' THEN 0 ELSE 1 END,
-  CASE p.action WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 WHEN 'retype' THEN 4 ELSE 5 END,
+  CASE WHEN p.state='applied' THEN p.applied_at END DESC,
+  CASE p.action WHEN 'retype' THEN 0 WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 ELSE 5 END,
   p.confidence DESC,
   p.created_at DESC
-LIMIT 240`, owner)
+LIMIT 1024`, owner)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -861,9 +891,7 @@ LIMIT 240`, owner)
 		case "pending":
 			pending = append(pending, p)
 		case "applied":
-			if len(applied) < 60 {
-				applied = append(applied, p)
-			}
+			applied = append(applied, p)
 		}
 	}
 	if err := rows.Err(); err != nil {
@@ -890,6 +918,7 @@ type governanceSnapshot struct {
 	// Merge snapshot
 	MergedID        string             `json:"mergedId,omitempty"`
 	KeptID          string             `json:"keptId,omitempty"`
+	KeptVersion     int                `json:"keptVersion,omitempty"`
 	KeptRole        string             `json:"keptRole,omitempty"`
 	Subjects        []govClaimRef      `json:"subjects,omitempty"`
 	Mentions        []govMentionChange `json:"mentions,omitempty"`
@@ -900,15 +929,17 @@ type governanceSnapshot struct {
 	SplitSubjects []govSplitSubjectMove `json:"splitSubjects,omitempty"`
 	PrevHidden    *bool                 `json:"prevHidden,omitempty"`
 	// Retype snapshot
-	OldType  string             `json:"oldType,omitempty"`
-	NewType  string             `json:"newType,omitempty"`
-	OldRoles []govMentionChange `json:"oldRoles,omitempty"`
+	EntityVersion int                `json:"entityVersion,omitempty"`
+	OldType       string             `json:"oldType,omitempty"`
+	NewType       string             `json:"newType,omitempty"`
+	OldRoles      []govMentionChange `json:"oldRoles,omitempty"`
 }
 
 type govRelationRef struct {
-	FromEntityID string `json:"fromEntityId"`
-	ToEntityID   string `json:"toEntityId"`
-	RelationType string `json:"relationType"`
+	UpdatedAt    *time.Time `json:"updatedAt,omitempty"`
+	FromEntityID string     `json:"fromEntityId"`
+	ToEntityID   string     `json:"toEntityId"`
+	RelationType string     `json:"relationType"`
 }
 
 type govSplitSubjectMove struct {
@@ -990,9 +1021,9 @@ FROM entity_curation_proposals
 WHERE owner_id = $1 AND state = 'pending' AND confidence >= $2
   AND ($3::text[] IS NULL OR cardinality($3::text[]) = 0 OR action = ANY($3::text[]))
 ORDER BY
-  CASE action WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 WHEN 'retype' THEN 4 ELSE 5 END,
+  CASE action WHEN 'retype' THEN 0 WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 ELSE 5 END,
   confidence DESC, created_at
-LIMIT 120`, owner, minConf, actionFilter)
+LIMIT 512`, owner, minConf, actionFilter)
 			if err != nil {
 				return err
 			}
@@ -1099,6 +1130,27 @@ FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &state, &rawSnap)
 			return err
 		}
 
+		if action == "merge" || action == "retype" {
+			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
+				return err
+			}
+			// A later merge can reuse an alias or mention created by this
+			// proposal. Undo dependent changes in reverse application order.
+			var dependent bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS (
+ SELECT 1 FROM entity_curation_proposals p
+ JOIN entity_curation_proposals later ON later.owner_id=p.owner_id
+ WHERE p.owner_id=$1 AND p.id=$2 AND later.state='applied'
+ AND later.applied_at>p.applied_at AND later.action IN ('merge','retype')
+ AND (later.source_entity_id IN (p.source_entity_id,p.target_entity_id)
+ OR later.target_entity_id IN (p.source_entity_id,p.target_entity_id)))`, owner, proposalID).Scan(&dependent); err != nil {
+				return err
+			}
+			if dependent {
+				return memory.ErrConflict
+			}
+		}
+
 		switch action {
 		case "reparent":
 			if snap.NewParentID != "" {
@@ -1136,11 +1188,15 @@ DO UPDATE SET undone_at = NULL, updated_at = now()`,
 		case "merge":
 			// Restore subjects, mentions (role-scoped), aliases, relations, and mark entity_merges undone.
 			for _, sub := range snap.Subjects {
-				if _, err := tx.Exec(ctx, `
+				tag, err := tx.Exec(ctx, `
 UPDATE claim_revisions SET subject_id = $3::uuid
-WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4`,
-					owner, sub.ClaimID, snap.MergedID, sub.Version); err != nil {
+WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id=$5::uuid`,
+					owner, sub.ClaimID, snap.MergedID, sub.Version, snap.KeptID)
+				if err != nil {
 					return err
+				}
+				if tag.RowsAffected() != 1 {
+					return memory.ErrConflict
 				}
 			}
 			for _, mc := range snap.Mentions {
@@ -1171,23 +1227,27 @@ ON CONFLICT DO NOTHING`,
 			}
 			for _, al := range snap.AddedAliases {
 				if _, err := tx.Exec(ctx, `
-DELETE FROM aliases WHERE owner_id = $1 AND entity_id = $2::uuid AND alias = $3`,
-					owner, snap.KeptID, al); err != nil {
+DELETE FROM aliases WHERE owner_id = $1 AND entity_id = $2::uuid AND alias = $3
+ AND entity_version=coalesce(nullif($4::int,0),(SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2::uuid))`,
+					owner, snap.KeptID, al, snap.KeptVersion); err != nil {
 					return err
 				}
 			}
 			for _, rel := range snap.MergedRelations {
 				if _, err := tx.Exec(ctx, `
-UPDATE entity_relations SET undone_at = NULL, updated_at = now()
-WHERE owner_id = $1 AND from_entity_id = $2::uuid AND to_entity_id = $3::uuid AND relation_type = $4`,
-					owner, rel.FromEntityID, rel.ToEntityID, rel.RelationType); err != nil {
+UPDATE entity_relations SET undone_at = NULL, updated_at = coalesce($5::timestamptz,now())
+WHERE owner_id = $1 AND from_entity_id = $2::uuid AND to_entity_id = $3::uuid AND relation_type = $4 AND undone_at IS NOT NULL`,
+					owner, rel.FromEntityID, rel.ToEntityID, rel.RelationType, rel.UpdatedAt); err != nil {
 					return err
 				}
 			}
-			if _, err := tx.Exec(ctx, `
-UPDATE entity_merges SET undone_at = now()
-WHERE owner_id = $1 AND merged_id = $2::uuid`, owner, snap.MergedID); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE entity_merges SET undone_at=now()
+ WHERE owner_id=$1 AND merged_id=$2 AND kept_id=$3 AND rule=99 AND undone_at IS NULL`, owner, snap.MergedID, snap.KeptID)
+			if err != nil {
 				return err
+			}
+			if tag.RowsAffected() != 1 {
+				return memory.ErrConflict
 			}
 
 		case "split_by_source":
@@ -1224,12 +1284,15 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id = $5
 
 		case "retype":
 			if snap.OldType != "" {
-				if _, err := tx.Exec(ctx, `
-UPDATE entity_versions ev SET entity_type = $3
-FROM memory_records r
-WHERE (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
-  AND ev.owner_id = $1 AND ev.entity_id = $2::uuid`, owner, srcID, snap.OldType); err != nil {
+				// Neither direction rewrites disambiguation, including source_id.
+				tag, err := tx.Exec(ctx, `UPDATE entity_versions ev SET entity_type=$3
+ FROM memory_records r WHERE (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+ AND ev.owner_id=$1 AND ev.entity_id=$2 AND ev.entity_type=$4 AND ($5::int=0 OR ev.version=$5)`, owner, srcID, snap.OldType, snap.NewType, snap.EntityVersion)
+				if err != nil {
 					return err
+				}
+				if tag.RowsAffected() != 1 {
+					return memory.ErrConflict
 				}
 				// Restore ONLY the snapshotted claim mentions so newly extracted mentions after retype are preserved!
 				newRole := roleForEntityType(snap.NewType)
@@ -1242,6 +1305,9 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id
 							return err
 						}
 					}
+				}
+				// Insert after all deletes: the original set can contain the new role too.
+				for _, mc := range snap.OldRoles {
 					if _, err := tx.Exec(ctx, `
 INSERT INTO claim_mentions (owner_id, claim_id, claim_version, entity_id, role)
 VALUES ($1, $2::uuid, $3, $4::uuid, $5) ON CONFLICT DO NOTHING`,
@@ -1326,7 +1392,7 @@ FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &stat
 	}
 	if _, err := tx.Exec(ctx, `
 UPDATE entity_curation_proposals
-SET state = 'applied', snapshot = $3::jsonb, applied_at = now(), updated_at = now()
+SET state = 'applied', snapshot = $3::jsonb, applied_at = clock_timestamp(), updated_at = now()
 WHERE owner_id = $1 AND id = $2::uuid`, owner, proposalID, rawSnap); err != nil {
 		return workspace.OntologyProposal{}, err
 	}
@@ -1669,115 +1735,63 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 	keptRole := roleForEntityType(keptType)
 	snap.KeptRole = keptRole
 
-	// 1. Snapshot and migrate subject_id on claim_revisions.
-	sRows, err := tx.Query(ctx, `
-SELECT claim_id::text, version FROM claim_revisions WHERE owner_id = $1 AND subject_id = $2::uuid`, owner, mergedID)
+	snap.KeptVersion = keptVer
+	// Capture exactly the revisions moved, including historical revisions.
+	sRows, err := tx.Query(ctx, `UPDATE claim_revisions SET subject_id=$3
+ WHERE owner_id=$1 AND subject_id=$2 RETURNING claim_id::text,version`, owner, mergedID, keptID)
 	if err != nil {
 		return snap, err
 	}
-	for sRows.Next() {
-		var r govClaimRef
-		if err := sRows.Scan(&r.ClaimID, &r.Version); err != nil {
-			sRows.Close()
-			return snap, err
-		}
-		snap.Subjects = append(snap.Subjects, r)
-	}
-	sRows.Close()
-	if len(snap.Subjects) > 0 {
-		if _, err := tx.Exec(ctx, `
-UPDATE claim_revisions SET subject_id = $3::uuid WHERE owner_id = $1 AND subject_id = $2::uuid`,
-			owner, mergedID, keptID); err != nil {
-			return snap, err
-		}
-	}
-
-	// 2. Snapshot and migrate claim_mentions, normalizing role to match keptType!
-	mRows, err := tx.Query(ctx, `
-SELECT m.claim_id::text, m.claim_version, m.role,
-  EXISTS (
-    SELECT 1 FROM claim_mentions k
-    WHERE (k.owner_id, k.claim_id, k.claim_version) = (m.owner_id, m.claim_id, m.claim_version)
-      AND k.entity_id = $3::uuid AND k.role = $4
-  )
-FROM claim_mentions m
-WHERE m.owner_id = $1 AND m.entity_id = $2::uuid`, owner, mergedID, keptID, keptRole)
+	snap.Subjects, err = pgx.CollectRows(sRows, pgx.RowToStructByPos[govClaimRef])
 	if err != nil {
 		return snap, err
 	}
-	for mRows.Next() {
-		var mc govMentionChange
-		if err := mRows.Scan(&mc.ClaimID, &mc.Version, &mc.Role, &mc.KeptBefore); err != nil {
-			mRows.Close()
-			return snap, err
-		}
-		snap.Mentions = append(snap.Mentions, mc)
-	}
-	mRows.Close()
 
-	if _, err := tx.Exec(ctx, `
-INSERT INTO claim_mentions (owner_id, claim_id, claim_version, entity_id, role)
-SELECT owner_id, claim_id, claim_version, $3::uuid, $4
-FROM claim_mentions
-WHERE owner_id = $1 AND entity_id = $2::uuid
-ON CONFLICT DO NOTHING`, owner, mergedID, keptID, keptRole); err != nil {
-		return snap, err
-	}
-	if _, err := tx.Exec(ctx, `DELETE FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid`, owner, mergedID); err != nil {
-		return snap, err
-	}
-
-	// 3. Copy aliases + name from merged -> kept.
-	aRows, err := tx.Query(ctx, `
-SELECT alias FROM aliases WHERE owner_id = $1 AND entity_id = $2::uuid AND entity_version = $3
-UNION
-SELECT name FROM entity_versions WHERE owner_id = $1 AND entity_id = $2::uuid AND version = $3`, owner, mergedID, mergedVer)
+	// The statement snapshot sees the target roles before the insert.
+	mRows, err := tx.Query(ctx, `WITH moved AS (
+ DELETE FROM claim_mentions WHERE owner_id=$1 AND entity_id=$2
+ RETURNING owner_id,claim_id,claim_version,role
+), added AS (
+ INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role)
+ SELECT owner_id,claim_id,claim_version,$3::uuid,$4 FROM moved ON CONFLICT DO NOTHING
+)
+SELECT m.claim_id::text,m.claim_version,m.role,EXISTS(
+ SELECT 1 FROM claim_mentions k WHERE (k.owner_id,k.claim_id,k.claim_version)=(m.owner_id,m.claim_id,m.claim_version)
+ AND k.entity_id=$3::uuid AND k.role=$4)
+FROM moved m`, owner, mergedID, keptID, keptRole)
 	if err != nil {
 		return snap, err
 	}
-	var names []string
-	for aRows.Next() {
-		var nm string
-		if err := aRows.Scan(&nm); err != nil {
-			aRows.Close()
-			return snap, err
-		}
-		names = append(names, nm)
-	}
-	aRows.Close()
-	for _, nm := range names {
-		var ins string
-		err := tx.QueryRow(ctx, `
-INSERT INTO aliases (owner_id, entity_id, entity_version, alias)
-VALUES ($1, $2::uuid, $3, $4) ON CONFLICT DO NOTHING RETURNING alias`, owner, keptID, keptVer, nm).Scan(&ins)
-		if err == nil && ins != "" {
-			snap.AddedAliases = append(snap.AddedAliases, ins)
-		}
-	}
-
-	// 4. Snapshot and retire entity_relations touching mergedID so undo restores them faithfully.
-	relRows, err := tx.Query(ctx, `
-SELECT from_entity_id::text, to_entity_id::text, relation_type
-FROM entity_relations
-WHERE owner_id = $1 AND undone_at IS NULL AND (from_entity_id = $2::uuid OR to_entity_id = $2::uuid)`, owner, mergedID)
+	snap.Mentions, err = pgx.CollectRows(mRows, pgx.RowToStructByPos[govMentionChange])
 	if err != nil {
 		return snap, err
 	}
-	for relRows.Next() {
-		var rr govRelationRef
-		if err := relRows.Scan(&rr.FromEntityID, &rr.ToEntityID, &rr.RelationType); err != nil {
-			relRows.Close()
-			return snap, err
-		}
-		snap.MergedRelations = append(snap.MergedRelations, rr)
+
+	// Only aliases actually inserted on the keeper's current version belong to this undo.
+	aRows, err := tx.Query(ctx, `INSERT INTO aliases(owner_id,entity_id,entity_version,alias)
+ SELECT $1::uuid,$4::uuid,$5::int,n FROM (
+ SELECT alias AS n FROM aliases WHERE owner_id=$1 AND entity_id=$2 AND entity_version=$3
+ UNION SELECT name FROM entity_versions WHERE owner_id=$1 AND entity_id=$2 AND version=$3
+ ) names ON CONFLICT DO NOTHING RETURNING alias`, owner, mergedID, mergedVer, keptID, keptVer)
+	if err != nil {
+		return snap, err
 	}
-	relRows.Close()
-	if len(snap.MergedRelations) > 0 {
-		if _, err := tx.Exec(ctx, `
-UPDATE entity_relations SET undone_at = now(), updated_at = now()
-WHERE owner_id = $1 AND undone_at IS NULL AND (from_entity_id = $2::uuid OR to_entity_id = $2::uuid)`, owner, mergedID); err != nil {
-			return snap, err
-		}
+	snap.AddedAliases, err = pgx.CollectRows(aRows, pgx.RowTo[string])
+	if err != nil {
+		return snap, err
+	}
+
+	// Soft-retire only active edges. All provenance and the original
+	// updated_at stay on the same row, including v2 relationship metadata.
+	relRows, err := tx.Query(ctx, `UPDATE entity_relations SET undone_at=now()
+ WHERE owner_id=$1 AND undone_at IS NULL AND (from_entity_id=$2 OR to_entity_id=$2)
+ RETURNING updated_at,from_entity_id::text,to_entity_id::text,relation_type`, owner, mergedID)
+	if err != nil {
+		return snap, err
+	}
+	snap.MergedRelations, err = pgx.CollectRows(relRows, pgx.RowToStructByPos[govRelationRef])
+	if err != nil {
+		return snap, err
 	}
 
 	// 5. Record canonical entity_merges row (rule 99 = ontology governance).
@@ -1908,14 +1922,25 @@ func execRetypeTx(ctx context.Context, tx pgx.Tx, owner, entityID, newType strin
 	if !validEntityKind(newType) {
 		return snap, memory.ErrInvalid
 	}
-	var oldType string
-	if err := tx.QueryRow(ctx, `
-SELECT ev.entity_type FROM memory_records r
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
+		return snap, err
+	}
+	// Keep the original source disambiguation on the entity in both directions.
+	err := tx.QueryRow(ctx, `
+SELECT ev.entity_type,ev.version FROM memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
-WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, entityID).Scan(&oldType); err != nil {
+WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
+ AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
+ FOR UPDATE OF r,ev`, owner, entityID).Scan(&snap.OldType, &snap.EntityVersion)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return snap, memory.ErrNotFound
 	}
-	snap.OldType = oldType
+	if err != nil {
+		return snap, err
+	}
+	if snap.OldType == newType {
+		return snap, memory.ErrInvalid
+	}
 
 	mRows, err := tx.Query(ctx, `SELECT claim_id::text, claim_version, role FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid`, owner, entityID)
 	if err != nil {
@@ -1928,6 +1953,9 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, entity
 			return snap, err
 		}
 		snap.OldRoles = append(snap.OldRoles, mc)
+	}
+	if err := mRows.Err(); err != nil {
+		return snap, err
 	}
 	mRows.Close()
 
@@ -2015,8 +2043,22 @@ func (s *State) ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxE
 		}
 
 		byKind := map[string][]*auditEntity{}
+		frequency := map[string]int{}
 		for _, e := range entities {
-			if e.hidden || len(e.claims) == 0 || e.kind == "organization" {
+			if !e.hidden {
+				frequency[workspace.OntologyNameKey(e.name)]++
+			}
+		}
+		for _, e := range entities {
+			if e.hidden {
+				continue
+			}
+			if e.kind == "unknown" {
+				key := workspace.OntologyNameKey(e.name)
+				if key == "" || len(e.claims) < 2 && frequency[key] < 2 {
+					continue
+				}
+			} else if len(e.claims) == 0 {
 				continue
 			}
 			byKind[e.kind] = append(byKind[e.kind], e)
@@ -2025,6 +2067,9 @@ func (s *State) ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxE
 			sort.Slice(byKind[k], func(i, j int) bool {
 				if len(byKind[k][i].claims) != len(byKind[k][j].claims) {
 					return len(byKind[k][i].claims) > len(byKind[k][j].claims)
+				}
+				if byKind[k][i].name == byKind[k][j].name {
+					return byKind[k][i].id < byKind[k][j].id
 				}
 				return byKind[k][i].name < byKind[k][j].name
 			})
@@ -2041,12 +2086,17 @@ func (s *State) ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxE
 				}
 			}
 		}
-		// Give priority to ALL areas and ALL projects (courses/studios/assignments), then people, places, topics.
+		// Reserve room for repeated unknowns and typed organization targets
+		// even when projects fill their quota. Reuse spare slots below.
+		take("unknown", min(20, max(2, maxEntities/4)))
+		take("organization", min(8, max(1, maxEntities/10)))
 		take("area", 12)
 		take("project", 45)
 		take("person", 14)
 		take("place", 8)
 		take("topic", maxEntities-len(picked))
+		take("unknown", maxEntities)
+		take("organization", maxEntities)
 
 		for i, e := range picked {
 			item := workspace.OntologyDigestEntity{

@@ -1,0 +1,10 @@
+{
+  "type": "object",
+  "properties": {
+    "keep": {"type": "array", "items": {"type": "string"}},
+    "open": {"type": "array", "items": {"type": "string"}},
+    "reason": {"type": "string"}
+  },
+  "required": ["keep", "open", "reason"],
+  "additionalProperties": false
+}

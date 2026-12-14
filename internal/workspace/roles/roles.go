@@ -440,15 +440,20 @@ func FunctionToRoleKey(function, stage string) string {
 	if st == "selfcheck" || strings.Contains(fn, "selfcheck") || strings.Contains(fn, "review") {
 		return "auditor"
 	}
-	if st == "reader" || strings.Contains(fn, "reader") {
+	if st == "reader" || strings.HasPrefix(st, "reader:") || strings.Contains(fn, "reader") {
 		return "archivist"
 	}
 	switch fn {
-	case "secretary", "desk", "assistant":
+	case "secretary", "desk", "assistant", "answer":
 		return "secretary"
 	case "deputy", "effort", "project_handover", "document_revise", "revise":
 		return "deputy"
-	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary", "graph_weave", "graph_detective":
+	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary", "graph_weave", "graph_detective",
+		"alias_scan", "alias_confirm", "selector", "card":
+		return "archivist"
+	case "specialist":
+		// Purpose-only totals lack the consulted role. Use the routing
+		// fallback for deep research unless the stage identified a target.
 		return "archivist"
 	case "extract", "extraction", "conversation_extract", "embed", "embedding", "query_embedding", "vision", "transcription", "attachment":
 		return "scout"

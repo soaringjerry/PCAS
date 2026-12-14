@@ -66,7 +66,7 @@ func (f *fakeToolLoopModel) Check(_ context.Context, timeout time.Duration, _ *A
 	return before, nil
 }
 
-func TestAskSkipsRedundantReaderPlanWhenToolsAlreadyInvestigatedAndGivesReliableSelfcheckBudget(t *testing.T) {
+func TestToolFindingsNeedNoExtraReadingOrSelfcheck(t *testing.T) {
 	m := &fakeToolLoopModel{
 		answerJSON: `{"memoryPlan":{"depth":"heavy","groups":["G1"]},"reply":"已查到订单明细。","bubbles":["查到啦～","订单包含硅胶配件。"],"used":["M1"],"links":[],"show":[],"remember":false,"missingKeyInfo":false,"actions":[],"ask":null}`,
 	}
@@ -84,10 +84,19 @@ func TestAskSkipsRedundantReaderPlanWhenToolsAlreadyInvestigatedAndGivesReliable
 	if m.readerCalled {
 		t.Fatalf("expected legacy reader:plan skipped when multi-turn tools already ran")
 	}
-	if !asked.Checked || m.checkTimeout < 40*time.Second {
-		t.Fatalf("expected selfcheck budget floor >= 40s even on fast generate, got checked=%v budget=%v", asked.Checked, m.checkTimeout)
+	if asked.Checked || m.checkTimeout != 0 || st.Tier != "heavy" {
+		t.Fatalf("unexpected check or tier: checked=%v budget=%v tier=%s", asked.Checked, m.checkTimeout, st.Tier)
 	}
 	if len(asked.Answer.Bubbles) != 2 {
 		t.Fatalf("expected 2 bubbles preserved, got %+v", asked.Answer.Bubbles)
+	}
+}
+
+func TestRiskyActionAfterToolInvestigationKeepsSelfcheckBudget(t *testing.T) {
+	m := &fakeToolLoopModel{answerJSON: `{"reply":"待确认","actions":[{"op":"send_email"}]}`}
+	st := asking("light", true)
+	got, err := Ask(context.Background(), m, st, Limits{Model: ModelTimeout, Total: TurnTimeout})
+	if err != nil || !got.Checked || m.checkTimeout != 45*time.Second || m.readerCalled {
+		t.Fatalf("checked=%v budget=%v reader=%v err=%v", got.Checked, m.checkTimeout, m.readerCalled, err)
 	}
 }

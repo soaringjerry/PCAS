@@ -41,3 +41,20 @@ func TestACallOfUnknownOutcomeCostsItsReservationAtLeast(t *testing.T) {
 		t.Fatal("settled cost")
 	}
 }
+
+func TestReviewCommentaryCannotReplaceTheDeputyDraft(t *testing.T) {
+	const draft = "数据库配置和接入成本仍需确认。"
+	for _, checked := range []string{
+		"上一版把你的数据库配置、它的技术实现及接入成本说得太确定了",
+		"待自查草稿：" + draft,
+		"自查后，已修正。" + draft,
+	} {
+		if text, fallback := AcceptSelfcheck(draft, checked, nil); text != draft || fallback != "selfcheck_output_rejected" {
+			t.Errorf("got text=%q fallback=%q", text, fallback)
+		}
+	}
+	const revised = "上一版的日期是周一。"
+	if text, fallback := AcceptSelfcheck("上一版定在周一。", revised, nil); text != revised || fallback != "" {
+		t.Fatalf("rejected a version comparison: %q %q", text, fallback)
+	}
+}

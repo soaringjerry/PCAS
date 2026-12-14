@@ -34,6 +34,7 @@ type Candidate struct {
 type PatrolStore interface {
 	ReadRewrite(context.Context, worker.Job, string) (Action, error)
 	FinishRewrite(context.Context, worker.Job, Key, Action) error
+	ButlerOwners(context.Context) ([]memory.ID, error)
 	ButlerInputs(context.Context, memory.ID, time.Time, time.Time, time.Time, memory.ID) ([]Candidate, error)
 	QueueButler(context.Context, memory.ID, []Candidate) (int, error)
 	FinishButler(context.Context, worker.Job, *Action) error
@@ -123,6 +124,26 @@ func (c Candidate) classify() (Action, bool) {
 func (p Patrol) inputs(ctx context.Context, owner, id memory.ID) ([]Candidate, error) {
 	now := p.Now()
 	return p.Store.ButlerInputs(ctx, owner, now.Add(-Window), now, now.Add(Window), id)
+}
+
+// ScheduleAll runs the worker patrol for each workspace owner.
+func (p Patrol) ScheduleAll(ctx context.Context) (int, error) {
+	owners, err := p.Store.ButlerOwners(ctx)
+	if err != nil {
+		return 0, err
+	}
+	total := 0
+	for _, owner := range owners {
+		if !owner.Valid() {
+			continue
+		}
+		n, err := p.Schedule(ctx, memory.Scope{OwnerID: owner, PrincipalID: "worker", IsOwner: true})
+		if err != nil {
+			return total, err
+		}
+		total += n
+	}
+	return total, nil
 }
 
 func (p Patrol) Schedule(ctx context.Context, scope memory.Scope) (int, error) {

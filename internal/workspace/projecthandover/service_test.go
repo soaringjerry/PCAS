@@ -23,18 +23,20 @@ var (
 
 // fake is the storage and the model of one project handover job.
 type fake struct {
-	project    *workspace.Item
-	existing   workspace.ProjectHandover
-	input      Input
-	saved      json.RawMessage // a paid result that waits from an earlier attempt
-	output     string
-	calls      int
-	gone       map[workspace.ProjectEvidence]bool // evidence that no longer exists at write time
-	written    *workspace.ProjectHandover
-	events     []string
-	end        string
-	discarded  int
-	inputReads int
+	project       *workspace.Item
+	existing      workspace.ProjectHandover
+	input         Input
+	saved         json.RawMessage // a paid result that waits from an earlier attempt
+	output        string
+	calls         int
+	gone          map[workspace.ProjectEvidence]bool // evidence that no longer exists at write time
+	written       *workspace.ProjectHandover
+	events        []string
+	end           string
+	discarded     int
+	inputReads    int
+	writtenHash   string
+	writtenEvents int64
 }
 
 func (f *fake) Exclusive(context.Context) (func(), error) { return func() {}, nil }
@@ -209,5 +211,61 @@ func TestSavedResultIsCheckedAgainstItsOwnInputWithoutAnotherCall(t *testing.T) 
 	}
 	if f.calls != 0 || f.inputReads != 0 || f.written == nil || len(f.written.Conclusion) != 1 || len(f.written.NextSteps) != 0 {
 		t.Fatal(f.calls, f.inputReads, f.written)
+	}
+}
+
+func (u unit) WrittenInput(string) (string, int64, error) { return u.writtenHash, u.writtenEvents, nil }
+func (u unit) MarkCurrent(_ string, hash string, events int64) error {
+	u.writtenHash, u.writtenEvents = hash, events
+	return nil
+}
+
+func TestHandoverSkipsOnlyUnchangedEvidenceAndAdvancesEvents(t *testing.T) {
+	for _, change := range []string{"metadata", "task", "memory", "document", "run", "removed"} {
+		t.Run(change, func(t *testing.T) {
+			f, service, job := fixture(map[string]any{"conclusion": []any{sentence("Draft", itemEvidence)}, "blockers": []any{}, "nextSteps": []any{}})
+			old := time.Now().Add(-2 * time.Hour).Format(time.RFC3339Nano)
+			f.existing.WrittenAt, f.existing.Stale = &old, true
+			f.input.Parts[0].Content = workspace.Item{ID: itemEvidence.ID, Status: "open"}
+			f.input.Parts = append(f.input.Parts, Part{Evidence: workspace.ProjectEvidence{Kind: "documentVersion", ID: "doc", Version: 1}}, Part{Evidence: workspace.ProjectEvidence{Kind: "run", ID: "run"}, Content: map[string]any{"output": "draft", "adopted": workspace.Adoption{Auto: true, As: "progress"}}})
+			data, _ := json.Marshal(f.input)
+			var paid Input
+			if err := json.Unmarshal(data, &paid); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			f.writtenHash, err = Fingerprint(paid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			f.writtenEvents = f.input.Events
+			f.input.Events++
+			f.input.Hash = "other"
+			f.input.Parts[0].Content = workspace.Item{ID: itemEvidence.ID, Status: "open", Version: 3, UpdatedAt: "later"}
+			switch change {
+			case "metadata":
+				f.input.Parts[0], f.input.Parts[1] = f.input.Parts[1], f.input.Parts[0]
+			case "task":
+				f.input.Parts[0].Content = workspace.Item{ID: itemEvidence.ID, Status: "done"}
+			case "memory":
+				f.input.Parts[1].Evidence.Version++
+			case "document":
+				f.input.Parts[2].Evidence.Version++
+			case "run":
+				f.input.Parts[3].Content = map[string]any{"output": "final", "adopted": workspace.Adoption{Auto: true, As: "progress"}}
+			case "removed":
+				f.input.Parts = f.input.Parts[:3]
+			}
+			if err := service.Process(t.Context(), job); err != nil {
+				t.Fatal(err)
+			}
+			if change == "metadata" {
+				if f.calls != 0 || f.written != nil || f.writtenEvents != f.input.Events || f.end != "acknowledged" {
+					t.Fatalf("unexpected refresh: %+v", f)
+				}
+			} else if f.calls != 1 || f.written == nil {
+				t.Fatal("material change was missed")
+			}
+		})
 	}
 }

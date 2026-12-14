@@ -408,6 +408,7 @@ A stage without a row has no handler. The limit column comes from the stage budg
 | `memory.topic_project` | Scheduled freshness check: a topic's evidence changed. | Workspace. | Project candidate specialist. | 2 | owner, record, record version, stage; the stage names the topic, its input hash, and the project page. |
 | `memory.graph_weave` | Scheduled freshness check: unwoven knowledge graph entities exist. | Workspace. | Knowledge graph weaving specialist. | 20 | owner, record, record version, stage; the stage names the rule version and batch. |
 | `memory.graph_detective` | Scheduled freshness check: periodic behavioral and link-analysis detective scan. | Workspace. | Knowledge graph detective specialist. | 4 | owner, record, record version, stage; the stage names the scan batch. |
+| `memory.butler` | Scheduled or manual email and expiry patrol. | Workspace. | Butler. | 10 | owner, record, record version, stage; the stage names the mail or deadline window. |
 
 These rows name the responses that exist.
 Each new piece of queued work is a recorded event in `recorded_events`, with its owner, stage, object identity and version, time, trigger source, root, immediate cause, and depth in its chain.

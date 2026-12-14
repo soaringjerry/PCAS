@@ -68,6 +68,9 @@ func CaptureItem(ctx context.Context, u CaptureUnit, source memory.SourceResult,
 	if !oneOf(item.Kind, "task", "idea") {
 		return memory.ErrInvalid
 	}
+	if historicalEmail(source, now) {
+		return nil
+	}
 	captured, err := u.Captured(ctx, source.Source.Ref, item.Kind, item.Quote, item.Text)
 	if err != nil || captured {
 		return err
@@ -166,7 +169,7 @@ func ApplySource(ctx context.Context, u SourceUnit, job memory.Ref, result Resul
 		return u.Acknowledge(ctx)
 	}
 	source := result.Source
-	facts := Facts{Source: source, MentionText: result.MentionText, Location: result.Location}
+	facts := Facts{Source: source, MentionText: result.MentionText, Location: result.Location, Reference: now}
 	if source.Source.Connector == "desk" {
 		if facts.Undone, facts.Remembered, err = u.DeskTurn(ctx, source.Source.ExternalID); err != nil {
 			return err
@@ -225,7 +228,7 @@ func ApplySource(ctx context.Context, u SourceUnit, job memory.Ref, result Resul
 		}
 		accepted++
 	}
-	if wake {
+	if wake && !historicalEmail(source, now) {
 		if err := u.ApplySignals(ctx, source.Source, UsableSignals(result.Output, source, facts.Imported)); err != nil {
 			return err
 		}

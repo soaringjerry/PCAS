@@ -177,7 +177,7 @@ func TestUsagePurposesBelongToTheirTeamRoles(t *testing.T) {
 		"deputy":    {"deputy", "project_handover", "effort"},
 		"archivist": {"alias_scan", "alias_confirm", "selector", "reader", "specialist", "card", "organize", "compare", "entity_compare", "entity_candidates", "graph_weave", "graph_detective"},
 		"scout":     {"extraction", "embedding", "vision", "query_embedding", "transcription"},
-		"butler":    {"handover", "topic_project", "date_tidy"},
+		"butler":    {"handover", "topic_project", "date_tidy", "butler"},
 		"auditor":   {"selfcheck"},
 	} {
 		for _, purpose := range purposes {

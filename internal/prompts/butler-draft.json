@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "properties": {
+    "relevant": {"type": "boolean"},
+    "rationale": {"type": "string"},
+    "draftBody": {"type": "string"},
+    "expiresOrDueAt": {"type": "string"}
+  },
+  "required": ["relevant", "rationale", "draftBody", "expiresOrDueAt"],
+  "additionalProperties": false
+}

@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-14 (through migration `074_graph_v2_integrity_and_lifecycle.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
+Current implementation reference. Updated 2026-12-14 (through migration `075_butler_draft_actions.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -15,7 +15,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`074`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`075`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go` with always-on required `reason` notes across all 13 tools, `archivist.go`, `deep_research.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go) with UUID-masked `Reason` & `ErrorDetail` logging on `ai.ToolTrace` & `workspace.TeamStep`). |
@@ -162,6 +162,32 @@ Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
 
+### Butler actions
+
+The [Butler service](../internal/workspace/butler/) uses [migration 075](../internal/postgres/migrations/075_butler_draft_actions.sql).
+The following owner-only routes start at `/v1/workspace/butler/actions`.
+
+| Method and suffix | Result |
+|---|---|
+| `GET` | List `actions` with state, revision, callback token, draft, evidence IDs, due time and delivery status. |
+| `POST /patrol` | Queue eligible work. HTTP 202 returns the new job count in `queued`. |
+| `POST /{id}/edit` | Replace `draftBody`. Supply 1–1,200 characters so the complete body fits on a Telegram card. |
+| `POST /{id}/approve` | Explicitly approve the displayed reply for one Gmail submission. |
+| `POST /{id}/ignore` | Close the alert or draft without sending. |
+| `POST /{id}/task`, `POST /{id}/handled` | Create a linked task or acknowledge a bill. Both record `approved` and `executedAt`. |
+
+Each action POST requires the current `revision` and `callbackToken` in JSON. Stale approvals return HTTP 409.
+An unconnected [sender](connectors.md#separate-gmail-sender-for-butler) leaves the draft in `awaiting_approval`.
+Approval locks the version before `approved` and `sending`. Gmail acceptance records `sent` and the message ID.
+A rejection records `failed`. Ambiguous submissions record `uncertain`. No worker retries an outbound email.
+
+The worker checks every 30 minutes. It considers the next 14 days of deadlines and the last 14 days of local mail.
+Only the latest imported message per account and thread can qualify. An unsynced reply can be missing.
+The queue combines duplicate work by source version or deadline window. Stored actions also prevent repeat alerts.
+Each call includes up to 3,000 text characters and the omitted count to bound context.
+The `memory.butler` stage uses the Butler role, daily background budget and maintenance reserve.
+The ten-call hourly limit bounds patrol and rewrite costs. Excess jobs wait for available capacity.
+
 ## 3 Execution and Evidence
 
 Secretary requests use request identities and conversation ordering.
@@ -212,7 +238,7 @@ The budget downgrade threshold still applies.
 
 A positive `PCAS_DAILY_BACKGROUND_BUDGET_USD` sets a daily ceiling for background spending.
 [Maintenance admission](../internal/workspace/settings/background_limit.go) also limits background spending to 80% of the daily allowance for selected jobs.
-These jobs cover organization, comparison, alias scanning, project handovers, graph weaving, and graph investigation.
+These jobs cover organization, comparison, alias scanning, project handovers, graph weaving, graph investigation, and Butler patrols.
 This rule reserves capacity for interactive calls. A deferred job keeps its attempt count and waits until the next local budget day.
 
 | Background stage | Calls per rolling hour |

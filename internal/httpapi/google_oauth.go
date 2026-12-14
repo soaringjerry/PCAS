@@ -336,6 +336,9 @@ func (s *Server) handleGoogleCalendars(w http.ResponseWriter, r *http.Request, s
 }
 
 type googleSyncRequest struct {
+	Backfill         bool `json:"backfill,omitempty"`
+	ResetBackfill    bool `json:"resetBackfill,omitempty"`
+	automatic        bool
 	Account          string   `json:"account,omitempty"`
 	Query            string   `json:"query,omitempty"`
 	MaxResults       int      `json:"maxResults,omitempty"`
@@ -359,6 +362,8 @@ type syncedEmailBrief struct {
 }
 
 type googleSyncOutcome struct {
+	Backfill            bool                        `json:"backfill"`
+	FilteredNoise       int                         `json:"filteredNoise"`
 	Account             string                      `json:"account,omitempty"`
 	Fetched             int                         `json:"fetched"`
 	Listed              int                         `json:"listed"`
@@ -410,6 +415,8 @@ func (s *Server) handleGoogleSync(w http.ResponseWriter, r *http.Request, scope 
 	statusView, _ := s.options.Google.Status(string(scope.OwnerID), s.googleRedirectURI(r))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"account":             outcome.Account,
+		"backfill":            outcome.Backfill,
+		"filteredNoise":       outcome.FilteredNoise,
 		"fetched":             outcome.Fetched,
 		"listed":              outcome.Listed,
 		"imported":            outcome.Imported,
@@ -458,17 +465,42 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 		}
 	}
 
+	// An explicit start also opts this mailbox into subsequent scheduled batches.
+	if in.ResetBackfill || (in.Backfill && !acc.FullBackfill) {
+		enabled := true
+		if _, err := s.options.Google.SaveConfig(ownerID, "", connectors.GoogleConfigInput{
+			Account: acc.Email, FullBackfill: &enabled, ResetBackfill: true,
+		}); err != nil {
+			return googleSyncOutcome{}, http.StatusInternalServerError, "gmail_backfill_save_failed", "无法保存 Gmail 补捞设置"
+		}
+		acc.FullBackfill = true
+		acc.GmailBackfill = connectors.GmailBackfill{}
+	}
+	backfill := acc.FullBackfill && acc.BackfillCompletedAt == ""
+	if backfill && in.automatic && acc.BackfillPageToken != "" {
+		// Keep new mail current during long sweeps. The first history page
+		// already starts at the newest message. Sync calendars only once.
+		fresh := in
+		noCalendar := false
+		fresh.SyncCalendar = &noCalendar
+		fresh.MaxResults = min(acc.EffectiveMaxResults(), connectors.DefaultGmailMaxResults)
+		if out, status, code, msg := s.syncGoogleBatch(ctx, scope, fresh, accessToken, acc, false, started); status != http.StatusOK {
+			return out, status, code, msg
+		}
+	}
+	return s.syncGoogleBatch(ctx, scope, in, accessToken, acc, backfill, started)
+}
+
+func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in googleSyncRequest, accessToken string, acc connectors.GoogleAccount, backfill bool, started time.Time) (googleSyncOutcome, int, string, string) {
+	ownerID := string(scope.OwnerID)
 	accountEmail := acc.Email
 	s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
 		p.AccountEmail = accountEmail
 	})
 
-	query := strings.TrimSpace(in.Query)
-	if query == "" {
-		query = strings.TrimSpace(acc.GmailQuery)
-	}
-	if query == "" {
-		query = connectors.DefaultGmailQuery
+	query := acc.IncrementalQuery(in.Query)
+	if backfill {
+		query, in.PageToken = connectors.FullBackfillGmailQuery, acc.BackfillPageToken
 	}
 	maxResults := in.MaxResults
 	if maxResults <= 0 {
@@ -494,6 +526,7 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 	}
 
 	fetchRes, err := s.options.Google.FetchGmailMessagesPaged(ctx, accessToken, connectors.GmailFetchOptions{
+		FullBackfill: acc.FullBackfill,
 		Query:        query,
 		MaxResults:   maxResults,
 		PageToken:    in.PageToken,
@@ -539,6 +572,9 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 
 	imported := 0
 	duplicates := fetchRes.SkippedExisting
+	if backfill {
+		duplicates += fetchRes.FoldedCI
+	}
 	failed := fetchRes.FetchErrors
 	blocked := 0
 	attachmentsImported := 0
@@ -553,6 +589,9 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 
 	const maxAttachmentsPerSync = 50
 	for i, rec := range fetchRes.Records {
+		if ctx.Err() != nil {
+			break
+		}
 		parsed := fetchRes.Emails[i]
 		brief := syncedEmailBrief{
 			ExternalID:  rec.ID,
@@ -564,6 +603,9 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 		srcRes, ierr := s.ingestConnectorRecord(ctx, scope, "gmail", rec)
 		if errors.Is(ierr, memory.ErrBlocked) {
 			blocked++
+			if backfill {
+				failed++
+			}
 			brief.Status = "blocked"
 			if len(items) < 100 {
 				items = append(items, brief)
@@ -703,6 +745,42 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 		}
 	}
 
+	// A cancelled fetch can report a failure for every unstarted message.
+	// Replay this batch from the last checkpoint instead of losing those IDs.
+	if ctx.Err() != nil {
+		s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, connectors.GoogleSyncStats{
+			DurationMs: time.Since(started).Milliseconds(), Error: "gmail_sync_interrupted",
+		})
+		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+			p.Phase, p.Message = "error", "同步中断，已保留上次进度"
+		})
+		return googleSyncOutcome{}, http.StatusGatewayTimeout, "gmail_sync_interrupted", "同步中断，已保留上次进度"
+	}
+
+	durationMs := time.Since(started).Milliseconds()
+	syncErrSummary := ""
+	if failed > 0 && imported == 0 && duplicates == 0 {
+		syncErrSummary = fmt.Sprintf("%d_messages_failed", failed)
+	}
+	stats := connectors.GoogleSyncStats{
+		FilteredNoise: fetchRes.SkippedNoise,
+		Fetched:       fetchRes.TotalListed,
+		Imported:      imported,
+		Duplicates:    duplicates,
+		Failed:        failed,
+		DurationMs:    durationMs,
+		Error:         syncErrSummary,
+	}
+	if backfill {
+		stats.Backfill = &acc.GmailBackfill
+		stats.NextPageToken = fetchRes.NextPageToken
+	}
+	if err := s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, stats); err != nil {
+		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+			p.Phase, p.Message = "error", "保存 Gmail 同步进度失败"
+		})
+		return googleSyncOutcome{}, http.StatusInternalServerError, "gmail_sync_save_failed", "保存 Gmail 同步进度失败，请刷新后重试"
+	}
 	calendarWarning := ""
 	if syncCal && hasP5 {
 		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
@@ -719,19 +797,6 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 		}
 	}
 
-	durationMs := time.Since(started).Milliseconds()
-	syncErrSummary := ""
-	if failed > 0 && imported == 0 && duplicates == 0 {
-		syncErrSummary = fmt.Sprintf("%d_messages_failed", failed)
-	}
-	s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, connectors.GoogleSyncStats{
-		Fetched:    fetchRes.TotalListed,
-		Imported:   imported,
-		Duplicates: duplicates,
-		Failed:     failed,
-		DurationMs: durationMs,
-		Error:      syncErrSummary,
-	})
 	s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
 		p.Phase = "done"
 		p.Listed = fetchRes.TotalListed
@@ -745,6 +810,8 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 	})
 
 	return googleSyncOutcome{
+		Backfill:            backfill,
+		FilteredNoise:       fetchRes.SkippedNoise,
 		Account:             accountEmail,
 		Fetched:             fetchRes.TotalListed,
 		Listed:              fetchRes.TotalListed,
@@ -852,13 +919,16 @@ func RunGoogleAutoSync(ctx context.Context, sources memory.Sources, opts Options
 			scope := memory.Scope{OwnerID: ownerID, PrincipalID: "google-autosync", IsOwner: true}
 			runCtx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 			out, status, errCode, _ := srv.executeGoogleSync(runCtx, scope, googleSyncRequest{
-				Account: acct.Email,
+				Account:   acct.Email,
+				automatic: true,
 			})
 			cancel()
 			if logger != nil {
 				if status == http.StatusOK {
 					logger.Info("google auto-sync completed",
 						"owner", string(ownerID),
+						"backfill", out.Backfill,
+						"filtered_noise", out.FilteredNoise,
 						"listed", out.Listed,
 						"imported", out.Imported,
 						"duplicates", out.Duplicates,

@@ -297,7 +297,7 @@ var coreSpecs = []coreSpec{
 			"L2 冻结快照：活跃项目与待办清单 + 习惯模式摘要",
 			"L3 动态尾部：此刻位置围栏 + 待审查日期/全局变更",
 		},
-		promptNames: []string{"date-tidy", "handover", "topic-project"},
+		promptNames: []string{"date-tidy", "handover", "topic-project", "butler-draft"},
 	},
 	{
 		key:            "auditor",

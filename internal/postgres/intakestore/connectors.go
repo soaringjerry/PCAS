@@ -160,14 +160,14 @@ func (s *Intake) IngestConnectorRecord(ctx context.Context, scope memory.Scope, 
 		}
 		if result.Duplicate {
 			// Backfill context if a legacy pre-upgrade source lacked one; never fail on duplicate.
-			_, err = tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps)
-				VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-				string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps))
+			_, err = tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps,mail_headers)
+				VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+				string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps), kernel.JSON(r.Mail))
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps)
-			VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-			string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps)); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps,mail_headers)
+			VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) ON CONFLICT DO NOTHING`,
+			string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps), kernel.JSON(r.Mail)); err != nil {
 			return err
 		}
 		episodeKey := r.EpisodeKey
@@ -286,7 +286,7 @@ func (s *Intake) ImportBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 		if gaps == nil {
 			gaps = []string{}
 		}
-		_, err = tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps))
+		_, err = tx.Exec(ctx, `INSERT INTO source_contexts(owner_id,source_id,source_version,conversation_key,parent_key,role,branch,gaps,mail_headers) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`, string(scope.OwnerID), string(result.ID), result.Version, conversation, r.ParentID, r.Role, r.Branch, kernel.JSON(gaps), kernel.JSON(r.Mail))
 		if err != nil {
 			return out, err
 		}

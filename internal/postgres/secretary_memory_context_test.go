@@ -125,7 +125,7 @@ func (f *phase25B234Fixture) tierUsage(t *testing.T, wantTier string, want map[s
 		}
 	}
 }
-func TestPhase25B4_X4_1_FutureAndRecurringDeadlinesInSection(t *testing.T) {
+func TestSecretaryShowsFutureAndRecurringDeadlinesTogether(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	textA, textB := "虚构周五截止白鹭月报。", "虚构每周二晚上有课。"
 	g, refs := f.groupTexts(t, textA, textB, "虚构月报先写结论。")
@@ -146,7 +146,7 @@ func TestPhase25B4_X4_1_FutureAndRecurringDeadlinesInSection(t *testing.T) {
 	f.tierUsage(t, "light", map[string]int{"secretary": 1, "selfcheck": 0})
 	f.assertRevisions(t, refs...)
 }
-func TestPhase25B4_X4_2_NamedProjectAndAliasMustBeSelected(t *testing.T) {
+func TestNamedProjectAndAliasMustBeSelected(t *testing.T) {
 	for _, alias := range []bool{false, true} {
 		t.Run(fmt.Sprintf("alias=%v", alias), func(t *testing.T) {
 			f := phase25B234NewFixture(t)
@@ -184,7 +184,7 @@ func refsText(t *testing.T, f *phase25B234Fixture, r memory.Ref) string {
 	}
 	return m.Text
 }
-func TestPhase25B4_X4_3_ApplicableSelfRulesAndSectionOrder(t *testing.T) {
+func TestApplicableSelfRulesAndSectionOrder(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.groupTexts(t, "虚构邮件方案先写结论。", "虚构邮件主题使用月报。", "虚构邮件结尾写致谢。")
 	f.card(t, g, refs, false)
@@ -223,7 +223,7 @@ func TestPhase25B4_X4_3_ApplicableSelfRulesAndSectionOrder(t *testing.T) {
 	f.secretaryTurn(t, "起草白鹭月报邮件", "")
 	f.assertRevisions(t, append(refs, rs...)...)
 }
-func TestPhase25B4_X4_4_ActualFallbackAnswer(t *testing.T) {
+func TestFallbackAnswerUsesRecalledMemory(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	r := f.claim(t, "AcceptanceFallback 虚构便签：月报先写结论。")
 	f.model(t, func(_ *http.Request, _ int, request phase25B234ModelRequest) phase25B234ModelReply {
@@ -236,7 +236,7 @@ func TestPhase25B4_X4_4_ActualFallbackAnswer(t *testing.T) {
 	}
 	f.assertRevisions(t, r)
 }
-func TestPhase25B4_X4_5_AllCardItemsPersistAsDependencies(t *testing.T) {
+func TestAllCardItemsPersistAsDependencies(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 3)
 	f.card(t, g, refs, false)
@@ -258,7 +258,7 @@ func TestPhase25B4_X4_5_AllCardItemsPersistAsDependencies(t *testing.T) {
 	f.assertRevisions(t, refs...)
 }
 
-func TestPhase25B4_X4_11_RetiredAbsentFromEveryPrompt(t *testing.T) {
+func TestSecretaryExcludesRetiredMemoriesFromEveryPrompt(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 5)
 	f.card(t, g, refs, false)
@@ -276,7 +276,7 @@ func TestPhase25B4_X4_11_RetiredAbsentFromEveryPrompt(t *testing.T) {
 	f.secretaryTurn(t, "仔细处理"+g.Name, "")
 	f.assertRevisions(t, refs...)
 }
-func TestPhase25B4_RandomPromptAndTierSequence(t *testing.T) {
+func TestRandomPromptAndTierSequence(t *testing.T) {
 	const seed int64 = 252504
 	f := phase25B234NewFixtureTimeout(t, 3*time.Minute)
 	rng := rand.New(rand.NewSource(seed))
@@ -356,9 +356,10 @@ func TestPhase25B4_RandomPromptAndTierSequence(t *testing.T) {
 		mu.Unlock()
 		before := len(model.calls())
 		f.secretaryTurn(t, question, "")
-		wantCalls, wantTier := 1, "light"
+		const wantCalls = 1
+		wantTier := "light"
 		if step%2 == 1 {
-			wantCalls, wantTier = 2, "medium"
+			wantTier = "medium"
 		}
 		if got := len(model.calls()) - before; got != wantCalls {
 			t.Errorf("step=%d calls=%d want=%d", step, got, wantCalls)
@@ -432,7 +433,7 @@ func (f *phase25B234Fixture) deputyRun(t *testing.T, question string) workspace.
 
 // The answer's metadata selects seven live groups. Reader work reuses that
 // choice without an extra selector or a legacy six-card limit.
-func TestPhase25B4_NamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
+func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	groups := f.heavyGroups(t, 7)
 	var mu sync.Mutex
@@ -478,7 +479,7 @@ func TestPhase25B4_NamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 	}
 }
 
-func TestPhase25B4_MainRetryAtMostTwiceWithinThirtySeconds(t *testing.T) {
+func TestMainRetryAtMostTwiceWithinThirtySeconds(t *testing.T) {
 	f := phase25B234NewFixture(t)
 	g, refs := f.cardGroup(t, 3)
 	f.card(t, g, refs, false)
@@ -520,7 +521,7 @@ func phase25B4Region(t *testing.T, prompt, heading string) string {
 	}
 	return prompt[i:end]
 }
-func TestPhase25B4_AllGlobalRulesAndDeadlinesHaveIndependentSpace(t *testing.T) {
+func TestAllGlobalRulesAndDeadlinesHaveIndependentSpace(t *testing.T) {
 	f := phase25B234NewFixtureTimeout(t, 3*time.Minute)
 	g, cardRefs := f.cardGroup(t, 3)
 	f.card(t, g, cardRefs, false)

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
@@ -81,6 +82,60 @@ func reviewFixture() *reviewUnit {
 		{Ref: memory.Ref{ID: "first", Kind: memory.SourceKind, Version: 1}, Title: "促销", Text: "广告正文"},
 		{Ref: memory.Ref{ID: "second", Kind: memory.SourceKind, Version: 1}, Title: "账单附件", Text: strings.Repeat("款", 600)},
 	}}
+}
+
+func TestEvidenceReviewDependsOnDynamicCandidateCountAndOriginalTextLength(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		excerpts   int
+		totalRunes int
+		wantReview bool
+	}{
+		{"short memory and excerpt", 1, 0, false},
+		{"exactly at the limit", 1, contextbuilder.JEVRunes, false},
+		{"one rune over the limit", 1, contextbuilder.JEVRunes + 1, true},
+		{"three short candidates", 2, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			u := reviewFixture()
+			u.memories[0].ExpressedAt = "2026-03-01T08:00:00Z"
+			u.excerpts = u.excerpts[:tc.excerpts]
+			if tc.totalRunes > 0 {
+				u.excerpts[0].Text = strings.Repeat("款", tc.totalRunes-utf8.RuneCountInString(u.memories[0].Text))
+			}
+			f := &fakeAsk{answer: `{"keep":["M1"],"open":[],"reason":"核对金额"}`}
+			a := asker(f)
+			input, c, sent := u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, a.judgeEvidence)
+			if tc.wantReview {
+				if len(f.calls) != 1 || !strings.HasPrefix(f.calls[0], "secretary reader:jev ") || strings.Contains(input, u.excerpts[0].Text) {
+					t.Fatal(f.calls, input)
+				}
+				return
+			}
+			if len(f.calls) != 0 || a.jev != nil {
+				t.Fatalf("unexpected evidence review: %v", f.calls)
+			}
+			if !strings.Contains(input, "账单金额 / 说于 2026-03-01") || !strings.Contains(input, u.excerpts[0].Text) {
+				t.Fatal("missing memory date or verbatim excerpt", input)
+			}
+			if sent["M1"].ID != "bill" || c.Sources["S1"].Text != u.excerpts[0].Text || !slices.Contains(c.Dependencies, u.excerpts[0].Ref) {
+				t.Fatal(sent, c.Sources, c.Dependencies)
+			}
+		})
+	}
+}
+
+func TestStableRulesDoNotTriggerEvidenceReview(t *testing.T) {
+	u := reviewFixture()
+	u.excerpts = u.excerpts[:1]
+	rule := recalled("rule", strings.Repeat("规", contextbuilder.JEVRunes))
+	u.use = contextbuilder.UseContext{Ready: true, Rules: []workspace.Memory{rule}, Supplemental: u.memories}
+	f := &fakeAsk{}
+	a := asker(f)
+	input, _, sent := u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, a.judgeEvidence)
+	if len(f.calls) != 0 || sent["M2"].ID != "bill" || !strings.Contains(input, rule.Text) || !strings.Contains(input, u.excerpts[0].Text) {
+		t.Fatal(f.calls, input)
+	}
 }
 
 func TestReviewOpensOnlySelectedDynamicAliasesAndSharesTheBudget(t *testing.T) {

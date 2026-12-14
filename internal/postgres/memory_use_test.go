@@ -84,7 +84,7 @@ func b4RequestBody(t *testing.T, r *http.Request) (string, string) {
 	}
 	return sys, prompt
 }
-func TestB4StatusPromptAndDependencies(t *testing.T) {
+func TestStatusPromptAndDependencies(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	var prompt string
@@ -160,7 +160,7 @@ func TestB4StatusPromptAndDependencies(t *testing.T) {
 		t.Fatal(calls, err)
 	}
 }
-func TestB4MediumCannotAddActionsAndFallsBack(t *testing.T) {
+func TestSelfcheckCannotAddActionsAndFallsBack(t *testing.T) {
 	for _, failure := range []bool{false, true} {
 		t.Run(fmt.Sprint(failure), func(t *testing.T) {
 			s := testStore(t)
@@ -169,7 +169,7 @@ func TestB4MediumCannotAddActionsAndFallsBack(t *testing.T) {
 			secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
 				if calls.Add(1) == 1 {
 					time.Sleep(150 * time.Millisecond)
-					secretaryModelReply(w, `{"reply":"草稿","memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[{"op":"create_task","title":"虚构原动作"}]}`)
+					secretaryModelReply(w, `{"reply":"草稿","missingKeyInfo":true,"memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[{"op":"create_task","title":"虚构原动作"}]}`)
 					return
 				}
 				if failure {
@@ -187,8 +187,8 @@ func TestB4MediumCannotAddActionsAndFallsBack(t *testing.T) {
 			if calls.Load() != 2 || len(out.State.Tasks) != 1 {
 				t.Fatal(calls.Load(), out)
 			}
-			if failure && out.Turn.Reply != "草稿" {
-				t.Fatal(out.Turn.Reply)
+			if failure && (out.Turn.Reply != "草稿" || out.State.Tasks[0].Title != "虚构原动作") {
+				t.Fatal(out.Turn.Reply, out.State.Tasks)
 			}
 			if !failure && (out.Turn.Reply != "修订" || out.State.Tasks[0].Title != "虚构修订原动作") {
 				t.Fatal(out)
@@ -200,7 +200,7 @@ func TestB4MediumCannotAddActionsAndFallsBack(t *testing.T) {
 		})
 	}
 }
-func TestB4SelfcheckPreservesSlotAuthority(t *testing.T) {
+func TestSelfcheckPreservesSlotAuthority(t *testing.T) {
 	before := deskstore.SecretaryOutput{Actions: []deskstore.SecretaryAction{{Op: "create_task", Title: "原任务"}, {Op: "add_steps", Ref: "N1", Steps: []string{"原步骤"}}}}
 	after := deskstore.SecretaryOutput{Actions: []deskstore.SecretaryAction{{Op: "delete", Ref: "T1"}, {Op: "add_steps", Ref: "T2", Steps: []string{"别的目标"}}, {Op: "create_task", Title: "额外任务"}}}
 	got := secretary.ConstrainCheck(before, after)
@@ -208,32 +208,43 @@ func TestB4SelfcheckPreservesSlotAuthority(t *testing.T) {
 		t.Fatal(got)
 	}
 }
-func TestB4MissingInformationEscalates(t *testing.T) {
-	s := testStore(t)
-	scope := owner()
-	var calls atomic.Int32
-	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
-		if calls.Add(1) == 1 {
-			time.Sleep(150 * time.Millisecond)
-			secretaryModelReply(w, `{"reply":"资料不够","missingKeyInfo":true,"actions":[]}`)
-		} else {
-			secretaryModelReply(w, `{"reply":"先做已有的部分","actions":[]}`)
-		}
-	})
-	m := b4Memory(t, s, scope, "虚构可用卡片背景")
-	b4Card(t, s, scope, "self:goal", "self", "虚构目标", m)
-	b4Exec(t, s, `INSERT INTO handovers(owner_id,body,rule,built_at,stale) VALUES($1,'虚构缺信息测试交接',1,now(),false)`, scope.OwnerID)
-	out, err := s.DeskTurn(b4Context(s), scope, turnRequest("虚构项目现在能做什么"))
-	if err != nil || calls.Load() != 2 || out.Turn.Reply != "先做已有的部分" {
-		t.Fatal(out, err, calls.Load())
-	}
-	var tier string
-	if err = s.Pool.QueryRow(context.Background(), "SELECT tier FROM model_usage WHERE owner_id=$1 AND purpose='secretary'", scope.OwnerID).Scan(&tier); err != nil || tier != "medium" {
-		t.Fatal(tier, err)
+func TestMissingInformationEscalatesTierAndChecksOnlyProposedActions(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		actions   []map[string]string
+		wantCalls int32
+		wantReply string
+	}{
+		{"no action", []map[string]string{}, 1, "资料不够"},
+		{"proposed task", []map[string]string{{"op": "create_task", "title": "虚构原动作"}}, 2, "先做已有的部分"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, scope := testStore(t), owner()
+			var calls atomic.Int32
+			secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) == 1 {
+					time.Sleep(150 * time.Millisecond)
+					secretaryModelReply(w, map[string]any{"reply": "资料不够", "missingKeyInfo": true, "actions": tc.actions})
+					return
+				}
+				secretaryModelReply(w, `{"reply":"先做已有的部分","actions":[]}`)
+			})
+			m := b4Memory(t, s, scope, "虚构可用卡片背景")
+			b4Card(t, s, scope, "self:goal", "self", "虚构目标", m)
+			b4Exec(t, s, `INSERT INTO handovers(owner_id,body,rule,built_at,stale) VALUES($1,'虚构缺信息测试交接',1,now(),false)`, scope.OwnerID)
+			out := mustTurn(t, s, scope, turnRequest("虚构项目现在能做什么"))
+			if calls.Load() != tc.wantCalls || out.Turn.Reply != tc.wantReply || len(out.State.Tasks) != 0 {
+				t.Fatal(out, calls.Load())
+			}
+			var tier string
+			if err := s.Pool.QueryRow(context.Background(), "SELECT tier FROM model_usage WHERE owner_id=$1 AND purpose='secretary'", scope.OwnerID).Scan(&tier); err != nil || tier != "medium" {
+				t.Fatal(tier, err)
+			}
+		})
 	}
 }
 
-func TestB4HeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
+func TestHeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	keys := []string{}
@@ -335,7 +346,7 @@ func TestB4HeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
 	}
 }
 
-func TestB4RetiredAndStaleCardItemsStayOut(t *testing.T) {
+func TestRetiredAndStaleCardItemsStayOut(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	var prompt string
@@ -356,7 +367,7 @@ func TestB4RetiredAndStaleCardItemsStayOut(t *testing.T) {
 	}
 }
 
-func TestB4MediumTimeoutUsesDraftWithoutRetry(t *testing.T) {
+func TestSelfcheckTimeoutUsesDraftWithoutRetry(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	var calls atomic.Int32
@@ -364,7 +375,7 @@ func TestB4MediumTimeoutUsesDraftWithoutRetry(t *testing.T) {
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
 		if calls.Add(1) == 1 {
 			time.Sleep(30 * time.Millisecond)
-			secretaryModelReply(w, `{"reply":"虚构可用草稿","memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[]}`)
+			secretaryModelReply(w, `{"reply":"虚构可用草稿","missingKeyInfo":true,"memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[{"op":"create_task","title":"虚构原动作"}]}`)
 			return
 		}
 		_, _ = b4RequestBody(t, r)
@@ -378,7 +389,7 @@ func TestB4MediumTimeoutUsesDraftWithoutRetry(t *testing.T) {
 	m := b4Memory(t, s, scope, "虚构可用卡片背景")
 	b4Card(t, s, scope, "self:goal", "self", "虚构目标", m)
 	out, err := s.DeskTurn(b4Context(s), scope, turnRequest("认真整理虚构资料"))
-	if err != nil || out.Turn.Reply != "虚构可用草稿" || calls.Load() != 2 {
+	if err != nil || out.Turn.Reply != "虚构可用草稿" || calls.Load() != 2 || len(out.State.Tasks) != 1 || out.State.Tasks[0].Title != "虚构原动作" {
 		t.Fatal(out, err, calls.Load())
 	}
 	select {
@@ -406,7 +417,7 @@ func TestB4MediumTimeoutUsesDraftWithoutRetry(t *testing.T) {
 	}
 }
 
-func TestB4HeavyCutoffUsesFinishedReaders(t *testing.T) {
+func TestHeavyCutoffUsesFinishedReaders(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	keys := []string{}
@@ -474,7 +485,7 @@ func TestB4HeavyCutoffUsesFinishedReaders(t *testing.T) {
 	}
 }
 
-func TestB4RankFusionKeepsStructuredMatchesFirst(t *testing.T) {
+func TestRankFusionKeepsStructuredMatchesFirst(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
@@ -522,7 +533,7 @@ func TestRuleScopeRequiresModelAndUsagePlansRemainReadable(t *testing.T) {
 	}
 }
 
-func TestB4BulkValidationKeepsReplyAfterUnrelatedInputChanges(t *testing.T) {
+func TestBulkValidationKeepsReplyAfterUnrelatedInputChanges(t *testing.T) {
 	for _, mode := range []string{"correct", "grant", "exclude", "assistant_evidence"} {
 		t.Run(mode, func(t *testing.T) {
 			s := testStore(t)
@@ -563,7 +574,7 @@ func TestB4BulkValidationKeepsReplyAfterUnrelatedInputChanges(t *testing.T) {
 	}
 }
 
-func TestB4UnbuiltStatusKeepsOriginalSingleCall(t *testing.T) {
+func TestUnbuiltStatusKeepsOriginalSingleCall(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	var calls atomic.Int32
@@ -577,7 +588,7 @@ func TestB4UnbuiltStatusKeepsOriginalSingleCall(t *testing.T) {
 	}
 }
 
-func TestB4ProductionLiveDirectoryAndRequirementScopes(t *testing.T) {
+func TestProductionLiveDirectoryAndRequirementScopes(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	var prompt string
@@ -628,7 +639,7 @@ func TestB4ProductionLiveDirectoryAndRequirementScopes(t *testing.T) {
 	}
 }
 
-func TestB4LightDelegationInheritsAnswerDepth(t *testing.T) {
+func TestLightDelegationInheritsAnswerDepth(t *testing.T) {
 	s, scope := testStore(t), owner()
 	var calls atomic.Int32
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {

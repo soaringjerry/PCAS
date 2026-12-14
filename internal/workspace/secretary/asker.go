@@ -127,8 +127,6 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 		trace.Decide(result.text)
 	}
 	m.jev = &trace
-	slog.InfoContext(persist, "secretary evidence review", "jev_ms", trace.DurationMS, "candidates", len(trace.Candidates),
-		"keep", trace.Keep, "open", trace.Open, "dropped", trace.Dropped, "fallback", trace.Fallback)
 	return trace
 }
 
@@ -348,7 +346,6 @@ func RetryableModelError(err error) bool {
 // capture and the saved response remain outside this loop. All calls and the
 // wait share the caller's deadline; an attempt never gets a fresh timeout.
 func RetryModel(ctx context.Context, call func(context.Context) (ai.Result, error)) (ai.Result, error) {
-	started := time.Now()
 	for attempt := 1; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return ai.Result{}, err
@@ -363,12 +360,7 @@ func RetryModel(ctx context.Context, call func(context.Context) (ai.Result, erro
 		if attempt >= ModelAttempts || !RetryableModelError(err) {
 			return result, err
 		}
-		var detail *ai.CodexError
-		_ = errors.As(err, &detail)
-		slog.WarnContext(ctx, "secretary model retry", "attempt", attempt,
-			"max_attempts", ModelAttempts, "category", detail.Category,
-			"http_status", detail.HTTPStatus, "retry_delay_ms", ModelRetryDelay.Milliseconds(),
-			"elapsed_ms", time.Since(started).Milliseconds())
+		slog.WarnContext(ctx, "secretary model retry", "stage", "model", "error_type", ErrorType("model", err))
 		timer := time.NewTimer(ModelRetryDelay)
 		select {
 		case <-ctx.Done():

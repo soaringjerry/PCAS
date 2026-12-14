@@ -237,6 +237,7 @@ func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVT
 	remaining := contextbuilder.JEVRunes
 	var claims []contextbuilder.Claim
 	var sources strings.Builder
+	loc := c.Settings.Location()
 	for _, candidate := range trace.Candidates {
 		id := candidate.ID
 		if !visible[id] {
@@ -255,7 +256,7 @@ func (c *Context) renderPointers(out *strings.Builder, trace contextbuilder.JEVT
 			}
 			continue
 		}
-		fmt.Fprintln(out, candidate.Line)
+		fmt.Fprintln(out, candidate.Line+contextbuilder.MemorySuffix(shown.Sent[id], loc))
 		if candidate.Clipped {
 			c.Clipped[id] = true
 		}

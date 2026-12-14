@@ -183,6 +183,7 @@ The model must not treat an excerpt as the complete conversation.
 The secretary reads item snapshots, document versions, and access checks in batches during preparation.
 For ordinary text turns, the secretary checks whether the selected provider can use tools to follow evidence pointers.
 Without tool support, the secretary supplies bounded excerpts directly.
+The secretary skips JEV and supplies full memory metadata and excerpts directly when fewer than three dynamic candidates total at most 1,400 characters.
 The [JEV review](../internal/contextbuilder/jev.go) considers up to 16 dynamic candidates to limit the review input.
 It keeps up to six summaries and opens up to two originals. Stable rules and deadlines remain available.
 The secretary shares 1,400 characters across original excerpts and conversation windows to bound the initial answer context.

@@ -3,7 +3,6 @@ package deskstore
 import (
 	"context"
 	"strings"
-	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
@@ -38,8 +37,6 @@ type inputUnit struct {
 	ranked        []workspace.Memory
 	readable      map[memory.Ref]bool
 	readableThing string
-
-	useStart, recall, evidence time.Duration
 }
 
 var _ secretary.InputUnit = (*inputUnit)(nil)
@@ -59,13 +56,7 @@ func (u *inputUnit) compose(ctx context.Context, req workspace.DeskTurnRequest, 
 	if err := u.prefetch(ctx, ids); err != nil {
 		return "", nil, err
 	}
-	recall := func(ctx context.Context, scope memory.Scope, in memory.RecallRequest) (memory.RecallResult, error) {
-		start := time.Now()
-		result, err := search(ctx, scope, in)
-		u.recall += time.Since(start)
-		return result, err
-	}
-	return secretary.Compose(ctx, u, req, c, recall, u.store.BusinessNow())
+	return secretary.Compose(ctx, u, req, c, search, u.store.BusinessNow())
 }
 
 func (u *inputUnit) owner() string    { return string(u.scope.OwnerID) }
@@ -329,10 +320,7 @@ func (u *inputUnit) DocumentVersions(ctx context.Context, id string) ([]int, err
 func (u *inputUnit) Tier(ctx context.Context) string { return usestore.MemoryTier(ctx, "", "") }
 
 func (u *inputUnit) StartUse(ctx context.Context) (contextbuilder.UseContext, error) {
-	start := time.Now()
-	use, err := u.store.StartSecretaryUseTx(ctx, u.tx, u.scope)
-	u.useStart += time.Since(start)
-	return use, err
+	return u.store.StartSecretaryUseTx(ctx, u.tx, u.scope)
 }
 
 func (u *inputUnit) Memories(ctx context.Context, agent string, ids []string) ([]workspace.Memory, error) {
@@ -396,10 +384,7 @@ func (u *inputUnit) Evidence(ctx context.Context, agent string, thing *string, c
 	if batch {
 		ctx = context.WithValue(ctx, evidencestore.UseEvidenceBatchKey{}, true)
 	}
-	start := time.Now()
-	groups, gaps, err := evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, thing, claims)
-	u.evidence += time.Since(start)
-	return groups, gaps, err
+	return evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, thing, claims)
 }
 
 func (u *inputUnit) UseMemories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {

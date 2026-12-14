@@ -358,6 +358,20 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 	}
 	skipReview := req.SmokeID != "" || strings.TrimSpace(req.Text) == ""
+	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
+	if err != nil {
+		return "", nil, err
+	}
+	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
+	characters := sourceCharacters
+	if !skipReview && c.Judge == nil {
+		characters = contextbuilder.JEVRunes
+	}
+	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
+	if err != nil {
+		return "", nil, err
+	}
+
 	given.Pointers = c.Judge != nil || skipReview
 	if given.Pointers && c.Use.ProjectHandover != nil {
 		// The handover renders its own supporting memories after the review.
@@ -371,7 +385,14 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		given.Use.Supplemental = slices.DeleteFunc(slices.Clone(c.Use.Supplemental), func(m workspace.Memory) bool { return protected[m.ID] })
 	}
+	// Probe with dynamic lines deferred so only distinct, readable aliases count.
 	shown := RenderMemories(given)
+	if !skipReview && c.Judge != nil && !needsEvidenceReview(shown.DynamicClaims, excerpts) {
+		given.Pointers = false
+		if len(shown.DynamicClaims) > 0 {
+			shown = RenderMemories(given)
+		}
+	}
 	sent := shown.Sent
 
 	// Assemble in strict Static-First, Dynamic-Last order for Prefix Caching:
@@ -392,19 +413,6 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	// memories, Source excerpts, Source evidence + single-line gap notice,
 	// Handover evidence, Context anchor, and THIS.
 	prompt.WriteString(shown.DynamicText)
-	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
-	if err != nil {
-		return "", nil, err
-	}
-	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
-	characters := sourceCharacters
-	if !given.Pointers {
-		characters = contextbuilder.JEVRunes
-	}
-	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
-	if err != nil {
-		return "", nil, err
-	}
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	var claims []contextbuilder.Claim
 	remaining := contextbuilder.JEVRunes
@@ -425,15 +433,18 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		claims, remaining = c.renderPointers(&prompt, trace, &shown, excerpts)
 	} else {
-		// Offline readers without the evidence tool need deterministic
-		// excerpts. Share the same character ceiling with their windows.
+		// Direct excerpts share the original-text budget with conversation windows.
 		excerptText, excerptRefs := RenderExcerpts(excerpts, loc, c.Sources)
 		prompt.WriteString(excerptText)
 		c.Dependencies = append(c.Dependencies, excerptRefs...)
 		for _, src := range c.Sources {
 			remaining -= utf8.RuneCountInString(src.Text)
 		}
-		claims = shown.DynamicClaims
+		for _, claim := range shown.DynamicClaims {
+			if c.Judge == nil || len(sent[claim.Label].Sources) > 0 {
+				claims = append(claims, claim)
+			}
+		}
 	}
 	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
 	if len(claims) > 0 && remaining > 0 {
@@ -470,6 +481,20 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	prompt.WriteString(RenderRequest(request))
 	return HideIdentifiers(prompt.String()), sent, nil
+}
+
+func needsEvidenceReview(claims []contextbuilder.Claim, excerpts []memory.RecallExcerpt) bool {
+	if len(claims)+len(excerpts) >= 3 {
+		return true
+	}
+	rawDynamicRunes := 0
+	for _, claim := range claims {
+		rawDynamicRunes += utf8.RuneCountInString(claim.Text)
+	}
+	for _, excerpt := range excerpts {
+		rawDynamicRunes += utf8.RuneCountInString(excerpt.Text)
+	}
+	return rawDynamicRunes > contextbuilder.JEVRunes
 }
 
 // buildRecallQuery keeps the retrieval query focused on the owner's current

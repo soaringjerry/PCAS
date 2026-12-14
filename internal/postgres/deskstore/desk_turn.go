@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -131,8 +130,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 			return out, err
 		}
 	}
-	ownerPrep := time.Since(ownerPrepStarted)
-	timing.AddPrepare(ownerPrep)
+	timing.AddPrepare(time.Since(ownerPrepStarted))
 	if req.SmokeID != "" {
 		if err := s.RegisterSmokeRequest(ctx, scope, req); err != nil {
 			return out, err
@@ -201,13 +199,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 			conversation:  conversationID, attachments: attachments, text: text, started: turnStarted,
 			input: &inputUnit{store: s, tx: tx, scope: scope},
 		}
-		defer func() {
-			timing.FinishPrepare()
-			slog.InfoContext(ctx, "secretary preparation", "turn_id", timing.ID,
-				"owner_prep_ms", ownerPrep.Milliseconds(), "gather_ms", session.gather.Milliseconds(),
-				"use_start_ms", session.input.useStart.Milliseconds(), "recall_ms", session.input.recall.Milliseconds(),
-				"evidence_ms", session.input.evidence.Milliseconds(), "total_prepare_ms", timing.PrepareMS)
-		}()
+		defer timing.FinishPrepare()
 		conducted, err := steps.Conduct(ctx, secretary.Unit{Session: session, Ask: session.secretaryAsk, Request: requestCtx, TurnID: out.Turn.ID, Thing: req.ThingID,
 			Conducting: secretary.Conducting{Unordered: captureOnly, HasText: text != "", CheckOnly: req.SmokeID != ""}})
 		if err != nil {
@@ -272,15 +264,12 @@ type secretarySession struct {
 	text         string
 	started      time.Time
 	input        *inputUnit
-	gather       time.Duration
 }
 
 func (t *secretarySession) Context(ctx context.Context) (secretary.View, error) {
 	s := t.secretaryAsk
 	s.timing.BeginPrepare()
-	start := time.Now()
 	c, err := secretary.Gather(ctx, t.input, s.req, t.conversation)
-	t.gather = time.Since(start)
 	s.timing.Tier = c.Tier
 	for _, a := range t.attachments {
 		if a.Context != "" {

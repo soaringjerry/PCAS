@@ -48,6 +48,8 @@ func runBenchmark(args []string) error {
 	export := f.String("batch-export", "", "write answers or, with --batch-import, judge requests")
 	input := f.String("batch-import", "", "answer or judge responses JSONL")
 	out := f.String("out", "/tmp/pcas-benchmark", "private report and batch state prefix")
+	holdout := f.String("holdout-from", "", "benchmark JSON report for the tuning sample")
+	tuned := f.String("tune-ids", "", "file or comma-separated question IDs used for tuning")
 	record := f.Bool("record-jev", false, "export reviewed evidence from public benchmark data for judge-filtered harvest")
 	validate := f.Bool("validate", false, "parse and sample only")
 	if err := f.Parse(args); err != nil {
@@ -73,8 +75,12 @@ func runBenchmark(args []string) error {
 			return err
 		}
 	}
+	ids, err := bench.TuningIDs(*holdout, *tuned)
+	if err != nil {
+		return err
+	}
 	if *input != "" {
-		return bench.Resume(*out, *input, *export)
+		return bench.Resume(*out, *input, *export, ids)
 	}
 	arms, err := distinctList(*armList, bench.Arms)
 	if err != nil {
@@ -97,6 +103,15 @@ func runBenchmark(args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(ids) > 0 {
+		selected := map[string]bool{}
+		for _, q := range qs {
+			selected[q.ID] = true
+		}
+		if err := bench.ValidateTuning(ids, selected); err != nil {
+			return err
+		}
+	}
 	if *validate {
 		counts := map[string]int{}
 		for _, q := range qs {
@@ -107,7 +122,7 @@ func runBenchmark(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	run := bench.Run{RecordJEV: *record, Reader: *reader, Embedding: *vector, TopK: *k, Judge: *judge, Batch: *export != "", Seed: *seed}
+	run := bench.Run{TuneIDs: ids, RecordJEV: *record, Reader: *reader, Embedding: *vector, TopK: *k, Judge: *judge, Batch: *export != "", Seed: *seed}
 	if err = json.Unmarshal([]byte(*rates), &run.Prices); err != nil {
 		return err
 	}

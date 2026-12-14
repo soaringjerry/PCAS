@@ -145,6 +145,37 @@ func split(samples []Sample) (train, val []Sample) {
 	return train, val
 }
 
+type agreement struct {
+	Compared        int     `json:"compared"`
+	Fallbacks       int     `json:"fallbacks"`
+	MeanKeepOverlap float64 `json:"mean_keep_overlap_pct"`
+	OpenMatches     int     `json:"open_matches"`
+}
+
+type shadowStats map[string]map[string]*agreement
+
+func (shadow shadowStats) observe(t Trace) {
+	if j := t.Prompt.JEV; j != nil && j.Shadow != nil && t.eligible() {
+		v := j.Shadow
+		if shadow[v.Provider] == nil {
+			shadow[v.Provider] = map[string]*agreement{}
+		}
+		if shadow[v.Provider][v.Model] == nil {
+			shadow[v.Provider][v.Model] = new(agreement)
+		}
+		a := shadow[v.Provider][v.Model]
+		if v.Fallback != "" || j.Fallback != "" {
+			a.Fallbacks++
+		} else {
+			a.Compared++
+			a.MeanKeepOverlap += (v.KeepOverlapPct - a.MeanKeepOverlap) / float64(a.Compared)
+			if v.OpenMatch {
+				a.OpenMatches++
+			}
+		}
+	}
+}
+
 type stats struct {
 	Train         int     `json:"train"`
 	Val           int     `json:"val"`
@@ -155,6 +186,13 @@ type stats struct {
 }
 
 func Export(path, judge, out string, tracks []string, minimum, maximum int) error {
+	return ExportSources(path, nil, judge, out, tracks, minimum, maximum)
+}
+
+// Source streams database records through the same filter and split as JSONL.
+type Source func(emit func(Trace)) error
+
+func ExportSources(path string, db Source, judge, out string, tracks []string, minimum, maximum int) error {
 	if minimum < 1 || maximum < minimum || maximum > 1500 {
 		return fmt.Errorf("require 1 <= min-samples <= max-samples <= 1500")
 	}
@@ -181,20 +219,38 @@ func Export(path, judge, out string, tracks []string, minimum, maximum int) erro
 	groups := components{}
 	var samples []Sample
 	records := 0
-	if err := lines(path, func(b []byte) error {
-		var t Trace
-		if err := modelcall.DecodeStrict(b, &t); err != nil {
-			return fmt.Errorf("invalid recorded trace fields")
-		}
+	// Compare eligible observations before deduplication and selection.
+	shadow := shadowStats{}
+	mode := "jsonl"
+	emit := func(t Trace) {
 		records++
 		group := groups.link(clean(t.Conversation), clean(t.Session))
+		shadow.observe(t)
 		for _, s := range Filter(t, tracks, passed) {
 			s.Metadata.Group = group
 			samples = append(samples, s)
 		}
-		return nil
-	}); err != nil {
-		return err
+	}
+	if db != nil {
+		mode = "database_readonly"
+		if err := db(emit); err != nil {
+			return err
+		}
+	}
+	if path != "" {
+		if db != nil {
+			mode = "database_readonly+jsonl"
+		}
+		if err := lines(path, func(b []byte) error {
+			var t Trace
+			if err := modelcall.DecodeStrict(b, &t); err != nil {
+				return fmt.Errorf("invalid recorded trace fields")
+			}
+			emit(t)
+			return nil
+		}); err != nil {
+			return err
+		}
 	}
 	selected := selectBest(samples, tracks, maximum)
 	if len(selected) < minimum {
@@ -267,5 +323,5 @@ bf16: auto
 output_dir: %q
 `, out+"-"+size+"-lora")
 	}
-	return evalfile.JSON(out+"_manifest.json", map[string]any{"records": records, "eligible_before_dedup": len(samples), "selected": len(selected), "train": len(train), "val": len(val), "tracks": counts, "axolotl_yaml": configs})
+	return evalfile.JSON(out+"_manifest.json", map[string]any{"source_mode": mode, "jev_shadow": shadow, "records": records, "eligible_before_dedup": len(samples), "selected": len(selected), "train": len(train), "val": len(val), "tracks": counts, "axolotl_yaml": configs})
 }

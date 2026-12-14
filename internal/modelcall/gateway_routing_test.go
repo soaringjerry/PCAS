@@ -245,3 +245,24 @@ func TestToolSupportFollowsSearchAndRoleRouting(t *testing.T) {
 		t.Fatal("role override selects Codex")
 	}
 }
+
+func TestJEVLocalRoutePreservesAgentBindingAndOtherReaderRouting(t *testing.T) {
+	reg := newTestRoutingRegistry(t, false)
+	reg.Config.JEVShadowProvider = "jev-local"
+	reg.Config.Providers = []ai.Provider{{ID: "jev-local", Model: "adapter", Local: true, CostMode: "free", Protocol: "openai"}}
+	journal := &routingFakeJournal{hint: RoleRoutingHint{RoleKey: "archivist", PreferredProvider: "balanced-sticky"}}
+	gw := New(reg, journal, journal, journal)
+	req := baseGatewayReq("balanced-default", "secretary")
+	req.Instructions = prompts.Must("jev-sieve")
+	for _, stage := range []string{JEVShadowStage, JEVCanaryStage, "reader:jev"} {
+		req.Stage = stage
+		p, err := gw.resolveProvider(t.Context(), &req)
+		want := "jev-local"
+		if stage == "reader:jev" {
+			want = "balanced-sticky"
+		}
+		if err != nil || p.ID != want || req.ProviderID != "balanced-default" || req.Routing.ProviderID != want {
+			t.Fatal(p.ID, req.Routing, err)
+		}
+	}
+}

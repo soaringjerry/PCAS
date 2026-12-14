@@ -76,22 +76,7 @@ func (s *State) AuditOntology(ctx context.Context, scope memory.Scope, refresh b
 	if !refresh {
 		var existingProposalCount int
 		if qerr := s.Pool.QueryRow(ctx, `SELECT count(*) FROM entity_curation_proposals WHERE owner_id = $1`, owner).Scan(&existingProposalCount); qerr == nil && existingProposalCount > 0 {
-			err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-				entities, _, _, existingRels, err := loadOntologySnapshotTx(ctx, tx, owner)
-				if err != nil {
-					return err
-				}
-				out.Metrics = computeOntologyMetrics(entities, existingRels)
-				pending, applied, dismissed, err := loadProposalsTx(ctx, tx, owner, entities)
-				if err != nil {
-					return err
-				}
-				out.Pending = pending
-				out.Applied = applied
-				out.Dismissed = dismissed
-				return nil
-			})
-			return out, err
+			return s.ReadOntologyReport(ctx, scope)
 		}
 	}
 
@@ -139,6 +124,31 @@ WHERE p.owner_id = $1 AND p.state = 'pending'
 		out.Metrics = computeOntologyMetrics(entities, existingRels)
 
 		// Load pending & recent applied proposals with hydrated live names/counts.
+		pending, applied, dismissed, err := loadProposalsTx(ctx, tx, owner, entities)
+		if err != nil {
+			return err
+		}
+		out.Pending = pending
+		out.Applied = applied
+		out.Dismissed = dismissed
+		return nil
+	})
+	return out, err
+}
+
+// ReadOntologyReport never seeds or refreshes proposals, even on a new workspace.
+func (s *State) ReadOntologyReport(ctx context.Context, scope memory.Scope) (workspace.OntologyAuditReport, error) {
+	var out workspace.OntologyAuditReport
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	owner := string(scope.OwnerID)
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		entities, _, _, existingRels, err := loadOntologySnapshotTx(ctx, tx, owner)
+		if err != nil {
+			return err
+		}
+		out.Metrics = computeOntologyMetrics(entities, existingRels)
 		pending, applied, dismissed, err := loadProposalsTx(ctx, tx, owner, entities)
 		if err != nil {
 			return err
@@ -366,6 +376,16 @@ func computeOntologyMetrics(entities map[string]*auditEntity, existingParent map
 	return workspace.ComputeOntologyMetrics(nodes, existingParent)
 }
 
+func ontologyIdentities(entities map[string]*auditEntity) []workspace.OntologyIdentity {
+	identities := make([]workspace.OntologyIdentity, 0, len(entities))
+	for _, e := range entities {
+		if !e.hidden {
+			identities = append(identities, workspace.OntologyIdentity{ID: e.id, Name: e.name, Kind: e.kind, Claims: len(e.claims), Aliases: e.aliases, Selectors: e.selectors, Roles: e.roles})
+		}
+	}
+	return identities
+}
+
 func discoverAndStoreProposalsTx(
 	ctx context.Context,
 	tx pgx.Tx,
@@ -393,18 +413,8 @@ ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
 		return err
 	}
 
-	identities := make([]workspace.OntologyIdentity, 0, len(entities))
-	for _, e := range entities {
-		if !e.hidden {
-			identities = append(identities, workspace.OntologyIdentity{ID: e.id, Name: e.name, Kind: e.kind, Claims: len(e.claims), Aliases: e.aliases, Selectors: e.selectors, Roles: e.roles})
-		}
-	}
-	for _, p := range workspace.UnknownIdentityProposals(identities) {
-		target := p.TargetEntityID
-		if p.Action == "retype" {
-			target = p.Payload.NewType
-		}
-		key := fmt.Sprintf("%s:%s->%s", p.Action, p.SourceEntityID, target)
+	for _, p := range workspace.UnknownIdentityProposals(ontologyIdentities(entities)) {
+		key := workspace.IdentityProposalKey(p.Action, p.SourceEntityID, p.TargetEntityID, p.Payload.NewType)
 		if err := insertProposal(key, p.Action, p.SourceEntityID, p.TargetEntityID, p.Payload, p.Reason, p.Confidence); err != nil {
 			return err
 		}
@@ -841,19 +851,22 @@ SELECT p.id::text, p.action, p.source_entity_id::text, coalesce(p.target_entity_
   p.payload, p.reason, p.confidence, p.origin, p.state, p.created_at, p.applied_at, p.undone_at,
   coalesce(sev.name, ''), coalesce(sev.entity_type, ''),
   coalesce(tev.name, ''), coalesce(tev.entity_type, '')
-FROM entity_curation_proposals p
+FROM (
+ SELECT * FROM entity_curation_proposals WHERE owner_id=$1 AND state='pending'
+ UNION ALL
+ (SELECT * FROM entity_curation_proposals WHERE owner_id=$1 AND state='applied'
+  ORDER BY applied_at DESC LIMIT 1024)
+) p
 LEFT JOIN memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_entity_id)
 LEFT JOIN entity_versions sev ON (sev.owner_id, sev.entity_id, sev.version) = (sr.owner_id, sr.id, sr.version)
 LEFT JOIN memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
 LEFT JOIN entity_versions tev ON (tev.owner_id, tev.entity_id, tev.version) = (tr.owner_id, tr.id, tr.version)
-WHERE p.owner_id = $1 AND p.state IN ('pending', 'applied')
 ORDER BY
   CASE p.state WHEN 'pending' THEN 0 ELSE 1 END,
   CASE WHEN p.state='applied' THEN p.applied_at END DESC,
   CASE p.action WHEN 'retype' THEN 0 WHEN 'split_by_source' THEN 1 WHEN 'merge' THEN 2 WHEN 'reparent' THEN 3 ELSE 5 END,
   p.confidence DESC,
-  p.created_at DESC
-LIMIT 1024`, owner)
+  p.created_at DESC`, owner)
 	if err != nil {
 		return nil, nil, 0, err
 	}
@@ -1357,7 +1370,35 @@ FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &stat
 		return workspace.OntologyProposal{}, memory.ErrInvalid
 	}
 	var payload workspace.OntologyProposalPayload
-	_ = json.Unmarshal(rawPayload, &payload)
+	if err := json.Unmarshal(rawPayload, &payload); err != nil {
+		return workspace.OntologyProposal{}, err
+	}
+
+	// Validate the saved preconditions inside the same transaction as the
+	// snapshot. Another request can change a type while the model is running.
+	if payload.ExpectedSourceKind != "" {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
+			return workspace.OntologyProposal{}, err
+		}
+		for _, ref := range []struct{ id, kind string }{{srcID, payload.ExpectedSourceKind}, {tgtID, payload.ExpectedTargetKind}} {
+			if ref.kind == "" {
+				continue
+			}
+			var current bool
+			err := tx.QueryRow(ctx, `SELECT true FROM memory_records r
+ JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+ WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND rv.state='active'
+ AND ev.entity_type=$3 AND coalesce(ev.disambiguation->>'hidden_in_graph','false')<>'true'
+ FOR UPDATE OF r,ev`, owner, ref.id, ref.kind).Scan(&current)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return workspace.OntologyProposal{}, memory.ErrConflict
+			}
+			if err != nil {
+				return workspace.OntologyProposal{}, err
+			}
+		}
+	}
 
 	var snap governanceSnapshot
 	switch action {
@@ -2099,47 +2140,78 @@ func (s *State) ReadOntologyDigest(ctx context.Context, scope memory.Scope, maxE
 		take("organization", maxEntities)
 
 		for i, e := range picked {
-			item := workspace.OntologyDigestEntity{
-				N:        i + 1,
-				EntityID: e.id,
-				Kind:     e.kind,
-				Name:     e.name,
-				Count:    len(e.claims),
-			}
-			if pid := existingParent[e.id]; pid != "" {
-				if p := entities[pid]; p != nil {
-					item.CurrentParent = p.name
-				}
-			}
-			// Collect up to 3 concise sample memory texts and 2 distinct conversation titles.
-			cids := make([]string, 0, len(e.claims))
-			for cid := range e.claims {
-				cids = append(cids, cid)
-			}
-			sort.Strings(cids)
-			titleSeen := map[string]bool{}
-			for _, cid := range cids {
-				cl := claims[cid]
-				if cl == nil {
-					continue
-				}
-				if len(item.Samples) < 3 && strings.TrimSpace(cl.text) != "" {
-					item.Samples = append(item.Samples, trimRunes(cl.text, 85))
-				}
-				if len(item.Titles) < 2 && strings.TrimSpace(cl.srcTitle) != "" {
-					t := trimRunes(cl.srcTitle, 48)
-					if !titleSeen[t] {
-						titleSeen[t] = true
-						item.Titles = append(item.Titles, t)
-					}
-				}
-				if len(item.Samples) >= 3 && len(item.Titles) >= 2 {
-					break
-				}
-			}
-			out.Entities = append(out.Entities, item)
+			out.Entities = append(out.Entities, ontologyDigestEntity(i+1, e, entities, claims, existingParent))
 		}
 		return nil
+	})
+	return out, err
+}
+
+func ontologyDigestEntity(n int, e *auditEntity, entities map[string]*auditEntity, claims map[string]*auditClaim, existingParent map[string]string) workspace.OntologyDigestEntity {
+	item := workspace.OntologyDigestEntity{
+		N:         n,
+		EntityID:  e.id,
+		Kind:      e.kind,
+		Name:      e.name,
+		Count:     len(e.claims),
+		Aliases:   e.aliases,
+		Selectors: e.selectors,
+		Roles:     e.roles,
+	}
+	if pid := existingParent[e.id]; pid != "" {
+		if p := entities[pid]; p != nil {
+			item.CurrentParent = p.name
+		}
+	}
+	// Collect up to 3 concise sample memory texts and 2 distinct conversation titles.
+	cids := make([]string, 0, len(e.claims))
+	for cid := range e.claims {
+		cids = append(cids, cid)
+	}
+	sort.Strings(cids)
+	titleSeen := map[string]bool{}
+	for _, cid := range cids {
+		cl := claims[cid]
+		if cl == nil {
+			continue
+		}
+		if len(item.Samples) < 3 && strings.TrimSpace(cl.text) != "" {
+			item.Samples = append(item.Samples, trimRunes(cl.text, 85))
+		}
+		if len(item.Titles) < 2 && strings.TrimSpace(cl.srcTitle) != "" {
+			t := trimRunes(cl.srcTitle, 48)
+			if !titleSeen[t] {
+				titleSeen[t] = true
+				item.Titles = append(item.Titles, t)
+			}
+		}
+		if len(item.Samples) >= 3 && len(item.Titles) >= 2 {
+			break
+		}
+	}
+	return item
+}
+
+func (s *State) ReadUnknownOntologyDigest(ctx context.Context, scope memory.Scope, limit int) (workspace.OntologyDigest, error) {
+	var out workspace.OntologyDigest
+	if err := kernel.RequireOwner(scope); err != nil {
+		return out, err
+	}
+	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		entities, claims, _, parents, err := loadOntologySnapshotTx(ctx, tx, string(scope.OwnerID))
+		if err != nil {
+			return err
+		}
+		for i, node := range workspace.SelectUnknownOntologyEntities(ontologyIdentities(entities), limit) {
+			out.Entities = append(out.Entities, ontologyDigestEntity(i+1, entities[node.ID], entities, claims, parents))
+		}
+		rows, err := tx.Query(ctx, `SELECT dedupe_key FROM entity_curation_proposals
+ WHERE owner_id=$1 AND action IN ('retype','merge') AND state IN ('dismissed','undone')`, string(scope.OwnerID))
+		if err != nil {
+			return err
+		}
+		out.ClosedProposalKeys, err = pgx.CollectRows(rows, pgx.RowTo[string])
+		return err
 	})
 	return out, err
 }
@@ -2174,7 +2246,7 @@ func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope
 					continue
 				}
 			}
-			var payload workspace.OntologyProposalPayload
+			payload := workspace.OntologyProposalPayload{ExpectedSourceKind: it.ExpectedSourceKind, ExpectedTargetKind: it.ExpectedTargetKind}
 			var dedupe string
 			var tgtArg any
 			switch it.Action {
@@ -2193,14 +2265,14 @@ func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope
 				if it.TargetEntityID == "" || it.TargetEntityID == it.SourceEntityID {
 					continue
 				}
-				dedupe = fmt.Sprintf("merge:%s->%s", it.SourceEntityID, it.TargetEntityID)
+				dedupe = workspace.IdentityProposalKey(it.Action, it.SourceEntityID, it.TargetEntityID, it.NewType)
 				tgtArg = it.TargetEntityID
 			case "retype":
 				if !validEntityKind(it.NewType) {
 					continue
 				}
 				payload.NewType = it.NewType
-				dedupe = fmt.Sprintf("retype:%s->%s", it.SourceEntityID, it.NewType)
+				dedupe = workspace.IdentityProposalKey(it.Action, it.SourceEntityID, it.TargetEntityID, it.NewType)
 			default:
 				continue
 			}
@@ -2211,9 +2283,9 @@ func (s *State) SaveLLMOntologyProposals(ctx context.Context, scope memory.Scope
 			tag, err := tx.Exec(ctx, `
 INSERT INTO entity_curation_proposals
   (owner_id, id, dedupe_key, action, source_entity_id, target_entity_id, payload, reason, confidence, origin, state)
-VALUES ($1, $2, $3, $4, $5::uuid, $6::uuid, $7::jsonb, $8, $9, 'llm_curator', 'pending')
+VALUES ($1, $2, $3, $4, $5::uuid, $6::uuid, $7::jsonb, $8, $9, coalesce(nullif($10,''),'llm_curator'), 'pending')
 ON CONFLICT (owner_id, dedupe_key) DO NOTHING`,
-				owner, string(memory.NewID()), dedupe, it.Action, it.SourceEntityID, tgtArg, rawPayload, it.Reason, it.Confidence)
+				owner, string(memory.NewID()), dedupe, it.Action, it.SourceEntityID, tgtArg, rawPayload, it.Reason, it.Confidence, it.Origin)
 			if err != nil {
 				return err
 			}

@@ -94,15 +94,17 @@ type Score struct {
 	Estimated    bool    `json:"estimated,omitempty"`
 }
 
-// Cell is private working state. Reports only contain Score.
+// Cell is private working state. Reports only contain Score and latency.
 type Cell struct {
 	Score
+	LatencyMS           int64 `json:"latency_ms"`
 	Text, Gold, History string
 	Abstain             bool
 	PromptText, Answer  string
 	JEV                 *contextbuilder.JEVTrace `json:",omitempty"`
 }
 type Run struct {
+	TuneIDs           map[string]bool `json:"tune_ids,omitempty"`
 	RecordJEV         bool
 	Reader, Embedding string
 	TopK              int
@@ -190,7 +192,12 @@ func (r *Run) Build(ctx context.Context, qs []Question, arms, models []string, w
 			if err := work.Err(); err != nil {
 				return err
 			}
+			start := time.Now()
 			e, err := recall(work, q, arm)
+			var latency int64
+			if !r.Batch {
+				latency = time.Since(start).Milliseconds()
+			}
 			if err != nil {
 				return fmt.Errorf("question %s %s: %w", q.ID, arm, err)
 			}
@@ -198,7 +205,7 @@ func (r *Run) Build(ctx context.Context, qs []Question, arms, models []string, w
 			for k, m := range models {
 				key, _ := json.Marshal([]string{q.ID, q.History, arm, m, prompt})
 				score := Score{ID: doing.SHA(string(key))[:40], Question: q.ID, Category: q.Category, Arm: arm, Model: m, RetrievalUSD: e.USD, ReaderTokens: e.ReaderTokens, Reviewed: e.JEV != nil}
-				r.Cells[i*width+j*len(models)+k] = Cell{Score: score, Text: q.Text, History: q.History, Gold: q.Gold, Abstain: q.Abstain, PromptText: prompt}
+				r.Cells[i*width+j*len(models)+k] = Cell{Score: score, LatencyMS: latency, Text: q.Text, History: q.History, Gold: q.Gold, Abstain: q.Abstain, PromptText: prompt}
 				if r.RecordJEV {
 					r.Cells[i*width+j*len(models)+k].JEV = e.JEV
 				}
@@ -217,7 +224,11 @@ func (r *Run) Live(ctx context.Context, models *ai.Registry, workers int) error 
 				model = r.Judge
 			}
 			system, input := c.input(judge)
+			start := time.Now()
 			result, err := models.Generate(work, model, system, input)
+			if !judge {
+				c.LatencyMS += time.Since(start).Milliseconds()
+			}
 			if err != nil {
 				return fmt.Errorf("%s completion %s: %w", model, c.ID, err)
 			}

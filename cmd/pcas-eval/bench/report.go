@@ -16,30 +16,33 @@ import (
 )
 
 type Metric struct {
-	Model     string   `json:"model"`
-	Arm       string   `json:"arm"`
-	Category  string   `json:"category"`
-	N         int      `json:"count"`
-	Correct   int      `json:"correct"`
-	Accuracy  float64  `json:"accuracy_pct"`
-	Prompt    float64  `json:"mean_prompt_tokens"`
-	Cost      float64  `json:"usd_per_100"`
-	Reduction *float64 `json:"jev_prompt_reduction_pct,omitempty"`
-	Frontier  bool     `json:"pareto,omitempty"`
+	P95LatencyMS int64    `json:"p95_latency_ms"`
+	Model        string   `json:"model"`
+	Arm          string   `json:"arm"`
+	Category     string   `json:"category"`
+	N            int      `json:"count"`
+	Correct      int      `json:"correct"`
+	Accuracy     float64  `json:"accuracy_pct"`
+	Prompt       float64  `json:"mean_prompt_tokens"`
+	Cost         float64  `json:"usd_per_100"`
+	Reduction    *float64 `json:"jev_prompt_reduction_pct,omitempty"`
+	Frontier     bool     `json:"pareto,omitempty"`
 }
 
 type group struct{ model, arm, category string }
 
 func summarize(cells []Cell) []Metric {
 	groups := map[group]*Metric{}
+	times := map[group][]int64{}
 	var rows []Metric
 	for _, c := range cells {
-		for _, category := range []string{"", c.Category} {
+		for _, category := range slices.Compact([]string{"", c.Category}) {
 			k := group{c.Model, c.Arm, category}
 			if groups[k] == nil {
 				groups[k] = &Metric{Model: c.Model, Arm: c.Arm, Category: category}
 			}
 			m := groups[k]
+			times[k] = append(times[k], c.LatencyMS)
 			m.N++
 			if c.Passed {
 				m.Correct++
@@ -48,7 +51,10 @@ func summarize(cells []Cell) []Metric {
 			m.Cost += c.AnswerUSD + c.RetrievalUSD
 		}
 	}
-	for _, m := range groups {
+	for k, m := range groups {
+		slices.Sort(times[k])
+		// Nearest rank, ceil(0.95*N) minus one for zero-based indexing.
+		m.P95LatencyMS = times[k][m.N-1-m.N/20]
 		m.Prompt /= float64(m.N)
 		m.Cost *= 100 / float64(m.N)
 		m.Accuracy = 100 * float64(m.Correct) / float64(m.N)
@@ -82,43 +88,46 @@ func summarize(cells []Cell) []Metric {
 }
 
 func (r Run) Report(out string) error {
+	questions := map[string]bool{}
+	var untuned []Cell
+	for _, c := range r.Cells {
+		questions[c.Question] = true
+		if len(r.TuneIDs) > 0 && !r.TuneIDs[c.Question] {
+			untuned = append(untuned, c)
+		}
+	}
+	if err := ValidateTuning(r.TuneIDs, questions); err != nil {
+		return err
+	}
 	metrics := summarize(r.Cells)
+	report := map[string]any{"reader": r.Reader, "embedding": r.Embedding, "top_k": r.TopK, "judge": r.Judge, "seed": r.Seed, "batch": r.Batch, "prices": r.Prices, "metrics": metrics, "question_count": len(questions)}
 	var md strings.Builder
 	fmt.Fprintf(&md, "# Memory benchmark\n\nJudge `%s` · seed %d · batch %t\n\n", r.Judge, r.Seed, r.Batch)
 	md.WriteString("Cost includes retrieval, the evidence reader and generation per 100 queries. It excludes ingestion and judging. JEV reduction compares answer prompts with L4 without JEV.\n\n")
 	var buf, log, traces bytes.Buffer
 	w := csv.NewWriter(&buf)
-	headings := []string{"Model", "Arm", "Category", "N", "Correct", "Accuracy (%)", "Mean prompt tokens", "JEV reduction (%)", "USD / 100", "Pareto"}
-	fmt.Fprintf(&md, "| %s |\n|%s\n", strings.Join(headings, " | "), strings.Repeat("---|", len(headings)))
-	if err := w.Write(headings); err != nil {
+	headings := []string{"Model", "Arm", "Category", "N", "Correct", "Accuracy (%)", "Mean prompt tokens", "JEV reduction (%)", "USD / 100", "Pareto", "P95 latency (ms)"}
+	if err := metricTable(&md, w, "All Questions", len(questions), metrics, headings); err != nil {
 		return err
 	}
-	for _, m := range metrics {
-		category := m.Category
-		if category == "" {
-			category = "Overall"
-		}
-		reduction := ""
-		if m.Reduction != nil {
-			reduction = fmt.Sprintf("%.2f", *m.Reduction)
-		}
-		frontier := ""
-		if m.Frontier {
-			frontier = "yes"
-		}
-		fields := []string{m.Model, m.Arm, category, strconv.Itoa(m.N), strconv.Itoa(m.Correct), fmt.Sprintf("%.2f", m.Accuracy), fmt.Sprintf("%.1f", m.Prompt), reduction, fmt.Sprintf("%.8f", m.Cost), frontier}
-		if err := w.Write(fields); err != nil {
+	if len(r.TuneIDs) > 0 {
+		holdout := summarize(untuned)
+		report["holdout"] = map[string]any{"question_count": len(questions) - len(r.TuneIDs), "metrics": holdout}
+		if err := metricTable(&md, nil, "Untuned Holdout Set", len(questions)-len(r.TuneIDs), holdout, headings); err != nil {
 			return err
 		}
-		fmt.Fprintf(&md, "| %s |\n", strings.Join(fields, " | "))
 	}
 	w.Flush()
 	if err := w.Error(); err != nil {
 		return err
 	}
-	scores := make([]Score, len(r.Cells))
+	type timedScore struct {
+		Score
+		LatencyMS int64 `json:"latency_ms"`
+	}
+	scores := make([]timedScore, len(r.Cells))
 	for i, c := range r.Cells {
-		scores[i] = c.Score
+		scores[i] = timedScore{c.Score, c.LatencyMS}
 		if r.RecordJEV && c.JEV != nil && c.Arm == Sieve {
 			// The opt-in covers benchmark histories only. Never claim that an
 			// evaluation was a production turn or an owner-confirmed label.
@@ -128,7 +137,7 @@ func (r Run) Report(out string) error {
 				return err
 			}
 		}
-		if err := json.NewEncoder(&log).Encode(c.Score); err != nil {
+		if err := json.NewEncoder(&log).Encode(scores[i]); err != nil {
 			return err
 		}
 	}
@@ -142,13 +151,14 @@ func (r Run) Report(out string) error {
 		body   []byte
 	}{
 		{".csv", buf.Bytes()}, {".md", []byte(md.String())}, {"_scores.jsonl", log.Bytes()},
-		{"_ablation_ladder.svg", ladder(metrics)}, {"_pareto_cost_accuracy.svg", pareto(metrics)},
+		{"_jev_efficiency.svg", efficiency(metrics, r.Batch)}, {"_ablation_ladder.svg", ladder(metrics)}, {"_pareto_cost_accuracy.svg", pareto(metrics)},
 	} {
 		if err := evalfile.Write(out+file.suffix, file.body); err != nil {
 			return err
 		}
 	}
-	return evalfile.JSON(out+".json", map[string]any{"reader": r.Reader, "embedding": r.Embedding, "top_k": r.TopK, "judge": r.Judge, "seed": r.Seed, "batch": r.Batch, "prices": r.Prices, "metrics": metrics, "scores": scores})
+	report["scores"] = scores
+	return evalfile.JSON(out+".json", report)
 }
 
 func canvas(w, h int, title string) *strings.Builder {
@@ -247,4 +257,87 @@ func pareto(rows []Metric) []byte {
 	}
 	fmt.Fprintf(b, `<polyline points="%s" stroke="#006c6a" stroke-width="3" fill="none"/>%s</svg>`, path.String(), marks.String())
 	return []byte(b.String())
+}
+
+func metricTable(md *strings.Builder, w *csv.Writer, title string, n int, metrics []Metric, headings []string) error {
+	fmt.Fprintf(md, "## %s (%d)\n\n", title, n)
+	fmt.Fprintf(md, "| %s |\n|%s\n", strings.Join(headings, " | "), strings.Repeat("---|", len(headings)))
+	if w != nil {
+		if err := w.Write(headings); err != nil {
+			return err
+		}
+	}
+	for _, m := range metrics {
+		category := m.Category
+		if category == "" {
+			category = "Overall"
+		}
+		reduction := ""
+		if m.Reduction != nil {
+			reduction = fmt.Sprintf("%.2f", *m.Reduction)
+		}
+		frontier := ""
+		if m.Frontier {
+			frontier = "yes"
+		}
+		fields := []string{m.Model, m.Arm, category, strconv.Itoa(m.N), strconv.Itoa(m.Correct), fmt.Sprintf("%.2f", m.Accuracy), fmt.Sprintf("%.1f", m.Prompt), reduction, fmt.Sprintf("%.8f", m.Cost), frontier, strconv.FormatInt(m.P95LatencyMS, 10)}
+		if w != nil {
+			if err := w.Write(fields); err != nil {
+				return err
+			}
+		}
+		fmt.Fprintf(md, "| %s |\n", strings.Join(fields, " | "))
+	}
+
+	md.WriteByte('\n')
+	return nil
+}
+
+// Each column uses one scale across all models. Missing arms have no bars.
+func efficiency(rows []Metric, batch bool) []byte {
+	pairs := map[string]map[string]Metric{}
+	limits := [3]float64{1, 1, 100}
+	for _, m := range rows {
+		if m.Category != "" || (m.Arm != Current && m.Arm != Sieve) {
+			continue
+		}
+		if pairs[m.Model] == nil {
+			pairs[m.Model] = map[string]Metric{}
+		}
+		pairs[m.Model][m.Arm] = m
+		limits[0] = max(limits[0], m.Prompt)
+		limits[1] = max(limits[1], float64(m.P95LatencyMS))
+	}
+	b := canvas(1120, max(180, 124+116*len(pairs)), "JEV efficiency · L4 current state")
+	note := "Latency includes recall, evidence review and answer generation."
+	if batch {
+		note = "Batch latency is unavailable. Zero indicates an unmeasured value."
+	}
+	if len(pairs) == 0 {
+		note = "No L4 arms in this run."
+	}
+	fmt.Fprintf(b, `<text x="32" y="75">%s</text>`, note)
+	for i, title := range []string{"Mean Prompt Tokens", "P95 Latency (ms)", "Accuracy (%)"} {
+		fmt.Fprintf(b, `<text x="%d" y="110" font-weight="bold">%s</text>`, 165+i*315, title)
+	}
+	for i, model := range slices.Sorted(maps.Keys(pairs)) {
+		y := 145 + i*116
+		fmt.Fprintf(b, `<rect x="20" y="%d" width="1080" height="106" rx="8" fill="#f2f6fa"/><text x="32" y="%d" font-weight="bold">%s</text>`, y-23, y, html.EscapeString(model))
+		for j, arm := range []string{Current, Sieve} {
+			m, ok := pairs[model][arm]
+			if !ok {
+				continue
+			}
+			row := y + 31 + j*31
+			color := []string{"#526984", "#00776d"}[j]
+			fmt.Fprintf(b, `<g fill="%s"><title>%s</title><text x="32" y="%d">JEV %s</text>`, color, arm, row, []string{"Off", "On"}[j])
+			labels := []string{fmt.Sprintf("%.1f", m.Prompt), strconv.FormatInt(m.P95LatencyMS, 10), fmt.Sprintf("%.1f%%", m.Accuracy)}
+			for k, value := range []float64{m.Prompt, float64(m.P95LatencyMS), m.Accuracy} {
+				x := 165 + k*315
+				fmt.Fprintf(b, `<rect x="%d" y="%d" width="%.2f" height="16" rx="3"/><text x="%d" y="%d" text-anchor="end">%s</text>`, x, row-14, 202*value/limits[k], x+284, row, labels[k])
+			}
+			b.WriteString("</g>")
+		}
+	}
+	return []byte(b.String() + "</svg>")
 }

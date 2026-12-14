@@ -139,6 +139,10 @@ func (a *Application) AuditOntologyWithAI(ctx context.Context, scope memory.Scop
 	return workspace.RunOntologyAIAudit(ctx, scope, a.Store.Store, workspace.NewGatewayOntologyModels(a.Models, Gateway(a.Store)))
 }
 
+func (a *Application) SweepOntologyUnknowns(ctx context.Context, scope memory.Scope, opts workspace.OntologyUnknownSweepOptions) (workspace.OntologyUnknownSweepResult, error) {
+	return workspace.RunOntologyUnknownSweep(ctx, scope, a.Store.Store, workspace.NewGatewayOntologyModels(a.Models, Gateway(a.Store)), opts)
+}
+
 // WeaveGraph runs one interactive AI graph-weaving batch (plus deterministic selector sync)
 // through the configured model gateway & router.
 func (a *Application) WeaveGraph(ctx context.Context, scope memory.Scope, focusKey string) (graphintel.WeaveApplySummary, error) {
@@ -185,6 +189,10 @@ func (w Workspace) Execute(ctx context.Context, scope memory.Scope, in workspace
 // AuditOntologyWithAI forwards the AI-assisted ontology audit to the application.
 func (w Workspace) AuditOntologyWithAI(ctx context.Context, scope memory.Scope) (workspace.OntologyAIAuditResult, error) {
 	return w.application.AuditOntologyWithAI(ctx, scope)
+}
+
+func (w Workspace) SweepOntologyUnknowns(ctx context.Context, scope memory.Scope, opts workspace.OntologyUnknownSweepOptions) (workspace.OntologyUnknownSweepResult, error) {
+	return w.application.SweepOntologyUnknowns(ctx, scope, opts)
 }
 
 // WeaveGraph forwards interactive AI graph weaving to the application.

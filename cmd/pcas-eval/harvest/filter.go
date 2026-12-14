@@ -92,8 +92,13 @@ func (t Trace) eligible() bool {
 		}
 	}
 	source := false
+	for _, id := range t.Exclusions {
+		if clean(id) != "" && (clean(id) == clean(t.Turn) || clean(id) == clean(t.Session) || clean(id) == clean(t.Conversation)) {
+			return false
+		}
+	}
 	for _, ref := range t.Lineage {
-		if ref.Excluded || ref.Stale || clean(ref.ID) == "" || clean(ref.Connector) == "x" || clean(ref.Role) == "x_reference" || strings.HasPrefix(clean(ref.ID), "desk_smoke_") {
+		if ref.Excluded || ref.Stale || clean(ref.ID) == "" || clean(ref.Connector) == "x" || clean(ref.Connector) == "x_twitter" || clean(ref.Role) == "x_reference" || strings.HasPrefix(clean(ref.ID), "desk_smoke_") {
 			return false
 		}
 		for _, id := range t.Exclusions {
@@ -237,7 +242,7 @@ func Filter(t Trace, tracks []string, passed map[string]bool) []Sample {
 			s, ok = sieve(*t.Prompt.JEV)
 		case track == JEV && t.Function == "secretary" && t.Stage == "answer" && t.Prompt.JEV != nil && (passed == nil || passed[t.Turn]):
 			s, ok = sieve(*t.Prompt.JEV)
-		case track == Tools && t.Function == "secretary" && t.Stage == "answer":
+		case track == Tools && (t.Function == "secretary" || t.Function == "deputy") && t.Stage == "answer":
 			s, ok = route(t)
 		case track == Extract && t.Function == "extraction":
 			s, ok = extract(t)

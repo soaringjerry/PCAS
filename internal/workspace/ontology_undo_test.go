@@ -167,3 +167,70 @@ func TestOntologyBatchUndoRestoresSourceIdentitiesAndEveryLink(t *testing.T) {
 		t.Fatalf("before=%s\nafter=%s", before, after)
 	}
 }
+
+func TestUnknownSweepPreviewDoesNotSeedAndUndoRestoresTypedTwin(t *testing.T) {
+	ctx, s := t.Context(), ontologyStore(t)
+	owner, org, twin, place := memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID()
+	scope := memory.Scope{OwnerID: owner, PrincipalID: "owner", IsOwner: true}
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		for _, e := range []struct {
+			id         memory.ID
+			kind, name string
+		}{
+			{org, "organization", "艾克米"}, {twin, "unknown", "acme LLC"}, {place, "unknown", "海淀区"},
+		} {
+			if err := claimstore.CreateRecord(ctx, tx, owner, e.id, memory.EntityKind, "user"); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO entities(owner_id,id) VALUES ($1,$2)`, owner, e.id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(ctx, `INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES($1,$2,1,$3,$4)`, owner, e.id, e.kind, e.name); err != nil {
+				return err
+			}
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO aliases VALUES($1,$2,1,'ACME Inc.')`, owner, org)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := workspace.OntologyUnknownSweepOptions{DryRun: true, AutoApply: true}
+	preview, err := workspace.RunOntologyUnknownSweep(ctx, scope, s, nil, opts)
+	if err != nil || preview.ScannedUnknowns != 2 || preview.RemainingUnknowns != 2 || preview.ProposedRetypes != 1 || preview.ProposedMerges != 1 || len(preview.Report.Pending) != 0 || len(preview.Report.Applied) != 0 {
+		t.Fatal(preview, err)
+	}
+	// A scan in another window can leave a pending proposal that predates
+	// a manual correction. The original type must still match at apply time.
+	audit, err := s.AuditOntology(ctx, scope, true)
+	if err != nil || len(audit.Pending) != 2 || audit.Metrics.UnknownEntities != 2 {
+		t.Fatal(audit, err)
+	}
+	change, err := s.RetypeEntity(ctx, scope, string(place), workspace.EntityRetypeRequest{EntityType: "topic"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.ApplyOntologyProposal(ctx, scope, audit.Pending[0].ID); !errors.Is(err, memory.ErrConflict) {
+		t.Fatal("stale proposal", err)
+	}
+	if _, err = s.UndoOntologyProposal(ctx, scope, change.ID); err != nil {
+		t.Fatal(err)
+	}
+	opts.DryRun = false
+	got, err := workspace.RunOntologyUnknownSweep(ctx, scope, s, nil, opts)
+	if err != nil || got.AutoApplied != 2 || got.RemainingUnknowns != 0 || len(got.AppliedProposalIDs) != 2 || len(got.Report.Applied) != 2 || len(got.Report.Pending) != 0 {
+		t.Fatal(got, err)
+	}
+	if got.Report.Applied[0].TargetEntityID != string(org) || got.Report.Applied[1].SourceKind != "place" {
+		t.Fatal(got.Report)
+	}
+	for i := len(got.AppliedProposalIDs) - 1; i >= 0; i-- {
+		if _, err := s.UndoOntologyProposal(ctx, scope, got.AppliedProposalIDs[i]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	replay, err := workspace.RunOntologyUnknownSweep(ctx, scope, s, nil, opts)
+	if err != nil || replay.AutoApplied != 0 || replay.ProposedMerges != 0 || replay.ProposedRetypes != 0 || replay.RemainingUnknowns != 2 || len(replay.Report.Applied) != 0 || len(replay.Report.Pending) != 0 {
+		t.Fatal(replay, err)
+	}
+}

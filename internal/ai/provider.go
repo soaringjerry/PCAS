@@ -119,10 +119,12 @@ func (p *Provider) UnmarshalJSON(data []byte) error {
 }
 
 type Configuration struct {
-	Providers     []Provider `json:"providers"`
-	Extraction    string     `json:"extraction_provider"`
-	Embedding     string     `json:"embedding_provider"`
-	Transcription string     `json:"transcription_provider"`
+	JEVShadowProvider string     `json:"jevShadowProvider,omitempty"`
+	JEVCanaryPercent  int        `json:"jevCanaryPercent,omitempty"`
+	Providers         []Provider `json:"providers"`
+	Extraction        string     `json:"extraction_provider"`
+	Embedding         string     `json:"embedding_provider"`
+	Transcription     string     `json:"transcription_provider"`
 }
 type Result struct {
 	DurationMS        *int64 // nil means no invocation was made or duration is unknown.
@@ -212,6 +214,9 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 		default:
 			return nil, fmt.Errorf("unsupported provider protocol %q", p.Protocol)
 		}
+	}
+	if err := r.validateJEV(); err != nil {
+		return nil, err
 	}
 	if codex != nil && !seen["chatgpt"] {
 		r.Config.Providers = append(r.Config.Providers, Provider{ID: "chatgpt", Name: "ChatGPT · Codex 登录", Protocol: "codex", Model: "gpt-6.1-sol", MaxOutput: 4096})

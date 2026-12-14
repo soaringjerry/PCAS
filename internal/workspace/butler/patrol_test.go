@@ -32,15 +32,64 @@ func TestPatrolSeparatesBillsFromHumanInquiries(t *testing.T) {
 }
 
 type patrolFixture struct {
-	owners []memory.ID
-	read   []memory.ID
-	queued []memory.ID
-	c      Candidate
-	result *Action
+	owners   []memory.ID
+	read     []memory.ID
+	queued   []memory.ID
+	outcomes []SenderOutcome
+	c        Candidate
+	result   *Action
 }
 
 func (f *patrolFixture) ButlerOwners(context.Context) ([]memory.ID, error) {
 	return f.owners, nil
+}
+
+func (f *patrolFixture) ButlerSenderOutcomes(context.Context, memory.ID, int) ([]SenderOutcome, error) {
+	return f.outcomes, nil
+}
+
+func TestPatrolMutesOnlyRoutineMailAfterConsecutiveIgnores(t *testing.T) {
+	sc := memory.Scope{OwnerID: memory.NewID(), PrincipalID: "owner", IsOwner: true}
+	mail := Candidate{Subject: "Please confirm", Headers: connectors.MailHeaders{From: "Sales <sales@example.org>"}}
+	bill := Candidate{Subject: "Domain renewal", Headers: mail.Headers}
+	deadline := bill
+	due := time.Now().Add(time.Hour)
+	deadline.DeadlineID, deadline.Due = string(memory.NewID()), &due
+	first := SenderOutcome{"SALES@example.org", Ignored}
+	second := SenderOutcome{"Sales team <sales@Example.org>", Ignored}
+	third := SenderOutcome{"sales@example.org", Ignored}
+	other := SenderOutcome{"other@example.org", Sent}
+	ignored := []SenderOutcome{first, second, other, third}
+	for _, tc := range []struct {
+		name    string
+		input   Candidate
+		history []SenderOutcome
+		want    int
+	}{
+		{"two ignores", mail, ignored[:2], 1},
+		{"reply with changed display name", mail, ignored, 0},
+		{"mail-only bill", bill, ignored, 0},
+		{"tracked deadline", deadline, ignored, 1},
+		{"older import", Candidate{Subject: mail.Subject, Text: "主题：询问\n发件人：Sales@example.org\n\n请回复"}, ignored, 0},
+		{"unparseable sender", Candidate{Subject: bill.Subject, Headers: connectors.MailHeaders{From: "Unknown"}}, []SenderOutcome{{"Unknown", Ignored}, {"Unknown", Ignored}, {"Unknown", Ignored}}, 1},
+		{"interrupted streak", mail, []SenderOutcome{first, second, {first.From, Approved}, third}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := Patrol{Store: &patrolFixture{c: tc.input, outcomes: tc.history}, Now: time.Now}
+			if n, err := p.Schedule(context.Background(), sc); err != nil || n != tc.want {
+				t.Fatalf("queued %d, want %d, err = %v", n, tc.want, err)
+			}
+		})
+	}
+	for _, state := range []string{Sent, Approved, "done", "todo", Awaiting, Draft} {
+		t.Run("reset by "+state, func(t *testing.T) {
+			history := append(slices.Clone(ignored), SenderOutcome{first.From, state})
+			p := Patrol{Store: &patrolFixture{c: mail, outcomes: history}, Now: time.Now}
+			if n, err := p.Schedule(context.Background(), sc); err != nil || n != 1 {
+				t.Fatalf("queued %d, want 1, err = %v", n, err)
+			}
+		})
+	}
 }
 
 func (f *patrolFixture) ButlerInputs(_ context.Context, owner memory.ID, _, _, _ time.Time, _ memory.ID) ([]Candidate, error) {

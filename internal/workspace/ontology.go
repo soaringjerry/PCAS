@@ -34,6 +34,7 @@ type OntologyHealthMetrics struct {
 	HierarchyLinks      int `json:"hierarchyLinks"`
 	CrossTypeDuplicates int `json:"crossTypeDuplicates"`
 	GenericLabels       int `json:"genericLabels"`
+	UnknownEntities     int `json:"unknownEntities"`
 	HiddenEntities      int `json:"hiddenEntities"`
 }
 
@@ -47,13 +48,15 @@ type SplitTargetPreview struct {
 }
 
 type OntologyProposalPayload struct {
-	RelationType   string               `json:"relationType,omitempty"`
-	NewType        string               `json:"newType,omitempty"`
-	Hidden         *bool                `json:"hidden,omitempty"`
-	SplitTargets   []SplitTargetPreview `json:"splitTargets,omitempty"`
-	UnmatchedCount int                  `json:"unmatchedCount,omitempty"`
-	SharedConvs    int                  `json:"sharedConvs,omitempty"`
-	TotalConvs     int                  `json:"totalConvs,omitempty"`
+	ExpectedSourceKind string               `json:"expectedSourceKind,omitempty"`
+	ExpectedTargetKind string               `json:"expectedTargetKind,omitempty"`
+	RelationType       string               `json:"relationType,omitempty"`
+	NewType            string               `json:"newType,omitempty"`
+	Hidden             *bool                `json:"hidden,omitempty"`
+	SplitTargets       []SplitTargetPreview `json:"splitTargets,omitempty"`
+	UnmatchedCount     int                  `json:"unmatchedCount,omitempty"`
+	SharedConvs        int                  `json:"sharedConvs,omitempty"`
+	TotalConvs         int                  `json:"totalConvs,omitempty"`
 }
 
 type OntologyProposal struct {

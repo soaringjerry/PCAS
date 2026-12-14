@@ -17,6 +17,9 @@ type rememberStore struct {
 	quoted     *Quoted
 	prior      *memory.Ref
 	sourceSeen bool
+	lookupName string
+	matches    []memory.ID
+	lookupErr  error
 	log        []string
 	subject    memory.ID
 	confirmed  string
@@ -60,6 +63,10 @@ func (s *rememberStore) Reassert(context.Context, memory.Ref, Statement, int, in
 func (s *rememberStore) Self(context.Context) (memory.ID, error) { return "self", nil }
 func (s *rememberStore) Entity(_ context.Context, kind, name string) (memory.ID, error) {
 	return memory.ID(kind + ":" + name), nil
+}
+func (s *rememberStore) TypedEntities(_ context.Context, name string) ([]memory.ID, error) {
+	s.lookupName = name
+	return s.matches, s.lookupErr
 }
 func (s *rememberStore) SourceEntity(_ context.Context, name string, _ memory.ID) (memory.ID, bool, error) {
 	return memory.ID("seen:" + name), s.sourceSeen, nil
@@ -176,5 +183,40 @@ func TestTheOwnersOwnMemoryKeepsTheirWords(t *testing.T) {
 	remember(t, s, in)
 	if s.confirmed != ConfirmedTitle {
 		t.Fatalf("confirmed = %q", s.confirmed)
+	}
+}
+
+func TestUntypedSubjectPrefersOnlyOneActiveIdentityAcrossSources(t *testing.T) {
+	for _, tc := range []struct {
+		matches []memory.ID
+		seen    bool
+		want    memory.ID
+	}{
+		{[]memory.ID{"company"}, true, "company"},
+		{[]memory.ID{"company"}, false, "company"},
+		{[]memory.ID{"company", "person"}, true, "seen: GoDaddy "},
+		{[]memory.ID{"company", "anotherCompany"}, false, "new: GoDaddy "},
+		{nil, false, "new: GoDaddy "},
+	} {
+		s := &rememberStore{sourceSeen: tc.seen, matches: tc.matches}
+		in := statement()
+		in.Structured, in.Subject = true, " GoDaddy "
+		id, err := subjectOf(t.Context(), s, in)
+		if err != nil || id != tc.want || s.lookupName != "GoDaddy" {
+			t.Fatalf("matches %v: id=%q lookup=%q err=%v", tc.matches, id, s.lookupName, err)
+		}
+	}
+}
+
+func TestSpeakerAndPlaceholderSubjectsStayLocalAndLookupErrorsStopCreation(t *testing.T) {
+	s := &rememberStore{lookupErr: memory.ErrConflict}
+	for _, name := range []string{"", "  ", "未解析主体", " 我 ", "用户本人", "我们", "那位同事", "他", "SELF", "they", "AI 或工具（非用户）"} {
+		id, err := subjectOf(t.Context(), s, Statement{Subject: name})
+		if err != nil || id != memory.ID("new:"+name) {
+			t.Fatalf("%q: id=%q err=%v", name, id, err)
+		}
+	}
+	if id, err := subjectOf(t.Context(), s, Statement{Subject: "Speechmatics"}); id != "" || !errors.Is(err, memory.ErrConflict) {
+		t.Fatalf("lookup failed: id=%q err=%v", id, err)
 	}
 }

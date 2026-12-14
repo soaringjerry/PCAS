@@ -29,11 +29,13 @@ func hideUUIDs(s string) string {
 type Session struct {
 	cfg SessionConfig
 
-	mu           sync.Mutex
-	memByID      map[string]string
-	srcByKey     map[string]string
-	consultCount int
-	findings     []string
+	mu                sync.Mutex
+	memByID           map[string]string
+	srcByKey          map[string]string
+	consultCount      int
+	findings          []string
+	archiveGeneration uint64
+	emptyArchives     []map[string]bool
 }
 
 // NewSession constructs a thread-safe tool execution session for one turn/run.
@@ -64,6 +66,56 @@ func NewSession(cfg SessionConfig) *Session {
 		memByID:  memByID,
 		srcByKey: srcByKey,
 	}
+}
+
+// Use the local scan's literal OR terms. A different order or a subset is
+// covered, but a new order number, synonym or broader substring may find data.
+func archiveTerms(query string) []string {
+	var terms []string
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		if word == "or" || word == "and" {
+			continue
+		}
+		if strings.Contains(word, ":") {
+			return nil // operators do not have identical meanings across tools
+		}
+		if word = strings.Trim(word, `"'()`); word != "" {
+			terms = append(terms, word)
+		}
+	}
+	return terms
+}
+
+func (s *Session) recordEmptyArchive(queries []string, generation uint64) {
+	terms := archiveTerms(strings.Join(queries, " "))
+	// ScanSourcesForAgent examines at most eight literal terms.
+	if len(terms) == 0 || len(terms) > 8 {
+		return
+	}
+	covered := make(map[string]bool, len(terms))
+	for _, term := range terms {
+		covered[term] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation == s.archiveGeneration {
+		s.emptyArchives = append(s.emptyArchives, covered)
+	}
+}
+
+func (s *Session) archiveAlreadyEmpty(query string) bool {
+	terms := archiveTerms(query)
+	if len(terms) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, covered := range s.emptyArchives {
+		if !slices.ContainsFunc(terms, func(term string) bool { return !covered[term] }) {
+			return true
+		}
+	}
+	return false
 }
 
 // Execute dispatches one tool call to the corresponding named team specialist.

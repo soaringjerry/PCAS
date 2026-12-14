@@ -234,7 +234,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		},
 		{
 			Name:        "butler_check_context",
-			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号以及当前活跃的主动建议。",
+			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号、当前活跃的主动建议，以及系统今日/近7天模型调用花费与近期单轮对话成本概览。",
 			Parameters: withReasonParam(map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},

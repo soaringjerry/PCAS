@@ -420,6 +420,7 @@ func (s *Server) handleEmailImport(w http.ResponseWriter, r *http.Request, scope
 				parsed.Subject = "(未命名邮件)"
 			}
 			rec = connectors.Record{
+				Mail:        &connectors.MailHeaders{From: parsed.From},
 				ID:          "email:" + parsed.MessageID,
 				Title:       parsed.Subject,
 				Text:        fmt.Sprintf("主题：%s\n发件人：%s\n时间：%s\n\n%s", parsed.Subject, parsed.From, parsed.Date.Format(time.RFC3339), parsed.BodyText),

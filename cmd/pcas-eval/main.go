@@ -1,4 +1,4 @@
-// pcas-eval is an independent, synthetic-only evaluation driver. No product
+// pcas-eval is an independent evaluation driver. No product
 // strategy or gold answer is added to production code.
 package main
 
@@ -82,6 +82,14 @@ func envFloatAny(keys ...string) (float64, error) {
 	return 0, nil
 }
 func run() error {
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "benchmark":
+			return runBenchmark(os.Args[2:])
+		case "harvest":
+			return runHarvest(os.Args[2:])
+		}
+	}
 	if args, ok := doingFreezeArgs(os.Args[1:]); ok {
 		return runDoingFreeze(args)
 	}

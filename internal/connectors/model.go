@@ -8,19 +8,20 @@ import (
 )
 
 type Record struct {
-	ID                 string     `json:"id"`
-	Version            string     `json:"version"`
-	Title              string     `json:"title"`
-	Text               string     `json:"text"`
-	MediaType          string     `json:"media_type,omitempty"`
-	ExpressedAt        *time.Time `json:"expressed_at,omitempty"`
-	ConversationID     string     `json:"conversation_id,omitempty"`
-	ParentID           string     `json:"parent_id,omitempty"`
-	Role               string     `json:"role,omitempty"`
-	Branch             string     `json:"branch,omitempty"`
-	EpisodeKey         string     `json:"episode_key,omitempty"`
-	EpisodeTitle       string     `json:"episode_title,omitempty"`
-	MissingAttachments []string   `json:"missing_attachments,omitempty"`
+	Mail               *MailHeaders `json:"mail,omitempty"`
+	ID                 string       `json:"id"`
+	Version            string       `json:"version"`
+	Title              string       `json:"title"`
+	Text               string       `json:"text"`
+	MediaType          string       `json:"media_type,omitempty"`
+	ExpressedAt        *time.Time   `json:"expressed_at,omitempty"`
+	ConversationID     string       `json:"conversation_id,omitempty"`
+	ParentID           string       `json:"parent_id,omitempty"`
+	Role               string       `json:"role,omitempty"`
+	Branch             string       `json:"branch,omitempty"`
+	EpisodeKey         string       `json:"episode_key,omitempty"`
+	EpisodeTitle       string       `json:"episode_title,omitempty"`
+	MissingAttachments []string     `json:"missing_attachments,omitempty"`
 }
 type Batch struct {
 	Records    []Record `json:"records"`

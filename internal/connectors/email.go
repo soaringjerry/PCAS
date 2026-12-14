@@ -26,6 +26,21 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
+// MailHeaders preserves transport identities separately from untrusted body text.
+type MailHeaders struct {
+	From       string `json:"from"`
+	MessageID  string `json:"messageId"`
+	References string `json:"references"`
+	Bulk       bool   `json:"bulk"`
+	Sent       bool   `json:"sent"`
+}
+
+func mailHeaders(get func(string) string) *MailHeaders {
+	precedence := strings.ToLower(get("Precedence"))
+	return &MailHeaders{From: get("From"), MessageID: get("Message-ID"), References: get("References"),
+		Bulk: get("List-ID") != "" || get("List-Unsubscribe") != "" || precedence == "bulk" || precedence == "list" || precedence == "junk"}
+}
+
 // ParsedEmail is a structured representation of an RFC 5322 email message.
 type ParsedEmail struct {
 	MessageID   string    `json:"messageId"`
@@ -119,6 +134,7 @@ func ParseEmail(data []byte) (ParsedEmail, Record, error) {
 		gaps = append(gaps, fmt.Sprintf("邮件附件《%s》尚未自动下载解析", att))
 	}
 	rec := Record{
+		Mail:               mailHeaders(msg.Header.Get),
 		ID:                 "email:" + parsed.MessageID,
 		Title:              parsed.Subject,
 		Text:               formatted.String(),

@@ -22,6 +22,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -59,6 +60,7 @@ type queuedTurn struct {
 }
 
 type poller struct {
+	review         butler.Review
 	settings       notify.Settings
 	store          store
 	models         transcriber
@@ -80,7 +82,7 @@ type poller struct {
 
 // Run is started only by serve. The supervisor cancels in-flight polling and
 // handling on credential changes; one session at a time owns getUpdates.
-func Run(ctx context.Context, s store, models transcriber, settings notify.Settings, owner memory.ID, logger *slog.Logger) {
+func Run(ctx context.Context, s store, models transcriber, settings notify.Settings, owner memory.ID, logger *slog.Logger, reviews ...butler.Review) {
 	p := &poller{
 		settings:       settings,
 		store:          s,
@@ -94,6 +96,9 @@ func Run(ctx context.Context, s store, models transcriber, settings notify.Setti
 		bubbleDelay:    220 * time.Millisecond,
 		asyncTurns:     true,
 		logger:         logger,
+	}
+	if len(reviews) > 0 {
+		p.review = reviews[0]
 	}
 	p.run(ctx)
 }
@@ -252,6 +257,9 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 		if err := p.api.setMyCommands(ctx, token, superBotCommands); err == nil {
 			p.menuSynced = true
 		}
+	}
+	if err := p.pendingButler(ctx, c); err != nil && p.logger != nil {
+		p.logger.Warn("Butler card delivery pending")
 	}
 	var updates []update
 	if err = p.api.call(ctx, token, "getUpdates", map[string]any{"offset": c.TelegramOffset, "timeout": 30, "limit": 100, "allowed_updates": []string{"message", "callback_query"}}, &updates); err != nil {
@@ -480,7 +488,7 @@ func isCoalescablePlainText(m *message, chatID string) bool {
 	if !authorized(m, chatID) {
 		return false
 	}
-	if m.Voice != nil || m.Audio != nil || m.Document != nil || len(m.Photo) > 0 || m.Location != nil {
+	if (m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.Text, editRequest)) || m.Voice != nil || m.Audio != nil || m.Document != nil || len(m.Photo) > 0 || m.Location != nil {
 		return false
 	}
 	trimmed := strings.TrimSpace(m.Text)
@@ -535,6 +543,9 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		if !authorized(q.Message, c.TelegramChatID) || strconv.FormatInt(q.From.ID, 10) != c.TelegramChatID {
 			return nil
 		}
+		if strings.HasPrefix(q.Data, "ba:") {
+			return p.butlerCallback(ctx, c, q)
+		}
 		if handled, err := p.handleActionCallback(ctx, c, q); handled {
 			return err
 		}
@@ -543,6 +554,9 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 	m := u.Message
 	if !authorized(m, c.TelegramChatID) {
 		return nil
+	}
+	if p.review.Store != nil && m.ReplyTo != nil && strings.HasPrefix(m.ReplyTo.Text, editRequest) {
+		return p.butlerEdit(ctx, c, m)
 	}
 	if handled, err := p.handleCommand(ctx, c, m); handled {
 		return err

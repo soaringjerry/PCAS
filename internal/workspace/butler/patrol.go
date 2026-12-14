@@ -1,0 +1,256 @@
+package butler
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/mail"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/soaringjerry/PCAS/internal/connectors"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/prompts"
+	"github.com/soaringjerry/PCAS/internal/worker"
+)
+
+const (
+	Stage       = "memory.butler"
+	HourlyCalls = 10
+	Interval    = 30 * time.Minute
+	Window      = 14 * 24 * time.Hour
+)
+
+type Candidate struct {
+	Ref                                              memory.Ref
+	SourceID                                         string
+	SourceVersion                                    int
+	DeadlineID, Subject, Text, Account, Conversation string
+	Headers                                          connectors.MailHeaders
+	Due                                              *time.Time
+}
+
+type PatrolStore interface {
+	ReadRewrite(context.Context, worker.Job, string) (Action, error)
+	FinishRewrite(context.Context, worker.Job, Key, Action) error
+	ButlerInputs(context.Context, memory.ID, time.Time, time.Time, time.Time, memory.ID) ([]Candidate, error)
+	QueueButler(context.Context, memory.ID, []Candidate) (int, error)
+	FinishButler(context.Context, worker.Job, *Action) error
+}
+
+type Generator interface {
+	GenerateForJob(context.Context, worker.Job, string, prompts.Definition, string, json.RawMessage, []memory.Ref) (json.RawMessage, string, error)
+}
+
+type Patrol struct {
+	Store     PatrolStore
+	Generator Generator
+	Now       func() time.Time
+}
+
+var (
+	billSignal = regexp.MustCompile(`(?i)\b(bill(ing)?|invoices?|renew(al|s|ing)?|subscriptions?|expiry|expir(es?|ed|ing|ation)|quotas?|domain renewal|certificate renewal|usage alert|low balance|payment due|auto-renew|credits? (low|remaining)|usage limit)\b|续费|到期|过期|账单|扣款|配额|额度|欠费|订阅|发票`)
+	inquiry    = regexp.MustCompile(`(?i)\?|？|\b(please|request|proposal|contract|partnership|partner|collaboration|quotation|quote|inquiries|inquiry|follow[ -]?up|confirm|feedback|urgent|approval|action required|meeting)\b|合作|确认|请|咨询|跟进|合同|报价|回复`)
+	automated  = regexp.MustCompile(`(?i)no[ ._-]?reply|do[ ._-]?not[ ._-]?reply|mailer-daemon|notifications?@|newsletter|digest@|marketing@|unsubscribe|manage preferences|view in browser|退订|取消订阅`)
+	msgID      = regexp.MustCompile(`^<[^<>\s@]+@[^<>\s@]+>$`)
+)
+
+func (c Candidate) StageName() string {
+	if c.Due != nil {
+		return fmt.Sprintf("%s:%s:%d", Stage, c.DeadlineID, c.Due.Unix())
+	}
+	return Stage + ":mail"
+}
+
+func (c Candidate) classify() (Action, bool) {
+	a := Action{SourceID: c.SourceID, SourceVersion: c.SourceVersion, DeadlineID: c.DeadlineID, Subject: strings.Join(strings.Fields(c.Subject), " "), Due: c.Due, AccountEmail: c.Account, From: c.Headers.From}
+	if a.Subject == "" || c.Headers.Sent {
+		return Action{}, false
+	}
+	if r := []rune(a.Subject); len(r) > 400 {
+		a.Subject = string(r[:400])
+	}
+	a.DedupKey = "mail:" + c.SourceID
+	if c.DeadlineID != "" {
+		if c.Due == nil || !billSignal.MatchString(c.Subject+" "+c.Text) {
+			return Action{}, false
+		}
+		a.Kind = Bill
+		a.DedupKey = c.StageName()
+		return a, true
+	}
+	// Older imports have a canonical envelope followed by a blank line.
+	if a.From == "" && strings.HasPrefix(c.Text, "主题：") {
+		header, _, _ := strings.Cut(c.Text, "\n\n")
+		for _, line := range strings.Split(header, "\n") {
+			if value, ok := strings.CutPrefix(line, "发件人："); ok {
+				a.From = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
+	addr, err := mail.ParseAddress(a.From)
+	if err == nil && strings.EqualFold(addr.Address, c.Account) {
+		return Action{}, false
+	}
+	bulk := c.Headers.Bulk || automated.MatchString(a.From+" "+c.Subject+" "+c.Text)
+	text := a.Subject + " " + c.Text
+	billing := billSignal.MatchString(text)
+	if billing && (bulk || err != nil || !inquiry.MatchString(text)) {
+		a.Kind = Bill
+		return a, true
+	}
+	if bulk || err != nil || !inquiry.MatchString(text) || len(addr.Address) > 254 {
+		return Action{}, false
+	}
+	a.Kind = Email
+	a.Recipient = addr.Address
+	if _, id, ok := strings.Cut(c.Conversation, "gmail-thread:"); ok {
+		a.ThreadID = id
+	}
+	if len(c.Headers.MessageID) <= 900 && msgID.MatchString(c.Headers.MessageID) {
+		a.InReplyTo = c.Headers.MessageID
+		for _, id := range strings.Fields(c.Headers.References) {
+			if msgID.MatchString(id) && id != a.InReplyTo && len(a.References)+len(id)+len(a.InReplyTo) < 960 {
+				a.References = strings.TrimSpace(a.References + " " + id)
+			}
+		}
+	}
+	return a, true
+}
+
+func (p Patrol) inputs(ctx context.Context, owner, id memory.ID) ([]Candidate, error) {
+	now := p.Now()
+	return p.Store.ButlerInputs(ctx, owner, now.Add(-Window), now, now.Add(Window), id)
+}
+
+func (p Patrol) Schedule(ctx context.Context, scope memory.Scope) (int, error) {
+	if !scope.IsOwner || !scope.Valid() {
+		return 0, memory.ErrForbidden
+	}
+	inputs, err := p.inputs(ctx, scope.OwnerID, "")
+	if err != nil {
+		return 0, err
+	}
+	selected := []Candidate{}
+	seen := map[string]bool{}
+	for _, c := range inputs {
+		if _, ok := c.classify(); !ok {
+			continue
+		}
+		if c.SourceID != "" && seen[c.SourceID] {
+			continue
+		}
+		seen[c.SourceID] = true
+		selected = append(selected, c)
+	}
+	return p.Store.QueueButler(ctx, scope.OwnerID, selected)
+}
+
+type proposal struct {
+	Relevant  *bool  `json:"relevant"`
+	Rationale string `json:"rationale"`
+	Draft     string `json:"draftBody"`
+	Due       string `json:"expiresOrDueAt"`
+}
+
+func (p Patrol) Process(ctx context.Context, job worker.Job) error {
+	if id, ok := strings.CutPrefix(job.Stage, Stage+":rewrite:"); ok {
+		return p.rewrite(ctx, job, id)
+	}
+	inputs, err := p.inputs(ctx, job.OwnerID, job.Record.ID)
+	if err != nil {
+		return err
+	}
+	for _, c := range inputs {
+		if c.Ref != job.Record || c.StageName() != job.Stage {
+			continue
+		}
+		a, ok := c.classify()
+		if !ok {
+			break
+		}
+		refs := []memory.Ref{c.Ref}
+		if c.SourceID != "" && c.SourceID != string(c.Ref.ID) {
+			refs = append(refs, memory.Ref{ID: memory.ID(c.SourceID), Kind: memory.SourceKind, Version: c.SourceVersion})
+		}
+		now := p.Now().UTC()
+		body := []rune(c.Text)
+		n := min(len(body), 3000)
+		input, err := json.Marshal(map[string]any{"kind": a.Kind, "subject": a.Subject, "sender": a.From, "text": string(body[:n]), "omitted": len(body) - n, "due": a.Due, "now": now})
+		if err != nil {
+			return err
+		}
+		_, output, err := p.Generator.GenerateForJob(ctx, job, "butler", prompts.Must("butler-draft"), "", input, refs)
+		if err != nil {
+			return err
+		}
+		var out proposal
+		invalid := &worker.JobError{Code: "butler_output_invalid"}
+		if json.Unmarshal([]byte(output), &out) != nil || out.Relevant == nil {
+			return invalid
+		}
+		if !*out.Relevant {
+			break
+		}
+		a.Rationale = strings.TrimSpace(out.Rationale)
+		if a.Rationale == "" || strings.ContainsRune(a.Rationale, 0) {
+			return invalid
+		}
+		if a.Due == nil && out.Due != "" {
+			due, err := time.Parse(time.RFC3339, out.Due)
+			if err != nil {
+				return invalid
+			}
+			if a.Kind == Bill && (due.Before(now) || due.After(now.Add(Window))) {
+				break
+			}
+			a.Due = &due
+		}
+		if a.Kind == Email {
+			if !validBody(out.Draft) {
+				return invalid
+			}
+			a.Body = strings.TrimSpace(out.Draft)
+		}
+		a.ID, a.State, a.Revision, a.Token = string(memory.NewID()), Awaiting, 1, newToken()
+		return p.Store.FinishButler(ctx, job, &a)
+	}
+	return p.Store.FinishButler(ctx, job, nil)
+}
+
+func (a Action) RewriteStage() string {
+	return fmt.Sprintf("%s:rewrite:%s:%d", Stage, a.ID, a.Revision)
+}
+
+func (p Patrol) rewrite(ctx context.Context, job worker.Job, suffix string) error {
+	id, _, _ := strings.Cut(suffix, ":")
+	if !memory.ID(id).Valid() {
+		return memory.ErrInvalid
+	}
+	a, err := p.Store.ReadRewrite(ctx, job, id)
+	if err != nil {
+		return err
+	}
+	if a.State != Draft || a.RewriteStage() != job.Stage || a.Rewrite == "" {
+		return p.Store.FinishButler(ctx, job, nil)
+	}
+	input, err := json.Marshal(map[string]string{"kind": a.Kind, "subject": a.Subject, "draftBody": a.Body, "revisionRequest": a.Rewrite})
+	if err != nil {
+		return err
+	}
+	_, output, err := p.Generator.GenerateForJob(ctx, job, "butler", prompts.Must("butler-draft"), "", input, []memory.Ref{job.Record})
+	if err != nil {
+		return err
+	}
+	var out proposal
+	if json.Unmarshal([]byte(output), &out) != nil || !validBody(out.Draft) {
+		a.LastError = "butler_output_invalid"
+	} else {
+		a.Body = strings.TrimSpace(out.Draft)
+	}
+	expected := a.Key()
+	a.State, a.Rewrite, a.Token = Awaiting, "", newToken()
+	return p.Store.FinishRewrite(ctx, job, expected, a)
+}

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import {
   ArrowUpRight,
@@ -15,7 +15,7 @@ import {
   Sparkles,
   UserPlus,
 } from 'lucide-react'
-import type { ChannelSourceItem } from '../../domain/inputs'
+import type { ChannelSourceItem, GoogleAccountSummary } from '../../domain/inputs'
 import { formatTimestamp } from '../../domain/time'
 import { useStore } from '../../store/context'
 import { useToast } from '../../store/toast'
@@ -31,6 +31,54 @@ import {
   type GoogleConnectionState,
 } from './useGoogleConnection'
 
+function GmailBackfill({ gm, account, timezone }: {
+  gm: GoogleConnectionState
+  account: GoogleAccountSummary
+  timezone: string
+}) {
+  const { email, fullBackfill, backfillCompletedAt, backfillPageToken } = account
+  const label = '全量历史补捞（含账单、续费与合作邮件）'
+  const continuing = fullBackfill && backfillPageToken
+  const status = backfillCompletedAt
+    ? `已完成 ${formatTimestamp(backfillCompletedAt, timezone)}`
+    : continuing ? '待续传' : fullBackfill ? '待开始' : '未开启'
+
+  return (
+    <div className="in-pref-toggle" style={{ width: '100%' }}>
+      <Switch
+        label={gm.connectedAccounts.length > 1 ? `${label} ${email}` : label}
+        disabled={gm.gBusy}
+        checked={Boolean(fullBackfill)}
+        onChange={(enabled) => void gm.updateGooglePref({ account: email, fullBackfill: enabled })}
+      />
+      <div className="grow stack-sm" style={{ minWidth: 0 }}>
+        <div className="small"><strong>{label}</strong></div>
+        <div className="tiny muted">
+          只读扫描所有分类和归档，排除垃圾邮件和回收站。重新开启会从头扫描。
+          {gm.gAutoSync ? '开启后后台定时续传。' : '自动同步已关闭，请手动续传。'}
+        </div>
+        <div className="tiny" role="status">
+          已扫描 {account.backfillListed ?? 0} · 已入库 {account.backfillImported ?? 0} · 已过滤营销噪音 {account.backfillFilteredNoise ?? 0}
+          <br />
+          重复 {account.backfillDuplicates ?? 0} · 失败 {account.backfillFailed ?? 0} · {status}
+          {gm.gProgress?.accountEmail === email && <div>{gm.gProgress.message}</div>}
+        </div>
+        <div>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={gm.gBusy}
+            onClick={() => void gm.syncGoogleNow({ account: email, backfill: true, resetBackfill: Boolean(backfillCompletedAt) })}
+          >
+            <RefreshCw size={12} />
+            {backfillCompletedAt ? '重新补捞' : continuing ? '继续补捞' : '开始补捞'}
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 /** Single-purpose drawer for Gmail accounts, sync filters, preferences, and OAuth credentials. */
 export function GmailSettingsSheet({
   gm,
@@ -44,6 +92,13 @@ export function GmailSettingsSheet({
   const tz = useStore().state.settings.timezone ?? 'UTC'
   const toast = useToast()
   const [disconnectTarget, setDisconnectTarget] = useState<string | null>(null)
+  const { reloadStatus } = gm
+  const pending = gm.gAutoSync && !gm.gBusy && gm.connectedAccounts.some((a) => a.fullBackfill && !a.backfillCompletedAt)
+  useEffect(() => {
+    if (!pending) return
+    const id = window.setInterval(() => void reloadStatus(), 30_000)
+    return () => window.clearInterval(id)
+  }, [pending, reloadStatus])
 
   return (
     <>
@@ -85,6 +140,7 @@ export function GmailSettingsSheet({
                       <LogOut size={12} /> 断开
                     </Button>
                   </div>
+                  <GmailBackfill gm={gm} account={acc} timezone={tz} />
                 </div>
               ))}
               <div>
@@ -125,7 +181,7 @@ export function GmailSettingsSheet({
                 className="input"
                 value={gm.gQuery}
                 onChange={(e) => gm.setGQuery(e.target.value)}
-                placeholder="newer_than:30d -category:promotions -category:social"
+                placeholder={GMAIL_QUERY_PRESETS[0].query}
               />
             </label>
             <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>

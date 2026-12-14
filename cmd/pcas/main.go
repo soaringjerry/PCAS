@@ -26,6 +26,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
 	"github.com/soaringjerry/PCAS/internal/telegram"
 	"github.com/soaringjerry/PCAS/internal/worker"
+	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 )
 
 func main() {
@@ -135,6 +136,26 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		logger.Info("memory worker started")
 		backfillCtx, stopBackfill := context.WithCancel(ctx)
 		defer stopBackfill()
+		if _, ok := db.TextModel(); ok {
+			patrolDone := make(chan struct{})
+			defer func() { stopBackfill(); <-patrolDone }()
+			go func() {
+				defer close(patrolDone)
+				ticker := time.NewTicker(butler.Interval)
+				defer ticker.Stop()
+				patrol := app.Butler(composed)
+				for backfillCtx.Err() == nil {
+					if _, e := patrol.Schedule(backfillCtx, memory.Scope{OwnerID: cfg.OwnerID, PrincipalID: "worker", IsOwner: true}); e != nil && backfillCtx.Err() == nil {
+						db.RecordScheduleFailure(backfillCtx, butler.Stage, e)
+					}
+					select {
+					case <-backfillCtx.Done():
+						return
+					case <-ticker.C:
+					}
+				}
+			}()
+		}
 		statusDone := make(chan struct{})
 		defer func() { stopBackfill(); <-statusDone }()
 		go func() { defer close(statusDone); db.RunStatus(backfillCtx, logger) }()
@@ -180,14 +201,16 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	application := app.New(composed)
 	notifier := postgres.NewNotifier(db, notify.Settings{Path: notify.SettingsPath()}, cfg.PublicURL)
 	memSvc := memory.NewService(db)
-	apiOpts := httpapi.Options{Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
+	sender := connectors.NewGoogleSenderManager("")
+	review := butler.Review{Store: db, Sender: sender}
+	apiOpts := httpapi.Options{GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()
 	go func() { _ = application.RunAgents(workCtx, logger) }()
 	go func() { _ = db.RunReminders(workCtx, logger) }()
 	go func() { _ = db.RunNotify(workCtx, logger, notifier.Channels) }()
-	go telegram.Run(workCtx, application, app.Voice(composed), notifier.Settings, cfg.OwnerID, logger)
+	go telegram.Run(workCtx, application, app.Voice(composed), notifier.Settings, cfg.OwnerID, logger, review)
 	go func() { _ = db.RunConnectors(workCtx, logger) }()
 	go httpapi.RunGoogleAutoSync(workCtx, memSvc, apiOpts, logger)
 	go httpapi.RunXAutoSync(workCtx, xMgr, db, logger)

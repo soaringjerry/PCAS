@@ -1,0 +1,170 @@
+# Memory benchmarks and training export
+
+Use [pcas-eval](../cmd/pcas-eval/) outside the production service.
+Keep input data, batch requests, saved state, scores and training examples private.
+Use a new output prefix outside Git for each run. Files use mode `0600`.
+No command submits a batch, fine-tunes a model or installs it in PCAS.
+
+## Select questions
+
+Use a JSON array from [LongMemEval](https://github.com/xiaowu0162/LongMemEval) (S or M) or [LoCoMo](https://github.com/snap-research/locomo).
+Keep the file unchanged while the command reads individual histories.
+
+```sh
+go build -o /tmp/pcas-eval ./cmd/pcas-eval
+data=/var/tmp/longmemeval_s.json
+/tmp/pcas-eval benchmark --dataset "$data" --validate --sample 100 --seed 42
+```
+
+The sampler shuffles each type or category and draws in rotation without replacement.
+It redistributes seats when a category runs out. Use `--sample 0` for all questions.
+Unzoned timestamps use UTC. LoCoMo uses the last session time for the question.
+The judge expects abstention for LoCoMo category 5 and LongMemEval IDs ending in `_abs`.
+The LoCoMo adapter uses available image captions. It does not retrieve images.
+
+## Prepare a frozen database
+
+Use a disposable local PostgreSQL instance with pgvector.
+Create an empty database owned by a role with `CREATEDB` and extension installation rights.
+Use a loopback PostgreSQL URI and a database name that starts with `pcas_eval_`.
+The only optional URI parameter is `sslmode`.
+Set `PCAS_EVAL_BASE_URL` to an OpenAI-compatible API root including the version path.
+Set `PCAS_EVAL_API_KEY` in the environment.
+
+Set `rates` to a JSON object with the current input and output prices in USD per million tokens.
+Include every answer model, the judge, reader and embedding model. Zero means free.
+The following values illustrate the format. Replace them before measuring cost.
+
+```sh
+dsn='postgres://localhost/pcas_eval_history?sslmode=disable'
+rates='{"gpt-4o-mini":{"input":1,"output":2},"text-embedding-3-small":{"input":0.1,"output":0},"qwen-2.5-14b":{"input":1,"output":3}}'
+/tmp/pcas-eval benchmark --dataset "$data" --sample 100 --seed 42 \
+  --template-dsn "$dsn" --prepare-template --prices "$rates"
+```
+
+Preparation calls live models. Check your provider budget first.
+Each distinct chronological history gets an isolated owner. Each session becomes one dated source with speaker labels.
+The worker runs extraction, indexing, organization, comparison and current-state jobs with product rate limits.
+The default `--prepare-timeout 48h` bounds waiting for deferred work. Increase it for large histories.
+The tool rejects failed or incomplete preparation.
+It records history hashes and owner mappings in a database comment and disables connections to the completed template.
+Use the same reader and embedding models for subsequent runs. A prepared set can serve any subset of its histories.
+The runner clones the template for workers and removes those copies on exit. The original template remains sealed.
+
+For the optional PostgreSQL test, set `PCAS_BENCH_TEST_DSN` to a local URI with the same naming rules.
+The test creates and removes its own random database. It uses an in-memory model transport.
+
+```sh
+go test -race ./cmd/pcas-eval -run TestFrozenHistories -count=1
+```
+
+## Run the comparison
+
+```sh
+/tmp/pcas-eval benchmark --dataset "$data" --sample 100 --seed 42 \
+  --template-dsn "$dsn" --prices "$rates" --concurrency 4 \
+  --models gpt-4o-mini,qwen-2.5-14b --judge gpt-4o-mini \
+  --out /var/tmp/memory-live
+```
+
+Use provider-specific model IDs. The defaults are `--reader gpt-4o-mini` and `--embedding text-embedding-3-small`.
+The runner prepares each question and arm once for all answer models.
+It sets the question time for retrieval and context display.
+It submits no desk actions and saves no turns to searchable history.
+Use `--arms` with a comma-separated subset to restrict the comparison.
+
+| Arm | Input to the answer model |
+|---|---|
+| `L1_raw_context` | The top six raw sessions by distinct lexical matches, newest first on ties. Each excerpt has at most 1,200 characters. Change the count with `--top-k`. This arm can run alone without PostgreSQL. |
+| `L2_structured_claims` | Direct lexical and entity claim hits without vector ranking, graph expansion, excerpts or current state. |
+| `L3_hybrid_vector_graph` | Rank fusion, structured hits, graph neighbors and scoped source excerpts. |
+| `L4_current_state` | Secretary context with hybrid retrieval, applicable requirements, handover, deadlines and resident directory. Evidence review is off. |
+| `L4_jev_full` | The same context with the registered JEV review, validated pointers and selective evidence expansion. |
+
+The offline reader uses the provider timeout instead of the interactive deadline.
+An invalid review or unavailable query vector stops the run. The score field `jev_reviewed` identifies actual reviews.
+A question with no expandable evidence can skip review.
+One semantic judge scores each response against its reference. These scores use the PCAS judge rubric.
+
+## Run two OpenAI batches
+
+Use [OpenAI Batch](https://developers.openai.com/api/docs/guides/batch/) for the answer and judge calls.
+Context preparation still uses online embeddings and JEV where applicable.
+The raw arm alone can export without credentials.
+
+```sh
+out=/var/tmp/memory-batch
+/tmp/pcas-eval benchmark --dataset "$data" --sample 100 --seed 42 \
+  --template-dsn "$dsn" --prices "$rates" --out "$out" \
+  --batch-export "$out.requests.jsonl"
+# Submit each printed file separately. Combine answer responses in one JSONL file.
+/tmp/pcas-eval benchmark --out "$out" --batch-import "$out.answers.jsonl" \
+  --batch-export "$out.judge.jsonl"
+# Submit the judge file and download its responses.
+/tmp/pcas-eval benchmark --out "$out" --batch-import "$out.grades.jsonl"
+```
+
+Keep the two private `*.state.json` files with the same output prefix.
+They contain reference answers and may contain prompts or generated answers. Never upload these files.
+Only judge requests contain references. Each answer model gets a separate request file.
+Each response must have the expected `custom_id`. Order does not matter.
+Missing, duplicate, failed or unknown responses stop aggregation.
+Batch pricing uses the reported cost when present. Otherwise the runner halves the configured token rates.
+
+The JSON report contains per-query scores and overall and category metrics.
+Markdown and CSV summarize the metrics. The two SVG files show the ladder and Pareto frontier.
+Each point charges query embeddings, JEV and answer generation, excluding preparation and judging.
+The JEV token reduction compares the answer prompts of the two L4 arms.
+The score log is `<out>_scores.jsonl`.
+
+## Harvest reviewed examples
+
+Use the recorded JSONL path. No database connection is needed.
+The current schema stores [training sample state](../internal/postgres/migrations/002_workspace.sql) and [call payloads](../internal/postgres/migrations/068_model_call_payloads.sql) separately.
+No migration creates a `training_exclusions` table.
+The exporter of the recorded calls must supply current owner exclusions and complete transitive lineage.
+Include dependencies from tools, earlier turns, candidate memories and source evidence, including discarded candidates.
+Never infer eligibility from the masked aliases. Regenerate traces after exclusions, corrections or erasure.
+
+Use one [Trace](../cmd/pcas-eval/harvest/filter.go) per JSONL line. This fictional example shows a secretary answer.
+
+```json
+{"turn_id":"t1","conversation_id":"c1","session_id":"s1","function":"secretary","stage":"answer","application":"applied","outcome":"returned","cost_usd":0.002,"lineage_complete":true,"training_exclusions":[],"lineage":[{"id":"m1"},{"id":"s1","connector":"capture","role":"user"}],"prompt":{"jev":{"query":"Which city?","candidates":[{"id":"M1","line":"M1 | 2023-06-04 | fact | Rome"},{"id":"S1","line":"S1 | 2023-06-05 | user | Coffee"}],"keep":["M1"],"open":[],"dropped":["S1"],"_reason":"Only the first entry identifies a city.","fallback":""}}}
+```
+
+- Map the payload's `prompt_json` to `prompt` and `request_meta.toolTraces` to `toolTraces`.
+  Set `smoke_id` for any smoke request. Supply `excluded` and `stale` on affected lineage entries.
+  Missing lineage, absent exclusions, X references, failed turns, smoke requests and truncated calls are ineligible.
+- For `tool_route`, include `prompt.rawPrompt` and ordered tool calls with round, tool, reason, query and count.
+  The target is a route plan. Three consecutive empty calls, failed tools and plans with no hits are ineligible.
+- For `memory_extract`, set `function` to `extraction`. Supply the original JSON strings in `prompt.rawPrompt` and `raw_output`.
+  Match each item to one entry in `claims` with `subject_type`, `compared` and `retired`.
+  Every statement needs a concrete subject type, a source quotation, confidence of at least 0.8 and survival after comparison.
+  Calls with separate signals or relations do not qualify. Without a recorded reason, metadata describes the filter checks.
+- For public benchmark histories approved for training, add `--record-jev` to the initial benchmark command.
+  Pass its `_jev.jsonl` and `_scores.jsonl` together. These offline reviews always require a passing judge score.
+  The score filter is optional for recorded secretary calls. It matches `turn_id`.
+
+```sh
+/tmp/pcas-eval harvest --traces /var/tmp/calls.jsonl \
+  --tracks jev_sieve,tool_route,memory_extract --min-samples 500 --max-samples 1500 \
+  --out /var/tmp/gold
+# Example for an approved small benchmark sample
+/tmp/pcas-eval harvest --traces /var/tmp/memory-live_jev.jsonl \
+  --judge-passes /var/tmp/memory-live_scores.jsonl --tracks jev_sieve \
+  --min-samples 1 --out /var/tmp/sieve
+```
+
+The exporter masks UUIDs, deduplicates normalized input and takes high-quality examples in rotation across tracks.
+JEV quality indicates a validated decision. Tool quality measures the fraction of calls with hits.
+Extraction quality uses the lowest item confidence. These scores do not indicate owner confirmation.
+The exporter fails below the minimum. It never pads a dataset.
+The split targets 10% validation per track and keeps linked conversations and sessions together.
+A single conversation produces an empty validation file.
+The manifest records the actual counts, label ratios and [Axolotl](https://docs.axolotl.ai/docs/dataset-formats/conversation.html) configurations.
+Review the text for other personal information before training. UUID masking does not anonymize free text.
+
+```sh
+jq -r '.axolotl_yaml["14B"]' /var/tmp/gold_manifest.json > /var/tmp/gold-14b.yml
+axolotl train /var/tmp/gold-14b.yml
+```

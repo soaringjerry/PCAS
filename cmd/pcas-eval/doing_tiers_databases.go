@@ -32,6 +32,13 @@ type tierDatabase struct {
 // original database has already passed the database-wide emptiness guard, and
 // all of its connections are closed before copying. No online DSN is accepted.
 func cloneTierDatabases(ctx context.Context, preparedDSN string, scope memory.Scope, n int, model doing.Model, fake bool) (chan *tierDatabase, func(), error) {
+	return clonePrepared(ctx, preparedDSN, scope, n, func(d *tierDatabase) {
+		d.bridge = newTierBridge(model, fake)
+		d.app = d.bridge.configure(d.store)
+	})
+}
+
+func clonePrepared(ctx context.Context, preparedDSN string, scope memory.Scope, n int, configure func(*tierDatabase)) (chan *tierDatabase, func(), error) {
 	cfg, err := pgx.ParseConfig(preparedDSN)
 	if err != nil {
 		return nil, func() {}, fmt.Errorf("invalid prepared database")
@@ -87,8 +94,7 @@ func cloneTierDatabases(ctx context.Context, preparedDSN string, scope memory.Sc
 			cleanup()
 			return nil, func() {}, fmt.Errorf("clone_pool_failed")
 		}
-		d.bridge = newTierBridge(model, fake)
-		d.app = d.bridge.configure(d.store)
+		configure(d)
 		ready <- d
 	}
 	return ready, cleanup, nil

@@ -13,7 +13,9 @@ import (
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/modelcall/jobcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
+	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
@@ -98,4 +100,10 @@ func GraphWeave(db Store) graphintel.WeaveService {
 // GraphDetective connects the criminological/behavioral graph detective service to storage and model calls.
 func GraphDetective(db Store) graphintel.DetectiveService {
 	return graphintel.DetectiveService{Store: db.Store.State, Generator: JobCalls(db), Gateway: Gateway(db), Now: db.BusinessNow}
+}
+
+func Butler(db Store) butler.Patrol {
+	calls := JobCalls(db)
+	calls.Schema = prompts.MustSchema("butler-draft")
+	return butler.Patrol{Store: db.Store, Generator: calls, Now: db.BusinessNow}
 }

@@ -5,6 +5,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/interpretation/claim"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -45,6 +46,7 @@ type Facts struct {
 	// MentionText is the text in which a named entity must occur.
 	MentionText string
 	Location    *time.Location
+	Reference   time.Time
 }
 
 // Action is what one item becomes.
@@ -70,6 +72,22 @@ type Decision struct {
 	EventFrom, EventTo                 *time.Time
 	EventPrecision                     string
 	Mentions                           []Mention
+}
+
+func emailSource(source memory.SourceResult) bool {
+	return oneOf(source.Source.Connector, "gmail", "gmail-attachment", "email", "email-import", "email_imap") ||
+		source.Context != nil && source.Context.Role == "email"
+}
+
+func historicalEmail(source memory.SourceResult, reference time.Time) bool {
+	if !emailSource(source) || source.Source.ExpressedAt == nil {
+		return false
+	}
+	// Replays use the original ingestion time even after a long queue delay.
+	if !source.Source.RecordedAt.IsZero() {
+		reference = source.Source.RecordedAt
+	}
+	return connectors.HistoricalEmail(*source.Source.ExpressedAt, reference)
 }
 
 // Decide applies the rules of one item.
@@ -100,10 +118,34 @@ func Decide(item Item, facts Facts) Decision {
 	if !Grounded(item, source.Source.Text) {
 		return d
 	}
-	if oneOf(item.Kind, "task", "idea") {
-		d.Action = Capture
-		return d
+	if facts.Location == nil {
+		facts.Location = time.UTC
 	}
+	if oneOf(item.Kind, "task", "idea") {
+		if !historicalEmail(source, facts.Reference) {
+			d.Action = Capture
+			return d
+		}
+		// A deadline can be the only output for a renewal notice. Store its
+		// grounded date as reported evidence without creating an open action.
+		d.EventFrom, d.EventTo, d.EventPrecision = Event(item.When, source, facts.Location)
+		reference := facts.Reference
+		if reference.IsZero() {
+			reference = source.Source.RecordedAt
+		}
+		if d.EventFrom == nil || !d.EventFrom.After(reference) {
+			return d
+		}
+		item.Kind, item.Nature = "memory", "fact"
+		item.MemoryLayer, item.Acquisition, item.Explicit = "reference", "reported", false
+	}
+	if emailSource(source) && item.Kind == "memory" && item.MemoryLayer == "" {
+		mail := connectors.ParsedEmail{Subject: source.Source.Title, BodyText: item.Quote}
+		if connectors.ClassifyEmailValue(mail, connectors.EmailSignals{}) == connectors.EmailHighValue {
+			item.MemoryLayer = "reference"
+		}
+	}
+	d.Item = item
 	if !Statement(item) {
 		d.Action = Candidate
 		return d
@@ -114,7 +156,9 @@ func Decide(item Item, facts Facts) Decision {
 		d.Confirmation = "candidate"
 	}
 	d.Subject = item.Subject
-	d.EventFrom, d.EventTo, d.EventPrecision = Event(item.When, source, facts.Location)
+	if d.EventFrom == nil {
+		d.EventFrom, d.EventTo, d.EventPrecision = Event(item.When, source, facts.Location)
+	}
 	d.Mentions = append(d.Mentions, GroundedMentions(item.People, "person", facts.MentionText)...)
 	d.Mentions = append(d.Mentions, GroundedMentions(item.Places, "place", facts.MentionText)...)
 	d.Mentions = append(d.Mentions, GroundedMentions(item.Organizations, "organization", facts.MentionText)...)
@@ -122,7 +166,7 @@ func Decide(item Item, facts Facts) Decision {
 	// needs a typed mention grounded in the source, even for a person.
 	owner := source.Context != nil && source.Context.Role == "user" ||
 		source.Context == nil && oneOf(source.Source.Connector, "", "capture", "desk", "telegram", "desk-incomplete")
-	if oneOf(source.Source.Connector, "gmail", "email", "email-import", "email_imap") {
+	if emailSource(source) {
 		owner = false
 	}
 	if SelfSubject(item.Subject) && owner {

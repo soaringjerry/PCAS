@@ -12,13 +12,13 @@ import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
 
 export const GMAIL_QUERY_PRESETS: { label: string; query: string }[] = [
-  { label: '近 30 天重要', query: 'newer_than:30d -category:promotions -category:social' },
-  { label: '近 90 天重要', query: 'newer_than:90d -category:promotions -category:social' },
-  { label: '近 1 年收件箱', query: 'in:inbox newer_than:365d -category:promotions -category:social' },
+  { label: '近 30 天重要', query: 'newer_than:30d -in:spam -in:trash' },
+  { label: '近 90 天重要', query: 'newer_than:90d -in:spam -in:trash' },
+  { label: '近 1 年收件箱', query: 'in:inbox newer_than:365d -in:spam -in:trash' },
   { label: '全部收件箱', query: 'in:inbox' },
   { label: '仅未读', query: 'is:unread' },
   { label: '课程与作业', query: '(assignment OR homework OR deadline OR syllabus OR 作业 OR 论文) newer_than:180d' },
-  { label: '含已发送', query: '(in:inbox OR in:sent) newer_than:90d -category:promotions' },
+  { label: '含已发送', query: '(in:inbox OR in:sent) newer_than:90d -in:spam -in:trash' },
 ]
 
 export const MAX_RESULT_OPTIONS = [
@@ -53,7 +53,7 @@ export function useGoogleConnection(onSynced?: () => void) {
   const [loading, setLoading] = useState(true)
   const [gClientId, setGClientId] = useState('')
   const [gClientSecret, setGClientSecret] = useState('')
-  const [gQuery, setGQuery] = useState('newer_than:30d -category:promotions -category:social')
+  const [gQuery, setGQuery] = useState(GMAIL_QUERY_PRESETS[0].query)
   const gQueryDirty = useRef(false)
   const [gMaxResults, setGMaxResults] = useState('100')
   const [gAutoSync, setGAutoSync] = useState(true)
@@ -231,7 +231,8 @@ export function useGoogleConnection(onSynced?: () => void) {
     if (google?.connected) {
       return [
         {
-          email: google.email || 'Google 账号',
+          ...google,
+          email: google.email || '',
           connected: true,
           primary: true,
           scopes: google.scopes,
@@ -280,6 +281,8 @@ export function useGoogleConnection(onSynced?: () => void) {
   }
 
   const updateGooglePref = async (patch: {
+    account?: string
+    fullBackfill?: boolean
     syncCalendar?: boolean
     autoCreateStudio?: boolean
     autoSync?: boolean
@@ -296,6 +299,7 @@ export function useGoogleConnection(onSynced?: () => void) {
       max: gMaxResults,
       interval: gSyncInterval,
     }
+    if (patch.fullBackfill !== undefined) setGBusy(true)
     if (patch.syncCalendar !== undefined) setGSyncCal(patch.syncCalendar)
     if (patch.autoCreateStudio !== undefined) setGAutoStudio(patch.autoCreateStudio)
     if (patch.autoSync !== undefined) setGAutoSync(patch.autoSync)
@@ -306,6 +310,7 @@ export function useGoogleConnection(onSynced?: () => void) {
       const updated = await api<GoogleStatusView>('/v1/connectors/google/config', patch, 'PUT')
       setGoogle(updated)
       if (Array.isArray(updated.calendarIds)) setGSelectedCalIds(updated.calendarIds)
+      if (patch.fullBackfill !== undefined) setGSyncNextToken('')
       toast.show('同步偏好已保存')
     } catch (e) {
       setGSyncCal(prev.cal)
@@ -315,6 +320,8 @@ export function useGoogleConnection(onSynced?: () => void) {
       setGMaxResults(prev.max)
       setGSyncInterval(prev.interval)
       toast.show(e instanceof Error ? e.message : '更新同步偏好失败')
+    } finally {
+      if (patch.fullBackfill !== undefined) setGBusy(false)
     }
   }
 
@@ -332,7 +339,7 @@ export function useGoogleConnection(onSynced?: () => void) {
     }
   }
 
-  const syncGoogleNow = async (opts?: { account?: string; pageToken?: string }) => {
+  const syncGoogleNow = async (opts?: { account?: string; pageToken?: string; backfill?: boolean; resetBackfill?: boolean }) => {
     setGBusy(true)
     setGSyncSummary('')
     setGSyncGaps([])
@@ -353,6 +360,8 @@ export function useGoogleConnection(onSynced?: () => void) {
     try {
       const res = await api<GoogleSyncResponse>('/v1/connectors/google/sync', {
         account: opts?.account || undefined,
+        backfill: opts?.backfill,
+        resetBackfill: opts?.resetBackfill,
         query: gQuery.trim(),
         maxResults: Number(gMaxResults) || 100,
         pageToken: opts?.pageToken || undefined,
@@ -363,6 +372,7 @@ export function useGoogleConnection(onSynced?: () => void) {
       })
       if (res.status) setGoogle(res.status)
       const parts = [`扫描 ${res.fetched} 封`, `新增 ${res.imported} 封`, `跳过重复 ${res.duplicates} 封`]
+      if (res.filteredNoise) parts.push(`过滤营销噪音 ${res.filteredNoise} 封`)
       if (res.attachmentsImported && res.attachmentsImported > 0) parts.push(`解析附件 ${res.attachmentsImported} 份`)
       if (res.failed && res.failed > 0) parts.push(`失败 ${res.failed} 封`)
       if (res.studiosCreated > 0) parts.push(`自动建项目 ${res.studiosCreated} 个`)
@@ -370,7 +380,7 @@ export function useGoogleConnection(onSynced?: () => void) {
       if (res.calendarWarning) parts.push(res.calendarWarning)
       const summary = parts.join(' · ')
       setGSyncSummary(summary)
-      setGSyncNextToken(res.hasMore && res.nextPageToken ? res.nextPageToken : '')
+      setGSyncNextToken(!res.backfill && res.hasMore && res.nextPageToken ? res.nextPageToken : '')
       setGSyncAccount(opts?.account || res.account || '')
       setGSyncGaps(res.gaps ?? [])
       toast.show(`Gmail 同步完成：${summary}`)
@@ -378,6 +388,7 @@ export function useGoogleConnection(onSynced?: () => void) {
       onSynced?.()
     } catch (e) {
       toast.show(e instanceof Error ? e.message : 'Gmail 同步失败')
+      if (opts?.backfill) await reloadStatus()
     } finally {
       setGBusy(false)
       setGProgress(null)

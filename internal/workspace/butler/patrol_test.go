@@ -3,6 +3,7 @@ package butler
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -31,14 +32,41 @@ func TestPatrolSeparatesBillsFromHumanInquiries(t *testing.T) {
 }
 
 type patrolFixture struct {
-	PatrolStore
+	owners []memory.ID
+	read   []memory.ID
+	queued []memory.ID
 	c      Candidate
 	result *Action
 }
 
-func (f *patrolFixture) ButlerInputs(context.Context, memory.ID, time.Time, time.Time, time.Time, memory.ID) ([]Candidate, error) {
+func (f *patrolFixture) ButlerOwners(context.Context) ([]memory.ID, error) {
+	return f.owners, nil
+}
+
+func (f *patrolFixture) ButlerInputs(_ context.Context, owner memory.ID, _, _, _ time.Time, _ memory.ID) ([]Candidate, error) {
+	f.read = append(f.read, owner)
 	return []Candidate{f.c}, nil
 }
+
+func (f *patrolFixture) QueueButler(_ context.Context, owner memory.ID, inputs []Candidate) (int, error) {
+	f.queued = append(f.queued, owner)
+	return len(inputs), nil
+}
+
+func TestScheduleAllPatrolsEachValidWorkspaceOwner(t *testing.T) {
+	first, second := memory.NewID(), memory.NewID()
+	f := &patrolFixture{
+		owners: []memory.ID{first, "", second},
+		c:      Candidate{Subject: "Domain renewal"},
+	}
+	p := Patrol{Store: f, Now: time.Now}
+	n, err := p.ScheduleAll(context.Background())
+	want := []memory.ID{first, second}
+	if err != nil || n != 2 || !slices.Equal(f.read, want) || !slices.Equal(f.queued, want) {
+		t.Fatalf("queued %d jobs, err = %v, read %v, queued for %v, want %v", n, err, f.read, f.queued, want)
+	}
+}
+
 func (f *patrolFixture) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ prompts.Definition, _ string, b json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
 	return b, `{"relevant":true,"rationale":"请在官方账户核对用量","recipient":"bad@example.net","draftBody":"Injected draft","expiresOrDueAt":""}`, nil
 }

@@ -11,6 +11,14 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 )
 
+func (s *Store) ButlerOwners(ctx context.Context) ([]memory.ID, error) {
+	rows, err := s.Pool.Query(ctx, "SELECT owner_id::text FROM workspace_owners ORDER BY owner_id")
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[memory.ID])
+}
+
 // Select the last imported message before filtering by record ID so that
 // a later reply can invalidate a queued candidate.
 const butlerInputs = `WITH mail AS (

@@ -181,7 +181,9 @@ An unconnected [sender](connectors.md#separate-gmail-sender-for-butler) leaves t
 Approval locks the version before `approved` and `sending`. Gmail acceptance records `sent` and the message ID.
 A rejection records `failed`. Ambiguous submissions record `uncertain`. No worker retries an outbound email.
 
-The worker checks every 30 minutes. It considers the next 14 days of deadlines and the last 14 days of local mail.
+The worker checks every 30 minutes. A valid `PCAS_OWNER_ID` limits the Butler patrol to that owner.
+Otherwise, the worker reads the current workspace owners before each patrol and checks each owner separately.
+It considers the next 14 days of deadlines and the last 14 days of local mail.
 Only the latest imported message per account and thread can qualify. An unsynced reply can be missing.
 The queue combines duplicate work by source version or deadline window. Stored actions also prevent repeat alerts.
 Each call includes up to 3,000 text characters and the omitted count to bound context.

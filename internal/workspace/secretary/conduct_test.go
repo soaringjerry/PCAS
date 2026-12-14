@@ -15,6 +15,7 @@ type fakeSession struct {
 	*fakeModel
 	*fakeTurn
 	contextErr, inputErr, targetErr error
+	judge                           EvidenceJudge
 	calls                           []string
 }
 
@@ -24,7 +25,8 @@ func session(text string) *fakeSession {
 func (f *fakeSession) Context(context.Context) (View, error) {
 	return View{Agent: "虚构秘书", Aliases: map[string]workspace.Item{}}, f.contextErr
 }
-func (f *fakeSession) Input(_ context.Context, _ Recall) (*Asking, string, error) {
+func (f *fakeSession) Input(_ context.Context, _ Recall, judge EvidenceJudge) (*Asking, string, error) {
+	f.judge = judge
 	if f.inputErr != nil {
 		return nil, "verify", f.inputErr
 	}
@@ -103,7 +105,7 @@ func TestATurnThatCannotFinishKeepsTheSentenceAndChangesNothingElse(t *testing.T
 }
 
 func TestAFailedSelfcheckKeepsTheDraftAndIsRecorded(t *testing.T) {
-	f := session(`{"reply":"好","missingKeyInfo":true}`)
+	f := session(`{"reply":"好","missingKeyInfo":true,"actions":[{"op":"create_task","title":"虚构的任务"}]}`)
 	f.fakeModel.checkErr = context.DeadlineExceeded
 	got := conduct(f, Conducting{HasText: true})
 	if !got.Finished || got.Reply != "好" || strings.Join(f.calls, ",") != "write,check failed timeout,selfcheck skipped timeout,answer applied,save" {

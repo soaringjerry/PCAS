@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
+	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
 type routingFakeProviders struct {
@@ -199,5 +200,48 @@ func TestGatewaySinglePointRoleTierRoutingAndCacheStickiness(t *testing.T) {
 	}
 	if paid4.Provider != "local-free" {
 		t.Fatalf("expected budget-downgraded provider local-free, got %s", paid4.Provider)
+	}
+}
+
+func TestGatewayPreservesRoutineJobPurposeWithoutChangingInteractiveAudits(t *testing.T) {
+	reg := newTestRoutingRegistry(t, false)
+	journal := &routingFakeJournal{hint: RoleRoutingHint{RoleKey: "archivist", StickyProviderID: "balanced-sticky"}}
+	gw := New(&routingFakeProviders{reg: reg}, journal, journal, journal)
+	req := baseGatewayReq("", "organize")
+	req.Policy = worker.Job{}
+	for _, pin := range []string{"reason-pro", ""} {
+		if _, err := reg.SaveRoutingPolicy(ai.RoutingPolicy{BackgroundProvider: pin, PreferLocalBackground: true}); err != nil {
+			t.Fatal(err)
+		}
+		want := pin
+		if want == "" {
+			want = "local-free"
+		}
+		if paid, err := gw.Call(t.Context(), req); err != nil || paid.Provider != want {
+			t.Fatal(paid, err)
+		}
+	}
+	req.Policy = nil
+	if paid, err := gw.Call(t.Context(), req); err != nil || paid.Provider != "balanced-default" {
+		t.Fatal(paid, err)
+	}
+}
+
+func TestToolSupportFollowsSearchAndRoleRouting(t *testing.T) {
+	reg := newTestRoutingRegistry(t, false)
+	reg.Codex = &ai.Codex{}
+	reg.Config.Providers = []ai.Provider{{ID: "subscription", Protocol: "codex"}}
+	journal := &routingFakeJournal{}
+	gateway := New(reg, nil, nil, journal)
+	owner := memory.NewID()
+	if !gateway.SupportsTools(t.Context(), owner, "secretary", "balanced-default", true) {
+		t.Fatal("explicit HTTP provider should support tools")
+	}
+	if gateway.SupportsTools(t.Context(), owner, "secretary", "auto", true) {
+		t.Fatal("only Codex supports search in this pool")
+	}
+	journal.hint = RoleRoutingHint{RoleKey: "secretary", PreferredProvider: "subscription"}
+	if gateway.SupportsTools(t.Context(), owner, "secretary", "balanced-default", true) {
+		t.Fatal("role override selects Codex")
 	}
 }

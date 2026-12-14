@@ -34,19 +34,30 @@ type (
 	UseContext  = contextbuilder.UseContext
 )
 
-func (s *Use) StartUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (UseContext, error) {
+func libraryInstalledTx(ctx context.Context, tx pgx.Tx) (bool, error) {
+	// Legacy fixtures must not resolve a newer view from the public search path.
+	var installed bool
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='claim_revisions' AND a.attname='category' AND NOT a.attisdropped)`).Scan(&installed)
+	return installed, err
+}
+
+// StartSecretaryUseTx reads the current handover in the turn transaction.
+// FinishUse replaces the entire index with agent-visible groups before use.
+func (s *Use) StartSecretaryUseTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (UseContext, error) {
 	u := UseContext{Coverage: &UseCoverage{}}
-	// Legacy migration fixtures have no live library columns in their schema.
-	// Do not accidentally resolve a newer view from the public search path.
-	if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_attribute a JOIN pg_class c ON c.oid=a.attrelid JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='claim_revisions' AND a.attname='category' AND NOT a.attisdropped)`).Scan(&u.Installed); err != nil {
+	var err error
+	u.Installed, err = libraryInstalledTx(ctx, tx)
+	if err != nil || !u.Installed {
 		return u, err
 	}
-	if !u.Installed {
-		return u, nil
-	}
-	var err error
 	u.Handover, err = s.HandoverTx(ctx, tx, scope)
-	if err != nil {
+	u.Ready = strings.TrimSpace(u.Handover.Body) != ""
+	return u, err
+}
+
+func (s *Use) StartUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (UseContext, error) {
+	u, err := s.StartSecretaryUseTx(ctx, tx, scope)
+	if err != nil || !u.Installed {
 		return u, err
 	}
 	groups, err := s.MemoryGroupsTx(ctx, tx, scope)
@@ -56,7 +67,6 @@ func (s *Use) StartUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	for _, g := range groups.Items {
 		u.Index = append(u.Index, workspace.StatusCardRef{Key: g.Key, Kind: g.Kind, Name: g.Name, Count: g.Count})
 	}
-	u.Ready = strings.TrimSpace(u.Handover.Body) != ""
 	return u, nil
 }
 
@@ -225,11 +235,17 @@ func (s *Use) PrepareUseOwner(ctx context.Context, scope memory.Scope) (bool, er
 		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
 			return err
 		}
-		u, err := s.StartUseContextTx(ctx, tx, scope)
-		if err != nil {
+		// Admission only needs the presence of a nonblank handover. The
+		// ordered turn reads its content, freshness and permissions afresh.
+		installed, err := libraryInstalledTx(ctx, tx)
+		if err != nil || !installed {
 			return err
 		}
-		ready = u.Ready
+		var body string
+		if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT body FROM handovers WHERE owner_id=$1),'')", string(scope.OwnerID)).Scan(&body); err != nil {
+			return err
+		}
+		ready = strings.TrimSpace(body) != ""
 		if !ready {
 			return nil
 		}

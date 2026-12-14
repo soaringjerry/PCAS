@@ -168,3 +168,36 @@ func TestFormatContextAnchorStaysEmptyWhenNoOverridesExist(t *testing.T) {
 		t.Fatalf("missing expected anchor details: %q", got)
 	}
 }
+
+func TestUsagePurposesBelongToTheirTeamRoles(t *testing.T) {
+	// Cover every purpose accepted by model_usage_purpose_check, including
+	// historical usage and the roster's stage-free specialist totals.
+	for role, purposes := range map[string][]string{
+		"secretary": {"secretary", "answer"},
+		"deputy":    {"deputy", "project_handover", "effort"},
+		"archivist": {"alias_scan", "alias_confirm", "selector", "reader", "specialist", "card", "organize", "compare", "entity_compare", "entity_candidates", "graph_weave", "graph_detective"},
+		"scout":     {"extraction", "embedding", "vision", "query_embedding", "transcription"},
+		"butler":    {"handover", "topic_project", "date_tidy"},
+		"auditor":   {"selfcheck"},
+	} {
+		for _, purpose := range purposes {
+			if got := FunctionToRoleKey(purpose, ""); got != role {
+				t.Errorf("purpose %q belongs to %s, got %s", purpose, role, got)
+			}
+		}
+	}
+}
+
+func TestStageIdentifiesTheRoleThatPerformedTheWork(t *testing.T) {
+	for _, tc := range []struct{ function, stage, want string }{
+		{"specialist", "specialist:scout", "scout"},
+		{"specialist", "specialist:butler", "butler"},
+		{"secretary", "reader:plan:catalog", "archivist"},
+		{"deputy", "reader:prepare:group:mail:0", "archivist"},
+		{"secretary", "selfcheck", "auditor"},
+	} {
+		if got := FunctionToRoleKey(tc.function, tc.stage); got != tc.want {
+			t.Errorf("%s/%s belongs to %s, got %s", tc.function, tc.stage, tc.want, got)
+		}
+	}
+}

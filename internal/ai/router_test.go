@@ -2,9 +2,7 @@ package ai
 
 import (
 	"context"
-	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -221,22 +219,18 @@ func TestRouterPreferredTierAndPromptCacheStickiness(t *testing.T) {
 }
 
 func TestProviderConnectivityProbe(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
 		if r.Header.Get("Authorization") == "Bearer bad-key" {
-			w.WriteHeader(http.StatusUnauthorized)
-			fmt.Fprint(w, `{"error":"invalid key"}`)
-			return
+			return jsonResponse(http.StatusUnauthorized, `{"error":"invalid key"}`), nil
 		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"choices":[{"message":{"content":"OK from probe"}}],"usage":{"prompt_tokens":8,"completion_tokens":3}}`)
-	}))
-	defer srv.Close()
+		return jsonResponse(http.StatusOK, `{"choices":[{"message":{"content":"OK from probe"}}],"usage":{"prompt_tokens":8,"completion_tokens":3}}`), nil
+	})}
 
 	settingsPath := filepath.Join(t.TempDir(), "model-settings.json")
-	reg := &Registry{SettingsPath: settingsPath, HTTP: srv.Client()}
+	reg := &Registry{SettingsPath: settingsPath, HTTP: client}
 
 	if _, err := reg.SavePoolProvider(PoolProvider{
-		ID: "gemini-test", Name: "Google Gemini", Protocol: "openai", BaseURL: srv.URL,
+		ID: "gemini-test", Name: "Google Gemini", Protocol: "openai", BaseURL: "https://probe.example.test",
 		APIKey: "good-key", Model: "gemini-2.5-flash", Tier: "balanced", Local: true, Enabled: true,
 	}); err != nil {
 		t.Fatal(err)
@@ -247,7 +241,7 @@ func TestProviderConnectivityProbe(t *testing.T) {
 	}
 
 	if _, err := reg.SavePoolProvider(PoolProvider{
-		ID: "gemini-bad", Name: "Bad Gemini", Protocol: "openai", BaseURL: srv.URL,
+		ID: "gemini-bad", Name: "Bad Gemini", Protocol: "openai", BaseURL: "https://probe.example.test",
 		APIKey: "bad-key", Model: "gemini-2.5-flash", Tier: "balanced", Local: true, Enabled: true,
 	}); err != nil {
 		t.Fatal(err)

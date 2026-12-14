@@ -7,6 +7,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/interpretation/claim"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 
@@ -127,14 +128,39 @@ func (u rememberUnit) Entity(ctx context.Context, kind, name string) (memory.ID,
 	return EntityTx(ctx, u.tx, u.scope.OwnerID, kind, name)
 }
 
+func (u rememberUnit) TypedEntities(ctx context.Context, name string) ([]memory.ID, error) {
+	// Older stores predate merge tracking. Only current versions supply aliases.
+	merges, err := memoryread.EntityMergeSchemaTx(ctx, u.tx)
+	if err != nil {
+		return nil, err
+	}
+	active := ""
+	if merges {
+		active = ` AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id=e.owner_id AND m.merged_id=e.entity_id AND m.undone_at IS NULL)`
+	}
+	return kernel.QueryDocuments[memory.ID](ctx, u.tx, `SELECT to_jsonb(e.entity_id::text)
+		FROM entity_versions e
+		JOIN memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
+		JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(e.owner_id,e.entity_id,e.version)
+		WHERE e.owner_id=$1 AND r.state='active' AND v.state='active'
+		AND e.entity_type IN ('person','place','organization','thing','project','topic','area')
+		AND (lower(btrim(e.name,$3))=lower($2) OR EXISTS (
+			SELECT 1 FROM aliases a WHERE (a.owner_id,a.entity_id,a.entity_version)=(e.owner_id,e.entity_id,e.version)
+			AND lower(btrim(a.alias,$3))=lower($2)))`+active+` LIMIT 2`, u.owner(), name, EntityWhitespace)
+}
+
 func (u rememberUnit) SourceEntity(ctx context.Context, name string, source memory.ID) (memory.ID, bool, error) {
 	var id string
 	err := u.tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e JOIN memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
-		WHERE e.owner_id=$1 AND e.name=$2 AND e.disambiguation->>'source_id'=$3 AND r.state='active' ORDER BY r.created_at LIMIT 1`, u.owner(), name, string(source)).Scan(&id)
+		WHERE e.owner_id=$1 AND e.entity_type<>'self' AND e.name=$2 AND e.disambiguation->>'source_id'=$3 AND r.state='active' ORDER BY r.created_at LIMIT 1`, u.owner(), name, string(source)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}
-	return memory.ID(id), err == nil, err
+	if err != nil {
+		return "", false, err
+	}
+	keeper, err := memoryread.ResolveMergedEntityTx(ctx, u.tx, u.scope.OwnerID, memory.ID(id))
+	return keeper, err == nil, err
 }
 
 func (u rememberUnit) NewSourceEntity(ctx context.Context, name string, source memory.ID, actor string) (memory.ID, error) {

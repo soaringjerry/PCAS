@@ -32,6 +32,8 @@ type Asking struct {
 	Use  contextbuilder.UseContext
 	// Sent are the memories that the turn showed, by their alias.
 	Sent map[string]workspace.Memory
+	// Clipped marks aliases shown only as shortened summaries.
+	Clipped map[string]bool
 	// Sources are the source excerpts and tool-read originals, by alias S*.
 	Sources map[string]workspace.DeskSourceItem
 	// Projects are the active projects shown to the turn, by alias P*.
@@ -110,8 +112,7 @@ func uniqueRefs(refs []memory.Ref) []memory.Ref {
 
 // Ask asks the model for the answer of a turn. A heavy turn reads before
 // the answer. An answer that asks for more depth is followed by one more
-// reading. An answer that is not light, that lacks key information, or that
-// deletes or sends is checked by the model before it is applied.
+// reading. Only new evidence or a risky action calls for a self-check.
 // An answer that cannot be read as an object is kept as text without
 // actions.
 func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error) {
@@ -120,7 +121,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 		picked, refs, groups := m.HeavyRead(ctx, st.Started.Add(limits.HeavyReader), HeavyTaskText(st.Text, st.This), st, "reader:prepare")
 		st.Use.Groups = groups
 		st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-		st.Input += AddRead(st.Sent, picked, st.Location, true)
+		st.Input += addRead(st.Sent, picked, st.Location, true, st.Clipped)
 	}
 	m.Prepared()
 	modelStarted := time.Now()
@@ -139,10 +140,11 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 		slog.WarnContext(ctx, "secretary output fallback", "stage", "parse", "error_type", ErrorType("parse", parseErr))
 		// A completed model call still answered. Keep it as text, with
 		// no actions, citations or questions from a partial decode.
-		out.Answer = Output{Reply: strings.TrimSpace(text)}
-		return out, nil
+		answer = Output{Reply: strings.TrimSpace(text)}
+	} else {
+		slog.InfoContext(ctx, "secretary output parsed", "stage", "parse", "error_type", "none")
 	}
-	slog.InfoContext(ctx, "secretary output parsed", "stage", "parse", "error_type", "none")
+	addedMemory := false
 	if answer.MemoryPlan != nil && oneOf(answer.MemoryPlan.Depth, "medium", "heavy") {
 		readHeavy := st.Tier != "heavy" && len(st.ToolTraces) == 0
 		st.Tier = TierFor(answer.MemoryPlan.Depth, st.Use.Ready)
@@ -154,14 +156,17 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 			m.Reading(time.Since(readingStarted))
 			st.Use.Groups = groups
 			st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-			st.Input += AddRead(st.Sent, picked, st.Location, false)
+			supplement := addRead(st.Sent, picked, st.Location, false, st.Clipped)
+			st.Input += supplement
+			addedMemory = supplement != ""
 		}
 	}
-	if st.Tier == "light" && (answer.MissingKeyInfo || NeedsCheck(answer)) {
+	check := ShouldSelfcheck(answer, addedMemory)
+	if st.Tier == "light" && (answer.MissingKeyInfo || check) {
 		st.Tier = "medium"
 	}
 	out.Answer = answer
-	if st.Tier != "light" {
+	if check {
 		// Honor the draft-duration ceiling for single-shot turns; when
 		// multi-turn tool investigation ran, give self-check a reliable
 		// ceiling (up to 45s) inside the remaining turn budget.
@@ -178,6 +183,11 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 		}
 		out.Checked = true
 		out.Answer, out.CheckFailure = m.Check(ctx, checkBudget, st, answer)
+		if out.CheckFailure == nil {
+			out.Answer = guardCheckedReply(st.Text, answer, out.Answer)
+		}
+	}
+	if st.Tier != "light" {
 		if err := m.SetTier(ctx, st.Tier); err != nil {
 			return out, err
 		}

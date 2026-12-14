@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/soaringjerry/PCAS/internal/interpretation/aliasscan"
+	"github.com/soaringjerry/PCAS/internal/interpretation/claim"
 	"github.com/soaringjerry/PCAS/internal/interpretation/comparison"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
@@ -38,7 +39,7 @@ func EntityCandidateNamesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ver
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN counts c ON c.entity_id=r.id
  WHERE ev.owner_id=$1 AND r.state='active' AND rv.state='active'
- AND ev.entity_type IN('person','place','organization','topic','project')
+ AND ev.entity_type IN('person','place','organization','topic','project','unknown')
  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=ev.owner_id AND m.merged_id=ev.entity_id AND m.undone_at IS NULL)
  ORDER BY ev.entity_type,ev.name,r.id`, string(owner), version)
 	if err != nil {
@@ -51,7 +52,9 @@ func EntityCandidateNamesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ver
 		if err := rows.Scan(&e.Ref.ID, &e.Ref.Version, &e.Type, &e.Name, &e.MemoryCount, &e.Positions, &e.Protected); err != nil {
 			return nil, err
 		}
-		if strings.TrimSpace(e.Name) != "" {
+		// Keep named unknowns visible in the inventory. The alias service
+		// independently restricts which types it can compare and merge.
+		if strings.TrimSpace(e.Name) != "" && (e.Type != "unknown" || claim.NamedSubject(e.Name)) {
 			out = append(out, e)
 		}
 	}

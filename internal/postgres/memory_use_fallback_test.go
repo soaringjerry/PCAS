@@ -34,7 +34,8 @@ func TestSecretarySelfcheckKeepsUnbuiltMemoryContextAndActionAuthority(t *testin
 					// Context and action authority are the contract here. Give the
 					// synthetic answer a useful original self-check budget under CI load.
 					time.Sleep(500 * time.Millisecond)
-					secretaryModelReply(w, map[string]any{"reply": "虚构初稿", "missingKeyInfo": mode == "missing", "memoryPlan": map[string]any{"depth": "medium", "groups": []string{}}, "actions": []map[string]any{{"op": "create_task", "title": "虚构原任务"}}})
+					needsCheck := mode == "missing" || mode == "failure" || mode == "timeout" || mode == "extra_action"
+					secretaryModelReply(w, map[string]any{"reply": "虚构初稿", "missingKeyInfo": needsCheck, "memoryPlan": map[string]any{"depth": "medium", "groups": []string{}}, "actions": []map[string]any{{"op": "create_task", "title": "虚构原任务"}}})
 					return
 				}
 				promptMu.Lock()
@@ -67,11 +68,16 @@ func TestSecretarySelfcheckKeepsUnbuiltMemoryContextAndActionAuthority(t *testin
 				ctx = usestore.WithMemoryTier(ctx, tier)
 			}
 			out, err := s.DeskTurn(ctx, scope, turnRequest(text))
-			wantReply := "虚构修订"
-			if mode == "failure" || mode == "timeout" {
-				wantReply = "虚构初稿"
+			triggered := mode == "missing" || mode == "failure" || mode == "timeout" || mode == "extra_action"
+			wantCalls := int32(1)
+			wantReply := "虚构初稿"
+			if triggered {
+				wantCalls = 2
+				if mode != "failure" && mode != "timeout" {
+					wantReply = "虚构修订"
+				}
 			}
-			if err != nil || calls.Load() != 2 || out.Turn.Reply != wantReply || len(out.State.Tasks) != 1 || out.State.Tasks[0].Title != "虚构原任务" {
+			if err != nil || calls.Load() != wantCalls || out.Turn.Reply != wantReply || len(out.State.Tasks) != 1 || out.State.Tasks[0].Title != "虚构原任务" {
 				t.Fatal(out.Turn, out.State.Tasks, calls.Load(), err)
 			}
 			// Timed-out accounting is independent of the response deadline.
@@ -82,7 +88,7 @@ func TestSecretarySelfcheckKeepsUnbuiltMemoryContextAndActionAuthority(t *testin
 				if err != nil {
 					t.Fatal(err)
 				}
-				if good == 2 && bad == 0 && readers == 0 {
+				if good == int(wantCalls) && bad == 0 && readers == 0 {
 					break
 				}
 				if time.Now().After(deadline) {

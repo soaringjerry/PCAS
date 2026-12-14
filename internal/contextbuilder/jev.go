@@ -1,0 +1,221 @@
+package contextbuilder
+
+import (
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace"
+)
+
+const (
+	jevCandidates = 16
+	jevKeep       = 6
+	jevOpen       = 2
+	// JEVRunes is shared by verbatim excerpts and conversation windows.
+	JEVRunes = 1400
+)
+
+var identifier = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
+
+// HideIdentifiers masks database identifiers before shortening any text.
+func HideIdentifiers(text string) string {
+	return identifier.ReplaceAllString(text, "（标识已隐藏）")
+}
+
+// JEVCandidate carries a server-side permission reference. Only the alias
+// and single-line description enter the model input or the training record.
+type JEVCandidate struct {
+	ID      string     `json:"id"`
+	Line    string     `json:"line"`
+	Ref     memory.Ref `json:"-"`
+	Clipped bool       `json:"-"`
+}
+
+// JEVTrace separates validated decisions from failed or skipped judgments.
+// A fallback has no negative labels, even when no originals were opened.
+type JEVTrace struct {
+	Query      string         `json:"query"`
+	Candidates []JEVCandidate `json:"candidates"`
+	Keep       []string       `json:"keep"`
+	Open       []string       `json:"open"`
+	Dropped    []string       `json:"dropped"`
+	Reason     string         `json:"_reason"`
+	DurationMS int64          `json:"duration_ms"`
+	Fallback   string         `json:"fallback"`
+}
+
+func jevClip(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if utf8.RuneCountInString(s) <= limit {
+		return s
+	}
+	return string([]rune(s)[:limit-1]) + "…"
+}
+
+func jevLine(s string) string {
+	return strings.Join(strings.Fields(FoldLongURLs(HideIdentifiers(s))), " ")
+}
+
+// NewJEVTrace interleaves the two ranked lists so a long memory list
+// cannot crowd every source out of the review. Alias numbers never change.
+func NewJEVTrace(query string, claims []Claim, sent map[string]workspace.Memory, excerpts []memory.RecallExcerpt, loc *time.Location) JEVTrace {
+	if loc == nil {
+		loc = time.UTC
+	}
+	t := JEVTrace{Query: jevLine(query), Keep: []string{}, Open: []string{}, Dropped: []string{}}
+	add := func(id string, ref memory.Ref, at time.Time, tag, summary string) {
+		date := "日期未知"
+		if !at.IsZero() {
+			date = at.In(loc).Format(time.DateOnly)
+		}
+		line := fmt.Sprintf("%s | %s | %s | %s", id, date, jevClip(jevLine(tag), 24), jevLine(summary))
+		const limit = 90
+		t.Candidates = append(t.Candidates, JEVCandidate{
+			ID: id, Line: jevClip(line, limit), Ref: ref, Clipped: utf8.RuneCountInString(line) > limit,
+		})
+	}
+	for i := 0; i < max(len(claims), len(excerpts)) && len(t.Candidates) < jevCandidates; i++ {
+		if i < len(claims) {
+			c := claims[i]
+			m := sent[c.Label]
+			at, _ := time.Parse(time.RFC3339Nano, m.ExpressedAt)
+			tag := "trust=" + m.Trust
+			if m.Completed {
+				tag += " 已完成"
+			}
+			add(c.Label, c.Ref, at, tag, m.Text)
+		}
+		if i < len(excerpts) && len(t.Candidates) < jevCandidates {
+			e := excerpts[i]
+			at, _ := ExcerptTime(e)
+			summary := e.Title
+			// Conversation titles are often identical for every turn.
+			if strings.TrimSpace(summary) == "" || oneOf(e.Connector, "desk", "capture", "telegram", "desk-incomplete") {
+				summary = e.Text
+			}
+			tag := strings.TrimSpace(e.Role + " " + e.Connector)
+			if tag == "" {
+				tag = "来源"
+			}
+			add(fmt.Sprintf("S%d", i+1), e.Ref, at, tag, summary)
+		}
+	}
+	return t
+}
+
+// Prompt omits the outcome fields and all internal references.
+func (t JEVTrace) Prompt() string {
+	lines := make([]string, len(t.Candidates))
+	for i, c := range t.Candidates {
+		lines[i] = c.Line
+	}
+	return string(asJSON(struct {
+		Query      string   `json:"query"`
+		Candidates []string `json:"candidates"`
+	}{t.Query, lines}))
+}
+
+// Decide validates plain-text provider replies too. Only reviewed aliases
+// can be retained, and an open request cannot bypass the keep decision.
+func (t *JEVTrace) Decide(raw string) {
+	var result struct {
+		Keep   []string `json:"keep"`
+		Open   []string `json:"open"`
+		Reason string   `json:"reason"`
+	}
+	raw = strings.TrimSpace(raw)
+	if strings.HasPrefix(raw, "```") && strings.HasSuffix(raw, "```") {
+		if first, last := strings.IndexByte(raw, '{'), strings.LastIndexByte(raw, '}'); first >= 0 && last > first {
+			raw = raw[first : last+1]
+		}
+	}
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if !json.Valid([]byte(raw)) || dec.Decode(&result) != nil || result.Keep == nil || result.Open == nil || strings.TrimSpace(result.Reason) == "" {
+		t.Fallback = "invalid_output"
+		return
+	}
+	valid := make(map[string]bool, len(t.Candidates))
+	for _, c := range t.Candidates {
+		valid[c.ID] = true
+	}
+	for _, id := range result.Keep {
+		if valid[id] && !slices.Contains(t.Keep, id) && len(t.Keep) < jevKeep {
+			t.Keep = append(t.Keep, id)
+		}
+	}
+	for _, id := range result.Open {
+		if !valid[id] || slices.Contains(t.Open, id) || len(t.Open) >= jevOpen {
+			continue
+		}
+		if !slices.Contains(t.Keep, id) && len(t.Keep) < jevKeep {
+			t.Keep = append(t.Keep, id)
+		}
+		if slices.Contains(t.Keep, id) {
+			t.Open = append(t.Open, id)
+		}
+	}
+	for _, c := range t.Candidates {
+		if !slices.Contains(t.Keep, c.ID) {
+			t.Dropped = append(t.Dropped, c.ID)
+		}
+	}
+	t.Reason = jevClip(jevLine(result.Reason), 80)
+}
+
+// BudgetEvidence reserves each window's share for its anchor first. Keep
+// the nearest neighbors that fit, in chronological order, and retain the
+// permission proofs even when a neighboring message must be omitted.
+func BudgetEvidence(groups []EvidenceGroup, remaining int) []EvidenceGroup {
+	var out []EvidenceGroup
+	for i, group := range groups {
+		if remaining <= 0 {
+			break
+		}
+		limit := remaining / (len(groups) - i)
+		messages := slices.Clone(group.Window.Messages)
+		for j := range messages {
+			messages[j].Text = FoldLongURLs(HideIdentifiers(messages[j].Text))
+		}
+		anchor := slices.IndexFunc(messages, func(m memory.ConversationMessage) bool { return m.Anchor })
+		if anchor < 0 || limit == 0 {
+			continue
+		}
+		lo, hi := anchor, anchor+1
+		body := jevClip(messages[anchor].Text, limit)
+		used := utf8.RuneCountInString(body)
+		for lo > 0 || hi < len(messages) {
+			before := lo > 0 && (hi == len(messages) || anchor-lo < hi-anchor)
+			next := hi
+			if before {
+				next = lo - 1
+			}
+			n := utf8.RuneCountInString(messages[next].Text)
+			if used+n > limit {
+				break
+			}
+			if before {
+				lo--
+			} else {
+				hi++
+			}
+			used += n
+		}
+		group.Window.Messages = messages[lo:hi]
+		if lo > 0 || hi < len(messages) || body != messages[anchor].Text {
+			group.Window.Gaps = append(slices.Clone(group.Window.Gaps), "原对话仅显示部分内容。")
+		}
+		group.Window.Messages[anchor-lo].Text = body
+		out = append(out, group)
+		remaining -= used
+	}
+	return out
+}

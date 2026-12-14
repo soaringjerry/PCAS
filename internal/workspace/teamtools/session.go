@@ -29,11 +29,14 @@ func hideUUIDs(s string) string {
 type Session struct {
 	cfg SessionConfig
 
-	mu           sync.Mutex
-	memByID      map[string]string
-	srcByKey     map[string]string
-	consultCount int
-	findings     []string
+	mu                sync.Mutex
+	memByID           map[string]string
+	srcByKey          map[string]string
+	consultCount      int
+	findings          []string
+	archiveGeneration uint64
+	emptyArchives     []map[string]bool
+	emptyMemories     map[string]int
 }
 
 // NewSession constructs a thread-safe tool execution session for one turn/run.
@@ -66,6 +69,82 @@ func NewSession(cfg SessionConfig) *Session {
 	}
 }
 
+// Use the local scan's literal OR terms. A different order or a subset is
+// covered, but a new order number, synonym or broader substring may find data.
+func archiveTerms(query string) []string {
+	var terms []string
+	for _, word := range strings.Fields(strings.ToLower(query)) {
+		if word == "or" || word == "and" {
+			continue
+		}
+		if strings.Contains(word, ":") {
+			return nil // operators do not have identical meanings across tools
+		}
+		if word = strings.Trim(word, `"'()`); word != "" {
+			terms = append(terms, word)
+		}
+	}
+	return terms
+}
+
+func (s *Session) recordEmptyArchive(queries []string, generation uint64) {
+	terms := archiveTerms(strings.Join(queries, " "))
+	// ScanSourcesForAgent examines at most eight literal terms.
+	if len(terms) == 0 || len(terms) > 8 {
+		return
+	}
+	covered := make(map[string]bool, len(terms))
+	for _, term := range terms {
+		covered[term] = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation == s.archiveGeneration {
+		s.emptyArchives = append(s.emptyArchives, covered)
+	}
+}
+
+func (s *Session) archiveAlreadyEmpty(query string) bool {
+	terms := archiveTerms(query)
+	if len(terms) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, covered := range s.emptyArchives {
+		if !slices.ContainsFunc(terms, func(term string) bool { return !covered[term] }) {
+			return true
+		}
+	}
+	return false
+}
+
+// Semantic recall depends on the entire query and candidate budget.
+func (s *Session) memoryAlreadyEmpty(query string, limit int) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return query != "" && s.emptyMemories[query] >= limit
+}
+
+func (s *Session) recordEmptyMemory(query string, limit int, generation uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation == s.archiveGeneration {
+		if s.emptyMemories == nil {
+			s.emptyMemories = map[string]int{}
+		}
+		s.emptyMemories[query] = max(limit, s.emptyMemories[query])
+	}
+}
+
+func (s *Session) invalidateArchive() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.archiveGeneration++
+	s.emptyArchives = nil
+	s.emptyMemories = nil
+}
+
 // Execute dispatches one tool call to the corresponding named team specialist.
 func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.ToolTrace) {
 	var out string
@@ -85,6 +164,8 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 		out, tr = s.execArchivistDeepResearch(ctx, call.Arguments)
 	case "archivist_investigate_graph":
 		out, tr = s.execArchivistInvestigateGraph(ctx, call.Arguments)
+	case "scout_check_x":
+		out, tr = s.execScoutCheckX(ctx, call.Arguments)
 	case "scout_check_gmail":
 		out, tr = s.execScoutCheckGmail(ctx, call.Arguments)
 	case "scout_web_search":
@@ -182,7 +263,7 @@ func (s *Session) registerMemory(m workspace.Memory) string {
 	if alias, ok := s.memByID[m.ID]; ok {
 		return alias
 	}
-	alias := fmt.Sprintf("M%d", len(s.cfg.Sent)+1)
+	alias := contextbuilder.NextAlias("M", s.cfg.Sent)
 	s.cfg.Sent[alias] = m
 	s.memByID[m.ID] = alias
 	if s.cfg.Dependencies != nil {
@@ -201,7 +282,7 @@ func (s *Session) registerSource(src SourceDetail) string {
 	if alias, ok := s.srcByKey[key]; ok {
 		return alias
 	}
-	alias := fmt.Sprintf("S%d", len(s.cfg.Sources)+1)
+	alias := contextbuilder.NextAlias("S", s.cfg.Sources)
 	at := src.RecordedAt
 	if src.ExpressedAt != nil {
 		at = *src.ExpressedAt

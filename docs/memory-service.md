@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-10 (through migration `072_specialist_usage_purpose.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
+Current implementation reference. Updated 2026-12-14 (through migration `074_graph_v2_integrity_and_lifecycle.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -15,7 +15,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`072`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`074`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go` with always-on required `reason` notes across all 13 tools, `archivist.go`, `deep_research.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go) with UUID-masked `Reason` & `ErrorDetail` logging on `ai.ToolTrace` & `workspace.TeamStep`). |
@@ -143,6 +143,8 @@ Connector tokens can write only to their connector.
 | `POST /v1/memory/summary`, `/activity` | Request a dependent summary or set activity parameters. |
 | `GET /v1/memory/capabilities` | Read available capabilities and configuration gaps. |
 | `GET`, `POST /v1/connectors`, `DELETE /v1/connectors/{id}`, `POST /v1/connectors/test`, `GET .../items`, `POST .../sync` | Read, configure, live-test, manually sync, inspect synced items, or delete native & generic input channels (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`, `webhook`, `poll`, `folder`). |
+| `GET /v1/connectors/x/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../test`, `DELETE .../connection` | Configure, authorize, verify, or disconnect a [read-only X account](connectors.md#10-read-only-x-twitter-connector). |
+| `POST /v1/connectors/x/sync`, `GET .../sync-progress`, `GET .../items` | Import enabled X streams, check progress, or list stored records. The `scout_check_x` tool can refresh streams before it searches agent-visible records. |
 | `GET /v1/connectors/google/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../sync`, `GET .../sync-progress`, `GET .../messages`, `GET .../calendars`, `DELETE .../connection` | Manage multi-account Sign in with Google OAuth 2.0 + PKCE direct Gmail & multi-calendar sync, live progress, and synced inbox inspection. |
 | `POST /v1/connectors/email/import`, `POST /v1/connectors/calendar/import` | Directly import `.eml`/text emails (with assignment Studio detection) or `.ics` calendars into Conflict Radar. |
 | `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
@@ -178,6 +180,20 @@ Clipped or unavailable context supplies a coverage gap.
 These values are implemented in [Evidence Context](../internal/postgres/evidencestore/evidence_context.go).
 The model must not treat an excerpt as the complete conversation.
 
+The secretary reads item snapshots, document versions, and access checks in batches during preparation.
+For ordinary text turns, the secretary checks whether the selected provider can use tools to follow evidence pointers.
+Without tool support, the secretary supplies bounded excerpts directly.
+The secretary skips JEV and supplies full memory metadata and excerpts directly when fewer than three dynamic candidates total at most 1,400 characters.
+The [JEV review](../internal/contextbuilder/jev.go) considers up to 16 dynamic candidates to limit the review input.
+It keeps up to six summaries and opens up to two originals. Stable rules and deadlines remain available.
+The secretary shares 1,400 characters across original excerpts and conversation windows to bound the initial answer context.
+If `reader:plan` selects a memory shortened by the 90-character summary limit, the secretary supplies its full text under the same alias.
+The secretary requests `selfcheck` for new evidence after drafting, risky actions, or actions with missing key information.
+
+Before a global identity lookup, PCAS checks the subject name against the original source.
+Only a unique active typed match can replace a source-local identity. Local lookups follow active merges.
+The [ontology curator](../internal/workspace/ontology_identity.go) proposes merges or type changes for `unknown` entities when evidence agrees. Ambiguous cases remain unresolved.
+
 The source write and work event share a transaction.
 Workers commit with a lease and fencing token.
 Derived results keep dependencies. Reads and result application check the applicable current versions and access.
@@ -188,6 +204,16 @@ Training exports keep the selected samples and versions.
 ## 4 Current Processing Values
 
 The values below come from code. They are not a new performance or model-quality guarantee.
+
+The [router](../internal/ai/router.go) prefers low-cost `fast` models for routine background jobs.
+The purposes are `organize`, `alias_scan`, `alias_confirm`, `extraction`, `date_tidy`, `topic_project`, and `compare`.
+Role settings, a fixed background provider, and the local model preference take precedence over this default.
+The budget downgrade threshold still applies.
+
+A positive `PCAS_DAILY_BACKGROUND_BUDGET_USD` sets a daily ceiling for background spending.
+[Maintenance admission](../internal/workspace/settings/background_limit.go) also limits background spending to 80% of the daily allowance for selected jobs.
+These jobs cover organization, comparison, alias scanning, project handovers, graph weaving, and graph investigation.
+This rule reserves capacity for interactive calls. A deferred job keeps its attempt count and waits until the next local budget day.
 
 | Background stage | Calls per rolling hour |
 |---|---:|

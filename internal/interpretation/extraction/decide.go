@@ -21,7 +21,7 @@ func GroundedMentions(names []string, role, text string) []Mention {
 	for _, name := range names {
 		name = strings.TrimSpace(name)
 		key := strings.ToLower(name)
-		if name == "" || utf8.RuneCountInString(name) > 40 || seen[key] || !strings.Contains(text, name) || memory.AmbiguousEntityName(name) || role == "person" && oneOf(name, "我", "我们") {
+		if name == "" || utf8.RuneCountInString(name) > 40 || seen[key] || !strings.Contains(text, name) || !claim.NamedSubject(name) {
 			continue
 		}
 		seen[key] = true
@@ -86,6 +86,16 @@ func Decide(item Item, facts Facts) Decision {
 		return Decision{Item: item}
 	}
 	item = Normalize(item, source.Context)
+	if source.Context != nil && source.Context.Role == "x_reference" {
+		// Never turn a third party's intentions into owner actions, even for review.
+		if !Statement(item) {
+			return Decision{Item: item}
+		}
+		item.MemoryLayer, item.Acquisition, item.Explicit = "reference", "reported", false
+		if !claim.NamedSubject(item.Subject) {
+			item.Subject = "未解析主体"
+		}
+	}
 	d := Decision{Item: item}
 	if !Grounded(item, source.Source.Text) {
 		return d
@@ -108,15 +118,26 @@ func Decide(item Item, facts Facts) Decision {
 	d.Mentions = append(d.Mentions, GroundedMentions(item.People, "person", facts.MentionText)...)
 	d.Mentions = append(d.Mentions, GroundedMentions(item.Places, "place", facts.MentionText)...)
 	d.Mentions = append(d.Mentions, GroundedMentions(item.Organizations, "organization", facts.MentionText)...)
-	if source.Context == nil || source.Context.Role == "user" {
-		if SelfSubject(item.Subject) {
-			d.SubjectType = "self"
-		} else if names := GroundedMentions([]string{item.Subject}, "person", facts.MentionText); len(names) > 0 {
-			d.Subject, d.SubjectType = names[0].Name, "person"
-			for _, org := range d.Mentions {
-				if org.Role == "organization" && strings.EqualFold(org.Name, d.Subject) {
-					d.SubjectType = "organization"
-				}
+	// Only owner input can bind a first-person subject. An external author
+	// needs a typed mention grounded in the source, even for a person.
+	owner := source.Context != nil && source.Context.Role == "user" ||
+		source.Context == nil && oneOf(source.Source.Connector, "", "capture", "desk", "telegram", "desk-incomplete")
+	if oneOf(source.Source.Connector, "gmail", "email", "email-import", "email_imap") {
+		owner = false
+	}
+	if SelfSubject(item.Subject) && owner {
+		d.SubjectType = "self"
+	} else if !owner && claim.NamedSubject(item.Subject) && !claim.GroundedSubject(item.Subject, source.Source.Text) {
+		d.Subject, d.Item.Subject = "未解析主体", "未解析主体"
+	} else if claim.NamedSubject(item.Subject) {
+		for _, mention := range d.Mentions {
+			if strings.EqualFold(mention.Name, strings.TrimSpace(item.Subject)) {
+				d.Subject, d.SubjectType = mention.Name, mention.Role
+			}
+		}
+		if owner && d.SubjectType == "" {
+			if names := GroundedMentions([]string{item.Subject}, "person", facts.MentionText); len(names) > 0 {
+				d.Subject, d.SubjectType = names[0].Name, "person"
 			}
 		}
 	}

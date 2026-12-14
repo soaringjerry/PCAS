@@ -2,6 +2,7 @@ package organize
 
 import (
 	"context"
+	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -78,6 +79,13 @@ func Apply(ctx context.Context, u ApplyUnit, result Result) (Applied, error) {
 				return Applied{}, err
 			}
 			continue
+		}
+		// The batch carries the canonical source title and connector, but no role.
+		// Only owner-authored X posts have this prefix. Fail closed on missing titles.
+		if m.SourceConnector == "x" && !strings.HasPrefix(m.SourceTitle, "X 推文 (@") {
+			durable := false
+			item.Category, item.Durable, item.MemoryLayer = "other_person", &durable, "reference"
+			item.Deadlines, item.Scope, item.Unrestricted = nil, "", false
 		}
 		if err := u.Label(ctx, m.Ref, item.Category, item.Durable); err != nil {
 			return Applied{}, err

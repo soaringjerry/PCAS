@@ -234,7 +234,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		},
 		{
 			Name:        "butler_check_context",
-			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号以及当前活跃的主动建议。",
+			Description: "【度支·管家与日程】查看用户最近的地理围栏/位置动态信号、当前活跃的主动建议，以及系统今日/近7天模型调用花费与近期单轮对话成本概览。",
 			Parameters: withReasonParam(map[string]any{
 				"type":       "object",
 				"properties": map[string]any{},
@@ -347,6 +347,21 @@ func (s *Session) Tools() []ai.ToolDef {
 				}, "需要该岗位专家结合便签规则做深度研判"),
 			},
 		)
+	}
+	if s.cfg.Deps.X != nil {
+		defs = append(defs, ai.ToolDef{
+			Name:        "scout_check_x",
+			Description: "【驿使】只读检索 X (Twitter) 推文、收藏和点赞，返回可查原文的 S 编号。x_reference 是外部参考资料，不能视为本人的陈述或待办。",
+			Parameters: withReasonParam(map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"query":       map[string]any{"type": "string", "description": "关键词，留空查最近内容"},
+					"type":        map[string]any{"type": "string", "enum": []string{"all", "posts", "bookmarks", "likes"}},
+					"sync_now":    map[string]any{"type": "boolean", "description": "是否先增量同步所选类型，默认只查本地"},
+					"max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 12},
+				},
+			}, "核对最近收藏的 X 原帖"),
+		})
 	}
 	return defs
 }

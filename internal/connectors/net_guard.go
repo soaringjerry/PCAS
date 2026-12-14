@@ -147,9 +147,17 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 	return dialWithIPPolicy(ctx, network, addr, false)
 }
 
+// A wrapped default transport cannot be cloned to install the guarded dialer.
+func cloneDefaultTransport() *http.Transport {
+	if base, ok := http.DefaultTransport.(*http.Transport); ok {
+		return base.Clone()
+	}
+	return &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+}
+
 // safeHTTPClient returns an HTTP client whose transport blocks SSRF targets and redirects.
 func safeHTTPClient(timeout time.Duration) *http.Client {
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr := cloneDefaultTransport()
 	tr.DialContext = safeDialContext
 	return &http.Client{
 		Timeout:   timeout,
@@ -188,7 +196,7 @@ func FetchPublicWebpage(ctx context.Context, rawURL string, maxRunes int) (Publi
 		return PublicWebpage{}, fmt.Errorf("blocked_remote_host")
 	}
 
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr := cloneDefaultTransport()
 	tr.DialContext = safeDialContext
 	client := &http.Client{
 		Timeout:   10 * time.Second,
@@ -270,7 +278,7 @@ func pollHTTPClient(timeout time.Duration) *http.Client {
 	if !allowLocal {
 		return safeHTTPClient(timeout)
 	}
-	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr := cloneDefaultTransport()
 	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		return dialWithIPPolicy(ctx, network, addr, true)
 	}

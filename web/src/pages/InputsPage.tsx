@@ -21,6 +21,8 @@ import { CalendarDrawer } from '../components/inputs/CalendarDrawer'
 import { ChannelItemsSheet } from '../components/inputs/ChannelItemsSheet'
 import { ConnectorModal } from '../components/inputs/ConnectorModal'
 import { GmailInboxSheet, GmailSettingsSheet } from '../components/inputs/GmailDrawers'
+import { XCooldown, XFeedSheet, XSettingsSheet } from '../components/inputs/XDrawers'
+import { useXConnection } from '../components/inputs/useXConnection'
 import { SensorsDrawer } from '../components/inputs/SensorsDrawer'
 import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
 import { ConfirmModal } from '../components/Overlay'
@@ -52,7 +54,7 @@ const STATUS_LABELS: Record<string, string> = {
   error: '异常',
 }
 
-type InputsPanel = '' | 'gmail-settings' | 'gmail-inbox' | 'calendar' | 'sensors'
+type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbox' | 'calendar' | 'sensors'
 
 /**
  * Clean Channel List & Drawer Hub for external inputs (/inputs).
@@ -100,6 +102,7 @@ export function InputsPage() {
     }
   }, [])
 
+  const x = useXConnection()
   const gm = useGoogleConnection(() => void refreshOverview())
 
   useEffect(() => {
@@ -158,7 +161,7 @@ export function InputsPage() {
   }, [rawPanel, openImport, setParams])
 
   const activePanel: InputsPanel =
-    rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'calendar' || rawPanel === 'sensors'
+    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'calendar' || rawPanel === 'sensors'
       ? rawPanel
       : ''
 
@@ -364,6 +367,36 @@ export function InputsPage() {
           </div>
         </article>
 
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge" aria-hidden="true">𝕏</span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">X (Twitter)</h2>
+                <Tag tone={x.status?.connected ? 'success' : 'neutral'}>
+                  {x.status?.connected ? `已连接 ${x.status.accounts.length} 个账号` : x.status?.configured ? '待连接' : '未配置'}
+                </Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">
+                {x.status?.connected
+                  ? x.status.accounts.map((a) => `@${a.username} · ${a.mode === 'app' ? '仅公开推文 · ' : ''}${a.lastSyncAt ? formatTimestamp(a.lastSyncAt, tz) : '尚未同步'}`).join(' / ')
+                  : '只读同步推文、收藏与点赞，支持 OAuth 2.0 或令牌直连'}
+              </p>
+              {x.status?.accounts.map((a) => <XCooldown key={a.userId} account={a} />)}
+            </div>
+          </div>
+          {x.summary && <div className="in-status-note tiny" role="status">{x.summary}</div>}
+          <div className="in-channel-actions">
+            {x.status?.connected && <Button size="sm" variant="primary" disabled={x.busy} onClick={() => void x.sync()}>
+              <RefreshCw size={12} />立即同步
+            </Button>}
+            <Button size="sm" variant={x.status?.connected ? 'quiet' : 'primary'} onClick={() => openPanel('x-settings')}>
+              <Settings2 size={12} />{x.status?.connected ? '管理 X 账号' : '连接 X'}
+            </Button>
+            <Button size="sm" variant="quiet" onClick={() => openPanel('x-feed')}><Eye size={12} />查看内容</Button>
+          </div>
+        </article>
+
         {/* 2. Calendar Card */}
         <article className="in-channel-card">
           <div className="in-channel-top">
@@ -557,6 +590,8 @@ export function InputsPage() {
       </section>
 
       {/* Single-Purpose Drawers */}
+      {activePanel === 'x-settings' && <XSettingsSheet x={x} onClose={() => openPanel('')} />}
+      {activePanel === 'x-feed' && <XFeedSheet x={x} onClose={() => openPanel('')} />}
       {activePanel === 'gmail-settings' && (
         <GmailSettingsSheet
           gm={gm}

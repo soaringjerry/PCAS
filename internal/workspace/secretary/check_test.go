@@ -102,3 +102,41 @@ func TestWhatBecameOfTheCallsOfATurnAndWhatTheOwnerReads(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestExternalDestructiveAndBatchProposalsRequireReview(t *testing.T) {
+	for _, op := range []string{"delete_task", "resend_message", "SEND_EMAIL", "purge_history", "remove_all", "publish", "share_document", "pay_invoice", "transfer_funds", "bulk_update", "batch_cancel"} {
+		if !NeedsCheck(Output{Actions: []Action{{Op: op}}}) {
+			t.Errorf("missed %q", op)
+		}
+	}
+	cancel := Action{Op: "update", Ref: "T1", Set: map[string]json.RawMessage{"status": json.RawMessage(`"cancelled"`)}}
+	dismiss := Action{Op: "close_date", Ref: "M1", As: "dropped"}
+	if !NeedsCheck(Output{Actions: []Action{cancel, dismiss}}) {
+		t.Fatal("multiple cancellations passed without review")
+	}
+	for _, actions := range [][]Action{
+		{cancel}, {dismiss},
+		{{Op: "create_task", Title: "send email"}, {Op: "add_steps", Ref: "N1"}},
+		{{Op: "create_task"}, {Op: "close_date", As: "task"}},
+	} {
+		if NeedsCheck(Output{Actions: actions}) {
+			t.Errorf("ordinary internal actions triggered review: %+v", actions)
+		}
+	}
+}
+
+func TestEditorialLeakAllowsTheOwnersOrDraftsOwnTopic(t *testing.T) {
+	for _, tc := range []struct{ owner, draft, checked string }{
+		{"上一版的时间是什么？", "周一。", "上一版定在周一。"},
+		{"对比一下", "初稿定在周一。", "初稿定在周一，终稿改为周二。"},
+	} {
+		if HasEditorialLeak(tc.owner, tc.draft, tc.checked) {
+			t.Errorf("rejected a requested comparison: %s", tc.checked)
+		}
+	}
+	for _, marker := range []string{"待自查草稿", "原草稿", "自查后", "初稿", "自查发现", "已修正"} {
+		if !HasEditorialLeak("数据库怎么接入？", "配置未确认。", marker+"，配置未确认。") {
+			t.Errorf("missed %q", marker)
+		}
+	}
+}

@@ -395,3 +395,39 @@ export interface EmailImportResult {
   projectId?: string
   taskId?: string
 }
+
+export interface XAccount {
+  userId: string
+  username: string
+  mode: 'oauth' | 'user' | 'app'
+  streams: string[]
+  imported: number
+  lastSyncAt?: string
+  lastError?: string
+  rateLimitedUntil?: Record<string, string>
+}
+
+export interface XStatus {
+  configured: boolean
+  clientConfigured: boolean
+  tokenConfigured: boolean
+  envToken: boolean
+  connected: boolean
+  redirectUri: string
+  syncPosts: boolean
+  syncBookmarks: boolean
+  syncLikes: boolean
+  maxResults: number
+  accounts: XAccount[]
+}
+
+export interface XProgress {
+  running: boolean
+  account?: string
+  stream?: string
+  listed: number
+  imported: number
+  duplicates: number
+  deferred: number
+  failed: number
+}

@@ -1,6 +1,6 @@
 # PCAS Input Reference
 
-Current implementation reference. Updated 2026-12-10.
+Current implementation reference. Updated 2026-12-14.
 
 PCAS supports Sign in with Google (multi-account OAuth 2.0 + PKCE direct Gmail & multi-calendar sync with background auto-sync, paginated incremental fetch, attachment ingestion, and synced-inbox inspection), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP with custom mailbox + assignment proposals, `.eml` auto-studio, `.ics` calendar with RFC 5545 `RRULE`/`EXDATE` expansion & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, SSRF-guarded HTTP polling, folders, and conversation archives.
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
@@ -166,6 +166,10 @@ Migration `066_phase5_multimodal_and_routing.sql` expands `connector_configs` wi
 - **Multi-Model Pool, OpenRouter Full-Platform Hub, Managed ASR, Multi-Search Pool & Automatic Router**: [router.go](../internal/ai/router.go), [openrouter.go](../internal/ai/openrouter.go), [transcription.go](../internal/ai/transcription.go), [search_provider.go](../internal/ai/search_provider.go), [search_tool.go](../internal/ai/search_tool.go), `/v1/models/openrouter{,/catalog}`, `/v1/models/transcription{,/test}`, `/v1/models/pool{,/{id}/test}`, `/v1/models/routing{,/preview}`, and `/v1/models/search{,/providers,/providers/{id},/providers/{id}/test,/test}` manage a shared OpenRouter master key with live USD credit check and 3-modality live catalog (chat/vision/reasoning, embeddings including `:free`, and ASR), managed audio transcription (native OpenRouter JSON `input_audio` defaulting to `qwen/qwen-audio-3.1-asr-flash` with `ffmpeg` WAV fallback, plus OpenAI/Groq/SiliconFlow/local multipart), 22 curated LLM presets, 11 embedding presets (all priced in USD `$`), live provider connectivity probes, multiple simultaneous external web search providers wired via native `web_search` tool calling into all HTTP models, per-role/shop tiers, 24-hour cache stickiness, and daily budget-utilization auto-downgrade.
 - **Unified Inputs & Drawers UI**: External inputs at `/inputs` ([InputsPage](../web/src/pages/InputsPage.tsx)) are organized into clean channel status cards with single-purpose drawers (`GmailSettingsSheet`, `GmailInboxSheet`, `CalendarDrawer`, `SensorsDrawer` with live active arrival suggestions & dismiss, and `ConnectorModal`), inline per-connector connectivity testing (`测试连通`), and a shared global file import drawer (`ImportCenterTab`) opened from Library, Inputs, and `⌘K`. Voice memos record directly inside the Secretary composer (`useVoiceMemo`) and post to `POST /v1/workspace/transcribe` → `voice.Transcriber` → `modelcall.Gateway.CallTranscription`. Legacy `/inputs?tab=*` query parameters redirect cleanly via [canonical.ts](../web/src/routes/canonical.ts); all OpenRouter, model, ASR, embedding, routing, and web search settings live solely at `/settings?tab=models` ([ModelsRoutingHub](../web/src/components/settings/ModelsRoutingHub.tsx)).
 
+To retain itemized receipts, Gmail and email imports compare visible characters after excluding URLs and whitespace.
+For plain text up to 800 characters, PCAS selects HTML if it has twice as many characters and at least 240 more.
+Shorter stubs can also qualify under the [short message rule](../internal/connectors/email.go).
+
 ## 9 Derived Summaries and Activity
 
 `POST /v1/memory/summary` returns an extractive summary with dependencies, coverage gaps, and cache state.
@@ -176,3 +180,37 @@ A summary is not an independent fact store.
 `POST /v1/memory/activity` changes the applicable decay, reinforcement, and pin settings.
 User adoption can strengthen activity. Retrieval and display do not count as adoption.
 Reminder state, memory validity, and task status are different properties.
+
+## 10 Read-only X (Twitter) connector
+
+The [X connector](../internal/connectors/x_twitter.go) reads posts, bookmarks, and likes.
+Select the streams in External Inputs. PCAS never posts, replies, likes, or changes bookmarks on X.
+
+| Connection | Account and access |
+|---|---|
+| OAuth 2.0 with PKCE | Register the callback URL from `status`. PCAS verifies the account through `/users/me` and saves each rotated refresh token before use. Granted scopes determine stream access. |
+| Manual user token | PCAS checks the token through `/users/me`. The token must permit each selected stream. Replace expired tokens manually. |
+| App Bearer token | Supply a public `@username`. PCAS can read that timeline only. The selected account does not establish the owner's identity. |
+
+The service checks connected accounts every 30 minutes. The owner can also start a sync.
+The default limit is 100 timeline or reaction entries per stream and account. The configurable range is 1 to 1,000.
+This limit bounds each sync. Progress reports listed records, imports, duplicates, failures, and deferrals.
+Only stream entries count toward the limit, listed total, and cursor position.
+Expanded originals count separately as imports or duplicates.
+The API does not provide a count of all remaining entries.
+
+PCAS resumes an incomplete incremental timeline before it advances the newest post ID.
+Bookmarks and likes have separate page tokens. Three consecutive known entries end a scan to limit repeated reads.
+After a limit or interruption, PCAS resumes the unfinished page or the next page.
+After overlap or the last page, the next sync starts at the top.
+HTTP 429 or zero remaining requests starts a cooldown for that account and endpoint.
+PCAS uses the reset time from X or waits 15 minutes if that time is unavailable.
+
+Only verified user accounts can supply owner statements from their own posts, replies, and quotes.
+PCAS keeps expanded originals in separate `x_reference` records in the same conversation.
+App timelines, reposts, bookmarks, and likes also use `x_reference`.
+Extraction stores reported information in the reference layer and prevents personal tasks and ideas from these records.
+
+Disconnecting removes the connection and retains imported records.
+Training exports exclude samples that depend on X sources or statements supported by X, including dependencies of runs.
+See the [service reference](memory-service.md#2-http-interfaces) for the HTTP operations.

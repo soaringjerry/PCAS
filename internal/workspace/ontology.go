@@ -164,6 +164,8 @@ func OntologyKindLabel(k string) string {
 		return "地点"
 	case "topic":
 		return "话题"
+	case "unknown":
+		return "待定型"
 	case "organization":
 		return "机构"
 	default:

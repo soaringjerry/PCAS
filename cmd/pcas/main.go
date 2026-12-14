@@ -114,7 +114,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 		models.BackgroundPacing = true
 	}
 	googleMgr := connectors.NewGoogleGmailManager("")
+	xMgr := connectors.NewXManager("")
 	composed := app.Compose(db, models, googleMgr)
+	composed.X = xMgr
 	blobDir := os.Getenv("PCAS_BLOB_DIR")
 	if blobDir == "" {
 		blobDir = "data/blobs"
@@ -188,6 +190,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	go telegram.Run(workCtx, application, app.Voice(composed), notifier.Settings, cfg.OwnerID, logger)
 	go func() { _ = db.RunConnectors(workCtx, logger) }()
 	go httpapi.RunGoogleAutoSync(workCtx, memSvc, apiOpts, logger)
+	go httpapi.RunXAutoSync(workCtx, xMgr, db, logger)
 	server := &http.Server{Addr: cfg.HTTPAddress, Handler: api, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	stopped := make(chan error, 1)
 	go func() { stopped <- server.ListenAndServe() }()

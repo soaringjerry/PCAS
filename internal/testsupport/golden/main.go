@@ -138,6 +138,8 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			if i := strings.LastIndex(prompt, "这句话："); i >= 0 {
 				prompt = strings.TrimSpace(prompt[i+len("这句话："):])
 			}
+		} else if strings.Contains(system, "证据有效性评审员") {
+			kind = "jev"
 		} else if strings.Contains(system, "从原文提取独立线索") {
 			kind = "extraction"
 		} else if strings.Contains(system, "关系图数据库编织官") {
@@ -161,6 +163,35 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		if kind == "secretary" {
 			selected.Content = `{"reply":"收到。","actions":[]}`
+		}
+		if kind == "jev" {
+			var input struct {
+				Candidates []any `json:"candidates"`
+			}
+			if err := json.Unmarshal([]byte(prompt), &input); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			keep := make([]string, 0, 6)
+			for _, candidate := range input.Candidates {
+				var id string
+				switch v := candidate.(type) {
+				case string:
+					// JEVTrace.Prompt sends "alias | date | tag | summary".
+					id, _, _ = strings.Cut(v, "|")
+				case map[string]any:
+					id, _ = v["id"].(string)
+				}
+				if id = strings.TrimSpace(id); id != "" {
+					keep = append(keep, id)
+				}
+				if len(keep) == 6 {
+					break
+				}
+			}
+			open := keep[:min(len(keep), 2)]
+			content, _ := json.Marshal(map[string]any{"keep": keep, "open": open, "reason": "golden"})
+			selected.Content = string(content)
 		}
 		f.Lock()
 		f.Events = append(f.Events, map[string]any{"kind": "model", "role": kind, "prompt": prompt})

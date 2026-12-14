@@ -87,6 +87,26 @@ type ProjectInspection struct {
 	Docs     []ProjectDocSummary
 }
 
+// ModelUsageOverview counts only posted usage. A turn includes its related
+// specialist and self-check calls. The current turn has no final cost yet.
+type ModelUsageOverview struct {
+	Today            UsageTotals `json:"today"`
+	SevenDays        UsageTotals `json:"last7Days"`
+	RecentTurns      int         `json:"recentSecretaryTurns"`
+	MeanCostUSD      *float64    `json:"meanCostUSDPerTurn"`
+	MeanInputTokens  *float64    `json:"meanInputTokensPerTurn"`
+	MeanOutputTokens *float64    `json:"meanOutputTokensPerTurn"`
+}
+
+type UsageTotals struct {
+	Calls               int64   `json:"calls"`
+	CostUSD             float64 `json:"costUSD"`
+	InputTokens         int64   `json:"inputTokens"`
+	OutputTokens        int64   `json:"outputTokens"`
+	EstimatedCostCalls  int64   `json:"estimatedCostCalls"`
+	EstimatedTokenCalls int64   `json:"estimatedTokenCalls"`
+}
+
 // RoleConsultContext supplies a teammate's customized identity and standing rules.
 type RoleConsultContext struct {
 	RoleKey       string
@@ -111,6 +131,7 @@ type Store interface {
 	SearchSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector string, limit int) ([]SourceDetail, error)
 	ScanSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector, from, to string, limit int) (SourceScanResult, error)
 	ListScheduleWindow(ctx context.Context, scope memory.Scope, q workspace.ScheduleQuery) (workspace.Schedule, error)
+	ModelUsageOverview(ctx context.Context, scope memory.Scope, weekStart, today, asOf time.Time, currentTurn string) (ModelUsageOverview, error)
 	ListSignalsAndSuggestions(ctx context.Context, scope memory.Scope) (workspace.SignalTimeline, []workspace.ProactiveSuggestion, error)
 	InspectProjectForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, projectID string) (ProjectInspection, error)
 	ExistingExternalIDs(ctx context.Context, scope memory.Scope, connector string, externalIDs []string) (map[string]bool, error)
@@ -134,6 +155,7 @@ type Dependencies struct {
 	Store     Store
 	Recall    RecallFunc
 	Google    *connectors.GoogleGmailManager
+	X         *connectors.XManager
 	WebSearch WebSearchFunc
 	HasWeb    func() bool
 	Gateway   *modelcall.Gateway

@@ -115,6 +115,8 @@ type Reader interface {
 	Project(id string) (item workspace.Item, found bool, err error)
 	Handover(project string) (workspace.ProjectHandover, error)
 	Input(project string) (Input, []memory.Ref, error)
+	WrittenInput(project string) (hash string, events int64, err error)
+	MarkCurrent(project, hash string, events int64) error
 	Acknowledge() error
 }
 
@@ -191,7 +193,22 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 			}
 		}
 		input, refs, err = r.Input(project)
-		return err
+		if err != nil || current.WrittenAt == nil {
+			return err
+		}
+		previous, events, err := r.WrittenInput(project)
+		if err != nil {
+			return err
+		}
+		hash, same, err := unchanged(input, previous, events)
+		if err != nil || !same {
+			return err
+		}
+		if err := r.MarkCurrent(project, hash, input.Events); err != nil {
+			return err
+		}
+		done = true
+		return r.Acknowledge()
 	})
 	if err != nil || done {
 		return err

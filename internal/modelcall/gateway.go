@@ -224,6 +224,110 @@ type PersistenceError struct{ Err error }
 func (e *PersistenceError) Error() string { return e.Err.Error() }
 func (e *PersistenceError) Unwrap() error { return e.Err }
 
+// SupportsTools checks the answer route without submitting a model call.
+func (g *Gateway) SupportsTools(ctx context.Context, ownerID memory.ID, function, providerID string, search bool) bool {
+	request := Request{OwnerID: ownerID, Function: function, Stage: "answer", ProviderID: providerID, Search: search}
+	// Project-specific role overrides depend on the admitted execution.
+	if execution, ok := Execution(ctx); ok && execution.OwnerID == ownerID && execution.Function == function {
+		request.Policy = execution.Policy
+	}
+	provider, err := g.resolveProvider(ctx, &request)
+	return err == nil && g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: []ai.ToolDef{{Name: "probe"}}}) == nil
+}
+
+// resolveProvider records the route without changing the original provider binding.
+func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Provider, error) {
+	if g.providers == nil {
+		return ai.Provider{}, ErrNotConfigured
+	}
+	providerID := request.ProviderID
+	request.Routing = nil
+	var hint RoleRoutingHint
+	if rr, ok := g.journal.(interface {
+		RoleRouting(context.Context, Request) RoleRoutingHint
+	}); ok {
+		hint = rr.RoleRouting(ctx, *request)
+	}
+	if router, ok := g.providers.(interface {
+		RoutingPolicy() ai.RoutingPolicy
+		SelectProvider(ai.SelectionRequest) ai.SelectionDecision
+	}); ok {
+		policy := router.RoutingPolicy()
+		hasRoleOverride := hint.PreferredProvider != "" || hint.PreferredTier != ""
+		isDefaultOrAuto := providerID == "" || providerID == "auto"
+		bp, background := request.Policy.(backgroundPolicy)
+		routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
+		shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
+		switch {
+		case providerID == "auto":
+			shouldRoute = true
+		case hasRoleOverride:
+			shouldRoute = true
+		case isDefaultOrAuto && policy.AutoEnabled:
+			shouldRoute = true
+		case policy.AutoEnabled && providerID == g.providers.ExtractionID():
+			shouldRoute = true
+		}
+		if shouldRoute {
+			role := "background"
+			if request.Function == "secretary" || request.Function == "deputy" {
+				role = request.Function
+			}
+			if hint.RoleKey != "" && (role == "background" || hint.RoleKey == "auditor") {
+				role = hint.RoleKey
+			}
+			if routine {
+				// Keep the purpose for the router and the role key for cache accounting.
+				role = request.Function
+			}
+			var util float64
+			if bu, ok := g.journal.(interface {
+				BudgetUtilization(context.Context, memory.ID) float64
+			}); ok {
+				util = bu.BudgetUtilization(ctx, request.OwnerID)
+			}
+			if dec := router.SelectProvider(ai.SelectionRequest{
+				Role:              role,
+				RoleKey:           hint.RoleKey,
+				ManualProviderID:  hint.PreferredProvider,
+				PreferredTier:     hint.PreferredTier,
+				StickyProviderID:  hint.StickyProviderID,
+				RequireSearch:     request.Search,
+				BudgetUtilization: util,
+			}); dec.ProviderID != "" {
+				providerID = dec.ProviderID
+				request.Routing = &RoutingDecision{
+					RoleKey:      hint.RoleKey,
+					ProviderID:   dec.ProviderID,
+					Tier:         dec.Tier,
+					Reason:       dec.Reason,
+					StickyUsed:   dec.StickyUsed,
+					FallbackUsed: dec.FallbackUsed,
+					AutoRouted:   true,
+				}
+			}
+		}
+	}
+	if providerID == "" || providerID == "auto" {
+		providerID = g.providers.ExtractionID()
+	}
+	if request.Routing == nil && hint.RoleKey != "" {
+		request.Routing = &RoutingDecision{
+			RoleKey:    hint.RoleKey,
+			ProviderID: providerID,
+			AutoRouted: false,
+		}
+	}
+	provider, ok := g.providers.Get(providerID)
+	if !ok {
+		return ai.Provider{}, ErrNotConfigured
+	}
+	if !g.providers.Available(provider.ID) {
+		return ai.Provider{}, ErrNotAvailable
+	}
+	return provider, nil
+}
+
 func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error) {
 	if request.OwnerID == "" || request.ExecutionID == "" || request.RootExecutionID == "" || request.Function == "" || request.Stage == "" || request.Instructions.Name() == "" {
 		return nil, memory.ErrInvalid
@@ -233,87 +337,9 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		return nil, err
 	}
 	if saved == nil {
-		if g.providers == nil {
-			return nil, ErrNotConfigured
-		}
-		providerID := request.ProviderID
-		request.Routing = nil
-		var hint RoleRoutingHint
-		if rr, ok := g.journal.(interface {
-			RoleRouting(context.Context, Request) RoleRoutingHint
-		}); ok {
-			hint = rr.RoleRouting(ctx, request)
-		}
-		if router, ok := g.providers.(interface {
-			RoutingPolicy() ai.RoutingPolicy
-			SelectProvider(ai.SelectionRequest) ai.SelectionDecision
-		}); ok {
-			policy := router.RoutingPolicy()
-			hasRoleOverride := hint.PreferredProvider != "" || hint.PreferredTier != ""
-			isDefaultOrAuto := providerID == "" || providerID == "auto"
-			shouldRoute := false
-			switch {
-			case providerID == "auto":
-				shouldRoute = true
-			case hasRoleOverride:
-				shouldRoute = true
-			case isDefaultOrAuto && policy.AutoEnabled:
-				shouldRoute = true
-			case policy.AutoEnabled && providerID == g.providers.ExtractionID():
-				shouldRoute = true
-			}
-			if shouldRoute {
-				role := "background"
-				if request.Function == "secretary" || request.Function == "deputy" {
-					role = request.Function
-				}
-				if hint.RoleKey != "" && (role == "background" || hint.RoleKey == "auditor") {
-					role = hint.RoleKey
-				}
-				var util float64
-				if bu, ok := g.journal.(interface {
-					BudgetUtilization(context.Context, memory.ID) float64
-				}); ok {
-					util = bu.BudgetUtilization(ctx, request.OwnerID)
-				}
-				if dec := router.SelectProvider(ai.SelectionRequest{
-					Role:              role,
-					RoleKey:           hint.RoleKey,
-					ManualProviderID:  hint.PreferredProvider,
-					PreferredTier:     hint.PreferredTier,
-					StickyProviderID:  hint.StickyProviderID,
-					RequireSearch:     request.Search,
-					BudgetUtilization: util,
-				}); dec.ProviderID != "" {
-					providerID = dec.ProviderID
-					request.Routing = &RoutingDecision{
-						RoleKey:      hint.RoleKey,
-						ProviderID:   dec.ProviderID,
-						Tier:         dec.Tier,
-						Reason:       dec.Reason,
-						StickyUsed:   dec.StickyUsed,
-						FallbackUsed: dec.FallbackUsed,
-						AutoRouted:   true,
-					}
-				}
-			}
-		}
-		if providerID == "" || providerID == "auto" {
-			providerID = g.providers.ExtractionID()
-		}
-		if request.Routing == nil && hint.RoleKey != "" {
-			request.Routing = &RoutingDecision{
-				RoleKey:    hint.RoleKey,
-				ProviderID: providerID,
-				AutoRouted: false,
-			}
-		}
-		provider, ok := g.providers.Get(providerID)
-		if !ok {
-			return nil, ErrNotConfigured
-		}
-		if !g.providers.Available(provider.ID) {
-			return nil, ErrNotAvailable
+		provider, err := g.resolveProvider(ctx, &request)
+		if err != nil {
+			return nil, err
 		}
 		if bp, ok := request.Policy.(backgroundPolicy); ok && bp.IsBackgroundJob() {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {

@@ -29,6 +29,7 @@ type Store struct {
 	Models *ai.Registry
 	// Google provides optional read-only live Gmail access for the Scout tools.
 	Google *connectors.GoogleGmailManager
+	X      *connectors.XManager
 }
 
 // Compose gives the store the configured models (and optional connectors) and
@@ -97,6 +98,7 @@ func TeamTools(db Store) *teamtools.Dependencies {
 		Store:   db.TeamToolsStore(),
 		Recall:  Recall(db).Recall,
 		Google:  db.Google,
+		X:       db.X,
 		Gateway: Gateway(db),
 	}
 	if db.Models != nil {
@@ -194,3 +196,6 @@ func (w Workspace) WeaveGraph(ctx context.Context, scope memory.Scope, focusKey 
 func (w Workspace) RunGraphDetective(ctx context.Context, scope memory.Scope) (graphintel.DetectiveRunResult, error) {
 	return w.application.RunGraphDetective(ctx, scope)
 }
+
+// XManager shares one refresh lock across HTTP, auto-sync, and team tools.
+func (w Workspace) XManager() *connectors.XManager { return w.application.X }

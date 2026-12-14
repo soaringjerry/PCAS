@@ -50,6 +50,13 @@ func (s *Session) execButlerCheckSchedule(ctx context.Context, rawArgs json.RawM
 	}), trace
 }
 
+// usageAt uses owner-local midnights even when daylight saving time changes.
+func (s *Session) usageAt(ctx context.Context, now time.Time) (ModelUsageOverview, error) {
+	local := now.In(s.cfg.Location)
+	today := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, s.cfg.Location)
+	return s.cfg.Deps.Store.ModelUsageOverview(ctx, s.cfg.Scope, today.AddDate(0, 0, -6), today, local, s.cfg.TurnID)
+}
+
 func (s *Session) execButlerCheckContext(ctx context.Context) (string, ai.ToolTrace) {
 	trace := ai.ToolTrace{Role: "butler", Tool: "butler_check_context"}
 	signals, suggestions, err := s.cfg.Deps.Store.ListSignalsAndSuggestions(ctx, s.cfg.Scope)
@@ -57,12 +64,16 @@ func (s *Session) execButlerCheckContext(ctx context.Context) (string, ai.ToolTr
 		s.failTrace(ctx, &trace, "read_failed", err)
 		return marshalToolJSON(map[string]any{"error": "读取现场信号与主动建议失败"}), trace
 	}
-	trace.Count = len(signals.Items) + len(suggestions)
-	trace.Summary = fmt.Sprintf("查看了 %d 条现场信号与 %d 条待处理建议", len(signals.Items), len(suggestions))
-	return marshalToolJSON(map[string]any{
+	payload := map[string]any{
 		"recentSignals":     signals.Items,
 		"activeSuggestions": suggestions,
-	}), trace
+	}
+	if usage, uErr := s.usageAt(ctx, time.Now()); uErr == nil {
+		payload["modelUsage"] = usage
+	}
+	trace.Count = len(signals.Items) + len(suggestions)
+	trace.Summary = fmt.Sprintf("查看了 %d 条现场信号、%d 条建议与系统花费概览", len(signals.Items), len(suggestions))
+	return marshalToolJSON(payload), trace
 }
 
 func (s *Session) execShopkeeperInspect(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
@@ -101,11 +112,11 @@ func (s *Session) execShopkeeperInspect(ctx context.Context, rawArgs json.RawMes
 		})
 	}
 	trace.Count = len(taskViews) + len(insp.Docs)
-	trace.Summary = fmt.Sprintf("向「%s」掌门调取了交接、%d 项待办与 %d 份文档", clipRunes(proj.Title, 18), len(taskViews), len(insp.Docs))
+	trace.Summary = fmt.Sprintf("向「%s」掌门调取了交接、%d 项待办与 %d 份文档", clipRunes(insp.Project.Title, 18), len(taskViews), len(insp.Docs))
 	return marshalToolJSON(map[string]any{
 		"notice":   untrustedDataNotice,
-		"project":  proj.Title,
-		"goal":     proj.Goal,
+		"project":  insp.Project.Title,
+		"goal":     insp.Project.Goal,
 		"handover": insp.Handover,
 		"tasks":    taskViews,
 		"files":    fileViews,

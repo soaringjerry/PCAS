@@ -236,6 +236,12 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 		})
 	}
 
+	// A partial search is never proof of absence, including a policy read
+	// failure, a group restriction or a search of retired memories only.
+	complete := includeSources && !includeRetired && len(queries) > 0 && strings.TrimSpace(rawGroup) == ""
+	s.mu.Lock()
+	generation := s.archiveGeneration
+	s.mu.Unlock()
 	groupKey, groupName := "", ""
 	if strings.TrimSpace(rawGroup) != "" {
 		if gk, gn, ok := s.resolveGroup(rawGroup); ok {
@@ -253,6 +259,7 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 	if includeSources && len(queries) > 0 {
 		combinedQ := strings.Join(queries, " ")
 		if scanRes, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "", "", "", maxHeaders); err == nil {
+			complete = complete && scanRes.TotalMatched == 0
 			totalScanned = scanRes.TotalMatched
 			for conn, cnt := range scanRes.ByConnector {
 				channelCounts[connectorDisplayName(conn)] = cnt
@@ -260,13 +267,18 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 			for _, hit := range scanRes.Items {
 				addHeader(hit.SourceDetail, combinedQ)
 			}
+		} else {
+			complete = false
 		}
 		// Also explicitly check uploaded screenshots/PDFs/attachments so multimodal clues are never missed.
 		if fileScan, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "files", "", "", 10); err == nil {
+			complete = complete && fileScan.TotalMatched == 0
 			for _, hit := range fileScan.Items {
 				addHeader(hit.SourceDetail, combinedQ)
 				addSource(hit.SourceDetail, combinedQ)
 			}
+		} else {
+			complete = false
 		}
 	}
 
@@ -280,6 +292,8 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 			for _, m := range listed {
 				addMemory(m)
 			}
+		} else {
+			complete = false
 		}
 		// Run hybrid semantic + lexical recall on the top 2 queries for synonym/conceptual coverage.
 		if qi < 2 && groupKey == "" && !includeRetired && s.cfg.Deps.Recall != nil && len(memories) < maxMemories {
@@ -291,6 +305,9 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 				Context: memory.WorkingContext{Objects: []memory.ID{}},
 				Budget:  memory.Budget{Candidates: 12, Tokens: 4000, Edges: 10, Hops: 1},
 			})
+			if rErr != nil || len(res.Memories) > 0 {
+				complete = false
+			}
 			if rErr == nil && len(res.Memories) > 0 {
 				ids := make([]string, 0, len(res.Memories))
 				for _, ref := range res.Memories {
@@ -312,6 +329,8 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 				for _, src := range found {
 					addSource(src, q)
 				}
+			} else {
+				complete = false
 			}
 		}
 	}
@@ -334,6 +353,9 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 		}
 	}
 
+	if complete && ctx.Err() == nil && len(memories)+len(sources)+len(scanHeaders) == 0 {
+		s.recordEmptyArchive(queries, generation)
+	}
 	return memories, sources, scanHeaders, channelCounts, totalScanned, groupName
 }
 

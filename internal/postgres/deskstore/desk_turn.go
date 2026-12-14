@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -76,7 +77,8 @@ func (s *Desk) CheckDeskContextTx(ctx context.Context, tx pgx.Tx, scope memory.S
 
 // SecretaryPrompt builds the model input of a turn in the transaction tx.
 func (s *Desk) SecretaryPrompt(ctx context.Context, tx pgx.Tx, scope memory.Scope, req workspace.DeskTurnRequest, c *secretary.Context, search secretary.Recall) (string, map[string]workspace.Memory, error) {
-	return secretary.Compose(ctx, &inputUnit{store: s, tx: tx, scope: scope}, req, c, search, s.BusinessNow())
+	u := &inputUnit{store: s, tx: tx, scope: scope, agent: c.Agent.ID}
+	return u.compose(ctx, req, c, search)
 }
 
 // DeskTurn holds request and conversation advisory locks across generation.
@@ -129,7 +131,8 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 			return out, err
 		}
 	}
-	timing.AddPrepare(time.Since(ownerPrepStarted))
+	ownerPrep := time.Since(ownerPrepStarted)
+	timing.AddPrepare(ownerPrep)
 	if req.SmokeID != "" {
 		if err := s.RegisterSmokeRequest(ctx, scope, req); err != nil {
 			return out, err
@@ -196,7 +199,15 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 			secretaryAsk:  &secretaryAsk{store: s, tx: tx, scope: scope, req: req, turnID: out.Turn.ID, requestCtx: requestCtx, timing: timing},
 			secretaryTurn: &secretaryTurn{store: s, tx: tx, scope: scope, req: req, turnID: out.Turn.ID},
 			conversation:  conversationID, attachments: attachments, text: text, started: turnStarted,
+			input: &inputUnit{store: s, tx: tx, scope: scope},
 		}
+		defer func() {
+			timing.FinishPrepare()
+			slog.InfoContext(ctx, "secretary preparation", "turn_id", timing.ID,
+				"owner_prep_ms", ownerPrep.Milliseconds(), "gather_ms", session.gather.Milliseconds(),
+				"use_start_ms", session.input.useStart.Milliseconds(), "recall_ms", session.input.recall.Milliseconds(),
+				"evidence_ms", session.input.evidence.Milliseconds(), "total_prepare_ms", timing.PrepareMS)
+		}()
 		conducted, err := steps.Conduct(ctx, secretary.Unit{Session: session, Ask: session.secretaryAsk, Request: requestCtx, TurnID: out.Turn.ID, Thing: req.ThingID,
 			Conducting: secretary.Conducting{Unordered: captureOnly, HasText: text != "", CheckOnly: req.SmokeID != ""}})
 		if err != nil {
@@ -260,13 +271,16 @@ type secretarySession struct {
 	attachments  []DeskAttachment
 	text         string
 	started      time.Time
-	input        string
+	input        *inputUnit
+	gather       time.Duration
 }
 
 func (t *secretarySession) Context(ctx context.Context) (secretary.View, error) {
 	s := t.secretaryAsk
 	s.timing.BeginPrepare()
-	c, err := s.store.SecretaryContextTx(ctx, s.tx, s.scope, s.req, t.conversation)
+	start := time.Now()
+	c, err := secretary.Gather(ctx, t.input, s.req, t.conversation)
+	t.gather = time.Since(start)
 	s.timing.Tier = c.Tier
 	for _, a := range t.attachments {
 		if a.Context != "" {
@@ -285,7 +299,13 @@ func (t *secretarySession) Context(ctx context.Context) (secretary.View, error) 
 
 func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall) (*secretary.Asking, string, error) {
 	s, c := t.secretaryAsk, t.c
-	prompt, sent, err := s.store.SecretaryPrompt(ctx, s.tx, s.scope, s.req, c, recall)
+	// Tier experiments and production-copy replay keep their original
+	// embedding deadlines. The recall evaluator uses its own vector provider.
+	if usestore.MemoryTier(ctx, "", "") == "" && !s.store.HasBusinessClock() &&
+		ctx.Value(intakestore.ActivityRankingKey{}) == nil && s.store.Models.EmbeddingID() != "eval-vector" {
+		ctx = intakestore.WithInteractiveRecall(ctx)
+	}
+	prompt, sent, err := t.input.compose(ctx, s.req, c, recall)
 	if err != nil {
 		return nil, "context", err
 	}
@@ -518,7 +538,23 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 	if err != nil {
 		return out, err
 	}
-	for _, stored := range turns {
+	var allowed []bool
+	if agentOverride != "" {
+		var sets [][]memory.Ref
+		for i, stored := range turns {
+			if !stored.Erased && len(stored.Dependencies) > 0 {
+				if sets == nil {
+					sets = make([][]memory.Ref, len(turns))
+				}
+				sets[i] = stored.Dependencies
+			}
+		}
+		// If the shared read fails, use the original per-turn checks.
+		if sets != nil {
+			allowed, _ = accessstore.VerifyReferenceSetsTx(ctx, tx, scope, agentOverride, PointerValue(thingID), sets)
+		}
+	}
+	for i, stored := range turns {
 		turn := stored.Response.Turn
 		agent := stored.AgentID
 		if agentOverride != "" {
@@ -528,7 +564,11 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 		if thingID != nil {
 			run.ThingID = *thingID
 		}
-		RefreshDeskTurnTx(ctx, tx, scope, &turn, run, stored.Erased, stored.OriginalDeleted)
+		if !stored.Erased && allowed != nil {
+			turn.Outdated = len(stored.Dependencies) > 0 && !allowed[i]
+		} else {
+			RefreshDeskTurnTx(ctx, tx, scope, &turn, run, stored.Erased, stored.OriginalDeleted)
+		}
 		if !stored.Erased && !turn.Outdated && dependencies != nil {
 			*dependencies = append(*dependencies, stored.Dependencies...)
 		}

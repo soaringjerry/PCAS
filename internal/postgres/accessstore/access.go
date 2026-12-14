@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -20,74 +22,168 @@ import (
 // Promoting an idea copies its body into the task's notes. Keep the same run
 // dependencies on that new field, even if the owner already edited the body.
 func PromoteArtifactsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ideaID, taskID string) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO artifact_fields(owner_id,thing_id,field,blocks) SELECT owner_id,$3,'notes',blocks FROM artifact_fields WHERE owner_id=$1 AND thing_id=$2 AND field='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideaID, taskID); err != nil {
+	return promoteArtifactsTx(ctx, tx, scope, []string{ideaID}, []string{taskID})
+}
+
+func promoteArtifactsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ideas, tasks []string) error {
+	if len(tasks) == 0 {
+		return nil
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO artifact_fields(owner_id,thing_id,field,blocks)
+ SELECT f.owner_id,p.task,'notes',f.blocks FROM artifact_fields f
+ JOIN unnest($2::uuid[],$3::uuid[]) p(idea,task) ON p.idea=f.thing_id
+ WHERE f.owner_id=$1 AND f.field='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideas, tasks); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO adopted_artifacts(owner_id,run_id,thing_id,kind,artifact_id,body)
- SELECT owner_id,run_id,$3,'notes',artifact_id,body FROM adopted_artifacts
- WHERE owner_id=$1 AND thing_id=$2 AND kind='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideaID, taskID)
+ SELECT a.owner_id,a.run_id,p.task,'notes',a.artifact_id,a.body FROM adopted_artifacts a
+ JOIN unnest($2::uuid[],$3::uuid[]) p(idea,task) ON p.idea=a.thing_id
+ WHERE a.owner_id=$1 AND a.kind='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideas, tasks)
 	return err
 }
 
-// An adopted result is still derived from its inputs. Excluding an input or
-// revoking its grant must also exclude copies embedded in later work briefs.
-// New fields carry ownership blocks through edits and promotions. Pre-block
-// fields are conservatively protected until ownership can be reviewed.
 func SanitizeItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, item workspace.Item) (workspace.Item, []memory.Ref, error) {
-	// Older promotions retained ideaId but not artifact links. Repair that
-	// lineage before using their copied notes in a new provider request.
-	if item.Kind == "task" && item.IdeaID != "" {
-		if err := PromoteArtifactsTx(ctx, tx, scope, item.IdeaID, item.ID); err != nil {
-			return item, nil, err
-		}
-	}
-	dependencies := []memory.Ref{}
-	type fieldBlocks struct {
-		Field  string                    `json:"field"`
-		Blocks []itemstore.ArtifactBlock `json:"blocks"`
-	}
-	fields, err := kernel.QueryDocuments[fieldBlocks](ctx, tx, "SELECT jsonb_build_object('field',field,'blocks',blocks) FROM artifact_fields WHERE owner_id=$1 AND thing_id=$2", string(scope.OwnerID), item.ID)
+	results, err := SanitizeItemsBatchTx(ctx, tx, scope, principal, []workspace.Item{item})
 	if err != nil {
 		return item, nil, err
 	}
-	owned := map[string][]itemstore.ArtifactBlock{}
+	return results[0].Item, results[0].Dependencies, nil
+}
+
+type SanitizedItem struct {
+	Item         workspace.Item
+	Dependencies []memory.Ref
+	repeated     []memory.Ref
+}
+
+// References preserves the second pass over an already filtered task. Legacy
+// fields can lose a dependency when another run removed their entire contents.
+func (s SanitizedItem) References(input workspace.Item) []memory.Ref {
+	if s.repeated != nil && input.Notes == s.Item.Notes && input.Body == s.Item.Body &&
+		input.Progress == s.Item.Progress && len(input.Checklist) == len(s.Item.Checklist) {
+		return s.repeated
+	}
+	return s.Dependencies
+}
+
+type adoption struct {
+	kind, id, runID string
+	allowed         bool
+	refs            []memory.Ref
+}
+
+// SanitizeItemsBatchTx returns one result per input in the same order. Both
+// item exclusions and project scopes belong to the destination of each copy.
+func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, items []workspace.Item) ([]SanitizedItem, error) {
+	results := make([]SanitizedItem, len(items))
+	if len(items) == 0 {
+		return results, nil
+	}
+	var ids, projects, ideas, tasks []string
+	seen := make(map[string]int, len(items))
+	for i, item := range items {
+		id := strings.ToLower(item.ID)
+		if !memory.ID(id).Valid() {
+			return nil, memory.ErrInvalid
+		}
+		if j, ok := seen[id]; ok {
+			other := items[j]
+			if other.Kind != item.Kind || other.ProjectID != item.ProjectID || other.IdeaID != item.IdeaID {
+				return nil, memory.ErrConflict
+			}
+			continue
+		}
+		seen[id] = i
+		ids = append(ids, id)
+		project := item.ProjectID
+		if item.Kind == "project" {
+			project = item.ID
+		}
+		projects = append(projects, project)
+		if item.Kind == "task" && item.IdeaID != "" {
+			ideas, tasks = append(ideas, item.IdeaID), append(tasks, id)
+		}
+	}
+	// Older promotions retained ideaId but not artifact links. Both repairs
+	// must be visible to the following reads in this transaction.
+	if err := promoteArtifactsTx(ctx, tx, scope, ideas, tasks); err != nil {
+		return nil, err
+	}
+	type fieldBlocks struct {
+		ID, Field string
+		Blocks    []itemstore.ArtifactBlock
+	}
+	fields, err := kernel.QueryDocuments[fieldBlocks](ctx, tx, `SELECT jsonb_build_object('id',thing_id,'field',field,'blocks',blocks)
+ FROM artifact_fields WHERE owner_id=$1 AND thing_id=ANY($2::uuid[])`, string(scope.OwnerID), ids)
+	if err != nil {
+		return nil, err
+	}
+	owned := map[string]map[string][]itemstore.ArtifactBlock{}
 	for _, f := range fields {
-		owned[f.Field] = f.Blocks
+		if owned[f.ID] == nil {
+			owned[f.ID] = map[string][]itemstore.ArtifactBlock{}
+		}
+		owned[f.ID][f.Field] = f.Blocks
 	}
-	projectID := item.ProjectID
-	if item.Kind == "project" {
-		projectID = item.ID
-	}
-	// Resolve current versions only for this item's actual dependencies, once
+	// Resolve current versions only for the supplied items' dependencies, once
 	// for the statement. Materializing every claim here repeated a user-wide
 	// scan for each adopted item and each before/after permission check.
 	// Source dependencies must still resolve their evidenced claims separately:
 	// those claim identities are not direct run dependencies in this CTE.
-	const applicable = "applicable_claim_versions($1,now(),now())"
-	rows, err := tx.Query(ctx, "WITH applicable AS MATERIALIZED (SELECT claim_id,version FROM "+applicable+" WHERE claim_id=ANY(ARRAY(SELECT d.memory_id FROM run_dependencies d JOIN adopted_artifacts adopted ON (adopted.owner_id,adopted.run_id)=(d.owner_id,d.run_id) WHERE adopted.owner_id=$1 AND adopted.thing_id=$2))) "+`SELECT a.kind,a.artifact_id,a.run_id::text, NOT EXISTS(
+	rows, err := tx.Query(ctx, `WITH applicable AS MATERIALIZED (
+ SELECT claim_id,version FROM applicable_claim_versions($1,now(),now())
+ WHERE claim_id=ANY(ARRAY(SELECT d.memory_id FROM run_dependencies d JOIN adopted_artifacts adopted
+ ON (adopted.owner_id,adopted.run_id)=(d.owner_id,d.run_id)
+ WHERE adopted.owner_id=$1 AND adopted.thing_id=ANY($2::uuid[]))))
+ SELECT a.thing_id::text,a.kind,a.artifact_id,a.run_id::text, NOT EXISTS(
         SELECT 1 FROM run_dependencies d LEFT JOIN memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id)
         WHERE (d.owner_id,d.run_id)=(a.owner_id,a.run_id) AND (r.state IS DISTINCT FROM 'active'
-        OR EXISTS(SELECT 1 FROM context_exclusions x WHERE x.owner_id=d.owner_id AND x.thing_id=$2 AND x.memory_id=d.memory_id)
+        OR EXISTS(SELECT 1 FROM context_exclusions x WHERE x.owner_id=d.owner_id AND x.thing_id=a.thing_id AND x.memory_id=d.memory_id)
         OR CASE WHEN r.kind='source' THEN d.memory_version IS DISTINCT FROM r.version
-        OR NOT (`+TeamSourceVisibleSQL("$1", "d.memory_id", "$3", "$2")+`) ELSE (
+        OR NOT (`+TeamSourceVisibleSQL("$1", "d.memory_id", "$3", "a.thing_id")+`) ELSE (
         d.memory_version IS DISTINCT FROM (SELECT v.version FROM applicable v WHERE v.claim_id=d.memory_id)
         OR NOT (`+memoryread.DependencyMemorySQL("d.owner_id", "d.memory_id")+`)
         OR NOT EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=d.owner_id AND g.record_id=d.memory_id AND g.principal_id=$3)
-        OR NOT EXISTS(SELECT 1 FROM workspace_agents ag JOIN claim_revisions c ON c.owner_id=ag.owner_id WHERE ag.owner_id=$1 AND ag.id=$3 AND c.claim_id=d.memory_id AND c.version=d.memory_version AND ag.document->'memoryKinds' ? c.nature AND (coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=$4) AND (`+memoryread.HumanMemorySQL("c")+` OR (ag.document->>'includeInferred')::boolean))
+        OR NOT EXISTS(SELECT 1 FROM workspace_agents ag JOIN claim_revisions c ON c.owner_id=ag.owner_id WHERE ag.owner_id=$1 AND ag.id=$3 AND c.claim_id=d.memory_id AND c.version=d.memory_version AND ag.document->'memoryKinds' ? c.nature AND (coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=target.project) AND (`+memoryread.HumanMemorySQL("c")+` OR (ag.document->>'includeInferred')::boolean))
         ) END
         )),coalesce((SELECT jsonb_agg(jsonb_build_object('id',d.memory_id,'version',d.memory_version,'kind',r.kind)) FROM run_dependencies d JOIN memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id) WHERE (d.owner_id,d.run_id)=(a.owner_id,a.run_id)),'[]'::jsonb)
-        FROM adopted_artifacts a WHERE a.owner_id=$1 AND a.thing_id=$2`, string(scope.OwnerID), item.ID, principal, projectID)
+        FROM adopted_artifacts a JOIN unnest($2::uuid[],$4::text[]) target(thing,project) ON target.thing=a.thing_id
+        WHERE a.owner_id=$1`, string(scope.OwnerID), ids, principal, projects)
 	if err != nil {
-		return item, nil, err
+		return nil, err
 	}
 	defer rows.Close()
+	adoptions := map[string][]adoption{}
 	for rows.Next() {
-		var kind, id, runID string
-		var allowed bool
-		var refs []memory.Ref
-		if err := rows.Scan(&kind, &id, &runID, &allowed, &refs); err != nil {
-			return item, nil, err
+		var thing string
+		var a adoption
+		if err := rows.Scan(&thing, &a.kind, &a.id, &a.runID, &a.allowed, &a.refs); err != nil {
+			return nil, err
 		}
+		adoptions[thing] = append(adoptions[thing], a)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	for i, item := range items {
+		id := strings.ToLower(item.ID)
+		result := sanitize(item, maps.Clone(owned[id]), adoptions[id])
+		clean := result.Item
+		if item.Kind == "task" && len(result.Dependencies) > 0 &&
+			(item.Notes != clean.Notes || item.Body != clean.Body || item.Progress != clean.Progress || len(item.Checklist) != len(clean.Checklist)) {
+			result.repeated = sanitize(clean, maps.Clone(owned[id]), adoptions[id]).Dependencies
+		}
+		results[i] = result
+	}
+	return results, nil
+}
+
+// New fields carry ownership blocks through edits and promotions. Pre-block
+// fields are conservatively protected until ownership can be reviewed.
+func sanitize(item workspace.Item, owned map[string][]itemstore.ArtifactBlock, adoptions []adoption) SanitizedItem {
+	dependencies := []memory.Ref{}
+	for _, a := range adoptions {
+		kind, id, runID, allowed, refs := a.kind, a.id, a.runID, a.allowed, a.refs
 		used := false
 		field := kind
 		if kind == "task" {
@@ -120,7 +216,7 @@ func SanitizeItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principa
 		}
 		itemstore.SetField(&item, field, text)
 	}
-	return item, dependencies, rows.Err()
+	return SanitizedItem{Item: item, Dependencies: dependencies}
 }
 
 // teamSourceVisibleSQL follows explicit visibility and item exclusions on any

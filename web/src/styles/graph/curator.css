@@ -251,3 +251,31 @@
 }
 
 
+
+.gkg-sweep {
+  display: grid;
+  gap: 6px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--sep);
+}
+
+.gkg-samples {
+  margin: 8px 20px 0;
+  max-height: 140px;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+.gkg-samples summary {
+  cursor: pointer;
+  color: var(--blue);
+}
+
+@media (max-width: 680px), (max-height: 700px) {
+  .gkg-modal {
+    display: block;
+    overflow-y: auto;
+  }
+}

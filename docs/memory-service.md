@@ -152,6 +152,7 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/knowledge/tree`, `.../node`, `.../graph`, `.../subgraph`, `.../path`, `.../search`, `POST .../edge-evidence`, `POST .../relations/{id}`, `GET .../export.zip` | Read virtual Markdown knowledge repository (including `organizations/`), node dossiers (with typed relations & selectors), versioned-cached ego-debiased PMI constellation graph (`includeSelf`, `until=YYYY-MM`), full-DB 1–2 hop investigation subgraph, weighted Dijkstra shortest path + pgvector semantic bridge, full-DB entity search, grounded edge evidence snippets, one-click relation correction (`confirm`/`reverse`/`update`/`delete` with permanent suppression), or Obsidian/GitHub `.zip` archive. |
 | `GET /v1/workspace/knowledge/insights`, `POST .../insights/{id}/feedback`, `POST .../insights/{id}/act`, `POST .../weave`, `POST .../detective/run` | Inspect criminological/behavioral detective insights (`active`/`confirmed`/`resolved`/`dismissed`), confirm/dismiss/resolve/reopen insights, promote an insight directly into a workspace task, and trigger guarded on-demand AI graph weaving or detective scans through `modelcall.Gateway` (returning `409` if in-flight, `429` if rate-limited, `503` if model unconfigured). |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
+| `POST /v1/workspace/knowledge/audit/unknowns` | Preview or apply [unknown entity cleanup](#unknown-entity-cleanup). Only the owner can run this operation. |
 | `GET /v1/models`, `GET/POST /v1/models/openai`, `POST /v1/models/embeddings/rebuild`, `GET/POST /v1/models/pool`, `DELETE /v1/models/pool/{id}`, `POST /v1/models/pool/{id}/test`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview`, `GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test` | Inspect models, configure built-in/custom pool providers (cleaning up `workspace_agents` via `CleanupDeletedAgent` on delete), run live model connectivity probes, configure/preview budget-aware automatic routing, rebuild embeddings, and manage/test multiple concurrent external web search providers wired into live `web_search` tool calling. |
 | `/v1/chatgpt/account`, `/login`, `/logout`, `/limits`, `/models` | Manage the Codex channel. |
 | `/v1/chatgpt/direct/account`, `/login`, `/callback`, `/select`, `/logout` | Manage the optional direct channel. |
@@ -228,6 +229,27 @@ Derived results keep dependencies. Reads and result application check the applic
 
 Deletion follows scope and clears affected copies. Blocking markers contain no source text.
 Training exports keep the selected samples and versions.
+
+### Unknown entity cleanup
+
+The Star Map curator shows the number of active, unmerged `unknown` entities in `metrics.unknownEntities`.
+The sweep skips hidden entities and prioritizes visible entities with more current statements.
+It checks normalized names, aliases, type indicators, and mention roles before it calls a model.
+The sweep uses the existing ontology audit prompt and gateway for unresolved identities.
+
+- Set `dryRun` to `true` for counts and up to ten sample proposals. A preview never saves proposals or changes entities.
+- Set `useAI` to `false` to use only rules. By default, both preview and cleanup can incur separate model charges.
+- The default `maxBatches` is 12. The service caps each request at 24 batches to bound interactive work.
+- The rule pass checks up to `max(44 × maxBatches, 480)` unknowns. This preserves coverage even with a small model call budget.
+- Each call includes up to 22 unresolved entities to stay within the 25-proposal output limit. These entities and their typed candidates share 80 slots.
+- If the model is unavailable or the batch limit leaves candidates out, `aiIncomplete` is true. The sweep retains accepted proposals.
+- Set `autoApply` to `true` to apply matching type changes and merges with confidence of at least 90%. Preview takes precedence.
+  If another pending merge or type change for the same source also reaches 90%, the sweep leaves both for review.
+- The result includes token usage, cost, duration, the updated report, and `remainingUnknowns`. Run another sweep to review remaining entities.
+
+Each applied proposal stores its undo data in `entity_curation_proposals.snapshot`.
+The curator uses `appliedProposalIds` in reverse order to undo the latest cleanup.
+If a later change blocks undo, undo that change first. The applied tab also supports individual undo.
 
 ## 4 Current Processing Values
 

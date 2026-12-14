@@ -51,6 +51,7 @@ func TestLiveModelSweepSharesEvidenceAndBoundsInflightCalls(t *testing.T) {
 	var reads atomic.Int32
 	err := run.Build(t.Context(), []Question{{ID: "a"}, {ID: "b"}}, Arms, []string{"small", "large"}, 2, func(_ context.Context, q Question, arm string) (Evidence, error) {
 		reads.Add(1)
+		time.Sleep(5 * time.Millisecond)
 		return Evidence{Text: arm + q.ID}, nil
 	})
 	if err != nil {
@@ -63,7 +64,7 @@ func TestLiveModelSweepSharesEvidenceAndBoundsInflightCalls(t *testing.T) {
 		t.Fatal(reads.Load(), transport.calls.Load(), transport.peak.Load())
 	}
 	for _, c := range run.Cells {
-		if !c.Passed || c.Prompt != 50 || c.AnswerUSD != .000115 {
+		if c.LatencyMS < 10 || !c.Passed || c.Prompt != 50 || c.AnswerUSD != .000115 {
 			t.Fatal(c)
 		}
 	}

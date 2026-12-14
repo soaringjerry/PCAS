@@ -99,35 +99,80 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 	start := time.Now()
 	ctx, cancel := context.WithTimeout(m.Request, 600*time.Millisecond)
 	defer cancel()
-	// A late reader must not hold up the answer. Only pass immutable
-	// inputs across the deadline, never the turn's store or transaction.
+	// Share one wall-clock deadline. A late reader cannot hold the answer
+	// or mutate the decision that the secretary has already used.
 	agent, stages, scope, input := m.Store.Agent().ID, m.Stages, m.Scope, trace.Prompt()
+	route := m.Calls.JEVRoute(m.TurnID)
 	type response struct {
-		text string
-		err  error
+		text     string
+		err      error
+		duration int64
 	}
-	done := make(chan response, 1)
-	go func() {
-		raw, err := stages.Call(ctx, persist, scope, agent, "reader:jev",
-			prompts.Must("jev-sieve"), input, prompts.MustSchema("jev-sieve"), usage)
-		done <- response{raw.Text, err}
-	}()
-	var result response
-	select {
-	case result = <-done:
-	case <-ctx.Done():
+	startCall := func(callCtx context.Context, stage string) <-chan response {
+		done := make(chan response, 1)
+		go func() {
+			started := time.Now()
+			raw, err := stages.Call(callCtx, persist, scope, agent, stage, prompts.Must("jev-sieve"), input, prompts.MustSchema("jev-sieve"), usage)
+			done <- response{raw.Text, err, time.Since(started).Milliseconds()}
+		}()
+		return done
 	}
-	trace.DurationMS = time.Since(start).Milliseconds()
-	switch {
-	case errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(result.err, context.DeadlineExceeded):
-		trace.Fallback = "timeout"
-	case result.err != nil || ctx.Err() != nil:
-		trace.Fallback = "call_failed"
-	default:
-		trace.Decide(result.text)
+	// Each decision has independent label slices. Only the digest is shared.
+	decide := func(callCtx context.Context, r response, local bool) contextbuilder.JEVTrace {
+		decision := trace
+		decision.DurationMS = r.duration
+		switch {
+		case errors.Is(callCtx.Err(), context.DeadlineExceeded) || errors.Is(r.err, context.DeadlineExceeded):
+			decision.Fallback = "timeout"
+		case r.err != nil || callCtx.Err() != nil:
+			decision.Fallback = "call_failed"
+		case local:
+			decision.DecideLocal(r.text)
+		default:
+			decision.Decide(r.text)
+		}
+		return decision
 	}
-	m.jev = &trace
-	return trace
+	wait := func(callCtx context.Context, stage string, local bool) contextbuilder.JEVTrace {
+		done := startCall(callCtx, stage)
+		select {
+		case result := <-done:
+			return decide(callCtx, result, local)
+		case <-callCtx.Done():
+			return decide(callCtx, response{duration: time.Since(start).Milliseconds()}, local)
+		}
+	}
+
+	var chosen contextbuilder.JEVTrace
+	if route.Canary {
+		// Leave at least half of the normal budget for the primary on failure.
+		local, cancelLocal := context.WithTimeout(ctx, 300*time.Millisecond)
+		chosen = wait(local, modelcall.JEVCanaryStage, true)
+		cancelLocal()
+		if chosen.Fallback != "" && ctx.Err() == nil {
+			failed := chosen
+			chosen = wait(ctx, "reader:jev", false)
+			chosen.Shadow = chosen.CompareShadow(route.Provider, route.Model, failed)
+		}
+	} else {
+		var shadow <-chan response
+		if route.Provider != "" {
+			shadow = startCall(ctx, modelcall.JEVShadowStage)
+		}
+		chosen = wait(ctx, "reader:jev", false)
+		if shadow != nil {
+			other := contextbuilder.JEVTrace{Fallback: "not_ready", DurationMS: time.Since(start).Milliseconds()}
+			select {
+			case result := <-shadow:
+				other = decide(ctx, result, true)
+			default:
+			}
+			chosen.Shadow = chosen.CompareShadow(route.Provider, route.Model, other)
+		}
+	}
+	chosen.DurationMS = time.Since(start).Milliseconds()
+	m.jev = &chosen
+	return chosen
 }
 
 func (m Asker) HeavyRead(ctx context.Context, deadline time.Time, task string, state *Asking, stage string) ([]workspace.Memory, []memory.Ref, []string) {

@@ -235,6 +235,21 @@ func (g *Gateway) SupportsTools(ctx context.Context, ownerID memory.ID, function
 	return err == nil && g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: []ai.ToolDef{{Name: "probe"}}}) == nil
 }
 
+// JEVRoute exposes the optional reader route without exposing provider secrets.
+func (g *Gateway) JEVRoute(turn string) ai.JEVRoute {
+	if g != nil {
+		if registry, ok := g.providers.(interface{ JEVRoute(string) ai.JEVRoute }); ok {
+			return registry.JEVRoute(turn)
+		}
+	}
+	return ai.JEVRoute{}
+}
+
+const (
+	JEVShadowStage = "reader:jev:shadow"
+	JEVCanaryStage = "reader:jev:canary"
+)
+
 // resolveProvider records the route without changing the original provider binding.
 func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Provider, error) {
 	if g.providers == nil {
@@ -242,6 +257,20 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 	}
 	providerID := request.ProviderID
 	request.Routing = nil
+	// Keep the original agent for permission checks. The dedicated reader
+	// stages have distinct journal keys, independent of role and sticky defaults.
+	if request.Stage == JEVShadowStage || request.Stage == JEVCanaryStage {
+		registry, ok := g.providers.(interface{ JEVProvider() (ai.Provider, bool) })
+		if !ok || request.Function != "secretary" || request.Instructions.Name() != "jev-sieve" {
+			return ai.Provider{}, ErrNotConfigured
+		}
+		provider, ok := registry.JEVProvider()
+		if !ok || provider.Disabled {
+			return ai.Provider{}, ErrNotAvailable
+		}
+		request.Routing = &RoutingDecision{RoleKey: "reader:jev", ProviderID: provider.ID}
+		return provider, nil
+	}
 	var hint RoleRoutingHint
 	if rr, ok := g.journal.(interface {
 		RoleRouting(context.Context, Request) RoleRoutingHint

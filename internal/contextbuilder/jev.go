@@ -40,14 +40,53 @@ type JEVCandidate struct {
 // JEVTrace separates validated decisions from failed or skipped judgments.
 // A fallback has no negative labels, even when no originals were opened.
 type JEVTrace struct {
-	Query      string         `json:"query"`
-	Candidates []JEVCandidate `json:"candidates"`
-	Keep       []string       `json:"keep"`
-	Open       []string       `json:"open"`
-	Dropped    []string       `json:"dropped"`
-	Reason     string         `json:"_reason"`
-	DurationMS int64          `json:"duration_ms"`
-	Fallback   string         `json:"fallback"`
+	Shadow     *JEVShadowComparison `json:"shadow,omitempty"`
+	Query      string               `json:"query"`
+	Candidates []JEVCandidate       `json:"candidates"`
+	Keep       []string             `json:"keep"`
+	Open       []string             `json:"open"`
+	Dropped    []string             `json:"dropped"`
+	Reason     string               `json:"_reason"`
+	DurationMS int64                `json:"duration_ms"`
+	Fallback   string               `json:"fallback"`
+}
+
+// JEVShadowComparison never contains model text, queries or evidence.
+type JEVShadowComparison struct {
+	Provider       string  `json:"provider"`
+	Model          string  `json:"model"`
+	KeepOverlapPct float64 `json:"keepOverlapPct"`
+	OpenMatch      bool    `json:"openMatch"`
+	DurationMS     int64   `json:"durationMs"`
+	Fallback       string  `json:"fallback"`
+}
+
+// CompareShadow measures Jaccard similarity and exact set equality. Two
+// empty sets agree. Failed calls have no meaningful agreement measurements.
+func (t JEVTrace) CompareShadow(provider, model string, other JEVTrace) *JEVShadowComparison {
+	result := &JEVShadowComparison{Provider: provider, Model: model, DurationMS: other.DurationMS, Fallback: other.Fallback}
+	if t.Fallback != "" {
+		result.Fallback = "primary_failed"
+	}
+	if result.Fallback != "" {
+		return result
+	}
+	intersection := func(a, b []string) int {
+		n := 0
+		for _, id := range a {
+			if slices.Contains(b, id) {
+				n++
+			}
+		}
+		return n
+	}
+	common := intersection(t.Keep, other.Keep)
+	result.KeepOverlapPct = 100
+	if union := len(t.Keep) + len(other.Keep) - common; union > 0 {
+		result.KeepOverlapPct = 100 * float64(common) / float64(union)
+	}
+	result.OpenMatch = len(t.Open) == len(other.Open) && intersection(t.Open, other.Open) == len(t.Open)
+	return result
 }
 
 func jevClip(s string, limit int) string {
@@ -126,6 +165,16 @@ func (t JEVTrace) Prompt() string {
 // Decide validates plain-text provider replies too. Only reviewed aliases
 // can be retained, and an open request cannot bypass the keep decision.
 func (t *JEVTrace) Decide(raw string) {
+	t.decide(raw, false)
+}
+
+// DecideLocal rejects invalid or over-budget labels before a canary can
+// influence the answer. Primary providers retain their existing sanitizer.
+func (t *JEVTrace) DecideLocal(raw string) {
+	t.decide(raw, true)
+}
+
+func (t *JEVTrace) decide(raw string, strict bool) {
 	var result struct {
 		Keep   []string `json:"keep"`
 		Open   []string `json:"open"`
@@ -162,6 +211,11 @@ func (t *JEVTrace) Decide(raw string) {
 		if slices.Contains(t.Keep, id) {
 			t.Open = append(t.Open, id)
 		}
+	}
+	if strict && (!slices.Equal(result.Keep, t.Keep) || !slices.Equal(result.Open, t.Open)) {
+		t.Keep, t.Open = nil, nil
+		t.Fallback = "invalid_output"
+		return
 	}
 	for _, c := range t.Candidates {
 		if !slices.Contains(t.Keep, c.ID) {

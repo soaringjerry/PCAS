@@ -18,7 +18,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-func TestP3ExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
+func TestExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 	for _, failCheck := range []bool{false, true} {
 		t.Run(map[bool]string{false: "success", true: "failed selfcheck"}[failCheck], func(t *testing.T) {
 			s := testStore(t)
@@ -33,7 +33,7 @@ func TestP3ExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 						return
 					}
 					if strings.Contains(system, "前台秘书") {
-						secretaryModelReply(w, `{"reply":"修订稿","actions":[]}`)
+						secretaryModelReply(w, `{"reply":"修订稿","actions":[{"op":"skip"}]}`)
 					} else {
 						secretaryModelReply(w, "副手修订稿")
 					}
@@ -41,7 +41,7 @@ func TestP3ExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 				}
 				time.Sleep(45 * time.Millisecond)
 				if strings.Contains(system, "前台秘书") {
-					secretaryModelReply(w, `{"reply":"已保留的好草稿","memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[]}`)
+					secretaryModelReply(w, `{"reply":"已保留的好草稿","missingKeyInfo":true,"memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[{"op":"create_task","title":"虚构待核任务"}]}`)
 				} else {
 					secretaryModelReply(w, "副手已保留的好草稿")
 				}
@@ -136,7 +136,7 @@ func TestP3ExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 	}
 }
 
-func TestP3DurationSummaryExactAndHistoricalNull(t *testing.T) {
+func TestDurationSummaryExactAndHistoricalNull(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	ctx := context.Background()
@@ -220,7 +220,7 @@ func TestP3DurationSummaryExactAndHistoricalNull(t *testing.T) {
 
 // The own-login walk uses unchanged product instructions/schema, plus a
 // recording bridge so the complete model input/output can be pasted in the PR.
-func TestP3LiveExecutionTiming(t *testing.T) {
+func TestLiveExecutionTiming(t *testing.T) {
 	home := os.Getenv("PCAS_P3_CODEX_HOME")
 	if home == "" {
 		t.Skip("own login opt-in")
@@ -300,7 +300,7 @@ func TestP3LiveExecutionTiming(t *testing.T) {
 	}
 }
 
-func TestP3TimingStorageFailureKeepsCommittedAnswer(t *testing.T) {
+func TestTimingStorageFailureKeepsCommittedAnswer(t *testing.T) {
 	s := testStore(t)
 	scope := owner()
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {

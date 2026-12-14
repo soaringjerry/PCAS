@@ -145,8 +145,14 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 				defer ticker.Stop()
 				patrol := app.Butler(composed)
 				for backfillCtx.Err() == nil {
-					if _, e := patrol.Schedule(backfillCtx, memory.Scope{OwnerID: cfg.OwnerID, PrincipalID: "worker", IsOwner: true}); e != nil && backfillCtx.Err() == nil {
-						db.RecordScheduleFailure(backfillCtx, butler.Stage, e)
+					var err error
+					if cfg.OwnerID.Valid() {
+						_, err = patrol.Schedule(backfillCtx, memory.Scope{OwnerID: cfg.OwnerID, PrincipalID: "worker", IsOwner: true})
+					} else {
+						_, err = patrol.ScheduleAll(backfillCtx)
+					}
+					if err != nil && backfillCtx.Err() == nil {
+						db.RecordScheduleFailure(backfillCtx, butler.Stage, err)
 					}
 					select {
 					case <-backfillCtx.Done():

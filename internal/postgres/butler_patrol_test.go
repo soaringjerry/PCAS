@@ -20,6 +20,25 @@ func (patrolResult) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ 
 	return in, `{"relevant":true,"rationale":"Check the vendor account","draftBody":"","expiresOrDueAt":""}`, nil
 }
 
+func TestButlerPatrolDiscoversNewWorkspaceOwners(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	p := butler.Patrol{Store: s, Now: time.Now}
+	if n, err := p.ScheduleAll(ctx); err != nil || n != 0 {
+		t.Fatalf("empty workspace list queued %d jobs, err = %v", n, err)
+	}
+	at := time.Now().Add(-time.Hour)
+	notice := connectors.Record{ID: "gmail:notice", Title: "Domain renewal", Text: "Renewal due soon", MediaType: "message/rfc822", ExpressedAt: &at, Role: "email"}
+	for range 2 {
+		if _, err := s.IngestConnectorRecord(ctx, owner(), "gmail", notice); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n, err := p.ScheduleAll(ctx); err != nil || n != 2 {
+		t.Fatalf("two owners queued %d jobs, err = %v", n, err)
+	}
+}
+
 func TestButlerPatrolDeduplicatesSourceAndCommitsTaskWithAlert(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

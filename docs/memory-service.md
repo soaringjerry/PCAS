@@ -165,6 +165,19 @@ Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
 
+### Gmail historical backfill
+
+The Gmail settings drawer asks for confirmation before it enables, starts, restarts, or extends backfill for one account.
+The confirmation estimates extraction costs at $0.015–$0.02 per new message. The service limits the number of imports.
+
+- `backfillWindowDays` defaults to 365. Positive values stay within 30–3650 days. Only `-1` selects all years. Gmail excludes spam and trash.
+- Re-enabling backfill, changing the effective window, or setting `resetBackfill` clears the cursor and counters.
+- An interrupted batch counts successful imports and keeps its cursor for retry. Upgrades discard legacy all-time cursors but keep previous counts.
+- `backfillMaxImports` defaults to 300 and cannot exceed 5000. Each history request lists at most the remaining allowance.
+- When `backfillCapReached` is true, scheduled sync keeps the cursor and continues incremental sync (default 30 days). Raise the cap to resume.
+- For messages older than 30 days, backfill keeps filenames and skips attachment downloads unless both `backfillAttachments` and `syncAttachments` are enabled.
+  These messages do not create automatic tasks.
+
 ### Detective insights
 
 A manual Detective scan returns only active insights. The drawer checks the state before it displays each card.

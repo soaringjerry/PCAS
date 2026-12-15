@@ -151,9 +151,26 @@ func (s *Server) handleGoogleConfig(w http.ResponseWriter, r *http.Request, scop
 		s.fail(w, memory.ErrForbidden)
 		return
 	}
-	var in connectors.GoogleConfigInput
-	if !decode(w, r, &in) {
+	// Keep omitted preferences intact on partial updates, including when a
+	// user explicitly restores a default value or turns off old attachments.
+	var patch struct {
+		connectors.GoogleConfigInput
+		Window      *int  `json:"backfillWindowDays"`
+		Cap         *int  `json:"backfillMaxImports"`
+		Attachments *bool `json:"backfillAttachments"`
+	}
+	if !decode(w, r, &patch) {
 		return
+	}
+	in := patch.GoogleConfigInput
+	if patch.Window != nil {
+		in.BackfillWindowDays = connectors.ClampGmailBackfillWindowDays(*patch.Window)
+	}
+	if patch.Cap != nil {
+		in.BackfillMaxImports = connectors.ClampGmailBackfillMaxImports(*patch.Cap)
+	}
+	if patch.Attachments != nil {
+		in.BackfillAttachments, in.BackfillAttachmentsSet = *patch.Attachments, true
 	}
 	view, err := s.options.Google.SaveConfig(string(scope.OwnerID), s.googleRedirectURI(r), in)
 	if err != nil {
@@ -336,9 +353,13 @@ func (s *Server) handleGoogleCalendars(w http.ResponseWriter, r *http.Request, s
 }
 
 type googleSyncRequest struct {
-	Backfill         bool `json:"backfill,omitempty"`
-	ResetBackfill    bool `json:"resetBackfill,omitempty"`
-	automatic        bool
+	BackfillWindowDays  int   `json:"backfillWindowDays"`
+	BackfillMaxImports  *int  `json:"backfillMaxImports,omitempty"`
+	BackfillAttachments *bool `json:"backfillAttachments,omitempty"`
+	Backfill            bool  `json:"backfill,omitempty"`
+	ResetBackfill       bool  `json:"resetBackfill,omitempty"`
+	automatic           bool
+
 	Account          string   `json:"account,omitempty"`
 	Query            string   `json:"query,omitempty"`
 	MaxResults       int      `json:"maxResults,omitempty"`
@@ -465,18 +486,32 @@ func (s *Server) executeGoogleSync(ctx context.Context, scope memory.Scope, in g
 		}
 	}
 
-	// An explicit start also opts this mailbox into subsequent scheduled batches.
-	if in.ResetBackfill || (in.Backfill && !acc.FullBackfill) {
-		enabled := true
-		if _, err := s.options.Google.SaveConfig(ownerID, "", connectors.GoogleConfigInput{
-			Account: acc.Email, FullBackfill: &enabled, ResetBackfill: true,
-		}); err != nil {
+	// A stale start or a different window must not bypass a paused cursor.
+	raisesCap := in.BackfillMaxImports != nil && min(*in.BackfillMaxImports, connectors.MaxGmailBackfillMaxImports) > acc.BackfillImported
+	paused := acc.BackfillCapReached() && !in.ResetBackfill && !raisesCap
+	if !paused && (in.ResetBackfill || (in.Backfill && !acc.FullBackfill) || in.BackfillWindowDays != 0 ||
+		in.BackfillMaxImports != nil || in.BackfillAttachments != nil) {
+		patch := connectors.GoogleConfigInput{
+			Account: acc.Email, ResetBackfill: in.ResetBackfill, BackfillWindowDays: in.BackfillWindowDays,
+		}
+		if in.Backfill || in.ResetBackfill {
+			patch.FullBackfill = new(true)
+		}
+		if in.BackfillMaxImports != nil {
+			patch.BackfillMaxImports = connectors.ClampGmailBackfillMaxImports(*in.BackfillMaxImports)
+		}
+		if in.BackfillAttachments != nil {
+			patch.BackfillAttachments, patch.BackfillAttachmentsSet = *in.BackfillAttachments, true
+		}
+		if _, err := s.options.Google.SaveConfig(ownerID, "", patch); err != nil {
 			return googleSyncOutcome{}, http.StatusInternalServerError, "gmail_backfill_save_failed", "无法保存 Gmail 补捞设置"
 		}
-		acc.FullBackfill = true
-		acc.GmailBackfill = connectors.GmailBackfill{}
+		acc.ApplyBackfillConfig(patch)
 	}
-	backfill := acc.FullBackfill && acc.BackfillCompletedAt == ""
+	backfill := acc.FullBackfill && acc.BackfillCompletedAt == "" && !acc.BackfillCapReached()
+	if !backfill && in.Backfill {
+		in.Query, in.PageToken = "", ""
+	}
 	if backfill && in.automatic && acc.BackfillPageToken != "" {
 		// Keep new mail current during long sweeps. The first history page
 		// already starts at the newest message. Sync calendars only once.
@@ -499,14 +534,21 @@ func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in goo
 	})
 
 	query := acc.IncrementalQuery(in.Query)
-	if backfill {
-		query, in.PageToken = connectors.FullBackfillGmailQuery, acc.BackfillPageToken
-	}
 	maxResults := in.MaxResults
 	if maxResults <= 0 {
 		maxResults = acc.EffectiveMaxResults()
 	}
 	maxResults = connectors.ClampGmailMaxResults(maxResults)
+	if backfill {
+		remaining := acc.EffectiveBackfillMaxImports() - acc.BackfillImported
+		if remaining <= 0 {
+			// A zero fetch limit would otherwise select the default batch size.
+			backfill = false
+		} else {
+			maxResults = min(maxResults, remaining)
+			query, in.PageToken = acc.BackfillQuery(), acc.BackfillPageToken
+		}
+	}
 
 	syncCal := acc.SyncCalendar
 	if in.SyncCalendar != nil {
@@ -590,6 +632,7 @@ func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in goo
 	const maxAttachmentsPerSync = 50
 	for i, rec := range fetchRes.Records {
 		if ctx.Err() != nil {
+			failed += len(fetchRes.Records) - i
 			break
 		}
 		parsed := fetchRes.Emails[i]
@@ -636,7 +679,8 @@ func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in goo
 		brief.Status = "imported"
 
 		// Download & ingest supported attachments (PDF, images, audio, ICS, text/md/csv).
-		if syncAtt && attachmentsImported < maxAttachmentsPerSync {
+		skipHistorical := backfill && !acc.BackfillAttachments && connectors.HistoricalEmail(parsed.Date, now)
+		if syncAtt && !skipHistorical && attachmentsImported < maxAttachmentsPerSync {
 			atts := fetchRes.Attachments[rec.ID]
 			perEmail := 0
 			for _, att := range atts {
@@ -745,21 +789,12 @@ func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in goo
 		}
 	}
 
-	// A cancelled fetch can report a failure for every unstarted message.
-	// Replay this batch from the last checkpoint instead of losing those IDs.
-	if ctx.Err() != nil {
-		s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, connectors.GoogleSyncStats{
-			DurationMs: time.Since(started).Milliseconds(), Error: "gmail_sync_interrupted",
-		})
-		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
-			p.Phase, p.Message = "error", "同步中断，已保留上次进度"
-		})
-		return googleSyncOutcome{}, http.StatusGatewayTimeout, "gmail_sync_interrupted", "同步中断，已保留上次进度"
-	}
-
+	interrupted := ctx.Err() != nil
 	durationMs := time.Since(started).Milliseconds()
 	syncErrSummary := ""
-	if failed > 0 && imported == 0 && duplicates == 0 {
+	if interrupted {
+		syncErrSummary = "gmail_sync_interrupted"
+	} else if failed > 0 && imported == 0 && duplicates == 0 {
 		syncErrSummary = fmt.Sprintf("%d_messages_failed", failed)
 	}
 	stats := connectors.GoogleSyncStats{
@@ -773,13 +808,22 @@ func (s *Server) syncGoogleBatch(ctx context.Context, scope memory.Scope, in goo
 	}
 	if backfill {
 		stats.Backfill = &acc.GmailBackfill
+		stats.BackfillWindowDays = acc.EffectiveBackfillWindowDays()
 		stats.NextPageToken = fetchRes.NextPageToken
+		// Count committed imports even when a deadline forces a page replay.
+		stats.BackfillInterrupted = interrupted
 	}
 	if err := s.options.Google.RecordAccountSyncStats(ownerID, accountEmail, stats); err != nil {
 		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
 			p.Phase, p.Message = "error", "保存 Gmail 同步进度失败"
 		})
 		return googleSyncOutcome{}, http.StatusInternalServerError, "gmail_sync_save_failed", "保存 Gmail 同步进度失败，请刷新后重试"
+	}
+	if interrupted {
+		s.options.Google.UpdateSyncProgress(ownerID, func(p *connectors.GmailSyncProgress) {
+			p.Phase, p.Message = "error", "同步中断，已保留上次进度"
+		})
+		return googleSyncOutcome{}, http.StatusGatewayTimeout, "gmail_sync_interrupted", "同步中断，已保留上次进度"
 	}
 	calendarWarning := ""
 	if syncCal && hasP5 {

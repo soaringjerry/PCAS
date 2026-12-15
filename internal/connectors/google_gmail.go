@@ -27,6 +27,9 @@ const (
 	FullBackfillGmailQuery          = "-in:spam -in:trash"
 	DefaultGmailQuery               = "newer_than:30d " + FullBackfillGmailQuery
 	legacyGmailQuery                = "newer_than:30d -category:promotions -category:social"
+	DefaultGmailBackfillWindowDays  = 365
+	DefaultGmailBackfillMaxImports  = 300
+	MaxGmailBackfillMaxImports      = 5000
 	DefaultGmailMaxResults          = 100
 	MaxGmailMaxResults              = 1000
 	DefaultGmailSyncIntervalMinutes = 15
@@ -68,8 +71,8 @@ func GoogleSettingsPath() string {
 	return filepath.Join(filepath.Dir(p), "google-oauth.json")
 }
 
-// GmailBackfill belongs to one mailbox. Only a completed sync batch
-// can advance the cursor and its counters together.
+// GmailBackfill belongs to one mailbox. Interrupted batches count imports
+// against the cap but keep the previous cursor for replay.
 type GmailBackfill struct {
 	BackfillPageToken     string `json:"backfillPageToken"`
 	BackfillCompletedAt   string `json:"backfillCompletedAt"`
@@ -84,9 +87,14 @@ type GmailBackfill struct {
 type GoogleConfigInput struct {
 	// Progress fields are read-only if a client sends a status snapshot back.
 	GmailBackfill
-	Account             string   `json:"account,omitempty"`
-	FullBackfill        *bool    `json:"fullBackfill,omitempty"`
-	ResetBackfill       bool     `json:"resetBackfill,omitempty"`
+	Account                string `json:"account,omitempty"`
+	FullBackfill           *bool  `json:"fullBackfill,omitempty"`
+	BackfillWindowDays     int    `json:"backfillWindowDays"`
+	BackfillMaxImports     int    `json:"backfillMaxImports"`
+	BackfillAttachments    bool   `json:"backfillAttachments"`
+	BackfillAttachmentsSet bool   `json:"-"` // Distinguish an explicit false from an omitted preference.
+	ResetBackfill          bool   `json:"resetBackfill,omitempty"`
+
 	ClientID            string   `json:"clientId"`
 	ClientSecret        string   `json:"clientSecret,omitempty"`
 	GmailQuery          string   `json:"gmailQuery,omitempty"`
@@ -102,7 +110,12 @@ type GoogleConfigInput struct {
 // GoogleAccountSummary is a secret-free per-account summary returned in GoogleStatusView.
 type GoogleAccountSummary struct {
 	GmailBackfill
-	FullBackfill       bool     `json:"fullBackfill"`
+	FullBackfill        bool `json:"fullBackfill"`
+	BackfillWindowDays  int  `json:"backfillWindowDays"`
+	BackfillMaxImports  int  `json:"backfillMaxImports"`
+	BackfillAttachments bool `json:"backfillAttachments"`
+	BackfillCapReached  bool `json:"backfillCapReached"`
+
 	Email              string   `json:"email"`
 	Connected          bool     `json:"connected"`
 	Primary            bool     `json:"primary"`
@@ -121,6 +134,10 @@ type GoogleAccountSummary struct {
 type GoogleStatusView struct {
 	GmailBackfill
 	FullBackfill        bool                   `json:"fullBackfill"`
+	BackfillWindowDays  int                    `json:"backfillWindowDays"`
+	BackfillMaxImports  int                    `json:"backfillMaxImports"`
+	BackfillAttachments bool                   `json:"backfillAttachments"`
+	BackfillCapReached  bool                   `json:"backfillCapReached"`
 	Configured          bool                   `json:"configured"`
 	EnvConfigured       bool                   `json:"envConfigured"`
 	ClientID            string                 `json:"clientId,omitempty"`
@@ -151,7 +168,10 @@ type GoogleStatusView struct {
 // GoogleSyncStats holds observability counters persisted after each Gmail sync.
 type GoogleSyncStats struct {
 	// A nil checkpoint identifies an incremental sync.
-	Backfill      *GmailBackfill
+	Backfill            *GmailBackfill
+	BackfillWindowDays  int
+	BackfillInterrupted bool
+
 	NextPageToken string
 	FilteredNoise int
 	Fetched       int
@@ -195,6 +215,9 @@ type GoogleAuthOptions struct {
 type GoogleAccount struct {
 	GmailBackfill
 	FullBackfill        bool      `json:"fullBackfill"`
+	BackfillWindowDays  int       `json:"backfillWindowDays"`
+	BackfillMaxImports  int       `json:"backfillMaxImports"`
+	BackfillAttachments bool      `json:"backfillAttachments"`
 	Email               string    `json:"email,omitempty"`
 	AccessToken         string    `json:"access_token,omitempty"`
 	RefreshToken        string    `json:"refresh_token,omitempty"`
@@ -216,6 +239,94 @@ type GoogleAccount struct {
 	LastSyncFailed      int       `json:"last_sync_failed,omitempty"`
 	LastSyncDurationMs  int64     `json:"last_sync_duration_ms,omitempty"`
 	LastError           string    `json:"last_error,omitempty"`
+}
+
+// A cursor from before bounded backfill belongs to an all-time query.
+// Keep the import count so an upgrade cannot grant another full allowance.
+func (a *GoogleAccount) UnmarshalJSON(data []byte) error {
+	type account GoogleAccount
+	stored := struct {
+		*account
+		Window *int `json:"backfillWindowDays"`
+	}{account: (*account)(a)}
+	if err := json.Unmarshal(data, &stored); err != nil {
+		return err
+	}
+	if stored.Window == nil {
+		a.BackfillPageToken = ""
+	} else {
+		a.BackfillWindowDays = *stored.Window
+	}
+	return nil
+}
+
+func (a GoogleAccount) EffectiveBackfillWindowDays() int {
+	return ClampGmailBackfillWindowDays(a.BackfillWindowDays)
+}
+
+func ClampGmailBackfillWindowDays(days int) int {
+	if days == -1 {
+		return -1
+	}
+	if days <= 0 {
+		return DefaultGmailBackfillWindowDays
+	}
+	return min(3650, max(30, days))
+}
+
+func (a GoogleAccount) BackfillQuery() string {
+	days := a.EffectiveBackfillWindowDays()
+	if days == -1 {
+		return FullBackfillGmailQuery
+	}
+	return fmt.Sprintf("newer_than:%dd %s", days, FullBackfillGmailQuery)
+}
+
+func (a GoogleAccount) EffectiveBackfillMaxImports() int {
+	return ClampGmailBackfillMaxImports(a.BackfillMaxImports)
+}
+
+func ClampGmailBackfillMaxImports(limit int) int {
+	if limit <= 0 {
+		return DefaultGmailBackfillMaxImports
+	}
+	return min(MaxGmailBackfillMaxImports, limit)
+}
+
+func (a GoogleAccount) BackfillCapReached() bool {
+	return a.FullBackfill && a.BackfillCompletedAt == "" && a.BackfillImported >= a.EffectiveBackfillMaxImports()
+}
+
+// ApplyBackfillConfig applies the same preferences to the saved mailbox and
+// the current sync. Only a fresh start or a changed query resets progress.
+func (acc *GoogleAccount) ApplyBackfillConfig(in GoogleConfigInput) {
+	previousWindow := acc.EffectiveBackfillWindowDays()
+	if in.BackfillWindowDays != 0 {
+		acc.BackfillWindowDays = ClampGmailBackfillWindowDays(in.BackfillWindowDays)
+	}
+	if in.BackfillMaxImports != 0 {
+		acc.BackfillMaxImports = ClampGmailBackfillMaxImports(in.BackfillMaxImports)
+	}
+	if in.BackfillAttachments || in.BackfillAttachmentsSet {
+		acc.BackfillAttachments = in.BackfillAttachments
+	}
+	if in.ResetBackfill || previousWindow != acc.EffectiveBackfillWindowDays() || (in.FullBackfill != nil && *in.FullBackfill && !acc.FullBackfill) {
+		acc.GmailBackfill = GmailBackfill{}
+	}
+	if in.FullBackfill != nil {
+		acc.FullBackfill = *in.FullBackfill
+	} else if in.ResetBackfill {
+		acc.FullBackfill = true
+	}
+}
+
+// Keep mailbox-specific choices with their cursor when switching OAuth accounts.
+func (a *GoogleAccount) copyBackfillFrom(other GoogleAccount) {
+	a.FullBackfill = other.FullBackfill
+	a.GmailBackfill = other.GmailBackfill
+	a.BackfillWindowDays = other.BackfillWindowDays
+	a.BackfillMaxImports = other.BackfillMaxImports
+	a.BackfillAttachments = other.BackfillAttachments
 }
 
 func (a GoogleAccount) isConnected() bool {
@@ -489,8 +600,13 @@ func accountSummary(a GoogleAccount, primary bool) GoogleAccountSummary {
 		nextAt = a.NextSyncAt.UTC().Format(time.RFC3339)
 	}
 	return GoogleAccountSummary{
-		FullBackfill:       a.FullBackfill,
-		GmailBackfill:      a.GmailBackfill,
+		FullBackfill:        a.FullBackfill,
+		BackfillWindowDays:  a.EffectiveBackfillWindowDays(),
+		BackfillMaxImports:  a.EffectiveBackfillMaxImports(),
+		BackfillAttachments: a.BackfillAttachments,
+		BackfillCapReached:  a.BackfillCapReached(),
+		GmailBackfill:       a.GmailBackfill,
+
 		Email:              a.Email,
 		Connected:          a.isConnected(),
 		Primary:            primary,
@@ -528,6 +644,10 @@ func (m *GoogleGmailManager) buildStatusViewLocked(f googleOAuthFile, ownerID, r
 	}
 	return GoogleStatusView{
 		FullBackfill:        acc.FullBackfill,
+		BackfillWindowDays:  acc.EffectiveBackfillWindowDays(),
+		BackfillMaxImports:  acc.EffectiveBackfillMaxImports(),
+		BackfillAttachments: acc.BackfillAttachments,
+		BackfillCapReached:  acc.BackfillCapReached(),
 		GmailBackfill:       acc.GmailBackfill,
 		Configured:          cid != "" && sec != "",
 		EnvConfigured:       fromEnv,
@@ -627,19 +747,13 @@ func (m *GoogleGmailManager) SaveConfig(ownerID, redirectURI string, in GoogleCo
 	}
 
 	// Unlike shared preferences, a sweep is always scoped to one account.
-	if in.FullBackfill != nil || in.ResetBackfill {
+	if in.FullBackfill != nil || in.ResetBackfill || in.BackfillWindowDays != 0 || in.BackfillMaxImports != 0 ||
+		in.BackfillAttachments || in.BackfillAttachmentsSet {
 		acc, idx, found := findAccountLocked(f, ownerID, in.Account)
 		if !found {
 			return GoogleStatusView{}, ErrGoogleNotConnected
 		}
-		if in.ResetBackfill || (in.FullBackfill != nil && *in.FullBackfill && !acc.FullBackfill) {
-			acc.GmailBackfill = GmailBackfill{}
-		}
-		if in.FullBackfill != nil {
-			acc.FullBackfill = *in.FullBackfill
-		} else if in.ResetBackfill {
-			acc.FullBackfill = true
-		}
+		acc.ApplyBackfillConfig(in)
 		if idx < 0 {
 			f.Accounts[ownerID] = acc
 		} else {
@@ -886,12 +1000,8 @@ func (m *GoogleGmailManager) CompleteAuth(ctx context.Context, state, code strin
 	} else {
 		switchingAccount := emailAddr != "" && primary.Email != "" && !strings.EqualFold(primary.Email, emailAddr)
 		if switchingAccount {
-			primary.FullBackfill = false
-			primary.GmailBackfill = GmailBackfill{}
-			if prev, _, found := findAccountLocked(f, pend.OwnerID, emailAddr); found {
-				primary.FullBackfill = prev.FullBackfill
-				primary.GmailBackfill = prev.GmailBackfill
-			}
+			prev, _, _ := findAccountLocked(f, pend.OwnerID, emailAddr)
+			primary.copyBackfillFrom(prev)
 		}
 		primary.Email = emailAddr
 		primary.AccessToken = tok.AccessToken
@@ -1090,7 +1200,9 @@ func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats
 	now := time.Now().UTC()
 	if stats.Backfill != nil {
 		// An intervening reset, disconnect or toggle wins over an old batch.
-		if !acc.FullBackfill || acc.GmailBackfill != *stats.Backfill {
+		if !acc.FullBackfill || acc.GmailBackfill != *stats.Backfill ||
+			(stats.BackfillWindowDays != 0 && stats.BackfillWindowDays != acc.EffectiveBackfillWindowDays()) ||
+			stats.Imported > acc.EffectiveBackfillMaxImports()-acc.BackfillImported {
 			return errors.New("gmail_backfill_changed")
 		}
 		if stats.Fetched != stats.Imported+stats.Duplicates+stats.FilteredNoise+stats.Failed {
@@ -1101,9 +1213,11 @@ func (m *GoogleGmailManager) RecordAccountSyncStats(ownerID, email string, stats
 		acc.BackfillDuplicates += stats.Duplicates
 		acc.BackfillFilteredNoise += stats.FilteredNoise
 		acc.BackfillFailed += stats.Failed
-		acc.BackfillPageToken = stats.NextPageToken
-		if stats.NextPageToken == "" {
-			acc.BackfillCompletedAt = now.Format(time.RFC3339)
+		if !stats.BackfillInterrupted {
+			acc.BackfillPageToken = stats.NextPageToken
+			if stats.NextPageToken == "" {
+				acc.BackfillCompletedAt = now.Format(time.RFC3339)
+			}
 		}
 	}
 	acc.LastSyncAt = now.Format(time.RFC3339)
@@ -1259,8 +1373,7 @@ func (m *GoogleGmailManager) DisconnectAccount(ctx context.Context, ownerID, ema
 		acc.AccessToken = ""
 		acc.RefreshToken = ""
 		acc.Email = ""
-		acc.FullBackfill = false
-		acc.GmailBackfill = GmailBackfill{}
+		acc.copyBackfillFrom(GoogleAccount{})
 		acc.Scopes = nil
 		acc.ExpiresAt = time.Time{}
 		acc.NextSyncAt = time.Time{}
@@ -1287,8 +1400,7 @@ func (m *GoogleGmailManager) DisconnectAccount(ctx context.Context, ownerID, ema
 				primary.AccessToken = ""
 				primary.RefreshToken = ""
 				primary.Email = ""
-				primary.FullBackfill = false
-				primary.GmailBackfill = GmailBackfill{}
+				primary.copyBackfillFrom(GoogleAccount{})
 				primary.Scopes = nil
 				primary.ExpiresAt = time.Time{}
 				primary.NextSyncAt = time.Time{}
@@ -1456,7 +1568,7 @@ func (m *GoogleGmailManager) FetchGmailMessagesPaged(ctx context.Context, access
 	if query == "" {
 		query = DefaultGmailQuery
 		if opts.FullBackfill {
-			query = FullBackfillGmailQuery
+			query = GoogleAccount{}.BackfillQuery()
 		}
 	}
 	limit := ClampGmailMaxResults(opts.MaxResults)

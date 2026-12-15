@@ -118,6 +118,8 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day (or one DST-safe elapsed hour `?hour=N`) of owner activity, per-hour `hourly` rollups, cost, reasons, and explicit gaps. |
 | `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
+| `GET`, `PUT /v1/models/decision` | Read or replace the owner's [JEV settings](#openrouter-decisions). Responses omit credentials. |
+| `POST /v1/models/decision/test` | Test the saved decision model with a synthetic invoice. Return latency, resolved model, choice and probabilities. Only the owner can run this test. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
 | `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `reason` notes and `errorDetail`), and error details (`068_model_call_payloads.sql`). |
 | `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | List core named roles, project shopkeepers, and area managers with embedded prompts and 7-day cache stats; update custom name, badge, tier, provider pin, and standing rules (`069`). |
@@ -229,6 +231,32 @@ Derived results keep dependencies. Reads and result application check the applic
 
 Deletion follows scope and clears affected copies. Blocking markers contain no source text.
 Training exports keep the selected samples and versions.
+
+### OpenRouter Decisions
+
+When an OpenRouter shared key is available, the secretary uses `typesafe/jev-1.14` for `reader:jev` by default.
+The gateway selects `openrouter-decision` only for the `jev-sieve` review. The chat pool excludes this provider.
+A [local canary](memory-benchmark.md#compare-a-local-jev-adapter-and-roll-it-out) can take the review first.
+A local shadow can compare its results with the decision model.
+Disable the decision model to restore the usual reader routing, including any archivist preference.
+
+In Settings → Models, open the JEV card to change the model or disable this route.
+The private `model-api.json` file stores the optional `decision` object.
+Set `enabled` to `false` to keep the route off across key changes.
+The `model` field accepts a preset or a custom slug.
+A blank `api_key` inherits the shared key. To retain an existing override for the same endpoint, send `keep_key: true` on update.
+The retired desk router's key-only file entry cannot activate Decisions.
+
+The default `base_url` is `https://openrouter.ai/api/v1`.
+PCAS sends one request to `/api/alpha/decisions` on that origin. A URL ending in `/decisions` selects the exact endpoint.
+Use only trusted endpoints. The endpoint receives the effective key, the masked query and the candidate summaries.
+The reader keeps a non-drop choice or a candidate with a drop probability of at most 50%.
+It ranks summaries by increasing drop probability and opens retained originals by decreasing open probability.
+The 950 ms review deadline allows time for a new TLS connection. A timeout triggers the existing evidence fallback.
+
+The gateway uses positive OpenRouter `usage.cost` values and the reported token counts.
+The fallback `input_usd_per_million` rate is 0.042 for paid models and zero for `:free` models. Output tokens have no additional charge.
+The interactive billing receipt and JEV trace preserve the returned cost. The usage and budget columns store six decimal places.
 
 ### Unknown entity cleanup
 

@@ -211,7 +211,7 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 
 	views := []PoolProviderView{}
 	for _, p := range providers {
-		if p.Embedding || p.Transcription {
+		if p.Embedding || p.Transcription || p.Protocol == DecisionProtocol {
 			continue
 		}
 		costMode := p.CostMode
@@ -427,7 +427,7 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	// Collect all available text-generation candidates.
 	var candidates []Provider
 	for _, p := range providers {
-		if p.ID == r.Config.JEVShadowProvider || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
+		if p.ID == r.Config.JEVShadowProvider || p.Protocol == DecisionProtocol || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
 			continue
 		}
 		candidates = append(candidates, p)
@@ -780,7 +780,7 @@ func roleLabel(role string) string {
 
 func validPoolProvider(p PoolProvider) bool {
 	id := strings.TrimSpace(p.ID)
-	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" || id == "openai-embedding" || id == managedTranscriptionID {
+	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" || id == "openai-embedding" || id == managedTranscriptionID || id == decisionID {
 		return false
 	}
 	for _, r := range id {

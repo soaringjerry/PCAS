@@ -94,3 +94,14 @@ func TestFencedReviewKeepsValidOpenRequestsAndRejectsExtraFields(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionReasonSurvivesEvidenceValidation(t *testing.T) {
+	trace := JEVTrace{Candidates: []JEVCandidate{{ID: "M1"}}}
+	labels := `{"keep":["M1"],"open":["M1"],"_reason":"check"}`
+	local := trace
+	trace.Decide(labels)
+	local.DecideLocal(labels)
+	if trace.Fallback != "" || trace.Reason != "check" || !slices.Equal(trace.Open, []string{"M1"}) || local.Fallback != "invalid_output" {
+		t.Fatal(trace, local)
+	}
+}

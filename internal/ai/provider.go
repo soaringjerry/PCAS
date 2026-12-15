@@ -176,7 +176,7 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 	seen := map[string]bool{}
 	for i := range r.Config.Providers {
 		p := &r.Config.Providers[i]
-		if p.ID == "" || p.ID == "manual" || seen[p.ID] || p.Name == "" || p.Model == "" {
+		if p.ID == "" || p.ID == "manual" || p.ID == decisionID || seen[p.ID] || p.Name == "" || p.Model == "" {
 			return nil, fmt.Errorf("model provider requires unique id, name and model")
 		}
 		seen[p.ID] = true
@@ -250,6 +250,9 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 }
 func (r *Registry) Get(id string) (Provider, bool) {
 	if r != nil {
+		if id == decisionID {
+			return r.DecisionProvider()
+		}
 		for _, p := range r.Providers() {
 			if p.ID == id {
 				return p, true
@@ -496,7 +499,7 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	if r.shouldUseToolLoop(p, mode) {
 		return r.generateWithTools(ctx, p, system, prompt, mode)
 	}
-	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
+	if p.Protocol == DecisionProtocol || (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
 		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
 	}
 	defer measureInvocation(ctx, &outcome)()
@@ -581,6 +584,10 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		return Result{}, memory.ErrUnavailable
 	}
 	defer measureInvocation(ctx, &outcome)()
+	if p.Protocol == DecisionProtocol {
+		result, _, err := r.decide(ctx, p, prompt)
+		return result, err
+	}
 	if p.Protocol == "siwc" {
 		var result siwc.Result
 		var err error
@@ -848,7 +855,7 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 		req.Header.Set("anthropic-version", "2023-06-01")
 	}
 	r.applyOpenRouterHeaders(req, p.BaseURL)
-	response, err := r.HTTP.Do(req)
+	response, err := r.httpClient().Do(req)
 	if err != nil {
 		var networkErr net.Error
 		if errors.Is(err, context.DeadlineExceeded) || errors.As(err, &networkErr) && networkErr.Timeout() {

@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
+	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
@@ -34,6 +36,17 @@ func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
 		{"GET", "/v1/models/openrouter/catalog?kind=transcription", "", false, 403},
 		{"GET", "/v1/models/openrouter/catalog?kind=unknown", "", true, 400},
 		{"DELETE", "/v1/models/openrouter", "", false, 403},
+		{"GET", "/v1/models/decision", "", false, 403},
+		{"PUT", "/v1/models/decision", `{"enabled":false}`, false, 403},
+		{"POST", "/v1/models/decision/test", `{}`, false, 403},
+		{"GET", "/v1/models/decision", "", true, 200},
+		{"PUT", "/v1/models/decision", `{"api_key":"SECRET_VALUE_OVERRIDE","enabled":true}`, true, 200},
+		{"GET", "/v1/models/decision", "", true, 200},
+		{"PUT", "/v1/models/decision", `{"base_url":"https://user:pass@example.invalid/v1"}`, true, 400},
+		{"PUT", "/v1/models/decision", `{"base_url":"http://169.254.169.254"}`, true, 400},
+		{"PUT", "/v1/models/decision", `{"input_usd_per_million":-1}`, true, 400},
+		{"PUT", "/v1/models/decision", `{"enabled":false}`, true, 200},
+		{"POST", "/v1/models/decision/test", `{}`, true, 200},
 		{"GET", "/v1/models/transcription", "", false, 403},
 		{"PUT", "/v1/models/transcription", `{"provider":"openrouter","base_url":"https://openrouter.ai/api/v1","api_key":"SECRET_VALUE","model":"qwen/qwen-audio-3.1-asr-flash","audio_usd_per_minute":0.0015,"enabled":true}`, false, 403},
 		{"PUT", "/v1/models/transcription", `{"provider":"openrouter","base_url":"https://openrouter.ai/api/v1","api_key":"SECRET_VALUE","model":"qwen/qwen-audio-3.1-asr-flash","audio_usd_per_minute":0.0015,"enabled":true}`, true, 200},
@@ -69,5 +82,55 @@ func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
 		if strings.Contains(w.Body.String(), "SECRET_VALUE") || strings.Contains(w.Body.String(), "api_key") {
 			t.Fatal("credential returned to client")
 		}
+	}
+}
+
+func TestDecisionSettingsProbeShowsVersionAndProbabilitiesWithoutSecrets(t *testing.T) {
+	models := &ai.Registry{SettingsPath: filepath.Join(t.TempDir(), "api.json")}
+	models.HTTP = &http.Client{Transport: gmailTransport(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer decision-secret" || r.URL.Path != "/api/alpha/decisions" {
+			t.Fatal("wrong probe credential or path")
+		}
+		io.WriteString(w, `{"model":"typesafe/jev-1.14-20261014","answers":{"M1":{"type":"choice","choice":"open","probabilities":{"drop":0,"keep":0.02,"open":0.98,"decision-secret":0}}},"private":"decision-secret"}`)
+	})}
+	handler := New(&sourceStub{}, nil, scopedAuth{memory.Scope{OwnerID: memory.NewID(), PrincipalID: "owner", IsOwner: true}}, func(context.Context) error { return nil }, slog.New(slog.NewTextHandler(io.Discard, nil)), Options{Models: models})
+	call := func(method, path, body string, out any) {
+		t.Helper()
+		req := httptest.NewRequest(method, "/v1/models/"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer test")
+		req.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != 200 || strings.Contains(w.Body.String(), "secret") || strings.Contains(w.Body.String(), "api_key") || json.Unmarshal(w.Body.Bytes(), out) != nil {
+			t.Fatalf("%s %s returned an invalid or unsafe response (%d)", method, path, w.Code)
+		}
+	}
+	var hub ai.OpenRouterStatus
+	call("PUT", "openrouter", `{"api_key":"shared-secret"}`, &hub)
+	if !hub.DecisionUsingOpenRouter || hub.DecisionModel != "typesafe/jev-1.14" {
+		t.Fatal(hub)
+	}
+	var status ai.DecisionStatus
+	call("GET", "decision", "", &status)
+	if !status.Enabled || !status.Available || !status.UsingSharedKey || status.InputUSDPer1M != 0.042 {
+		t.Fatal(status)
+	}
+	call("PUT", "decision", `{"api_key":"decision-secret","enabled":true}`, &status)
+	if status.UsingSharedKey || !status.Available {
+		t.Fatal(status)
+	}
+	call("PUT", "decision", `{"enabled":true,"keep_key":true}`, &status)
+	var result ai.DecisionTestResult
+	call("POST", "decision/test", "{}", &result)
+	if !result.OK || result.LatencyMS < 0 || result.Model != "typesafe/jev-1.14-20261014" || result.Choice != "open" || result.Probabilities["open"] != 0.98 || len(result.Probabilities) != 3 {
+		t.Fatal(result)
+	}
+	call("PUT", "decision", `{"enabled":false,"api_key":""}`, &status)
+	if status.Enabled || status.Available || !status.UsingSharedKey {
+		t.Fatal(status)
+	}
+	call("GET", "openrouter", "", &hub)
+	if hub.DecisionUsingOpenRouter {
+		t.Fatal(hub)
 	}
 }

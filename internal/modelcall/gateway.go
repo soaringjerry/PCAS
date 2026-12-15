@@ -271,6 +271,14 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		request.Routing = &RoutingDecision{RoleKey: "reader:jev", ProviderID: provider.ID}
 		return provider, nil
 	}
+	if request.Stage == "reader:jev" && request.Instructions.Name() == "jev-sieve" {
+		if registry, ok := g.providers.(interface{ DecisionProvider() (ai.Provider, bool) }); ok {
+			if p, active := registry.DecisionProvider(); active && !p.Disabled {
+				request.Routing = &RoutingDecision{RoleKey: request.Stage, ProviderID: p.ID, AutoRouted: true}
+				return p, nil
+			}
+		}
+	}
 	var hint RoleRoutingHint
 	if rr, ok := g.journal.(interface {
 		RoleRouting(context.Context, Request) RoleRoutingHint
@@ -351,7 +359,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 	if !ok {
 		return ai.Provider{}, ErrNotConfigured
 	}
-	if !g.providers.Available(provider.ID) {
+	if provider.Protocol == ai.DecisionProtocol || !g.providers.Available(provider.ID) {
 		return ai.Provider{}, ErrNotAvailable
 	}
 	return provider, nil

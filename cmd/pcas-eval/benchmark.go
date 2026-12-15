@@ -29,6 +29,28 @@ func distinctList(value string, allowed []string) ([]string, error) {
 	return names, nil
 }
 
+const benchmarkDecision = "bench-decision"
+
+func benchmarkDecisionProvider(model string, prices bench.Prices) (ai.Provider, bool) {
+	switch model {
+	case ai.DefaultDecisionModel, "typesafe/jev-1.13", "perplexity/pplx-decider-v1.3:free",
+		"perplexity/pplx-decider-v1.2", "google/gemini-decision-1", "openai/gpt-6-luna-decisions",
+		"liquid/d1-ultra", "liquid/d1.3-ultra", "liquid/d1.2", "microsoft/microsoft-decision-1.1":
+	default:
+		return ai.Provider{}, false
+	}
+	price, ok := prices[model]
+	if !ok {
+		price.Input = ai.DefaultDecisionInputPrice
+	}
+	p := ai.Provider{ID: benchmarkDecision, Name: model, Model: model, Protocol: ai.DecisionProtocol,
+		BaseURL: ai.DefaultOpenRouterBaseURL, KeyEnv: "OPENROUTER_API_KEY", InputPerMillion: price.Input}
+	if strings.HasSuffix(model, ":free") {
+		p.InputPerMillion, p.CostMode = 0, "free"
+	}
+	return p, true
+}
+
 func runBenchmark(args []string) error {
 	f := flag.NewFlagSet("pcas-eval benchmark", flag.ContinueOnError)
 	data := f.String("dataset", "", "LongMemEval_S/M or LoCoMo JSON path")
@@ -39,7 +61,8 @@ func runBenchmark(args []string) error {
 	modelList := f.String("models", "gpt-4o-mini", "comma-separated answer models")
 	armList := f.String("arms", strings.Join(bench.Arms, ","), "comma-separated memory arms")
 	judge := f.String("judge", "gpt-4o-mini", "scoring model")
-	reader := f.String("reader", "gpt-4o-mini", "preparation and JEV model")
+	reader := f.String("reader", "gpt-4o-mini", "preparation and JEV model, or an OpenRouter decision model for JEV only")
+	preparationReader := f.String("preparation-reader", "gpt-4o-mini", "template text model when --reader selects OpenRouter Decisions")
 	vector := f.String("embedding", "text-embedding-3-small", "index and query embedding model")
 	rates := f.String("prices", "{}", "JSON map of model to {input,output} USD per million tokens")
 	dsn := f.String("template-dsn", "", "local disposable pcas_eval_* PostgreSQL URI")
@@ -143,13 +166,25 @@ func runBenchmark(args []string) error {
 		price := run.Prices[name]
 		return ai.Provider{ID: id, Name: name, Model: name, BaseURL: strings.TrimRight(os.Getenv("PCAS_EVAL_BASE_URL"), "/"), KeyEnv: "PCAS_EVAL_API_KEY", Protocol: "openai", MaxOutput: 4096, Embedding: embedding, InputPerMillion: price.Input, OutputPerMillion: price.Output}
 	}
+	textReader := *reader
+	decision, isDecision := benchmarkDecisionProvider(*reader, run.Prices)
+	useDecision := isDecision && !*prepare && slices.Contains(arms, bench.Sieve)
+	if isDecision {
+		textReader = *preparationReader
+		if _, invalid := benchmarkDecisionProvider(textReader, nil); invalid {
+			return fmt.Errorf("--preparation-reader requires a text model")
+		}
+	}
+	if useDecision && (os.Getenv(decision.KeyEnv) == "" || decision.InputPerMillion < 0) {
+		return fmt.Errorf("OpenRouter Decisions requires OPENROUTER_API_KEY and a nonnegative input price")
+	}
 	required := []string{}
 	if !*prepare {
 		required = append(required, names...)
 		required = append(required, *judge)
 	}
 	if needDB {
-		required = append(required, *vector, *reader)
+		required = append(required, *vector, textReader)
 	}
 	for _, name := range required {
 		p, ok := run.Prices[name]
@@ -161,7 +196,10 @@ func runBenchmark(args []string) error {
 	var copies chan *tierDatabase
 	if needDB {
 		models := registry()
-		models.Config = ai.Configuration{Extraction: benchmarkAgent, Embedding: benchmarkVector, Providers: []ai.Provider{provider(benchmarkAgent, *reader, false), provider(benchmarkVector, *vector, true)}}
+		models.Config = ai.Configuration{Extraction: benchmarkAgent, Embedding: benchmarkVector, Providers: []ai.Provider{provider(benchmarkAgent, textReader, false), provider(benchmarkVector, *vector, true)}}
+		if useDecision {
+			models.Config.Providers = append(models.Config.Providers, decision)
+		}
 		if *prepare {
 			work, cancel := context.WithTimeout(ctx, *timeout)
 			defer cancel()

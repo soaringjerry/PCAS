@@ -281,7 +281,7 @@ func TestEvidenceReviewTimeoutLeavesTheAnswerRequestAlive(t *testing.T) {
 	a.Stages = slowReview{release}
 	a.Request = t.Context()
 	input, _, _ := u.compose(t, workspace.DeskTurnRequest{Text: "账单"}, a.judgeEvidence)
-	if a.Request.Err() != nil || a.jev.Fallback != "timeout" || a.jev.DurationMS < 590 || a.jev.DurationMS > 1200 || len(u.opened) != 0 || strings.Contains(input, "款") {
+	if a.Request.Err() != nil || a.jev.Fallback != "timeout" || a.jev.DurationMS < 940 || a.jev.DurationMS > 1200 || len(u.opened) != 0 || strings.Contains(input, "款") {
 		t.Fatal(a.jev)
 	}
 }

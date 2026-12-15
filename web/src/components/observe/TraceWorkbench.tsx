@@ -624,7 +624,10 @@ export function TraceWorkbench({
     [trace.data],
   )
   const directRefs = useMemo(() => refs.filter((r) => depSet.has(refKey(r))), [depSet, refs])
-  const sourceRefsCount = useMemo(() => refs.filter((r) => r.kind === 'source' || r.kind === 'chunk').length, [refs])
+  const sourceRefs = useMemo(
+    () => refs.filter((r) => r.kind === 'source' || r.kind === 'chunk' || (r.kind === 'episode' && Boolean(r.sourceId))),
+    [refs],
+  )
   const filteredRefs = useMemo(() => {
     const base =
       active.refFilter === 'direct'
@@ -632,11 +635,11 @@ export function TraceWorkbench({
         : active.refFilter === 'claim'
           ? refs.filter((r) => r.kind !== 'source')
           : active.refFilter === 'source'
-            ? refs.filter((r) => r.kind === 'source' || r.kind === 'chunk')
+            ? sourceRefs
             : refs
     if (depSet.size === 0 || active.refFilter === 'direct') return base
     return [...base].sort((a, b) => Number(depSet.has(refKey(b))) - Number(depSet.has(refKey(a))))
-  }, [active.refFilter, depSet, directRefs, refs])
+  }, [active.refFilter, depSet, directRefs, refs, sourceRefs])
   const activeRefs = useMemo(() => filteredRefs.filter((r) => !r.deleted), [filteredRefs])
   const deletedRefs = useMemo(() => filteredRefs.filter((r) => r.deleted), [filteredRefs])
 
@@ -1399,9 +1402,9 @@ export function TraceWorkbench({
                 )}
               </span>
             </p>
-            {sourceRefsCount > 0 && (
+            {sourceRefs.length > 0 && (
               <p className="obs-meta-text" style={{ margin: 0 }}>
-                其中包含 {sourceRefsCount} 段原始对话/来源切片，点击「看原文」可核对原始记录。
+                其中 {sourceRefs.length} 条引用关联原文，点击「看原文」可核对原始记录。
               </p>
             )}
 
@@ -1425,8 +1428,12 @@ export function TraceWorkbench({
             <div className="obs-refs-list">
               {(active.showAllActiveRefs ? activeRefs : activeRefs.slice(0, 10)).map((ref) => {
                 const isDirect = depSet.has(refKey(ref))
-                const isSource = ref.kind === 'source'
-                const isChunk = ref.kind === 'chunk'
+                const source =
+                  ref.kind === 'source'
+                    ? { id: ref.id, version: ref.version }
+                    : (ref.kind === 'chunk' || ref.kind === 'episode') && ref.sourceId
+                      ? { id: ref.sourceId, version: ref.sourceVersion ?? 1 }
+                      : null
                 return (
                   <div key={refKey(ref)} className={`obs-ref-row${isDirect ? ' direct' : ''}`}>
                     <div className="grow stack-sm" style={{ gap: 4 }}>
@@ -1438,20 +1445,8 @@ export function TraceWorkbench({
                       <div className="obs-ref-body">{ref.text || '（无预览文本）'}</div>
                     </div>
                     <div className="obs-ref-action">
-                      {isSource ? (
-                        <button
-                          type="button"
-                          className="obs-action-link"
-                          onClick={() => setSourceRef({ id: ref.id, version: ref.version })}
-                        >
-                          <FileText size={13} /> <span>看原文</span>
-                        </button>
-                      ) : isChunk && ref.sourceId ? (
-                        <button
-                          type="button"
-                          className="obs-action-link"
-                          onClick={() => setSourceRef({ id: ref.sourceId!, version: ref.sourceVersion ?? 1 })}
-                        >
+                      {source ? (
+                        <button type="button" className="obs-action-link" onClick={() => setSourceRef(source)}>
                           <FileText size={13} /> <span>看原文</span>
                         </button>
                       ) : ref.kind === 'claim' ? (

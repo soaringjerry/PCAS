@@ -311,6 +311,11 @@ If a later change blocks undo, undo that change first. The applied tab also supp
 
 The values below come from code. They are not a new performance or model-quality guarantee.
 
+Connector imports use the record title when the episode title is blank.
+Within a batch, the first nonblank title wins. An untitled batch preserves the previous episode title.
+For an untitled episode, keyword and vector indexing use a source title from the linked member versions.
+If no nonblank text remains, the embedding job finishes without a provider call.
+
 The [router](../internal/ai/router.go) prefers low-cost `fast` models for routine background jobs.
 The purposes are `organize`, `alias_scan`, `alias_confirm`, `extraction`, `date_tidy`, `topic_project`, and `compare`.
 Role settings, a fixed background provider, and the local model preference take precedence over this default.

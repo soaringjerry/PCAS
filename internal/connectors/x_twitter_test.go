@@ -210,6 +210,9 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 		if r.ID != key || r.Branch != "me" {
 			t.Fatal(r)
 		}
+		if strings.TrimSpace(r.EpisodeTitle) == "" || r.EpisodeTitle != r.Title {
+			t.Fatalf("%s: episode title %q, record title %q", key, r.EpisodeTitle, r.Title)
+		}
 		if i == 0 {
 			if r.Role != "x_reference" || !strings.Contains(r.Text, "parent") || r.ConversationID != "x-conv:2" {
 				t.Fatal(r)

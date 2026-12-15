@@ -8,6 +8,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/connectors"
@@ -177,7 +178,7 @@ func (s *Intake) IngestConnectorRecord(ctx context.Context, scope memory.Scope, 
 			episodeKey = conversation
 		}
 		if episodeKey != "" {
-			if err := s.linkEpisodeTx(ctx, tx, scope, episodeKey, r.EpisodeTitle, []memory.Ref{result.Ref}); err != nil {
+			if err := s.linkEpisodeTx(ctx, tx, scope, episodeKey, connectorEpisodeTitle(r), []memory.Ref{result.Ref}); err != nil {
 				return err
 			}
 		}
@@ -303,10 +304,15 @@ func (s *Intake) ImportBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 			episodeKey = conversation
 		}
 		if episodeKey != "" {
-			if episodes[episodeKey] == nil {
-				episodes[episodeKey] = &episodeBatch{Title: r.EpisodeTitle}
+			episode := episodes[episodeKey]
+			if episode == nil {
+				episode = &episodeBatch{}
+				episodes[episodeKey] = episode
 			}
-			episodes[episodeKey].Refs = append(episodes[episodeKey].Refs, result.Ref)
+			if episode.Title == "" {
+				episode.Title = connectorEpisodeTitle(r)
+			}
+			episode.Refs = append(episode.Refs, result.Ref)
 		}
 	}
 	for key, e := range episodes {
@@ -324,13 +330,24 @@ func archiveIngestRequest(namespace string, r connectors.Record) memory.IngestRe
 	return memory.IngestRequest{Connector: namespace, ExternalID: r.ID, ExternalVersion: r.Version, Title: r.Title, Text: r.Text, MediaType: r.MediaType, ExpressedAt: r.ExpressedAt}
 }
 
+func connectorEpisodeTitle(r connectors.Record) string {
+	if title := strings.TrimSpace(r.EpisodeTitle); title != "" {
+		return title
+	}
+	return strings.TrimSpace(r.Title)
+}
+
 func (s *Intake) linkEpisodeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, key, title string, refs []memory.Ref) error {
+	title = strings.TrimSpace(title)
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", string(scope.OwnerID)+":episode:"+key); err != nil {
 		return err
 	}
-	var id string
+	var id, prevTitle string
 	var version int
-	err := tx.QueryRow(ctx, `SELECT e.episode_id::text,r.version FROM episode_keys e JOIN memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.episode_id) WHERE e.owner_id=$1 AND e.external_key=$2 AND r.state='active'`, string(scope.OwnerID), key).Scan(&id, &version)
+	err := tx.QueryRow(ctx, `SELECT k.episode_id::text,r.version,e.title FROM episode_keys k
+		JOIN memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.episode_id)
+		JOIN episodes e ON (e.owner_id,e.id,e.version)=(r.owner_id,r.id,r.version)
+		WHERE k.owner_id=$1 AND k.external_key=$2 AND r.state='active'`, string(scope.OwnerID), key).Scan(&id, &version, &prevTitle)
 	if errors.Is(err, pgx.ErrNoRows) {
 		id = string(memory.NewID())
 		version = 1
@@ -357,6 +374,9 @@ func (s *Intake) linkEpisodeTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 			return err
 		}
 		if count > 0 {
+			if title == "" {
+				title = prevTitle
+			}
 			previous := version
 			version++
 			if _, err := tx.Exec(ctx, "INSERT INTO record_versions(owner_id,record_id,version) VALUES($1,$2,$3)", string(scope.OwnerID), id, version); err != nil {

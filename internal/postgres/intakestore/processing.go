@@ -20,6 +20,26 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
 
+// Older connector episodes can lack a title. Both indexes use a title from
+// the exact source versions linked to this episode revision.
+func indexText(ctx context.Context, db interface {
+	QueryRow(context.Context, string, ...any) pgx.Row
+}, j worker.Job, text string) (string, error) {
+	if j.Record.Kind != memory.EpisodeKind || strings.TrimSpace(text) != "" {
+		return text, nil
+	}
+	var title string
+	err := db.QueryRow(ctx, `SELECT sv.title FROM episode_members em
+		JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(em.owner_id,em.member_id,em.member_version)
+		WHERE em.owner_id=$1 AND em.episode_id=$2 AND em.episode_version=$3
+		  AND btrim(sv.title, E' \t\r\n') <> ''
+		ORDER BY sv.version DESC, em.member_id LIMIT 1`, string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&title)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil
+	}
+	return title, err
+}
+
 func (s *Intake) ProcessIndex(ctx context.Context, j worker.Job) error {
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := kernel.LockJob(ctx, tx, j); err != nil {
@@ -30,6 +50,10 @@ func (s *Intake) ProcessIndex(ctx context.Context, j worker.Job) error {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return kernel.Acknowledge(ctx, tx, j)
 		}
+		if err != nil {
+			return err
+		}
+		text, err = indexText(ctx, tx, j, text)
 		if err != nil {
 			return err
 		}
@@ -97,6 +121,10 @@ func (a indexStore) Missing(ctx context.Context, j worker.Job, model string) ([]
 	if err != nil {
 		return nil, nil, false, err
 	}
+	text, err = indexText(ctx, s.Pool, j, text)
+	if err != nil {
+		return nil, nil, false, err
+	}
 	// Bound provider input. Sources are embedded as chunks; claims as a whole.
 	refs := []memory.Ref{j.Record}
 	texts := []string{text}
@@ -155,7 +183,7 @@ func (a indexStore) Missing(ctx context.Context, j worker.Job, model string) ([]
 	missingRefs := refs[:0]
 	missingTexts := texts[:0]
 	for i, ref := range refs {
-		if !existing[vectorRef{ref.ID, ref.Version}] {
+		if !existing[vectorRef{ref.ID, ref.Version}] && strings.TrimSpace(texts[i]) != "" {
 			missingRefs = append(missingRefs, ref)
 			missingTexts = append(missingTexts, texts[i])
 		}

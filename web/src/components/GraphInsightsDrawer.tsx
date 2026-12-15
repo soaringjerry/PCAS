@@ -140,7 +140,7 @@ export function GraphInsightsDrawer({
     api<{ insights: GraphInsight[] }>(`/v1/workspace/knowledge/insights?state=${stateTab}`)
       .then((res) => {
         if (!alive) return
-        setInsights(res.insights ?? [])
+        setInsights((res.insights ?? []).filter((i) => i.state === stateTab))
         setError('')
         setLoadedKey(requestKey)
       })
@@ -203,7 +203,7 @@ export function GraphInsightsDrawer({
         text: `侦探扫描完成：统计筛选出 ${res.candidatesMined} 条候选线索，经 AI 反证核验后保留 ${res.insightsSaved} 条证据链洞察、挂接 ${res.hypothesesLinked} 条虚线暗线${funnelText}${meta}`,
       })
       setStateTab('active')
-      setInsights(res.insights ?? [])
+      setInsights((res.insights ?? []).filter((i) => i.state === 'active'))
       onMutated()
     } catch (e) {
       setBanner({ tone: 'error', text: (e as Error).message || '侦探扫描暂不可用' })

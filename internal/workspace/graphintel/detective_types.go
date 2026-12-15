@@ -92,6 +92,14 @@ type DetectiveKindFunnel struct {
 	Passed int `json:"passed"`
 }
 
+// ExistingInsightSummary contains the owner-scoped history needed for duplicate checks.
+type ExistingInsightSummary struct {
+	ID, Kind, State             string
+	EntityID, SecondaryEntityID string
+	DedupeKey, ExpiryDate       string
+	Evidence                    []InsightSource
+}
+
 // DetectiveDataset is the pure read-only snapshot loaded by storage for 0-LLM mining.
 type DetectiveDataset struct {
 	Now              time.Time
@@ -103,6 +111,7 @@ type DetectiveDataset struct {
 	Centroids        []EntityCentroid
 	ConflictPairs    []ConflictPairInput
 	DismissedKeys    map[string]bool
+	ExistingInsights []ExistingInsightSummary
 	KindFeedback     map[string]FeedbackStats
 }
 
@@ -111,6 +120,7 @@ type DetectiveCandidate struct {
 	Alias               string          `json:"candidate"`
 	Kind                string          `json:"kind"`
 	DedupeKey           string          `json:"-"`
+	TriggerClaimID      string          `json:"-"`
 	EntityID            string          `json:"-"`
 	EntityName          string          `json:"entityName,omitempty"`
 	EntityKind          string          `json:"entityKind,omitempty"`

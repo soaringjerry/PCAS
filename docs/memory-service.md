@@ -165,6 +165,21 @@ Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
 
+### Detective insights
+
+A manual Detective scan returns only active insights. The drawer checks the state before it displays each card.
+Each deadline selects at most one primary entity and an optional partner. The Detective excludes areas and the owner.
+It selects evidence from the triggering claim first, then from the same source and related text.
+The expiry key uses the primary entity and the claim, source, or normalized subject.
+
+For insights of the same kind, the Detective compares claim and source IDs.
+A match requires at least two references in each set and 60% overlap in the smaller set.
+The highest scoring candidate wins within a scan. Confirmed and dismissed matches prevent new cards.
+
+A confirmed or dismissed expiry also blocks the same triggering claim, the same entity pair, or 50% overlap for the same primary entity.
+An active match receives the update in place. This also applies to expiries for the same entity within three days.
+Lists hide duplicate cards and prefer a specific entity, then the most recent update. The database retains the original feedback.
+
 ### Butler actions
 
 The [Butler service](../internal/workspace/butler/) uses [migration 075](../internal/postgres/migrations/075_butler_draft_actions.sql).

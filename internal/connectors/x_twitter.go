@@ -700,6 +700,7 @@ func (p *xPage) record(a *xAccount, t xTweet, stream string) Record {
 	}
 	body := original.body()
 	r.Title = fmt.Sprintf("X %s (@%s): %.72s", label, author.Username, strings.Join(strings.Fields(body), " "))
+	r.EpisodeTitle = r.Title
 	var b strings.Builder
 	fmt.Fprintf(&b, "【X %s · 原作者 @%s", label, author.Username)
 	if author.Name != "" {

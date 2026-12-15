@@ -3,6 +3,7 @@ package retrieval
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -53,6 +54,19 @@ func (s Indexer) Process(ctx context.Context, job worker.Job) error {
 	refs, texts, found, err := s.Store.Missing(ctx, job, provider.ID+":"+provider.Model)
 	if err != nil || !found {
 		return err
+	}
+	// Keep each input paired with its reference for accounting and storage.
+	n := 0
+	for i, text := range texts {
+		if strings.TrimSpace(text) == "" {
+			continue
+		}
+		refs[n], texts[n] = refs[i], text
+		n++
+	}
+	refs, texts = refs[:n], texts[:n]
+	if len(texts) == 0 {
+		return s.Store.Save(ctx, job, nil, nil)
 	}
 	var cost float64
 	for _, text := range texts {

@@ -187,3 +187,20 @@ func TestExportDeduplicatesAndKeepsSessionsDisjointAcrossTracks(t *testing.T) {
 		t.Fatal("minimum ignored")
 	}
 }
+
+func TestHarvestUsesReaderBillingForDecisionLabels(t *testing.T) {
+	for _, cost := range []float64{0.000020706, 0} {
+		tr := reviewed()
+		tr.Prompt.JEV = &contextbuilder.JEVTrace{Query: tr.Prompt.JEV.Query, Candidates: tr.Prompt.JEV.Candidates}
+		tr.Prompt.JEV.DecideResult(ai.Result{Text: `{"keep":["M1"],"open":["M1"],"_reason":"expand"}`, InputTokens: 493, OutputTokens: 75, Cost: cost}, false)
+		samples := Filter(tr, []string{JEV}, nil)
+		if len(samples) != 1 {
+			t.Fatal(samples)
+		}
+		s := samples[0]
+		usage := s.Metadata.ReaderUsage
+		if usage == nil || usage.InputTokens != 493 || usage.OutputTokens != 75 || usage.Estimated || s.Metadata.Cost != cost || strings.Contains(s.Messages[1].Content, "input_tokens") {
+			t.Fatal(s)
+		}
+	}
+}

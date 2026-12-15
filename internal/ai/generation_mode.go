@@ -1,10 +1,12 @@
 package ai
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 )
 
 // GenerationMode specifies required capabilities, not fallback preferences.
@@ -44,6 +46,17 @@ func (r *Registry) CheckGeneration(p Provider, mode GenerationMode) error {
 	}
 	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
 		return memory.ErrUnavailable
+	}
+	if p.Protocol == DecisionProtocol {
+		switch {
+		case len(mode.Tools) > 0:
+			return &CapabilityError{Capability: "tools"}
+		case mode.Search:
+			return &CapabilityError{Capability: "web_search"}
+		case len(mode.Schema) > 0 && !bytes.Equal(mode.Schema, prompts.MustSchema("jev-sieve").Bytes()):
+			return &CapabilityError{Capability: "output_schema"}
+		}
+		return nil
 	}
 	if len(mode.Schema) > 0 && p.Protocol != "codex" {
 		return &CapabilityError{Capability: "output_schema"}

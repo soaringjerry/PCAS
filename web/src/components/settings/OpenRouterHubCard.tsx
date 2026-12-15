@@ -37,10 +37,12 @@ function fmtUSD(v: number | null | undefined): string {
 }
 
 export function OpenRouterHubCard({
+  refreshSignal,
   existingProviderIds,
   onPoolUpdated,
   onModalityUpdated,
 }: {
+  refreshSignal: number
   existingProviderIds: string[]
   onPoolUpdated: (updated: PoolStatus) => void
   onModalityUpdated: () => void
@@ -102,7 +104,7 @@ export function OpenRouterHubCard({
       }
     })()
     return () => { cancelled = true }
-  }, [])
+  }, [refreshSignal])
 
   const loadCatalog = useCallback(async (kind: CatalogKind, q: string) => {
     setCatalogLoading(true)
@@ -311,10 +313,11 @@ export function OpenRouterHubCard({
   const editable = status ? status.editable : true
   const activeParts: string[] = []
   if (status?.chat_models_count) activeParts.push(`${status.chat_models_count} 个对话模型`)
+  if (status?.decision_using_openrouter) activeParts.push(`决策 ${status.decision_model}`)
   if (status?.transcription_using_openrouter) activeParts.push(`语音 ${status.transcription_model}`)
   if (status?.embedding_using_openrouter) activeParts.push(`向量 ${status.embedding_model}`)
 
-  const summary = status?.configured
+  const summary = status?.configured || status?.decision_using_openrouter
     ? activeParts.length > 0
       ? `已连接 · ${activeParts.join(' · ')}`
       : '已填主密钥 · 可一键接入全部对话、视觉、向量与语音模型'
@@ -343,7 +346,7 @@ export function OpenRouterHubCard({
         </div>
 
         <p className="tiny muted" style={{ margin: 0 }}>
-          保存一把 OpenRouter API Key 后，自动附加 <code>HTTP-Referer</code> / <code>X-Title</code>、支持 Chat / Responses / Anthropic 三协议、自动透传 Claude/Gemini Prompt 缓存断点、直接读取 OpenRouter 实时美元账单（<code>usage.cost</code>），并支持一键接入全部对话、识图、联网（<code>:online</code> / <code>web</code> 插件）、向量与语音识别（含 <code>qwen/qwen-audio-3.1-asr-flash</code>）。
+          保存 OpenRouter API Key 后，默认启用 JEV 证据筛选。请求自动附加 <code>HTTP-Referer</code> / <code>X-Title</code>、支持 Chat / Responses / Anthropic 三协议、自动透传 Claude/Gemini Prompt 缓存断点、直接读取 OpenRouter 实时美元账单（<code>usage.cost</code>），并支持一键接入全部对话、识图、联网（<code>:online</code> / <code>web</code> 插件）、向量与语音识别（含 <code>qwen/qwen-audio-3.1-asr-flash</code>）。
         </p>
 
         {/* Live OpenRouter Key & Credit Telemetry */}

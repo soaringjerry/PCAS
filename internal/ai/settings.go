@@ -67,10 +67,7 @@ type connectionFile struct {
 	Routing         *RoutingPolicy       `json:"routing,omitempty"`
 	Search          *SearchConfig        `json:"search,omitempty"`
 	SearchProviders []SearchConfig       `json:"search_providers,omitempty"`
-	// RetiredDecision accepts the key of the removed desk-routing interface so
-	// that an existing settings file still loads. It is never used or written.
-	// Remove this field when no deployed settings file contains "decision".
-	RetiredDecision json.RawMessage `json:"decision,omitempty"`
+	Decision        *DecisionSettings    `json:"decision,omitempty"`
 }
 
 type ConnectionStatus struct {
@@ -98,7 +95,11 @@ func (r *Registry) readSettings() (connectionFile, error) {
 	d := json.NewDecoder(io.LimitReader(f, 1<<20))
 	d.DisallowUnknownFields()
 	err = d.Decode(&settings)
-	settings.RetiredDecision = nil
+	// The retired desk router stored only api_key. Never forward that
+	// unrelated credential to OpenRouter. New saves always include a model.
+	if c := settings.Decision; c != nil && c.Enabled == nil && c.Model == "" && c.BaseURL == "" && c.InputUSDPer1M == 0 {
+		settings.Decision = nil
+	}
 	return settings, err
 }
 

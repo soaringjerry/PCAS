@@ -253,6 +253,26 @@ func TestJEVLocalRoutePreservesAgentBindingAndOtherReaderRouting(t *testing.T) {
 	journal := &routingFakeJournal{hint: RoleRoutingHint{RoleKey: "archivist", PreferredProvider: "balanced-sticky"}}
 	gw := New(reg, journal, journal, journal)
 	req := baseGatewayReq("balanced-default", "secretary")
+	if _, err := reg.SaveOpenRouterConfig(ai.OpenRouterConfig{APIKey: "shared"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ stage, instructions, want string }{
+		{JEVShadowStage, "jev-sieve", "jev-local"},
+		{JEVCanaryStage, "jev-sieve", "jev-local"},
+		{"reader:jev", "jev-sieve", "openrouter-decision"},
+		{"reader:plan", "jev-sieve", "balanced-sticky"},
+		{"reader:jev", "memory-reader", "balanced-sticky"},
+	} {
+		req.Stage, req.Instructions = tc.stage, prompts.Must(tc.instructions)
+		p, err := gw.resolveProvider(t.Context(), &req)
+		if err != nil || p.ID != tc.want || req.ProviderID != "balanced-default" || req.Routing.ProviderID != tc.want {
+			t.Fatal(tc, p.ID, req.Routing, err)
+		}
+	}
+	off := false
+	if _, err := reg.SaveDecisionSettings(ai.DecisionSettings{Enabled: &off}, false); err != nil {
+		t.Fatal(err)
+	}
 	req.Instructions = prompts.Must("jev-sieve")
 	for _, stage := range []string{JEVShadowStage, JEVCanaryStage, "reader:jev"} {
 		req.Stage = stage

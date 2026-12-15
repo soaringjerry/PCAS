@@ -97,14 +97,14 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 	}
 	usage := modelcall.Usage{Purpose: "reader", Tier: tier, TurnID: m.TurnID, MemoryRefs: refs}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(m.Request, 600*time.Millisecond)
+	ctx, cancel := context.WithTimeout(m.Request, 950*time.Millisecond)
 	defer cancel()
 	// Share one wall-clock deadline. A late reader cannot hold the answer
 	// or mutate the decision that the secretary has already used.
 	agent, stages, scope, input := m.Store.Agent().ID, m.Stages, m.Scope, trace.Prompt()
 	route := m.Calls.JEVRoute(m.TurnID)
 	type response struct {
-		text     string
+		result   ai.Result
 		err      error
 		duration int64
 	}
@@ -113,7 +113,7 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 		go func() {
 			started := time.Now()
 			raw, err := stages.Call(callCtx, persist, scope, agent, stage, prompts.Must("jev-sieve"), input, prompts.MustSchema("jev-sieve"), usage)
-			done <- response{raw.Text, err, time.Since(started).Milliseconds()}
+			done <- response{raw, err, time.Since(started).Milliseconds()}
 		}()
 		return done
 	}
@@ -126,10 +126,8 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 			decision.Fallback = "timeout"
 		case r.err != nil || callCtx.Err() != nil:
 			decision.Fallback = "call_failed"
-		case local:
-			decision.DecideLocal(r.text)
 		default:
-			decision.Decide(r.text)
+			decision.DecideResult(r.result, local)
 		}
 		return decision
 	}

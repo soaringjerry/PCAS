@@ -124,13 +124,17 @@ func memoryEvidence(ctx context.Context, db app.Store, scope memory.Scope, q ben
 		c.Judge = func(ctx context.Context, _ string, t contextbuilder.JEVTrace) contextbuilder.JEVTrace {
 			// Offline reader:jev uses the same candidate digest, instruction,
 			// validator and pointer expansion as a live turn, without its UI deadline.
-			result, err := db.Models.Generate(ctx, benchmarkAgent, prompts.Must("jev-sieve").Text(), t.Prompt())
+			reader := benchmarkAgent
+			if _, ok := db.Models.Get(benchmarkDecision); ok {
+				reader = benchmarkDecision
+			}
+			result, err := db.Models.Generate(ctx, reader, prompts.Must("jev-sieve").Text(), t.Prompt())
 			if err != nil {
 				reviewErr = fmt.Errorf("reader:jev: %w", err)
 				t.Fallback = "call_failed"
 				return t
 			}
-			t.Decide(result.Text)
+			t.DecideResult(result, false)
 			if t.Fallback != "" {
 				reviewErr = fmt.Errorf("reader:jev: %s", t.Fallback)
 			}

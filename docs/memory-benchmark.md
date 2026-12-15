@@ -48,7 +48,7 @@ The worker runs extraction, indexing, organization, comparison and current-state
 The default `--prepare-timeout 48h` bounds waiting for deferred work. Increase it for large histories.
 The tool rejects failed or incomplete preparation.
 It records history hashes and owner mappings in a database comment and disables connections to the completed template.
-Use the same reader and embedding models for subsequent runs. A prepared set can serve any subset of its histories.
+Use the same preparation and embedding models for subsequent runs. A prepared set can serve any subset of its histories.
 The runner clones the template for workers and removes those copies on exit. The original template remains sealed.
 
 For the optional PostgreSQL test, set `PCAS_BENCH_TEST_DSN` to a local URI with the same naming rules.
@@ -68,6 +68,10 @@ go test -race ./cmd/pcas-eval -run TestFrozenHistories -count=1
 ```
 
 Use provider-specific model IDs. The defaults are `--reader gpt-4o-mini` and `--embedding text-embedding-3-small`.
+For [OpenRouter Decisions](memory-service.md#openrouter-decisions), set `OPENROUTER_API_KEY` and select a decision preset with `--reader typesafe/jev-1.14`.
+Only the JEV arm calls the Decisions endpoint. The other calls still use `PCAS_EVAL_BASE_URL` and `PCAS_EVAL_API_KEY`.
+Use `--preparation-reader` to match the template text model if it differs from `gpt-4o-mini`.
+Include the preparation model in `--prices`. A decision model price overrides its fallback input rate.
 The runner prepares each question and arm once for all answer models.
 It sets the question time for retrieval and context display.
 It submits no desk actions and saves no turns to searchable history.
@@ -197,6 +201,8 @@ Use one [Trace](../cmd/pcas-eval/harvest/filter.go) per JSONL line. This fiction
 ```
 
 The exporter masks UUIDs, deduplicates normalized input and takes high-quality examples in rotation across tracks.
+New JEV samples include the selected reader's input tokens, output tokens, cost and estimation status under `metadata.reader_usage`.
+Their `metadata.cost_usd` uses the reader charge, including zero for free calls. Older traces retain the original trace cost.
 JEV quality indicates a validated decision. Tool quality measures the fraction of calls with hits.
 Extraction quality uses the lowest item confidence. These scores do not indicate owner confirmation.
 The default minimum is 500. Use `--allow-partial` or `--min-samples 1` for an incremental snapshot.
@@ -254,7 +260,7 @@ Check `compared`, `mean_keep_overlap_pct`, `open_matches` and `fallbacks` togeth
 After checking agreement and answer quality, increase `jevCanaryPercent` in steps, for example 5, 25 and 100.
 The first eight SHA-256 bytes of the turn ID, read as a big-endian integer modulo 100, select the bucket.
 Buckets below the percentage use the local reader. Other buckets retain shadow comparison.
-A canary gets up to 300 ms. Failure or invalid labels send the review to the primary within the original 600 ms.
+A canary gets up to 300 ms. Failure or invalid labels send the review to the primary within the shared 950 ms deadline.
 If both fail, the secretary uses its existing evidence fallback.
 The call journal separates `reader:jev:shadow`, `reader:jev:canary` and `reader:jev` to preserve recovery and accounting.
 For rollback, set the percentage to zero. Remove both JEV settings and the dedicated provider to stop local calls.

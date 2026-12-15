@@ -14,6 +14,7 @@ These changes are implemented on the integration branch. Deployment and live mod
 
 - The [read-only X connector](connectors.md#10-read-only-x-twitter-connector) adds `/v1/connectors/x/*` and `scout_check_x`. Public timelines and quoted originals remain separate from owner statements.
 - The secretary batches context reads, filters dynamic evidence with JEV, and requests `selfcheck` on demand.
+- [OpenRouter Decisions](memory-service.md#openrouter-decisions) provides the default JEV reader when a shared OpenRouter key is available.
 - Routine jobs prefer economical providers under explicit routing policies. A daily background ceiling and a maintenance limit protect interactive capacity.
 - The ontology curator checks `unknown` identities for merges and type changes. Extraction requires source evidence before global subject matching.
 

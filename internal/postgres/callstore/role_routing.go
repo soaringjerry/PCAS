@@ -37,7 +37,7 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 		return "scout"
 	case "butler", "sensor", "habit":
 		return "butler"
-	case "organize", "extract", "extraction", "compare", "handover", "datereview", "memory", "graph_weave", "graph_detective":
+	case "organize", "extract", "extraction", "compare", "handover", "datereview", "memory", "graph_weave", "graph_detective", "persona":
 		return "archivist"
 	default:
 		return "archivist"

@@ -450,9 +450,9 @@ var (
 	manualHourlyHits = map[string][]time.Time{}
 )
 
-// acquireManualGuard enforces singleflight in-flight deduplication and per-hour call ceilings
+// AcquireManualGuard enforces singleflight in-flight deduplication and per-hour call ceilings
 // on owner-triggered manual WeaveNow / RunNow requests so rapid clicks cannot bypass billing caps.
-func acquireManualGuard(kind string, owner memory.ID, maxPerHour int) (release func(), err error) {
+func AcquireManualGuard(kind string, owner memory.ID, maxPerHour int) (release func(), err error) {
 	key := kind + ":" + string(owner)
 	now := time.Now().UTC()
 	cutoff := now.Add(-time.Hour)
@@ -531,7 +531,7 @@ func (s WeaveService) WeaveNow(ctx context.Context, scope memory.Scope, focusKey
 	if s.Store == nil {
 		return out, memory.ErrInvalid
 	}
-	release, err := acquireManualGuard("weave", scope.OwnerID, WeaveHourlyCalls)
+	release, err := AcquireManualGuard("weave", scope.OwnerID, WeaveHourlyCalls)
 	if err != nil {
 		return out, err
 	}

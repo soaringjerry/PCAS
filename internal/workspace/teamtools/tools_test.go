@@ -19,9 +19,12 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
 
 type fakeToolsStore struct {
+	persona      PersonaData
+	overview     persona.Dataset
 	mu           sync.Mutex
 	memories     []workspace.Memory
 	groupMem     map[string][]workspace.Memory
@@ -797,8 +800,8 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 
 	// 1. Every exposed team tool schema must declare & require "reason".
 	defs := sess.Tools()
-	if len(defs) != 13 {
-		t.Fatalf("expected 13 team tools with web search + consult enabled, got %d", len(defs))
+	if len(defs) != 15 {
+		t.Fatalf("expected 15 team tools including persona and local X overview with web search + consult enabled, got %d", len(defs))
 	}
 	for _, d := range defs {
 		props, _ := d.Parameters["properties"].(map[string]any)
@@ -865,4 +868,11 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	if !strings.Contains(prepared[1].ModelInput, "请度支结合日常习惯评估排期") || !strings.Contains(string(prepared[1].Prompt), "请度支结合日常习惯评估排期") {
 		t.Fatalf("consult specialist request missing reason: input=%s prompt=%s", prepared[1].ModelInput, string(prepared[1].Prompt))
 	}
+}
+
+func (f *fakeToolsStore) ReadPersonaForAgent(context.Context, memory.Scope, workspace.Agent, *string) (PersonaData, error) {
+	return f.persona, nil
+}
+func (f *fakeToolsStore) LoadChannelOverviewForAgent(context.Context, memory.Scope, workspace.Agent, *string, string, []string) (persona.Dataset, error) {
+	return f.overview, nil
 }

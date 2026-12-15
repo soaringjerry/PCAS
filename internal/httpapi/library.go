@@ -15,6 +15,7 @@ import (
 )
 
 func (s *Server) libraryRoutes(mux *http.ServeMux) {
+	s.personaRoutes(mux)
 	reader, ok := s.options.Workspace.(workspace.LibraryReader)
 	if !ok {
 		return

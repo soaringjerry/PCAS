@@ -448,7 +448,7 @@ func FunctionToRoleKey(function, stage string) string {
 		return "secretary"
 	case "deputy", "effort", "project_handover", "document_revise", "revise":
 		return "deputy"
-	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary", "graph_weave", "graph_detective",
+	case "organize", "compare", "entity_compare", "entity_candidates", "ontology", "memory_reader", "summary", "graph_weave", "graph_detective", "persona",
 		"alias_scan", "alias_confirm", "selector", "card":
 		return "archivist"
 	case "specialist":

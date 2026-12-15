@@ -17,6 +17,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -1042,4 +1043,85 @@ func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scop
 		out = append(out, ins)
 	}
 	return out, nil
+}
+
+func (t teamToolsStore) LoadChannelOverviewForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, channel string, kinds []string) (persona.Dataset, error) {
+	ds := persona.Dataset{Now: t.store.BusinessNow()}
+	if !scope.IsOwner || !scope.Valid() || agent.ID == "" || channel != "x" {
+		return ds, memory.ErrForbidden
+	}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		f, err := statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return err
+		}
+		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
+	})
+	return ds, err
+}
+
+func (t teamToolsStore) ReadPersonaForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string) (teamtools.PersonaData, error) {
+	var out teamtools.PersonaData
+	if !scope.IsOwner || !scope.Valid() || agent.ID == "" {
+		return out, memory.ErrForbidden
+	}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		f, err := statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return err
+		}
+		q := statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Limit: 2400}
+		row, err := statestore.ReadPersonaTx(ctx, tx, scope.OwnerID, f, q)
+		if err != nil {
+			return err
+		}
+		allowed := func(refs []memory.Ref) error {
+			ids := []string{}
+			for _, r := range refs {
+				if r.Kind == memory.ClaimKind {
+					ids = append(ids, string(r.ID))
+				}
+			}
+			out.Memories = map[memory.Ref]workspace.Memory{}
+			if len(ids) == 0 {
+				return nil
+			}
+			ms, err := t.store.UseMemoriesTx(ctx, tx, scope, agent, thing, ids)
+			if err != nil {
+				return err
+			}
+			for _, m := range ms {
+				out.Memories[memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}] = m
+			}
+			return nil
+		}
+		if row.Ready && !row.Stale {
+			if err = allowed(row.Refs); err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(row.Refs, func(r memory.Ref) bool { _, ok := out.Memories[r]; return r.Kind == memory.ClaimKind && !ok }) {
+				out.Mirror, out.Evidence = row.Mirror, row.Evidence
+				return nil
+			}
+		}
+		// A denied citation invalidates the whole synthesis. Rebuild statistics
+		// using visible observations only, without owner-wide task or location data.
+		out.Dataset.Now = t.store.BusinessNow()
+		if err = statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, q, &out.Dataset); err != nil {
+			return err
+		}
+		refs := make([]memory.Ref, 0, len(out.Dataset.Records))
+		for _, r := range out.Dataset.Records {
+			refs = append(refs, r.Ref)
+		}
+		if err = allowed(refs); err != nil {
+			return err
+		}
+		out.Dataset.Records = slices.DeleteFunc(out.Dataset.Records, func(r persona.ObservationRecord) bool {
+			_, ok := out.Memories[r.Ref]
+			return r.Ref.Kind == memory.ClaimKind && !ok
+		})
+		return nil
+	})
+	return out, err
 }

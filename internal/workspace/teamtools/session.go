@@ -30,7 +30,7 @@ type Session struct {
 	cfg SessionConfig
 
 	mu                sync.Mutex
-	memByID           map[string]string
+	memByKey          map[string]string
 	srcByKey          map[string]string
 	consultCount      int
 	findings          []string
@@ -50,10 +50,10 @@ func NewSession(cfg SessionConfig) *Session {
 	if cfg.Sources == nil {
 		cfg.Sources = map[string]workspace.DeskSourceItem{}
 	}
-	memByID := make(map[string]string, len(cfg.Sent))
+	memByKey := make(map[string]string, len(cfg.Sent))
 	for alias, m := range cfg.Sent {
 		if m.ID != "" {
-			memByID[m.ID] = alias
+			memByKey[fmt.Sprintf("%s@%d", m.ID, m.Version)] = alias
 		}
 	}
 	srcByKey := make(map[string]string, len(cfg.Sources))
@@ -64,7 +64,7 @@ func NewSession(cfg SessionConfig) *Session {
 	}
 	return &Session{
 		cfg:      cfg,
-		memByID:  memByID,
+		memByKey: memByKey,
 		srcByKey: srcByKey,
 	}
 }
@@ -154,6 +154,8 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 	var out string
 	var tr ai.ToolTrace
 	switch call.Name {
+	case "archivist_read_persona":
+		out, tr = s.execReadPersona(ctx)
 	case "archivist_read_evidence":
 		out, tr = s.execArchivistReadEvidence(ctx, call.Arguments)
 	case "archivist_search_memories":
@@ -264,12 +266,13 @@ func (s *Session) FindingsContext() string {
 func (s *Session) registerMemory(m workspace.Memory) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if alias, ok := s.memByID[m.ID]; ok {
+	key := fmt.Sprintf("%s@%d", m.ID, m.Version)
+	if alias, ok := s.memByKey[key]; ok {
 		return alias
 	}
 	alias := contextbuilder.NextAlias("M", s.cfg.Sent)
 	s.cfg.Sent[alias] = m
-	s.memByID[m.ID] = alias
+	s.memByKey[key] = alias
 	if s.cfg.Dependencies != nil {
 		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
 		if !slices.Contains(*s.cfg.Dependencies, ref) {

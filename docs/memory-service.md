@@ -156,6 +156,8 @@ Connector tokens can write only to their connector.
 | `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
 | `GET /v1/workspace/suggestions`, `POST .../suggestions/{id}/{accept\|dismiss}`, `GET /v1/workspace/calendar` | Manage proactive arrival/assignment suggestions and view external calendar events + schedule conflicts. |
 | `GET /v1/workspace/knowledge/tree`, `.../node`, `.../graph`, `.../subgraph`, `.../path`, `.../search`, `POST .../edge-evidence`, `POST .../relations/{id}`, `GET .../export.zip` | Read virtual Markdown knowledge repository (including `organizations/`), node dossiers (with typed relations & selectors), versioned-cached ego-debiased PMI constellation graph (`includeSelf`, `until=YYYY-MM`), full-DB 1–2 hop investigation subgraph, weighted Dijkstra shortest path + pgvector semantic bridge, full-DB entity search, grounded edge evidence snippets, one-click relation correction (`confirm`/`reverse`/`update`/`delete` with permanent suppression), or Obsidian/GitHub `.zip` archive. |
+| `GET /v1/workspace/persona` | Only the owner can read the current mirror, evidence previews, and statistics. This read makes no model call. |
+| `POST /v1/workspace/persona/refresh` | Only the owner can request synthesis. Errors include 409 for concurrent refresh, 429 for rate limits, and 503 for an unavailable provider. |
 | `GET /v1/workspace/knowledge/insights`, `POST .../insights/{id}/feedback`, `POST .../insights/{id}/act`, `POST .../weave`, `POST .../detective/run` | Inspect criminological/behavioral detective insights (`active`/`confirmed`/`resolved`/`dismissed`), confirm/dismiss/resolve/reopen insights, promote an insight directly into a workspace task, and trigger guarded on-demand AI graph weaving or detective scans through `modelcall.Gateway` (returning `409` if in-flight, `429` if rate-limited, `503` if model unconfigured). |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
 | `POST /v1/workspace/knowledge/audit/unknowns` | Preview or apply [unknown entity cleanup](#unknown-entity-cleanup). Only the owner can run this operation. |
@@ -328,6 +330,24 @@ Source search and inventory scans recognize an X channel name with a stream mark
 Both ignore single ASCII characters. A nonempty query without usable terms returns no matches.
 For multiple terms, a match on one term shorter than four bytes needs a second match.
 This limits incidental substring matches while allowing alternative keywords.
+
+Migration `076` stores one [persona mirror](../internal/workspace/persona/service.go) per owner.
+To limit processing time, the dossier samples up to 2,400 current statements and sources.
+It alternates between connectors and record kinds so large imports cannot displace small channels.
+The newest records in each group come first. Statistics report excluded observation counts in `omittedRows`.
+The background job waits at least six hours between builds and skips unchanged inputs for a current mirror.
+Manual refresh admits six attempts per owner per rolling hour in each service process.
+
+A withdrawn, superseded, retired, or restricted citation makes the mirror stale.
+The service withholds stale prose and returns current statistics.
+The Secretary and Deputy use only current briefs. Latest decisions and verifiable facts take precedence over the mirror.
+The `archivist_read_persona` tool checks agent permissions and returns the mirror or computes statistics from visible evidence.
+The tool registers statement and source aliases for citations. It makes no model call.
+
+The `scout_check_x` tool selects overview mode for an empty query unless the caller requests search.
+Overview filters the requested stream before selecting up to 1,000 recent visible sources to bound clustering time.
+Counts, authors, and trends describe that sample. The response reports excluded records in `omittedRows` and links representative sources with `S` aliases.
+The graph detective reserves at most one expiry slot when other eligible patterns exist.
 
 [Deep research](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
 It checks up to 24 memories, 12 sources, and 40 inventory headers.

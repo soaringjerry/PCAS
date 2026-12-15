@@ -1,5 +1,5 @@
 // Package persona derives descriptive, evidence-backed observations from a
-// caller-supplied snapshot. It has no clock, persistence or model dependency.
+// caller-supplied snapshot. The analysis functions are independent of storage and model calls.
 package persona
 
 import (
@@ -47,6 +47,7 @@ type LocationStaySignal struct {
 }
 
 type Dataset struct {
+	Omitted                        int
 	Now                            time.Time
 	Timezone, ActiveEmbeddingModel string
 	Records                        []ObservationRecord

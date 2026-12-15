@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/worker"
@@ -114,8 +115,12 @@ func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 	if current, err := s.Store.Current(ctx, job); err != nil || !current {
 		return err
 	}
-	// What the system wrote itself has nothing to extract.
-	if oneOf(source.Source.Connector, "actions", "corrections", "memory-input") {
+	var role, branch string
+	if source.Context != nil {
+		role, branch = source.Context.Role, source.Context.Branch
+	}
+	policy := connectors.ClassifySourceSignal(source.Source.Connector, role, branch, source.Source.MediaType, source.Source.Title)
+	if policy.SkipSingleExtraction {
 		return s.Store.FinishEmpty(ctx, job)
 	}
 	if imported && source.Context != nil && source.Context.Conversation != "" {

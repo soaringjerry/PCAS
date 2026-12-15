@@ -320,9 +320,23 @@ Within a batch, the first nonblank title wins. An untitled batch preserves the p
 For an untitled episode, keyword and vector indexing use a source title from the linked member versions.
 If no nonblank text remains, the embedding job finishes without a provider call.
 
+The [signal policy](../internal/connectors/signal_policy.go) distinguishes owner statements, personal communications, passive material and sensor readings.
+Owner statements and personal communications remain eligible for extraction.
+Passive material and telemetry finish individual extraction with an empty result. Tokenization and embedding run independently.
+
+Source search and inventory scans recognize an X channel name with a stream marker, unless another connector is specified.
+Both ignore single ASCII characters. A nonempty query without usable terms returns no matches.
+For multiple terms, a match on one term shorter than four bytes needs a second match.
+This limits incidental substring matches while allowing alternative keywords.
+
+A self-check with a shared prefix reuses the available answer provider from the same execution.
+An explicit auditor provider takes precedence. The journal retains the auditor role.
+
 The [router](../internal/ai/router.go) prefers low-cost `fast` models for routine background jobs.
 The purposes are `organize`, `alias_scan`, `alias_confirm`, `extraction`, `date_tidy`, `topic_project`, and `compare`.
-Role settings, a fixed background provider, and the local model preference take precedence over this default.
+Role settings take precedence. Automatic routing ignores the general background pin for these jobs.
+With automatic routing off, a fixed background provider takes precedence.
+Otherwise the local preference selects an available local model before the fast tier.
 The budget downgrade threshold still applies.
 
 A positive `PCAS_DAILY_BACKGROUND_BUDGET_USD` sets a daily ceiling for background spending.

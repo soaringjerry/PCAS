@@ -112,6 +112,17 @@ func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) mod
 		hint.PreferredTier = baseTier
 	}
 
+	if request.IsSelfcheck() && request.ExecutionID.Valid() {
+		root := request.RootExecutionID
+		if !root.Valid() {
+			root = request.ExecutionID
+		}
+		_ = a.Store.Pool.QueryRow(qCtx, `SELECT provider_id FROM model_calls
+ WHERE owner_id=$1 AND (execution_id=$2 OR root_execution_id=$3)
+   AND stage IN ('answer','draft','model') AND provider_id<>''
+ ORDER BY created_at DESC, id DESC LIMIT 1`, owner, string(request.ExecutionID), string(root)).Scan(&hint.SameExecutionProviderID)
+	}
+
 	// Prompt-cache stickiness: find the most recent successful provider for this role key
 	// within the last 24 hours.
 	var sticky string

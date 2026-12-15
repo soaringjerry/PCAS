@@ -123,11 +123,7 @@ func (s *State) StatusCardsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 	}
 	byID := map[string]workspace.Memory{}
 	for _, m := range memories {
-		trust, err := statusTrustTx(ctx, tx, scope.OwnerID, m)
-		if err != nil {
-			return out, err
-		}
-		m.Trust = trust
+		// ReadMemoriesTx already fills trust for the current revision.
 		byID[m.ID] = m
 	}
 	for _, ref := range index {

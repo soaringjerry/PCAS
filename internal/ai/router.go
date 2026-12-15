@@ -175,7 +175,7 @@ func inferProviderTier(p Provider) string {
 	}
 	m := strings.ToLower(p.Model)
 	switch {
-	case strings.Contains(m, "mini"), strings.Contains(m, "flash"), strings.Contains(m, "haiku"), strings.Contains(m, "nano"), strings.Contains(m, "8b"), strings.Contains(m, "7b"):
+	case strings.Contains(m, "neon"), strings.Contains(m, "mini"), strings.Contains(m, "flash"), strings.Contains(m, "haiku"), strings.Contains(m, "nano"), strings.Contains(m, "8b"), strings.Contains(m, "7b"):
 		return "fast"
 	case strings.Contains(m, "pro"), strings.Contains(m, "opus"), strings.Contains(m, "o1"), strings.Contains(m, "o3"), strings.Contains(m, "r1"), strings.Contains(m, "reason"):
 		return "reasoning"
@@ -523,7 +523,11 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		case "deputy":
 			pinned = policy.DeputyProvider
 		case "background":
-			pinned = policy.BackgroundProvider
+			// Automatic routine jobs choose by cost below. Keep the general
+			// background pin for specialist work and manual routing.
+			if !policy.AutoEnabled || !RoutineBackground(req.Role) {
+				pinned = policy.BackgroundProvider
+			}
 		case "private":
 			pinned = policy.PrivateProvider
 		}

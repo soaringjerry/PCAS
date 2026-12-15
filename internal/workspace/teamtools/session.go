@@ -95,6 +95,10 @@ func (s *Session) recordEmptyArchive(queries []string, generation uint64) {
 	}
 	covered := make(map[string]bool, len(terms))
 	for _, term := range terms {
+		// A short term alone may match even when the combined scan did not.
+		if len(terms) > 1 && len(term) < 4 {
+			continue
+		}
 		covered[term] = true
 	}
 	s.mu.Lock()

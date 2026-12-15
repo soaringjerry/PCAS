@@ -95,28 +95,55 @@ func (u handoverScheduleUnit) Queue(ctx context.Context, due time.Time) error {
 	return err
 }
 
-// Use evidence roles as well as acquisition: imported AI assertions must never
-// be allowed into a handover while batch 2's trust reader is being integrated.
-func statusTrustTx(ctx context.Context, tx pgx.Tx, owner memory.ID, m workspace.Memory) (string, error) {
-	var inferred bool
-	var distinct int
-	var acquisition string
-	err := tx.QueryRow(ctx, `SELECT c.acquisition IN('inferred') OR EXISTS(
- SELECT 1 FROM evidence e JOIN sources src ON(src.owner_id,src.id)=(e.owner_id,e.source_id)
- LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version)
- WHERE e.owner_id=c.owner_id AND e.target_id=c.claim_id AND e.target_version=c.version AND e.stance='supports'
- AND (sc.role IN('assistant','system','tool') OR src.connector IN('ai','assistant','system','tool','agent','actions'))),
- (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),t.conversation_id::text,e.source_id::text))
- FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version)
- JOIN sources src ON(src.owner_id,src.id)=(e.owner_id,e.source_id)
- LEFT JOIN desk_turns t ON t.owner_id=src.owner_id AND t.request_id::text=lower(src.external_id) AND src.connector IN('desk','capture','desk-incomplete')
- WHERE e.owner_id=c.owner_id AND e.target_id=c.claim_id AND e.target_version=c.version AND e.stance='supports'),c.acquisition
- FROM claim_revisions c JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version)
- WHERE c.owner_id=$1 AND c.claim_id=$2 AND c.version=$3`, string(owner), m.ID, m.Version).Scan(&inferred, &distinct, &acquisition)
-	if err != nil {
-		return "", err
+// Read the current revisions and their supporting conversations together.
+// The general memory reader also loads history, excerpts and grants that the
+// handover never uses. Membership and the input hash use the same snapshot.
+func handoverCandidatesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ids []string) ([]handover.Candidate, error) {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return nil, err
 	}
-	return extraction.Trust(m.Text, acquisition, inferred, distinct), nil
+	rows, err := tx.Query(ctx, `WITH support AS (
+ SELECT e.target_id,e.target_version,
+ count(DISTINCT coalesce(nullif(sc.conversation_key,''),t.conversation_id::text,e.source_id::text)) AS distinct_sources
+ FROM evidence e
+ JOIN sources src ON(src.owner_id,src.id)=(e.owner_id,e.source_id)
+ LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version)
+ LEFT JOIN desk_turns t ON t.owner_id=src.owner_id AND t.request_id::text=lower(src.external_id) AND src.connector IN('desk','capture','desk-incomplete')
+ WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND e.stance='supports'
+ GROUP BY e.target_id,e.target_version
+), mentions AS (
+ SELECT claim_id,claim_version,count(*) AS mention_count
+ FROM claim_mentions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[])
+ GROUP BY claim_id,claim_version
+)
+SELECT c.claim_id::text,c.version,c.value #>> '{}',c.category,c.durable,rv.expressed_at,coalesce(a.pinned,false),
+ c.acquisition, NOT `+memoryread.HumanMemorySQL("c")+`,coalesce(s.distinct_sources,0),coalesce(m.mention_count,0)
+ FROM memory_records r JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+ JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ LEFT JOIN activity a ON(a.owner_id,a.record_id)=(r.owner_id,r.id)
+ LEFT JOIN support s ON(s.target_id,s.target_version)=(r.id,r.version)
+ LEFT JOIN mentions m ON(m.claim_id,m.claim_version)=(r.id,r.version)
+ WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND `+memoryread.CurrentMemorySQL("r.owner_id", "r.id")+`
+ AND claim_source_is_current(r.owner_id,r.id,r.version,now())
+ ORDER BY r.updated_at DESC,r.id`, string(scope.OwnerID), ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	candidates := make([]handover.Candidate, 0, len(ids))
+	for rows.Next() {
+		var m handover.Candidate
+		var inferred bool
+		var acquisition string
+		if err := rows.Scan(&m.ID, &m.Version, &m.Text, &m.Category, &m.Durable, &m.ExpressedAt, &m.Pinned, &acquisition, &inferred, &m.DistinctSources, &m.MentionCount); err != nil {
+			return nil, err
+		}
+		m.Trust = extraction.Trust(m.Text, acquisition, inferred, m.DistinctSources)
+		if m.Trust != "inferred" {
+			candidates = append(candidates, m)
+		}
+	}
+	return candidates, rows.Err()
 }
 
 func (s *State) handoverInputTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (HandoverInput, []handoverDependency, []memory.Ref, error) {
@@ -143,21 +170,9 @@ func (s *State) handoverInputTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	if err != nil {
 		return out, nil, refs, err
 	}
-	memories, err := s.ReadMemoriesTx(ctx, tx, scope, false, memoryread.MemoryReadOptions{IDs: ids})
+	memories, err := handoverCandidatesTx(ctx, tx, scope, ids)
 	if err != nil {
 		return out, nil, refs, err
-	}
-	for _, m := range memories {
-		trust, err := statusTrustTx(ctx, tx, scope.OwnerID, m)
-		if err != nil {
-			return out, nil, refs, err
-		}
-		if trust == "inferred" {
-			continue
-		}
-		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
-		refs = append(refs, ref)
-		out.Memories = append(out.Memories, kernel.CardMemory{N: len(out.Memories) + 1, Text: m.Text, Category: m.Category, Durable: m.Durable, Trust: trust, ExpressedAt: m.ExpressedAt, Ref: ref})
 	}
 	deadlines, err := s.LibraryDeadlinesTx(ctx, tx, scope, workspace.DeadlineQuery{})
 	if err != nil {
@@ -169,6 +184,15 @@ func (s *State) handoverInputTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return out, nil, refs, err
 	}
 	out.Requirements = requirements.Items
+	for _, m := range memories {
+		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
+		refs = append(refs, ref)
+		var expressedAt string
+		if m.ExpressedAt != nil {
+			expressedAt = m.ExpressedAt.UTC().Format(time.RFC3339Nano)
+		}
+		out.Memories = append(out.Memories, kernel.CardMemory{N: len(refs), Text: m.Text, Category: m.Category, Durable: m.Durable, Trust: m.Trust, ExpressedAt: expressedAt, Ref: ref})
+	}
 	return out, []handoverDependency{}, refs, nil
 }
 

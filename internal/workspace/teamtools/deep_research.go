@@ -257,8 +257,9 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 	// Run one combined high-breadth inventory scan across all query keywords to get
 	// exact per-channel coverage counts and up to 32 deduped headers (separating promo noise).
 	if includeSources && len(queries) > 0 {
-		combinedQ := strings.Join(queries, " ")
-		if scanRes, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "", "", "", maxHeaders); err == nil {
+		combinedQ, channel := NormalizeSourceSearchQuery(strings.Join(queries, " "), "")
+		complete = complete && channel == ""
+		if scanRes, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, channel, "", "", maxHeaders); err == nil {
 			complete = complete && scanRes.TotalMatched == 0
 			totalScanned = scanRes.TotalMatched
 			for conn, cnt := range scanRes.ByConnector {
@@ -271,14 +272,16 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 			complete = false
 		}
 		// Also explicitly check uploaded screenshots/PDFs/attachments so multimodal clues are never missed.
-		if fileScan, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "files", "", "", 10); err == nil {
-			complete = complete && fileScan.TotalMatched == 0
-			for _, hit := range fileScan.Items {
-				addHeader(hit.SourceDetail, combinedQ)
-				addSource(hit.SourceDetail, combinedQ)
+		if channel == "" {
+			if fileScan, err := s.cfg.Deps.Store.ScanSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, combinedQ, "files", "", "", 10); err == nil {
+				complete = complete && fileScan.TotalMatched == 0
+				for _, hit := range fileScan.Items {
+					addHeader(hit.SourceDetail, combinedQ)
+					addSource(hit.SourceDetail, combinedQ)
+				}
+			} else {
+				complete = false
 			}
-		} else {
-			complete = false
 		}
 	}
 
@@ -333,9 +336,10 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 			}
 		}
 		if includeSources && qi < 3 && len(sources) < maxSources {
-			if found, err := s.cfg.Deps.Store.SearchSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, q, "", 6); err == nil {
+			clean, channel := NormalizeSourceSearchQuery(q, "")
+			if found, err := s.cfg.Deps.Store.SearchSourcesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, clean, channel, 6); err == nil {
 				for _, src := range found {
-					addSource(src, q)
+					addSource(src, clean)
 				}
 			} else {
 				complete = false

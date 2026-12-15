@@ -58,7 +58,6 @@ func MineCandidatesWithFunnel(ds DetectiveDataset) ([]DetectiveCandidate, map[st
 	}
 
 	funnel := map[string]DetectiveKindFunnel{}
-	seenKey := map[string]bool{}
 	cleanByKind := map[string][]DetectiveCandidate{}
 
 	// Feedback Beta prior: high user dismiss rate tightens acceptance weight for that insight kind.
@@ -73,21 +72,7 @@ func MineCandidatesWithFunnel(ds DetectiveDataset) ([]DetectiveCandidate, map[st
 	}
 
 	for _, kind := range minerOrder {
-		raw := rawByKind[kind]
-		list := make([]DetectiveCandidate, 0, len(raw))
-		for _, c := range raw {
-			if c.DedupeKey == "" || seenKey[c.DedupeKey] || ds.DismissedKeys[c.DedupeKey] {
-				continue
-			}
-			seenKey[c.DedupeKey] = true
-			list = append(list, c)
-		}
-		sort.Slice(list, func(i, j int) bool {
-			if list[i].Score != list[j].Score {
-				return list[i].Score > list[j].Score
-			}
-			return list[i].DedupeKey < list[j].DedupeKey
-		})
+		list := distinctCandidates(rawByKind[kind], ds)
 		// Cap each individual miner to at most 4 candidates so no single miner starves the other 5.
 		const maxPerKind = 4
 		funnel[kind] = DetectiveKindFunnel{Mined: len(list)}
@@ -231,9 +216,8 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	out.CandidatesMined = len(candidates)
 	out.Funnel = funnel
 	if len(candidates) == 0 {
-		list, _ := s.Store.ListInsights(ctx, scope, "")
-		out.Insights = list
-		return out, nil
+		out.Insights, err = s.Store.ListInsights(ctx, scope, "active")
+		return out, err
 	}
 	if s.Gateway == nil {
 		return out, ErrGraphAIUnavailable
@@ -292,7 +276,7 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	if err != nil {
 		return out, err
 	}
-	list, err := s.Store.ListInsights(ctx, scope, "")
+	list, err := s.Store.ListInsights(ctx, scope, "active")
 	if err != nil {
 		return out, err
 	}

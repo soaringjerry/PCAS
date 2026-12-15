@@ -18,6 +18,11 @@ import (
 // ListInsights returns the owner's criminological/behavioral graph insights with live entity names,
 // filtering out silence_cliff alerts that have already been superseded by newer entity activity.
 func (s *State) ListInsights(ctx context.Context, scope memory.Scope, stateFilter string) ([]graphintel.Insight, error) {
+	return s.listInsights(ctx, scope, stateFilter, "")
+}
+
+// Feedback and promotion must return the requested row even when the list hides a duplicate.
+func (s *State) listInsights(ctx context.Context, scope memory.Scope, stateFilter, id string) ([]graphintel.Insight, error) {
 	out := []graphintel.Insight{}
 	if err := kernel.RequireOwner(scope); err != nil {
 		return out, err
@@ -37,9 +42,11 @@ LEFT JOIN entity_versions ev1 ON r1.id IS NOT NULL AND (ev1.owner_id, ev1.entity
 LEFT JOIN memory_records r2 ON p.secondary_entity_id IS NOT NULL AND (r2.owner_id, r2.id) = (p.owner_id, p.secondary_entity_id) AND r2.state = 'active'
 LEFT JOIN entity_versions ev2 ON r2.id IS NOT NULL AND (ev2.owner_id, ev2.entity_id, ev2.version) = (r2.owner_id, r2.id, r2.version)
 WHERE p.owner_id = $1
+  AND ($3 = '' OR p.id = nullif($3, '')::uuid)
   AND (
     ($2 = '' AND p.state NOT IN ('dismissed', 'resolved', 'expired'))
     OR ($2 <> '' AND p.state = $2)
+    OR ($3 = '' AND $2 IN ('', 'active') AND p.state IN ('confirmed', 'dismissed'))
   )
   AND NOT (
     $2 = '' AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.entity_id IS NOT NULL
@@ -62,8 +69,8 @@ WHERE p.owner_id = $1
       )
     )
   )
-ORDER BY (p.state = 'active') DESC, p.confidence DESC, p.updated_at DESC
-LIMIT 60`, ownerStr, sf)
+ORDER BY (p.state = 'active') DESC, p.confidence DESC, p.updated_at DESC, p.id
+LIMIT CASE WHEN $2 IN ('', 'active', 'confirmed') THEN NULL ELSE 60 END`, ownerStr, sf, id)
 	if err != nil {
 		return out, err
 	}
@@ -112,10 +119,17 @@ LIMIT 60`, ownerStr, sf)
 			ins.Evidence = []graphintel.InsightSource{}
 		}
 		ins.CreatedAt = createdAt.UTC().Format(time.RFC3339)
-		ins.UpdatedAt = updatedAt.UTC().Format(time.RFC3339)
+		ins.UpdatedAt = updatedAt.UTC().Format(time.RFC3339Nano)
 		out = append(out, ins)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	if id == "" && (sf == "" || sf == "active" || sf == "confirmed") {
+		out = graphintel.DistinctInsights(out, sf)
+		out = out[:min(60, len(out))]
+	}
+	return out, nil
 }
 
 // SubmitInsightFeedback records the owner's epistemic verdict on a detective insight:
@@ -228,7 +242,7 @@ WHERE owner_id = $1
 	if err != nil {
 		return out, err
 	}
-	list, err := s.ListInsights(ctx, scope, targetState)
+	list, err := s.listInsights(ctx, scope, targetState, insightID)
 	if err != nil {
 		return out, err
 	}
@@ -318,7 +332,7 @@ WHERE owner_id = $1 AND id = $2::uuid`, ownerStr, insightID, itemID); err != nil
 	if err != nil {
 		return ins, created, err
 	}
-	list, _ := s.ListInsights(ctx, scope, "confirmed")
+	list, _ := s.listInsights(ctx, scope, "confirmed", insightID)
 	for _, it := range list {
 		if it.ID == insightID {
 			ins = it

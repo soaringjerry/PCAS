@@ -13,13 +13,7 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 	var out []DetectiveCandidate
 
 	// 1a. Edges with explicit valid_to expiring within [-3d, +14d] or active deadlines tied to entities.
-	expiringByEntity := map[string][]struct {
-		label    string
-		at       time.Time
-		partner  string
-		sourceID string
-		claimID  string
-	}{}
+	expiringByEntity := map[string][]expiryEvent{}
 	for _, e := range ds.Edges {
 		if e.ValidTo == "" {
 			continue
@@ -34,14 +28,16 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 		}
 		srcNode := nodeByID[strings.TrimPrefix(strings.TrimPrefix(e.Source, "entity:"), "place:")]
 		tgtNode := nodeByID[strings.TrimPrefix(strings.TrimPrefix(e.Target, "entity:"), "place:")]
-		if srcNode.EntityID == "" && tgtNode.EntityID == "" {
+		if !eligibleExpiryNode(srcNode) {
+			srcNode, tgtNode = tgtNode, srcNode
+		}
+		if !eligibleExpiryNode(srcNode) {
 			continue
 		}
 		eid := srcNode.EntityID
-		partner := tgtNode.EntityID
-		if eid == "" {
-			eid = tgtNode.EntityID
-			partner = ""
+		partner := ""
+		if eligibleExpiryNode(tgtNode) && tgtNode.EntityID != eid {
+			partner = tgtNode.EntityID
 		}
 		var sid, cid string
 		if len(e.EvidenceSources) > 0 {
@@ -50,30 +46,20 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 		if len(e.EvidenceClaimIDs) > 0 {
 			cid = e.EvidenceClaimIDs[0]
 		}
-		expiringByEntity[eid] = append(expiringByEntity[eid], struct {
-			label    string
-			at       time.Time
-			partner  string
-			sourceID string
-			claimID  string
-		}{label: e.Label, at: *vt, partner: partner, sourceID: sid, claimID: cid})
+		expiringByEntity[eid] = append(expiringByEntity[eid], expiryEvent{
+			label: e.Label, at: *vt, partner: partner, sourceID: sid, claimID: cid,
+		})
 	}
 	for _, dl := range ds.Deadlines {
 		daysLeft := dl.At.Sub(now).Hours() / 24.0
 		if daysLeft < -2 || daysLeft > 14 {
 			continue
 		}
-		for _, eid := range dl.EntityIDs {
-			if _, ok := nodeByID[eid]; !ok {
-				continue
-			}
-			expiringByEntity[eid] = append(expiringByEntity[eid], struct {
-				label    string
-				at       time.Time
-				partner  string
-				sourceID string
-				claimID  string
-			}{label: dl.Title, at: dl.At, sourceID: dl.SourceID, claimID: dl.ClaimID})
+		eid, partner := deadlineEntities(dl.EntityIDs, nodeByID, ds.ActivityByEntity)
+		if eid != "" {
+			expiringByEntity[eid] = append(expiringByEntity[eid], expiryEvent{
+				label: dl.Title, at: dl.At, partner: partner, sourceID: dl.SourceID, claimID: dl.ClaimID,
+			})
 		}
 	}
 
@@ -88,30 +74,24 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 			if !items[i].at.Equal(items[j].at) {
 				return items[i].at.Before(items[j].at)
 			}
-			return items[i].label < items[j].label
+			if items[i].label != items[j].label {
+				return items[i].label < items[j].label
+			}
+			return items[i].subject() < items[j].subject()
 		})
 		first := items[0]
 		daysLeft := int(math.Round(first.at.Sub(now).Hours() / 24.0))
-		ev := pickRecentEvidence(pts, 5)
-		var secID, secName, secKind string
-		if first.partner != "" {
-			if pn, ok := nodeByID[first.partner]; ok {
-				secID, secName, secKind = pn.EntityID, pn.Name, pn.Kind
-			}
-		}
-		lblTag := compactName(clipRunes(first.label, 16))
-		if lblTag == "" {
-			lblTag = "item"
-		}
+		partner := nodeByID[first.partner]
 		out = append(out, DetectiveCandidate{
 			Kind:                InsightSilenceCliff,
-			DedupeKey:           fmt.Sprintf("expiry:%s:%s:%s", eid, first.at.Format("2006-01-02"), lblTag),
+			DedupeKey:           fmt.Sprintf("expiry:%s:%s", eid, first.subject()),
+			TriggerClaimID:      first.claimID,
 			EntityID:            eid,
 			EntityName:          n.Name,
 			EntityKind:          n.Kind,
-			SecondaryEntityID:   secID,
-			SecondaryEntityName: secName,
-			SecondaryEntityKind: secKind,
+			SecondaryEntityID:   partner.EntityID,
+			SecondaryEntityName: partner.Name,
+			SecondaryEntityKind: partner.Kind,
 			Headline:            fmt.Sprintf("%s 相关期限/额度「%s」距今约 %d 天", n.Name, clipRunes(first.label, 30), daysLeft),
 			SampleCount:         len(pts),
 			CounterexampleCount: 0,
@@ -122,7 +102,7 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 				"expiryDate":      first.at.Format("2006-01-02"),
 				"relatedMemories": len(pts),
 			},
-			Evidence: ev,
+			Evidence: first.evidence(pts),
 		})
 	}
 
@@ -131,7 +111,7 @@ func mineSilenceAndExpiryCliffs(ds DetectiveDataset, nodeByID map[string]Topolog
 	cutoff120 := now.AddDate(0, 0, -120)
 	for eid, pts := range ds.ActivityByEntity {
 		n, ok := nodeByID[eid]
-		if !ok || (n.Kind != "person" && n.Kind != "project" && n.Kind != "organization") {
+		if !ok || n.IsOwnerSelf || (n.Kind != "person" && n.Kind != "project" && n.Kind != "organization") {
 			continue
 		}
 		daySet := map[string]time.Time{}

@@ -345,7 +345,7 @@ test('关系图谱案板侦查：机构节点、零孤立连线、全库1-2跳�
           insightsSaved: 1,
           hypothesesLinked: 1,
           model: 'test-model',
-          insights: activeInsights,
+          insights: [...activeInsights, { ...activeInsights[0], id: 'already-confirmed', title: '已确认的历史线索', state: 'confirmed' }],
         },
       })
     }
@@ -417,6 +417,7 @@ test('关系图谱案板侦查：机构节点、零孤立连线、全库1-2跳�
   await dialog.getByRole('button', { name: /运行侦探扫描/ }).click()
   await expect(dialog).toContainText('侦探扫描完成')
   expect(detectiveCalled).toBe(true)
+  await expect(dialog).not.toContainText('已确认的历史线索')
 
   await dialog.getByRole('button', { name: /转为待办/ }).click()
   await expect(dialog).toContainText('已将该洞察转为工作室待办事项')

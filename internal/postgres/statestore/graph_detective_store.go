@@ -64,34 +64,28 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 			}
 		}
 
-		// Suppressed dedupe keys (dismissed, confirmed, resolved) & per-kind feedback stats for Beta prior calibration.
-		dRows, err := tx.Query(ctx, `SELECT kind, state, dedupe_key FROM memory_patterns WHERE owner_id = $1 AND state IN ('confirmed', 'dismissed', 'resolved')`, ownerStr)
+		history, err := detectiveHistoryTx(ctx, tx, ownerStr, now, false)
 		if err != nil {
 			return err
 		}
-		for dRows.Next() {
-			var kind, st, dk string
-			if err := dRows.Scan(&kind, &st, &dk); err != nil {
-				dRows.Close()
-				return err
+		for _, h := range history {
+			if h.State != "active" && h.DedupeKey != "" {
+				ds.DismissedKeys[h.DedupeKey] = true
 			}
-			if dk != "" {
-				ds.DismissedKeys[dk] = true
+			// SQL returns only the key for resolutions older than the history window.
+			if h.State == "resolved" && h.Evidence == nil {
+				continue
 			}
-			fb := ds.KindFeedback[kind]
-			switch st {
+			ds.ExistingInsights = append(ds.ExistingInsights, h)
+			fb := ds.KindFeedback[h.Kind]
+			switch h.State {
 			case "dismissed":
 				fb.Dismissed++
 			case "confirmed":
 				fb.Confirmed++
 			}
-			ds.KindFeedback[kind] = fb
+			ds.KindFeedback[h.Kind] = fb
 		}
-		if err := dRows.Err(); err != nil {
-			dRows.Close()
-			return err
-		}
-		dRows.Close()
 
 		// Dated activity points per entity across active current claims.
 		aRows, err := tx.Query(ctx, `
@@ -365,7 +359,44 @@ LIMIT 12`, ownerStr, blockedCats, blockedConns, blockedEnts)
 	return ds, err
 }
 
+// The read snapshot retains older resolved keys without loading their evidence.
+// The save snapshot locks matching rows so feedback cannot change the target during the write.
+func detectiveHistoryTx(ctx context.Context, tx pgx.Tx, owner string, now time.Time, lock bool) ([]graphintel.ExistingInsightSummary, error) {
+	query := `
+SELECT id::text, kind, state, coalesce(entity_id::text, ''), coalesce(secondary_entity_id::text, ''),
+       dedupe_key, coalesce(metrics_json->>'expiryDate', ''),
+       CASE WHEN state IN ('active', 'confirmed', 'dismissed') OR coalesce(resolved_at, updated_at) >= $2
+            THEN evidence_refs END
+FROM memory_patterns
+WHERE owner_id = $1 AND (state IN ('active', 'confirmed', 'dismissed')
+  OR (state = 'resolved' AND (dedupe_key <> '' OR coalesce(resolved_at, updated_at) >= $2))
+  OR ($3 AND dedupe_key <> ''))
+ORDER BY updated_at DESC, id`
+	if lock {
+		query += " FOR UPDATE"
+	}
+	rows, err := tx.Query(ctx, query, owner, now.AddDate(0, 0, -14), lock)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var history []graphintel.ExistingInsightSummary
+	for rows.Next() {
+		var h graphintel.ExistingInsightSummary
+		if err := rows.Scan(&h.ID, &h.Kind, &h.State, &h.EntityID, &h.SecondaryEntityID,
+			&h.DedupeKey, &h.ExpiryDate, &h.Evidence); err != nil {
+			return nil, err
+		}
+		history = append(history, h)
+	}
+	return history, rows.Err()
+}
+
 func saveDetectiveTx(ctx context.Context, tx pgx.Tx, ownerStr string, items []graphintel.VerifiedInsight) (saved int, linked int, err error) {
+	// Manual and queued scans can both finish with different keys for the same event.
+	if _, err = tx.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "detective:"+ownerStr); err != nil {
+		return 0, 0, err
+	}
 	// Auto-resolve stale silence_cliff insights whose primary entity received newer active claims
 	// (either via claim_mentions or claim_revisions.subject_id). Never swallow errors inside a PG tx.
 	if _, err = tx.Exec(ctx, `
@@ -393,8 +424,23 @@ WHERE p.owner_id = $1 AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.
 		return 0, 0, err
 	}
 
+	if len(items) == 0 {
+		return 0, 0, nil
+	}
+	history, err := detectiveHistoryTx(ctx, tx, ownerStr, time.Now().UTC(), true)
+	if err != nil {
+		return 0, 0, err
+	}
 	for _, item := range items {
 		c := item.Candidate
+		target, skip := c.SaveTarget(history)
+		if skip {
+			continue
+		}
+		if target == nil {
+			history = append(history, graphintel.ExistingInsightSummary{ID: string(memory.NewID())})
+			target = &history[len(history)-1]
+		}
 		var e1, e2 any
 		if memory.ID(c.EntityID).Valid() {
 			e1 = c.EntityID
@@ -419,13 +465,16 @@ INSERT INTO memory_patterns (
   created_at, updated_at
 )
 VALUES (
-  $1, gen_random_uuid(), $2, $3, $4::jsonb, $5,
+  $1, $15::uuid, $2, $3, $4::jsonb, $5,
   $6::uuid, $7::uuid, $8, $9,
   $10, 'active', $11::jsonb, $12, $13::jsonb, $14,
   now(), now()
 )
-ON CONFLICT (owner_id, dedupe_key) WHERE dedupe_key <> ''
-DO UPDATE SET
+ON CONFLICT (owner_id, id) DO UPDATE SET
+  dedupe_key = EXCLUDED.dedupe_key,
+  entity_id = EXCLUDED.entity_id,
+  secondary_entity_id = EXCLUDED.secondary_entity_id,
+  window_days = EXCLUDED.window_days,
   title = EXCLUDED.title,
   trigger_json = EXCLUDED.trigger_json,
   action_text = EXCLUDED.action_text,
@@ -435,10 +484,10 @@ DO UPDATE SET
   metrics_json = EXCLUDED.metrics_json,
   counterexample_count = EXCLUDED.counterexample_count,
   updated_at = now()
-WHERE memory_patterns.state NOT IN ('dismissed', 'resolved')`,
+WHERE memory_patterns.state = 'active' AND memory_patterns.kind = EXCLUDED.kind`,
 			ownerStr, c.Kind, item.Title, string(triggerJSON), item.ActionHint,
 			e1, e2, max(0, c.SampleCount), winDays,
-			item.Confidence, string(evJSON), c.DedupeKey, string(metricsJSON), max(0, c.CounterexampleCount))
+			item.Confidence, string(evJSON), c.DedupeKey, string(metricsJSON), max(0, c.CounterexampleCount), target.ID)
 		if execErr != nil {
 			return saved, linked, execErr
 		}
@@ -446,6 +495,11 @@ WHERE memory_patterns.state NOT IN ('dismissed', 'resolved')`,
 			continue
 		}
 		saved++
+		expiry, _ := c.Metrics["expiryDate"].(string)
+		*target = graphintel.ExistingInsightSummary{
+			ID: target.ID, Kind: c.Kind, State: "active", EntityID: c.EntityID, SecondaryEntityID: c.SecondaryEntityID,
+			DedupeKey: c.DedupeKey, ExpiryDate: expiry, Evidence: c.Evidence,
+		}
 
 		if item.LinkEntities && memory.ID(c.EntityID).Valid() && memory.ID(c.SecondaryEntityID).Valid() {
 			cJSON, _ := json.Marshal(item.EvidenceClaimIDs)

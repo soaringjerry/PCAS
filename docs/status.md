@@ -1,24 +1,97 @@
 # PCAS Project Status
 
-Current status snapshot. Updated 2026-12-14 (Relational Knowledge Graph v2.1 integrity, lifecycle & UX overhaul through migration `074` — epistemic `inferred` vs `fact` separation, `hypothesized_link` collision fix, erase-unit cascade cleanup, CJK/newsletter-safe selectors, dual-endpoint grounded AI Graph Weaver with singleflight/rate guard, versioned snapshot cache, active-day permutation & mean-centered Detective with per-miner diversity quotas, full-DB `/search`, `/edge-evidence`, inline `/relations/{id}` correction, `/insights/{id}/act` task promotion, Archivist `S*` citations & Secretary high-confidence anchor cues, plus monolith splits across `graphintel/`, `statestore/`, `web/src/components/graph/`, and `web/src/styles/graph/`; Relational Knowledge Graph v2 base `073`; Observation Panel v3 & Full-Screen Trace Workbench, Rule-Level Memory Policy Engine (`071`), Team Tool SQL/Diagnostics & `specialist` Usage Migration (`072`), Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail Check & Async Multi-Bubble Delivery, Phase 5.5+, Site-wide UI/UX Launchpad Overhaul, Budget Precision & 5-Layer HTTP 429 Hardening, Unified Model & Multi-Search Pool, Telegram Super-Bot Rich HTML & Quotes Overhaul, and Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade; Phase 6 Butler next).
-Historical capability baseline started from `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
+Current status snapshot. Updated 2026-12-15.
+
+Phase 6 PRs #431–#439 cover secretary recall and review, X and Gmail imports, Butler approvals, graph curation, evaluation and call traces.
+The database schema includes migrations through [`075_butler_draft_actions.sql`](../internal/postgres/migrations/075_butler_draft_actions.sql).
+
+The historical baseline covers `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
 This page gives product targets, implemented functions, and recorded deployment evidence with different status labels.
 Each delivery record identifies its checks. Historical results apply to their stated data, channel, and date.
 The [Whitepaper](whitepaper.md) gives product requirements.
 The [Roadmap](whitepaper.md#10-roadmap) gives the phase sequence, delivery scopes, and acceptance targets. [Open Issues](tasks/backlog.md) records unresolved findings.
 
-## Integration branch
+## Phase 6 Delivery
 
-These changes are implemented on the integration branch. Deployment and live model acceptance remain unverified.
+Main includes the following Phase 6 changes through `c49a1dc6` (`pcas-memory:release-c49a1dc6...`). Outbound Butler Gmail sends and local LoRA rollouts remain pending live acceptance.
 
-- The [read-only X connector](connectors.md#10-read-only-x-twitter-connector) adds `/v1/connectors/x/*` and `scout_check_x`. Public timelines and quoted originals remain separate from owner statements.
-- The secretary batches context reads, filters dynamic evidence with JEV, and requests `selfcheck` on demand.
-- [OpenRouter Decisions](memory-service.md#openrouter-decisions) provides the default JEV reader when a shared OpenRouter key is available.
-- Routine jobs prefer economical providers under explicit routing policies. A daily background ceiling and a maintenance limit protect interactive capacity.
-- The ontology curator checks `unknown` identities for merges and type changes. Extraction requires source evidence before global subject matching.
+### Secretary and evidence
 
-See the [service reference](memory-service.md#3-execution-and-evidence) for processing limits and access rules.
+During turn preparation, the secretary batches reads of item snapshots, document versions and access checks.
+To limit interactive delays, the secretary allows up to 1.5 seconds for a query embedding.
+If the embedding times out or is unavailable, recall continues without a query vector and reports the gap.
+
+The secretary requests [`selfcheck` (明察)](../internal/workspace/secretary/check.go) only for new evidence after drafting, risky actions or actions with missing key information.
+If the review guard detects new editorial commentary, the secretary restores the draft text and citations but keeps the checked actions.
+The [deputy](../internal/workspace/deputy/selfcheck.go) also retains the draft when it detects new review commentary.
+
+To limit the initial context, the [JEV evidence sieve](memory-architecture.md#6-context-for-work) screens up to 16 pointers.
+A successful review keeps up to six summaries and opens up to two originals.
+If the review fails, the secretary keeps the candidate summaries.
+With a shared OpenRouter key, `reader:jev` defaults to `typesafe/jev-1.14` through the [OpenRouter System One Decisions API](memory-service.md#openrouter-decisions) (`POST /api/alpha/decisions`).
+Owners can inspect or change this route with `GET` or `PUT /v1/models/decision`.
+
+An optional [local LoRA adapter](memory-benchmark.md#compare-a-local-jev-adapter-and-roll-it-out) on vLLM or Ollama can compare decisions in shadow mode or handle selected turns as a canary.
+If a canary fails, the primary reader can use the remaining review time.
+
+Routine background jobs prefer economical providers under [routing and budget rules](memory-service.md#4-current-processing-values).
+A daily ceiling and a maintenance limit protect interactive capacity.
+
+### Inputs and Butler
+
+The [read-only X (Twitter) connector](connectors.md#10-read-only-x-twitter-connector) uses API v2 and exposes `/v1/connectors/x/*`.
+The `scout_check_x` tool searches visible records and can refresh streams first.
+PCAS stores statements from app timelines, reposts, bookmarks, likes and expanded originals in the `reference` memory layer.
+These records cannot create personal tasks or ideas.
+
+[Read-only Gmail backfill](connectors.md#read-only-gmail-history) defaults to 365 days and a hard cap of 300 new messages per account.
+A confirmation dialog shows the limits, extraction cost estimate and attachment settings.
+For messages older than 30 days, backfill skips attachment downloads by default.
+The classifier gives operational and billing mail priority over bulk filters.
+At the cap, scheduled sync pauses backfill and continues incremental sync.
+
+The [Butler patrol](memory-service.md#butler-actions) checks local mail and upcoming expiries every 30 minutes.
+A valid `PCAS_OWNER_ID` selects one owner. Otherwise, the worker checks each current workspace owner separately.
+To limit costs, `memory.butler` allows 10 calls per rolling hour across patrols and rewrites. Excess jobs wait for capacity.
+
+If the owner ignores three consecutive suggestions for one sender, Butler skips new suggestions from that sender's mail.
+Tracked deadlines remain eligible.
+
+Owners can approve the current draft with one click on a [Telegram card](connectors.md#butler-approval-cards).
+The web drawer at `/inputs?panel=butler` also supports review, editing and approval.
+Butler sends a reply only after explicit approval.
+The [Gmail sender](connectors.md#separate-gmail-sender-for-butler) keeps its `gmail.send` authorization in `google-sender-oauth.json`, separate from read-only sync.
+
+### Memory and call traces
+
+Extraction checks source evidence before matching a subject across sources.
+The [ontology curator](memory-service.md#unknown-entity-cleanup) previews or applies reversible batches of type changes and twin merges for `unknown` entities at `POST /v1/workspace/knowledge/audit/unknowns`.
+
+Manual [Graph Detective scans](memory-service.md#detective-insights) return only active insights.
+For each expiry, the Detective selects at most one specific primary entity and checks the triggering claim first.
+For insights of the same kind, at least 60% overlap in the smaller evidence set identifies duplicates.
+Each set must contain at least two claim or source references.
+
+[Connector imports](connectors.md#1-webhook-input) use record titles for missing episode titles.
+For untitled episodes, the indexer looks for a title among linked source versions.
+The [embedding job](../internal/retrieval/index.go) skips blank inputs. If no text remains, the job finishes without a provider call.
+
+The [call list, call details and trace](memory-service.md#day-activity) share one reference resolver.
+The routes are `/v1/workspace/usage/calls`, `/v1/workspace/usage/calls/{id}` and `/v1/workspace/usage/calls/{id}/trace`.
+All three show current previews for active `claim`, `source`, `chunk`, `episode`, `summary` and `entity` records and retain the logged versions.
+Chunks link to their parent source version. Episodes link to a member source version.
+
+### Evaluation and training export
+
+[`pcas-eval benchmark`](memory-benchmark.md#run-the-comparison) compares five ablation arms on LongMemEval and LoCoMo.
+It exports request files and imports response files for answer and judge calls with the [OpenAI Batch API](memory-benchmark.md#run-two-openai-batches).
+The operator submits each batch.
+Three SVG charts show the comparison ladder, Pareto frontier and JEV efficiency.
+
+[`pcas-eval harvest`](memory-benchmark.md#harvest-reviewed-examples) selects training examples from JSONL traces, database traces or both.
+With `--database-url`, the command reads PostgreSQL traces in a read-only transaction.
+It checks dependencies and exclusions before export. Neither command trains or installs a model.
 
 ## Capability Status
 
@@ -26,7 +99,7 @@ See the [service reference](memory-service.md#3-execution-and-evidence) for proc
 |---|---|---|
 | Source storage, structured records, vectors, and versioned evidence | Implemented paths. | [Memory service](memory-service.md). A real-model recall baseline stays outstanding. |
 | Memory groups, comparison, aliases, and current-state views | Implemented paths. | [Phase 2.6 rollout](evaluations/2026-10-07-phase2_6-rollout.md). Per-group status cards were removed. |
-| Secretary actions and deputy work | Implemented paths with bounded dynamic multi-turn tool loops (up to 6 rounds / 14 tool calls / 28KB cumulative tool output, zero-hit stagnation breaker, recency-aware follow-up recall & ASR homophone cues), always-on required `reason` rationale notes on all 13 team tools + builtin `web_search` (soft-enforced at runtime, stripped from duplicate-call dedup keys, forwarded to specialist sub-agents, surfaced in `/observe/trace` and collapsed Web/Telegram collaboration summaries), live named teammate collaboration (deterministic local/external tools + gateway-backed `archivist_deep_research` & `consult_specialist` sub-agents billed under `purpose = 'specialist'`, migration `072`), and sanitized `ToolTrace.errorDetail` diagnostics. | [Secretary domain](../internal/workspace/secretary), [deputy domain](../internal/workspace/deputy), [team tools](../internal/workspace/teamtools/), [multi-turn tool runtime](../internal/ai/tools.go), [desk storage](../internal/postgres/deskstore/desk_turn.go), [team tools storage](../internal/postgres/team_tools_store.go), and [deputy storage](../internal/postgres/deputystore/runs.go). Model quality must have scenario checks. |
+| Secretary actions and deputy work | The [secretary](../internal/workspace/secretary/) and [deputy](../internal/workspace/deputy/) use bounded [tool calls](../internal/ai/tools.go). The default loop allows six rounds, 14 calls and 28,000 bytes of tool output. A stalled search can end earlier. | [Team tools](../internal/workspace/teamtools/) report progress, reasons and error details. [Evidence selection and review](#secretary-and-evidence) apply to secretary turns. Answer quality requires scenario checks. |
 | Undo, reminders, and Telegram Super-Bot | Implemented paths with live first-round tool progress updates, async non-blocking 0-Token commands, WeChat-style burst coalescing, multi-bubble replies, collapsible team collaboration footers, rich HTML/Markdown rendering, collapsible quotes, `reply_parameters` + `TextQuote`, and multimodal drop. | [Input reference](connectors.md#7-telegram-super-bot-0-token-commands-rich-htmlquotes-inline-workbench--multimodal-drop), [Service reference](memory-service.md), [tghtml](../internal/telegram/tghtml/tghtml.go). Physical-device notification acceptance stays incomplete in the recorded backlog. |
 | Project handovers, file area, document versions, effort, and start dates | Implemented paths with calendar conflict detection. | [Phase 3 rollout](evaluations/2026-10-08-phase3-rollout.md) and Phase 5 (`PR #419`, [calendar/schedule](../internal/postgres/schedulestore/schedule.go)). |
 | Automatic tasks, ideas, and projects | Implemented paths. | [Phase 3.5 rollout](evaluations/2026-10-08-phase3_5-rollout.md). School/project emails can also auto-propose Studios with materials and start dates ([studio_detect.go](../internal/connectors/studio_detect.go)). |
@@ -37,9 +110,9 @@ See the [service reference](memory-service.md#3-execution-and-evidence) for proc
 | Delivery Order Tracking, Area/Shop Directory & Six-Element Task Dossier | Delivered and verified. | [Orders & Shops domain](../internal/workspace/orders/), [Dossier domain](../internal/workspace/dossier/), [Read-only activity aggregation](../internal/postgres/activitystore/orders.go), [HTTP API](../internal/httpapi/orders_dossier.go), [TeamActivity](../web/src/components/TeamActivity.tsx), [ObserveLiveWorkspace](../web/src/components/observe/ObserveLiveWorkspace.tsx), [ExecutionXRay](../web/src/components/observe/ExecutionXRay.tsx), and [DossierSheet](../web/src/components/DossierSheet.tsx). Surfaces active deputy runs cleanly on Home without telemetry noise, merges project health and shopkeeper identity into the single Home project list, shows concise provenance (`OriginLine`) plus on-demand `DossierSheet` with 1-click undo of the latest reversible change on `/t/:id`, and unifies delegation hops, routing decisions, Prompt Cache receipts, and Prompt Assembly inspection inside `/observe` (`?view=orders` filters directly to `你交代的`). |
 | Observation panel & Rule-Level Memory Policy Engine | Delivered and deployed live (Observe v3). | The redesigned `/observe` console ([ObservePage](../web/src/pages/ObservePage.tsx), [ObserveTodayView](../web/src/components/observe/ObserveTodayView.tsx), [ObserveHealthUsageTab](../web/src/components/observe/ObserveHealthUsageTab.tsx), [ObserveMemoryTab](../web/src/components/observe/ObserveMemoryTab.tsx)) consolidates into three plain-language tabs (`今天` single-column timeline with DST-safe per-hour background rhythm bands + `?view=orders`/`?view=tidy`/`?raw=1&issues=1`, `花费与后台` merging spend charts with actionable failed jobs vs historical anomaly drill-down, and `记忆规则`) plus a dedicated full-screen Trace Workbench at `/observe/trace` ([ObserveTracePage](../web/src/pages/ObserveTracePage.tsx), [TraceWorkbench](../web/src/components/observe/TraceWorkbench.tsx)). Prompt payloads (`068_model_call_payloads.sql`) record `cachePrefixBytes`, `startedOffsetMs` & sanitized `errorDetail` on `toolTraces`, and cache savings, dissected live into real PCAS layers (`System Prompt`, `L1 助手规则`, `L2a 交接与期限`, `L2b 结构化目录`, `L2c 工作区事项`, `L3 对话历史`, `L4a 向量记忆`, `L4b 原文参考`, `L4c 本轮问题`, `Embed 向量化文本`, `Tools 多轮工具` distinguishing local/external tools vs AI sub-agents, `Schema`) with a height-bounded proportional Minimap and Cache Boundary. Rule-level memory governance persists in `owner_memory_policy` (`071_owner_memory_policy.sql`, [memorypolicy](../internal/workspace/memorypolicy/), [memory_policy.go](../internal/httpapi/memory_policy.go)) and enforces live 3-layer forgetting curves, group overrides, global trust gates, and sensitivity connector/group firewalls across retrieval, memory use, and specialist source tools. |
 | Virtual Knowledge Repository, Relational Knowledge Graph v2, and Memory Ontology Engine | Implemented and verified. | Knowledge Base at `/library` ([LibraryPage](../web/src/pages/LibraryPage.tsx)) provides three single-level tabs (`记忆`, `来源`, `目录` switching `列表` and `星图` `?view=graph`) backed by migrations `073_relational_knowledge_graph.sql` & `074_graph_v2_integrity_and_lifecycle.sql`, modular [graphintel](../internal/workspace/graphintel/) (`topology_*.go`, `detective_*.go`, `weaver.go`, `selectors.go`), modular [statestore](../internal/postgres/statestore/) (`graph_*.go`, `knowledge_*.go` with versioned snapshot cache), [KnowledgeRepoView](../web/src/components/KnowledgeRepoView.tsx) (including `organizations/`), modular [graph/](../web/src/components/graph/) (`GlobalKnowledgeGraph.tsx`, `GraphCanvas.tsx`, `GraphToolbar.tsx`, `GraphNodeDossier.tsx` with full-DB `/search`, off-canvas auto-subgraph expansion, top detective lead strip, community-0 Louvain rendering, memoized SVG layers, clickable [GraphEdgeSheet](../web/src/components/GraphEdgeSheet.tsx) with live `/edge-evidence` & one-click confirm/reverse/delete correction, [GraphInsightsDrawer](../web/src/components/GraphInsightsDrawer.tsx) with `/act` task promotion & resolved lifecycle tab), [OntologyCuratorModal](../web/src/components/OntologyCuratorModal.tsx), `archivist_investigate_graph` with grounded `S*` citations, and high-confidence Secretary situational alert cues. |
-| Butler email drafts and bill alerts | Implemented for review. Live acceptance pending. | [Butler actions](memory-service.md#butler-actions) and [sender setup](connectors.md#separate-gmail-sender-for-butler). |
-| Habit statistics and household finance | Product targets. | Some input and learning hooks exist. |
-| Training and personal models | Sample selection and export exist. | Training and model feedback into the active pool stay targets. |
+| Butler email drafts and bill alerts | [Migration 075](../internal/postgres/migrations/075_butler_draft_actions.sql) adds storage for drafts, approval revisions and delivery outcomes. | [Patrol and approval controls](#inputs-and-butler). Outbound Gmail send acceptance remains pending. |
+| Habit statistics and household finance | Product targets. | The [Butler patrol](#inputs-and-butler) covers mail and bill alerts. |
+| Training and personal models | PCAS supports [benchmarks and training export](#evaluation-and-training-export) and optional local JEV routing. | Personal model training and general deployment remain targets. |
 | Native phone application and screen capture | Product targets. | Web/PWA and Telegram do not include background GPS or microphone collection. |
 
 ## Recorded Delivery
@@ -113,6 +186,7 @@ See the [service reference](memory-service.md#3-execution-and-evidence) for proc
 | Cross-Source Inventory Scan, Multimodal ZIP Image/CSV Archive Ingestion, SSRF-Safe Webpage Reader & Research-Grade Analytical UX (2026-12-10) | Delivered and verified on 2026-12-10 (zero DB migrations). Adds high-breadth `archivist_scan_sources` (`ScanSourcesForAgent` in [team_tools_store.go](../internal/postgres/team_tools_store.go) & [archivist.go](../internal/workspace/teamtools/archivist.go)) returning exact per-connector counts (`ByConnector`), `connector="files"` screenshot/PDF/attachment filtering, and automatic promotional-email classification (`isLikelyPromotional`), and feeds full inventory coverage + promo-tagged headers directly into `archivist_deep_research` ([deep_research.go](../internal/workspace/teamtools/deep_research.go)). Upgrades ChatGPT/ZIP archive imports ([archive_stream.go](../internal/connectors/archive_stream.go), [archive.go](../internal/connectors/archive.go), [import_batches.go](../internal/postgres/intakestore/import_batches.go)) to capture valid embedded PNG/JPEG/WebP/PDF files (`archive-attachment` → automatic vision OCR & extraction), preserve ChatGPT `metadata.attachments` filenames in conversation text, and ingest `.csv` exports (e.g. flight/finance logs). Adds SSRF-hardened read-only public webpage fetching (`FetchPublicWebpage` in [net_guard.go](../internal/connectors/net_guard.go) → `scout_fetch_webpage` in [scout.go](../internal/workspace/teamtools/scout.go)) with live-vs-snapshot distinction. Upgrades [summary.go](../internal/workspace/teamtools/summary.go) with discovery-aware mid-search (`Phase="done"`) progress narration, auto-deletes temporary Telegram progress bubbles in [poller.go](../internal/telegram/poller.go) once the final reply lands, and refines [secretary.txt](../internal/prompts/secretary.txt) for structured four-part analytical replies (conclusion, related milestones, channel coverage/promo exclusion, and actionable next-step suggestions) plus exact file/date provenance on follow-up queries. | [archivist.go](../internal/workspace/teamtools/archivist.go), [archive_stream.go](../internal/connectors/archive_stream.go), [net_guard.go](../internal/connectors/net_guard.go), [summary.go](../internal/workspace/teamtools/summary.go). |
 | Observation Panel v3 Redesign & Polish (`c6b9b958`, `c7ceff42`) | Delivered and deployed live on 2026-12-10 (`pcas-memory:release-c7ceff42...`). Rebuilds `/observe` into a 5-tier Chinese type-scale, 3-tab console (`今天` single-column timeline with DST-safe per-hour `hourly` rollups & `?hour=N` filter in [activity_day.go](../internal/postgres/activitystore/activity_day.go), `花费与后台` merging spend & health, and `记忆规则` with log-scale curves, 3 Chinese fill-in-the-blank trust sentences, searchable privacy firewall, and conditional diff save bar) plus a full-screen `/observe/trace` Trace Workbench ([TraceWorkbench.tsx](../web/src/components/observe/TraceWorkbench.tsx)) uniting Left Call Tree = Timing Waterfall with Prompt Assembly Accordion, bounded proportional Minimap (hidden on single-layer calls), `Embed 向量化文本` classification, actionable stuck-job vs historical anomaly-log separation (`?raw=1&issues=1`), and `provider_recovery_budget_exhausted` guidance. Verified with Go PostgreSQL tests, Playwright suites, and green GitHub Actions (`web` `48598687732`/`48617042184`, `memory` 13/13 `48598687479`). | `c6b9b958`, `c7ceff42` on `main`, [Interface Principles](design/principles.md#5-observation-panel). |
 | `shopkeeper_inspect` SQL Fix, `specialist` Usage Migration (`072`) & Tool Error Diagnostics (`8680a6d0`, `c852ca1e`) | Delivered and deployed live on 2026-12-10 (`pcas-memory:release-c852ca1e...`) with migration `072_specialist_usage_purpose.sql`. Fixes `InspectProjectForAgent` in [team_tools_store.go](../internal/postgres/team_tools_store.go) (`work_documents` sorted by `coalesce(document->>'updatedAt','') DESC` instead of nonexistent `updated_at` column); extends `model_usage_purpose_check` to permit `'specialist'` so gateway-backed `archivist_deep_research` & `consult_specialist` consultations record usage cleanly; adds UUID-masked `ErrorDetail` + structured `slog.WarnContext` logging across all `teamtools` executors ([tools.go](../internal/ai/tools.go), [desk.go](../internal/workspace/desk.go), [session.go](../internal/workspace/teamtools/session.go)); and upgrades [TraceWorkbench.tsx](../web/src/components/observe/TraceWorkbench.tsx) & [observeStory.ts](../web/src/domain/observeStory.ts) to distinguish local/external zero-LLM tools (`查库` / `外联`) from independent AI sub-agents (`子AI`), make left-rail tool rows jump to the `Tools` layer, and render concrete `errorDetail` in both the `Tools` layer and Evidence tab. Verified with Go unit/contract tests, real pgvector PostgreSQL integration tests, 14/14 Playwright tests, green GitHub Actions (`web` `48621242564`, `memory` 13/13 `48624012763`), validated backup, and live `/readyz` + Postgres constraint check. | `8680a6d0`, `c852ca1e` on `main`, [Resolved Issue History](history/resolved-issues.md). |
+| Phase 6 implementation | PRs #431–#439 include the [Phase 6 changes](#phase-6-delivery) through migration `075`. | Deployed on `main` at `c49a1dc6` with `/readyz` and endpoint checks. Outbound Butler send and local LoRA acceptance remain pending. |
 
 Phase 2.0 was rolled back on 2026-10-01.
 Its design is stored under the recorded `archive/phase2-0/*` tags.
@@ -128,14 +202,17 @@ The earlier implementation is on the `legacy` branch. These histories are not cu
 - Document removal uses immediate undo. The wider deletion policy calls for confirmation; issue 38 records this discrepancy.
 - The direct ChatGPT channel has a recorded login and generation check, but no complete real-account lifecycle acceptance.
 
-## Current Architecture & Roadmap Status (2026-12-09)
+## Current Architecture & Roadmap Status (2026-12-15)
 
 Phases **3.9 (Foundation)**, **4 (Observation Panel)**, **4.5 (Global Knowledge Graph & Memory Ontology Engine)**, **5 (Multimodal Inputs, Sign in with Google Gmail/Calendar, Telegram Super-Bot & Multi-Model Auto-Router)**, and **5.5+ (Named Subagent Playbooks, Situational Anchor, Prompt Cache Accounting, Delivery Order Logistics, Six-Element Task Dossier, Site-wide UI/UX Launchpad Overhaul, Budget Precision & 5-Layer 429 Hardening, Unified Model & Multi-Search Pool with Live `web_search` Tool Execution, Telegram Super-Bot Rich HTML & Quotes Overhaul, Memory Context Harness, Write-Path Hygiene & Reversible Compaction Upgrade, and Full OpenRouter Hub, Managed `qwen/qwen-audio-3.1-asr-flash` ASR & Site-Wide USD Unification)** are delivered and deployed on live production.
 
 - **Enforced Architecture Baseline (from Phase 3.9)**: Every production model call (including the Phase 4.5 AI semantic ontology audit) routes through `internal/modelcall`; all production prompts and output schemas live in `internal/prompts`; `internal/postgres` is split into 25 focused packages over `kernel` with zero business workflows or prompts inside storage; `internal/app/boundaries_test.go` and `internal/modelcall/provider_boundary_test.go` enforce every rule on each commit.
 - **Delivered in Phase 4 & 4.5**: Full visual `/observe` console (`2026-12-06`), virtual knowledge repository + `.zip` export, interactive wide-screen constellation graph (`/library?tab=graph`), explicit `entity_relations` hierarchy, 0-LLM + single-call production AI semantic ontology audit, and 100% reversible curation with `action_log` undo (`PR #406–#410`, `PR #417–#418`, `PR #420–#425`).
 - **Delivered in Phase 5**: `/inputs` multimodal hub, Sign in with Google (OAuth 2.0 + PKCE direct Gmail & Calendar sync), native IMAP/`.eml` auto-studio preparation, `.ics` calendar & conflict radar, Yufolo/Telegram/WhatsApp archive import, 0-LLM `/v1/signals` + Haversine geofence arrival suggestions, budget-aware multi-model auto-router, and the Telegram Super-Bot 0-Token command workbench (`PR #419`, `PR #426–#428`).
-- **Next Planned Phases**: **Phase 6 (Butler)** — habit learning over `memory_patterns`, daily recommendations, household finance/subscriptions, and correspondence drafts; **Phase 7 (Training & Model Feedback)** — personal dataset preparation, local fine-tuning, and safe rollback deployment; plus remaining quality/operational follow-ups tracked in [Open Issues](tasks/backlog.md).
+- **Phase 6** includes [Butler mail and expiry patrols](#inputs-and-butler) and draft approvals. Habit learning, daily recommendations and household finance remain targets.
+- **Phase 7** includes plans for personal model training, evaluation and deployment with rollback. The [benchmark and export tools](#evaluation-and-training-export) are available.
+
+[Open Issues](tasks/backlog.md) lists remaining quality and operational work.
 
 ### Historical Phase 3.9 Foundation Record
 

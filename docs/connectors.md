@@ -1,12 +1,15 @@
 # PCAS Input Reference
 
-Current implementation reference. Updated 2026-12-14.
+Current implementation reference. Updated 2026-12-15.
 
-PCAS supports Sign in with Google (multi-account OAuth 2.0 + PKCE direct Gmail & multi-calendar sync with background auto-sync, paginated incremental fetch, attachment ingestion, and synced-inbox inspection), the Telegram Super-Bot companion, native Phase 5 adapters (IMAP with custom mailbox + assignment proposals, `.eml` auto-studio, `.ics` calendar with RFC 5545 `RRULE`/`EXDATE` expansion & conflict radar, Yufolo transcripts, IM archives, 0-LLM companion signals & geofences), and generic webhooks, SSRF-guarded HTTP polling, folders, and conversation archives.
+PCAS reads [Gmail and Google Calendar](#6-sign-in-with-google-gmail-oauth-20--pkce-multi-account--multi-calendar) and [X](#10-read-only-x-twitter-connector) through separate connectors.
+Other inputs include Telegram, IMAP, calendar feeds, Yufolo transcripts, IM archives, companion signals and geofences.
+PCAS also accepts webhooks, HTTP polling, folders and conversation archives.
+
 Each record keeps a source identity, version, text, statement time, role, parent message, and branch when supplied.
 Duplicate source versions do not create duplicate memory.
 Source storage and asynchronous interpretation have different progress states.
-See [Project Status](status.md) for current delivery status and upcoming Phase 6–7 targets.
+See [Project Status](status.md) for delivered functions and remaining targets.
 
 ## 1 Webhook Input
 
@@ -44,6 +47,11 @@ The record must have an ID and nonempty text.
 An omitted version uses a stable content hash. Content must not change under an explicit version.
 An explicit `episode_key` can connect a shared episode across inputs.
 Without that key, equal conversation names do not identify a shared episode.
+
+The X connector sets `EpisodeTitle` to `Record.Title`.
+If `EpisodeTitle` is blank, [connector ingestion](../internal/postgres/intakestore/connectors.go) uses `Record.Title`.
+For each episode in a batch, PCAS uses the first nonblank title.
+When new records supply no title, PCAS keeps the existing episode title.
 
 The response reports references, imports, duplicates, blocked records, and gaps.
 Blocked records do not prevent other accepted records from import.
@@ -147,22 +155,41 @@ PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorizati
 
 ### Read-only Gmail history
 
-In **同步设置**, enable **全量历史补捞（含账单、续费与合作邮件）** for one account.
-Alternatively, send `{"fullBackfill":true}` to the configuration route or `{"backfill":true}` to the sync route.
-The sync request also starts one batch immediately. Omit `account` to select the primary mailbox.
-Re-enabling the option or sending `resetBackfill: true` restarts the sweep and clears its counters. Existing sources remain available.
+In **同步设置**, select **历史补捞（含账单、续费与合作邮件）** for one account.
+The [Gmail drawer](../web/src/components/inputs/GmailDrawers.tsx) opens a confirmation dialog (`ConfirmModal`) before you enable, start or restart backfill or raise the import limit.
+The dialog shows the time range, import limit, attachment handling and estimated extraction cost.
+The estimate uses $0.015–$0.02 per new message. Actual costs depend on the model and message length.
 
-The sweep uses `-in:spam -in:trash` across all Gmail categories and archives.
-Each batch saves the account's `backfillPageToken` and totals together in `google-oauth.json`.
-With automatic sync enabled, each continuation checks up to 100 recent messages first to leave time for history.
-Otherwise, select **继续补捞**. An interrupted batch retains its previous cursor.
-An empty final cursor sets `backfillCompletedAt`. The default incremental query is `newer_than:30d -in:spam -in:trash`, including for accounts with the old default.
+To enable backfill through the API, send `{"fullBackfill":true}` to `PUT /v1/connectors/google/config`.
+To start a batch immediately, send `{"backfill":true}` to `POST /v1/connectors/google/sync`.
+Omit `account` to select the primary mailbox.
 
-[Email classification](../internal/connectors/email_classify.go) protects billing, renewal, quota, security, reply, academic and partnership messages.
-With full backfill enabled, PCAS filters other bulk promotions using Gmail categories and list headers.
-Status reports scanned messages as imports, duplicates (including folded CI alerts), filtered noise and failures (including blocked imports).
-Completion marks the end of the scan. Check `backfillFailed` for gaps.
-Mail older than 30 days at ingestion retains facts, relationships and future deadlines without creating retroactive tasks, ideas or assignment projects.
+| Account setting | [Gmail backfill rules](../internal/connectors/google_gmail.go) |
+|---|---|
+| `backfillWindowDays` | The default is 365 days (`newer_than:365d -in:spam -in:trash`). PCAS limits positive values to 30–3650 days. Only `-1` selects all years (`-in:spam -in:trash`). |
+| `backfillMaxImports` | The default cap is 300 new messages per account. The maximum is 5000. To control extraction costs, the [sync service](../internal/httpapi/google_oauth.go) caps `maxResults` at the remaining allowance for each batch. |
+| `backfillAttachments` | For messages older than 30 days, backfill keeps filenames and skips downloads by default. For these messages, PCAS requires both `backfillAttachments` and `syncAttachments` to download supported attachments. |
+
+PCAS saves the account's `backfillPageToken` and counters together in `google-oauth.json`.
+If a batch stops partway through a page, PCAS counts committed imports and keeps the previous cursor for retry.
+If you re-enable backfill, change the effective window or set `resetBackfill: true`, PCAS clears the cursor and counters.
+Existing sources remain available.
+When a saved account lacks `backfillWindowDays`, PCAS discards the old all-time cursor but keeps the import count.
+
+Before it resumes a history page, scheduled sync checks up to 100 recent messages to leave time for history.
+If automatic sync is off, select **继续补捞**.
+When `backfillCapReached` is true, scheduled sync pauses backfill and keeps `backfillPageToken`.
+Incremental sync continues with the account query, which defaults to `newer_than:30d -in:spam -in:trash`.
+If the cap is below 5000, raise it above the import count to resume from the saved cursor.
+
+[Email classification](../internal/connectors/email_classify.go) gives billing, renewal, quota, security, reply, academic and partnership messages priority over bulk filters.
+When backfill is enabled, PCAS uses Gmail categories and list headers to filter other promotions.
+For mail older than 30 days at import, PCAS retains facts, relationships and future deadlines.
+PCAS does not automatically create tasks, ideas or assignment projects from these messages.
+
+Status reports imports, duplicates (including folded CI alerts), filtered noise and failures (including blocked imports).
+When Gmail returns no further page, PCAS sets `backfillCompletedAt` after processing the final page.
+Check `backfillFailed` for gaps even after completion.
 
 ### Separate Gmail sender for Butler
 

@@ -59,6 +59,10 @@ The response also lists the links that the records do not contain. The query doe
 The web observation panel at `/observe` (3 plain-language views: `今天`, `花费与后台`, `记忆规则`) and full-screen Trace Workbench (`/observe/trace`) render this read model alongside `/v1/workspace/usage`, `/v1/workspace/usage/calls`, `/v1/workspace/usage/calls/{id}`, `/v1/workspace/model-calls/{id}/payload`, `/v1/workspace/background`, and `/v1/workspace/memory-policy`.
 `GET /v1/workspace/usage` also returns whole-range `purposes` and `timings` medians alongside `days`.
 `GET /v1/workspace/usage/calls/{id}` returns one owner-scoped call and its resolved reference previews by ID.
+`GET /v1/workspace/usage/calls/{id}/trace` adds the execution chain and related actions.
+Both views show current previews for active claims, sources, chunks, episodes, summaries, and entities. They keep the logged reference versions.
+Chunks link to their parent source version. Episodes link to one member source version and use its title if the episode title is blank.
+The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
 

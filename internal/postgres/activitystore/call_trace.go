@@ -11,14 +11,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
-type traceCallRef struct {
-	memory.Ref
-	Text    string `json:"text"`
-	Deleted bool   `json:"deleted"`
-}
+type traceCallRef = usagelog.CallRef
 
 type traceUsageCall struct {
 	DurationMS        *int64          `json:"durationMs"`
@@ -161,7 +158,6 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 	}
 
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		var refs []memory.Ref
 		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
  coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
  u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
@@ -172,7 +168,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
  WHERE u.owner_id=$1 AND u.id=$2`, string(scope.OwnerID), id).Scan(
 			&out.Call.ID, &out.Call.At, &out.Call.Purpose, &out.Call.AgentID, &out.Call.Model, &out.Call.InputTokens,
 			&out.Call.CachedInputTokens, &out.Call.CacheWriteTokens,
-			&out.Call.OutputTokens, &out.Call.Cost, &out.Call.CacheSavings, &out.Call.TurnID, &out.Call.RunID, &out.Call.JobID, &refs, &out.Call.Tier,
+			&out.Call.OutputTokens, &out.Call.Cost, &out.Call.CacheSavings, &out.Call.TurnID, &out.Call.RunID, &out.Call.JobID, &out.Call.Refs, &out.Call.Tier,
 			&out.Call.Plan, &out.Call.InputEstimated, &out.Call.OutputEstimated, &out.Call.CostEstimated, &out.Call.DurationMS, &out.Call.ExecutionTiming,
 		)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -182,13 +178,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 			return err
 		}
 
-		out.Call.Refs = make([]traceCallRef, len(refs))
-		ids := make([]string, 0, len(refs))
-		for i, ref := range refs {
-			out.Call.Refs[i] = traceCallRef{Ref: ref, Deleted: true}
-			ids = append(ids, string(ref.ID))
-		}
-		if err := resolveTraceRefsTx(ctx, tx, scope.OwnerID, out.Call.Refs, ids); err != nil {
+		if err := usagelog.ResolveCallRefsTx(ctx, tx, scope.OwnerID, 120, out.Call.Refs); err != nil {
 			return err
 		}
 
@@ -362,44 +352,6 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 		return nil, err
 	}
 	return json.Marshal(out)
-}
-
-func resolveTraceRefsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, refs []traceCallRef, ids []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,
-   CASE r.kind WHEN 'claim' THEN left(c.value #>> '{}',120) WHEN 'source' THEN left(sv.body,120) END
-   FROM memory_records r
-   JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version) AND v.state='active'
-   LEFT JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
-   LEFT JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
-   WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND r.kind IN ('claim','source')`, string(owner), ids)
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	texts := map[string]string{}
-	for rows.Next() {
-		var id, kind string
-		var text *string
-		if err := rows.Scan(&id, &kind, &text); err != nil {
-			return err
-		}
-		if text != nil {
-			texts[id+":"+kind] = *text
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
-	}
-	for i := range refs {
-		if text, ok := texts[string(refs[i].ID)+":"+string(refs[i].Kind)]; ok {
-			refs[i].Text = text
-			refs[i].Deleted = false
-		}
-	}
-	return nil
 }
 
 func resolveTracePlanGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, raw json.RawMessage) ([]tracePlanGroup, error) {

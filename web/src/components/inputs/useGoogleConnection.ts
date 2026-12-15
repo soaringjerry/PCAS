@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import type {
   ChannelSourcePage,
+  GmailBackfillOptions,
   GmailSyncProgress,
   GoogleAccountSummary,
   GoogleCalendarInfo,
@@ -280,7 +281,7 @@ export function useGoogleConnection(onSynced?: () => void) {
     }
   }
 
-  const updateGooglePref = async (patch: {
+  const updateGooglePref = async (patch: Partial<GmailBackfillOptions> & {
     account?: string
     fullBackfill?: boolean
     syncCalendar?: boolean
@@ -339,7 +340,12 @@ export function useGoogleConnection(onSynced?: () => void) {
     }
   }
 
-  const syncGoogleNow = async (opts?: { account?: string; pageToken?: string; backfill?: boolean; resetBackfill?: boolean }) => {
+  const syncGoogleNow = async (opts?: Partial<GmailBackfillOptions> & {
+    account?: string
+    pageToken?: string
+    backfill?: boolean
+    resetBackfill?: boolean
+  }) => {
     setGBusy(true)
     setGSyncSummary('')
     setGSyncGaps([])
@@ -362,6 +368,9 @@ export function useGoogleConnection(onSynced?: () => void) {
         account: opts?.account || undefined,
         backfill: opts?.backfill,
         resetBackfill: opts?.resetBackfill,
+        backfillWindowDays: opts?.backfillWindowDays,
+        backfillMaxImports: opts?.backfillMaxImports,
+        backfillAttachments: opts?.backfillAttachments,
         query: gQuery.trim(),
         maxResults: Number(gMaxResults) || 100,
         pageToken: opts?.pageToken || undefined,

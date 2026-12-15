@@ -255,7 +255,14 @@ export interface ProviderTestResult {
   error?: string
 }
 
-interface GmailBackfillProgress {
+export interface GmailBackfillOptions {
+  backfillWindowDays: number
+  backfillMaxImports: number
+  backfillAttachments: boolean
+}
+
+interface GmailBackfillProgress extends Partial<GmailBackfillOptions> {
+  backfillCapReached?: boolean
   fullBackfill?: boolean
   backfillPageToken?: string
   backfillCompletedAt?: string

@@ -231,3 +231,85 @@ test('Butler patrol and approvals use the latest reviewed revision and do not re
   expect(approvals).toBe(2)
   await noSidewaysScroll(page, 'Butler history 390px')
 })
+
+test('Gmail requires confirmation before enabling or starting bounded history and turns off immediately', async ({ page }) => {
+  const writes: unknown[] = []
+  await page.route('**/v1/connectors/google/{config,sync}', (route) => {
+    const body = route.request().postDataJSON()
+    writes.push(body)
+    const status = { connected: true, email: body.account, ...body }
+    return route.fulfill({ json: body.backfill ? { status, backfill: true, fetched: 0, imported: 0, duplicates: 0 } : status })
+  })
+  await page.goto('/inputs?panel=gmail-settings')
+  const toggle = page.getByRole('switch', { name: /历史补捞/ })
+  const modal = page.getByRole('dialog', { name: '确认历史补捞？' })
+  await toggle.click()
+  await expect(modal).toContainText('近 1 年')
+  await expect(modal).toContainText('累计入库满 300 封')
+  await expect(modal).toContainText('$4.50–$6.00')
+  await expect(modal).toContainText('跳过老邮件附件下载')
+  await expect(modal).toContainText('不会自动创建待办')
+  await modal.getByRole('button', { name: '取消' }).click()
+  await expect(toggle).not.toBeChecked()
+  await page.getByRole('button', { name: '开始补捞' }).click()
+  await modal.getByRole('button', { name: '取消' }).click()
+  await expect(toggle).not.toBeChecked()
+  expect(writes).toEqual([])
+
+  await toggle.click()
+  await modal.getByRole('button', { name: '确认开启' }).click()
+  await expect(toggle).toBeChecked()
+  expect(writes).toEqual([{
+    account: 'me@gmail.com', fullBackfill: true, backfillWindowDays: 365, backfillMaxImports: 300, backfillAttachments: false,
+  }])
+  await toggle.click()
+  await expect(toggle).not.toBeChecked()
+  await expect(modal).toHaveCount(0)
+  expect(writes[1]).toEqual({ account: 'me@gmail.com', fullBackfill: false })
+
+  await page.getByRole('button', { name: /补捞时间范围/ }).click()
+  await page.getByRole('option', { name: /不限年份/ }).click()
+  await page.getByRole('button', { name: /补捞入库上限/ }).click()
+  await page.getByRole('option', { name: '最多入库 100 封', exact: true }).click()
+  await page.getByRole('switch', { name: /老邮件附件/ }).click()
+  await page.getByRole('button', { name: '开始补捞' }).click()
+  await expect(modal).toContainText('不限年份（高消耗')
+  await expect(modal).toContainText('将下载老邮件附件')
+  await expect(modal).toContainText('$1.50–$2.00')
+  expect(writes).toHaveLength(2)
+  await modal.getByRole('button', { name: '确认补捞' }).click()
+  await expect.poll(() => writes.length).toBe(3)
+  expect(writes[2]).toMatchObject({ account: 'me@gmail.com', backfill: true, backfillWindowDays: -1, backfillMaxImports: 100, backfillAttachments: true })
+})
+
+test('Gmail confirms a cap increase before resuming and a reset before restarting', async ({ page }) => {
+  const paused = {
+    connected: true, email: 'me@gmail.com', fullBackfill: true, backfillCapReached: true,
+    backfillWindowDays: 90, backfillMaxImports: 300, backfillImported: 300, backfillPageToken: 'saved',
+  }
+  const writes: unknown[] = []
+  await page.route('**/v1/connectors/google/status', route => route.fulfill({ json: paused }))
+  await page.route('**/v1/connectors/google/{config,sync}', route => {
+    writes.push(route.request().postDataJSON())
+    const status = { ...paused, backfillCapReached: false, backfillMaxImports: 600, backfillCompletedAt: '2026-12-14T12:00:00Z', backfillPageToken: '' }
+    return route.fulfill({ json: { status, backfill: true, fetched: 1, imported: 1, duplicates: 0 } })
+  })
+  await page.goto('/inputs?panel=gmail-settings')
+  await expect(page.getByText('已达安全上限暂停（已入库 300 / 300 封）')).toBeVisible()
+  const resume = page.getByRole('button', { name: '继续下一批 (+300 封)' })
+  const modal = page.getByRole('dialog', { name: '确认历史补捞？' })
+  await resume.click()
+  await expect(modal).toContainText('近 90 天')
+  await expect(modal).toContainText('累计入库满 600 封')
+  await modal.getByRole('button', { name: '取消' }).click()
+  expect(writes).toEqual([])
+  await resume.click()
+  await modal.getByRole('button', { name: '确认补捞' }).click()
+  await page.getByRole('button', { name: '重新补捞' }).click()
+  await expect(modal).toContainText('将从头扫描')
+  expect(writes).toHaveLength(1)
+  expect(writes[0]).toMatchObject({ account: paused.email, backfill: true, backfillMaxImports: 600, resetBackfill: false })
+  await modal.getByRole('button', { name: '确认补捞' }).click()
+  await expect.poll(() => writes.length).toBe(2)
+  expect(writes[1]).toMatchObject({ backfill: true, resetBackfill: true })
+})

@@ -67,14 +67,15 @@ type Message struct {
 	Content string `json:"content"`
 }
 type Metadata struct {
-	Task     string   `json:"task"`
-	Positive []string `json:"positive_ids"`
-	Negative []string `json:"negative_ids"`
-	Reason   string   `json:"_reason"`
-	Cost     float64  `json:"cost_usd"`
-	Quality  float64  `json:"quality_score"`
-	Group    string   `json:"session_hash"`
-	Hash     string   `json:"input_hash"`
+	ReaderUsage *contextbuilder.JEVUsage `json:"reader_usage,omitempty"`
+	Task        string                   `json:"task"`
+	Positive    []string                 `json:"positive_ids"`
+	Negative    []string                 `json:"negative_ids"`
+	Reason      string                   `json:"_reason"`
+	Cost        float64                  `json:"cost_usd"`
+	Quality     float64                  `json:"quality_score"`
+	Group       string                   `json:"session_hash"`
+	Hash        string                   `json:"input_hash"`
 }
 type Sample struct {
 	Messages []Message `json:"messages"`
@@ -129,6 +130,9 @@ func sample(task, system, input, output, reason string, quality float64) Sample 
 var alias = regexp.MustCompile(`^[MS][1-9][0-9]*$`)
 
 func sieve(t contextbuilder.JEVTrace) (Sample, bool) {
+	if u := t.Usage; u != nil && (u.Cost < 0 || u.InputTokens < 0 || u.OutputTokens < 0) {
+		return Sample{}, false
+	}
 	if t.Fallback != "" || clean(t.Reason) == "" || clean(t.Query) == "" || len(t.Keep) == 0 || t.Open == nil || len(t.Dropped) == 0 || len(t.Candidates) > 16 {
 		return Sample{}, false
 	}
@@ -152,6 +156,7 @@ func sieve(t contextbuilder.JEVTrace) (Sample, bool) {
 		return Sample{}, false
 	}
 	s := sample(JEV, prompts.Must("jev-sieve").Text(), t.Prompt(), output, t.Reason, 1)
+	s.Metadata.ReaderUsage = t.Usage
 	s.Metadata.Positive = t.Keep
 	s.Metadata.Negative = t.Dropped
 	return s, true
@@ -249,6 +254,9 @@ func Filter(t Trace, tracks []string, passed map[string]bool) []Sample {
 		}
 		if ok {
 			s.Metadata.Cost = t.Cost
+			if s.Metadata.ReaderUsage != nil {
+				s.Metadata.Cost = s.Metadata.ReaderUsage.Cost
+			}
 			result = append(result, s)
 		}
 	}

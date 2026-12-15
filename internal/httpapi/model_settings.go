@@ -296,6 +296,44 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		writeJSON(w, 200, map[string]any{"ok": true, "count": len(hits), "hits": hits})
 	}))
 
+	decision := s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		models := s.options.Models
+		if models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		var status ai.DecisionStatus
+		var err error
+		switch r.Method {
+		case http.MethodPost:
+			writeJSON(w, http.StatusOK, models.TestDecision(r.Context()))
+			return
+		case http.MethodPut:
+			var in struct {
+				ai.DecisionSettings
+				KeepKey bool `json:"keep_key"`
+			}
+			if !decode(w, r, &in) {
+				return
+			}
+			status, err = models.SaveDecisionSettings(in.DecisionSettings, in.KeepKey)
+		default:
+			status, err = models.DecisionStatus()
+		}
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, http.StatusOK, status)
+	})
+	mux.HandleFunc("GET /v1/models/decision", decision)
+	mux.HandleFunc("PUT /v1/models/decision", decision)
+	mux.HandleFunc("POST /v1/models/decision/test", decision)
+
 	// Managed audio transcription (ASR) configuration & live connectivity probe.
 	mux.HandleFunc("GET /v1/models/transcription", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {

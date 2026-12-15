@@ -52,6 +52,8 @@ type OpenRouterStatus struct {
 	UsageUSD                     float64  `json:"usage_usd,omitempty"`
 	UsageDailyUSD                float64  `json:"usage_daily_usd,omitempty"`
 	KeyError                     string   `json:"key_error,omitempty"`
+	DecisionUsingOpenRouter      bool     `json:"decision_using_openrouter"`
+	DecisionModel                string   `json:"decision_model,omitempty"`
 	ChatModelsCount              int      `json:"chat_models_count"`
 	EmbeddingUsingOpenRouter     bool     `json:"embedding_using_openrouter"`
 	EmbeddingModel               string   `json:"embedding_model,omitempty"`
@@ -171,12 +173,14 @@ func (r *Registry) httpClient() *http.Client {
 	if r != nil && r.HTTP != nil {
 		return r.HTTP
 	}
-	return &http.Client{
-		Timeout: 30 * time.Second,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return defaultProviderClient
+}
+
+var defaultProviderClient = &http.Client{
+	Timeout: 30 * time.Second,
+	CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	},
 }
 
 func validOpenRouterConfig(c OpenRouterConfig) bool {
@@ -246,7 +250,10 @@ func (r *Registry) buildOpenRouterStatus(settings connectionFile) OpenRouterStat
 		trUsing = true
 		trModel = tr.Model
 	}
+	decision, status := decisionFromSettings(settings)
 	return OpenRouterStatus{
+		DecisionUsingOpenRouter:      status.Available && isOpenRouterURL(decision.BaseURL),
+		DecisionModel:                decision.Model,
 		Editable:                     r != nil && r.SettingsPath != "",
 		Configured:                   configured,
 		BaseURL:                      baseURL,
@@ -374,6 +381,9 @@ func (r *Registry) SaveOpenRouterConfig(cfg OpenRouterConfig) (OpenRouterStatus,
 		if *key == prevKey || *key == cfg.APIKey {
 			*key = ""
 		}
+	}
+	if settings.Decision != nil {
+		clearIfInherited(settings.Decision.BaseURL, &settings.Decision.APIKey)
 	}
 	if settings.Transcription != nil {
 		clearIfInherited(settings.Transcription.BaseURL, &settings.Transcription.APIKey)

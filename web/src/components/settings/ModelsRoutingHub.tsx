@@ -23,6 +23,7 @@ import { ChatGPTConnection } from '../ChatGPTConnection'
 import { OpenAIConnection } from '../OpenAIConnection'
 import { Stepper } from '../controls'
 import { Button, Fold, Progress, SaveMark, Sheet, Spinner, Switch, Tag, type SaveState } from '../ui'
+import { DecisionProviderCard } from './DecisionProviderCard'
 import { ModelProviderSheet } from './ModelProviderSheet'
 import { OpenRouterHubCard } from './OpenRouterHubCard'
 import { SearchProviderCard } from './SearchProviderCard'
@@ -540,6 +541,7 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
             <p className="set-next">还没有模型。点上方「添加模型供应商」，或连接下方任意一种即可开始。</p>
           )}
           <OpenRouterHubCard
+            refreshSignal={modalitySignal}
             existingProviderIds={existingProviderIds}
             onPoolUpdated={(updated) => {
               setPool(updated)
@@ -554,6 +556,7 @@ export function ModelsRoutingHub({ expandPool = false }: { expandPool?: boolean 
           />
           <ChatGPTConnection />
           <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
+          <DecisionProviderCard refreshSignal={modalitySignal} onChanged={() => setModalitySignal((n) => n + 1)} />
           <TranscriptionProviderCard
             refreshSignal={modalitySignal}
             onChanged={() => {

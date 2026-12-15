@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -37,9 +38,19 @@ type JEVCandidate struct {
 	Clipped bool       `json:"-"`
 }
 
+// JEVUsage records the chosen reader separately from the answer. The
+// journal and harvest use it, but Prompt never sends it to a model.
+type JEVUsage struct {
+	InputTokens  int     `json:"input_tokens"`
+	OutputTokens int     `json:"output_tokens"`
+	Cost         float64 `json:"cost_usd"`
+	Estimated    bool    `json:"estimated,omitempty"`
+}
+
 // JEVTrace separates validated decisions from failed or skipped judgments.
 // A fallback has no negative labels, even when no originals were opened.
 type JEVTrace struct {
+	Usage      *JEVUsage            `json:"usage,omitempty"`
 	Shadow     *JEVShadowComparison `json:"shadow,omitempty"`
 	Query      string               `json:"query"`
 	Candidates []JEVCandidate       `json:"candidates"`
@@ -162,6 +173,18 @@ func (t JEVTrace) Prompt() string {
 	}{t.Query, lines}))
 }
 
+// DecideResult keeps the actual reader charge even when the answer uses
+// a different provider or the reader is free.
+func (t *JEVTrace) DecideResult(result ai.Result, local bool) {
+	t.Usage = &JEVUsage{InputTokens: result.InputTokens, OutputTokens: result.OutputTokens, Cost: result.Cost,
+		Estimated: result.InputEstimated || result.OutputEstimated || result.CostEstimated}
+	if local {
+		t.DecideLocal(result.Text)
+	} else {
+		t.Decide(result.Text)
+	}
+}
+
 // Decide validates plain-text provider replies too. Only reviewed aliases
 // can be retained, and an open request cannot bypass the keep decision.
 func (t *JEVTrace) Decide(raw string) {
@@ -176,9 +199,10 @@ func (t *JEVTrace) DecideLocal(raw string) {
 
 func (t *JEVTrace) decide(raw string, strict bool) {
 	var result struct {
-		Keep   []string `json:"keep"`
-		Open   []string `json:"open"`
-		Reason string   `json:"reason"`
+		Keep           []string        `json:"keep"`
+		Open           []string        `json:"open"`
+		Reason         string          `json:"reason"`
+		DecisionReason json.RawMessage `json:"_reason"`
 	}
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "```") && strings.HasSuffix(raw, "```") {
@@ -188,7 +212,17 @@ func (t *JEVTrace) decide(raw string, strict bool) {
 	}
 	dec := json.NewDecoder(strings.NewReader(raw))
 	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(raw)) || dec.Decode(&result) != nil || result.Keep == nil || result.Open == nil || strings.TrimSpace(result.Reason) == "" {
+	if !json.Valid([]byte(raw)) || dec.Decode(&result) != nil {
+		t.Fallback = "invalid_output"
+		return
+	}
+	// The native Decisions adapter emits the trace spelling. Preserve
+	// the registered "reason" contract for strict local comparisons.
+	if result.DecisionReason != nil && (strict || result.Reason != "" || json.Unmarshal(result.DecisionReason, &result.Reason) != nil) {
+		t.Fallback = "invalid_output"
+		return
+	}
+	if result.Keep == nil || result.Open == nil || strings.TrimSpace(result.Reason) == "" {
 		t.Fallback = "invalid_output"
 		return
 	}

@@ -117,6 +117,25 @@ export function providerOutputPrice(p: { output_usd_per_million?: number; output
   return p.output_usd_per_million ?? p.output_cny_per_million ?? 0
 }
 
+export interface DecisionStatus {
+  automatic: boolean
+  editable: boolean
+  enabled: boolean
+  available: boolean
+  base_url: string
+  model: string
+  input_usd_per_million: number
+  key_configured: boolean
+  openrouter_key_available: boolean
+  using_shared_key: boolean
+}
+
+type DecisionChoice = 'drop' | 'keep' | 'open'
+export type DecisionTestResult = { latency_ms: number; model: string } & (
+  | { ok: true; choice: DecisionChoice; probabilities: Record<DecisionChoice, number> }
+  | { ok: false; error: string }
+)
+
 export interface TranscriptionConfigStatus {
   editable: boolean
   configured: boolean
@@ -163,6 +182,8 @@ export interface OpenRouterStatus {
   chat_models_count: number
   embedding_using_openrouter: boolean
   embedding_model?: string
+  decision_using_openrouter: boolean
+  decision_model?: string
   transcription_using_openrouter: boolean
   transcription_model?: string
 }

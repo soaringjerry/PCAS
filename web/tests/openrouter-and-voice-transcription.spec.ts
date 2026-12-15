@@ -55,6 +55,8 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
     site_url: 'https://github.com/soaringjerry/PCAS',
     app_name: 'PCAS',
     chat_models_count: 0,
+    decision_using_openrouter: false,
+    decision_model: 'typesafe/jev-1.14',
     embedding_using_openrouter: false,
     embedding_model: '',
     transcription_using_openrouter: false,
@@ -128,6 +130,7 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
       openRouter = {
         ...openRouter,
         configured: true,
+        decision_using_openrouter: true,
         base_url: String(body.base_url || 'https://openrouter.ai/api/v1'),
         app_name: String(body.app_name || 'PCAS'),
       }
@@ -176,6 +179,23 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
           ],
         },
       })
+    }
+
+    if (path === '/v1/models/decision') {
+      if (method === 'PUT') {
+        const body = route.request().postDataJSON()
+        requests.push({ path, method, body })
+        openRouter.decision_model = body.model
+        openRouter.decision_using_openrouter = body.enabled ?? openRouter.configured
+      }
+      return route.fulfill({ json: {
+        editable: true, enabled: openRouter.decision_using_openrouter, available: openRouter.decision_using_openrouter,
+        model: openRouter.decision_model, base_url: openRouter.base_url, input_usd_per_million: openRouter.decision_model.endsWith(':free') ? 0 : 0.042,
+        key_configured: openRouter.configured, using_shared_key: openRouter.configured, openrouter_key_available: openRouter.configured,
+      } })
+    }
+    if (path === '/v1/models/decision/test' && method === 'POST') {
+      return route.fulfill({ json: { ok: true, latency_ms: 221, model: 'typesafe/jev-1.14-20261014', choice: 'open', probabilities: { drop: 0, keep: 0.02, open: 0.98 } } })
     }
 
     if (path === '/v1/models/transcription' && method === 'GET') {
@@ -290,6 +310,25 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
 
   await page.getByRole('button', { name: '检查密钥与余额' }).click()
   await expect(page.getByText(/密钥有效（pcas-prod）.*累计已用 \$7\.25.*今日 \$0\.35.*剩余额度 \$42\.75/)).toBeVisible()
+
+  const hub = page.getByRole('button', { name: /^OpenRouter 全量接入中心/ })
+  await expect(hub).toContainText('决策 typesafe/jev-1.14')
+  await page.getByRole('button', { name: /^证据筛选（JEV 决策模型）/ }).click()
+  const enabled = page.getByRole('switch', { name: '启用决策模型' })
+  await expect(enabled).toBeChecked()
+  await expect(page.getByText('继承 OpenRouter 共享密钥')).toBeVisible()
+  await page.getByRole('button', { name: '测速与决策验证' }).click()
+  await expect(page.getByText(/221 ms · typesafe\/jev-1.14-20261014.*展开原文 98.0%/)).toBeVisible()
+  const presets = page.getByRole('group', { name: 'OpenRouter 决策模型预设' })
+  await expect(presets.getByRole('button')).toHaveCount(10)
+  const free = 'perplexity/pplx-decider-v1.3:free'
+  await presets.getByRole('button', { name: free }).click()
+  await page.getByRole('button', { name: '保存决策模型' }).click()
+  await expect(hub).toContainText('决策 ' + free)
+  expect(requests.at(-1)).toMatchObject({ method: 'PUT', path: '/v1/models/decision', body: { model: free, api_key: '', input_usd_per_million: 0 } })
+  await enabled.click()
+  await page.getByRole('button', { name: '保存决策模型' }).click()
+  await expect(hub).not.toContainText('决策 ' + free)
 
   // 3. One-click enable Qwen-Audio-3.1-ASR Flash inheriting OpenRouter master key, then test live ASR probe.
   await page.getByRole('button', { name: '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别' }).click()

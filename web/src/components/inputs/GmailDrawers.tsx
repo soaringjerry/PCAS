@@ -15,7 +15,7 @@ import {
   Sparkles,
   UserPlus,
 } from 'lucide-react'
-import type { ChannelSourceItem, GoogleAccountSummary } from '../../domain/inputs'
+import type { ChannelSourceItem, GmailBackfillOptions, GoogleAccountSummary } from '../../domain/inputs'
 import { formatTimestamp } from '../../domain/time'
 import { useStore } from '../../store/context'
 import { useToast } from '../../store/toast'
@@ -31,17 +31,63 @@ import {
   type GoogleConnectionState,
 } from './useGoogleConnection'
 
+const backfillWindows = [
+  { value: '90', label: '近 90 天' },
+  { value: '180', label: '近 180 天' },
+  { value: '365', label: '近 1 年（推荐默认）' },
+  { value: '-1', label: '不限年份（高消耗）' },
+]
+const backfillLimits = [100, 300, 1000, 3000].map((cap) => ({
+  value: String(cap),
+  label: `最多入库 ${cap} 封${cap === 300 ? '（推荐默认）' : ''}`,
+}))
+
 function GmailBackfill({ gm, account, timezone }: {
   gm: GoogleConnectionState
   account: GoogleAccountSummary
   timezone: string
 }) {
-  const { email, fullBackfill, backfillCompletedAt, backfillPageToken } = account
-  const label = '全量历史补捞（含账单、续费与合作邮件）'
-  const continuing = fullBackfill && backfillPageToken
-  const status = backfillCompletedAt
-    ? `已完成 ${formatTimestamp(backfillCompletedAt, timezone)}`
-    : continuing ? '待续传' : fullBackfill ? '待开始' : '未开启'
+  const { email, fullBackfill, backfillCompletedAt, backfillPageToken, backfillCapReached } = account
+  const [draft, setDraft] = useState<Partial<GmailBackfillOptions>>({})
+  const [confirm, setConfirm] = useState<'enable' | 'sync' | null>(null)
+  const label = '历史补捞（含账单、续费与合作邮件）'
+  const active = Boolean(fullBackfill && !backfillCompletedAt)
+  const imported = account.backfillImported ?? 0
+  const cap = account.backfillMaxImports || 300
+  const days = draft.backfillWindowDays ?? (account.backfillWindowDays || 365)
+  const limit = draft.backfillMaxImports ?? cap
+  const attachments = draft.backfillAttachments ?? account.backfillAttachments ?? false
+  const nextLimit = backfillCapReached ? Math.min(Math.max(cap, imported) + 300, 5000) : limit
+  const allowance = Math.max(0, nextLimit - (active ? imported : 0))
+  const range = days === -1 ? '不限年份（高消耗，可能扫描整个邮箱）' : days === 365 ? '近 1 年' : `近 ${days} 天`
+  const action = backfillCapReached
+    ? allowance ? `继续下一批 (+${allowance} 封)` : '已达最高上限 5000 封'
+    : backfillCompletedAt ? '重新补捞' : active && backfillPageToken ? '继续补捞' : '开始补捞'
+  const status = backfillCapReached
+    ? `已达安全上限暂停（已入库 ${imported} / ${cap} 封）`
+    : backfillCompletedAt ? `已完成 ${formatTimestamp(backfillCompletedAt, timezone)}`
+      : !active ? '未开启' : backfillPageToken ? '待续传' : '待开始'
+
+  const submit = () => {
+    const options = {
+      account: email,
+      backfillWindowDays: days,
+      backfillMaxImports: nextLimit,
+      backfillAttachments: attachments,
+    }
+    setConfirm(null)
+    setDraft({})
+    if (confirm === 'enable') {
+      void gm.updateGooglePref({ ...options, fullBackfill: true })
+    } else if (active) {
+      void gm.syncGoogleNow({
+        account: email, backfill: true, resetBackfill: false,
+        backfillMaxImports: backfillCapReached ? nextLimit : undefined,
+      })
+    } else {
+      void gm.syncGoogleNow({ ...options, backfill: true, resetBackfill: Boolean(backfillCompletedAt) })
+    }
+  }
 
   return (
     <div className="in-pref-toggle" style={{ width: '100%' }}>
@@ -49,32 +95,81 @@ function GmailBackfill({ gm, account, timezone }: {
         label={gm.connectedAccounts.length > 1 ? `${label} ${email}` : label}
         disabled={gm.gBusy}
         checked={Boolean(fullBackfill)}
-        onChange={(enabled) => void gm.updateGooglePref({ account: email, fullBackfill: enabled })}
+        onChange={(enabled) => {
+          if (enabled) setConfirm('enable')
+          else void gm.updateGooglePref({ account: email, fullBackfill: false })
+        }}
       />
       <div className="grow stack-sm" style={{ minWidth: 0 }}>
         <div className="small"><strong>{label}</strong></div>
         <div className="tiny muted">
-          只读扫描所有分类和归档，排除垃圾邮件和回收站。重新开启会从头扫描。
-          {gm.gAutoSync ? '开启后后台定时续传。' : '自动同步已关闭，请手动续传。'}
+          只读扫描所有分类和归档，排除垃圾邮件和回收站。
+          {active ? '如需修改设置，请先关闭补捞。重新开启会从头扫描。' : '确认开启或开始补捞后保存以下设置。'}
+        </div>
+        <Select
+          label="补捞时间范围"
+          value={String(days)}
+          placeholder={range}
+          options={backfillWindows}
+          disabled={gm.gBusy || active}
+          onChange={(v) => setDraft({ ...draft, backfillWindowDays: Number(v) })}
+        />
+        <Select
+          label="补捞入库上限"
+          value={String(limit)}
+          placeholder={`最多入库 ${limit} 封`}
+          options={backfillLimits}
+          disabled={gm.gBusy || active}
+          onChange={(v) => setDraft({ ...draft, backfillMaxImports: Number(v) })}
+        />
+        <div className="row">
+          <Switch
+            label="包含 30 天前老邮件附件"
+            checked={attachments}
+            disabled={gm.gBusy || active}
+            onChange={(v) => setDraft({ ...draft, backfillAttachments: v })}
+          />
+          <div className="small">
+            包含 30 天前老邮件附件
+            <div className="tiny muted">默认跳过老附件以保护磁盘</div>
+          </div>
         </div>
         <div className="tiny" role="status">
-          已扫描 {account.backfillListed ?? 0} · 已入库 {account.backfillImported ?? 0} · 已过滤营销噪音 {account.backfillFilteredNoise ?? 0}
-          <br />
-          重复 {account.backfillDuplicates ?? 0} · 失败 {account.backfillFailed ?? 0} · {status}
+          <strong>{status}</strong>
+          <div className="muted">
+            已扫描 {account.backfillListed ?? 0} · 已入库 {imported} · 已过滤营销噪音 {account.backfillFilteredNoise ?? 0}
+            {' · '}重复 {account.backfillDuplicates ?? 0} · 失败 {account.backfillFailed ?? 0}
+          </div>
           {gm.gProgress?.accountEmail === email && <div>{gm.gProgress.message}</div>}
         </div>
         <div>
-          <Button
-            size="sm"
-            variant="primary"
-            disabled={gm.gBusy}
-            onClick={() => void gm.syncGoogleNow({ account: email, backfill: true, resetBackfill: Boolean(backfillCompletedAt) })}
-          >
-            <RefreshCw size={12} />
-            {backfillCompletedAt ? '重新补捞' : continuing ? '继续补捞' : '开始补捞'}
+          <Button size="sm" variant="quiet" disabled={gm.gBusy || allowance === 0} onClick={() => setConfirm('sync')}>
+            <RefreshCw size={12} /> {action}
           </Button>
         </div>
       </div>
+      {confirm && (
+        <ConfirmModal
+          title="确认历史补捞？"
+          confirm={confirm === 'enable' ? '确认开启' : '确认补捞'}
+          cancel="取消"
+          onClose={() => setConfirm(null)}
+          onConfirm={submit}
+        >
+          <p>{email} · <strong>{range}</strong></p>
+          <p>
+            {!active && '将从头扫描。'}累计入库满 {nextLimit} 封有效邮件后自动熔断暂停。
+            {gm.gAutoSync ? '后台会定时续传，暂停后仍同步新邮件。' : '自动同步已关闭，需手动续传。'}
+          </p>
+          <p>最多新增 {allowance} 封，预计模型提取消耗上限约 ${(allowance * 0.015).toFixed(2)}–${(allowance * 0.02).toFixed(2)}，实际费用随模型和邮件长度变化。</p>
+          <p>
+            超过 30 天的邮件不会自动创建待办。
+            {attachments
+              ? '开启自动解析邮件附件时，将下载老邮件附件，可能增加磁盘占用和解析费用。'
+              : '跳过老邮件附件下载，仅保留文件名。'}
+          </p>
+        </ConfirmModal>
+      )}
     </div>
   )
 }
@@ -95,7 +190,7 @@ export function GmailSettingsSheet({
   const toast = useToast()
   const [disconnectTarget, setDisconnectTarget] = useState<string | null>(null)
   const { reloadStatus } = gm
-  const pending = gm.gAutoSync && !gm.gBusy && gm.connectedAccounts.some((a) => a.fullBackfill && !a.backfillCompletedAt)
+  const pending = gm.gAutoSync && !gm.gBusy && gm.connectedAccounts.some((a) => a.fullBackfill && !a.backfillCompletedAt && !a.backfillCapReached)
   useEffect(() => {
     if (!pending) return
     const id = window.setInterval(() => void reloadStatus(), 30_000)
@@ -142,7 +237,14 @@ export function GmailSettingsSheet({
                       <LogOut size={12} /> 断开
                     </Button>
                   </div>
-                  <GmailBackfill gm={gm} account={acc} timezone={tz} />
+                  {/* Close a stale confirmation if polling changes a continuation into a reset or cap increase. */}
+                  <GmailBackfill
+                    key={[acc.fullBackfill, acc.backfillCompletedAt, acc.backfillCapReached, acc.backfillMaxImports,
+                      acc.backfillWindowDays, acc.backfillAttachments].join(':')}
+                    gm={gm}
+                    account={acc}
+                    timezone={tz}
+                  />
                 </div>
               ))}
               <div>

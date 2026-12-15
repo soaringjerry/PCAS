@@ -1,6 +1,6 @@
 # PCAS Memory Architecture
 
-Current memory specification. Updated 2026-12-09.
+Current memory specification. Updated 2026-12-15.
 
 The core keeps sources, interprets changes, retrieves information, and supplies current context to the team.
 Product requirements are in the [Whitepaper](whitepaper.md#3-memory-core).
@@ -100,6 +100,10 @@ Lexical and vector scores have different scales.
 The team path combines their ranks where rank fusion applies.
 The public fallback path must not claim the same ranking without a code check.
 
+To limit interactive delays, the secretary allows up to 1.5 seconds for a query embedding.
+If the embedding times out or is unavailable, [interactive recall](../internal/postgres/intakestore/retrieval.go) records the gap and continues without a query vector.
+Cancellation of the turn or failure to save the call record still stops recall.
+
 Retrieval limits cover candidates, relation edges, context size, and traversal depth.
 Each limit has a reason, an overflow path, and a count.
 A fixed candidate count must not claim complete historical coverage.
@@ -115,6 +119,16 @@ Source content and remembered requirements do not authorize unrelated work.
 Context depth uses the cost of an error, task scope, user needs, and available time.
 The implemented light, medium, and heavy modes permit different retrieval and review budgets.
 The service records the mode, groups read, omitted content, and failed reads.
+
+For turns that support evidence tools, the [JEV reader](../internal/contextbuilder/jev.go) (`reader:jev`) screens pointers before the secretary opens source originals.
+The reader receives a masked query and candidate summaries. Stable rules and deadlines remain available outside the review.
+With a shared OpenRouter key, the gateway defaults to `typesafe/jev-1.14` through the [OpenRouter Decisions API](memory-service.md#openrouter-decisions).
+To bound the initial context, the secretary validates the selected pointers and opens at most two originals.
+If the review fails, the secretary retains candidate summaries without opening originals.
+
+For ordinary text turns without tool support, the secretary supplies bounded excerpts directly.
+The secretary also skips review when fewer than three dynamic candidates total at most 1,400 characters.
+See [Execution and Evidence](memory-service.md#3-execution-and-evidence) for the shared excerpt budget.
 
 The system can expand evidence into nearby conversation.
 It keeps speaker roles, statement time, source version, and branch identity.
@@ -186,34 +200,86 @@ Reports apply only to their recorded scope.
 
 ## 11 Knowledge Graph, Virtual Repository, and Ontology Governance
 
-The memory core projects directly into a read-only virtual Markdown repository (`/v1/workspace/knowledge/tree`, `/node`, `/export.zip`) and a full-canvas interactive Global Knowledge Graph (`/v1/workspace/knowledge/graph`) without duplicating canonical records.
+The virtual Markdown repository and the knowledge graph read the same memory records.
+Under `/v1/workspace/knowledge`, the repository provides `/tree`, `/node` and `/export.zip`. The graph uses `/graph`.
 
-### Memory Layers and Multimodal Runway
-Migration `065_knowledge_graph_p5_ready.sql` classifies each claim revision into `memory_layer` (`semantic`, `episodic`, or `reference`) and adds `entity_places` (geofence coordinates), `memory_signals` (zero-LLM sensor/location/activity events), and `memory_patterns` (statistical habit candidates).
+### Memory Layers and Graph Edges
 
-### Explicit Hierarchy and Multi-Signal Graph Edges
-Migration `067_ontology_hierarchy_and_curation.sql` adds `entity_relations` (`belongs_to`, `part_of`, `related_to`, `works_on`, `located_in`, `teaches`) and `entity_curation_proposals`.
-`ReadKnowledgeGraph` builds edges across three distinct tiers:
-1. **`hierarchy`**: Explicit parent-child ontology links from `entity_relations` (always preserved in the graph backbone and mirrored as nested children in `/tree` and `/node`).
-2. **`claim`**: Direct single-claim entity co-occurrence.
-3. **`conversation`**: Specificity-weighted co-occurrence across the same `source_contexts.conversation_key`, rescuing people, places, and sub-tasks mentioned in sibling turns of the same conversation from appearing as false orphans.
+Migration `065_knowledge_graph_p5_ready.sql` adds `memory_layer` to each statement revision (`semantic`, `episodic` or `reference`).
+It also adds `entity_places` for coordinates, `memory_signals` for sensor events and `memory_patterns` for habit candidates.
+
+Migration `067_ontology_hierarchy_and_curation.sql` adds `entity_relations` and `entity_curation_proposals`.
+[Graph assembly](../internal/postgres/statestore/knowledge_graph_assemble.go) preserves explicit parent links (`hierarchy`), which also appear in `/tree` and `/node`.
+It links entities that occur in the same statement (`claim`) or in different turns of one conversation (`conversation`).
 
 ### Source-Context Organization and Reversible Curation
-- During background `organize`, each claim batch is enriched with its `sourceTitle` (`source_versions.title`) and sibling `contextEntities` from the same conversation thread, while [organize.txt](../internal/prompts/organize.txt) forbids declaring bare generic deliverable labels (such as `A1`, `Assignment 1`, `Lab 1`, `作业`, `报告`) as top-level projects and wires optional `parent` declarations into `entity_relations`.
-- The hybrid Ontology Curator ([ontology_curator.go](../internal/postgres/statestore/ontology_curator.go), [ontology_ai.go](../internal/workspace/ontology_ai.go), `/v1/workspace/knowledge/audit` & `POST /v1/workspace/knowledge/audit/ai`) pairs a fast 0-token structural scan with an on-demand, single-call production AI deep semantic audit (~3.5K–5.5K tokens through the configured Multi-Model Router, logged in `model_usage`) for optimal quality-to-cost ratio, proposing reversible governance actions:
-  - `split_by_source`: splits mixed generic deliverable tags (e.g. `A1` spanning multiple courses) back into each claim's true parent course/project using conversation titles, claim text, and sibling entities.
-  - `merge`: resolves cross-type exact duplicates (e.g. a project/tool erroneously also extracted as a `person`), migrating `claim_revisions.subject_id`, `claim_mentions` (with normalized role), and `aliases` via `entity_merges`.
-  - `reparent`: establishes parent-child links (`belongs_to`) for single-course deliverables, sub-projects, course staff, and project-to-area ownership.
-  - `retype` and `hide`: corrects misclassified entity types or folds isolated 1-claim clutter out of the graph without deleting any underlying memory.
-- Every applied curation proposal stores a complete JSON rollback snapshot and logs to `action_log`, supporting 1-click Undo (`/v1/workspace/knowledge/proposals/{id}/undo`).
-- **Production AI Semantic Ontology Audit** ([ontology_ai.go](../internal/workspace/ontology_ai.go), [ontology-audit.txt](../internal/prompts/ontology-audit.txt), `POST /v1/workspace/knowledge/audit/ai`): complements the 0-LLM deterministic structural audit with a single compact gateway-tracked LLM call (~18K input tokens) over the top entity taxonomy to uncover semantic `reparent`, `merge`, `retype`, and `hide` proposals, which enter the same reviewable and 1-click reversible proposal queue.
 
+During [organization](../internal/prompts/organize.txt), PCAS supplies each statement's `sourceTitle` and the conversation's `contextEntities`.
+The title and related entities help distinguish deliverables with the same label, such as `A1` in two courses.
+PCAS stores parent links in `entity_relations`.
 
-### Relational Knowledge Graph v2: Property-Graph Weaving, Hard Selectors & Detective Engine (`073`)
-Migration `073_relational_knowledge_graph.sql` upgrades the relational graph layer into an investigative property-graph database backed by PostgreSQL + pgvector, with pure domain logic in [internal/workspace/graphintel](../internal/workspace/graphintel/) and storage adapters in [knowledge_graph_v2.go](../internal/postgres/statestore/knowledge_graph_v2.go) and [graph_intel.go](../internal/postgres/statestore/graph_intel.go):
-- **18-Predicate Bitemporal Property Graph & Epistemic Isolation**: `entity_relations` adds 18 investigative predicates (`belongs_to`, `part_of`, `located_in`, `works_at`, `represents`, `manages`, `teaches`, `collaborates_with`, `knows`, `works_on`, `uses`, `depends_on`, `funds_or_grants`, `produces`, `applies_to`, `causes`, `blocks`, `related_to`), `epistemic_tier` (`fact` | `selector` | `hypothesis`), concise Chinese `label`, `valid_from` / `valid_to`, and `evidence_claim_ids` / `evidence_source_ids` JSONB arrays. Observed facts and hard selectors are rendered solid; detective statistical hypotheses stay isolated as dashed edges until owner confirmation.
-- **First-Class `organization` Entities & Zero-Orphan Topology**: `organization` entities (companies, universities, vendors) are first-class citizens across `/tree`, `/node`, `/graph`, `/subgraph`, `/path`, and `.zip` exports. `SelectBalancedEdges` combines Owner Ego De-biasing, PMI × cross-channel × recency scoring, per-node Top-3 edge protection, and Maximum Spanning Forest bridges so low-frequency contacts never appear as false orphans on the canvas. Louvain community detection and Brandes betweenness centrality are computed on the full owner graph.
-- **Zero-LLM Hard Selector Index**: `entity_selectors` deterministically extracts non-generic corporate email domains, named email addresses, Gmail threads, course codes, and URL hosts to link people, organizations, and projects without LLM calls.
-- **Autonomous AI Graph Weaver (`memory.graph_weave`) & Real-Time Extraction Relations**: `structured-extraction.txt` accepts optional grounded top-level `relations` persisted during extraction, while `memory.graph_weave` (20 calls/hr, watermarked in `graph_weaver_state`, [graph-weave.txt](../internal/prompts/graph-weave.txt)) incrementally weaves entity neighborhoods via `modelcall.Gateway` (`purpose='graph_weave'`). Owners can also trigger on-demand weaving via `POST /v1/workspace/knowledge/weave`.
-- **Two-Stage Criminological/Behavioral Detective (`memory.graph_detective`)**: Stage 1 mines 6 statistically guarded candidate classes with zero LLM calls (`say_do_gap`, `silence_cliff`, `semantic_bridge` via pgvector centroids ≥ 0.78 across ≥ 3 hops, `temporal_resonance` via one-tailed Fisher exact test + Benjamini-Hochberg FDR + ≥ 3 independent ISO weeks + counterexamples, `structural_hub`, and `conflict_double_bind`). Stage 2 runs an AI falsifier ([graph-detective.txt](../internal/prompts/graph-detective.txt), `purpose='graph_detective'`, 4 calls/hr) that rejects coincidences and attaches raw evidence timelines. Owner feedback (`POST /v1/workspace/knowledge/insights/{id}/feedback`) promotes confirmed hypotheses to solid facts or permanently suppresses dismissed `dedupe_key` patterns.
-- **Investigation Canvas & Specialist Graph Tool**: The frontend upgrades [GlobalKnowledgeGraph.tsx](../web/src/components/GlobalKnowledgeGraph.tsx) with 1–2 hop full-DB Investigation Board expansion (`/subgraph`), Hidden Path + pgvector Semantic Bridge lookup (`/path`), clickable Edge Evidence Sheet ([GraphEdgeSheet.tsx](../web/src/components/GraphEdgeSheet.tsx)), Detective Insights & AI Weaver Drawer ([GraphInsightsDrawer.tsx](../web/src/components/GraphInsightsDrawer.tsx)), ego de-biasing toggle, and temporal evolution scrubber. Secretary and Deputy also gain the read-only `archivist_investigate_graph` specialist tool.
+The [ontology curator](../internal/postgres/statestore/ontology_curator.go) checks structure without a model at `GET /v1/workspace/knowledge/audit`.
+For a [semantic audit](../internal/workspace/ontology_ai.go), `POST /v1/workspace/knowledge/audit/ai` requests one model call through the gateway.
+Both audits propose changes for review.
+
+| Proposal | Effect |
+|---|---|
+| `split_by_source` | Assign statements with a shared label to the applicable course or project. |
+| `merge` | Combine duplicate entities and transfer statement references, mentions and aliases. |
+| `reparent` | Set the parent of a deliverable, project or person. |
+| `retype` | Correct the entity type. |
+| `hide` | Remove an entity from the graph view and retain its memory. |
+
+The owner can preview or apply a [batch sweep](memory-service.md#unknown-entity-cleanup) with `POST /v1/workspace/knowledge/audit/unknowns`.
+The curator checks active, visible `unknown` entities for typed twins, which are duplicate records that already have a type.
+It compares names, aliases, type indicators and mention roles.
+It can request model review for unresolved identities.
+With `autoApply`, only unambiguous merges and type changes with at least 90% confidence qualify for automatic application.
+A preview saves no changes.
+
+PCAS saves an undo snapshot for each applied proposal and records the action in `action_log`.
+The curator undoes the latest batch in reverse order. Owners can undo individual proposals at `POST /v1/workspace/knowledge/proposals/{id}/undo`.
+
+### Relational Knowledge Graph v2
+
+Migrations [073](../internal/postgres/migrations/073_relational_knowledge_graph.sql) and [074](../internal/postgres/migrations/074_graph_v2_integrity_and_lifecycle.sql) add typed relations, validity intervals and evidence references.
+The [graph domain](../internal/workspace/graphintel/) distinguishes `fact`, `inferred`, `selector` and `hypothesis` relations.
+The Detective uses `hypothesized_link` to keep hypotheses separate from the 18 other predicates.
+[Graph storage](../internal/postgres/statestore/knowledge_graph_snapshot.go) retains claim and source IDs for evidence.
+
+Graph views and exports include `organization` entities.
+[Edge scoring](../internal/workspace/graphintel/topology_scoring.go) uses pointwise mutual information, channel diversity and recency.
+To keep less frequent contacts visible, `SelectBalancedEdges` protects local links and maximum spanning forest edges.
+PCAS calculates Louvain communities and Brandes betweenness on the owner's graph.
+[Selectors](../internal/workspace/graphintel/selectors.go) link entities through email addresses, domains, Gmail threads, course codes and URL hosts without model calls.
+
+[Extraction](../internal/prompts/structured-extraction.txt) can supply relations with supporting evidence.
+The [Graph Weaver](../internal/workspace/graphintel/weaver.go) (`memory.graph_weave`) infers relations through the model gateway and tracks progress in `graph_weaver_state`.
+Owners can request a scan at `POST /v1/workspace/knowledge/weave`.
+To limit background costs, [stage limits](../internal/app/stagelimits/stagelimits.go) allow 20 Weaver calls and four Detective calls per rolling hour. Excess jobs wait for capacity.
+
+### Graph Detective
+
+The [Detective](../internal/workspace/graphintel/detective_service.go) (`memory.graph_detective`) first identifies candidates without a model.
+It checks six kinds of patterns (`say_do_gap`, `silence_cliff`, `semantic_bridge`, `temporal_resonance`, `structural_hub` and `conflict_double_bind`).
+The [semantic bridge check](../internal/workspace/graphintel/detective_miners_structure.go) compares statement vectors for entities more than two hops apart or in separate components.
+The [temporal check](../internal/workspace/graphintel/detective_miners_temporal.go) tests associations across independent weeks and checks for counterexamples.
+A [model review](../internal/prompts/graph-detective.txt) then checks the evidence for coincidences and counterexamples.
+
+For each [expiry](../internal/workspace/graphintel/detective_expiry.go), the Detective selects at most one specific primary entity and an optional partner.
+It excludes `area` nodes and nodes that represent the owner.
+It ranks evidence from the triggering claim first, then evidence from the same source, followed by related text.
+
+For insights of the same kind, the [duplicate check](../internal/workspace/graphintel/detective_duplicates.go) matches claim IDs first.
+It then matches distinct source IDs among the remaining references.
+Each evidence set must contain at least two references. A match requires at least 60% overlap in the smaller set.
+Within a scan, the Detective keeps the candidate with the highest score.
+
+A manual scan at `POST /v1/workspace/knowledge/detective/run` returns only active insights.
+The [drawer](../web/src/components/GraphInsightsDrawer.tsx) checks each card's state before display.
+PCAS updates an active match in place. Confirmed or dismissed matches prevent new cards.
+See [Detective insights](memory-service.md#detective-insights) for additional expiry and feedback rules.
+
+The [graph view](../web/src/components/GlobalKnowledgeGraph.tsx) supports one-hop and two-hop expansion, path searches, semantic bridges and [edge evidence](../web/src/components/GraphEdgeSheet.tsx).
+Owners can review insights at `POST /v1/workspace/knowledge/insights/{id}/feedback`.
+The secretary and deputy can inspect the graph with the read-only `archivist_investigate_graph` tool.

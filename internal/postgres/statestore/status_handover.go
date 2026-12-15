@@ -38,11 +38,12 @@ type handoverCard struct {
 	Fields []handoverCardField `json:"fields"`
 }
 type HandoverInput struct {
-	Cards        []handoverCard                   `json:"cards"`
-	Memories     []kernel.CardMemory              `json:"memories"`
-	Deadlines    []workspace.LibraryDeadline      `json:"deadlines"`
-	Requirements []workspace.AssistantRequirement `json:"requirements"`
-	InputHash    string                           `json:"inputHash"`
+	Cards           []handoverCard                   `json:"cards"`
+	Memories        []kernel.CardMemory              `json:"memories"`
+	Deadlines       []workspace.LibraryDeadline      `json:"deadlines"`
+	Requirements    []workspace.AssistantRequirement `json:"requirements"`
+	InputHash       string                           `json:"inputHash"`
+	OmittedMemories int                              `json:"omittedMemories,omitempty"`
 }
 
 // EnqueueStatusHandoversTx queues the owners' handovers. handover.Schedule
@@ -170,7 +171,7 @@ func (s *State) handoverInputTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	if err != nil {
 		return out, nil, refs, err
 	}
-	memories, err := handoverCandidatesTx(ctx, tx, scope, ids)
+	candidates, err := handoverCandidatesTx(ctx, tx, scope, ids)
 	if err != nil {
 		return out, nil, refs, err
 	}
@@ -184,6 +185,15 @@ func (s *State) handoverInputTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return out, nil, refs, err
 	}
 	out.Requirements = requirements.Items
+	requiredIDs := make(map[string]bool, len(out.Deadlines)+len(out.Requirements))
+	for _, d := range out.Deadlines {
+		requiredIDs[d.MemoryID] = true
+	}
+	for _, r := range out.Requirements {
+		requiredIDs[r.MemoryID] = true
+	}
+	memories := handover.SelectCandidates(candidates, requiredIDs, 0)
+	out.OmittedMemories = len(candidates) - len(memories)
 	for _, m := range memories {
 		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
 		refs = append(refs, ref)

@@ -329,6 +329,19 @@ Both ignore single ASCII characters. A nonempty query without usable terms retur
 For multiple terms, a match on one term shorter than four bytes needs a second match.
 This limits incidental substring matches while allowing alternative keywords.
 
+[Deep research](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
+It checks up to 24 memories, 12 sources, and 40 inventory headers.
+The dossier includes channel counts, citation aliases, dated headers with promotional flags, up to 16 memories, and up to 10 excerpts.
+The tool alternates between lists and omits entries that exceed the 7,000-byte JSON budget.
+Compare the checked counts with the list lengths to identify omissions.
+Channel counts can use one third of the budget. The tool reports excess channels in `channelsOmitted`.
+With `synthesize=true` and evidence available, the tool requests one specialist report. It returns the dossier if synthesis is unavailable.
+
+[Global handover selection](../internal/currentstate/handover/candidates.go) limits model input to 180 eligible memories by default.
+It always retains pinned memories and evidence for requirements and deadlines, even when these alone exceed the limit.
+Remaining slots favor repeated statements, durable facts, more distinct sources, more mentions, then newer statements, in that order.
+Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
+
 A self-check with a shared prefix reuses the available answer provider from the same execution.
 An explicit auditor provider takes precedence. The journal retains the auditor role.
 

@@ -551,7 +551,7 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	// 1. Multi-query hit offloads bulky archive synthesis to specialist:archivist (no recursive tools).
 	out, tr := sess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"我坐过 AirAsia 去过哪些地方？","queries":["AirAsia","亚航"]}`),
+		Arguments: json.RawMessage(`{"question":"我坐过 AirAsia 去过哪些地方？","queries":["AirAsia","亚航"],"synthesize":true}`),
 	})
 	if tr.Error != "" || tr.Role != "archivist" || tr.Count < 2 {
 		t.Fatalf("unexpected trace: %+v out=%s", tr, out)
@@ -568,7 +568,8 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	if len(sent) != 1 || len(sources) != 1 || len(deps) != 2 {
 		t.Fatalf("expected M* and S* registered back into turn session, got sent=%d sources=%d deps=%d", len(sent), len(sources), len(deps))
 	}
-	if !strings.Contains(out, `"specialist":"司卷"`) || !strings.Contains(out, `"report"`) {
+	var result struct{ Specialist, Report string }
+	if json.Unmarshal([]byte(out), &result) != nil || result.Specialist != "司卷" || result.Report != "司卷会诊结论：订单已发货。" {
 		t.Fatalf("expected structured deep research report JSON, got %s", out)
 	}
 
@@ -583,7 +584,7 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	})
 	_, emptyTr := emptySess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"A2A","queries":["A2A"]}`),
+		Arguments: json.RawMessage(`{"question":"A2A","queries":["A2A"],"synthesize":true}`),
 	})
 	if emptyTr.Count != 0 || len(prepared) != 1 {
 		t.Fatalf("expected 0-hit deep research to skip specialist LLM call, got count=%d calls=%d", emptyTr.Count, len(prepared))
@@ -843,7 +844,7 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	})
 	_, drTr := sess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"亚航行程","queries":["AirAsia"],"reason":"跨多封邮件汇总全部亚航航段"}`),
+		Arguments: json.RawMessage(`{"question":"亚航行程","queries":["AirAsia"],"synthesize":true,"reason":"跨多封邮件汇总全部亚航航段"}`),
 	})
 	if drTr.Error != "" || drTr.Reason != "跨多封邮件汇总全部亚航航段" {
 		t.Fatalf("unexpected deep research trace: %+v", drTr)

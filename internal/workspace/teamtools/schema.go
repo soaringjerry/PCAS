@@ -295,7 +295,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		defs = append(defs,
 			ai.ToolDef{
 				Name:        "archivist_deep_research",
-				Description: "【司卷·档案官深度研判（强烈推荐用于多邮件/历史行程/完整时间线查询）】一次并发检索记忆库与原始邮件全文，并将查到的原件交给司卷团队的后台模型做交叉核对与精炼总结，自动注册可点击的 M*/S* 依据编号。遇到需要翻看多条历史记录或跨多封邮件汇总的问题（如历史航班、全部订单、完整经过），优先一步调用本工具，避免在前台多轮零散搜。",
+				Description: "【司卷·档案官深度查证】跨多份邮件、历史行程或完整时间线查询时优先调用。一次检索记忆和原件，默认直接返回渠道统计、含疑似促销标记的目录、记忆和原文片段，可按 M*/S* 编号回查。",
 				Parameters: withReasonParam(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -312,6 +312,11 @@ func (s *Session) Tools() []ai.ToolDef {
 							"type":        "string",
 							"description": "可选：限定记忆分组编号（如 G3）或分组名称。",
 						},
+						"synthesize": map[string]any{
+							"type":        "boolean",
+							"default":     false,
+							"description": "可选：仅在需要司卷另调后台模型交叉研判并撰写报告时设为 true（额外耗时）。",
+						},
 						"include_sources": map[string]any{
 							"type":        "boolean",
 							"description": "可选：是否同时全文搜索原始邮件与文档（默认 true）。",
@@ -322,7 +327,7 @@ func (s *Session) Tools() []ai.ToolDef {
 						},
 					},
 					"required": []string{"question", "queries"},
-				}, "涉及多封历史邮件与截图，请司卷子模型交叉汇总"),
+				}, "盘点多封历史邮件与截图，核对行程及订单号"),
 			},
 			ai.ToolDef{
 				Name:        "consult_specialist",

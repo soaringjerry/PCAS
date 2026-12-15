@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,12 +29,8 @@ type retrievedSource struct {
 	matched string
 }
 
-// execArchivistDeepResearch performs broad local memory + full-text source
-// retrieval across multiple keywords, registers all M*/S* citations into the
-// turn session, and offloads bulky evidence reading & synthesis to the
-// archivist role's configured model (e.g. BackgroundProvider / ChatGPT
-// subscription) via modelcall.Gateway so the front-door Secretary stays fast
-// and avoids repeating large raw payloads across multiple paid turns.
+// execArchivistDeepResearch registers the evidence for this turn and returns
+// a dossier unless the caller explicitly requests specialist synthesis.
 func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
 	var args struct {
 		Question       string   `json:"question"`
@@ -40,7 +38,7 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 		Group          string   `json:"group"`
 		IncludeSources *bool    `json:"include_sources"`
 		IncludeRetired bool     `json:"include_retired"`
-		Reason         string   `json:"reason"`
+		Synthesize     bool     `json:"synthesize"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
 
@@ -69,18 +67,6 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 
 	memories, sources, scanHeaders, channelCounts, totalScanned, groupName := s.collectDeepResearchArchive(ctx, queries, args.Group, includeSources, args.IncludeRetired)
 	totalHits := len(memories) + len(sources) + len(scanHeaders)
-	if totalHits == 0 {
-		trace.Count = 0
-		trace.Summary = "司卷深查档案未命中（0 条）"
-		return marshalToolJSON(map[string]any{
-			"specialist":      "司卷",
-			"memoriesChecked": 0,
-			"sourcesChecked":  0,
-			"citations":       []string{},
-			"note":            "按当前关键词未检索到相关记忆或原始资料；请检查是否与上轮话题存在语音同音/拼写差异，或换用不同关键词，或简短向用户确认。",
-		}), trace
-	}
-
 	citations := make([]string, 0, len(memories)+len(sources)+len(scanHeaders))
 	seenCite := map[string]bool{}
 	addCite := func(a string) {
@@ -99,53 +85,116 @@ func (s *Session) execArchivistDeepResearch(ctx context.Context, rawArgs json.Ra
 		addCite(sh.alias)
 	}
 
-	// Offload bulky evidence reading & synthesis to the archivist specialist model.
-	if report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, reason, groupName, memories, sources, scanHeaders, channelCounts, totalScanned); ok {
-		trace.Count = totalHits
-		trace.Summary = fmt.Sprintf("%s(%s)深查 %d 条记忆·%d 份原件（全库盘点 %d 份）并完成研判", displayName, modelName, len(memories), len(sources), max(totalScanned, len(sources)))
-		return marshalToolJSON(map[string]any{
-			"notice":          untrustedDataNotice,
-			"specialist":      displayName,
-			"roleKey":         "archivist",
-			"model":           modelName,
-			"memoriesChecked": len(memories),
-			"sourcesChecked":  len(sources),
-			"totalScanned":    max(totalScanned, len(sources)),
-			"channelCoverage": channelCounts,
-			"citations":       citations,
-			"report":          clipRunes(report, 2200),
-		}), trace
-	}
-
-	// Graceful fallback if no specialist gateway/budget is available: return compact retrieved snippets directly.
-	memItems := make([]map[string]any, 0, min(len(memories), 10))
-	for _, rm := range memories[:min(len(memories), 10)] {
-		memItems = append(memItems, map[string]any{
-			"ref":         rm.alias,
-			"text":        clipRunes(rm.mem.Text+contextbuilder.MemorySuffix(rm.mem, s.cfg.Location), 220),
-			"sourceTitle": memorySourceLabel(rm.mem),
-		})
-	}
-	srcItems := make([]map[string]any, 0, min(len(sources), 5))
-	for _, rs := range sources[:min(len(sources), 5)] {
-		excerpt, _ := formatSourceBody(rs.src.Body, rs.matched, 400)
-		srcItems = append(srcItems, map[string]any{
-			"ref":     rs.alias,
-			"title":   rs.src.Title,
-			"excerpt": excerpt,
-		})
-	}
 	trace.Count = totalHits
 	trace.Summary = fmt.Sprintf("司卷检索 %d 条记忆·%d 份原件", len(memories), len(sources))
-	return marshalToolJSON(map[string]any{
+	result := map[string]any{
 		"notice":          untrustedDataNotice,
 		"specialist":      "司卷",
 		"memoriesChecked": len(memories),
 		"sourcesChecked":  len(sources),
+		"headersChecked":  len(scanHeaders),
+		"totalScanned":    max(totalScanned, len(sources)),
+		"channelCoverage": channelCounts,
 		"citations":       citations,
-		"memories":        memItems,
-		"sources":         srcItems,
-	}), trace
+	}
+	// A connector can be user-defined. Leave room for evidence even when
+	// the scan spans an unusually large number of distinct connectors.
+	if coverage, _ := json.Marshal(channelCounts); len(coverage) > MaxToolOutputBytes/3 {
+		shown := map[string]int{}
+		remaining := MaxToolOutputBytes/3 - 2
+		for _, name := range slices.Sorted(maps.Keys(channelCounts)) {
+			entry, _ := json.Marshal(map[string]int{name: channelCounts[name]})
+			if len(entry) > remaining {
+				continue
+			}
+			shown[name] = channelCounts[name]
+			remaining -= len(entry)
+		}
+		result["channelCoverage"] = shown
+		result["channelsOmitted"] = len(channelCounts) - len(shown)
+	}
+	if totalHits == 0 {
+		trace.Summary = "司卷深查档案未命中（0 条）"
+		result["note"] = "按当前关键词未检索到相关记忆或原始资料；请检查是否与上轮话题存在语音同音/拼写差异，或换用不同关键词，或简短向用户确认。"
+	} else if args.Synthesize {
+		report, modelName, displayName, ok := s.synthesizeWithArchivistModel(ctx, question, reason, groupName, memories, sources, scanHeaders, channelCounts, totalScanned)
+		if ok {
+			trace.Summary = fmt.Sprintf("%s(%s)深查 %d 条记忆·%d 份原件（全库盘点 %d 份）并完成研判", displayName, modelName, len(memories), len(sources), max(totalScanned, len(sources)))
+			result["specialist"] = clipRunes(displayName, 80)
+			result["roleKey"] = "archivist"
+			result["model"] = clipRunes(modelName, 120)
+			for limit := 2200; limit > 0; limit /= 2 {
+				result["report"] = clipRunes(report, limit)
+				if b, err := json.Marshal(result); err == nil && len(b) <= MaxToolOutputBytes {
+					return string(b), trace
+				}
+			}
+			delete(result, "report")
+		}
+	}
+	return s.researchDossier(result, memories, sources, scanHeaders), trace
+}
+
+// Interleave the three evidence lists so a long inventory cannot displace
+// all excerpts. Charge complete JSON entries, including escaping and commas.
+func (s *Session) researchDossier(result map[string]any, memories []retrievedMemory, sources []retrievedSource, headers []scannedHeader) string {
+	inventory, memItems, srcItems := []json.RawMessage{}, []json.RawMessage{}, []json.RawMessage{}
+	result["inventoryHeaders"] = &inventory
+	result["memories"] = &memItems
+	result["sources"] = &srcItems
+	base, _ := json.Marshal(result)
+	remaining := MaxToolOutputBytes - len(base)
+	add := func(list *[]json.RawMessage, item map[string]any) {
+		b, _ := json.Marshal(item)
+		size := len(b)
+		if len(*list) > 0 {
+			size++
+		}
+		if size <= remaining {
+			*list = append(*list, b)
+			remaining -= size
+		}
+	}
+	memories = memories[:min(len(memories), 16)]
+	sources = sources[:min(len(sources), 10)]
+	for i := range max(len(headers), len(memories), len(sources)) {
+		if remaining < 32 {
+			break // Even the smallest entry needs a ref and field names.
+		}
+		if i < len(headers) {
+			h := headers[i]
+			at := h.src.RecordedAt
+			if h.src.ExpressedAt != nil {
+				at = *h.src.ExpressedAt
+			}
+			snippet, _ := formatSourceBody(h.src.Body, h.matched, 100)
+			add(&inventory, map[string]any{
+				"ref": h.alias, "channel": connectorDisplayName(h.src.Connector),
+				"date": s.formatDate(at), "likelyPromo": h.likelyPromo,
+				"title": clipRunes(h.src.Title, 60), "snippet": snippet,
+			})
+		}
+		if i < len(memories) {
+			m := memories[i]
+			add(&memItems, map[string]any{
+				"ref": m.alias, "trust": m.mem.Trust,
+				"text":        clipRunes(m.mem.Text+contextbuilder.MemorySuffix(m.mem, s.cfg.Location), 220),
+				"sourceTitle": clipRunes(memorySourceLabel(m.mem), 60),
+			})
+		}
+		if i < len(sources) {
+			src := sources[i]
+			excerpt, _ := formatSourceBody(src.src.Body, src.matched, 400)
+			add(&srcItems, map[string]any{
+				"ref": src.alias, "title": clipRunes(src.src.Title, 80), "excerpt": excerpt,
+			})
+		}
+	}
+	b, err := json.Marshal(result)
+	if err != nil || len(b) > MaxToolOutputBytes {
+		return `{"error":"dossier_metadata_too_large"}`
+	}
+	return string(b)
 }
 
 func dedupeQueries(raw []string, fallback string, maxCount int) []string {
@@ -185,8 +234,8 @@ type scannedHeader struct {
 func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []string, rawGroup string, includeSources, includeRetired bool) ([]retrievedMemory, []retrievedSource, []scannedHeader, map[string]int, int, string) {
 	const (
 		maxMemories = 24
-		maxSources  = 10
-		maxHeaders  = 32
+		maxSources  = 12
+		maxHeaders  = 40
 	)
 	seenMem := map[string]bool{}
 	memories := make([]retrievedMemory, 0, maxMemories)
@@ -255,7 +304,7 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 	}
 
 	// Run one combined high-breadth inventory scan across all query keywords to get
-	// exact per-channel coverage counts and up to 32 deduped headers (separating promo noise).
+	// exact per-channel coverage counts and up to 40 deduped headers (separating promo noise).
 	if includeSources && len(queries) > 0 {
 		combinedQ, channel := NormalizeSourceSearchQuery(strings.Join(queries, " "), "")
 		complete = complete && channel == ""
@@ -263,7 +312,7 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 			complete = complete && scanRes.TotalMatched == 0
 			totalScanned = scanRes.TotalMatched
 			for conn, cnt := range scanRes.ByConnector {
-				channelCounts[connectorDisplayName(conn)] = cnt
+				channelCounts[connectorDisplayName(conn)] += cnt
 			}
 			for _, hit := range scanRes.Items {
 				addHeader(hit.SourceDetail, combinedQ)

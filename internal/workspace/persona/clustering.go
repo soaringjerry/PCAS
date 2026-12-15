@@ -136,10 +136,14 @@ func cluster(rs []ObservationRecord, fs []features, loc *time.Location, limit in
 			result = append(result, TopicCluster{fs[g[0]].polarity, labels(rs, fs, g), g, len(days), pinned})
 		}
 	}
-	slices.SortFunc(result, func(a, b TopicCluster) int {
-		return cmp.Or(cmp.Compare(len(b.Indices), len(a.Indices)), order(a.Indices[0], b.Indices[0]))
-	})
+	sortTopics(rs, result)
 	return result
+}
+
+func sortTopics(rs []ObservationRecord, topics []TopicCluster) {
+	slices.SortFunc(topics, func(a, b TopicCluster) int {
+		return cmp.Or(cmp.Compare(len(b.Indices), len(a.Indices)), compareRef(rs[a.Indices[0]].Ref, rs[b.Indices[0]].Ref))
+	})
 }
 
 // Fit on a deterministic stratified sample in reference order. This bounds

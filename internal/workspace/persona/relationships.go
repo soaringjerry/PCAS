@@ -27,17 +27,21 @@ func social(r *ObservationRecord) bool {
 	switch r.Category {
 	case "other_person", "relationship", "social", "social_rule":
 		return true
-	case "rule":
-		if containsAny(strings.ToLower(r.Text), "朋友", "别人", "同事", "伴侣", "关系", "交往", "沟通", "friend", "partner", "people", "colleague") {
-			return true
-		}
-		for _, e := range r.Entities {
-			if e.Kind == "person" {
-				return true
-			}
+	case "rule", "opinion", "taste", "identity":
+	default:
+		if r.Nature != "preference" {
+			return false
 		}
 	}
-	return false
+	for _, e := range r.Entities {
+		if e.Kind == "person" {
+			return true
+		}
+	}
+	text := strings.ToLower(r.Title + " " + r.Text)
+	return containsAny(text, "对方", "朋友", "别人", "同事", "伴侣", "恋人", "对象", "合作", "关系", "交往", "沟通", "交流", "边界", "人品", "性格",
+		"friend", "partner", "people", "colleague", "relationship", "boundary") ||
+		strings.Contains(text, "喜欢") && strings.Contains(text, "的人")
 }
 
 type gravity struct {

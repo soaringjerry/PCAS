@@ -1,6 +1,7 @@
 package persona
 
 import (
+	"cmp"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -98,16 +99,31 @@ func fields(max int, values ...string) bool {
 	return true
 }
 
-// ParseMirrorOutput accepts one complete grounded mirror or returns no
-// result and no dependencies. Dependencies preserve first citation order.
+// ParseMirrorOutput drops unsupported list items. A facet must be empty
+// or grounded. Dependencies preserve first citation order.
 func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaMirror, []memory.Ref, bool) {
 	var m PersonaMirror
-	if len(raw) > 128*1024 || !utf8.ValidString(raw) || !json.Valid([]byte(raw)) || !unambiguous(json.NewDecoder(strings.NewReader(raw)), 0) {
+	if len(raw) > 128*1024 || !utf8.ValidString(raw) {
+		return PersonaMirror{}, nil, false
+	}
+	raw = strings.TrimSpace(raw)
+	if body, ok := strings.CutPrefix(raw, "```"); ok {
+		body, ok = strings.CutSuffix(body, "```")
+		if !ok {
+			return PersonaMirror{}, nil, false
+		}
+		raw = strings.TrimSpace(body)
+		if len(raw) >= 4 && strings.EqualFold(raw[:4], "json") {
+			raw = strings.TrimSpace(raw[4:])
+		}
+	}
+	if !json.Valid([]byte(raw)) || !unambiguous(json.NewDecoder(strings.NewReader(raw)), 0) {
 		return PersonaMirror{}, nil, false
 	}
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&m) != nil || !bounded(m.Headline, 240) || len(m.CoreMotifs) < 1 || len(m.CoreMotifs) > 10 || len(m.StatedVsRevealed) < 1 || len(m.StatedVsRevealed) > 10 || len(m.WorkingAdviceForTeam) < 3 || len(m.WorkingAdviceForTeam) > 5 || !fields(240, m.WorkingAdviceForTeam...) {
+	if d.Decode(&m) != nil || !bounded(m.Headline, 240) ||
+		len(m.WorkingAdviceForTeam) < 1 || len(m.WorkingAdviceForTeam) > 6 || !fields(240, m.WorkingAdviceForTeam...) {
 		return PersonaMirror{}, nil, false
 	}
 
@@ -119,6 +135,7 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 		}
 		kept := (*ids)[:0]
 		for _, id := range *ids {
+			id = strings.ToUpper(strings.Trim(strings.TrimSpace(id), "[]"))
 			r, ok := validAliases[id]
 			if !ok || !eligible(r) || slices.Contains(kept, id) {
 				continue
@@ -132,28 +149,56 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 		*ids = kept
 		return len(kept) > 0
 	}
-	for i := range m.CoreMotifs {
-		x := &m.CoreMotifs[i]
-		if !bounded(x.Title, 100) || !bounded(x.Insight, 600) || !ground(&x.Evidence) {
+	motifs := make([]MirrorInsight, 0, min(len(m.CoreMotifs), 10))
+	for _, x := range m.CoreMotifs {
+		if !ground(&x.Evidence) {
+			continue
+		}
+		if !bounded(x.Title, 100) || !bounded(x.Insight, 600) {
 			return PersonaMirror{}, nil, false
 		}
+		motifs = append(motifs, x)
 	}
-	f := &m.PersonaVsCore
-	if !fields(600, f.PublicMask, f.InnerCore, f.ProtectiveLogic) || !ground(&f.Evidence) {
+	m.CoreMotifs = motifs
+	if len(motifs) < 1 || len(motifs) > 10 {
 		return PersonaMirror{}, nil, false
 	}
-	for i := range m.StatedVsRevealed {
-		x := &m.StatedVsRevealed[i]
-		if x.Kind != "implicit_love" && x.Kind != "resistance_gap" || !bounded(x.Title, 100) || !fields(600, x.StatedSide, x.RevealedSide, x.PsychologicalRead) || !ground(&x.Evidence) {
+	validFacet := func(ids *[]string, prose ...string) bool {
+		if len(*ids) == 0 {
+			return cmp.Or(prose...) == ""
+		}
+		return fields(600, prose...) && ground(ids)
+	}
+	f := &m.PersonaVsCore
+	if !validFacet(&f.Evidence, f.PublicMask, f.InnerCore, f.ProtectiveLogic) {
+		return PersonaMirror{}, nil, false
+	}
+	contrasts := make([]ContrastInsight, 0, min(len(m.StatedVsRevealed), 10))
+	for _, x := range m.StatedVsRevealed {
+		if !ground(&x.Evidence) {
+			continue
+		}
+		if x.Kind != "implicit_love" && x.Kind != "resistance_gap" ||
+			!bounded(x.Title, 100) || !fields(600, x.StatedSide, x.RevealedSide, x.PsychologicalRead) {
 			return PersonaMirror{}, nil, false
 		}
+		contrasts = append(contrasts, x)
+	}
+	m.StatedVsRevealed = contrasts
+	if len(contrasts) > 10 {
+		return PersonaMirror{}, nil, false
 	}
 	r := &m.RelationalGravity
-	if !fields(600, r.StatedIdeal, r.ActualAttraction, r.BoundaryRules, r.KeyPeoplePatterns) || !ground(&r.Evidence) {
+	if !validFacet(&r.Evidence, r.StatedIdeal, r.ActualAttraction, r.BoundaryRules, r.KeyPeoplePatterns) {
 		return PersonaMirror{}, nil, false
 	}
 	a := &m.RecentArc
-	if a.Rising == nil || a.Cooling == nil || len(a.Rising) > 10 || len(a.Cooling) > 10 || !fields(120, a.Rising...) || !fields(120, a.Cooling...) || !bounded(a.CurrentMoodAndMomentum, 600) || !ground(&a.Evidence) {
+	if len(a.Evidence) == 0 {
+		if len(a.Rising) > 0 || len(a.Cooling) > 0 || a.CurrentMoodAndMomentum != "" {
+			return PersonaMirror{}, nil, false
+		}
+	} else if a.Rising == nil || a.Cooling == nil || len(a.Rising) > 10 || len(a.Cooling) > 10 ||
+		!fields(120, a.Rising...) || !fields(120, a.Cooling...) || !bounded(a.CurrentMoodAndMomentum, 600) || !ground(&a.Evidence) {
 		return PersonaMirror{}, nil, false
 	}
 	return m, used, true

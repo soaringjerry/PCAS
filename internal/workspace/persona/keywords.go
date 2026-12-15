@@ -16,8 +16,24 @@ type features struct {
 	polarity Polarity
 }
 
+// Remove connector phrases before SearchTokens splits them into CJK bigrams.
+var connectorBoilerplate = strings.NewReplacer(
+	"点赞", " ", "收藏", " ", "公开推文", " ", "推文", " ", "转推", " ",
+	"原作者", " ", "发布时间", " ", "关联原帖", " ", "媒体", " ",
+)
+
 func keywords(title, text string) []string {
-	tokens := memory.SearchTokens(clip(title, 80) + " " + clip(text, 160))
+	if strings.HasPrefix(title, "X ") {
+		if header, body, ok := strings.Cut(title, "): "); ok && strings.Contains(header, "(@") {
+			title = body
+		}
+	}
+	if strings.HasPrefix(text, "【X ") {
+		if header, body, ok := strings.Cut(text, "】"); ok && strings.Contains(header, "原作者 @") {
+			text = body
+		}
+	}
+	tokens := memory.SearchTokens(connectorBoilerplate.Replace(clip(title, 80) + " " + clip(text, 160)))
 	out := make([]string, 0, min(16, len(tokens)*2))
 	prev := ""
 	for _, w := range tokens {
@@ -26,7 +42,8 @@ func keywords(title, text string) []string {
 			continue
 		}
 		switch w {
-		case "the", "and", "or", "for", "in", "at", "is", "to", "of", "an", "on", "it", "are", "my", "not", "like", "love", "prefer", "enjoy", "hate", "avoid", "want", "plan", "dislike", "喜欢", "讨厌", "偏好", "热爱", "计划", "决定", "我想", "我爱", "我的", "我喜", "我讨", "我不", "一个", "这个", "的是", "今天", "打算", "准备":
+		case "http", "https", "www", "com", "org", "net", "status",
+			"the", "and", "or", "for", "in", "at", "is", "to", "of", "an", "on", "it", "are", "my", "not", "like", "love", "prefer", "enjoy", "hate", "avoid", "want", "plan", "dislike", "喜欢", "讨厌", "偏好", "热爱", "计划", "决定", "我想", "我爱", "我的", "我喜", "我讨", "我不", "一个", "这个", "的是", "今天", "打算", "准备":
 			prev = ""
 			continue
 		}
@@ -115,6 +132,18 @@ func affinity(a, b *features) float32 {
 }
 
 func labels(records []ObservationRecord, fs []features, indices []int) []string {
+	top := topKeywords(keywordCounts(records, fs, indices))
+	if len(top) == 0 {
+		r := &records[indices[0]]
+		if r.Connector == "x" {
+			return []string{cmp.Or(r.SubKind, modality(r.Modality))}
+		}
+		top = append(top, clip(cmp.Or(r.Title, r.Text, r.SubKind, modality(r.Modality)), 24))
+	}
+	return top
+}
+
+func keywordCounts(records []ObservationRecord, fs []features, indices []int) map[string]int {
 	counts := map[string]int{}
 	for _, i := range indices {
 		for _, s := range fs[i].words {
@@ -126,6 +155,10 @@ func labels(records []ObservationRecord, fs []features, indices []int) []string 
 			}
 		}
 	}
+	return counts
+}
+
+func topKeywords(counts map[string]int) []string {
 	top := make([]string, 0, 5)
 	for s, n := range counts {
 		pos := 0
@@ -136,10 +169,6 @@ func labels(records []ObservationRecord, fs []features, indices []int) []string 
 			top = slices.Insert(top, pos, s)
 			top = top[:min(len(top), 4)]
 		}
-	}
-	if len(top) == 0 {
-		r := &records[indices[0]]
-		top = append(top, clip(cmp.Or(r.Title, r.Text, r.SubKind, modality(r.Modality)), 24))
 	}
 	return top
 }

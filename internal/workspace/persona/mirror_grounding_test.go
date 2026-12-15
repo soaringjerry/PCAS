@@ -42,7 +42,57 @@ func TestMirrorStripsUnknownAliasesAndDeduplicatesVersions(t *testing.T) {
 	}
 }
 
-func TestMirrorRejectsEachUngroundedSectionAndAmbiguousJSON(t *testing.T) {
+func TestMirrorAcceptsFencedJSONAndNormalizesAliasesBeforeDeduplication(t *testing.T) {
+	m := groundedMirror()
+	m.CoreMotifs[0].Evidence = []string{" [e1] ", "e1", "E1"}
+	m.PersonaVsCore.Evidence = []string{"e2"}
+	m.StatedVsRevealed[0].Evidence = []string{"[E3]"}
+	raw := mirrorJSON(t, m)
+	aliases := map[string]memory.Ref{"E1": ref(1), "E2": ref(2), "E3": ref(3)}
+	for _, lang := range []string{"json", "JSON", ""} {
+		got, used, ok := ParseMirrorOutput("  ```"+lang+"\r\n"+raw+"\n```  ", aliases)
+		if !ok || !slices.Equal(used, []memory.Ref{ref(1), ref(2), ref(3)}) ||
+			!slices.Equal(got.CoreMotifs[0].Evidence, []string{"E1"}) || !slices.Equal(got.PersonaVsCore.Evidence, []string{"E2"}) ||
+			!slices.Equal(got.StatedVsRevealed[0].Evidence, []string{"E3"}) {
+			t.Fatal(got, used, ok)
+		}
+	}
+}
+
+func TestSparseMirrorKeepsOnlyGroundedItems(t *testing.T) {
+	m := groundedMirror()
+	m.PersonaVsCore = DualFacetInsight{Evidence: []string{}}
+	m.RelationalGravity = RelationalInsight{Evidence: []string{}}
+	m.RecentArc = RecentArcInsight{Rising: []string{}, Cooling: []string{}, Evidence: []string{}}
+	m.CoreMotifs = append([]MirrorInsight{{"unsupported", "extra", []string{"E4"}}}, m.CoreMotifs...)
+	m.WorkingAdviceForTeam = m.WorkingAdviceForTeam[:1]
+	aliases := map[string]memory.Ref{"E1": ref(1), "E4": {ID: "unversioned", Kind: memory.SourceKind}}
+	for _, contrasts := range [][]ContrastInsight{m.StatedVsRevealed, {}} {
+		m.StatedVsRevealed = contrasts
+		got, used, ok := ParseMirrorOutput(mirrorJSON(t, m), aliases)
+		if !ok || len(got.CoreMotifs) != 1 || got.CoreMotifs[0].Title != "创作" || len(got.StatedVsRevealed) != 0 ||
+			!slices.Equal(used, []memory.Ref{ref(1)}) {
+			t.Fatal(got, used, ok)
+		}
+	}
+}
+
+func TestMirrorLimitsApplyToSurvivingContrastsAndAdvice(t *testing.T) {
+	m := groundedMirror()
+	m.WorkingAdviceForTeam = append(m.WorkingAdviceForTeam, "four", "five", "six")
+	m.StatedVsRevealed = append([]ContrastInsight{{Evidence: []string{}}}, slices.Repeat(m.StatedVsRevealed, 10)...)
+	aliases := map[string]memory.Ref{"E1": ref(1), "E2": ref(2), "E3": ref(3)}
+	got, _, ok := ParseMirrorOutput(mirrorJSON(t, m), aliases)
+	if !ok || len(got.StatedVsRevealed) != 10 || len(got.WorkingAdviceForTeam) != 6 {
+		t.Fatal(got, ok)
+	}
+	m.StatedVsRevealed[0] = m.StatedVsRevealed[1]
+	if _, _, ok := ParseMirrorOutput(mirrorJSON(t, m), aliases); ok {
+		t.Fatal("accepted eleven grounded contrasts")
+	}
+}
+
+func TestMirrorRejectsUngroundedProseAndAmbiguousJSON(t *testing.T) {
 	aliases := map[string]memory.Ref{"E1": ref(1), "E2": ref(2), "E3": ref(3), "E4": {ID: "unversioned", Kind: memory.SourceKind}}
 	reject := func(raw string) {
 		t.Helper()
@@ -51,22 +101,39 @@ func TestMirrorRejectsEachUngroundedSectionAndAmbiguousJSON(t *testing.T) {
 		}
 	}
 	for _, edit := range []func(*PersonaMirror){
-		func(m *PersonaMirror) {
-			m.CoreMotifs = append(m.CoreMotifs, MirrorInsight{"unsupported", "extra", []string{"E4"}})
-		},
+		func(m *PersonaMirror) { m.CoreMotifs[0].Evidence = []string{"E4"} },
 		func(m *PersonaMirror) { m.PersonaVsCore.Evidence = []string{"E888"} },
-		func(m *PersonaMirror) { m.StatedVsRevealed[0].Evidence = []string{} },
+		func(m *PersonaMirror) {
+			m.PersonaVsCore = DualFacetInsight{InnerCore: "unsupported", Evidence: []string{}}
+		},
 		func(m *PersonaMirror) { m.StatedVsRevealed[0].Kind = "unknown" },
 		func(m *PersonaMirror) { m.RelationalGravity.Evidence = nil },
+		func(m *PersonaMirror) {
+			m.RelationalGravity = RelationalInsight{BoundaryRules: "unsupported", Evidence: []string{}}
+		},
 		func(m *PersonaMirror) { m.RecentArc.Evidence = []string{"other"} },
+		func(m *PersonaMirror) {
+			m.RecentArc = RecentArcInsight{[]string{"unsupported"}, []string{}, "", []string{}}
+		},
+		func(m *PersonaMirror) {
+			m.RecentArc = RecentArcInsight{[]string{}, []string{"unsupported"}, "", []string{}}
+		},
+		func(m *PersonaMirror) {
+			m.RecentArc = RecentArcInsight{[]string{}, []string{}, "unsupported", []string{}}
+		},
 		func(m *PersonaMirror) { m.Headline = strings.Repeat("雪", 241) },
-		func(m *PersonaMirror) { m.WorkingAdviceForTeam = m.WorkingAdviceForTeam[:2] },
+		func(m *PersonaMirror) { m.Headline = " " },
+		func(m *PersonaMirror) { m.WorkingAdviceForTeam = []string{} },
+		func(m *PersonaMirror) { m.WorkingAdviceForTeam = append(m.WorkingAdviceForTeam, "4", "5", "6", "7") },
 	} {
 		m := groundedMirror()
 		edit(&m)
 		reject(mirrorJSON(t, m))
 	}
 	raw := mirrorJSON(t, groundedMirror())
+	reject("```json\n" + raw)
+	reject("```json\n" + raw + " {}\n```")
+	reject("```json\n" + raw + "\n``` extra")
 	for _, s := range []string{raw + " {}", raw[:len(raw)-1], "{\"headline\":\"conflict\"," + raw[1:], "{\"other\":1," + raw[1:], "null"} {
 		reject(s)
 	}

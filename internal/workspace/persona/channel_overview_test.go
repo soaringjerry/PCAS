@@ -140,17 +140,81 @@ func TestConcentratedStreamPreservesCountsAndTrends(t *testing.T) {
 		}
 	}
 	out := BuildChannelOverview(rs, OverviewOptions{})
-	if len(out.Clusters) < 6 || len(out.Clusters) > 8 {
+	if len(out.Clusters) != 2 || out.Clusters[0].Label == out.Clusters[1].Label {
 		t.Fatal(out)
 	}
 	var total int
 	for _, c := range out.Clusters {
-		if c.Trend != map[string]string{"jazz": "rising", "opera": "cooling"}[c.Label] || len(c.Samples) < 2 {
+		if c.Count != 60 || c.Trend != map[string]string{"jazz": "rising", "opera": "cooling"}[c.Label] || len(c.Samples) < 2 {
 			t.Fatal(c)
 		}
 		total += c.Count
 	}
 	if total != len(rs) {
 		t.Fatal(total)
+	}
+}
+
+func TestXOverviewOmitsConnectorAndURLBoilerplate(t *testing.T) {
+	rs := []ObservationRecord{{
+		Ref: ref(1), Connector: "x", Title: "X 点赞 (@handle): 爵士钢琴",
+		Text: "【X 点赞 · 原作者 @handle】\n发布时间：2026-12-15\n爵士钢琴\nhttps://x.com/i/status/12345",
+	}}
+	out := BuildChannelOverview(rs, OverviewOptions{})
+	if len(out.Clusters) != 1 || !slices.Equal(out.Clusters[0].Keywords, []string{"士钢", "爵士", "钢琴"}) {
+		t.Fatal(out.Clusters)
+	}
+	if got := keywords("点赞 收藏 推文 转推 公开推文 原作者 发布时间 关联原帖 媒体", "http https www com org net status"); len(got) != 0 {
+		t.Fatalf("metadata leaked into topics: %v", got)
+	}
+}
+
+func TestOverviewUsesDistinctSecondaryKeywordsWithoutReorderingInput(t *testing.T) {
+	rs := archive(120, 0)
+	for i := range rs {
+		rs[i].Text = "alpha beta gamma delta echo foxtrot golf " + []string{"violin", "zither"}[i%2]
+	}
+	out := BuildChannelOverview(rs, OverviewOptions{})
+	if len(out.Clusters) != 2 || out.Clusters[0].Count != 60 || out.Clusters[1].Count != 60 ||
+		overlap(out.Clusters[0].Keywords, out.Clusters[1].Keywords) != 0 || !slices.Contains(out.Clusters[1].Keywords, "zither") {
+		t.Fatal(out.Clusters)
+	}
+	fs := describe(rs, "")
+	ids := []int{0, 1, 2, 3}
+	got := overviewGroups(rs, fs, []TopicCluster{{Indices: ids}})
+	if len(got) != 2 || !slices.Equal(ids, []int{0, 1, 2, 3}) {
+		t.Fatalf("split %v, original indices %v", got, ids)
+	}
+	if small := overviewGroups(rs, fs, []TopicCluster{{Indices: ids[:3]}}); len(small) != 1 {
+		t.Fatalf("split a small topic: %v", small)
+	}
+	for _, i := range []int{1, 3} {
+		rs[i].Text = "alpha beta gamma delta echo foxtrot golf"
+	}
+	got = overviewGroups(rs, describe(rs, ""), []TopicCluster{{Indices: ids}})
+	if len(got) != 2 || !slices.Contains(got[0].Keywords, "violin") {
+		t.Fatalf("missed distinguishing terms in first half: %v", got)
+	}
+}
+
+func TestOverviewCombinesIndistinguishableMedoids(t *testing.T) {
+	rs := []ObservationRecord{
+		{Ref: ref(0), Text: "jazz", Vector: []float32{1, 0}},
+		{Ref: ref(1), Text: "jazz", Vector: []float32{0, 1}},
+	}
+	got := BuildChannelOverview(rs, OverviewOptions{}).Clusters
+	if len(got) != 1 || got[0].Count != 2 || got[0].Label != "jazz" {
+		t.Fatal(got)
+	}
+}
+
+func TestOverviewKeepsDistinctLabelsForOppositeAttitudes(t *testing.T) {
+	rs := []ObservationRecord{
+		{Ref: ref(0), Text: "jazz", Polarity: PolarityPositive},
+		{Ref: ref(1), Text: "jazz", Polarity: PolarityNegative},
+	}
+	got := BuildChannelOverview(rs, OverviewOptions{}).Clusters
+	if len(got) != 2 || got[0].Label == got[1].Label || got[0].Polarity == got[1].Polarity {
+		t.Fatal(got)
 	}
 }

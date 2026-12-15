@@ -75,7 +75,7 @@ func channel(r *ObservationRecord) string {
 		return "x"
 	case "gmail", "mail":
 		return "mail"
-	case "desk", "telegram", "wechat", "chat":
+	case "desk", "telegram", "wechat", "chat", "archive-records", "archive", "capture", "yufolo-im", "desk-incomplete":
 		return "chat"
 	}
 	switch r.SubKind {

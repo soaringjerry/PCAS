@@ -80,6 +80,46 @@ func TestLocalVisibilityWindowsAndDaylightSaving(t *testing.T) {
 	}
 }
 
+func TestLateNightImportedChatsNeedNoSubKind(t *testing.T) {
+	at := time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC)
+	for _, connector := range []string{"archive-records", "archive", "capture", "yufolo-im", "desk-incomplete"} {
+		d := BuildConceptualizationDossier(Dataset{Records: []ObservationRecord{
+			{Ref: ref(0), Connector: connector, At: at, Text: "pottery"},
+			{Ref: ref(1), Connector: connector, At: at, Text: "pottery", SpeakerRole: "assistant"},
+		}})
+		f := d.PersonaVsCore
+		if f.LateNightCount != 1 || f.LateNightShare != 1 || len(f.LateNight) != 1 ||
+			len(f.LateNight[0].Evidence) != 1 || d.EvidenceMap[f.LateNight[0].Evidence[0]] != ref(0) {
+			t.Errorf("%s: %+v", connector, f)
+		}
+	}
+}
+
+func TestInterpersonalPreferencesNeedASocialCue(t *testing.T) {
+	for _, r := range []ObservationRecord{
+		{Category: "opinion", Text: "前提是对方付钱或双方能友好交流"},
+		{Category: "taste", Text: "喜欢真诚有锋芒的人"},
+		{Category: "identity", Title: "Relationship boundaries"},
+		{Nature: "preference", Text: "合作看重人品"},
+		{Category: "taste", Text: "喜欢真诚", Entities: []EntityTag{{Kind: "person", Name: "Rae"}}},
+	} {
+		r.Ref, r.SignalTier, r.Polarity = ref(1), "direct_self", PolarityPositive
+		d := BuildConceptualizationDossier(Dataset{Records: []ObservationRecord{r}})
+		if len(d.RelationalGravity.Standards) != 1 {
+			t.Errorf("missing interpersonal standard for %+v", r)
+		}
+	}
+	for _, r := range []ObservationRecord{
+		{Category: "taste", Text: "喜欢摄影"},
+		{Nature: "preference", Entities: []EntityTag{{Kind: "place"}}},
+		{Category: "event", Text: "meeting a colleague"},
+	} {
+		if social(&r) {
+			t.Errorf("unexpected interpersonal standard for %+v", r)
+		}
+	}
+}
+
 func TestSocialBoundariesAndAttentionHaveSeparateSources(t *testing.T) {
 	now := time.Date(2026, 12, 15, 23, 10, 0, 0, time.UTC)
 	people := []EntityTag{{ID: "p", Kind: "person", Name: "Rae"}}

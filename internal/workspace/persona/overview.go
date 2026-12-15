@@ -159,11 +159,35 @@ func BuildChannelOverview(records []ObservationRecord, opts OverviewOptions) Cha
 	out.TopAuthors = out.TopAuthors[:min(len(out.TopAuthors), 10)]
 	fs := describe(records, opts.ActiveEmbeddingModel)
 	topics := cluster(records, fs, loc, 8)
-	if len(records) >= 100 {
-		topics = overviewGroups(records, fs, topics)
-	}
+	// Independent medoids can also have the same caption. Combine only
+	// indistinguishable topics with the same polarity.
+	groups := topics[:0]
 	for _, c := range topics {
-		o := OverviewCluster{Label: strings.Join(c.Keywords, " · "), Keywords: c.Keywords, Polarity: c.Polarity, Count: len(c.Indices), SharePct: 100 * ratio(len(c.Indices), len(records))}
+		if !distinguish(records, fs, &c, groups) {
+			match := slices.IndexFunc(groups, func(g TopicCluster) bool {
+				return g.Polarity == c.Polarity && slices.Equal(g.Keywords, c.Keywords)
+			})
+			if match >= 0 {
+				groups[match].Indices = append(groups[match].Indices, c.Indices...)
+				continue
+			}
+		}
+		groups = append(groups, c)
+	}
+	if len(groups) < len(topics) {
+		sortTopics(records, groups)
+	}
+	if len(records) >= 100 {
+		groups = overviewGroups(records, fs, groups)
+	}
+	seen := map[string]bool{}
+	for _, c := range groups {
+		label := strings.Join(c.Keywords, " · ")
+		for seen[label] {
+			label = string(c.Polarity) + " · " + label
+		}
+		seen[label] = true
+		o := OverviewCluster{Label: label, Keywords: c.Keywords, Polarity: c.Polarity, Count: len(c.Indices), SharePct: 100 * ratio(len(c.Indices), len(records))}
 		var a activity
 		for _, i := range c.Indices {
 			a.count(records[i].At, w)
@@ -201,13 +225,45 @@ func representatives(ids []int, fs []features, n int) []int {
 	return best
 }
 
-// overviewGroups refines the largest topics if fewer than six medoids
-// survive. A homogeneous stream can have repeated labels. Reference order
-// breaks ties without fabricating new keywords or changing polarity.
+// When the leading keywords match, use secondary terms absent from the
+// matching topic. Either side of a split can hold the distinctive terms.
+func distinguish(rs []ObservationRecord, fs []features, c *TopicCluster, others []TopicCluster) bool {
+	match := slices.IndexFunc(others, func(other TopicCluster) bool {
+		return slices.Equal(c.Keywords, other.Keywords)
+	})
+	if match < 0 {
+		return true
+	}
+	left := keywordCounts(rs, fs, others[match].Indices)
+	right := keywordCounts(rs, fs, c.Indices)
+	for word := range left {
+		if right[word] > 0 {
+			delete(left, word)
+			delete(right, word)
+		}
+	}
+	for _, other := range others {
+		for _, word := range other.Keywords {
+			delete(left, word)
+			delete(right, word)
+		}
+	}
+	switch {
+	case len(right) > 0:
+		c.Keywords = topKeywords(right)
+	case len(left) > 0:
+		others[match].Keywords = topKeywords(left)
+	default:
+		return false
+	}
+	return true
+}
+
+// Refine the largest topic only while both halves have distinct labels.
 func overviewGroups(rs []ObservationRecord, fs []features, topics []TopicCluster) []TopicCluster {
-	for len(topics) < 6 {
+	for len(topics) > 0 && len(topics) < 6 && len(topics[0].Indices) >= 4 {
 		c := topics[0]
-		indices := c.Indices
+		indices := slices.Clone(c.Indices)
 		// Keep the closest half with its medoid. Equal scores retain ID order.
 		center := &fs[indices[0]]
 		scores := make(map[int]float32, len(indices))
@@ -216,13 +272,16 @@ func overviewGroups(rs []ObservationRecord, fs []features, topics []TopicCluster
 		}
 		slices.SortStableFunc(indices[1:], func(a, b int) int { return cmp.Compare(scores[b], scores[a]) })
 		mid := len(indices) / 2
-		topics = topics[1:]
+		next := slices.Clone(topics[1:])
 		for _, ids := range [][]int{indices[:mid], indices[mid:]} {
-			topics = append(topics, TopicCluster{Polarity: c.Polarity, Indices: ids, Keywords: labels(rs, fs, ids)})
+			part := TopicCluster{Polarity: c.Polarity, Indices: ids, Keywords: labels(rs, fs, ids)}
+			if !distinguish(rs, fs, &part, next) {
+				return topics
+			}
+			next = append(next, part)
 		}
-		slices.SortFunc(topics, func(a, b TopicCluster) int {
-			return cmp.Or(cmp.Compare(len(b.Indices), len(a.Indices)), compareRef(rs[a.Indices[0]].Ref, rs[b.Indices[0]].Ref))
-		})
+		topics = next
+		sortTopics(rs, topics)
 	}
 	return topics
 }

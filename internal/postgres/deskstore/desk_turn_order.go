@@ -170,22 +170,28 @@ func (s *Desk) secretaryTicketReady(ctx context.Context, owner, request string, 
 	return ready, err
 }
 
+func (s *Desk) failSecretaryTicket(ctx, callerCtx context.Context, owner, request string, ticket secretaryTicket) {
+	if !ticket.Own || ticket.Legacy {
+		return
+	}
+	status := "failed"
+	if callerCtx.Err() != nil || workspace.IsSuperseded(callerCtx) {
+		status = "canceled"
+	}
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	// Failure to clean up (e.g. database outage) is bounded by expires_at.
+	_, _ = s.Pool.Exec(cleanupCtx, "UPDATE desk_turn_order SET status=$3 WHERE owner_id=$1 AND request_id=$2 AND creator_id=$4 AND status='pending'", owner, request, status, ticket.Creator)
+}
+
 // Only the head competes for a generation slot. Other tickets release their
 // short-query connections before waiting; neither slots nor owner locks are
 // held by the queue. The transaction rechecks eligibility after both locks.
 func (s *Desk) WithOrderedSecretaryTurn(ctx, callerCtx context.Context, owner, request string, ticket secretaryTicket, work func(pgx.Tx, bool) error) (err error) {
 	defer func() {
-		if err == nil || !ticket.Own || ticket.Legacy {
-			return
+		if err != nil {
+			s.failSecretaryTicket(ctx, callerCtx, owner, request, ticket)
 		}
-		status := "failed"
-		if callerCtx.Err() != nil {
-			status = "canceled"
-		}
-		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-		defer cancel()
-		// Failure to clean up (e.g. database outage) is bounded by expires_at.
-		_, _ = s.Pool.Exec(cleanupCtx, "UPDATE desk_turn_order SET status=$3 WHERE owner_id=$1 AND request_id=$2 AND creator_id=$4 AND status='pending'", owner, request, status, ticket.Creator)
 	}()
 	for {
 		if err := callerCtx.Err(); err != nil {

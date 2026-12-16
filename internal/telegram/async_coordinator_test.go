@@ -140,9 +140,14 @@ func TestAsyncSupersedeBeforeWriteRemovesProgressAndReplaysOnce(t *testing.T) {
 	}
 	f.wantTurn(t, "Message 1\nMessage 2")
 	sent := f.wantReplies(t, 2)
-	drafts := waitBotCalls(t, f.botFixture, "sendMessageDraft", 2)
-	if decode[string](drafts[1].body["text"]) != "" || decode[string](sent[0].body["text"]) != "Final" || len(f.requests) != 0 {
-		t.Fatalf("expected superseded draft cleared with empty text and one final reply, got drafts=%d sent=%d", len(drafts), len(sent))
+	drafts := f.of("sendMessageDraft")
+	for _, d := range drafts {
+		if decode[string](d.body["text"]) == "" {
+			t.Fatal("superseded turn must not send an empty text='' draft that triggers a 30s Thinking… ghost bubble")
+		}
+	}
+	if len(drafts) != 1 || decode[string](sent[0].body["text"]) != "Final" || len(f.requests) != 0 {
+		t.Fatalf("expected 1 non-empty draft and one final reply, got drafts=%d sent=%d", len(drafts), len(sent))
 	}
 }
 

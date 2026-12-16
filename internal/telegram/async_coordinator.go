@@ -412,5 +412,5 @@ func (a *asyncCoordinator) report(c notify.Credentials, id int64, err error) {
 	if a.p.logger != nil {
 		a.p.logger.Warn("telegram async update failed", "error", err)
 	}
-	_ = a.p.sayReply(a.ctx, c, id, "刚才处理这句话时遇到一点波动，请再发一次试试。")
+	_ = a.p.sayReply(a.ctx, c, id, asyncTurnFailureNotice)
 }

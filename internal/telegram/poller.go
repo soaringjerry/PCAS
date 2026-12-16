@@ -609,8 +609,11 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		stopTyping = p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
 	}
 
-	streamer := newDraftStreamer(ctx, generation, p.api, c.TelegramToken, c.TelegramChatID, replyToID, p.draftInterval)
-	defer streamer.Finish(false)
+	effectivePrefix := resolveTurnPrefix(prefix, text, p.asyncTurns)
+	streamer := newDraftStreamer(ctx, generation, p.api, c.TelegramToken, c.TelegramChatID, replyToID, effectivePrefix, p.draftInterval)
+	defer func() {
+		streamer.Abort("")
+	}()
 	turnCtx := streamer.Context()
 
 	if workspace.IsSuperseded(generation) {
@@ -624,33 +627,52 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
-			streamer.Finish(true)
-			return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
+			return p.deliverWithStreamer(ctx, c, savedID, replyToID, saved, prefix, streamer)
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
+			if p.asyncTurns && ctx.Err() == nil {
+				streamer.Abort(asyncTurnFailureNotice)
+			}
 			return lookupErr
 		}
 	}
 	if err != nil {
+		if p.asyncTurns && !errors.Is(err, workspace.ErrSuperseded) && ctx.Err() == nil {
+			streamer.Abort(asyncTurnFailureNotice)
+		}
 		return err
 	}
-	streamer.Finish(true)
-	return p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
+	return p.deliverWithStreamer(ctx, c, request.RequestID, replyToID, out, prefix, streamer)
 }
 
-func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {
-	if strings.HasPrefix(prefix, "🎤 听到：") && !p.asyncTurns {
-		prefix = "🎤 听到：" + out.Turn.Text
+func resolveTurnPrefix(prefix, turnText string, asyncTurns bool) string {
+	if strings.HasPrefix(prefix, "🎤 听到：") && !asyncTurns {
+		prefix = "🎤 听到：" + turnText
 	}
 	// A merged reply quotes only voice transcripts. Never echo a transcript
 	// removed from a saved turn.
 	for _, line := range strings.Split(strings.TrimPrefix(prefix, "🎤 听到："), "\n") {
-		if out.Turn.Text == "" || !strings.Contains(out.Turn.Text, line) {
-			prefix = ""
-			break
+		if turnText == "" || !strings.Contains(turnText, line) {
+			return ""
 		}
 	}
+	return prefix
+}
+
+func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {
+	return p.deliverWithStreamer(ctx, c, request, replyToID, out, prefix, nil)
+}
+
+func (p *poller) deliverWithStreamer(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string, streamer *draftStreamer) error {
+	prefix = resolveTurnPrefix(prefix, out.Turn.Text, p.asyncTurns)
 	chunks, rows := formatChunks(out.Turn, prefix, out.State.Settings.Timezone)
+	if streamer != nil {
+		firstChunk := ""
+		if len(chunks) > 0 {
+			firstChunk = chunks[0]
+		}
+		streamer.PrepareDelivery(ctx, firstChunk)
+	}
 	id, err := p.api.sendHTMLChunksPaced(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows, p.bubbleDelay)
 	if err != nil {
 		return err

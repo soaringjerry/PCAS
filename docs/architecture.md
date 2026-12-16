@@ -1,16 +1,23 @@
 # PCAS System Architecture
 
-Current architecture specification. Updated 2026-12-10 (Phases 3.9, 4, 4.5, 5, 5.5, and Multi-Turn Agentic Team Execution delivered and enforced in CI).
+Current architecture specification. Updated 2026-12-16.
 
-The Phase 3.9 foundation established explicit domain boundaries, a unified model gateway (`internal/modelcall`), an embedded prompt registry (`internal/prompts`), a 25-package PostgreSQL adapter split over `kernel`, and automated boundary tests.
-Phases 4, 4.5, 5, and 5.5 built directly on these enforced guardrails:
+The [database migrations](../internal/postgres/migrations/) span `001`–`076`.
+[`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) adds storage for the Owner Persona Mirror and permits `persona` usage records.
+
+Phase 3.9 established domain boundaries, a unified model gateway (`internal/modelcall`) and an embedded prompt registry (`internal/prompts`).
+The PostgreSQL adapter spans 25 packages, including `kernel`. Automated tests check the boundaries.
+The following services use these boundaries.
+
 - **Phase 4 Observation Panel v3 (`/observe` & `/observe/trace`)**: reads unified day activity (including DST-safe `hourly` rollups & `?hour=N`), cost/call evidence, full call payloads (`068_model_call_payloads.sql`), multi-turn `toolTraces` (with execution-kind distinction, always-on sanitized `reason` notes, and sanitized `errorDetail`), cross-day tidy decisions, stage health, input coverage, and rule-level memory policies (`071_owner_memory_policy.sql`) without writing business state through read paths.
 - **Phase 4.5 Knowledge Graph & Memory Ontology Engine (`/library`)**: adds `entity_relations` and reversible `entity_curation_proposals` (`065` & `067`), 0-LLM ontology health auditing (`internal/workspace/ontology.go`), and single-call production AI semantic auditing (`internal/workspace/ontology_ai.go` + `internal/prompts/ontology-audit.txt`) routed strictly through `modelcall.Gateway`.
 - **Phase 5 Multimodal Inputs, Companion & Auto-Router (`/inputs`, Telegram Super-Bot)**: adds Sign in with Google OAuth 2.0 + PKCE (`internal/connectors/google_gmail.go`, `internal/httpapi/google_oauth.go`), native IMAP/`.eml`/`.ics`/Yufolo/IM adapters, 0-LLM `/v1/signals` + geofence arrival suggestions (`066`), budget-aware multi-model routing (`internal/ai/router.go`), and the 0-Token Telegram Super-Bot command workbench (`internal/telegram/commands.go`).
 - **Phase 5.5+ Named Subagent Playbooks, Situational Anchor, Prompt Cache Accounting, Budget/429 Hardening, Unified Provider Hub, Memory Harness/Hygiene/Compaction & Rule-Level Memory Policy (`069`–`072`)**: decouples subagent identity from compute providers (`internal/workspace/roles`), assembles a byte-stable Static-First/Dynamic-Last (`L1`–`L4`) context layout with Anthropic `cache_control` user-prefix breakpoints (`CachePrefixBytes`), cache-preserving `selfcheck` (`prompts.SharedPrefix`), two-level resident/candidate `G*` directories, entity-merged deadlines, compressed `范围提示`, and strict retrieval/excerpt denoising; tracks real OpenAI/Anthropic/Codex prompt-cache tokens and single-division cost savings; adds single-gateway role-tier and 24-hour per-role cache-sticky routing (`internal/modelcall/gateway.go` + `internal/postgres/callstore/role_routing.go`), 5-layer HTTP 429 protection (`internal/ai/ratelimit.go`), external web search adapters and bounded connectivity tests; enforces write-path Gmail CI matrix folding and social-noise filtering (`internal/connectors/gmail_hygiene.go`), `memory_layer` + `organize.RuleVersion = 4` reversible legacy hygiene with multi-layer protection shields (`070`), broad-`area` linear + pgvector semantic k-NN compaction blocking with `episode_fold`, atomic grouped batch undo, and a monotonic 3-strike circuit breaker (`internal/postgres/interpstore/comparison_batches.go`), owner-scoped rule-level decay/trust/sensitivity policies (`071_owner_memory_policy.sql`), and synchronous specialist sub-agent usage accounting (`072_specialist_usage_purpose.sql`).
+- **Phase 6** includes [Butler approvals](memory-service.md#butler-actions), [read-only X sync](connectors.md#10-read-only-x-twitter-connector) and the [Owner Persona Mirror](memory-architecture.md#owner-persona-mirror).
+  The [signal policy](connectors.md#input-signal-policy) separates individual statement extraction from text and vector indexing.
 
 Execution scopes must follow [Executor Rules](../AGENTS.md) and the [Development Workflow](tasks/process.md).
-The [Whitepaper](whitepaper.md#10-roadmap) gives the product roadmap, and [Project Status](status.md) tracks delivered capabilities versus Phase 6–7 targets.
+The [Whitepaper](whitepaper.md#10-roadmap) gives the product roadmap, and [Project Status](status.md) tracks delivery and the remaining Phase 6 and 7 targets.
 
 ## 1 Foundation Scope
 
@@ -99,8 +106,9 @@ These are logical boundaries. One package per table or per existing file prefix 
 | Current state | Global handovers, memory dates, and scoped user requirements. | Uses memory interfaces and dependent storage. Does not own project commands or channel handling. |
 | Secretary | Request preparation, recency-aware context & follow-up recall bridging, dynamic multi-turn teammate tool execution (bounded 6 rounds / 14 calls / 28KB cumulative tool output with zero-hit stagnation breaker), proposed-action validation, multi-bubble reply, and delegation. | Uses memory, `internal/workspace/teamtools`, workspace commands, the deputy service, the gateway, and execution storage. |
 | Deputy | Work generation with read-only multi-turn investigation (up to 6 rounds), review, revision, result adoption, and recovery. | Uses memory, `internal/workspace/teamtools`, and workspace interfaces, the gateway, and saved-result storage. |
-| [Owner persona](../internal/workspace/persona/service.go) | Evidence selection, behavioral statistics, and grounded persona synthesis. | Uses the gateway and versioned storage. The Secretary and Deputy receive a read-only brief only while all citations remain current and permitted. |
-| Team Tools | Named read-only tools retrieve evidence, archives, schedules, project details, Gmail messages, and public web content. `archivist_deep_research` returns a dossier by default. Optional synthesis and `consult_specialist` use the model gateway. Tools require a `reason` in the schema and exclude it from duplicate detection. They mask UUIDs in diagnostics and report progress and collaboration. | The [domain](../internal/workspace/teamtools/) uses a narrow [Store](../internal/postgres/team_tools_store.go) interface with `TeamSourceVisibleSQL` and `UseMemoriesTx`. The gateway records specialist calls with `purpose = 'specialist'` under migration `072`. |
+| [Butler](../internal/workspace/butler/) | Mail and expiry patrols, reply drafts, bill alerts and approval checks. | The owner must approve the current draft before the [Gmail sender](connectors.md#separate-gmail-sender-for-butler) can send it. |
+| [Owner Persona Mirror](../internal/workspace/persona/service.go) | Evidence selection, behavioral statistics, and grounded persona synthesis. | Uses the gateway and versioned storage. The Secretary and Deputy receive a read-only brief only while all citations remain current and permitted. |
+| Team Tools | Team tools retrieve evidence, archives, schedules, project details, Gmail messages and public web content. `archivist_read_persona` reads permitted evidence. `scout_check_x` supports search and overview modes. `archivist_deep_research` returns a dossier by default. Optional synthesis and `consult_specialist` use the model gateway. Tools report progress and mask UUIDs in diagnostics. | The [domain](../internal/workspace/teamtools/) checks access through [storage](../internal/postgres/team_tools_store.go) with `TeamSourceVisibleSQL` and `UseMemoriesTx`. The schema requires a `reason`. Duplicate detection ignores this field. The gateway records specialist calls with `purpose = 'specialist'` under migration `072`. |
 | Workspace | Projects, tasks, ideas, files, document versions, effort, plans, and project handovers. | Uses shared memory for evidence. Owns workspace operations and their invariants. |
 | Actions | Request identity, command application, receipts, dependency checks, and undo. | Coordinates affected domains within one transaction boundary. Does not make semantic decisions from text similarity. |
 | Background coordination | Scheduling, leases, priorities, deferral, and handler dispatch. | Uses the existing queue and one declared event-response table. Calls domain services without private queues or semantic routing. |
@@ -601,11 +609,11 @@ The Phase 3.9 foundation conditions below were completed and remain continuously
 | Local repair | Investigations locate both an incorrect action and a missing expected action. Trace inputs, candidates, scheduling, decisions, validation, and actual writes. Identify the responsible boundary and its affected checks. | Delivered through domain-separated schedulers, receipts, `model_calls`, `recorded_events`, `background_stage_events`, and `DayActivity`. |
 | Completed replacement | Replaced paths are removed. Necessary compatibility has supported callers and a removal condition. No unexplained parallel implementation remains. | Delivered. Legacy routing/answer, unused card generation, duplicate call journals, and all pilot Temporary Parts are removed. Only `ProcessCard` remains for pre-upgrade queue compatibility. |
 | Honest quality status | Known business defects remain open with evidence. Architecture acceptance does not claim that those defects are repaired. | Maintained in [Project Status](status.md#known-boundaries) and [Open Issues](tasks/backlog.md). |
-| Current documents | The whitepaper, architecture, service reference, status, and executor rules agree. Every document is indexed. | Aligned through Phase 5.5+ (`2026-12-09`, `48812bf6`+). |
+| Current documents | The whitepaper, architecture, service reference, status, and executor rules agree. Every document is indexed. | The [documentation index](README.md) covers Phase 6 through `4b9349f6`. |
 
 Test the complete relevant paths through the real default model channel on an isolated data copy when changing model inputs or behavior.
 Follow the workflow's release and live-check rules for each authorized code release.
-Future Phase 6 (Butler) and Phase 7 (Training) work builds within these same enforced boundaries.
+The same boundaries apply to the remaining Phase 6 and Phase 7 work.
 
 ## 11 Assignment Boundaries
 

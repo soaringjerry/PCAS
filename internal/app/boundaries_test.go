@@ -1,6 +1,7 @@
 package app_test
 
 import (
+	"bytes"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -120,7 +121,10 @@ func nonTestGoFiles(t *testing.T, dir string) []string {
 }
 
 // gatewayCalls are the methods of the gateway that submit a model call.
-var gatewayCalls = map[string]bool{"Call": true, "CallEmbedding": true, "CallVision": true, "CallTranscription": true}
+var gatewayCalls = map[string]bool{
+	"Call": true, "CallEmbedding": true, "CallVision": true, "CallTranscription": true, "CallWebSearch": true,
+	"ProbeProvider": true, "ProbeDecision": true, "ProbeTranscription": true, "ProbeWebSearch": true,
+}
 
 // A storage package keeps the records of model calls. It must not make a
 // model call: the domain package that owns a flow builds the request and
@@ -332,6 +336,56 @@ func TestStoragePackagesDoNotHashItemContentDirectly(t *testing.T) {
 				}
 				return true
 			})
+		}
+	}
+}
+
+// Lower a ceiling when its file shrinks. Remove the entry at 900 lines.
+var legacyMonolithCeilings = map[string]int{
+	"internal/ai/router.go":                            1030,
+	"internal/connectors/google_gmail.go":              2241,
+	"internal/connectors/x_twitter.go":                 1580,
+	"internal/httpapi/google_oauth.go":                 993,
+	"internal/postgres/statestore/ontology_curator.go": 2299,
+	"internal/postgres/team_tools_store.go":            1105,
+	"internal/telegram/commands.go":                    1374,
+	"internal/telegram/tghtml/tghtml.go":               1349,
+}
+
+func TestGoFileLineBudgets(t *testing.T) {
+	const limit = 900
+	for _, root := range []string{"cmd", "internal"} {
+		err := filepath.WalkDir(filepath.Join("../..", root), func(path string, entry os.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			name, err := filepath.Rel("../..", path)
+			if err != nil {
+				return err
+			}
+			name = filepath.ToSlash(name)
+			data, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			lines := bytes.Count(data, []byte{'\n'})
+			if len(data) > 0 && data[len(data)-1] != '\n' {
+				lines++
+			}
+			ceiling := limit
+			if legacy, ok := legacyMonolithCeilings[name]; ok {
+				ceiling = legacy
+			}
+			if lines > ceiling {
+				t.Errorf("%s has %d lines, limit %d", name, lines, ceiling)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

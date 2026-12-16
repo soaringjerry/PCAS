@@ -13,9 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 )
 
-// directCalls records embedding, image, and transcription invocations in the
-// call journal. It stores sizes and accounting only. Inputs and outputs stay
-// with the caller.
+// DirectCalls journals invocations that need no paid-result recovery.
 type DirectCalls struct{ Store *Calls }
 
 func (a DirectCalls) Begin(ctx context.Context, r modelcall.DirectRequest) (modelcall.DirectCall, error) {
@@ -30,7 +28,7 @@ func (a DirectCalls) Begin(ctx context.Context, r modelcall.DirectRequest) (mode
 		promptName, promptHash = r.Instructions.Name(), r.Instructions.Hash()
 	}
 	var err error
-	call.Reservation, err = a.Store.ReserveModelCostID(ctx, r.OwnerID, r.Estimate, r.Job, func(ctx context.Context, tx pgx.Tx, reservation string) error {
+	call.Reservation, err = a.Store.ReserveInvocation(ctx, r.OwnerID, r.Estimate, r.Job, r.Operation == "web_search" || r.Function == "probe", func(ctx context.Context, tx pgx.Tx, reservation string) error {
 		_, err := tx.Exec(ctx, `WITH t AS (SELECT clock_timestamp() AS at)
  INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,causation_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,prompt_name,instruction_hash,input_manifest,required_capabilities,actual_mode,outcome,reservation_id,accounting_state,created_at,started_at,updated_at)
  SELECT $1,$2,$3,$4,$5,1,1,$6,$7,$8,$9,$12,$13,$10,jsonb_build_array($14::text),jsonb_build_object('operation',$14::text),'started',$11,'reserved',t.at,t.at,t.at FROM t`,
@@ -64,8 +62,10 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 	return pgx.BeginFunc(persist, a.Store.Pool, func(tx pgx.Tx) error {
 		var usageID any
 		var reservation any = call.Reservation
+		// Probes and search record attempts and latency even without token billing.
+		recordAttempt := r.Function == "probe" || r.Operation == "web_search"
 		switch {
-		case (code == "provider_unavailable" || code == modelcall.ErrRateLimited.Error()) && usage.InputTokens+usage.OutputTokens == 0:
+		case !recordAttempt && (code == "provider_unavailable" || code == modelcall.ErrRateLimited.Error()) && usage.InputTokens+usage.OutputTokens == 0:
 			// The provider received nothing. Remove the reservation so that a
 			// later attempt of the same job is not refused as a second paid call.
 			accounting, reservation = "not_reserved", nil
@@ -73,9 +73,12 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 				return err
 			}
 		default:
-			if usage.InputTokens+usage.OutputTokens > 0 {
+			if recordAttempt || usage.InputTokens+usage.OutputTokens > 0 {
 				usageID = call.Reservation
 				record := usagelog.ModelUsage{OwnerID: r.OwnerID, ID: memory.ID(call.Reservation), Purpose: r.Function, AgentID: r.Provider.ID, Model: r.Provider.Model, DurationMS: usage.DurationMS, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteTokens: usage.CacheWriteTokens, CacheSavings: usage.CacheSavings, OutputTokens: usage.OutputTokens, InputEstimated: usage.InputEstimated, OutputEstimated: usage.OutputEstimated, Cost: usage.Cost, CostEstimated: usage.CostEstimated, MemoryRefs: r.Refs}
+				if r.Operation == "web_search" && r.Function != "probe" {
+					record.Purpose = "web_search"
+				}
 				record.JobID = string(r.UsageJob)
 				if r.Job != nil {
 					record.JobID = string(r.Job.ID)

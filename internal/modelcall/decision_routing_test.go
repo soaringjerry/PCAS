@@ -2,6 +2,7 @@ package modelcall
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -60,5 +61,24 @@ func TestDecisionReaderUsesNativeSchemaAndSettlesAgainstOriginalAgent(t *testing
 	}
 	if a.reserved <= 0 || a.recorded != got || a.settled != got || j.savedResult != got {
 		t.Fatal("missing reservation, usage, result or settlement")
+	}
+}
+
+func TestDecisionRejectsUnrelatedSchemaBeforeReservation(t *testing.T) {
+	reg := &ai.Registry{SettingsPath: t.TempDir() + "/settings.json"}
+	if _, err := reg.SaveOpenRouterConfig(ai.OpenRouterConfig{APIKey: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	j := &routingFakeJournal{}
+	accounting := &decisionAccounting{}
+	request := baseGatewayReq("original", "secretary")
+	request.Stage = "reader:jev"
+	request.Instructions = prompts.Must("jev-sieve")
+	request.Schema = prompts.MustSchema("use-groups")
+	request.ModeFallback = true
+	_, err := New(reg, accounting, j, j).Call(t.Context(), request)
+	var capability *ai.CapabilityError
+	if !errors.As(err, &capability) || capability.Capability != "output_schema" || accounting.reserved != 0 {
+		t.Fatal(err, accounting.reserved)
 	}
 }

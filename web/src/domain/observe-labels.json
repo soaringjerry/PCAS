@@ -20,6 +20,8 @@
     "alias_confirm": "别名确认",
     "query_embedding": "检索向量化",
     "transcription": "语音转写",
+    "probe": "连通性探针",
+    "web_search": "外部联网搜索",
     "project_handover": "项目交接",
     "effort": "工时估算",
     "topic_project": "自动主题项目",

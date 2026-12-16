@@ -18,8 +18,7 @@ import (
 // inputs submits several requests and records their total usage once.
 const embeddingBatch = 32
 
-// DirectRequest identifies one call that is not text generation: an embedding,
-// an image interpretation, or a transcription. Its input is never stored.
+// DirectRequest identifies an invocation that needs no paid-result recovery.
 // The journal keeps the provider, the sizes, the outcome, and the accounting.
 type DirectRequest struct {
 	OwnerID         memory.ID
@@ -30,7 +29,7 @@ type DirectRequest struct {
 	Stage           string
 	Provider        ai.Provider
 	Estimate        float64
-	// Instructions is the registered prompt of an image interpretation.
+	// Instructions identifies the registered prompt for vision or a decision probe.
 	// Embeddings and transcriptions have none.
 	Instructions prompts.Definition
 	// Refs name the records that the input belongs to. A query has none.
@@ -59,7 +58,7 @@ type DirectProviders interface {
 	Available(string) bool
 	EmbedProviderUsage(context.Context, ai.Provider, []string) ([]memory.Embedding, ai.Result, error)
 	Vision(context.Context, string, string, ai.Image) (ai.Result, error)
-	TranscribeUsage(context.Context, io.Reader, string) (string, *int64, error)
+	TranscribeProviderUsage(context.Context, ai.Provider, io.Reader, string, bool) (string, *int64, error)
 }
 
 // DirectJournal records an invocation and its accounting.
@@ -71,7 +70,7 @@ type DirectJournal interface {
 	Finish(context.Context, DirectRequest, DirectCall, ai.Result, error) error
 }
 
-// WithDirectCalls adds the embedding, image, and transcription entries.
+// WithDirectCalls enables direct operations, including probes and search.
 func (g *Gateway) WithDirectCalls(providers DirectProviders, journal DirectJournal) *Gateway {
 	g.direct, g.directJournal = providers, journal
 	return g
@@ -91,7 +90,7 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if !capable {
 		return DirectCall{}, &ai.CapabilityError{Capability: request.Operation}
 	}
-	if !g.direct.Available(request.Provider.ID) {
+	if request.Operation != "web_search" && !g.direct.Available(request.Provider.ID) {
 		return DirectCall{}, ErrNotAvailable
 	}
 	call, err := g.directJournal.Begin(ctx, request)
@@ -103,6 +102,11 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 		return call, &PersistenceError{Err: errors.Join(err, callErr)}
 	}
 	if callErr != nil {
+		// The probe formatter needs the original provider diagnostic. It only
+		// returns allowlisted messages to the settings client.
+		if request.Function == "probe" && request.Operation != "web_search" {
+			return call, callErr
+		}
 		code := "model_call_failed"
 		if errors.Is(callErr, memory.ErrUnavailable) {
 			code = ErrNotAvailable.Error()
@@ -187,7 +191,7 @@ func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, 
 	var usage ai.Result
 	call, err := g.recorded(ctx, request, request.Provider.Transcription, func() (ai.Result, error) {
 		var callErr error
-		text, usage.DurationMS, callErr = g.direct.TranscribeUsage(ctx, audio, name)
+		text, usage.DurationMS, callErr = g.direct.TranscribeProviderUsage(ctx, request.Provider, audio, name, request.Function == "probe")
 		usage.Text = text
 		usage.InputTokens, usage.OutputTokens = int(math.Ceil(seconds*50)), len([]rune(text))
 		usage.InputEstimated, usage.OutputEstimated = true, true

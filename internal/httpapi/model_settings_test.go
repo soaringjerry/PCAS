@@ -7,12 +7,14 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 )
 
 func TestModelSettingsOwnerAndSecretBoundary(t *testing.T) {
@@ -132,5 +134,58 @@ func TestDecisionSettingsProbeShowsVersionAndProbabilitiesWithoutSecrets(t *test
 	call("GET", "openrouter", "", &hub)
 	if hub.DecisionUsingOpenRouter {
 		t.Fatal(hub)
+	}
+}
+
+type deniedProbeJournal struct {
+	standaloneJournal
+	requests []modelcall.DirectRequest
+}
+
+func (j *deniedProbeJournal) Begin(_ context.Context, r modelcall.DirectRequest) (modelcall.DirectCall, error) {
+	j.requests = append(j.requests, r)
+	return modelcall.DirectCall{}, memory.ErrUnavailable
+}
+
+func TestModelSettingsProbesUseOwnerGatewayBeforeNetwork(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unreserved request to %s", r.URL.Path)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	defer upstream.Close()
+	reg := &ai.Registry{SettingsPath: filepath.Join(t.TempDir(), "settings.json"), HTTP: upstream.Client(), Config: ai.Configuration{Transcription: "audio", Providers: []ai.Provider{
+		{ID: "text", Model: "chat", Protocol: "openai", BaseURL: upstream.URL},
+		{ID: "audio", Model: "asr", Protocol: "openai", BaseURL: upstream.URL, Transcription: true},
+	}}}
+	if err := os.WriteFile(reg.SettingsPath, []byte(`{"decision":{"base_url":"`+upstream.URL+`","api_key":"test"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	status, err := reg.UpsertSearchProvider(ai.SearchConfig{Provider: "exa", BaseURL: upstream.URL, Local: true, Enabled: true, APIKey: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	journal := &deniedProbeJournal{}
+	gateway := modelcall.New(reg, nil, nil, nil).WithDirectCalls(reg, journal)
+	scope := memory.Scope{OwnerID: memory.NewID(), PrincipalID: "owner", IsOwner: true}
+	handler := New(&sourceStub{}, nil, scopedAuth{scope}, nil, slog.Default(), Options{Models: reg, Gateway: gateway})
+	for _, tc := range []struct{ path, operation string }{
+		{"pool/text/test", "text_generation"},
+		{"decision/test", "decision"},
+		{"transcription/test", "transcription"},
+		{"search/test", "web_search"},
+		{"search/providers/" + status.Providers[0].ID + "/test", "web_search"},
+	} {
+		journal.requests = nil
+		req := httptest.NewRequest(http.MethodPost, "/v1/models/"+tc.path, strings.NewReader("{}"))
+		req.Header.Set("Authorization", "Bearer test")
+		req.Header.Set("Content-Type", "application/json")
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+		if len(journal.requests) != 1 {
+			t.Fatalf("%s attempted %d reservations", tc.path, len(journal.requests))
+		}
+		got := journal.requests[0]
+		if got.Operation != tc.operation || got.OwnerID != scope.OwnerID || got.Function != "probe" {
+			t.Fatal(tc.path, got.Operation, got.OwnerID, got.Function)
+		}
 	}
 }

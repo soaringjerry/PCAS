@@ -26,6 +26,12 @@ func (s *Budgets) ReserveModelCost(ctx context.Context, owner memory.ID, cost fl
 
 // Each invocation settles its own row, including concurrent calls without a job.
 func (s *Budgets) ReserveModelCostID(ctx context.Context, owner memory.ID, cost float64, j *worker.Job, receipts ...func(context.Context, pgx.Tx, string) error) (string, error) {
+	return s.ReserveInvocation(ctx, owner, cost, j, false, receipts...)
+}
+
+// ReserveInvocation checks unpriced external requests under the same owner
+// lock as priced calls. A zero estimate must not bypass an exhausted budget.
+func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost float64, j *worker.Job, requireHeadroom bool, receipts ...func(context.Context, pgx.Tx, string) error) (string, error) {
 	var id string
 	if cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
 		return "", memory.ErrInvalid
@@ -88,7 +94,7 @@ func (s *Budgets) ReserveModelCostID(ctx context.Context, owner memory.ID, cost 
 		if err != nil {
 			return err
 		}
-		overBudget := spent+cost > settings.DailyBudget
+		overBudget := spent+cost > settings.DailyBudget || requireHeadroom && spent >= settings.DailyBudget
 		if !overBudget && j != nil && cost > 0 {
 			limit := s.BackgroundLimit(stage, settings.DailyBudget)
 			// The owner lock serializes admission. Settlement replaces each

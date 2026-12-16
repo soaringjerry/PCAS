@@ -60,9 +60,11 @@ func (p *poller) handleActionCallback(ctx context.Context, c notify.Credentials,
 		case "help":
 			htmlText, rows = renderHelpCard()
 		case "new":
-			c.TelegramConversation = requestID(botChat(c), fmt.Sprintf("new:cb:%d", q.Message.ID))
-			if uerr := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); uerr != nil {
-				return true, uerr
+			if !p.asyncTurns {
+				c.TelegramConversation = requestID(botChat(c), fmt.Sprintf("new:cb:%d", q.Message.ID))
+				if uerr := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); uerr != nil {
+					return true, uerr
+				}
 			}
 			_ = p.api.answer(ctx, c.TelegramToken, q.ID, "已开始新对话")
 			_, err = p.api.sendHTML(ctx, c.TelegramToken, c.TelegramChatID,

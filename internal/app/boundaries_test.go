@@ -28,7 +28,7 @@ var domainPackages = []string{
 	"./internal/retrieval",
 	"./internal/modelcall/...",
 	"./internal/prompts",
-	"./internal/connectors",
+	"./internal/connectors/...",
 	"./internal/notify",
 	"./internal/httpapi",
 	"./internal/telegram",
@@ -340,18 +340,6 @@ func TestStoragePackagesDoNotHashItemContentDirectly(t *testing.T) {
 	}
 }
 
-// Lower a ceiling when its file shrinks. Remove the entry at 900 lines.
-var legacyMonolithCeilings = map[string]int{
-	"internal/ai/router.go":                            1030,
-	"internal/connectors/google_gmail.go":              2241,
-	"internal/connectors/x_twitter.go":                 1580,
-	"internal/httpapi/google_oauth.go":                 993,
-	"internal/postgres/statestore/ontology_curator.go": 2299,
-	"internal/postgres/team_tools_store.go":            1105,
-	"internal/telegram/commands.go":                    1374,
-	"internal/telegram/tghtml/tghtml.go":               1349,
-}
-
 func TestGoFileLineBudgets(t *testing.T) {
 	const limit = 900
 	for _, root := range []string{"cmd", "internal"} {
@@ -375,12 +363,8 @@ func TestGoFileLineBudgets(t *testing.T) {
 			if len(data) > 0 && data[len(data)-1] != '\n' {
 				lines++
 			}
-			ceiling := limit
-			if legacy, ok := legacyMonolithCeilings[name]; ok {
-				ceiling = legacy
-			}
-			if lines > ceiling {
-				t.Errorf("%s has %d lines, limit %d", name, lines, ceiling)
+			if lines > limit {
+				t.Errorf("%s has %d lines, limit %d", name, lines, limit)
 			}
 			return nil
 		})

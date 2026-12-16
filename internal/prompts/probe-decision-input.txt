@@ -1,0 +1,2 @@
+What is the invoice total?
+M1 | The invoice total is $42.50.

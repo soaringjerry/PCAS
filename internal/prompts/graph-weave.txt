@@ -18,9 +18,11 @@
 5. 如果记忆中明确给出了关系的有效起止日期（如资助/额度有效期、合作周期、课程学期），填写 validFrom / validTo（格式 YYYY-MM-DD）；原文没有明确日期则留空字符串，绝不臆造日期。
 6. 不要输出“用户本人 -> 任意实体”这种全图泛滥的无信息边；重点连出**外部人物 ↔ 机构 ↔ 项目 ↔ 产品/资源 ↔ 地点/领域**之间的真实脉络。
 7. 如果 existingEdges 中已经有一模一样的 (from, to, relation) 且已有清晰 label，不要重复输出；但如果现有边缺少具体 label 或有效日期，可以输出更新版。
-8. 可选 curations 数组：仅当你从 C* 原文 100% 确定某实体类型明显错标（newType 只能是 area/project/organization/person/place/topic）或两个实体完全是同一对象的别名（action:"merge"）时才提出，宁缺毋滥。
-9. 确信度 confidence 仅输出 >= 0.78 的高把握边，最多输出 25 条关系与 8 条 curations。
+8. 可选 curations 数组（仅在从 C* 原文 100% 确凿无疑时提出，宁缺毋滥，每项必须同时包含 action、source、target、newType、confidence、reason 六个字段）：
+   - 类型纠偏（action:"retype"）：source 填需改类型的实体编号（如 "E3"），target 填空字符串 ""，newType 填 area/project/organization/person/place/topic 之一；
+   - 同义合并（action:"merge"）：两个实体完全是同一对象的中英文名、简称或别名时，source 填应被并入的次要/冗余实体编号（如 "E4"，注意 area 领域不可作 source），target 填保留的主实体编号（如 "E1"），newType 填空字符串 ""。
+9. 确信度 confidence 仅输出 >= 0.78 的高把握项，最多输出 25 条关系与 8 条 curations。
 
 只输出严格合法的 JSON，不要 Markdown 代码块或任何额外解释：
-{"relations":[{"from":"E1","to":"E2","relation":"represents","label":"代表 NovaVoice 对接","validFrom":"","validTo":"","evidence":["C1","C2"],"confidence":0.95}],"curations":[{"action":"retype","source":"E3","newType":"organization","confidence":0.92,"reason":"明确为外部语音API供应商"}]}
+{"relations":[{"from":"E1","to":"E2","relation":"represents","label":"代表 NovaVoice 对接","validFrom":"","validTo":"","evidence":["C1","C2"],"confidence":0.95}],"curations":[{"action":"retype","source":"E3","target":"","newType":"organization","confidence":0.92,"reason":"明确为外部语音API供应商"},{"action":"merge","source":"E4","target":"E2","newType":"","confidence":0.94,"reason":"C2证实E4与E2为同一公司的简称与全称"}]}
 若确实没有高把握关系，输出 {"relations":[],"curations":[]}。

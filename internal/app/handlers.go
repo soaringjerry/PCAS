@@ -95,7 +95,10 @@ func Voice(db Store) voice.Transcriber {
 
 // GraphWeave connects the AI Knowledge Graph Weaver service to storage and model calls.
 func GraphWeave(db Store) graphintel.WeaveService {
-	return graphintel.WeaveService{Store: db.Store.State, Generator: JobCalls(db), Gateway: Gateway(db)}
+	calls := JobCalls(db)
+	calls.Schema = prompts.MustSchema("graph-weave")
+	calls.ModeFallback = true
+	return graphintel.WeaveService{Store: db.Store.State, Generator: calls, Gateway: calls.Calls}
 }
 
 // GraphDetective connects the criminological/behavioral graph detective service to storage and model calls.

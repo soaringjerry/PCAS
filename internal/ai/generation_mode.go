@@ -21,10 +21,11 @@ type GenerationMode struct {
 	CachePrefixBytes int
 	// Tools, Execute, OnProgress, and MaxRounds enable a bounded multi-turn
 	// function-calling loop on HTTP protocols (openai, responses, anthropic).
-	Tools      []ToolDef
-	Execute    ToolExecutor
-	OnProgress ToolProgressFunc
-	MaxRounds  int
+	ToolDirectives ToolDirectives
+	Tools          []ToolDef
+	Execute        ToolExecutor
+	OnProgress     ToolProgressFunc
+	MaxRounds      int
 }
 
 var ErrUnsupportedCapability = errors.New("provider_capability_unsupported")

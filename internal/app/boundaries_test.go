@@ -389,3 +389,78 @@ func TestGoFileLineBudgets(t *testing.T) {
 		}
 	}
 }
+
+// Count registry calls separately for prompts and schemas that share a name.
+// A component can also be used indirectly in a composed prompt.
+func TestAllRegisteredPromptsAndSchemasAreReferenced(t *testing.T) {
+	referenced := make(map[string]bool)
+	record := func(expr ast.Expr, ext string) {
+		if lit, ok := expr.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+			name, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				t.Fatal(err)
+			}
+			referenced[name+ext] = true
+		}
+	}
+	err := filepath.WalkDir("..", func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		file, err := parser.ParseFile(token.NewFileSet(), path, nil, parser.SkipObjectResolution)
+		if err != nil {
+			return err
+		}
+		for node := range ast.Preorder(file) {
+			switch n := node.(type) {
+			case *ast.AssignStmt:
+				lhs, ok := n.Lhs[0].(*ast.Ident)
+				if !ok || lhs.Name != "components" || path != filepath.Join("..", "prompts", "registry.go") {
+					continue
+				}
+				for entry := range ast.Preorder(n.Rhs[0]) {
+					pair, ok := entry.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					// A prompt in its own component list is not a consumer.
+					for component := range ast.Preorder(pair.Value) {
+						if part, ok := component.(*ast.BasicLit); ok && part.Value != pair.Key.(*ast.BasicLit).Value {
+							record(part, ".txt")
+						}
+					}
+				}
+			case *ast.CallExpr:
+				sel, ok := n.Fun.(*ast.SelectorExpr)
+				if !ok {
+					continue
+				}
+				if pkg, ok := sel.X.(*ast.Ident); !ok || pkg.Name != "prompts" {
+					continue
+				}
+				switch sel.Sel.Name {
+				case "Must", "Get", "Part", "SharedPrefix":
+					for _, arg := range n.Args {
+						record(arg, ".txt")
+					}
+				case "MustSchema", "GetSchema":
+					record(n.Args[0], ".json")
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir("../prompts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		name := file.Name()
+		if ext := filepath.Ext(name); (ext == ".txt" || ext == ".json") && !referenced[name] {
+			t.Errorf("internal/prompts/%s has no production reference", name)
+		}
+	}
+}

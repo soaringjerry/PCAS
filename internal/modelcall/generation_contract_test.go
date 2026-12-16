@@ -182,3 +182,27 @@ func TestModeFallbackSubmitsOrdinaryGenerationAndNamesMissingCapabilities(t *tes
 		t.Fatal(err, strict.calls)
 	}
 }
+
+func TestGatewaySuppliesToolNoticesAndSearchParameters(t *testing.T) {
+	for _, search := range []bool{false, true} {
+		f := &generationFixture{provider: ai.Provider{ID: "default", Model: "test"}}
+		req := generationRequest()
+		req.Search = search
+		if !search {
+			req.Tools = []ai.ToolDef{{Name: "lookup"}}
+		}
+		if _, err := New(f, f, f, f).Call(t.Context(), req); err != nil {
+			t.Fatal(err)
+		}
+		d := f.mode.ToolDirectives
+		if d.DuplicateNotice == "" || d.EmptySearchNotice == "" || d.NearLimitNotice == "" {
+			t.Fatal("tool notices missing")
+		}
+		if search {
+			web := d.WebSearchTool
+			if web.Name != "web_search" || web.Description == "" || !reflect.DeepEqual(web.Parameters["required"], []string{"query", "reason"}) {
+				t.Fatal("missing built-in web search contract")
+			}
+		}
+	}
+}

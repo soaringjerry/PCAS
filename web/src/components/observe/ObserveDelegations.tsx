@@ -158,6 +158,7 @@ export function ObserveDelegations({
                     )}
                   </div>
                   {meta && <div className="obs-row-meta">{meta}</div>}
+                  {s.hasIssue && s.diagnosticDetail && <div className="obs-row-diagnostic">{s.diagnosticDetail}</div>}
                 </div>
                 <span className="obs-row-right">
                   {s.costKnown && s.cost !== null && s.cost > 0 && (

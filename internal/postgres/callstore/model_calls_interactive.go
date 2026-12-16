@@ -579,7 +579,10 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 			mode["inputPayload"] = "result_saved"
 		}
 	}
-	_, err = tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,finished_at=coalesce(finished_at,clock_timestamp()),updated_at=clock_timestamp(),usage_id=$5,result_receipt=$6,actual_mode=actual_mode||$7::jsonb,accounting_state=CASE WHEN accounting_state='settled' THEN 'settled' WHEN accounting_state='held' AND $3='unknown' AND EXISTS(SELECT 1 FROM model_usage u WHERE u.owner_id=model_calls.owner_id AND u.id=model_calls.usage_id) THEN 'held' ELSE 'pending' END WHERE owner_id=$1 AND id=$2`, string(r.OwnerID), string(paid.InvocationID), outcome, paid.CallErrorCode, usage, kernel.JSON(receipt), kernel.JSON(mode))
+	_, err = tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,finished_at=coalesce(finished_at,clock_timestamp()),updated_at=clock_timestamp(),usage_id=$5,result_receipt=$6,actual_mode=actual_mode||$7::jsonb,
+ recovery_state=CASE WHEN $8<>'' THEN 'replaced' ELSE recovery_state END,
+ recovery_reason=CASE WHEN $8<>'' THEN $8 ELSE recovery_reason END,
+ accounting_state=CASE WHEN accounting_state='settled' THEN 'settled' WHEN accounting_state='held' AND $3='unknown' AND EXISTS(SELECT 1 FROM model_usage u WHERE u.owner_id=model_calls.owner_id AND u.id=model_calls.usage_id) THEN 'held' ELSE 'pending' END WHERE owner_id=$1 AND id=$2`, string(r.OwnerID), string(paid.InvocationID), outcome, paid.CallErrorCode, usage, kernel.JSON(receipt), kernel.JSON(mode), paid.RecoveryReason)
 	if err != nil {
 		return err
 	}

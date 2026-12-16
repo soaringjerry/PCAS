@@ -3,14 +3,32 @@ package modelcall
 import (
 	"context"
 	"errors"
+	"regexp"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 )
 
-// FailureDetails contains only safe machine metadata required by retry policy.
-// Provider messages, URLs, and diagnostic causes are never serialized.
+var finishPattern = regexp.MustCompile(`finish_reason=([a-zA-Z0-9_-]+)`)
+
+func FinishReason(err error) string {
+	if err == nil {
+		return ""
+	}
+	var failure *Failure
+	if errors.As(err, &failure) && failure.Details != nil && failure.Details.FinishReason != "" {
+		return failure.Details.FinishReason
+	}
+	if m := finishPattern.FindStringSubmatch(err.Error()); m != nil {
+		return SanitizeErrorDetail(m[1])
+	}
+	return ""
+}
+
+// FailureDetails retains the classification and a bounded, sanitized summary.
 type FailureDetails struct {
+	FinishReason   string         `json:"finishReason,omitempty"`
+	Summary        string         `json:"summary,omitempty"`
 	Cancellation   string         `json:"cancellation,omitempty"`
 	Codex          *ai.CodexError `json:"codex,omitempty"`
 	HTTPStatus     int            `json:"httpStatus,omitempty"`
@@ -19,7 +37,7 @@ type FailureDetails struct {
 }
 
 func failureDetails(err error) *FailureDetails {
-	out := &FailureDetails{}
+	out := &FailureDetails{Summary: SanitizeErrorDetail(err.Error()), FinishReason: FinishReason(err)}
 	if errors.Is(err, context.Canceled) {
 		out.Cancellation = "canceled"
 	}
@@ -49,6 +67,8 @@ func (d *FailureDetails) cause() error {
 	}
 	var cancellation error
 	switch d.Cancellation {
+	case "superseded":
+		return ErrTurnSuperseded
 	case "canceled":
 		cancellation = context.Canceled
 	case "deadline":

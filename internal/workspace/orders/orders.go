@@ -29,6 +29,10 @@ type StageStep struct {
 
 // LogisticsHop is one auditable step in an order's vertical delivery waybill.
 type LogisticsHop struct {
+	RecoveryState  string `json:"recoveryState,omitempty"`
+	RecoveryReason string `json:"recoveryReason,omitempty"`
+	ErrorDetail    string `json:"errorDetail,omitempty"`
+
 	At                time.Time `json:"at"`
 	Role              RoleBadge `json:"role"`
 	Label             string    `json:"label"`
@@ -77,6 +81,8 @@ type OrderAction struct {
 
 // Order is a unified delivery-tracking view of a user request or deputy run.
 type Order struct {
+	ErrorCode       string         `json:"errorCode,omitempty"`
+	ErrorDetail     string         `json:"errorDetail,omitempty"`
 	ID              string         `json:"id"`
 	OrderCode       string         `json:"orderCode"`
 	Kind            string         `json:"kind"` // turn, deputy_run
@@ -129,12 +135,15 @@ type Filter struct {
 
 // Raw records supplied by read-only storage.
 type RawTurn struct {
-	ID        string
-	RequestID string
-	ThingID   string
-	Question  string
-	Answer    string
-	CreatedAt time.Time
+	CaptureErrorCode   string
+	CaptureErrorReason string
+	CaptureReceiptText string
+	ID                 string
+	RequestID          string
+	ThingID            string
+	Question           string
+	Answer             string
+	CreatedAt          time.Time
 }
 
 type RawRun struct {
@@ -149,6 +158,9 @@ type RawRun struct {
 }
 
 type RawCall struct {
+	RecoveryState     string
+	RecoveryReason    string
+	ErrorDetail       string
 	ID                string
 	ExecutionID       string
 	RootExecutionID   string
@@ -474,7 +486,7 @@ func BuildOrders(raw RawData, filter Filter) Response {
 			if rk == "auditor" || c.Stage == "selfcheck" {
 				hasReview = true
 			}
-			if c.Outcome == "failed" || c.Outcome == "unknown" {
+			if failedCall(c.Outcome, c.RecoveryState) {
 				hasFailed = true
 			}
 			hops = append(hops, LogisticsHop{
@@ -486,6 +498,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				Model:             c.Model,
 				Outcome:           c.Outcome,
 				ErrorCode:         c.ErrorCode,
+				ErrorDetail:       c.ErrorDetail,
+				RecoveryState:     c.RecoveryState,
+				RecoveryReason:    c.RecoveryReason,
 				DurationMS:        c.DurationMS,
 				InputTokens:       c.InputTokens,
 				CachedInputTokens: c.CachedInputTokens,
@@ -535,7 +550,7 @@ func BuildOrders(raw RawData, filter Filter) Response {
 		status := "delivered"
 		if allUndone && len(orderActions) > 0 {
 			status = "undone"
-		} else if hasFailed && strings.TrimSpace(turn.Answer) == "" {
+		} else if (hasFailed && (strings.TrimSpace(turn.Answer) == "" || turn.CaptureErrorReason != "")) || (turn.CaptureErrorCode != "" && strings.TrimSpace(turn.Answer) == "") {
 			status = "failed"
 		}
 
@@ -569,7 +584,7 @@ func BuildOrders(raw RawData, filter Filter) Response {
 		if title == "" {
 			title = "前台指令处理"
 		}
-		allOrders = append(allOrders, Order{
+		order := Order{
 			ID:              turn.ID,
 			OrderCode:       orderCodeFrom(rootID),
 			Kind:            "turn",
@@ -591,7 +606,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 			Actions:         orderActions,
 			ItemIDs:         itemIDs,
 			RootExecutionID: rootID,
-		})
+		}
+		order.diagnose(turn.CaptureErrorCode, turn.CaptureErrorReason, turn.CaptureReceiptText)
+		allOrders = append(allOrders, order)
 	}
 
 	// 2. Build Deputy Run Orders (Workshop specialist orders).
@@ -635,6 +652,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 				Model:             c.Model,
 				Outcome:           c.Outcome,
 				ErrorCode:         c.ErrorCode,
+				ErrorDetail:       c.ErrorDetail,
+				RecoveryState:     c.RecoveryState,
+				RecoveryReason:    c.RecoveryReason,
 				DurationMS:        c.DurationMS,
 				InputTokens:       c.InputTokens,
 				CachedInputTokens: c.CachedInputTokens,
@@ -697,11 +717,8 @@ func BuildOrders(raw RawData, filter Filter) Response {
 			title = "深度委托 · " + run.Kind
 		}
 		summary := clipText(run.Output, 120)
-		if summary == "" && run.Error != "" {
-			summary = "异常：" + clipText(run.Error, 100)
-		}
 
-		allOrders = append(allOrders, Order{
+		order := Order{
 			ID:              run.ID,
 			OrderCode:       orderCodeFrom(run.ID),
 			Kind:            "deputy_run",
@@ -724,7 +741,9 @@ func BuildOrders(raw RawData, filter Filter) Response {
 			ItemIDs:         itemIDs,
 			RunID:           run.ID,
 			RootExecutionID: run.ID,
-		})
+		}
+		order.diagnose("", run.Error, "")
+		allOrders = append(allOrders, order)
 	}
 
 	sort.Slice(allOrders, func(i, j int) bool {

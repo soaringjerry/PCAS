@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 	"unicode/utf8"
 
@@ -273,21 +274,18 @@ func (s slowReview) Call(_, _ context.Context, _ memory.Scope, _, _ string, _ pr
 }
 
 func TestEvidenceReviewTimeoutLeavesTheAnswerRequestAlive(t *testing.T) {
-	u := reviewFixture()
-	a := asker(&fakeAsk{})
-	release := make(chan struct{})
-	timer := time.AfterFunc(2*time.Second, func() { close(release) })
-	defer func() {
-		if timer.Stop() {
-			close(release)
+	synctest.Test(t, func(t *testing.T) {
+		u := reviewFixture()
+		a := asker(&fakeAsk{})
+		release := make(chan struct{})
+		defer close(release)
+		a.Stages = slowReview{release}
+		a.Request = t.Context()
+		input, _, _ := u.compose(t, workspace.DeskTurnRequest{Text: "账单"}, a.judgeEvidence)
+		if a.Request.Err() != nil || a.jev.Fallback != "timeout" || a.jev.DurationMS != 2500 || len(u.opened) != 0 || strings.Contains(input, "款") {
+			t.Fatal(a.jev)
 		}
-	}()
-	a.Stages = slowReview{release}
-	a.Request = t.Context()
-	input, _, _ := u.compose(t, workspace.DeskTurnRequest{Text: "账单"}, a.judgeEvidence)
-	if a.Request.Err() != nil || a.jev.Fallback != "timeout" || a.jev.DurationMS < 940 || a.jev.DurationMS > 1200 || len(u.opened) != 0 || strings.Contains(input, "款") {
-		t.Fatal(a.jev)
-	}
+	})
 }
 
 type capturedAnswer struct {

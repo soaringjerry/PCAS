@@ -38,9 +38,18 @@ Callers that validate their own output declare `ModeFallback`; when a provider l
 Interrupted started calls retain unknown outcomes and budget reservations (`held`) until `callstore` accounting continuation settles them without repeating paid model generation.
 No production code outside `internal/modelcall` invokes a model provider directly.
 
+The gateway distinguishes two intentional replacements from interrupted generation.
+A follow-up message can supersede an uncommitted turn (`turn_superseded`).
+Interactive query embedding has 3.5 seconds before lexical fallback. Evidence review can fall back to the full evidence.
+These soft deadlines record `soft_timeout_fallback`. An earlier caller deadline keeps its usual handling.
+Both replacement paths settle reported usage, release the unused reservation and exclude the replaced call from failure counts.
+
 ### Day Activity
 
 `GET /v1/workspace/activity/day?date=YYYY-MM-DD[&hour=N]` answers what the system did for the owner on one local day (or one DST-safe elapsed hour offset `hour` from local midnight), what it cost, per-hour `hourly` function/kind rollups, and the recorded reasons.
+Call events, order steps and traces include `errorDetail` and `recoveryReason` when available.
+The gateway removes credentials and email addresses from error details and limits each detail to 240 characters.
+Failed orders combine the primary failure with the capture receipt. The timeline and trace header show the cause.
 Only the owner can read it. Without `date` it reads the current local day. `limit` and `offset` page the events.
 One SQL statement, `activityDaySQL` in [the activity storage package](../internal/postgres/activitystore/activity_day.go), reads the authoritative records in newest-first (`DESC`) order. It writes nothing.
 
@@ -96,6 +105,12 @@ The owner command `retryJob` also clears these responses for previously blocked 
 The next attempt can call the model again. The call journal and usage records retain each invocation.
 
 The gateway pins the selected provider and rates before reservation.
+Managed text connections and pool providers accept `max_output_tokens` from 1 through 65,536.
+The default of 16,384 leaves room for reasoning before visible output. The reservation estimate still uses at most 1,024 output tokens.
+When a token limit prevents visible text, a tool loop retries once without tools.
+Single requests with a positive limit below 16,384 also retry once.
+Both paths double the limit within 16,384 to 32,768 and add both attempts to the same usage record.
+The secretary can retry a length failure once within its existing answer deadline.
 Lost responses and interrupted calls return `provider_outcome_unknown` and use the existing queue's bounded recovery.
 Each replacement has a new invocation ID, `retry_of_id`, attempt number, limit, and recovery reason.
 
@@ -320,7 +335,8 @@ PCAS sends one request to `/api/alpha/decisions` on that origin. A URL ending in
 Use only trusted endpoints. The endpoint receives the effective key, the masked query and the candidate summaries.
 The reader keeps a non-drop choice or a candidate with a drop probability of at most 50%.
 It ranks summaries by increasing drop probability and opens retained originals by decreasing open probability.
-The 950 ms review deadline allows time for a new TLS connection. A timeout triggers the existing evidence fallback.
+The evidence review has 2.5 seconds for preparation and generation, including a possible TLS reconnect.
+The local canary still has 300 ms. On review timeout, the secretary keeps the full evidence.
 
 The gateway uses positive OpenRouter `usage.cost` values and the reported token counts.
 The fallback `input_usd_per_million` rate is 0.042 for paid models and zero for `:free` models. Output tokens have no additional charge.

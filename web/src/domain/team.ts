@@ -102,6 +102,9 @@ export interface OrderStageStep {
 }
 
 export interface OrderLogisticsHop {
+  errorDetail?: string
+  recoveryReason?: string
+  recoveryState?: string
   at: string
   role: RoleBadgeData
   label: string
@@ -147,6 +150,9 @@ export interface OrderAction {
 }
 
 export interface DeliveryOrder {
+  errorDetail?: string
+  recoveryReason?: string
+  errorCode?: string
   id: string
   orderCode: string
   kind: 'turn' | 'deputy_run'

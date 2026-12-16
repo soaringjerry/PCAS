@@ -295,6 +295,10 @@ export interface Source {
 export type JobStatus = 'queued' | 'running' | 'waiting' | 'failed' | 'done'
 
 export interface Job {
+  errorDetail?: string
+  recoveryReason?: string
+  stage?: string
+  errorCode?: string
   id: ID
   title: string
   trigger: 'event' | 'time' | 'manual'

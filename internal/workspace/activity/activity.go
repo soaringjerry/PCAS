@@ -81,7 +81,7 @@ func JobProblem(code string) string {
 // Job is one processing job as the library lists it. source is the title of
 // its source, or empty. A blocked job says how it can go on.
 func Job(id, stage, state, code, source string, created, next time.Time) workspace.Job {
-	j := workspace.Job{ID: id, Title: JobTitle(stage), Trigger: "资料处理", CreatedAt: created.Format(time.RFC3339Nano)}
+	j := workspace.Job{ID: id, Stage: stage, ErrorCode: code, Title: JobTitle(stage), Trigger: "资料处理", CreatedAt: created.Format(time.RFC3339Nano)}
 	j.Status = map[string]string{"done": "done", "queued": "queued", "leased": "running", "blocked": "failed", "failed": "failed"}[state]
 	var detail []string
 	if source != "" {

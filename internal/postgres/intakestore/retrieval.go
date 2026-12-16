@@ -31,16 +31,17 @@ func WithInteractiveRecall(ctx context.Context) context.Context {
 	return context.WithValue(ctx, interactiveRecallKey{}, true)
 }
 
-const queryEmbeddingTimeout = 1500 * time.Millisecond
+const QueryEmbeddingTimeout = 3500 * time.Millisecond
 
 func queryEmbedding(ctx context.Context, scope memory.Scope, team *memory.TeamRecall, query string, embed retrieval.QueryEmbed) ([]float32, string, string, error) {
 	if !scope.Team || team == nil || ctx.Value(interactiveRecallKey{}) != true {
 		return embed(ctx, scope, query)
 	}
 	child := ctx
-	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > queryEmbeddingTimeout {
+	if deadline, ok := ctx.Deadline(); !ok || time.Until(deadline) > QueryEmbeddingTimeout {
 		var cancel context.CancelFunc
-		child, cancel = context.WithTimeout(ctx, queryEmbeddingTimeout)
+		child, cancel = context.WithTimeout(ctx, QueryEmbeddingTimeout)
+		child = modelcall.WithSoftTimeoutFallback(child, "lexical_recall_fallback")
 		defer cancel()
 	}
 	values, model, gap, err := embed(child, scope, query)

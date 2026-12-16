@@ -10,6 +10,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
@@ -43,6 +44,9 @@ type traceUsageCall struct {
 }
 
 type traceInvocation struct {
+	RecoveryReason string `json:"recoveryReason,omitempty"`
+	ErrorDetail    string `json:"errorDetail,omitempty"`
+
 	ID                  string          `json:"id"`
 	ExecutionID         string          `json:"executionId"`
 	RootExecutionID     string          `json:"rootExecutionId"`
@@ -69,6 +73,10 @@ type traceInvocation struct {
 }
 
 type traceChainCall struct {
+	RecoveryState  string `json:"recoveryState,omitempty"`
+	RecoveryReason string `json:"recoveryReason,omitempty"`
+	ErrorDetail    string `json:"errorDetail,omitempty"`
+
 	ID                string          `json:"id"`
 	UsageID           *string         `json:"usageId"`
 	Function          string          `json:"function"`
@@ -197,7 +205,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 		var gaps, searches []string
 		err = tx.QueryRow(ctx, `SELECT c.id::text,c.execution_id::text,c.root_execution_id::text,c.function_name,c.stage,
  c.provider_id,c.model,coalesce(c.actual_mode->>'routingRole',''),c.prompt_name,c.schema_name,c.outcome,c.error_code,c.accounting_state,
- c.attempt_number,c.attempt_limit,c.recovery_state,c.actual_mode->'unsupportedFallback',
+ c.attempt_number,c.attempt_limit,c.recovery_state,coalesce(c.recovery_reason,''),coalesce(left(p.error_detail,240),''),c.actual_mode->'unsupportedFallback',
  CASE WHEN jsonb_typeof(c.input_manifest->'inputBytes')='number' THEN (c.input_manifest->>'inputBytes')::bigint END,
  c.input_manifest->>'coverage',
  coalesce(ARRAY(SELECT jsonb_array_elements_text(c.input_manifest->'gaps')), '{}'::text[]),
@@ -209,7 +217,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
  WHERE c.owner_id=$1 AND c.usage_id=$2 LIMIT 1`, string(scope.OwnerID), id).Scan(
 			&inv.ID, &inv.ExecutionID, &inv.RootExecutionID, &inv.Function, &inv.Stage,
 			&inv.Provider, &inv.Model, &inv.RoutingRole, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
-			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.UnsupportedFallback,
+			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.RecoveryReason, &inv.ErrorDetail, &inv.UnsupportedFallback,
 			&inv.InputBytes, &coverage, &gaps, &inv.HasPayload, &inv.ToolTraces, &searches,
 		)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
@@ -232,10 +240,11 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 			if len(searches) > 0 {
 				inv.Searches = searches
 			}
+			inv.ErrorDetail = modelcall.SanitizeErrorDetail(inv.ErrorDetail)
 			out.Invocation = &inv
 
 			rows, err := tx.Query(ctx, `SELECT c.id::text,c.usage_id::text,c.function_name,c.stage,c.provider_id,c.model,
- coalesce(c.actual_mode->>'routingRole',''),coalesce(c.prompt_name,''),c.outcome,c.error_code,c.accounting_state,
+ coalesce(c.actual_mode->>'routingRole',''),coalesce(c.prompt_name,''),c.recovery_state,coalesce(c.recovery_reason,''),coalesce(left(p.error_detail,240),''),c.outcome,c.error_code,c.accounting_state,
  (to_jsonb(u)->>'duration_ms')::bigint,u.input_tokens,(to_jsonb(u)->>'cached_input_tokens')::int,u.output_tokens,u.cost,(to_jsonb(u)->>'cache_savings')::double precision,
  CASE WHEN jsonb_typeof(u.memory_refs)='array' THEN jsonb_array_length(u.memory_refs)
       WHEN jsonb_typeof(c.input_manifest->'memoryRefs')='array' THEN jsonb_array_length(c.input_manifest->'memoryRefs')
@@ -257,7 +266,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 				var stepSearches []string
 				if err := rows.Scan(
 					&step.ID, &step.UsageID, &step.Function, &step.Stage, &step.Provider, &step.Model,
-					&step.RoutingRole, &step.PromptName, &step.Outcome, &step.ErrorCode, &step.AccountingState,
+					&step.RoutingRole, &step.PromptName, &step.RecoveryState, &step.RecoveryReason, &step.ErrorDetail, &step.Outcome, &step.ErrorCode, &step.AccountingState,
 					&step.DurationMS, &step.InputTokens, &step.CachedInputTokens, &step.OutputTokens, &step.Cost, &step.CacheSavings,
 					&step.RefCount, &step.At, &step.HasPayload, &step.ToolTraces, &stepSearches,
 				); err != nil {
@@ -267,6 +276,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 				if len(stepSearches) > 0 {
 					step.Searches = stepSearches
 				}
+				step.ErrorDetail = modelcall.SanitizeErrorDetail(step.ErrorDetail)
 				step.IsCurrent = step.UsageID != nil && *step.UsageID == id
 				out.Chain = append(out.Chain, step)
 			}

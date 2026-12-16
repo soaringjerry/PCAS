@@ -48,7 +48,12 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelcall.PersistenceTimeout)
 	defer cancel()
 	outcome, code, accounting := "returned", "", "settled"
-	if callErr != nil {
+	replacement, reason, errDetail := modelcall.Replacement(ctx, callErr)
+	if replacement != "" {
+		outcome, code = "failed", replacement
+		usage = modelcall.ReplacementUsage(usage)
+	} else if callErr != nil {
+		errDetail = modelcall.SanitizeErrorDetail(callErr.Error())
 		outcome, code = "failed", "model_call_failed"
 		if errors.Is(callErr, memory.ErrUnavailable) {
 			code = "provider_unavailable"
@@ -91,17 +96,14 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 				return err
 			}
 		}
-		tag, err := tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,accounting_state=$5,usage_id=$6,reservation_id=$7,finished_at=clock_timestamp(),updated_at=clock_timestamp() WHERE owner_id=$1 AND id=$2 AND outcome='started'`,
-			string(r.OwnerID), string(call.InvocationID), outcome, code, accounting, usageID, reservation)
+		tag, err := tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,accounting_state=$5,usage_id=$6,reservation_id=$7,
+ recovery_state=CASE WHEN $8<>'' THEN 'replaced' ELSE recovery_state END,recovery_reason=$8,finished_at=clock_timestamp(),updated_at=clock_timestamp() WHERE owner_id=$1 AND id=$2 AND outcome='started'`,
+			string(r.OwnerID), string(call.InvocationID), outcome, code, accounting, usageID, reservation, reason)
 		if err == nil && tag.RowsAffected() != 1 {
 			return memory.ErrConflict
 		}
 		if err != nil {
 			return err
-		}
-		errDetail := ""
-		if callErr != nil {
-			errDetail = callErr.Error()
 		}
 		return savePayloadOutcomeTx(persist, tx, r.OwnerID, call.InvocationID, usage.Text, errDetail, nil)
 	})

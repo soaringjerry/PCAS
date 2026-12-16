@@ -19,6 +19,7 @@ export interface ActivityEventEvidence {
   attemptLimit?: number
   recoveryState?: string
   recoveryReason?: string
+  errorDetail?: string
   applicationOutcome?: string
   applicationReason?: string
   unsupportedFallback?: unknown

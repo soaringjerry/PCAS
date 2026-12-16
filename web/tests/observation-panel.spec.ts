@@ -1358,3 +1358,39 @@ test('visualizations and appearance theme: hourly rhythm bands, metric toggle, t
 
   expect(m.errors).toEqual([])
 })
+
+test('failed calls explain the cause on the timeline and link to raw output, while replacements stay calm', async ({ page }) => {
+  const mock = await setupObserveMock(page)
+  const detail = 'provider openai HTTP 400 (invalid_argument): incompatible parameter'
+  const call = {
+    kind: 'call', function: 'secretary', outcome: 'failed', at, cost: 0, costKnown: true,
+    summary: 'answer', reason: 'model_call_failed', eventId: 'failure', executionId: 'first',
+    evidence: { provider: 'openai', model: 'fixture', hasPayload: true, errorDetail: detail },
+  }
+  const merged = {
+    ...call, eventId: 'merged', executionId: 'next', reason: 'turn_superseded',
+    evidence: { recoveryState: 'replaced', recoveryReason: 'turn_superseded' },
+  }
+  await page.route('**/v1/workspace/activity/day?*', (route) => route.fulfill({ json: {
+    date: dayOne, timezone: 'Asia/Shanghai', eventCount: 2, omittedEvents: 0, kinds: { call: 2 },
+    events: [call, merged], cost: { settled: 0, invocations: 2, estimatedCostInvocations: 0,
+      unknownCostInvocations: 0, heldReservations: 0, byFunction: [] }, gaps: [],
+  } }))
+  await page.route('**/v1/workspace/model-calls/failure/payload', (route) => route.fulfill({ json: {
+    ...call.evidence, callId: 'failure', function: 'secretary', stage: 'answer', outcome: 'failed',
+    errorCode: call.reason, instructions: '', modelInput: 'input', rawOutput: 'synthetic output',
+  } }))
+  await page.goto('/observe?date=' + dayOne)
+  const issue = page.locator('.obs-feed-row.is-issue')
+  await expect(issue).toHaveCount(1)
+  await expect(issue.locator('.obs-row-diagnostic')).toContainText(detail)
+  await expect(page.getByText('已让行合并', { exact: false })).toBeVisible()
+  await issue.click()
+  const bar = page.locator('.obs-trace-diagnostic')
+  await expect(bar).toContainText(detail)
+  await expect(bar).toContainText('answer · openai/fixture')
+  await expect(page.locator('.obs-tree-node.failed')).toContainText(detail)
+  await bar.getByRole('button', { name: '查看原始输出' }).click()
+  await expect(page.getByText('synthetic output', { exact: true })).toBeVisible()
+  expect(mock.errors).toEqual([])
+})

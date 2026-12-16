@@ -19,6 +19,7 @@ type Connection struct {
 	BaseURL     string  `json:"base_url"`
 	APIKey      string  `json:"api_key,omitempty"`
 	Model       string  `json:"model"`
+	MaxOutput   int     `json:"max_output_tokens,omitempty"`
 	InputPrice  float64 `json:"input_usd_per_million"`
 	OutputPrice float64 `json:"output_usd_per_million"`
 	Default     bool    `json:"default"`
@@ -29,6 +30,7 @@ func (c *Connection) UnmarshalJSON(data []byte) error {
 		BaseURL   string   `json:"base_url"`
 		APIKey    string   `json:"api_key,omitempty"`
 		Model     string   `json:"model"`
+		MaxOutput int      `json:"max_output_tokens,omitempty"`
 		InputUSD  *float64 `json:"input_usd_per_million"`
 		OutputUSD *float64 `json:"output_usd_per_million"`
 		InputCNY  *float64 `json:"input_cny_per_million"`
@@ -44,6 +46,7 @@ func (c *Connection) UnmarshalJSON(data []byte) error {
 	c.BaseURL = raw.BaseURL
 	c.APIKey = raw.APIKey
 	c.Model = raw.Model
+	c.MaxOutput = raw.MaxOutput
 	c.Default = raw.Default
 	if raw.InputUSD != nil {
 		c.InputPrice = *raw.InputUSD
@@ -73,6 +76,7 @@ type connectionFile struct {
 type ConnectionStatus struct {
 	BaseURL       string  `json:"base_url"`
 	Model         string  `json:"model"`
+	MaxOutput     int     `json:"max_output_tokens,omitempty"`
 	InputPrice    float64 `json:"input_usd_per_million"`
 	OutputPrice   float64 `json:"output_usd_per_million"`
 	Default       bool    `json:"default"`
@@ -117,8 +121,8 @@ func (r *Registry) Providers() []Provider {
 		return nil
 	}
 	settings, err := r.readSettings()
-	out := append([]Provider(nil), r.Config.Providers...)
 	if err != nil {
+		out := append([]Provider(nil), r.Config.Providers...)
 		// A damaged credential file must not silently fall back to old keys.
 		for i := range out {
 			if out[i].ID == "openai-api" || out[i].ID == "openai-embedding" {
@@ -127,87 +131,7 @@ func (r *Registry) Providers() []Provider {
 		}
 		return out
 	}
-	for _, entry := range []struct {
-		role       string
-		connection *Connection
-	}{{"text", settings.Text}, {"embedding", settings.Embedding}} {
-		if entry.connection == nil {
-			continue
-		}
-		c := entry.connection
-		apiKey := c.APIKey
-		if apiKey == "" && isOpenRouterURL(c.BaseURL) {
-			apiKey = openRouterSharedKey(settings)
-		}
-		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: apiKey, managed: true}
-		if p.Embedding {
-			p.Name = "OpenAI 向量索引"
-		}
-		found := false
-		for i := range out {
-			if out[i].ID == p.ID {
-				out[i] = p
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, p)
-		}
-	}
-	for _, cp := range settings.Pool {
-		apiKey := cp.APIKey
-		if apiKey == "" && isOpenRouterURL(cp.BaseURL) {
-			apiKey = openRouterSharedKey(settings)
-		}
-		if cp.Local && apiKey == "" {
-			apiKey = "local"
-		}
-		p := Provider{
-			ID:               cp.ID,
-			Name:             cp.Name,
-			Protocol:         cp.Protocol,
-			BaseURL:          cp.BaseURL,
-			Model:            cp.Model,
-			MaxOutput:        4096,
-			InputPerMillion:  cp.InputPrice,
-			OutputPerMillion: cp.OutputPrice,
-			CostMode:         cp.CostMode,
-			Tier:             cp.Tier,
-			Local:            cp.Local,
-			Uncensored:       cp.Uncensored,
-			Vision:           cp.Vision,
-			Search:           cp.Search,
-			Disabled:         !cp.Enabled,
-			apiKey:           apiKey,
-			managed:          true,
-		}
-		found := false
-		for i := range out {
-			if out[i].ID == p.ID {
-				out[i] = p
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, p)
-		}
-	}
-	if tr, ok := transcriptionProviderFromConfig(settings.Transcription, settings); ok {
-		found := false
-		for i := range out {
-			if out[i].ID == tr.ID {
-				out[i] = tr
-				found = true
-				break
-			}
-		}
-		if !found {
-			out = append(out, tr)
-		}
-	}
-	return out
+	return r.providersFromSettings(settings)
 }
 
 func (r *Registry) EmbeddingID() string {
@@ -231,7 +155,7 @@ func (r *Registry) ConnectionStatus(role string) ConnectionStatus {
 			p.OutputPerMillion = 0
 		}
 	}
-	return ConnectionStatus{BaseURL: p.BaseURL, Model: p.Model, InputPrice: p.InputPerMillion, OutputPrice: p.OutputPerMillion, Default: role == "text" && r.ExtractionID() == id, KeyConfigured: ok && r.Available(id)}
+	return ConnectionStatus{MaxOutput: p.MaxOutput, BaseURL: p.BaseURL, Model: p.Model, InputPrice: p.InputPerMillion, OutputPrice: p.OutputPerMillion, Default: role == "text" && r.ExtractionID() == id, KeyConfigured: ok && r.Available(id)}
 }
 
 func validConnection(c Connection, role string) bool {

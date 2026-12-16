@@ -49,7 +49,8 @@ export function FailedJobsBanner({
             <div className="grow" style={{ minWidth: 0 }}>
               <div className="obs-alert-title">{job.title}</div>
               <div className="obs-alert-sub">
-                {job.detail}
+                {(job.stage || job.errorCode) && <span className="obs-mono">[{[job.stage, job.errorCode].filter(Boolean).join(' · ')}] </span>}
+                {job.detail || job.errorDetail}
                 {job.recovery ? ` · ${job.recovery}` : ''}
               </div>
             </div>

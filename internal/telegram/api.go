@@ -61,13 +61,6 @@ func (a botAPI) call(ctx context.Context, token, method string, input, output an
 	}
 	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&envelope)
 	if resp.StatusCode != http.StatusOK || decodeErr != nil || !envelope.OK {
-		status := resp.StatusCode
-		if envelope.ErrorCode != 0 {
-			status = envelope.ErrorCode
-		}
-		if method == "sendMessageDraft" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
-			return errDraftUnsupported
-		}
 		if decodeErr == nil && (resp.StatusCode == http.StatusBadRequest || envelope.ErrorCode == http.StatusBadRequest) {
 			desc := strings.ToLower(envelope.Description)
 			if strings.Contains(desc, "message is not modified") {
@@ -76,6 +69,13 @@ func (a botAPI) call(ctx context.Context, token, method string, input, output an
 			if strings.Contains(desc, "parse") || strings.Contains(desc, "entit") || strings.Contains(desc, "tag") {
 				return errHTMLRejected
 			}
+		}
+		status := resp.StatusCode
+		if envelope.ErrorCode != 0 {
+			status = envelope.ErrorCode
+		}
+		if method == "sendMessageDraft" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+			return errDraftUnsupported
 		}
 		return errAPI
 	}
@@ -330,15 +330,25 @@ func (a botAPI) sendHTMLChunksPaced(ctx context.Context, token, chatID string, r
 	return lastID, nil
 }
 
-func (a botAPI) sendMessageDraft(ctx context.Context, token, chatID string, draftID int64, text string) error {
+func (a botAPI) sendMessageDraft(ctx context.Context, token, chatID string, draftID int64, htmlText string) error {
 	if draftID <= 0 {
 		draftID = 1
 	}
-	return a.call(ctx, token, "sendMessageDraft", map[string]any{
+	in := map[string]any{
 		"chat_id":  chatID,
 		"draft_id": draftID,
-		"text":     tghtml.ClipPlain(text, tghtml.MaxMessageUTF16),
-	}, nil)
+		"text":     htmlText,
+	}
+	if htmlText != "" {
+		in["parse_mode"] = "HTML"
+	}
+	err := a.call(ctx, token, "sendMessageDraft", in, nil)
+	if errors.Is(err, errHTMLRejected) {
+		in["text"] = tghtml.ClipPlain(telegramEntityPlainText(htmlText), tghtml.MaxMessageUTF16)
+		delete(in, "parse_mode")
+		err = a.call(ctx, token, "sendMessageDraft", in, nil)
+	}
+	return err
 }
 
 func (a botAPI) deleteMessage(ctx context.Context, token, chatID string, messageID int64) error {

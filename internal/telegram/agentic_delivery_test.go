@@ -58,15 +58,20 @@ func TestTelegramLiveProgressMultiBubbleAndCollapsibleTeamSummary(t *testing.T) 
 	step(t, p)
 
 	drafts := b.of("sendMessageDraft")
-	if len(drafts) != 1 {
-		t.Fatalf("expected 1 native sendMessageDraft progress preview, got %d", len(drafts))
+	// 1 tool-progress draft + 1 pre-delivery adoption bridge matching bubble1 ("查到啦！") on the same draft_id.
+	if len(drafts) != 2 {
+		t.Fatalf("expected 2 sendMessageDraft calls (progress + adoption bridge), got %d", len(drafts))
 	}
 	draftText := decode[string](drafts[0].body["text"])
 	if !strings.Contains(draftText, "司卷") || !strings.Contains(draftText, "Gmail") {
 		t.Fatalf("expected warm first-round progress status in draft, got %q", draftText)
 	}
-	if gotID := decode[int64](drafts[0].body["draft_id"]); gotID <= 0 || gotID > 1_000_000_000 {
+	gotID := decode[int64](drafts[0].body["draft_id"])
+	if gotID <= 0 || gotID > 1_000_000_000 {
 		t.Fatalf("expected positive 31-bit draft_id, got %d", gotID)
+	}
+	if decode[int64](drafts[1].body["draft_id"]) != gotID || decode[string](drafts[1].body["text"]) != "查到啦！" {
+		t.Fatalf("expected pre-delivery adoption bridge to align draft text with first bubble on same draft_id")
 	}
 
 	sent := b.of("sendMessage")

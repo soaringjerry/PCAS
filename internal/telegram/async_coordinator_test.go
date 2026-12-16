@@ -208,7 +208,7 @@ func (v slowVoice) TranscribeVoice(ctx context.Context, _ memory.Scope, _ io.Rea
 	close(v.started)
 	select {
 	case <-time.After(80 * time.Millisecond):
-		return "昨天的优福", nil
+		return "昨天的福瑞盒", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}

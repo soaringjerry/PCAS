@@ -130,7 +130,7 @@ func TestAssociativeExtractionGroundsKnownOrganizationFromHomophone(t *testing.T
 	f := &fake{
 		source: source("capture", note, nil),
 		input: &Input{
-			Timezone: "Asia/Singapore",
+			Timezone: "Asia/Shanghai",
 			Associative: []map[string]any{{
 				"kind":     "known_entities",
 				"entities": []map[string]any{{"name": "FreshBox", "type": "organization"}},

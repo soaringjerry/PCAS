@@ -890,3 +890,33 @@
   font-size: var(--text-xs);
   color: var(--label-2);
 }
+
+.obs-trace-diagnostic {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-left: 3px solid var(--red);
+  background: color-mix(in srgb, var(--red) 7%, transparent);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.obs-trace-diagnostic > div {
+  min-width: 0;
+  flex: 1 1 14rem;
+}
+.obs-trace-diagnostic strong {
+  color: var(--red);
+}
+.obs-tree-recovery {
+  display: inline-block;
+  margin-top: var(--sp-1);
+  padding: 2px var(--sp-2);
+  border-radius: var(--r-sm);
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: var(--text-sm);
+}

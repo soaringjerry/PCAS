@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router'
 import { ChevronDown, ChevronRight, Undo2 } from 'lucide-react'
 import { clockTime } from '../../domain/time'
-import { formatCost, functionLabel, isEventProblem, type ActivityEvent } from '../../domain/observe'
+import { eventDiagnostic, formatCallDiagnostic, formatCost, functionLabel, isEventProblem, type ActivityEvent } from '../../domain/observe'
 import {
   periodOfTimestamp,
   type DayPeriod,
@@ -165,6 +165,7 @@ export function ObserveTimeline({
                                   <span className="obs-rhythm-call-name">
                                     {functionLabel(ev.function)}
                                     {ev.evidence.model ? ` · ${ev.evidence.model}` : ''}
+                                    {isEventProblem(ev) && <span className="obs-row-diagnostic">{formatCallDiagnostic(eventDiagnostic(ev))}</span>}
                                   </span>
                                   {isEventProblem(ev) && <span className="obs-dot danger" />}
                                   {ev.costKnown && ev.cost ? (
@@ -241,6 +242,7 @@ export function ObserveTimeline({
                         <span className="obs-row-title">{s.title}</span>
                       </div>
                       {metaLine && <div className="obs-row-meta">{metaLine}</div>}
+                  {s.hasIssue && s.diagnosticDetail && <div className="obs-row-diagnostic">{s.diagnosticDetail}</div>}
                     </div>
                     <span className="obs-row-right">
                       {s.costKnown && s.cost !== null && s.cost > 0 && (

@@ -46,7 +46,7 @@ func TestInteractiveRecallLimitsOnlyTheQueryVector(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scope := memory.Scope{OwnerID: memory.NewID(), PrincipalID: "agent", Team: !tc.public}
 			in := memory.RecallRequest{Mode: memory.Remember, Query: "coffee", Team: &memory.TeamRecall{}}
-			timeout := 5 * time.Second
+			timeout := 6 * time.Second
 			if tc.short {
 				timeout = time.Second
 			}
@@ -61,10 +61,13 @@ func TestInteractiveRecallLimitsOnlyTheQueryVector(t *testing.T) {
 				calls++
 				deadline, ok := child.Deadline()
 				if tc.short || tc.offline || tc.public {
+					if modelcall.SoftTimeoutFallback(child) != "" {
+						t.Fatal("marked a caller deadline as a soft timeout")
+					}
 					if !deadline.Equal(parent) {
 						t.Fatalf("deadline changed from %v to %v", parent, deadline)
 					}
-				} else if !ok || time.Until(deadline) > 1500*time.Millisecond || !deadline.Before(parent) {
+				} else if modelcall.SoftTimeoutFallback(child) != "lexical_recall_fallback" || !ok || time.Until(deadline) > intakestore.QueryEmbeddingTimeout || !deadline.Before(parent) {
 					t.Fatalf("unexpected query deadline %v", deadline)
 				}
 				if tc.wait {

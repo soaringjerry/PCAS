@@ -60,6 +60,11 @@
     "memory.graph_detective": "图谱暗线侦探"
   },
   "reasons": {
+    "turn_superseded": "已让行合并至后续追问",
+    "soft_timeout_fallback": "超时自动降级（未影响主流程）",
+    "preparation_timeout": "调用前准备超时",
+    "output_truncated_length": "输出触达长度上限截断",
+    "reservation_failed": "调用前预算预留失败",
     "no_call_record": "网关上线前的历史用量，无调用流水",
     "budget_deferred": "今日额度已满，延后至次日继续",
     "organize_hourly_limit": "达到记忆整理每小时限额，延后等待",

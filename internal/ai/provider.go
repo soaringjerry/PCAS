@@ -330,7 +330,7 @@ func (p Provider) Reserve(input string) float64 {
 		framing = 4096
 	}
 	estInput := utf8.RuneCountInString(input) + framing
-	estOutput := p.MaxOutput
+	estOutput := min(p.MaxOutput, 4096)
 	if estOutput > 1024 {
 		estOutput = max(1024, estOutput/4)
 	}
@@ -541,6 +541,17 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		return p.accountWithError(result, system+prompt, image, err), err
 	}
 
+	first, err := r.generateHTTP(ctx, p, system, prompt, image, mode)
+	if empty, ok := err.(noTextError); ok && IsOutputLimit(empty.reason) && p.MaxOutput > 0 && p.MaxOutput < defaultGenerationLimit && ctx.Err() == nil {
+		p.MaxOutput = synthesisLimit(p.MaxOutput)
+		retry, err := r.generateHTTP(ctx, p, system, prompt, image, mode)
+		retry.addUsage(first)
+		return retry, err
+	}
+	return first, err
+}
+
+func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt string, image *Image, mode GenerationMode) (Result, error) {
 	isOR := isOpenRouterURL(p.BaseURL)
 	path := "/chat/completions"
 	var sysMsgContent any = system
@@ -662,18 +673,15 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 			out.Text += c.Text
 		}
 	}
-	if strings.TrimSpace(out.Text) == "" {
-		if finishReason != "" {
-			return p.account(out, system+prompt, image), fmt.Errorf("provider returned no text (finish_reason=%s)", finishReason)
-		}
-		return p.account(out, system+prompt, image), fmt.Errorf("provider returned no text")
-	}
 	accounted := p.account(out, system+prompt, image)
 	// OpenRouter reports exact settled USD billing in usage.cost; adopt it when
 	// present so tracked USD spend aligns with the OpenRouter dashboard.
 	if isOR && result.Usage.Cost > 0 && !math.IsNaN(result.Usage.Cost) && !math.IsInf(result.Usage.Cost, 0) {
 		accounted.Cost = result.Usage.Cost
 		accounted.CostEstimated = false
+	}
+	if strings.TrimSpace(out.Text) == "" {
+		return accounted, noTextError{finishReason}
 	}
 	return accounted, nil
 }
@@ -796,7 +804,7 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusServiceUnavailable {
 			retryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		}
-		return &ProviderError{HTTPStatus: response.StatusCode, RetryAfter: retryAfter}
+		return httpProviderError(p.Protocol, key, response, retryAfter)
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(out); err != nil {
 		return &ProviderError{OutcomeUnknown: true, Cause: err}

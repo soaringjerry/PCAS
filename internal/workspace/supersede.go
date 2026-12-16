@@ -14,24 +14,30 @@ const (
 	committed
 )
 
+type supersededCause struct{}
+
+func (supersededCause) Error() string        { return ErrSuperseded.Error() }
+func (supersededCause) Is(target error) bool { return target == ErrSuperseded }
+func (supersededCause) Superseded() bool     { return true }
+
 type supersedeKey struct{}
 
 // SupersedeController lets exactly one of cancellation and the first write win.
 // Committed here means the turn owns the right to write, even during rollback.
 type SupersedeController struct {
 	state  atomic.Uint32
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 func WithSupersede(parent context.Context) (context.Context, *SupersedeController) {
-	ctx, cancel := context.WithCancel(parent)
+	ctx, cancel := context.WithCancelCause(parent)
 	c := &SupersedeController{cancel: cancel}
 	return context.WithValue(ctx, supersedeKey{}, c), c
 }
 
 func (c *SupersedeController) TrySupersede() bool {
 	if c.state.CompareAndSwap(inflight, superseded) {
-		c.cancel()
+		c.cancel(supersededCause{})
 		return true
 	}
 	return c.IsSuperseded()

@@ -97,7 +97,11 @@ func (m *Asker) judgeEvidence(persist context.Context, tier string, trace contex
 	}
 	usage := modelcall.Usage{Purpose: "reader", Tier: tier, TurnID: m.TurnID, MemoryRefs: refs}
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(m.Request, 950*time.Millisecond)
+	deadline := start.Add(2500 * time.Millisecond)
+	ctx, cancel := context.WithDeadline(m.Request, deadline)
+	if parent, ok := m.Request.Deadline(); !ok || parent.After(deadline) {
+		ctx = modelcall.WithSoftTimeoutFallback(ctx, "full_evidence_fallback")
+	}
 	defer cancel()
 	// Share one wall-clock deadline. A late reader cannot hold the answer
 	// or mutate the decision that the secretary has already used.
@@ -352,9 +356,8 @@ func (m Asker) Check(ctx context.Context, timeout time.Duration, state *Asking, 
 	return before, err
 }
 
-// RetryableModelError reports whether an answer call can be made again. Only
-// identified transient Codex failures are retried. Authentication, refusal,
-// exhausted quotas, unknown failures and unclassified providers stay terminal.
+// RetryableModelError permits one new answer attempt after a known
+// transient Codex failure or an empty, length-limited answer.
 func RetryableModelError(err error) bool {
 	var persistenceErr *modelcall.PersistenceError
 	if errors.As(err, &persistenceErr) {
@@ -365,7 +368,12 @@ func RetryableModelError(err error) bool {
 	}
 	var detail *ai.CodexError
 	if !errors.As(err, &detail) {
-		return false
+		if errors.Is(err, modelcall.ErrOutcomeUnknown) || errors.Is(err, modelcall.ErrTurnSuperseded) {
+			return false
+		}
+		// A definitive HTTP rejection must preserve the original capture and
+		// billing contract. Only empty truncations can repeat the answer.
+		return ai.IsOutputLimit(modelcall.FinishReason(err))
 	}
 	if detail.HTTPStatus != 0 {
 		switch detail.HTTPStatus {

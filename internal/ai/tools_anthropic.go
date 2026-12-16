@@ -33,8 +33,10 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 	var total Result
 	tools := anthropicToolDefs(rt.defs)
 
-	for round := 0; round <= rt.maxRounds; round++ {
-		offerTools := !rt.shouldStopOfferingTools(ctx, round)
+	synthesisRetry := false
+	lastRound := rt.maxRounds
+	for round := 0; round <= lastRound; round++ {
+		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":      p.Model,
 			"system":     sysField,
@@ -117,6 +119,13 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 				}
 			}
 		}
+		finishReason := strings.TrimSpace(resp.StopReason)
+		if strings.TrimSpace(strings.Join(textParts, "")) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
+			synthesisRetry = true
+			lastRound = round + 1
+			p.MaxOutput = synthesisLimit(p.MaxOutput)
+			continue
+		}
 		if len(batch) > 0 && offerTools {
 			outputs := rt.executeBatch(ctx, round, strings.Join(textParts, ""), batch)
 			toolResults := make([]map[string]any, 0, len(batch))
@@ -138,10 +147,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		total.Searches = rt.searches
 		total.ToolTraces = rt.traces
 		if strings.TrimSpace(total.Text) == "" {
-			if sr := strings.TrimSpace(resp.StopReason); sr != "" {
-				return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text (finish_reason=%s)", sr)
-			}
-			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
+			return p.account(total, system+prompt, nil), noTextError{finishReason}
 		}
 		return p.account(total, system+prompt, nil), nil
 	}

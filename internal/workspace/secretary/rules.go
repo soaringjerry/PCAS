@@ -209,6 +209,9 @@ func CaptureDiagnostic(stage string, err error) (code string, reason string) {
 	hasCodexErr := errors.As(err, &codexErr)
 	var failure *modelcall.Failure
 	hasFailure := errors.As(err, &failure)
+	if fr := modelcall.FinishReason(err); ai.IsOutputLimit(fr) {
+		return "output_truncated_length", "模型思考或输出触达单次长度上限（finish_reason=" + fr + "），未能生成完整回复；系统已记录原话，请重试或精简问题范围"
+	}
 
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):

@@ -1,7 +1,9 @@
+import { reasonLabel, formatCallDiagnostic, outputLimitReason, replacementLabel } from './observeDiagnostics'
 import type { Tone } from './labels'
 import observeLabels from './observe-labels.json'
 import type { ActivityEventKind, ActivityEvent, TidyDecisionKind } from './observeActivity'
 
+export * from './observeDiagnostics'
 export * from './observeActivity'
 export * from './observeUsage'
 export * from './observeTraceLabels'
@@ -19,8 +21,6 @@ export const activityKindLabel: Record<ActivityEventKind, string> = {
 }
 
 const functionLabels: Record<string, string> = observeLabels.functions
-const reasonLabels: Record<string, string> = observeLabels.reasons
-const reasonPrefixes: Record<string, string> = observeLabels.reasonPrefixes
 
 export function functionLabel(name: string): string {
   if (!name) return '未命名环节'
@@ -58,19 +58,6 @@ const outcomeLabels: Record<string, { text: string; tone: Tone }> = {
 
 export function outcomeBadge(outcome: string): { text: string; tone: Tone } {
   return outcomeLabels[outcome] ?? { text: outcome || '未知', tone: 'neutral' }
-}
-
-export function reasonLabel(reason: string): string {
-  if (!reason) return ''
-  if (reasonLabels[reason]) return reasonLabels[reason]
-  for (const [prefix, label] of Object.entries(reasonPrefixes)) {
-    if (reason.startsWith(prefix)) {
-      const rest = reason.slice(prefix.length)
-      if (!rest) return label.replace(/：$/, '')
-      return `${label}${reasonLabels[rest] ?? rest}`
-    }
-  }
-  return reason
 }
 
 const accountingLabels: Record<string, string> = {
@@ -135,13 +122,6 @@ export function formatTokens(n: number | null | undefined): string {
   return n.toLocaleString('zh-CN')
 }
 
-export function formatDurationMs(ms: number | null | undefined): string {
-  if (ms === null || ms === undefined || Number.isNaN(ms)) return '—'
-  if (ms < 1000) return `${Math.round(ms)} ms`
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`
-  return `${(ms / 60_000).toFixed(1)} min`
-}
-
 /** Shifts a YYYY-MM-DD civil date by `deltaDays` without local timezone drift. */
 export function shiftCivilDate(date: string, deltaDays: number): string {
   const [y, m, d] = date.split('-').map(Number)
@@ -163,7 +143,7 @@ export function isTransientScheduleYield(e: ActivityEvent): boolean {
  * compatibility fallbacks, and transient scheduler yields are not treated as hard anomalies.
  */
 export function isEventProblem(e: ActivityEvent): boolean {
-  if (e.kind === 'call' && e.evidence.recoveryState === 'replaced') return false
+  if (e.kind === 'call' && replacementLabel({ ...e.evidence, errorCode: e.reason })) return false
   if (isTransientScheduleYield(e)) return false
   if (e.kind === 'call' && isTerminalRecovery(e.evidence.recoveryState)) return true
   return e.outcome === 'failed' || e.outcome === 'failure' || e.outcome === 'unknown'
@@ -183,10 +163,41 @@ export interface EventResolutionGuide {
 }
 
 /** Plain-language explanation & actionable next step for a failure or deferral reason. */
-export function eventResolutionGuide(reason?: string, outcome?: string): EventResolutionGuide | null {
+export function eventResolutionGuide(reason?: string, outcome?: string, errorDetail?: string): EventResolutionGuide | null {
+  const guide = baseGuide(reason, outcome, errorDetail)
+  if (!errorDetail) return guide
+  const result: EventResolutionGuide = guide ?? {
+    severity: 'action', headline: '调用未完成', whatHappened: reasonLabel(reason || '') || '调用出现异常',
+    actionText: '查看调用记录，确认失败阶段后再重试。',
+  }
+  return { ...result, whatHappened: result.whatHappened + ' 具体报错：' + errorDetail }
+}
+
+function baseGuide(reason?: string, outcome?: string, errorDetail?: string): EventResolutionGuide | null {
+  const info = { errorCode: reason, errorDetail, outcome }
+  if (outputLimitReason(info)) return {
+    severity: 'action', headline: '模型用尽单次输出额度', whatHappened: formatCallDiagnostic(info),
+    actionText: '缩小问题范围或拆分任务后重试，也可以提高模型的单次输出上限。',
+  }
+  if (reason === 'turn_superseded' || reason === 'soft_timeout_fallback') return {
+    severity: 'auto', headline: reasonLabel(reason), whatHappened: formatCallDiagnostic(info),
+    actionText: reason === 'turn_superseded' ? '请查看合并后的回复。' : '无需重试，可在调用链中查看后续步骤。',
+  }
+  if (reason === 'preparation_timeout') return {
+    severity: 'action', headline: reasonLabel(reason), whatHappened: formatCallDiagnostic(info),
+    actionText: '模型尚未开始生成。请稍后重试，若反复出现，请检查数据库连接与锁等待。',
+  }
+  if (/http[ =]+\d{3}/i.test(errorDetail || '')) return {
+    severity: 'action', headline: '上游模型接口返回错误', whatHappened: reasonLabel(reason || '') || '模型请求未完成。',
+    actionText: '请按上游状态码检查鉴权、请求参数、额度或服务可用性。',
+  }
   const r = (reason ?? '').trim()
   if (!r && outcome !== 'failed' && outcome !== 'failure' && outcome !== 'unknown') return null
 
+  if (r === 'model_call_failed') return {
+    severity: 'action', headline: '模型调用没有完成', whatHappened: '模型未能返回可用的结果。',
+    actionText: '请查看失败步骤的报错详情和输入输出，确认原因后重试。',
+  }
   if (r === 'schedule_background_write_busy' || r === 'background_write_busy') {
     return {
       severity: 'auto',
@@ -295,7 +306,6 @@ export function eventResolutionGuide(reason?: string, outcome?: string): EventRe
     r === 'timeout' ||
     r === 'deadline_exceeded' ||
     r === 'provider_outcome_unknown' ||
-    r === 'model_call_failed' ||
     outcome === 'unknown'
   ) {
     return {

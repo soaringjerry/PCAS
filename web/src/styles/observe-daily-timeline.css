@@ -828,3 +828,13 @@
   font-size: var(--text-sm);
   color: var(--label-2);
 }
+
+.obs-row-diagnostic {
+  display: block;
+  margin-top: var(--sp-1);
+  color: var(--red);
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}

@@ -20,6 +20,7 @@ import {
   isTerminalRecovery,
   outcomeBadge,
   reasonLabel,
+  replacementLabel,
   recoveryStateLabel,
   shiftCivilDate,
   type ActivityEvent,
@@ -462,8 +463,9 @@ function ActivityRow({
   onInspect: () => void
   onUndo: (actionId: string) => void
 }) {
-  const badge = outcomeBadge(event.outcome)
   const ev = event.evidence
+  const replacement = event.kind === 'call' && replacementLabel({ ...ev, errorCode: event.reason })
+  const badge = replacement ? { text: replacement, tone: 'neutral' as const } : outcomeBadge(event.outcome)
   const reason = reasonLabel(event.reason)
   const items = Array.isArray(ev.items) ? ev.items : []
   const thingIds = [...new Set([...items, ...(ev.thing ? [ev.thing] : []), ...(ev.item ? [ev.item] : [])])]
@@ -497,7 +499,7 @@ function ActivityRow({
   ].filter(Boolean)
   const guide =
     isEventProblem(event) || isEventDeferred(event)
-      ? eventResolutionGuide(event.reason || ev.recoveryReason || '', event.outcome)
+      ? eventResolutionGuide(event.reason || ev.recoveryReason || '', event.outcome, ev.errorDetail)
       : null
 
   return (

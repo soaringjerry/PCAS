@@ -1,5 +1,9 @@
 import { useMemo } from 'react'
 import {
+  failedCall,
+  formatCallDiagnostic,
+  replacementLabel,
+  type CallDiagnostic,
   formatCost,
   formatDurationMs,
   formatProviderModel,
@@ -13,18 +17,20 @@ import { Spinner } from '../ui'
 import { chainStepTitle } from './traceWorkbenchHelpers'
 import type { TraceWorkbenchModel } from './useTraceWorkbench'
 
-interface TreeNode {
+interface TreeNode extends CallDiagnostic {
   id: string
   kind: 'phase' | 'call'
   title: string
-  model?: string
   cost?: number | null
   durMs: number
-  outcome?: string
   callId?: string | null
   usageId?: string | null
   isAnswerNode?: boolean
   color: string
+}
+
+function diagnosticFields({ outcome, errorCode, errorDetail, recoveryState, recoveryReason, durationMs }: CallDiagnostic) {
+  return { outcome, errorCode, errorDetail, recoveryState, recoveryReason, durationMs }
 }
 
 export function TraceCallTree({
@@ -54,18 +60,13 @@ export function TraceCallTree({
           model: formatProviderModel(step.provider, step.model),
           cost: step.cost,
           durMs: Math.max(step.durationMs ?? 0, 1),
-          outcome: step.outcome,
+          ...diagnosticFields(step),
           callId: step.id,
           usageId: step.usageId,
           isAnswerNode: isAnswer,
-          color:
-            step.outcome === 'failed'
-              ? 'var(--red)'
-              : step.stage === 'selfcheck'
-                ? 'var(--green)'
-                : step.function === 'specialist'
-                  ? 'var(--chart-6)'
-                  : 'var(--blue)',
+          color: step.stage === 'selfcheck'
+            ? 'var(--green)'
+            : step.function === 'specialist' ? 'var(--chart-6)' : 'var(--blue)',
         })
       })
     } else if (runCalls.length > 0) {
@@ -93,11 +94,11 @@ export function TraceCallTree({
           model: formatProviderModel(hop.provider, hop.model),
           cost: hop.cost ?? null,
           durMs: Math.max(hop.durationMs ?? 0, 1),
-          outcome: hop.outcome,
+          ...diagnosticFields(hop),
           callId: hop.callId ?? null,
           usageId: hop.usageId ?? null,
           isAnswerNode: hop.stage === 'answer' || idx === 0,
-          color: hop.outcome === 'failed' ? 'var(--red)' : 'var(--blue)',
+          color: 'var(--blue)',
         })
       })
     } else if (payload.data || traceCall) {
@@ -108,11 +109,11 @@ export function TraceCallTree({
         model: formatProviderModel(payload.data?.provider ?? inv?.provider, payload.data?.model ?? traceCall?.model),
         cost: payload.data?.cost ?? traceCall?.cost ?? null,
         durMs: Math.max(payload.data?.durationMs ?? traceCall?.durationMs ?? 0, 1),
-        outcome: payload.data?.outcome ?? 'returned',
+        ...diagnosticFields(payload.data ?? inv ?? {}),
         callId: resolvedCallId,
         usageId: activeUsageId,
         isAnswerNode: true,
-        color: payload.data?.outcome === 'failed' ? 'var(--red)' : 'var(--blue)',
+        color: 'var(--blue)',
       })
     }
 
@@ -170,7 +171,9 @@ export function TraceCallTree({
               node.kind === 'call' &&
               ((node.callId && node.callId === resolvedCallId) ||
                 (!node.callId && node.usageId && node.usageId === activeUsageId))
-            const isFailed = node.outcome === 'failed' || node.outcome === 'failure'
+            const isFailed = failedCall(node)
+            const replacement = replacementLabel(node)
+            const color = replacement ? 'var(--label-3)' : isFailed ? 'var(--red)' : node.color
             const showToolsUnder = node.isAnswerNode && toolTraces.length > 0
 
             return (
@@ -182,7 +185,7 @@ export function TraceCallTree({
                       <span className="obs-mono obs-tree-ms">{formatDurationMs(node.durMs)}</span>
                     </div>
                     <div className="obs-tree-bar-track" aria-hidden="true">
-                      <span className="obs-tree-bar-fill" style={{ width: `${barPct}%`, background: node.color }} />
+                      <span className="obs-tree-bar-fill" style={{ width: `${barPct}%`, background: color }} />
                     </div>
                   </div>
                 ) : (
@@ -205,7 +208,7 @@ export function TraceCallTree({
                       <span className="obs-mono obs-tree-ms">{formatDurationMs(node.durMs)}</span>
                     </div>
                     <div className="obs-tree-bar-track" aria-hidden="true">
-                      <span className="obs-tree-bar-fill" style={{ width: `${barPct}%`, background: node.color }} />
+                      <span className="obs-tree-bar-fill" style={{ width: `${barPct}%`, background: color }} />
                     </div>
                     <div className="obs-tree-sub obs-mono">
                       <span className="obs-tree-model">{node.model || '—'}</span>
@@ -213,6 +216,8 @@ export function TraceCallTree({
                         <span>{formatCost(node.cost)}</span>
                       )}
                     </div>
+                    {replacement && <span className="obs-tree-recovery">{replacement}</span>}
+                    {isFailed && <span className="obs-row-diagnostic">{node.errorDetail || formatCallDiagnostic(node)}</span>}
                   </button>
                 )}
 

@@ -21,7 +21,7 @@ Live acceptance remains pending for outbound Butler Gmail sends and local LoRA r
 ### Secretary and evidence
 
 During turn preparation, the secretary batches reads of item snapshots, document versions and access checks.
-To limit interactive delays, the secretary allows up to 1.5 seconds for a query embedding.
+To limit interactive delays, the secretary allows up to 3.5 seconds for a query embedding.
 If the embedding times out or is unavailable, recall continues without a query vector and reports the gap.
 
 The secretary requests [`selfcheck` (明察)](../internal/workspace/secretary/check.go) only for new evidence after drafting, risky actions or actions with missing key information.

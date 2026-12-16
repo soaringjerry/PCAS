@@ -155,6 +155,7 @@ func (r Request) RequiredCapabilities() []string {
 type PaidResult struct {
 	InvocationID      memory.ID       `json:"invocationId,omitempty"`
 	CallErrorCode     string          `json:"callErrorCode,omitempty"`
+	RecoveryReason    string          `json:"recoveryReason,omitempty"`
 	ErrorDetail       string          `json:"-"`
 	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
 	RetryUntil        time.Time       `json:"-"`
@@ -501,6 +502,10 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 		}
 		result, callErr := g.generate(ctx, request.OwnerID, provider, request.Instructions.Text(), modelPrompt, mode)
+		code, reason, detail := Replacement(ctx, callErr)
+		if code != "" {
+			result = ReplacementUsage(result)
+		}
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
@@ -512,9 +517,12 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			if rl, ok := g.providers.(rateLimitedProviders); ok {
 				rl.RecordCallSuccess(provider.ID)
 			}
+		} else if code != "" {
+			saved.CallErrorCode, saved.RecoveryReason, saved.ErrorDetail = code, reason, detail
+			saved.FailureDetails = replacementDetails(code, detail)
 		} else {
-			saved.ErrorDetail = callErr.Error()
 			saved.FailureDetails = failureDetails(callErr)
+			saved.ErrorDetail = saved.FailureDetails.Summary
 			saved.CallErrorCode = "model_call_failed"
 			if errors.Is(callErr, memory.ErrUnavailable) {
 				saved.CallErrorCode = "provider_unavailable"

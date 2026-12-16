@@ -8,10 +8,14 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 )
 
 type modelCallPayloadResponse struct {
+	RecoveryState  string `json:"recoveryState,omitempty"`
+	RecoveryReason string `json:"recoveryReason,omitempty"`
+
 	CallID            string          `json:"callId"`
 	ExecutionID       string          `json:"executionId"`
 	RootExecutionID   string          `json:"rootExecutionId"`
@@ -71,7 +75,7 @@ func (s *Activity) ModelCallPayload(ctx context.Context, scope memory.Scope, cal
 
 		err := tx.QueryRow(ctx, `SELECT c.id::text,c.execution_id::text,c.root_execution_id::text,c.usage_id::text,
  c.function_name,c.stage,c.provider_id,c.model,c.prompt_name,c.instruction_hash,c.schema_name,
- c.outcome,c.error_code,c.accounting_state,c.attempt_number,c.attempt_limit,
+ c.outcome,c.error_code,c.recovery_state,c.recovery_reason,c.accounting_state,c.attempt_number,c.attempt_limit,
  c.created_at,c.started_at,c.finished_at,
  (to_jsonb(u)->>'duration_ms')::bigint,u.input_tokens,
  (to_jsonb(u)->>'cached_input_tokens')::int,(to_jsonb(u)->>'cache_write_tokens')::int,
@@ -84,7 +88,7 @@ func (s *Activity) ModelCallPayload(ctx context.Context, scope memory.Scope, cal
  WHERE c.owner_id=$1 AND c.id=$2::uuid`, string(scope.OwnerID), callID).Scan(
 			&out.CallID, &out.ExecutionID, &out.RootExecutionID, &out.UsageID,
 			&out.Function, &out.Stage, &out.Provider, &out.Model, &promptName, &instructionHash, &schemaName,
-			&out.Outcome, &out.ErrorCode, &out.AccountingState, &out.Attempt, &out.AttemptLimit,
+			&out.Outcome, &out.ErrorCode, &out.RecoveryState, &out.RecoveryReason, &out.AccountingState, &out.Attempt, &out.AttemptLimit,
 			&out.CreatedAt, &out.StartedAt, &out.FinishedAt,
 			&out.DurationMS, &out.InputTokens, &out.CachedInputTokens, &out.CacheWriteTokens,
 			&out.OutputTokens, &out.Cost, &out.CacheSavings,
@@ -128,7 +132,7 @@ func (s *Activity) ModelCallPayload(ctx context.Context, scope memory.Scope, cal
 			out.RawOutput = *rawOutput
 		}
 		if errorDetail != nil {
-			out.ErrorDetail = *errorDetail
+			out.ErrorDetail = modelcall.SanitizeErrorDetail(*errorDetail)
 		}
 		return nil
 	})

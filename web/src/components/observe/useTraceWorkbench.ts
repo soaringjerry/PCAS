@@ -1,6 +1,11 @@
 import { useEffect, useMemo, useState } from 'react'
 import {
   eventResolutionGuide,
+  eventDiagnostic,
+  failedCall,
+  isEventProblem,
+  formatCallDiagnostic,
+  type CallDiagnostic,
   formatCost,
   formatDurationMs,
   formatTokens,
@@ -343,13 +348,34 @@ export function useTraceWorkbench({
     }
   }
 
-  const primaryEv =
-    story?.events.find((e) => e.reason && (e.outcome === 'failed' || e.outcome === 'failure' || e.outcome === 'unknown')) ??
-    story?.events.find((e) => Boolean(e.reason)) ??
-    story?.events[0]
+  // Bind details to the selected invocation. A sibling's payload can have
+  // a different provider, recovery state, and failure.
+  type DiagnosticStep = CallDiagnostic & { callId?: string | null; hasPayload?: boolean }
+  const primaryEv = story?.events.find(isEventProblem) ?? story?.events.find((e) => e.reason) ?? story?.events[0]
+  const steps: DiagnosticStep[] = [
+    ...chain.map((step) => ({ ...step, callId: step.id })),
+    ...(story?.order?.hops ?? []),
+    ...(inv ? [{ ...inv, callId: inv.id }] : []),
+    ...(story?.events ?? []).map((ev) => ({
+      ...eventDiagnostic(ev), callId: ev.kind === 'call' ? ev.eventId : null, hasPayload: ev.evidence.hasPayload,
+    })),
+  ]
+  const selected = steps.find((step) => step.callId && step.callId === resolvedCallId)
+  const current: DiagnosticStep = {
+    ...selected, ...payload.data,
+    errorDetail: payload.data?.errorDetail || selected?.errorDetail,
+  }
+  const problem = failedCall(current) ? current :
+    steps.find((step) => step.stage === 'answer' && failedCall(step)) ?? steps.find(failedCall)
+  const activeDiagnostic = problem || story?.hasIssue ? {
+    ...problem,
+    message: problem ? formatCallDiagnostic(problem) : story?.diagnosticDetail,
+  } : null
+  const guideSource = problem ?? (current.errorCode || current.errorDetail ? current : primaryEv && eventDiagnostic(primaryEv))
   const guidance = eventResolutionGuide(
-    primaryEv?.reason || inv?.errorCode || payload.data?.errorCode || '',
-    primaryEv?.outcome || inv?.outcome || payload.data?.outcome || '',
+    guideSource?.errorCode || story?.order?.errorCode,
+    guideSource?.outcome,
+    guideSource?.errorDetail || (!guideSource ? story?.diagnosticDetail : undefined),
   )
 
   const totalTokens =
@@ -410,7 +436,7 @@ export function useTraceWorkbench({
     ...navigation,
     story, siblings, siblingIndex, onStepSibling, onBack,
     busyAction, undoActionId, handleUndo, downloadJSON, sourceRef, setSourceRef,
-    headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
+    activeDiagnostic, headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
     tree: {
       ...navigation, story, runCalls, activeUsageId, resolvedCallId, trace, traceCall,
       chain, timing, inv, payload, toolTraces,

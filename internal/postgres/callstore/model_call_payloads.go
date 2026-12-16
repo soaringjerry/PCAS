@@ -104,7 +104,7 @@ func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory
 		return nil
 	}
 	outText, truncOut := truncateUTF8(rawOutput, maxPayloadFieldBytes)
-	errText, truncErr := truncateUTF8(errorDetail, 64*1024)
+	errText, truncErr := truncateUTF8(modelcall.SanitizeErrorDetail(errorDetail), 64*1024)
 	patch := map[string]any{}
 	if len(searches) > 0 {
 		patch["searches"] = searches

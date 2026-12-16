@@ -2,6 +2,10 @@ import type { Job } from './types'
 import type { DeliveryOrder } from './team'
 import {
   canOfferUndo,
+  failedCall,
+  replacementLabel,
+  formatCallDiagnostic,
+  eventDiagnostic,
   formatCost,
   formatDurationMs,
   functionLabel,
@@ -45,6 +49,7 @@ export interface ObserveStoryItem {
   cacheHitPct: number
   durationMs: number | null
   hasIssue: boolean
+  diagnosticDetail?: string
   hasDeferral: boolean
   executionId: string | null
   primaryUsageId: string | null
@@ -74,8 +79,12 @@ function eventDateKey(iso: string, tz: string): string {
 }
 
 export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): ObserveStoryItem {
+  const failedHop = ord.hops.find((h) => h.stage === 'answer' && failedCall(h)) ?? ord.hops.find(failedCall)
+  const failedEvent = linked.find(isEventProblem)
+  const superseded = !failedHop && ord.hops.some((h) => replacementLabel(h) === '已让行')
   const answerHop =
-    ord.hops.find((h) => h.stage === 'answer' && h.usageId) ??
+    (ord.status === 'failed' ? failedHop : undefined) ??
+    ord.hops.find((h) => h.stage === 'answer' && h.usageId && !replacementLabel(h)) ??
     ord.hops.find((h) => h.usageId) ??
     ord.hops[0]
   const totalToolCalls = ord.hops.reduce((sum, h) => sum + (h.toolCalls ?? 0), 0)
@@ -98,7 +107,11 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
   const undoableAction = [...ord.actions]
     .reverse()
     .find((a) => a.undoable && !a.undone)
-  const isFailed = ord.status === 'failed'
+  const isFailed = ord.status === 'failed' && !superseded
+  const diagnosticDetail = isFailed
+    ? ord.errorDetail || (failedHop && formatCallDiagnostic(failedHop)) ||
+      (failedEvent && formatCallDiagnostic(eventDiagnostic(failedEvent))) || ord.summary || reasonLabel(ord.errorCode || 'model_call_failed')
+    : undefined
   const isWorking =
     ord.status === 'working' ||
     ord.status === 'queued' ||
@@ -117,8 +130,8 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     kind: ord.kind === 'deputy_run' ? 'deputy' : 'turn',
     title: ord.title || ord.orderCode,
     subtitle: subtitleParts.join(' · ') || '点击查看完整思考过程与依据',
-    verdictLabel: ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
-    verdictTone: isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
+    verdictLabel: superseded ? '已让行合并' : ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
+    verdictTone: superseded ? 'info' : isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
     badges,
     cost: ord.receipt.netCost,
     costKnown: true,
@@ -126,6 +139,7 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     cacheHitPct: Math.round(ord.receipt.cacheHitRatePct || 0),
     durationMs: totalDuration > 0 ? totalDuration : null,
     hasIssue: isFailed,
+    diagnosticDetail,
     hasDeferral: false,
     executionId: linked[0]?.rootExecutionId ?? linked[0]?.executionId ?? null,
     primaryUsageId: answerHop?.usageId ?? null,
@@ -202,6 +216,7 @@ export function buildObserveStories({
         cacheHitPct: 0,
         durationMs: null,
         hasIssue: true,
+        diagnosticDetail: job.detail || job.title,
         hasDeferral: false,
         executionId: job.id,
         primaryUsageId: null,
@@ -280,13 +295,16 @@ export function buildObserveStories({
   // 3a. Remaining interactive executions (not matched to Orders — e.g. historical days or mock fixtures).
   for (const [execId, group] of remainingInteractiveByExec.entries()) {
     group.sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    const failedEvent = group.find((e) => e.kind === 'call' && isEventProblem(e)) ?? group.find(isEventProblem)
+    const superseded = !failedEvent && group.some((e) => replacementLabel(eventDiagnostic(e)) === '已让行')
     const primaryCall =
+      failedEvent ??
       group.find((e) => e.kind === 'call' && (e.summary === 'answer' || e.function === 'secretary' || e.function === 'deputy')) ??
       group.find((e) => e.kind === 'call' || e.kind === 'usage') ??
       group[0]
     const actions = group.filter((e) => e.kind === 'action')
     const undoable = actions.find((a) => canOfferUndo(a))
-    const hasIssue = group.some((e) => isEventProblem(e))
+    const hasIssue = Boolean(failedEvent)
     const hasDeferral = group.some((e) => isEventDeferred(e))
     const totalCost = group.reduce((sum, e) => (e.costKnown && e.cost !== null ? sum + e.cost : sum), 0)
     const anyUnknownCost = group.some((e) => (e.kind === 'call' || e.kind === 'usage') && !e.costKnown)
@@ -310,8 +328,8 @@ export function buildObserveStories({
       kind: primaryCall.function === 'deputy' ? 'deputy' : 'turn',
       title,
       subtitle: subtitleParts.join(' · ') || '点击查看调用过程与依据',
-      verdictLabel: hasIssue ? '异常' : hasDeferral ? '延后等待' : '已完成',
-      verdictTone: hasIssue ? 'danger' : hasDeferral ? 'warning' : 'success',
+      verdictLabel: superseded ? '已让行合并' : hasIssue ? '异常' : hasDeferral ? '延后等待' : '已完成',
+      verdictTone: superseded ? 'info' : hasIssue ? 'danger' : hasDeferral ? 'warning' : 'success',
       badges: [
         primaryCall.function === 'deputy' ? '副手' : '对话执行',
         ...(group.length > 1 ? [`${group.length} 条记录`] : []),
@@ -322,6 +340,7 @@ export function buildObserveStories({
       cacheHitPct: totalIn > 0 ? Math.round((totalCached * 100) / totalIn) : 0,
       durationMs: totalMs > 0 ? totalMs : null,
       hasIssue,
+      diagnosticDetail: failedEvent && formatCallDiagnostic(eventDiagnostic(failedEvent)),
       hasDeferral,
       executionId: primaryCall.rootExecutionId || primaryCall.executionId,
       primaryUsageId: primaryCall.evidence.usageId ?? (primaryCall.kind === 'usage' ? primaryCall.eventId : null),
@@ -388,6 +407,7 @@ export function buildObserveStories({
         cacheHitPct: 0,
         durationMs: ev.evidence.durationMs ?? null,
         hasIssue: true,
+        diagnosticDetail: formatCallDiagnostic(eventDiagnostic(ev)),
         hasDeferral: false,
         executionId: ev.rootExecutionId || ev.executionId,
         primaryUsageId: ev.evidence.usageId ?? null,

@@ -24,6 +24,7 @@ type PoolProvider struct {
 	BaseURL     string  `json:"base_url"`
 	APIKey      string  `json:"api_key,omitempty"`
 	Model       string  `json:"model"`
+	MaxOutput   int     `json:"max_output_tokens,omitempty"`
 	Tier        string  `json:"tier"` // fast, balanced, reasoning, local
 	Local       bool    `json:"local"`
 	Uncensored  bool    `json:"uncensored"`
@@ -43,6 +44,7 @@ func (p *PoolProvider) UnmarshalJSON(data []byte) error {
 		BaseURL    string   `json:"base_url"`
 		APIKey     string   `json:"api_key,omitempty"`
 		Model      string   `json:"model"`
+		MaxOutput  int      `json:"max_output_tokens,omitempty"`
 		Tier       string   `json:"tier"`
 		Local      bool     `json:"local"`
 		Uncensored bool     `json:"uncensored"`
@@ -67,6 +69,7 @@ func (p *PoolProvider) UnmarshalJSON(data []byte) error {
 	p.BaseURL = raw.BaseURL
 	p.APIKey = raw.APIKey
 	p.Model = raw.Model
+	p.MaxOutput = raw.MaxOutput
 	p.Tier = raw.Tier
 	p.Local = raw.Local
 	p.Uncensored = raw.Uncensored
@@ -94,6 +97,7 @@ type PoolProviderView struct {
 	Protocol      string  `json:"protocol"`
 	BaseURL       string  `json:"base_url,omitempty"`
 	Model         string  `json:"model"`
+	MaxOutput     int     `json:"max_output_tokens,omitempty"`
 	Tier          string  `json:"tier"`
 	Local         bool    `json:"local"`
 	Uncensored    bool    `json:"uncensored"`
@@ -202,6 +206,7 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 			Protocol:      p.Protocol,
 			BaseURL:       p.BaseURL,
 			Model:         p.Model,
+			MaxOutput:     p.MaxOutput,
 			Tier:          inferProviderTier(p),
 			Local:         p.Local,
 			Uncensored:    p.Uncensored,
@@ -256,8 +261,9 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 		if apiKey == "" && isOpenRouterURL(c.BaseURL) {
 			apiKey = openRouterSharedKey(settings)
 		}
-		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: 4096, InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: apiKey, managed: true}
+		p := Provider{ID: roleID(entry.role), Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: c.BaseURL, Model: c.Model, MaxOutput: managedOutputLimit(c.MaxOutput), InputPerMillion: c.InputPrice, OutputPerMillion: c.OutputPrice, Embedding: entry.role == "embedding", apiKey: apiKey, managed: true}
 		if p.Embedding {
+			p.MaxOutput = 4096
 			p.Name = "OpenAI 向量索引"
 		}
 		found := false
@@ -286,7 +292,7 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 			Protocol:         cp.Protocol,
 			BaseURL:          cp.BaseURL,
 			Model:            cp.Model,
-			MaxOutput:        4096,
+			MaxOutput:        managedOutputLimit(cp.MaxOutput),
 			InputPerMillion:  cp.InputPrice,
 			OutputPerMillion: cp.OutputPrice,
 			Tier:             cp.Tier,

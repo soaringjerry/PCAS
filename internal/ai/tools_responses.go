@@ -32,8 +32,10 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 	var total Result
 	tools := openAIResponsesToolDefs(rt.defs)
 
-	for round := 0; round <= rt.maxRounds; round++ {
-		offerTools := !rt.shouldStopOfferingTools(ctx, round)
+	synthesisRetry := false
+	lastRound := rt.maxRounds
+	for round := 0; round <= lastRound; round++ {
+		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":             p.Model,
 			"instructions":      system,
@@ -116,6 +118,16 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 				}
 			}
 		}
+		finishReason := ""
+		if resp.IncompleteDetails != nil {
+			finishReason = strings.TrimSpace(resp.IncompleteDetails.Reason)
+		}
+		if strings.TrimSpace(strings.Join(textParts, "")) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
+			synthesisRetry = true
+			lastRound = round + 1
+			p.MaxOutput = synthesisLimit(p.MaxOutput)
+			continue
+		}
 		if len(batch) > 0 && offerTools {
 			outputs := rt.executeBatch(ctx, round, strings.Join(textParts, ""), batch)
 			inputItems = append(inputItems, preservedItems...)
@@ -132,10 +144,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 		total.Searches = rt.searches
 		total.ToolTraces = rt.traces
 		if strings.TrimSpace(total.Text) == "" {
-			if resp.IncompleteDetails != nil && strings.TrimSpace(resp.IncompleteDetails.Reason) != "" {
-				return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text (finish_reason=%s)", strings.TrimSpace(resp.IncompleteDetails.Reason))
-			}
-			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
+			return p.account(total, system+prompt, nil), noTextError{finishReason}
 		}
 		return p.account(total, system+prompt, nil), nil
 	}

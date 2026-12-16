@@ -19,7 +19,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
   const {
     active, patchUI, story, siblings, siblingIndex, onStepSibling, onBack,
     busyAction, undoActionId, handleUndo, downloadJSON, sourceRef, setSourceRef,
-    headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
+    activeDiagnostic, headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
     tree, prompt, evidence, raw, json,
   } = useTraceWorkbench(props)
 
@@ -92,6 +92,26 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
           )}
         </div>
       </header>
+      {activeDiagnostic && (
+        <section className="obs-trace-diagnostic" aria-label="失败步骤诊断">
+          <div>
+            <strong>{[activeDiagnostic.stage, [activeDiagnostic.provider, activeDiagnostic.model].filter(Boolean).join('/')].filter(Boolean).join(' · ') || '执行异常'}</strong>
+            <div>报错详情：{activeDiagnostic.message}</div>
+            {activeDiagnostic.errorDetail && !activeDiagnostic.message?.includes(activeDiagnostic.errorDetail) && (
+              <div className="obs-mono">{activeDiagnostic.errorDetail}</div>
+            )}
+          </div>
+          {activeDiagnostic.callId && (activeDiagnostic.callId !== tree.resolvedCallId ||
+            (activeDiagnostic.hasPayload !== false && (effectiveTab !== 'raw' || active.rawPane !== 'output'))) && (
+            <Button size="sm" variant="quiet" onClick={() => patchUI({
+              selectedCallId: activeDiagnostic.callId, expandedLayers: null,
+              tab: 'raw', mobilePane: 'raw', rawPane: 'output',
+            })}>
+              {activeDiagnostic.callId !== tree.resolvedCallId ? '定位失败步骤' : '查看原始输出'}
+            </Button>
+          )}
+        </section>
+      )}
 
       {/* Mobile 4-segment switcher: 经过 · 组装 · 依据 · 原文 */}
       <div className="obs-mobile-wb-tabs" role="tablist" aria-label="解剖视图切换">

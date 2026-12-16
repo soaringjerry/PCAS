@@ -43,10 +43,18 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	}
 	var total Result
 	var openRouterCostUSD float64
+	defer func() {
+		if openRouterCostUSD > 0 {
+			outcome.Cost = openRouterCostUSD
+			outcome.CostEstimated = false
+		}
+	}()
 	tools := openAIChatToolDefs(rt.defs)
 
-	for round := 0; round <= rt.maxRounds; round++ {
-		offerTools := !rt.shouldStopOfferingTools(ctx, round)
+	synthesisRetry := false
+	lastRound := rt.maxRounds
+	for round := 0; round <= lastRound; round++ {
+		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":                 p.Model,
 			"messages":              messages,
@@ -95,7 +103,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			openRouterCostUSD += resp.Usage.Cost
 		}
 
-		if len(resp.Choices) == 0 || len(resp.Choices[0].Message) == 0 {
+		if len(resp.Choices) == 0 {
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
@@ -113,6 +121,12 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			} `json:"tool_calls"`
 		}
 		_ = json.Unmarshal(resp.Choices[0].Message, &msg)
+		if strings.TrimSpace(msg.Content) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
+			synthesisRetry = true
+			lastRound = round + 1
+			p.MaxOutput = synthesisLimit(p.MaxOutput)
+			continue
+		}
 		if len(msg.ToolCalls) > 0 && offerTools {
 			var verbatim map[string]any
 			_ = json.Unmarshal(resp.Choices[0].Message, &verbatim)
@@ -170,17 +184,9 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 		total.Searches = rt.searches
 		total.ToolTraces = rt.traces
 		if strings.TrimSpace(total.Text) == "" {
-			if finishReason != "" {
-				return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text (finish_reason=%s)", finishReason)
-			}
-			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
+			return p.account(total, system+prompt, nil), noTextError{finishReason}
 		}
-		accounted := p.account(total, system+prompt, nil)
-		if isOR && openRouterCostUSD > 0 {
-			accounted.Cost = openRouterCostUSD
-			accounted.CostEstimated = false
-		}
-		return accounted, nil
+		return p.account(total, system+prompt, nil), nil
 	}
 	total.Searches = rt.searches
 	total.ToolTraces = rt.traces

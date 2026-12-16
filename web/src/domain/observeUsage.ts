@@ -154,6 +154,8 @@ export interface ToolTraceItem {
 }
 
 export interface UsageTraceInvocation {
+  errorDetail?: string
+  recoveryReason?: string
   id: string
   executionId: string
   rootExecutionId: string
@@ -180,6 +182,9 @@ export interface UsageTraceInvocation {
 }
 
 export interface UsageTraceChainCall {
+  errorDetail?: string
+  recoveryReason?: string
+  recoveryState?: string
   id: string
   usageId: string | null
   function: string
@@ -206,6 +211,8 @@ export interface UsageTraceChainCall {
 }
 
 export interface ModelCallPayload {
+  recoveryReason?: string
+  recoveryState?: string
   callId: string
   executionId: string
   rootExecutionId: string

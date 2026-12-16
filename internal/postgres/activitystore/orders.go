@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/dossier"
@@ -90,7 +91,10 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 		// 1. Recent secretary turns.
 		turnIDs := []string{}
 		rootIDs := []string{}
-		turnRows, err := tx.Query(ctx, `SELECT id::text, coalesce(request_id::text,''), coalesce(thing_id::text,''), question, answer, created_at
+		turnRows, err := tx.Query(ctx, `SELECT id::text, coalesce(request_id::text,''), coalesce(thing_id::text,''), question, answer, created_at,
+ coalesce(response->'turn'->'receipts'->0->>'errorCode',''),
+ coalesce(response->'turn'->'receipts'->0->>'reason',''),
+ coalesce(response->'turn'->'receipts'->0->>'text','')
  FROM desk_turns WHERE owner_id=$1
  ORDER BY created_at DESC, id DESC LIMIT $2`, owner, fetchLimit)
 		if err != nil {
@@ -98,7 +102,7 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 		}
 		for turnRows.Next() {
 			var t orders.RawTurn
-			if err := turnRows.Scan(&t.ID, &t.RequestID, &t.ThingID, &t.Question, &t.Answer, &t.CreatedAt); err != nil {
+			if err := turnRows.Scan(&t.ID, &t.RequestID, &t.ThingID, &t.Question, &t.Answer, &t.CreatedAt, &t.CaptureErrorCode, &t.CaptureErrorReason, &t.CaptureReceiptText); err != nil {
 				turnRows.Close()
 				return err
 			}
@@ -142,7 +146,7 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 		// 3. Linked model_calls + model_usage + payload existence.
 		if len(rootIDs) > 0 {
 			callRows, err := tx.Query(ctx, `SELECT c.id::text, c.execution_id::text, c.root_execution_id::text,
- c.function_name, c.stage, c.provider_id, c.model, c.outcome, c.error_code,
+ c.function_name, c.stage, c.provider_id, c.model, c.outcome, c.error_code, c.recovery_state,coalesce(c.recovery_reason,''),coalesce(left(p.error_detail,240),''),
  (to_jsonb(u)->>'duration_ms')::bigint,
  coalesce(u.input_tokens, 0),
  coalesce((to_jsonb(u)->>'cached_input_tokens')::int, 0),
@@ -167,11 +171,12 @@ func (s *Activity) OrdersData(ctx context.Context, scope memory.Scope, limit int
 			}
 			for callRows.Next() {
 				var c orders.RawCall
-				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode,
+				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode, &c.RecoveryState, &c.RecoveryReason, &c.ErrorDetail,
 					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.RoutingTier, &c.RoutingReason, &c.RoutingSticky, &c.ToolCalls, &c.ToolRounds, &c.At); err != nil {
 					callRows.Close()
 					return err
 				}
+				c.ErrorDetail = modelcall.SanitizeErrorDetail(c.ErrorDetail)
 				raw.Calls = append(raw.Calls, c)
 			}
 			if err := callRows.Err(); err != nil {
@@ -615,7 +620,7 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
 		// 10. Model calls belonging to this item's runs or originating turns.
 		if len(rootIDs) > 0 {
 			callRows, err := tx.Query(ctx, `SELECT c.id::text, c.execution_id::text, c.root_execution_id::text,
- c.function_name, c.stage, c.provider_id, c.model, c.outcome, c.error_code,
+ c.function_name, c.stage, c.provider_id, c.model, c.outcome, c.error_code, c.recovery_state,coalesce(c.recovery_reason,''),coalesce(left(p.error_detail,240),''),
  (to_jsonb(u)->>'duration_ms')::bigint,
  coalesce(u.input_tokens, 0),
  coalesce((to_jsonb(u)->>'cached_input_tokens')::int, 0),
@@ -623,10 +628,11 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
  coalesce(u.cost, 0),
  coalesce((to_jsonb(u)->>'cache_savings')::double precision, 0),
  coalesce(c.usage_id::text, ''),
- EXISTS(SELECT 1 FROM model_call_payloads p WHERE p.owner_id=c.owner_id AND p.call_id=c.id),
+ (p.call_id IS NOT NULL),
  c.created_at
  FROM model_calls c
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
+ LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
  WHERE c.owner_id=$1 AND c.root_execution_id = ANY($2::uuid[])
  ORDER BY c.created_at ASC, c.id ASC LIMIT 60`, owner, rootIDs)
 			if err != nil {
@@ -634,11 +640,12 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
 			}
 			for callRows.Next() {
 				var c orders.RawCall
-				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode,
+				if err := callRows.Scan(&c.ID, &c.ExecutionID, &c.RootExecutionID, &c.Function, &c.Stage, &c.Provider, &c.Model, &c.Outcome, &c.ErrorCode, &c.RecoveryState, &c.RecoveryReason, &c.ErrorDetail,
 					&c.DurationMS, &c.InputTokens, &c.CachedInputTokens, &c.OutputTokens, &c.Cost, &c.CacheSavings, &c.UsageID, &c.HasPayload, &c.At); err != nil {
 					callRows.Close()
 					return err
 				}
+				c.ErrorDetail = modelcall.SanitizeErrorDetail(c.ErrorDetail)
 				raw.Calls = append(raw.Calls, c)
 			}
 			callRows.Close()

@@ -98,8 +98,15 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 		return DirectCall{}, err
 	}
 	usage, callErr := invoke()
+	replacement, _, detail := Replacement(ctx, callErr)
+	if replacement != "" {
+		usage = ReplacementUsage(usage)
+	}
 	if err := g.directJournal.Finish(ctx, request, call, usage, callErr); err != nil {
 		return call, &PersistenceError{Err: errors.Join(err, callErr)}
+	}
+	if replacement != "" {
+		return call, &Failure{Code: replacement, InvocationID: call.InvocationID, Details: replacementDetails(replacement, detail), Reservation: call.Reservation}
 	}
 	if callErr != nil {
 		// The probe formatter needs the original provider diagnostic. It only
@@ -140,6 +147,10 @@ func (g *Gateway) CallEmbedding(ctx context.Context, request DirectRequest, text
 		for start := 0; start < len(texts) && callErr == nil; start += embeddingBatch {
 			batch, batchUsage, err := g.direct.EmbedProviderUsage(ctx, request.Provider, texts[start:min(start+embeddingBatch, len(texts))])
 			vectors, callErr = append(vectors, batch...), err
+			if code, _, _ := Replacement(ctx, err); code != "" {
+				// Remove the failed batch estimate before combining it with paid batches.
+				batchUsage = ReplacementUsage(batchUsage)
+			}
 			usage.InputTokens += batchUsage.InputTokens
 			usage.Cost += batchUsage.Cost
 			usage.InputEstimated = usage.InputEstimated || batchUsage.InputEstimated

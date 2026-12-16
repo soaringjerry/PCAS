@@ -390,10 +390,24 @@ func (a Journal) PreparationFailed(ctx context.Context, request modelcall.Reques
 	if errors.As(cause, &jobErr) {
 		code = jobErr.Code
 	}
+	replacement, reason, detail := modelcall.Replacement(ctx, cause)
+	if replacement != "" {
+		code = replacement
+	} else if cause != nil {
+		detail = modelcall.SanitizeErrorDetail(cause.Error())
+		switch {
+		case errors.Is(cause, context.DeadlineExceeded):
+			code = "preparation_timeout"
+		case errors.Is(cause, context.Canceled):
+			code = "canceled"
+		case errors.Is(cause, workspace.ErrBudget):
+			code = "budget_exceeded"
+		}
+	}
 	budgetExhausted := jobErr != nil && (jobErr.NoAttempt || !jobErr.Until.IsZero())
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), modelcall.PersistenceTimeout)
 	defer cancel()
-	if jobErr != nil && jobErr.NoAttempt {
+	if jobErr != nil && jobErr.NoAttempt && replacement == "" {
 		// A deferral submits nothing. The queue keeps its reason and next time.
 		// A journal row here would report a limit as a failed model call.
 		// A recovery replacement keeps its row, because it pauses the chain.
@@ -403,9 +417,10 @@ func (a Journal) PreparationFailed(ctx context.Context, request modelcall.Reques
 		}
 	}
 	var recovery string
-	err := a.Store.Pool.QueryRow(persist, `UPDATE model_calls SET outcome='failed',error_code=$3,finished_at=clock_timestamp(),updated_at=clock_timestamp(),actual_mode=actual_mode||$5::jsonb,recovery_state=CASE WHEN retry_of_id IS NOT NULL AND $4 THEN 'budget_exhausted' ELSE recovery_state END,recovery_reason=CASE WHEN retry_of_id IS NOT NULL AND $4 THEN $3 ELSE recovery_reason END WHERE owner_id=$1 AND id=$2 AND outcome='prepared' RETURNING recovery_state`, string(request.OwnerID), string(id), code, budgetExhausted, kernel.JSON(mode)).Scan(&recovery)
+	err := a.Store.Pool.QueryRow(persist, `UPDATE model_calls SET outcome='failed',error_code=$3,finished_at=clock_timestamp(),updated_at=clock_timestamp(),actual_mode=actual_mode||$5::jsonb,accounting_state=CASE WHEN $6<>'' AND reservation_id IS NULL THEN 'settled' ELSE accounting_state END,
+ recovery_state=CASE WHEN $6<>'' THEN 'replaced' WHEN retry_of_id IS NOT NULL AND $4 THEN 'budget_exhausted' ELSE recovery_state END,recovery_reason=CASE WHEN $6<>'' THEN $6 WHEN retry_of_id IS NOT NULL AND $4 THEN $3 ELSE recovery_reason END WHERE owner_id=$1 AND id=$2 AND outcome='prepared' RETURNING recovery_state`, string(request.OwnerID), string(id), code, budgetExhausted, kernel.JSON(mode), reason).Scan(&recovery)
 	if err == nil && cause != nil {
-		_, _ = a.Store.Pool.Exec(persist, `UPDATE model_call_payloads SET error_detail=$3,updated_at=clock_timestamp() WHERE owner_id=$1 AND call_id=$2`, string(request.OwnerID), string(id), cause.Error())
+		_, _ = a.Store.Pool.Exec(persist, `UPDATE model_call_payloads SET error_detail=$3,updated_at=clock_timestamp() WHERE owner_id=$1 AND call_id=$2`, string(request.OwnerID), string(id), detail)
 	}
 	if err == nil && recovery == "budget_exhausted" {
 		return modelcall.ErrRecoveryBudgetExhausted

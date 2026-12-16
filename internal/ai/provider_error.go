@@ -1,26 +1,49 @@
 package ai
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/soaringjerry/PCAS/internal/diagnostics"
 )
 
 // ProviderError distinguishes a received HTTP failure from a lost response.
-// Cause is diagnostic only; Error never exposes provider content or a URL.
+// Cause stays private. Only bounded, scrubbed upstream metadata is displayed.
 type ProviderError struct {
-	HTTPStatus     int
-	OutcomeUnknown bool
-	RetryAfter     time.Duration
-	Cause          error
+	Protocol, Code, Message string
+	HTTPStatus              int
+	OutcomeUnknown          bool
+	RetryAfter              time.Duration
+	Cause                   error
 }
 
 func (e *ProviderError) Error() string {
 	if e.HTTPStatus != 0 {
-		return fmt.Sprintf("model provider HTTP %d", e.HTTPStatus)
+		label := "model provider"
+		if e.Protocol != "" {
+			label = "provider " + e.Protocol
+		}
+		msg := fmt.Sprintf("%s HTTP %d", label, e.HTTPStatus)
+		if e.Code != "" {
+			msg += " (" + e.Code + ")"
+		}
+		if e.Message != "" {
+			msg += ": " + e.Message
+		}
+		return msg
+	}
+	// Surface only the standard cancellation signal, never the transport URL.
+	for _, cause := range []error{context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(e.Cause, cause) {
+			return "model provider response unavailable: " + cause.Error()
+		}
 	}
 	return "model provider response unavailable"
 }
@@ -78,4 +101,35 @@ func parseRetryAfter(raw string, now time.Time) time.Duration {
 		}
 	}
 	return 0
+}
+
+// Read only the structured error envelope. Ignore unstructured response bodies.
+func httpProviderError(protocol, key string, response *http.Response, retryAfter time.Duration) *ProviderError {
+	e := &ProviderError{Protocol: protocol, HTTPStatus: response.StatusCode, RetryAfter: retryAfter}
+	var body struct {
+		Error struct {
+			Code                  any
+			Type, Status, Message string
+		}
+	}
+	if json.NewDecoder(io.LimitReader(response.Body, 32<<10)).Decode(&body) != nil {
+		return e
+	}
+	code, _ := body.Error.Code.(string)
+	if code == "" {
+		code = body.Error.Status
+	}
+	if code == "" {
+		code = body.Error.Type
+	}
+	if n, ok := body.Error.Code.(float64); ok && code == "" {
+		code = fmt.Sprint(n)
+	}
+	if key != "" {
+		code = strings.ReplaceAll(code, key, "[REDACTED]")
+		body.Error.Message = strings.ReplaceAll(body.Error.Message, key, "[REDACTED]")
+	}
+	e.Code = diagnostics.Sanitize(code, 48)
+	e.Message = diagnostics.Sanitize(body.Error.Message, 160)
+	return e
 }

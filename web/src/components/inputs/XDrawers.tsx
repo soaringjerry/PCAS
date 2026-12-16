@@ -8,7 +8,21 @@ import { Select } from '../controls'
 import { ConfirmModal, SideSheet } from '../Overlay'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Spinner, Switch, Tag } from '../ui'
-import { streamNames, xPath, type XConnection } from './useXConnection'
+import { formatXInterval, streamNames, xPath, type XConnection } from './useXConnection'
+
+const xSyncIntervals = [
+  { value: '60', label: '每 1 小时' },
+  { value: '360', label: '每 6 小时' },
+  { value: '720', label: '每 12 小时' },
+  { value: '1440', label: '每 24 小时（推荐）' },
+  { value: '4320', label: '每 3 天' },
+  { value: '10080', label: '每 7 天' },
+]
+
+function idleCheckCostUsd(syncBookmarks: boolean, syncLikes: boolean): string {
+  const cents = (syncBookmarks ? 0.5 : 0) + (syncLikes ? 2.5 : 0)
+  return `$${(cents / 100).toFixed(3)}`
+}
 
 export function XCooldown({ account }: { account: XAccount }) {
   const [now, setNow] = useState(() => Date.now())
@@ -19,7 +33,7 @@ export function XCooldown({ account }: { account: XAccount }) {
   }, [account.rateLimitedUntil])
   return Object.entries(account.rateLimitedUntil ?? {}).map(([stream, until]) => {
     const minutes = Math.ceil((Date.parse(until) - now) / 60000)
-    return minutes > 0 && <div className="tiny muted" key={stream}>@{account.username} 的{streamNames[stream]}已限流，约 {minutes} 分钟后恢复</div>
+    return minutes > 0 && <div className="tiny muted" key={stream}>@{account.username} 的{streamNames[stream] ?? stream}已限流，约 {minutes} 分钟后恢复</div>
   })
 }
 
@@ -34,14 +48,21 @@ export function XSettingsSheet({ x, onClose }: Props) {
   const [target, setTarget] = useState<XAccount | 'all' | null>(null)
   const v = x.status
   return <>
-    <SideSheet title="X (Twitter) 同步设置" top={<span className="tiny muted">只读接入 · 每 30 分钟增量同步</span>} onClose={onClose}>
+    <SideSheet
+      title="X (Twitter) 同步设置"
+      top={<span className="tiny muted">只读接入 · {v?.autoSync ? `每 ${formatXInterval(v.syncIntervalMinutes)} 增量同步` : '手动或按需同步（省费）'}</span>}
+      onClose={onClose}
+    >
       <div className="stack">
         {x.summary && <div className="in-status-note tiny" role="status">{x.summary}</div>}
         {v?.accounts.map((a) => (
           <div key={a.userId} className="in-connected-bar">
             <div className="grow">
               <strong>@{a.username}</strong> <Tag tone="info">{a.mode === 'app' ? '应用令牌 · 仅公开推文' : a.mode === 'oauth' ? 'OAuth 2.0' : '用户令牌'}</Tag>
-              <div className="tiny muted">累计新增 {a.imported} 条 · {a.lastSyncAt ? formatTimestamp(a.lastSyncAt, tz) : '尚未同步'}</div>
+              <div className="tiny muted">
+                累计新增 {a.imported} 条 · {a.lastSyncAt ? formatTimestamp(a.lastSyncAt, tz) : '尚未同步'}
+                {v.autoSync && a.nextSyncAt ? ` · 下次自动同步 ${formatTimestamp(a.nextSyncAt, tz)}` : ''}
+              </div>
               <XCooldown account={a} />
               {a.lastError && <div role="alert" className="form-error">{a.lastError}</div>}
             </div>
@@ -85,8 +106,18 @@ export function XSettingsSheet({ x, onClose }: Props) {
           }}>验证并连接令牌</Button></div>
         </div>
         {v && <div className="stack-sm">
-          <strong className="small">所有账号的同步范围</strong>
-          <p className="tiny muted">收藏、点赞和转推作为参考资料保存，不会自动生成待办。</p>
+          <strong className="small">所有账号的同步范围与省费策略</strong>
+          <p className="tiny muted">
+            收藏、点赞和转推作为参考资料保存，不会自动生成待办。X API 按读取条数计费（推文 $0.005/条，作者 $0.010/人）；已启用头部轻量探测、仅新内容拉详情与作者缓存，无新增时单次检查约 {idleCheckCostUsd(v.syncBookmarks, v.syncLikes)}。
+          </p>
+          <div className="in-pref-toggle">
+            <Switch disabled={x.busy} checked={v.autoSync} label="后台定时自动同步" onChange={(on) => void x.save({ autoSync: on })} />
+            <span className="small">后台定时自动同步（关闭时仅手动或对话按需同步，空闲 $0）</span>
+          </div>
+          {v.autoSync && <label className="field"><span>自动同步周期</span>
+            <Select label="自动同步周期" value={String(v.syncIntervalMinutes)} onChange={(value) => void x.save({ syncIntervalMinutes: Number(value) })}
+              options={xSyncIntervals} />
+          </label>}
           {(['syncPosts', 'syncBookmarks', 'syncLikes'] as const).map((key) => {
             const label = { syncPosts: '推文与回复', syncBookmarks: '收藏', syncLikes: '点赞' }[key]
             return <div key={key} className="in-pref-toggle">

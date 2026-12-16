@@ -6,11 +6,26 @@ import { useToast } from '../../store/toast'
 
 export const xPath = '/v1/connectors/x'
 export const streamNames: Record<string, string> = {
-  posts: '推文与回复', bookmarks: '收藏', likes: '点赞', identity: '账号验证', token: '授权刷新',
+  posts: '推文与回复', bookmarks: '收藏', likes: '点赞',
+  tweets: '推文详情', users: '作者信息',
+  identity: '账号验证', token: '授权刷新',
+}
+
+export function formatXInterval(minutes?: number): string {
+  const m = minutes || 1440
+  if (m >= 1440 && m % 1440 === 0) return `${m / 1440} 天`
+  if (m >= 60 && m % 60 === 0) return `${m / 60} 小时`
+  return `${m} 分钟`
 }
 
 function normalizeXStatus(status: XStatus | null | undefined): XStatus | null {
-  return status ? { ...status, accounts: Array.isArray(status.accounts) ? status.accounts : [] } : null
+  if (!status) return null
+  return {
+    ...status,
+    autoSync: Boolean(status.autoSync),
+    syncIntervalMinutes: status.syncIntervalMinutes || 1440,
+    accounts: Array.isArray(status.accounts) ? status.accounts : [],
+  }
 }
 
 export function useXConnection() {

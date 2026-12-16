@@ -279,7 +279,7 @@ Select the streams in External Inputs. PCAS never posts, replies, likes, or chan
 | Manual user token | PCAS checks the token through `/users/me`. The token must permit each selected stream. Replace expired tokens manually. |
 | App Bearer token | Supply a public `@username`. PCAS can read that timeline only. The selected account does not establish the owner's identity. |
 
-The service checks connected accounts every 30 minutes. The owner can also start a sync.
+Background auto-sync is off by default (`autoSync: false`) to protect pay-per-use X API credits. The owner can start a manual sync, request an on-demand refresh through `scout_check_x(sync_now=true)`, or enable scheduled auto-sync with a configurable interval from `60` to `10,080` minutes (default `1,440` minutes / 24 hours).
 The default limit is 100 timeline or reaction entries per stream and account. The configurable range is 1 to 1,000.
 This limit bounds each sync. Progress reports listed records, imports, duplicates, failures, and deferrals.
 Only stream entries count toward the limit, listed total, and cursor position.
@@ -287,7 +287,9 @@ Expanded originals count separately as imports or duplicates.
 The API does not provide a count of all remaining entries.
 
 PCAS resumes an incomplete incremental timeline before it advances the newest post ID.
-Bookmarks and likes have separate page tokens. Three consecutive known entries end a scan to limit repeated reads.
+Because X bookmark and like endpoints do not support `since_id`, incremental bookmark and like checks probe from the top without expansions (`max_results=1` for bookmarks once a head ID is recorded, `max_results=5` for likes) and stop immediately when the head ID is unchanged and already stored.
+When new entries appear, page sizes escalate geometrically up to the remaining limit and three consecutive known entries end a scan.
+Only newly discovered entries with referenced tweets or media attachments are hydrated through `GET /2/tweets`, and external author profiles are cached locally per owner (30-day TTL, up to 2,000 entries) and resolved through `GET /2/users` only when missing or expired.
 After a limit or interruption, PCAS resumes the unfinished page or the next page.
 After overlap or the last page, the next sync starts at the top.
 HTTP 429 or zero remaining requests starts a cooldown for that account and endpoint.

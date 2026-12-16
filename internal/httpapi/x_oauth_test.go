@@ -57,6 +57,8 @@ func (x *xHTTPTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 		body = `{"data":{"id":"7","username":"alice"}}`
 	case "/2/users/7/bookmarks":
 		body = `{"data":[{"id":"80","author_id":"8","text":"bookmark"}]}`
+	case "/2/users":
+		body = `{"data":[{"id":"8","username":"other","name":"Other"}]}`
 	default:
 		return nil, memory.ErrInvalid
 	}
@@ -95,7 +97,7 @@ func TestXOAuthRequiresStateCookieAndSyncPreservesRole(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	authn.scope.IsOwner = true
-	if w := request("PUT", "config", `{"clientId":"id","clientSecret":"private-secret","syncPosts":false,"syncLikes":false}`, nil); w.Code != 200 {
+	if w := request("PUT", "config", `{"clientId":"id","clientSecret":"private-secret","syncPosts":false,"syncLikes":false,"autoSync":true,"syncIntervalMinutes":360}`, nil); w.Code != 200 || !strings.Contains(w.Body.String(), `"autoSync":true`) || !strings.Contains(w.Body.String(), `"syncIntervalMinutes":360`) {
 		t.Fatal(w.Body)
 	}
 	w := request("POST", "auth-url", "", nil)

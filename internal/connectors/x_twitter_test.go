@@ -163,21 +163,31 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 		if path == "/2/users/me" {
 			return xResponse(200, `{"data":{"id":"7","username":"me"}}`)
 		}
-		q := r.URL.Query()
-		for _, k := range []string{"tweet.fields", "expansions", "user.fields", "media.fields"} {
-			if q.Get(k) == "" {
-				t.Error("missing expansion", k)
+		if path == "/2/users" {
+			if r.URL.Query().Get("ids") != "8" {
+				t.Errorf("unexpected user lookup %s", r.URL.RawQuery)
 			}
+			return xResponse(200, `{"data":[{"id":"8","username":"other","name":"Author"}]}`)
+		}
+		q := r.URL.Query()
+		if q.Get("tweet.fields") == "" {
+			t.Error("missing tweet.fields")
+		}
+		if q.Has("user.fields") || strings.Contains(q.Get("expansions"), "author_id") {
+			t.Errorf("unexpected user expansion on %s: %s", path, r.URL.RawQuery)
 		}
 		if path == "/2/users/7/tweets" {
+			if q.Get("expansions") == "" || q.Get("media.fields") == "" {
+				t.Error("missing post expansions", q)
+			}
 			switch calls[path] {
 			case 1:
-				return xResponse(200, `{"data":[{"id":"9","author_id":"7","conversation_id":"2","text":"short","created_at":"2026-12-01T00:00:00Z","note_tweet":{"text":"long text https://t.co/Q","entities":{"urls":[{"url":"https://t.co/Q","expanded_url":"https://example.com/long"}]}},"attachments":{"media_keys":["pic"]},"referenced_tweets":[{"type":"replied_to","id":"2"}]}],"includes":{"media":[{"media_key":"pic","alt_text":"sunset","type":"photo"}],"users":[{"id":"8","username":"other","name":"Author"}],"tweets":[{"id":"2","author_id":"8","text":"parent"}]},"meta":{"next_token":"pg2"}}`)
+				return xResponse(200, `{"data":[{"id":"9","author_id":"7","conversation_id":"2","text":"short","created_at":"2026-12-01T00:00:00Z","note_tweet":{"text":"long text https://t.co/Q","entities":{"urls":[{"url":"https://t.co/Q","expanded_url":"https://example.com/long"}]}},"attachments":{"media_keys":["pic"]},"referenced_tweets":[{"type":"replied_to","id":"2"}]}],"includes":{"media":[{"media_key":"pic","alt_text":"sunset","type":"photo"}],"tweets":[{"id":"2","author_id":"8","text":"parent"}]},"meta":{"next_token":"pg2"}}`)
 			case 2:
 				if q.Get("pagination_token") != "pg2" {
 					t.Error("no page token")
 				}
-				return xResponse(200, `{"data":[{"id":"8","author_id":"7","referenced_tweets":[{"type":"retweeted","id":"4"}]}],"includes":{"tweets":[{"id":"4","author_id":"8","text":"original"}],"users":[{"id":"8","username":"other","name":"Author"}]}}`)
+				return xResponse(200, `{"data":[{"id":"8","author_id":"7","referenced_tweets":[{"type":"retweeted","id":"4"}]}],"includes":{"tweets":[{"id":"4","author_id":"8","text":"original"}]}}`)
 			default:
 				if q.Get("since_id") != "9" {
 					t.Error("wrong cursor", q)
@@ -185,10 +195,10 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 				return xResponse(200, `{"data":[]}`)
 			}
 		}
-		if q.Has("since_id") || q.Has("pagination_token") {
-			t.Error("overlap stop missing")
+		if q.Has("since_id") || q.Has("pagination_token") || q.Has("expansions") || q.Has("media.fields") {
+			t.Errorf("unexpected reaction query on %s: %s", path, r.URL.RawQuery)
 		}
-		return xResponse(200, `{"data":[{"id":"4","author_id":"8","text":"original"},{"id":"3"},{"id":"2"},{"id":"1"}],"includes":{"users":[{"id":"8","username":"other","name":"Author"}]},"meta":{"next_token":"should-stop"}}`)
+		return xResponse(200, `{"data":[{"id":"4","author_id":"8","text":"original"},{"id":"3"},{"id":"2"},{"id":"1"}],"meta":{"next_token":"should-stop"}}`)
 	})
 	no := false
 	id := string(scope.OwnerID)
@@ -233,7 +243,7 @@ func TestXSyncSeparatesReferencesExpandsContextAndStopsAtOverlap(t *testing.T) {
 	if err = m.SaveConfig(t.Context(), id, XConfigInput{SyncBookmarks: &no, SyncLikes: &no}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = m.Sync(t.Context(), scope, s, "", "", 0); err != nil || calls["/2/users/7/tweets"] != 3 || calls["/2/users/7/bookmarks"] != 1 || calls["/2/users/7/liked_tweets"] != 1 {
+	if _, err = m.Sync(t.Context(), scope, s, "", "", 0); err != nil || calls["/2/users/7/tweets"] != 3 || calls["/2/users/7/bookmarks"] != 1 || calls["/2/users/7/liked_tweets"] != 1 || calls["/2/users"] != 1 {
 		t.Fatal(calls, err)
 	}
 }
@@ -448,5 +458,225 @@ func TestXReactionsResumeAtPageAndWithinPageAcrossRestarts(t *testing.T) {
 				t.Fatal(r)
 			}
 		}
+	}
+}
+
+func TestXReactionsProbeWithoutExpansionsHydrateNewOnlyAndCacheAuthors(t *testing.T) {
+	scope := memory.Scope{OwnerID: memory.NewID(), IsOwner: true, PrincipalID: "owner"}
+	id := string(scope.OwnerID)
+	phase := 1
+	var reqs []string
+	m := xTestManager(t, func(r *http.Request) *http.Response {
+		path := r.URL.Path
+		q := r.URL.Query()
+		reqs = append(reqs, path+"?"+r.URL.RawQuery)
+		switch path {
+		case "/2/users/me":
+			return xResponse(200, `{"data":{"id":"7","username":"me"}}`)
+		case "/2/users/7/bookmarks":
+			if q.Has("expansions") || q.Has("user.fields") || q.Has("media.fields") {
+				t.Errorf("bookmark probe requested expansions: %s", r.URL.RawQuery)
+			}
+			switch phase {
+			case 1:
+				return xResponse(200, `{"data":[{"id":"b2","author_id":"8","text":"old bookmark 2"},{"id":"b1","author_id":"8","text":"old bookmark 1"}]}`)
+			case 2:
+				if q.Get("max_results") != "1" {
+					t.Errorf("expected idle bookmark probe max_results=1, got %s", q.Get("max_results"))
+				}
+				return xResponse(200, `{"data":[{"id":"b2","author_id":"8","text":"old bookmark 2"}],"meta":{"next_token":"more-b"}}`)
+			default:
+				if q.Get("pagination_token") == "" {
+					if q.Get("max_results") != "1" {
+						t.Errorf("expected bookmark head probe max_results=1, got %s", q.Get("max_results"))
+					}
+					return xResponse(200, `{"data":[{"id":"b3","author_id":"10","text":"new quoted bookmark","attachments":{"media_keys":["m1"]},"referenced_tweets":[{"type":"quoted","id":"q1"}]}],"meta":{"next_token":"b-pg2"}}`)
+				}
+				if q.Get("max_results") != "5" {
+					t.Errorf("expected bookmark escalation max_results=5, got %s", q.Get("max_results"))
+				}
+				return xResponse(200, `{"data":[{"id":"b2","author_id":"8","text":"old bookmark 2"},{"id":"b1","author_id":"8","text":"old bookmark 1"}]}`)
+			}
+		case "/2/users/7/liked_tweets":
+			if q.Has("expansions") || q.Has("user.fields") || q.Has("media.fields") {
+				t.Errorf("like probe requested expansions: %s", r.URL.RawQuery)
+			}
+			switch phase {
+			case 1:
+				return xResponse(200, `{"data":[{"id":"l3","author_id":"8","text":"old like 3"},{"id":"l2","author_id":"8","text":"old like 2"},{"id":"l1","author_id":"8","text":"old like 1"}]}`)
+			case 2:
+				if q.Get("max_results") != "5" {
+					t.Errorf("expected idle like probe max_results=5, got %s", q.Get("max_results"))
+				}
+				return xResponse(200, `{"data":[{"id":"l3","author_id":"8","text":"old like 3"},{"id":"l2","author_id":"8","text":"old like 2"},{"id":"l1","author_id":"8","text":"old like 1"}],"meta":{"next_token":"more-l"}}`)
+			default:
+				if q.Get("max_results") != "5" {
+					t.Errorf("expected incremental like probe max_results=5, got %s", q.Get("max_results"))
+				}
+				return xResponse(200, `{"data":[{"id":"l4","author_id":"8","text":"new plain like"},{"id":"l3","author_id":"8","text":"old like 3"},{"id":"l2","author_id":"8","text":"old like 2"},{"id":"l1","author_id":"8","text":"old like 1"}],"meta":{"next_token":"should-not-page"}}`)
+			}
+		case "/2/tweets":
+			if q.Get("ids") != "b3" {
+				t.Errorf("expected only tweet with refs/media hydrated, got %s", q.Get("ids"))
+			}
+			if q.Has("user.fields") || strings.Contains(q.Get("expansions"), "author_id") {
+				t.Errorf("hydrate requested user expansion: %s", r.URL.RawQuery)
+			}
+			return xResponse(200, `{"data":[{"id":"b3","author_id":"10","text":"new quoted bookmark","attachments":{"media_keys":["m1"]},"referenced_tweets":[{"type":"quoted","id":"q1"}]}],"includes":{"tweets":[{"id":"q1","author_id":"11","text":"quoted body"}],"media":[{"media_key":"m1","type":"photo","url":"https://img.example/1.jpg","alt_text":"diagram"}]}}`)
+		case "/2/users":
+			switch q.Get("ids") {
+			case "8":
+				return xResponse(200, `{"data":[{"id":"8","username":"cached_author","name":"Cached"}]}`)
+			case "10,11":
+				return xResponse(200, `{"data":[{"id":"10","username":"new_author","name":"New"},{"id":"11","username":"quoted_author","name":"Quoted"}]}`)
+			default:
+				t.Errorf("unexpected /2/users lookup: %s", q.Get("ids"))
+				return xResponse(500, "")
+			}
+		}
+		t.Errorf("unexpected path %s", path)
+		return xResponse(500, "")
+	})
+	no := false
+	if err := m.SaveConfig(t.Context(), id, XConfigInput{AccessToken: "tok", SyncPosts: &no}); err != nil {
+		t.Fatal(err)
+	}
+	store := &xRecords{known: map[string]bool{}}
+	syncAndRemember := func() XProgress {
+		t.Helper()
+		before := len(store.rows)
+		p, err := m.Sync(t.Context(), scope, store, "", "all", 0)
+		if err != nil || p.Failed != 0 || p.Deferred != 0 {
+			t.Fatalf("phase %d: %+v %v", phase, p, err)
+		}
+		for _, r := range store.rows[before:] {
+			store.known[r.ID] = true
+		}
+		return p
+	}
+
+	// Phase 1: initial sync establishes BookmarkHead="b2", LikeHead="l3", and caches author 8.
+	if p := syncAndRemember(); p.Imported != 5 {
+		t.Fatalf("phase 1: %+v", p)
+	}
+
+	// Phase 2: idle sync makes 1 bookmark probe (max_results=1), 1 like probe (max_results=5),
+	// zero /2/tweets calls, and zero /2/users calls.
+	phase = 2
+	reqs = nil
+	if p := syncAndRemember(); p.Imported != 0 || p.Duplicates != 2 {
+		t.Fatalf("phase 2: %+v", p)
+	}
+	if len(reqs) != 2 {
+		t.Fatalf("expected exactly 2 idle probe requests, got %d: %v", len(reqs), reqs)
+	}
+
+	// Phase 3: 1 new bookmark with quote+media (authors 10, 11) + 1 plain new like (cached author 8).
+	phase = 3
+	reqs = nil
+	if p := syncAndRemember(); p.Imported != 2 {
+		t.Fatalf("phase 3: %+v", p)
+	}
+	tweetCalls, userCalls := 0, 0
+	for _, r := range reqs {
+		if strings.HasPrefix(r, "/2/tweets?") {
+			tweetCalls++
+		}
+		if strings.HasPrefix(r, "/2/users?") {
+			userCalls++
+		}
+	}
+	if tweetCalls != 1 || userCalls != 1 {
+		t.Fatalf("expected 1 /2/tweets and 1 /2/users call, got tweets=%d users=%d reqs=%v", tweetCalls, userCalls, reqs)
+	}
+	newBookmark := store.rows[len(store.rows)-2]
+	newLike := store.rows[len(store.rows)-1]
+	for _, want := range []string{"@new_author (New)", "quoted body", "@quoted_author (Quoted)", "diagram"} {
+		if !strings.Contains(newBookmark.Text, want) {
+			t.Fatalf("hydrated bookmark missing %q: %s", want, newBookmark.Text)
+		}
+	}
+	if !strings.Contains(newLike.Text, "@cached_author (Cached)") {
+		t.Fatalf("cached author missing on plain like: %s", newLike.Text)
+	}
+}
+
+func TestXAutoSyncDefaultsOffAndRespectsIntervalAndLegacyState(t *testing.T) {
+	scope := memory.Scope{OwnerID: memory.NewID(), IsOwner: true, PrincipalID: "owner"}
+	id := string(scope.OwnerID)
+	failNext := false
+	m := xTestManager(t, func(r *http.Request) *http.Response {
+		if r.URL.Path == "/2/users/me" {
+			return xResponse(200, `{"data":{"id":"7","username":"me"}}`)
+		}
+		if failNext {
+			return xResponse(500, "")
+		}
+		return xResponse(200, `{"data":[]}`)
+	})
+
+	// Legacy state file without autoSync or syncIntervalMinutes loads safely with autoSync=false, interval=1440.
+	legacy := `{"` + id + `":{"syncPosts":true,"syncBookmarks":true,"syncLikes":true,"maxResults":100,"Accounts":{"7":{"userId":"7","username":"me","mode":"oauth","Token":{"access_token":"tok","expires":"2099-01-01T00:00:00Z"}}}}}`
+	if err := os.WriteFile(m.Path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	st, err := m.Status(id, "")
+	if err != nil || st.AutoSync || st.SyncIntervalMinutes != DefaultXSyncIntervalMinutes || !st.Accounts[0].NextSyncAt.IsZero() {
+		t.Fatalf("unexpected legacy status: %+v %v", st, err)
+	}
+	due, err := m.DueAutoSync(time.Now().UTC())
+	if err != nil || len(due) != 0 {
+		t.Fatalf("expected no due sync when autoSync disabled, got %+v %v", due, err)
+	}
+
+	// Reject out-of-range sync intervals.
+	if err = m.SaveConfig(t.Context(), id, XConfigInput{SyncIntervalMinutes: 30}); !errors.Is(err, memory.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for 30m interval, got %v", err)
+	}
+
+	// Enable auto-sync with 6-hour interval.
+	yes := true
+	if err = m.SaveConfig(t.Context(), id, XConfigInput{AutoSync: &yes, SyncIntervalMinutes: 360}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	due, err = m.DueAutoSync(now)
+	if err != nil || len(due) != 1 || due[0].OwnerID != id || due[0].AccountID != "7" {
+		t.Fatalf("expected account due before first sync, got %+v %v", due, err)
+	}
+
+	// Successful sync defers next auto-sync by the configured interval.
+	if p, err := m.Sync(t.Context(), scope, &xRecords{}, "7", "posts", 0); err != nil || p.Failed != 0 {
+		t.Fatalf("sync failed: %+v %v", p, err)
+	}
+	st, err = m.Status(id, "")
+	if err != nil || !st.AutoSync || st.SyncIntervalMinutes != 360 || st.Accounts[0].NextSyncAt.IsZero() {
+		t.Fatalf("unexpected enabled status: %+v %v", st, err)
+	}
+	if due, _ = m.DueAutoSync(time.Now().UTC().Add(3 * time.Hour)); len(due) != 0 {
+		t.Fatalf("account should not be due at +3h: %+v", due)
+	}
+	if due, _ = m.DueAutoSync(time.Now().UTC().Add(7 * time.Hour)); len(due) != 1 {
+		t.Fatalf("account should be due at +7h: %+v", due)
+	}
+
+	// A failed attempt backs off for 1 hour rather than retrying immediately.
+	o, err := m.owner(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.Accounts["7"].LastSyncAt = time.Now().UTC().Add(-8 * time.Hour)
+	if err = m.save(id, o); err != nil {
+		t.Fatal(err)
+	}
+	failNext = true
+	if p, err := m.Sync(t.Context(), scope, &xRecords{}, "7", "posts", 0); err != nil || p.Failed != 1 {
+		t.Fatalf("expected 1 failed stream: %+v %v", p, err)
+	}
+	if due, _ = m.DueAutoSync(time.Now().UTC().Add(15 * time.Minute)); len(due) != 0 {
+		t.Fatalf("failed attempt should back off for 1h: %+v", due)
+	}
+	if due, _ = m.DueAutoSync(time.Now().UTC().Add(65 * time.Minute)); len(due) != 1 {
+		t.Fatalf("failed attempt should retry after 1h: %+v", due)
 	}
 }

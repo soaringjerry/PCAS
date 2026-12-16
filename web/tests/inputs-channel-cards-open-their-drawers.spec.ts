@@ -313,3 +313,51 @@ test('Gmail confirms a cap increase before resuming and a reset before restartin
   await expect.poll(() => writes.length).toBe(2)
   expect(writes[1]).toMatchObject({ backfill: true, resetBackfill: true })
 })
+
+test('X settings default to manual cost-saving mode and let the owner configure auto-sync interval', async ({ page }) => {
+  let xStatus = {
+    configured: true,
+    clientConfigured: true,
+    tokenConfigured: true,
+    envToken: false,
+    connected: true,
+    redirectUri: 'https://pcas.example/v1/connectors/x/callback',
+    syncPosts: true,
+    syncBookmarks: true,
+    syncLikes: true,
+    autoSync: false,
+    syncIntervalMinutes: 1440,
+    maxResults: 100,
+    accounts: [{ userId: '7', username: 'alice', mode: 'oauth', streams: ['posts', 'bookmarks', 'likes'], imported: 12, lastSyncAt: '2026-12-16T08:00:00Z' }],
+  }
+  const patches: Record<string, unknown>[] = []
+  await page.route('**/v1/connectors/x/{status,config}', async (route) => {
+    const req = route.request()
+    if (req.method() === 'PUT') {
+      const body = req.postDataJSON() as Record<string, unknown>
+      patches.push(body)
+      xStatus = { ...xStatus, ...body }
+    }
+    return route.fulfill({ json: xStatus })
+  })
+
+  await page.goto('/inputs')
+  const xCard = page.getByRole('article').filter({ hasText: 'X (Twitter)' })
+  await expect(xCard).toContainText('手动/按需同步（省费）')
+  await xCard.getByRole('button', { name: '管理 X 账号' }).click()
+
+  const dialog = page.getByRole('dialog')
+  await expect(dialog).toContainText('手动或按需同步（省费）')
+  await expect(dialog).toContainText('$0.030')
+  const autoToggle = dialog.getByRole('switch', { name: '后台定时自动同步' })
+  await expect(autoToggle).not.toBeChecked()
+
+  await autoToggle.click()
+  await expect(autoToggle).toBeChecked()
+  await expect(dialog).toContainText('每 1 天 增量同步')
+
+  await dialog.getByRole('button', { name: /自动同步周期/ }).click()
+  await page.getByRole('option', { name: '每 6 小时', exact: true }).click()
+  await expect(dialog).toContainText('每 6 小时 增量同步')
+  expect(patches).toEqual([{ autoSync: true }, { syncIntervalMinutes: 360 }])
+})

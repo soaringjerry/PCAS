@@ -29,6 +29,25 @@ func TestAJobSaysWhatItDoesAndHowABlockedOneGoesOn(t *testing.T) {
 	}
 }
 
+func TestBlockedJobsIdentifyTheStageAndOfferRetryForInvalidOutput(t *testing.T) {
+	for _, tc := range []struct{ stage, code, title, problem string }{
+		{"memory.butler:mail", "butler_output_invalid", "邮件与账单巡查", "管家草稿格式不符合要求"},
+		{"memory.persona:refresh", "persona_output_invalid", "更新深层画像", "模型的输出格式不符合要求"},
+		{"memory.graph_weave:2:batch", "graph_weave_output_invalid", "编织关系图谱", "模型的输出格式不符合要求"},
+		{"memory.graph_detective:batch", "graph_detective_output_invalid", "图谱线索巡查", "模型的输出格式不符合要求"},
+		{"memory.date_tidy", "date_tidy_output_invalid", "后台整理", "模型的输出格式不符合要求"},
+		{"memory.topic_project", "topic_project_output_invalid", "后台整理", "模型的输出格式不符合要求"},
+	} {
+		j := Job("j", tc.stage, "blocked", tc.code, "", at, at)
+		if j.Title != tc.title || j.Detail != tc.problem || j.Recovery != "可以直接重试" {
+			t.Errorf("%s: %+v", tc.stage, j)
+		}
+	}
+	if j := Job("j", "memory.butler:mail", "blocked", "provider_not_configured", "", at, at); j.Recovery != "配置对应模型或处理器后重试" {
+		t.Fatal(j)
+	}
+}
+
 func TestTheLinesOfAwayTimeNameWhatHappened(t *testing.T) {
 	if a := SourcesFinished("2026-03-01", at, 3, "合同"); a.Text != "整理好了「合同」等 3 份资料" || a.ID != "sources:2026-03-01" {
 		t.Fatalf("%+v", a)

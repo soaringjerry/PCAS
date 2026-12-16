@@ -24,6 +24,6 @@ func StageEvent(ctx context.Context, tx pgx.Tx, owner memory.ID, stage, outcome,
 
 // DiscardPaidResult removes the saved paid result of a job.
 func DiscardPaidResult(ctx context.Context, tx pgx.Tx, j worker.Job) error {
-	_, err := tx.Exec(ctx, "DELETE FROM background_model_results WHERE owner_id=$1 AND job_id=$2", string(j.OwnerID), string(j.ID))
+	_, err := tx.Exec(ctx, "DELETE FROM background_model_results WHERE owner_id=$1 AND job_id=$2 AND purpose<>'deputy_input'", string(j.OwnerID), string(j.ID))
 	return err
 }

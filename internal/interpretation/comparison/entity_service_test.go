@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -72,10 +73,10 @@ func (u entityUnit) Receipt(same *bool, _ string) error { u.receipt = same; retu
 func (u entityUnit) DiscardResult() error               { u.log = append(u.log, "discard"); return nil }
 func (u entityUnit) Acknowledge() error                 { u.log = append(u.log, "acknowledged"); return nil }
 
-var entityJob = worker.Job{Stage: EntityStage + ":2:nonce"}
+var entityJob = worker.Job{Stage: EntityStage + ":" + strconv.Itoa(EntityRuleVersion) + ":nonce"}
 
 func entityService(f *entityFake) EntityService {
-	return EntityService{Store: f, Generator: f, Version: 2}
+	return EntityService{Store: f, Generator: f, Version: EntityRuleVersion}
 }
 
 func TestSameEntityMergesIntoTheKeeperOfTheRuleNotOfTheModel(t *testing.T) {

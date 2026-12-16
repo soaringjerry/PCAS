@@ -62,7 +62,7 @@ func TestCompareEntityMergeAliasesAndUndo(t *testing.T) {
 	old, a := compareEntityFixture(t, s, scope, "小陈", "小陈负责虚构松林项目")
 	keep, b := compareEntityFixture(t, s, scope, "陈亮", "陈亮就是负责松林项目的小陈")
 	compareEntityGroup(t, s, scope, "project", "虚构松林项目", a, b)
-	j := compareJob(t, s, scope, true, comparison.RuleVersion)
+	j := compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 	if err := (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestCompareEntityNegativeAndAmbiguousNames(t *testing.T) {
 	compareEntityFixture(t, s, scope, "老王", "老王在虚构松林学校教书")
 	compareEntityFixture(t, s, scope, "老王", "老王经营虚构云朵面包店")
 	compareEntityFixture(t, s, scope, "那个王先生", "那个王先生来自虚构岚谷")
-	j := compareJob(t, s, scope, true, comparison.RuleVersion)
+	j := compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 	if err := (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}
@@ -181,7 +181,7 @@ func TestCompareEntityCandidatesRequireModelProposalForEveryContext(t *testing.T
 			if _, err := s.Pool.Exec(context.Background(), "UPDATE claims SET retired='',retired_by=NULL WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), string(a.ID)); err != nil {
 				t.Fatal(err)
 			}
-			j := compareJob(t, s, scope, true, comparison.RuleVersion)
+			j := compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 			if err := (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process(context.Background(), j); err != nil {
 				t.Fatal(err)
 			}
@@ -210,7 +210,7 @@ func TestCompareEntityInputMemoryChangedDuringCallDoesNotMerge(t *testing.T) {
 		<-release
 		secretaryModelReply(w, `{"same":true,"keep":2}`)
 	})
-	j := compareJob(t, s, scope, true, comparison.RuleVersion)
+	j := compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 	done := make(chan error, 1)
 	go func() {
 		done <- (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process(ctx, j)

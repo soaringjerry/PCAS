@@ -186,22 +186,11 @@ func (s *Interp) RunOrganize(ctx context.Context, logger *slog.Logger) {
 }
 
 func organizeVocabularyTx(ctx context.Context, tx pgx.Tx, owner memory.ID) ([]OrganizeGroup, error) {
-	rows, err := tx.Query(ctx, `SELECT ev.entity_id::text,ev.entity_type,ev.name,coalesce(ev.disambiguation->>'description','')
- FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
- WHERE ev.owner_id=$1 AND r.state='active' AND ev.entity_type IN('project','topic','area') ORDER BY ev.entity_type,ev.name,ev.entity_id`, string(owner))
+	groups, err := GroupCandidatesTx(ctx, tx, owner)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	groups := []OrganizeGroup{}
-	for rows.Next() {
-		var g OrganizeGroup
-		if err := rows.Scan(&g.ID, &g.Type, &g.Name, &g.Description); err != nil {
-			return nil, err
-		}
-		groups = append(groups, g)
-	}
-	return groups, rows.Err()
+	return organize.FilterVocabulary(groups), nil
 }
 
 // Organizing, memory comparisons and same-person checks share one rolling-hour
@@ -708,4 +697,30 @@ VALUES ($1, $2::uuid, $3::uuid, 'belongs_to', 'organize', 'organize_declared_par
 ON CONFLICT (owner_id, from_entity_id, to_entity_id, relation_type)
 DO UPDATE SET undone_at = NULL, updated_at = now()`, string(owner), string(childID), string(parentID))
 	return err
+}
+
+// GroupCandidatesTx counts current mentions only. A subject alone does not
+// make a statement a member of a group.
+func GroupCandidatesTx(ctx context.Context, tx pgx.Tx, owner memory.ID) ([]OrganizeGroup, error) {
+	rows, err := tx.Query(ctx, `
+SELECT ev.entity_id::text,ev.entity_type,ev.name,coalesce(ev.disambiguation->>'description',''),
+ (SELECT count(*) FROM claim_mentions cm
+  JOIN claims cl ON (cl.owner_id,cl.id)=(cm.owner_id,cm.claim_id)
+  JOIN memory_records mr ON (mr.owner_id,mr.id,mr.version)=(cm.owner_id,cm.claim_id,cm.claim_version)
+  WHERE cm.owner_id=ev.owner_id AND cm.entity_id=ev.entity_id AND cl.retired='' AND mr.state='active'),
+ ev.entity_type='project' AND (ev.disambiguation ? 'work_item_id' OR EXISTS (
+  SELECT 1 FROM work_items w WHERE w.owner_id=ev.owner_id AND w.kind='project'
+   AND w.status<>'done' AND lower(btrim(w.title))=lower(btrim(ev.name))))
+FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
+WHERE ev.owner_id=$1 AND r.state='active' AND ev.entity_type IN('project','topic','area')
+ AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=ev.owner_id AND m.merged_id=ev.entity_id AND m.undone_at IS NULL)
+ORDER BY ev.entity_type,ev.name,ev.entity_id`, string(owner))
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (OrganizeGroup, error) {
+		var g OrganizeGroup
+		err := row.Scan(&g.ID, &g.Type, &g.Name, &g.Description, &g.Mentions, &g.Official)
+		return g, err
+	})
 }

@@ -469,6 +469,10 @@ It records a decision per memory version and class.
 It shows up to forty task titles and twenty idea titles to the model.
 It clips source and memory text at 1,200 characters and counts clipping.
 
+[Entity comparison rule 3](../internal/interpretation/comparison/service.go) rescans alias candidates for possible speech recognition errors.
+A similar name alone cannot trigger a merge. The comparison must confirm the identity against current evidence.
+This change does not advance the statement comparison rule.
+
 Memory organization uses `organize.RuleVersion = 4` to classify `memory_layer` (`semantic`/`episodic`/`reference`) and screen unprotected legacy noise (`noise_third_party`, `noise_ephemeral`, `noise_machine`, `noise_promo`) into soft-retired `claims.retired = 'noise'` with `retired_reason` and undoable `action_log` entries, without blocking `memory.compare` on already-organized memories (`kernel.OrganizeComparisonReadySQL`).
 Statement comparison strips `refs`/`fingerprint` from LLM payloads, uses linear adjacent + pgvector cosine k-NN (`< 0.28`) semantic blocking on broad `kind='area'` groups, supports `episode_fold` (`retired='folded'`), logs grouped multi-entry `action_log` batches for atomic undo with durable restore markers, and pauses repeatedly invalid batches via a monotonic 3-strike 24h+ circuit breaker (`compare_circuit_open`).
 

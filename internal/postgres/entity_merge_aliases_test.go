@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/soaringjerry/PCAS/internal/interpretation/comparison"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -48,7 +49,7 @@ func phase25B2EntityScenario(t *testing.T, undo bool) {
 	// A7 consumes model-proposed candidates. This confirmation/undo fixture
 	// supplies that proposal; independent scanning tests exercise its creation.
 	f.exec(t, `INSERT INTO entity_alias_candidates(owner_id,left_id,right_id,name_hash,rule,source_marker)
- VALUES($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),entity_name_hash($1,$2,$3),2,'fictional model proposal')`, f.scope.OwnerID, a, b)
+ VALUES($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),entity_name_hash($1,$2,$3),$4,'fictional model proposal')`, f.scope.OwnerID, a, b, comparison.EntityRuleVersion)
 	calls := 0
 	f.model(t, func(_ *http.Request, _ int, r phase25B234ModelRequest) phase25B234ModelReply {
 		entities, e := phase25B2Entities(r)
@@ -143,12 +144,12 @@ func phase25B2EntityScenario(t *testing.T, undo bool) {
 	}
 	f.assertRevisions(t, append(ra, rb...)...)
 }
-func TestPhase25B2_X2_10_EntityMergeAliasesAndSubjects(t *testing.T) {
+func TestEntityMergeAliasesAndSubjects(t *testing.T) {
 	phase25B2EntityScenario(t, false)
 }
-func TestPhase25B2_X2_10_EntityMergeUndo(t *testing.T) { phase25B2EntityScenario(t, true) }
+func TestEntityMergeUndoRestoresSubjects(t *testing.T) { phase25B2EntityScenario(t, true) }
 
-func TestPhase25B2_X2_11_NegativeAndVagueCandidatesDoNotMerge(t *testing.T) {
+func TestNegativeAndVagueCandidatesDoNotMerge(t *testing.T) {
 	f := phase25B2NewFixture(t)
 	g := workspace.MemoryGroup{EntityID: string(f.entity(t, "topic", "虚构棋社")), Type: "topic"}
 	names := []string{"老王", "老王", "那个老王", "这位王师傅", "许澄"}
@@ -162,7 +163,7 @@ func TestPhase25B2_X2_11_NegativeAndVagueCandidatesDoNotMerge(t *testing.T) {
 	// A7 does not nominate pairs from matching/vague text. The fixture's
 	// model proposes only the two precise names; confirmation rejects them.
 	f.exec(t, `INSERT INTO entity_alias_candidates(owner_id,left_id,right_id,name_hash,rule,source_marker)
- VALUES($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),entity_name_hash($1,$2,$3),2,'fictional model proposal')`, f.scope.OwnerID, entities[0], entities[1])
+ VALUES($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),entity_name_hash($1,$2,$3),$4,'fictional model proposal')`, f.scope.OwnerID, entities[0], entities[1], comparison.EntityRuleVersion)
 	called := 0
 	f.model(t, func(_ *http.Request, _ int, r phase25B234ModelRequest) phase25B234ModelReply {
 		entities, e := phase25B2Entities(r)

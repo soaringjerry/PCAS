@@ -1,0 +1,812 @@
+/* The home screen: unified command hero on top + balanced 5:7 editorial Bento workspace below
+   (Left: Today & To-dos action rail; Right: spacious Projects & Ideas portfolio rail). */
+
+.hall {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  box-sizing: border-box;
+  min-height: 100%;
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: 22px 28px 56px;
+  background: var(--bg-canvas);
+}
+
+.main:has(> .hall) {
+  background: var(--bg-canvas);
+}
+
+/* ---------- Hero Command Center ---------- */
+
+.hall-hero {
+  border: 1px solid var(--sep);
+  border-radius: 20px;
+  background:
+    radial-gradient(65% 110% at 50% -15%, color-mix(in srgb, var(--blue) 6.5%, transparent), transparent 72%),
+    var(--elevated);
+  box-shadow: var(--shadow-card);
+  padding: 20px 24px 18px;
+}
+
+.hall-desk {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.hall-hero-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px 20px;
+  flex-wrap: wrap;
+}
+
+/* 最要紧: editorial focus line above the composer. */
+.hall-lead {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 240px;
+}
+
+.hall-lead-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.hall-lead .h-day {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--label-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.hall-lead-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 8px;
+  border-radius: var(--r-pill);
+  background: var(--orange-soft);
+  color: var(--orange);
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+.hall-lead .h-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hall-lead .h-body:hover {
+  text-decoration: none;
+}
+
+.hall-lead .h-body:hover .h-title {
+  color: var(--blue);
+}
+
+.hall-lead .h-title {
+  margin: 0;
+  color: var(--label);
+  font-size: 24px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.02em;
+  transition: color 120ms ease;
+}
+
+.hall-lead .h-note {
+  color: var(--orange);
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.hall-lead.quiet .h-title {
+  color: var(--label);
+  font-size: 20px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+}
+
+/* Workspace pulse strip */
+
+.hall-pulse {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hall-pulse-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.hall-pulse-pill strong {
+  color: var(--label);
+  font-weight: 650;
+}
+
+.hall-pulse-pill:hover {
+  border-color: var(--sep-strong);
+  background: var(--elevated);
+  color: var(--label);
+}
+
+.hall-pulse-pill.accent {
+  border-color: color-mix(in srgb, var(--blue) 32%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-weight: 600;
+}
+
+/* Quick-start prompt chips right below the idle composer */
+
+.hall-starters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 0 2px;
+}
+
+.hall-starters-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--label-3);
+  font-size: 12px;
+  font-weight: 500;
+  margin-right: 2px;
+}
+
+.hall-starter {
+  display: inline-flex;
+  align-items: center;
+  height: 27px;
+  padding: 0 11px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.hall-starter:hover {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hall-kbd-tip {
+  margin-left: auto;
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+/* ---------- Balanced 5:7 Editorial Bento Workspace ---------- */
+
+.hall-below {
+  display: grid;
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+  align-items: start;
+  gap: 20px;
+}
+
+.hall-left,
+.hall-right {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.hall-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  box-sizing: border-box;
+  padding: 18px 20px 14px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+/* Harmonized panel headers across Today / Todos / Projects / Ideas */
+
+.hall-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  padding: 0 0 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--sep);
+}
+
+.hall-head-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 8px;
+  background: var(--fill);
+  color: var(--label-2);
+}
+
+.hall-head-icon.today {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hall-head-icon.todos {
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.hall-head-icon.projects {
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.hall-head-icon.ideas {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.hall-head h1,
+.hall-head h2 {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  scroll-margin-top: 24px;
+}
+
+.hall-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.hall-head-meta {
+  margin-left: auto;
+  color: var(--label-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.hall-head-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-pill);
+  background: var(--elevated-2);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.hall-head-act:hover {
+  border-color: color-mix(in srgb, var(--blue) 40%, var(--sep));
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.hall-scroll {
+  margin: 0 -8px;
+  padding: 6px 8px 0;
+}
+
+.hall-empty,
+.hall-foot {
+  margin: 8px 2px 4px;
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.hall-foot {
+  padding: 6px 0 2px;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+/* ---------- Today & Tasks ---------- */
+
+.hall-group + .hall-group {
+  margin-top: 14px;
+}
+
+.hall-sub {
+  margin: 0;
+  padding: 4px 2px 5px;
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 650;
+  letter-spacing: 0.04em;
+}
+
+.hall-sub.warn {
+  color: var(--orange);
+}
+
+.hall-task {
+  display: flex;
+  align-items: flex-start;
+  border-radius: 10px;
+  transition: background 120ms ease;
+}
+
+.hall-task.past {
+  opacity: 0.55;
+}
+
+.hall-task.urgent {
+  background: color-mix(in srgb, var(--orange) 5%, transparent);
+}
+
+.hall-task:hover {
+  background: var(--fill);
+}
+
+.hall-time {
+  flex: none;
+  width: 44px;
+  padding: 10px 0 0 6px;
+  color: var(--label-2);
+  font-size: 12.5px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.hall-check {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 36px;
+  height: 38px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.hall-check .ring {
+  display: grid;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  box-sizing: border-box;
+  border: 1.5px solid var(--sep-strong);
+  border-radius: 50%;
+  color: transparent;
+  transition: border-color 140ms ease, background 140ms ease, color 140ms ease, transform 140ms ease;
+}
+
+.hall-check:hover .ring {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+  transform: scale(1.06);
+}
+
+.hall-task.urgent .ring,
+.hall-group:first-child .hall-sub.warn ~ .hall-task .ring {
+  border-color: var(--orange);
+}
+
+.hall-task-body {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  padding: 8px 8px 8px 0;
+  color: inherit;
+}
+
+.hall-task-body:hover {
+  text-decoration: none;
+}
+
+.hall-task-body .h-title {
+  color: var(--label);
+  font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+
+.hall-task-body .h-note {
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.hall-sub.warn ~ .hall-task .h-note {
+  color: var(--orange);
+}
+
+.hall-now {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 8px 0;
+  padding-left: 4px;
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
+.hall-now-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--blue);
+  box-shadow: 0 0 0 3px var(--blue-soft);
+}
+
+.hall-now i {
+  flex: 1;
+  height: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--blue), color-mix(in srgb, var(--blue) 22%, transparent));
+}
+
+/* Reminders that went off: calm blue glass highlight */
+.hall-rang-group {
+  margin: 0 -4px 4px;
+  padding: 8px 10px 6px;
+  border: 1px solid color-mix(in srgb, var(--blue) 22%, var(--sep));
+  border-radius: var(--r);
+  background: var(--blue-soft);
+}
+
+.hall-sub.rang {
+  color: var(--blue);
+}
+
+.hall-rang .ring {
+  border-color: var(--blue);
+}
+
+.hall-rang:hover {
+  background: color-mix(in srgb, var(--blue) 8%, transparent);
+}
+
+.hall-rang .hall-check > svg {
+  color: var(--blue);
+}
+
+.hall-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  align-self: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--label-3);
+  cursor: pointer;
+}
+
+.hall-dismiss:hover {
+  background: var(--fill-2);
+  color: var(--label-2);
+}
+
+.hall-dismiss:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.hall-more {
+  display: block;
+  margin: 6px 0 2px;
+  padding: 6px 4px;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+/* ---------- Decision Strip ---------- */
+
+.hall-queue {
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--orange) 30%, var(--sep));
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--orange) 5%, var(--elevated));
+}
+
+.hall-queue-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hall-queue-bar .h-label {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hall-queue-bar .h-working {
+  color: var(--purple);
+  font-size: 12.5px;
+}
+
+.hall-queue-bar .h-toggle {
+  display: flex;
+  margin-left: auto;
+  color: var(--label-2);
+}
+
+.hall-badge {
+  display: grid;
+  place-items: center;
+  min-width: 22px;
+  height: 22px;
+  box-sizing: border-box;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+  color: var(--label-2);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.hall-badge.on {
+  background: var(--orange);
+  color: #ffffff;
+}
+
+.hall-queue-list {
+  max-height: 300px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--elevated);
+}
+
+.hall-queue-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 11px 14px;
+  border-top: 1px solid var(--sep);
+}
+
+.hall-queue-list .h-title {
+  font-size: 14px;
+  font-weight: 550;
+}
+
+.hall-queue-list .h-detail {
+  margin-top: 2px;
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.hall-tag {
+  flex: none;
+  margin-top: 1px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 650;
+}
+
+.hall-tag.redo { background: var(--orange-soft); color: var(--orange); }
+.hall-tag.handoff { background: var(--purple-soft); color: var(--purple); }
+
+.hall-btn {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--sep-strong);
+  border-radius: 9px;
+  background: var(--elevated);
+  color: var(--label);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.hall-btn:hover {
+  background: var(--fill);
+  text-decoration: none;
+}
+
+.hall-btn.solid {
+  border-color: transparent;
+  background: var(--label);
+  color: var(--bg);
+}
+
+.hall-btn.quiet {
+  border-color: transparent;
+  background: none;
+  color: var(--label-2);
+}
+
+/* ---------- 你不在的时候: compact recessed bar inside the hero ---------- */
+
+.hall-away {
+  flex: none;
+  overflow: hidden;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: var(--elevated-2);
+}
+
+.hall-away-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 550;
+  text-align: left;
+  cursor: pointer;
+}
+
+.hall-away-bar:hover {
+  color: var(--label);
+}
+
+.hall-away-bar .h-new {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--purple);
+}
+
+.hall-away-bar .h-toggle {
+  display: flex;
+  margin-left: auto;
+  color: var(--label-3);
+}
+
+.hall-away .hall-feed-list {
+  max-height: min(36vh, 320px);
+  overflow-y: auto;
+  padding: 0 14px 4px;
+  border-top: 1px solid var(--sep);
+  scrollbar-width: thin;
+}
+
+.hall-away-foot {
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--sep);
+  font-size: 12.5px;
+}
+
+.hall-feed-more {
+  padding-top: 6px;
+  font-size: 12.5px;
+}
+
+.hall-feed-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hall-feed-list li + li {
+  border-top: 1px solid var(--sep);
+}
+
+.hall-feed-list li > a,
+.hall-feed-list li > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr) auto auto;
+  align-items: baseline;
+  gap: 10px;
+  padding: 8px 2px;
+  color: inherit;
+}
+
+.hall-feed-list li > a:hover {
+  background: var(--fill);
+  text-decoration: none;
+}
+
+.hall-feed-list .h-when {
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.hall-feed-list .h-text {
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.hall-feed-list .h-text.failed {
+  color: var(--orange);
+}
+
+.hall-feed-list .h-new {
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--purple);
+}

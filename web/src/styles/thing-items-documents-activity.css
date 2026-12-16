@@ -1,0 +1,574 @@
+/* ---------- Quick replies under an awakened idea ---------- */
+
+.quick-replies {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.quick-replies button {
+  padding: 5px 13px;
+  border: 1px solid var(--sep-strong);
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  color: var(--label);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.quick-replies button:hover {
+  background: var(--fill);
+}
+
+/* A condition is not a checkbox: the system ticks it, so it is only a mark. */
+.cond-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  color: var(--green);
+}
+
+.cond-mark:not(.met)::before {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--label-3);
+  content: "";
+}
+
+/* ---------- Things inside a project & checklist enhancements ---------- */
+
+.section-head-bar {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.section-pct {
+  padding: 0 4px 8px;
+  color: var(--label-3);
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.section-toggle-btn {
+  padding: 2px 8px;
+  margin-bottom: 6px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.section-toggle-btn:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.checklist-meter {
+  height: 3px;
+  background: var(--fill);
+  overflow: hidden;
+}
+
+.checklist-meter > div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--blue), var(--green));
+  transition: width 240ms ease;
+}
+
+.circle .check-glyph {
+  opacity: 0;
+  color: var(--blue);
+  transition: opacity 120ms ease;
+}
+
+.circle:hover .check-glyph {
+  opacity: 1;
+}
+
+.circle.on .check-glyph {
+  opacity: 1;
+  color: #fff;
+}
+
+.item-row .body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.item-row .body:hover {
+  text-decoration: none;
+}
+
+.item-row-top {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 8px;
+}
+
+.item-row-badges {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.item-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.item-badge.urgent {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.item-badge.doing {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.item-badge.waiting {
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.item-badge.late {
+  background: var(--red-soft);
+  color: var(--red);
+}
+
+.item-row-done .title {
+  color: var(--label-3);
+  text-decoration: line-through;
+}
+
+/* ---------- Documents ---------- */
+
+.doc-row + .doc-row,
+.docs .doc-new {
+  border-top: 1px solid var(--sep);
+}
+
+.doc-head {
+  display: flex;
+  align-items: center;
+  padding-right: 8px;
+}
+
+.doc-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px 8px 12px 14px;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label);
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.doc-row.open .doc-name {
+  font-weight: 600;
+}
+
+.doc-meta {
+  flex: none;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.doc-more {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--label-3);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.doc-more:hover {
+  background: var(--fill);
+  color: var(--label-2);
+}
+
+.doc-row:hover .doc-more,
+.doc-row.open .doc-more,
+.doc-more:focus-visible,
+.doc-more[aria-expanded="true"] {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .doc-more {
+    opacity: 1;
+  }
+}
+
+.doc-body,
+.doc-editor {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 0 18px 16px 39px;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.doc-body {
+  cursor: text;
+}
+
+.doc-body:focus-visible {
+  outline: 0;
+}
+
+.doc-editor {
+  min-height: 140px;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--label);
+  font-family: inherit;
+  resize: none;
+  field-sizing: content;
+}
+
+.doc-editor:focus-visible {
+  box-shadow: none;
+}
+
+.doc-new {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 11px 14px 11px 39px;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.doc-new:hover {
+  color: var(--blue);
+}
+
+.docs-empty {
+  margin-top: 18px;
+}
+
+.docs-empty .doc-new {
+  width: auto;
+  padding: 8px 14px;
+  border: 1px dashed var(--sep-strong);
+  border-radius: var(--r);
+  background: var(--elevated);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 120ms ease, background 120ms ease, color 120ms ease;
+}
+
+.docs-empty .doc-new:hover {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.menu-item.danger {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: var(--red);
+  font: inherit;
+  font-size: 13.5px;
+}
+
+.menu-item.danger:hover,
+.menu-item.danger:focus-visible {
+  background: var(--red-soft);
+  outline: 0;
+}
+
+/* ---------- 动态 ---------- */
+
+.activity-card {
+  padding: 4px 14px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.activity-card.empty {
+  padding: 14px 16px;
+}
+
+.record.activity {
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.activity > li {
+  padding: 10px 4px;
+}
+
+.activity > li + li {
+  border-top: 1px solid var(--sep);
+}
+
+.activity > .card {
+  border-radius: 0;
+  background: none;
+  overflow: visible;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .activity > .card {
+    background: none;
+  }
+}
+
+:root[data-theme="dark"] .activity > .card {
+  background: none;
+}
+
+.act-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.act-who {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 34px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.act-who.who-deputy {
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.act-who.who-secretary {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.act-who.who-system {
+  background: var(--fill);
+  color: var(--label-3);
+}
+
+.act-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A plain record has nothing to open, so it wraps instead of cutting what changed. */
+.act-row .act-text {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.act-text.working {
+  color: var(--label-2);
+}
+
+.act-text.failed {
+  color: var(--orange);
+}
+
+.act-note {
+  flex: none;
+  color: var(--orange);
+  font-size: 12.5px;
+}
+
+.act-btn,
+.act-more {
+  flex: none;
+  padding: 0 2px;
+  border: 0;
+  background: none;
+  color: var(--blue);
+  font: inherit;
+  font-size: 13.5px;
+  cursor: pointer;
+}
+
+.act-btn:hover,
+.act-more:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.act-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+  text-decoration: none;
+}
+
+.act-btn.icon {
+  display: grid;
+  place-items: center;
+  align-self: center;
+  color: var(--label-3);
+}
+
+.act-when {
+  flex: none;
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.act-detail {
+  margin: 8px 0 4px 40px;
+  padding: 10px 14px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  font-size: 14px;
+}
+
+.act-brief {
+  max-height: 240px;
+  margin: 0;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+}
+
+.act-empty {
+  margin: 0;
+  padding: 4px;
+  color: var(--label-3);
+  font-size: 13.5px;
+}
+
+@media (max-width: 600px) {
+  .thing-hero {
+    padding: 14px 14px 12px;
+    border-radius: var(--r-lg);
+  }
+
+  .thing-kbd-tip {
+    display: none;
+  }
+
+  .act-line {
+    gap: 8px;
+  }
+
+  /* A result keeps enough of its line to say what it is; its actions drop below when they do not fit. */
+  .act-run .act-line {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    row-gap: 2px;
+  }
+
+  .act-run .act-text {
+    flex: 1 1 11em;
+  }
+
+  .act-detail {
+    margin-left: 0;
+  }
+
+  .doc-body,
+  .doc-editor,
+  .doc-new {
+    padding-left: 14px;
+  }
+}
+
+/* The × that removes a subtask is reachable by keyboard and on touch screens, not only on hover. */
+.check-row .del:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .check-row .del.del {
+    opacity: 0.7;
+  }
+}
+
+/* Deleting is reachable without a pointer hovering: always there, quiet until wanted. */
+.title-row .thing-delete {
+  opacity: 0.45;
+}
+
+.title-row .thing-delete:hover,
+.title-row .thing-delete:focus-visible {
+  opacity: 1;
+  color: var(--red, #d70015);
+}

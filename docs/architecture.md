@@ -97,6 +97,9 @@ Keep shared identities and interface types separate from orchestration.
 Examine existing package imports before selecting target package names.
 Avoid cycles through the existing memory, workspace, and worker packages.
 
+[Architecture tests](../internal/app/boundaries_test.go) limit each non-test Go file in `cmd/` and `internal/` to 900 lines.
+The limit applies to every package without exceptions.
+
 ## 4 Domain Responsibilities
 
 These are logical boundaries. One package per table or per existing file prefix is not necessary.
@@ -104,6 +107,9 @@ These are logical boundaries. One package per table or per existing file prefix 
 | Domain or service | Owns | Main interfaces and dependencies |
 |---|---|---|
 | Input | Source reception, identity, import progress, parsing, and attachment processing. | Writes through source storage. Submits work through the existing queue. Uses the gateway for interpretation. |
+| [Google sync](../internal/connectors/googlesync/) | Manual and scheduled Gmail sync, backfill, attachment ingestion, assignment proposals and calendar imports. | The [HTTP handlers](../internal/httpapi/google_sync.go) supply the same service as the scheduler. The service uses connector clients, memory ingestion and workspace commands. |
+| [Ontology curation](../internal/workspace/ontology/) | Graph metrics, identity matching, merge ranking, split plans, parent selection, isolated topics and audit digests. | [State storage](../internal/postgres/statestore/ontology_curator.go) loads active evidence, saves proposals and applies or reverses edits in transactions. |
+| [Companion signals](../internal/workspace/signals/) | Signal validation, geofence defaults, arrival selection and calendar conflict inputs. | Uses [workspace rules](../internal/workspace/phase5.go) for distance and task ranking. [State storage](../internal/postgres/statestore/phase5_signals.go) records the signal and deduplicates suggestions in one transaction. |
 | Memory interpretation | Extraction, classification, comparison, entity identity, evidence, and correction workflows. | Uses source and memory storage, the gateway, and versioned processing rules. |
 | Memory retrieval | Structured, lexical, and vector retrieval; evidence expansion; scope and coverage information. | Reads versioned memory and source data. Uses the gateway for query embeddings. |
 | Current state | Global handovers, memory dates, and scoped user requirements. | Uses memory interfaces and dependent storage. Does not own project commands or channel handling. |

@@ -160,7 +160,7 @@ func ownerAliases(rs []ObservationRecord) (names, accounts map[string]bool) {
 		}
 		if r.Category == "identity" && direct(r) {
 			for _, m := range introduction.FindAllStringSubmatchIndex(r.Text, -1) {
-				// “我是 Allie 的同事” identifies a colleague, not the owner.
+				// “我是 Clara 的同事” identifies a colleague, not the owner.
 				if !strings.HasPrefix(strings.TrimSpace(r.Text[m[1]:]), "的") {
 					add(r.Text[m[2]:m[3]])
 				}

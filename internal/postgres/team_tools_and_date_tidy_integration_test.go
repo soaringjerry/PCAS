@@ -158,42 +158,42 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTitles(t *testing.T) {
 	f := &dateTidyFixture{phase25B234Fixture: phase25B234NewFixture(t)}
 
-	// Ingest one source email mentioning 3 slightly differently phrased Zoomo renewal deadlines due tomorrow.
+	// Ingest one source email mentioning 3 slightly differently phrased CloudBike renewal deadlines due tomorrow.
 	now := time.Now().UTC()
 	src, err := f.store.TeamToolsStore().IngestConnectorRecord(f.ctx, f.scope, "gmail", connectors.Record{
-		ID:          "zoomo-billing-1",
+		ID:          "cloudbike-billing-1",
 		Version:     "1",
-		Title:       "Zoomo 订阅续费提醒",
-		Text:        "你的 Zoomo Pro 与备用电池租赁将于明天自动续订扣款。",
+		Title:       "CloudBike 订阅续费提醒",
+		Text:        "你的 CloudBike Pro 与备用电池租赁将于明天自动续订扣款。",
 		MediaType:   "text/plain",
 		ExpressedAt: &now,
 	})
 	if err != nil {
-		t.Fatalf("ingest zoomo source: %v", err)
+		t.Fatalf("ingest cloudbike source: %v", err)
 	}
 
 	titles := []string{
-		"Zoomo Pro 及其他产品自动续订扣款",
-		"Zoomo 备用电池租赁付款及续租",
-		"Zoomo 备用电池租赁自动续订扣款",
+		"CloudBike Pro 及其他产品自动续订扣款",
+		"CloudBike 备用电池租赁付款及续租",
+		"CloudBike 备用电池租赁自动续订扣款",
 	}
 	var refs []memory.Ref
-	zoomoID := memory.NewID()
+	cloudbikeID := memory.NewID()
 	tomorrow := time.Now().UTC().Add(24 * time.Hour).Truncate(time.Hour)
 	for i, title := range titles {
-		ref := commitEntityAndClaimWithSource(t, f.phase25B234Fixture, src.Ref, zoomoID, "Zoomo", i == 0, title+" 将于明天自动扣款")
+		ref := commitEntityAndClaimWithSource(t, f.phase25B234Fixture, src.Ref, cloudbikeID, "CloudBike", i == 0, title+" 将于明天自动扣款")
 		refs = append(refs, ref)
 		f.exec(t, `INSERT INTO deadlines(owner_id,id,claim_id,claim_version,kind,title,original_text,at) VALUES($1,$2,$3,$4,'deadline',$5,$6,$7)`,
 			f.scope.OwnerID, memory.NewID(), ref.ID, ref.Version, title, title, tomorrow)
 	}
 	f.refs = refs
 
-	// Model marks the two duplicate Zoomo battery entries as "drop" and keeps the main Zoomo Pro entry.
+	// Model marks the two duplicate CloudBike battery entries as "drop" and keeps the main CloudBike Pro entry.
 	var promptsSeen []string
 	f.model(t, func(_ *http.Request, _ int, r phase25B234ModelRequest) phase25B234ModelReply {
 		prompt := phase25B4Prompt(r)
 		promptsSeen = append(promptsSeen, prompt)
-		if strings.Contains(prompt, `"title":"Zoomo 备用电池租赁自动续订扣款"`) || strings.Contains(prompt, `"title":"Zoomo 备用电池租赁付款及续租"`) {
+		if strings.Contains(prompt, `"title":"CloudBike 备用电池租赁自动续订扣款"`) || strings.Contains(prompt, `"title":"CloudBike 备用电池租赁付款及续租"`) {
 			return dateTidyReply("drop", "")
 		}
 		return dateTidyReply("keep", "")
@@ -207,7 +207,7 @@ func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTit
 		}
 	}
 	if dupCount < 2 {
-		t.Fatalf("expected same-day Zoomo siblings with different titles to be queued as memory.date_tidy:duplicate, got jobs=%v", jobs)
+		t.Fatalf("expected same-day CloudBike siblings with different titles to be queued as memory.date_tidy:duplicate, got jobs=%v", jobs)
 	}
 
 	// Process queued duplicate jobs and verify prompts saw sibling titles & deduplicated cleanly!
@@ -229,7 +229,7 @@ func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTit
 
 	sawSiblingTitle := false
 	for _, p := range promptsSeen {
-		if strings.Contains(p, "Zoomo Pro 及其他产品自动续订扣款") && strings.Contains(p, "Zoomo 备用电池租赁") {
+		if strings.Contains(p, "CloudBike Pro 及其他产品自动续订扣款") && strings.Contains(p, "CloudBike 备用电池租赁") {
 			sawSiblingTitle = true
 			break
 		}
@@ -244,7 +244,7 @@ func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTit
 		}
 	}
 	if openCount != 1 {
-		t.Fatalf("expected 1 open Zoomo deadline left after dedup, got %d", openCount)
+		t.Fatalf("expected 1 open CloudBike deadline left after dedup, got %d", openCount)
 	}
 }
 

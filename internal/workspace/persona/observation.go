@@ -86,7 +86,7 @@ func automatedNotice(r *ObservationRecord) bool {
 		"auto-renew", "auto renew", "automatic renewal", "will renew", "subscription renewal", "renewal reminder", "billing statement",
 		"shipment", "tracking number", "tracking update", "track your package", "shipping confirmation", "shipping update", "out for delivery", "has been shipped", "has been delivered", "delivery notification",
 		"刷卡", "消费提醒", "消费通知", "消费限额已更新", "交易提醒", "交易通知", "交易成功", "扣款", "支付提醒", "付款成功", "支付成功", "收据", "账单", "发票", "自动续", "物流通知", "物流更新", "快递提醒", "运单", "包裹已", "已发货", "已签收") ||
-		containsAny(text, "youtrip", "wise", "gxs", "uber eats", "grab", "zoomo", "starlink", "dhl") &&
+		containsAny(text, "stripe", "paypal", "wise", "revolut", "doordash", "uber", "fedex", "ups", "dhl") &&
 			containsAny(text, "payment", "transaction", "charge", "debit", "alert", "shipping", "parcel", "bill", "物流", "快递", "包裹", "spent", "purchase", "renew", "receipt", "delivery", "tracking", "order", "消费", "交易", "支付", "续订", "续费", "配送", "订单")
 }
 

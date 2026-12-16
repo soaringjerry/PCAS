@@ -206,8 +206,8 @@ test('observe trace workbench renders unified call tree with multi-turn tool cal
               kind: 'turn',
               status: 'delivered',
               statusLabel: '已送达签收',
-              title: '我坐过 AirAsia 去哪里？',
-              summary: '去过吉隆坡。',
+              title: '我坐过 SkyJet 去哪里？',
+              summary: '去过东京。',
               createdAt: '2026-12-10T10:17:00Z',
               updatedAt: '2026-12-10T10:17:12Z',
               frontDoor: { key: 'secretary', name: '阿序', title: '前台总管', color: '#2563eb' },
@@ -313,7 +313,7 @@ test('observe trace workbench renders unified call tree with multi-turn tool cal
                 round: 1,
                 role: 'archivist',
                 tool: 'archivist_deep_research',
-                query: 'AirAsia / 亚航',
+                query: 'SkyJet / 天捷',
                 summary: '司卷(gpt-6.1-sol)深查 4 条记忆·2 份原件并完成研判',
                 count: 6,
                 durationMs: 2800,
@@ -323,7 +323,7 @@ test('observe trace workbench renders unified call tree with multi-turn tool cal
                 role: 'archivist',
                 tool: 'archivist_read_evidence',
                 query: 'S1',
-                summary: '翻看了原件《AirAsia Travel Itinerary》',
+                summary: '翻看了原件《SkyJet Travel Itinerary》',
                 count: 1,
                 durationMs: 95,
               },
@@ -398,8 +398,8 @@ test('observe trace workbench renders unified call tree with multi-turn tool cal
           turn: {
             id: 'turn-multi-1',
             thingId: null,
-            question: '我坐过 AirAsia 去哪里？',
-            answer: '你坐过 AirAsia 从悉尼飞往吉隆坡。',
+            question: '我坐过 SkyJet 去哪里？',
+            answer: '你坐过 SkyJet 从上海飞往东京。',
             createdAt: '2026-12-10T10:17:00Z',
             dependencyKeys: [],
           },
@@ -412,7 +412,7 @@ test('observe trace workbench renders unified call tree with multi-turn tool cal
   })
 
   await page.goto('/observe?view=orders')
-  await page.getByRole('button', { name: /我坐过 AirAsia 去哪里？/ }).click()
+  await page.getByRole('button', { name: /我坐过 SkyJet 去哪里？/ }).click()
   const wb = page.getByRole('region', { name: '全屏执行与 Prompt 组装解剖台' })
   const tree = wb.getByRole('complementary', { name: '调用树与耗时瀑布' })
   await expect(tree).toContainText('司卷·档案 · 专家研判')

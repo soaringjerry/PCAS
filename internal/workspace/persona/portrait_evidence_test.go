@@ -19,11 +19,11 @@ func TestPortraitSeparatesCreatorsFromSyncedAccountAndSelfAliases(t *testing.T) 
 		{Connector: "x", SubKind: "repost", Text: "【X 转推 · 原作者 @Pilot】\n城市交通和设计中的无障碍需求"},
 		{Connector: "x", SubKind: "like", Title: "X 点赞 (@my_account): My work", Text: "A prototype I published this week"},
 		{Connector: "x", SubKind: "like", Text: "An old post with no byline, mentioning (@Other)"},
-		{Connector: "gmail", AuthorOrPeer: "sean.wong+mail@example.com", Text: "Automatic renewal payment confirmation"},
-		{Connector: "desk", Category: "identity", Text: "我叫 Yifan Wu，英文名是 Jerry，目前在读心理学。我是 Allie 的同事。", Entities: []EntityTag{{Kind: "self", Name: "林夏"}}},
-		{Connector: "desk", Category: "other_person", Text: "Allie 和 Jerry Lee 跟我一起整理下一批研究数据。"},
+		{Connector: "gmail", AuthorOrPeer: "liam.cole+mail@example.com", Text: "Automatic renewal payment confirmation"},
+		{Connector: "desk", Category: "identity", Text: "我叫 Lin Zhou，英文名是 Alex，目前在读建筑学。我是 Clara 的同事。", Entities: []EntityTag{{Kind: "self", Name: "林夏"}}},
+		{Connector: "desk", Category: "other_person", Text: "Clara 和 Alex Tan 跟我一起整理下一批调研数据。"},
 	}
-	for _, name := range []string{"我", "本人", "owner", "林夏", "YIFAN WU", "jerry", "Sean Wong", "@MY_ACCOUNT", "Allie", "Jerry Lee"} {
+	for _, name := range []string{"我", "本人", "owner", "林夏", "LIN ZHOU", "alex", "Liam Cole", "@MY_ACCOUNT", "Clara", "Alex Tan"} {
 		rs[7].Entities = append(rs[7].Entities, EntityTag{Kind: "person", Name: name})
 	}
 	for i := range rs {
@@ -43,7 +43,7 @@ func TestPortraitSeparatesCreatorsFromSyncedAccountAndSelfAliases(t *testing.T) 
 	if c := d.RelationalGravity.Creators; len(c) != 2 || c[0].Name != "@Maker" || c[0].Count != 2 || c[1].Name != "@Pilot" {
 		t.Fatal(c)
 	}
-	if p := d.RelationalGravity.People; len(p) != 2 || p[0].Name != "Allie" || p[1].Name != "Jerry Lee" {
+	if p := d.RelationalGravity.People; len(p) != 2 || p[0].Name != "Alex Tan" || p[1].Name != "Clara" {
 		t.Fatal(p)
 	}
 	if !strings.Contains(d.PromptJSON, "@Maker: 交互设计如何支持单手操作和不同的阅读节奏") || containsAny(d.PromptJSON, "发布时间", "https://", "原作者", "@my_account") {
@@ -59,12 +59,12 @@ func TestPortraitFiltersNoiseBeforeMeasuringRhythmTopicsAndDrift(t *testing.T) {
 	records := []ObservationRecord{
 		{Text: "继续", Connector: "desk"}, {Text: " 转文字 ", Connector: "archive"}, {Text: "好的", Connector: "desk"},
 		{Text: "我可以帮你把这篇文章重新整理一下。", SpeakerRole: "assistant", Connector: "desk"},
-		{Text: "Wise card transaction at Uber Eats for $10", Connector: "gmail"},
+		{Text: "Wise card transaction at DoorDash for $10", Connector: "gmail"},
 		{Text: "DHL Express tracking update", Connector: "email"},
-		{Text: "Starlink 自动续费账单提醒", SpeakerRole: "reported"},
-		{Text: "Your Zoomo invoice is due", Connector: "gmail"},
-		{Text: "YouTrip 消费提醒：Grab 午餐", Connector: "gmail"},
-		{Text: "GXS card payment successful", Connector: "gmail"},
+		{Text: "CloudISP 自动续费账单提醒", SpeakerRole: "reported"},
+		{Text: "Your Stripe invoice is due", Connector: "gmail"},
+		{Text: "PayPal 消费提醒：午餐", Connector: "gmail"},
+		{Text: "Revolut card payment successful", Connector: "gmail"},
 	}
 	for i := range records {
 		records[i].At = now
@@ -123,15 +123,15 @@ func TestPortraitBindsDistinctGroundedLifeFacetsEvenWithoutRecurrence(t *testing
 
 func TestPortraitSeparatesPeopleAliasesFromCreatorHandles(t *testing.T) {
 	records := []ObservationRecord{
-		{Ref: ref(1), Connector: "x", SubKind: "like", SpeakerRole: "x_reference", AuthorOrPeer: "@jerry1824939", Title: "X 点赞 (@Jerry): Design", Text: "Notes on design leadership and small teams"},
-		{Ref: ref(2), Connector: "gmail", AuthorOrPeer: "yifanwu@example.com", Text: "Your invoice is ready"},
-		{Ref: ref(3), Connector: "desk", Text: "我和 Amanda 在做一个新项目。", Entities: []EntityTag{{Name: "Jerry", Kind: "person"}, {Name: "Yifan Wu", Kind: "person"}, {Name: "Amanda", Kind: "person"}}},
+		{Ref: ref(1), Connector: "x", SubKind: "like", SpeakerRole: "x_reference", AuthorOrPeer: "@alex4096", Title: "X 点赞 (@Alex): Design", Text: "Notes on design leadership and small teams"},
+		{Ref: ref(2), Connector: "gmail", AuthorOrPeer: "linzhou@example.com", Text: "Your invoice is ready"},
+		{Ref: ref(3), Connector: "desk", Text: "我和 Maya 在做一个新项目。", Entities: []EntityTag{{Name: "Alex", Kind: "person"}, {Name: "Lin Zhou", Kind: "person"}, {Name: "Maya", Kind: "person"}}},
 	}
 	for i := range records {
 		ClassifyObservation(&records[i], "direct")
 	}
 	g := BuildConceptualizationDossier(Dataset{Records: records}).RelationalGravity
-	if len(g.Creators) != 1 || g.Creators[0].Name != "@Jerry" || len(g.People) != 1 || g.People[0].Name != "Amanda" {
+	if len(g.Creators) != 1 || g.Creators[0].Name != "@Alex" || len(g.People) != 1 || g.People[0].Name != "Maya" {
 		t.Fatal(g)
 	}
 }

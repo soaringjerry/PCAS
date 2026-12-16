@@ -573,7 +573,7 @@ func TestTranscriptionContextHintSentAndGracefullyFallsBackOnHTTP400(t *testing.
 			// Simulate an upstream rejecting the optional prompt field with HTTP 400.
 			return jsonResponse(400, `{"error":{"message":"unknown parameter: prompt"}}`), nil
 		}
-		return jsonResponse(200, `{"text":"我坐过 AirAsia 去过哪里？"}`), nil
+		return jsonResponse(200, `{"text":"我坐过 SkyJet 去过哪里？"}`), nil
 	})}
 
 	r := &Registry{
@@ -597,15 +597,15 @@ func TestTranscriptionContextHintSentAndGracefullyFallsBackOnHTTP400(t *testing.
 		t.Fatalf("save transcription: %v", err)
 	}
 
-	ctx := WithTranscriptionHint(context.Background(), "最近对话：我的AirAsia会员号是多少？")
+	ctx := WithTranscriptionHint(context.Background(), "最近对话：我的SkyJet会员号是多少？")
 	text, _, err := r.TranscribeUsage(ctx, bytes.NewReader(SyntheticProbeWAV()), "voice.wav")
 	if err != nil {
 		t.Fatalf("TranscribeUsage with hint fallback: %v", err)
 	}
-	if text != "我坐过 AirAsia 去过哪里？" {
+	if text != "我坐过 SkyJet 去过哪里？" {
 		t.Fatalf("unexpected text: %q", text)
 	}
-	if len(seenPrompts) != 2 || !strings.Contains(seenPrompts[0], "AirAsia") || seenPrompts[1] != "" {
+	if len(seenPrompts) != 2 || !strings.Contains(seenPrompts[0], "SkyJet") || seenPrompts[1] != "" {
 		t.Fatalf("expected first attempt with hint and fallback without hint, got %#v", seenPrompts)
 	}
 }

@@ -455,7 +455,7 @@ func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 							"type": "function",
 							"function": map[string]any{
 								"name":      "archivist_search_memories",
-								"arguments": `{"query":"A2A_` + string(rune('0'+cur)) + `"}`,
+								"arguments": `{"query":"S2J_` + string(rune('0'+cur)) + `"}`,
 							},
 						}},
 					},
@@ -469,7 +469,7 @@ func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
 				"finish_reason": "stop",
-				"message":       map[string]any{"role": "assistant", "content": `{"reply":"未找到 A2A，您刚才是不是指 AirAsia？"}`},
+				"message":       map[string]any{"role": "assistant", "content": `{"reply":"未找到 S2J，您刚才是不是指 SkyJet？"}`},
 			}},
 		})
 	}))
@@ -488,7 +488,7 @@ func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 		},
 	}
 	p, _ := reg.Get("gemini")
-	res, err := reg.GenerateProvider(context.Background(), p, "sys", "我坐过A2A去哪里？", GenerationMode{
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "我坐过S2J去哪里？", GenerationMode{
 		Tools:     []ToolDef{{Name: "archivist_search_memories", Description: "search"}},
 		MaxRounds: 6,
 		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
@@ -590,9 +590,9 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 	}
 
 	// Dedup key must ignore reason wording and key order so rephrasing reason cannot bypass duplicate protection.
-	k1 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"AirAsia","limit":10,"reason":"首次检索"}`))
-	k2 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"reason":"换个理由再搜一次","limit":10,"query":"AirAsia"}`))
-	k3 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"AirAsia","limit":10}`))
+	k1 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"SkyJet","limit":10,"reason":"首次检索"}`))
+	k2 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"reason":"换个理由再搜一次","limit":10,"query":"SkyJet"}`))
+	k3 := normalizeToolCallKey("archivist_search_memories", json.RawMessage(`{"query":"SkyJet","limit":10}`))
 	if k1 != k2 || k1 != k3 {
 		t.Fatalf("expected identical dedup keys ignoring reason, got k1=%q k2=%q k3=%q", k1, k2, k3)
 	}
@@ -614,7 +614,7 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 								"type": "function",
 								"function": map[string]any{
 									"name":      "archivist_search_memories",
-									"arguments": `{"query":"AirAsia","reason":"核对用户历史亚航记录 550e8400-e29b-41d4-a716-446655440000"}`,
+									"arguments": `{"query":"SkyJet","reason":"核对用户历史天捷记录 550e8400-e29b-41d4-a716-446655440000"}`,
 								},
 							},
 							{
@@ -641,7 +641,7 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 							"type": "function",
 							"function": map[string]any{
 								"name":      "archivist_search_memories",
-								"arguments": `{"query":"AirAsia","reason":"换个理由再查一遍"}`,
+								"arguments": `{"query":"SkyJet","reason":"换个理由再查一遍"}`,
 							},
 						}},
 					},
@@ -676,7 +676,7 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 	var progMu sync.Mutex
 
 	p, _ := reg.Get("oai")
-	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查亚航", GenerationMode{
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查天捷", GenerationMode{
 		MaxRounds: 5,
 		Tools: []ToolDef{
 			{Name: "archivist_search_memories", Description: "search"},
@@ -712,7 +712,7 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 	if len(res.ToolTraces) != 3 {
 		t.Fatalf("expected 3 tool traces (2 executed + 1 dup skipped), got %+v", res.ToolTraces)
 	}
-	if !strings.Contains(res.ToolTraces[0].Reason, "核对用户历史亚航记录") || strings.Contains(res.ToolTraces[0].Reason, "550e8400") {
+	if !strings.Contains(res.ToolTraces[0].Reason, "核对用户历史天捷记录") || strings.Contains(res.ToolTraces[0].Reason, "550e8400") {
 		t.Fatalf("expected sanitized reason without raw UUID, got %q", res.ToolTraces[0].Reason)
 	}
 	if res.ToolTraces[1].Reason != "" {
@@ -721,7 +721,7 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 	if res.ToolTraces[2].Summary != "跳过重复查询" || res.ToolTraces[2].Reason != "换个理由再查一遍" {
 		t.Fatalf("expected duplicate trace to preserve reason note, got %+v", res.ToolTraces[2])
 	}
-	if len(callingReasons) < 1 || !strings.Contains(callingReasons[0], "核对用户历史亚航记录") {
+	if len(callingReasons) < 1 || !strings.Contains(callingReasons[0], "核对用户历史天捷记录") {
 		t.Fatalf("expected calling progress to include reason, got %+v", callingReasons)
 	}
 }

@@ -539,8 +539,8 @@ func buildRecallQueryAt(text string, history []workspace.SecretaryTurn, now time
 		}
 	}
 	// When the user sends a short follow-up within 15 minutes of the previous
-	// turn in the same conversation (e.g. voice follow-up "我坐过A2A去哪里？" right
-	// after "我的AirAsia会员号是多少？"), include the preceding turn so vector recall
+	// turn in the same conversation (e.g. voice follow-up "我订过S2J去哪里？" right
+	// after "我的SkyJet会员号是多少？"), include the preceding turn so vector recall
 	// does not miss the active entity due to ASR homophones or implied context.
 	if !needsPrev && len(runes) <= 26 && !isStandaloneCommand(trimmed) {
 		if isRecentTurn(lastTurn.CreatedAt, now, 15*time.Minute) {

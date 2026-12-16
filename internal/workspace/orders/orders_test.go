@@ -139,7 +139,7 @@ func TestBuildOrdersMapsSpecialistStageAndToolLoopCounts(t *testing.T) {
 	dur1, dur2 := int64(4200), int64(2100)
 	res := BuildOrders(RawData{
 		Turns: []RawTurn{{
-			ID: turnID, RequestID: reqID, Question: "我坐过 AirAsia 去哪里？", Answer: "去过吉隆坡。", CreatedAt: now,
+			ID: turnID, RequestID: reqID, Question: "我坐过 SkyJet 去哪里？", Answer: "去过东京。", CreatedAt: now,
 		}},
 		Calls: []RawCall{
 			{

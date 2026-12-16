@@ -1,27 +1,30 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-10 (Observation Panel v3 & Full-Screen Trace Workbench, Rule-Level Memory Policy Engine (`071`), Team Tool Error Diagnostics & Specialist Usage Migration (`072`), Multi-Turn Agentic Team Execution, Pointer Evidence Inspection, Live Read-Only Gmail & Async Multi-Bubble Delivery, Phase 5.5+, UI/UX Launchpad Overhaul, Budget/429 Hardening, Unified Model & Multi-Search Pool, OpenRouter Hub & Managed ASR, Memory Context Harness/Hygiene/Compaction Engine, and Telegram Super-Bot Rich HTML/Quotes Overhaul live on `main` through migration `072`).
+Current documentation index. Updated 2026-12-16.
+
+The [Phase 6 release](status.md#phase-6-delivery) at `4b9349f6` includes Butler approvals, read-only X sync and the Owner Persona Mirror.
+The database migrations span `001`–`076`.
 
 Start with the current specification for your work.
-Use [Project Status](status.md) to distinguish delivered and deployed capabilities from upcoming Phase 6–7 targets.
+Use [Project Status](status.md) to distinguish delivered capabilities and recorded deployments from remaining Phase 6 and 7 targets.
 Historical tasks, research, and evaluations are evidence. They do not assign new work.
 
 ## Current Documents
 
 | Document | Purpose |
 |---|---|
-| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap) (Phases 1–5.5 delivered; Phases 6–7 planned), and acceptance. |
-| [System Architecture](architecture.md) | Domain ownership, model gateway, prompt registry, events, activity, Knowledge Graph & Phase 5 boundaries, and five test layers. |
-| [Memory Architecture](memory-architecture.md) | Memory objects, retrieval, current state, Knowledge Graph & Ontology Engine, correction, and recovery. |
+| [Product Whitepaper](whitepaper.md) | Product purpose, roles, memory, actions, [roadmap](whitepaper.md#10-roadmap), and acceptance. |
+| [System Architecture](architecture.md) | Domain ownership, model gateway, prompt registry, events, activity, the knowledge graph, Phase 6 services and five test layers. |
+| [Memory Architecture](memory-architecture.md) | Input tiers, retrieval, handovers, the Owner Persona Mirror, graph analysis, correction and recovery. |
 | [Interface Principles](design/principles.md) | Daily presentation and observation controls. |
 | [Development Workflow](tasks/process.md) | Direction, execution, checks, merge, release, and history. |
 | [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
-| [Project Status](status.md) | Delivered capabilities through Phase 5.5+, recorded deployments, targets, and known boundaries. |
-| [Service Reference](memory-service.md) | Current HTTP interfaces, storage/domain boundaries, migrations (`001`–`072`), and processing values. |
+| [Project Status](status.md) | Phase 6 delivery, deployment checks, remaining targets and known boundaries. |
+| [Service Reference](memory-service.md) | HTTP interfaces, domain and storage boundaries, migrations `001`–`076` and processing limits. |
 | [Memory benchmarks and training export](memory-benchmark.md) | LongMemEval, LoCoMo, frozen evaluation databases, batch scoring and recorded training examples. |
 | [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
-| [Input Reference](connectors.md) | Sign in with Google (Gmail/Calendar), Telegram Super-Bot, Phase 5 native adapters, archives, webhooks, and implemented limits. |
+| [Input Reference](connectors.md) | Signal tiers, Gmail, Calendar, read-only X sync, Butler approval cards, Telegram, native adapters, archives, webhooks and limits. |
 | [Open Issues](tasks/backlog.md) | Recorded unresolved and uncertain findings. |
 | [Historical Records](history/README.md) | Retired designs and interpretation of past records. |
 

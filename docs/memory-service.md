@@ -1,6 +1,8 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-14 (through migration `075_butler_draft_actions.sql`, Observation Panel v3 & Rule-Level Memory Policy Engine (`071`), Memory Context Harness/Hygiene/Compaction Engine, and Multi-Turn Agentic Team Execution with structured tool error diagnostics).
+Current implementation reference. Updated 2026-12-16.
+
+The latest migration is [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -15,10 +17,11 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Workspace types, commands, and ontology rules | [Workspace model](../internal/workspace/model.go), [Ontology Curator](../internal/workspace/ontology.go), and [AI Ontology Audit](../internal/workspace/ontology_ai.go). |
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
-| PostgreSQL persistence (25 packages over `kernel`) and migrations (`001`–`075`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), `callstore` (including `role_routing.go`), `budgetstore` (`BreakdownSinceTx`), `ownerstore` (`CleanupDeletedAgent`), `memoryread` (`memory_policy_read.go`), `itemstore`, `deskstore`, `deputystore`, `statestore`, `activitystore`, `schedulestore`, and `phase5store`. |
+| Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
+| PostgreSQL persistence and migrations (`001`–`076`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
-| Secretary, deputy, and team tools domain orchestration | [Secretary](../internal/workspace/secretary/), [Deputy](../internal/workspace/deputy/), and [Team Tools](../internal/workspace/teamtools/) (`types.go`, `session.go`, `schema.go` with always-on required `reason` notes across all 13 tools, `archivist.go`, `deep_research.go`, `scout.go`, `butler.go`, `consult.go`, `summary.go`, backed by [team_tools_store.go](../internal/postgres/team_tools_store.go) with UUID-masked `Reason` & `ErrorDetail` logging on `ai.ToolTrace` & `workspace.TeamStep`). |
+| Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
 | Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, dynamic multi-turn tool loop, multi-search pool, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-turn tool loop](../internal/ai/tools.go) (`tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
@@ -150,7 +153,7 @@ Connector tokens can write only to their connector.
 | `GET /v1/memory/capabilities` | Read available capabilities and configuration gaps. |
 | `GET`, `POST /v1/connectors`, `DELETE /v1/connectors/{id}`, `POST /v1/connectors/test`, `GET .../items`, `POST .../sync` | Read, configure, live-test, manually sync, inspect synced items, or delete native & generic input channels (`email_imap`, `calendar_ics`, `yufolo`, `im`, `phone`, `webhook`, `poll`, `folder`). |
 | `GET /v1/connectors/x/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../test`, `DELETE .../connection` | Configure, authorize, verify, or disconnect a [read-only X account](connectors.md#10-read-only-x-twitter-connector). |
-| `POST /v1/connectors/x/sync`, `GET .../sync-progress`, `GET .../items` | Import enabled X streams, check progress, or list stored records. The `scout_check_x` tool can refresh streams before it searches agent-visible records. |
+| `POST /v1/connectors/x/sync`, `GET .../sync-progress`, `GET .../items` | Import enabled X streams, check progress, or list stored records. The `scout_check_x` tool can refresh streams before a search or overview. |
 | `GET /v1/connectors/google/status`, `PUT .../config`, `POST .../auth-url`, `GET .../callback`, `POST .../sync`, `GET .../sync-progress`, `GET .../messages`, `GET .../calendars`, `DELETE .../connection` | Manage multi-account Sign in with Google OAuth 2.0 + PKCE direct Gmail & multi-calendar sync, live progress, and synced inbox inspection. |
 | `POST /v1/connectors/email/import`, `POST /v1/connectors/calendar/import` | Directly import `.eml`/text emails (with assignment Studio detection) or `.ics` calendars into Conflict Radar. |
 | `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
@@ -186,6 +189,7 @@ The confirmation estimates extraction costs at $0.015–$0.02 per new message. T
 
 ### Detective insights
 
+When other behavioral patterns qualify, the [Detective](memory-architecture.md#graph-detective) keeps at most one expiry candidate per scan.
 A manual Detective scan returns only active insights. The drawer checks the state before it displays each card.
 Each deadline selects at most one primary entity and an optional partner. The Detective excludes areas and the owner.
 It selects evidence from the triggering claim first, then from the same source and related text.
@@ -323,15 +327,15 @@ For an untitled episode, keyword and vector indexing use a source title from the
 If no nonblank text remains, the embedding job finishes without a provider call.
 
 The [signal policy](../internal/connectors/signal_policy.go) distinguishes owner statements, personal communications, passive material and sensor readings.
-Owner statements and personal communications remain eligible for extraction.
-Passive material and telemetry finish individual extraction with an empty result. Tokenization and embedding run independently.
+Owner statements and personal communications remain eligible for extraction, subject to the [connector exceptions](connectors.md#input-signal-policy).
+For passive material and telemetry, the extraction service records an empty result. Tokenization and embedding run independently.
 
 Source search and inventory scans recognize an X channel name with a stream marker, unless another connector is specified.
 Both ignore single ASCII characters. A nonempty query without usable terms returns no matches.
 For multiple terms, a match on one term shorter than four bytes needs a second match.
 This limits incidental substring matches while allowing alternative keywords.
 
-Migration `076` stores one [persona mirror](../internal/workspace/persona/service.go) per owner.
+Migration `076` stores one [Owner Persona Mirror](memory-architecture.md#owner-persona-mirror) per owner.
 To limit processing time, the dossier samples up to 2,400 current statements and sources.
 It alternates between connectors and record kinds so large imports cannot displace small channels.
 The newest records in each group come first. Statistics report excluded observation counts in `omittedRows`.
@@ -341,19 +345,19 @@ Manual refresh admits six attempts per owner per rolling hour in each service pr
 A withdrawn, superseded, retired, or restricted citation makes the mirror stale.
 The service withholds stale prose and returns current statistics.
 The Secretary and Deputy use only current briefs. Latest decisions and verifiable facts take precedence over the mirror.
-The `archivist_read_persona` tool checks agent permissions and returns the mirror or computes statistics from visible evidence.
+The [`archivist_read_persona` tool](../internal/workspace/teamtools/persona_tool.go) checks agent permissions and returns the mirror or computes statistics from visible evidence.
 The tool registers statement and source aliases for citations. It makes no model call.
 
-The `scout_check_x` tool selects overview mode for an empty query unless the caller requests search.
+For an empty query, [`scout_check_x`](../internal/workspace/teamtools/x_scout.go) selects `overview` unless the caller requests `search`.
 Overview filters the requested stream before selecting up to 1,000 recent visible sources to bound clustering time.
 Counts, authors, and trends describe that sample. The response reports excluded records in `omittedRows` and links representative sources with `S` aliases.
-The graph detective reserves at most one expiry slot when other eligible patterns exist.
 
-[Deep research](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
+[`archivist_deep_research`](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
 It checks up to 24 memories, 12 sources, and 40 inventory headers.
 The dossier includes channel counts, citation aliases, dated headers with promotional flags, up to 16 memories, and up to 10 excerpts.
 The tool alternates between lists and omits entries that exceed the 7,000-byte JSON budget.
 Compare the checked counts with the list lengths to identify omissions.
+
 Channel counts can use one third of the budget. The tool reports excess channels in `channelsOmitted`.
 With `synthesize=true` and evidence available, the tool requests one specialist report. It returns the dossier if synthesis is unavailable.
 
@@ -362,7 +366,7 @@ It always retains pinned memories and evidence for requirements and deadlines, e
 Remaining slots favor repeated statements, durable facts, more distinct sources, more mentions, then newer statements, in that order.
 Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
 
-A self-check with a shared prefix reuses the available answer provider from the same execution.
+When `CachePrefixBytes > 0`, the [gateway](../internal/modelcall/gateway.go) reuses the available answer provider from the same execution for `selfcheck`.
 An explicit auditor provider takes precedence. The journal retains the auditor role.
 
 The [router](../internal/ai/router.go) prefers low-cost `fast` models for routine background jobs.
@@ -374,7 +378,7 @@ The budget downgrade threshold still applies.
 
 A positive `PCAS_DAILY_BACKGROUND_BUDGET_USD` sets a daily ceiling for background spending.
 [Maintenance admission](../internal/workspace/settings/background_limit.go) also limits background spending to 80% of the daily allowance for selected jobs.
-These jobs cover organization, comparison, alias scanning, project handovers, graph weaving, graph investigation, and Butler patrols.
+These jobs cover organization, comparison, alias scanning, project handovers, graph weaving, graph investigation, Butler patrols and persona synthesis.
 This rule reserves capacity for interactive calls. A deferred job keeps its attempt count and waits until the next local budget day.
 
 | Background stage | Calls per rolling hour |
@@ -388,6 +392,10 @@ This rule reserves capacity for interactive calls. A deferred job keeps its atte
 | Effort estimation | 10 |
 | Topic project judgment | 2 |
 | Date review | 30 |
+| Graph Weaver | 20 |
+| Graph Detective | 4 |
+| Butler patrols and rewrites | 10 |
+| Owner Persona Mirror | 2 |
 
 [Background Budgets](../internal/postgres/budgetstore/budget.go) and [Stage Limits](../internal/app/stagelimits/) give these limits.
 Unused capacity is not transferred between stages. Excess work is deferred.

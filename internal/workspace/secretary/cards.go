@@ -78,8 +78,14 @@ func Cards(ctx context.Context, u CardUnit, answer Output, sent map[string]works
 		if len(m.Sources) == 0 && meta.Source.SourceID != "" {
 			m.Sources = []workspace.SourceRef{meta.Source.SourceRef}
 		}
-		source := workspace.DeskSourceItem{Kind: "claim", MemoryID: m.ID, Version: m.Version, Text: m.Text}
+		source := workspace.DeskSourceItem{
+			Kind: "claim", MemoryID: m.ID, Version: m.Version, Text: m.Text,
+			Connector: meta.Source.Connector, Label: meta.Source.Label,
+		}
 		if len(m.Sources) > 0 {
+			if strings.TrimSpace(source.Label) == "" {
+				source.Label = m.Sources[0].Label
+			}
 			source.SourceID = m.Sources[0].SourceID
 			source.SourceVersion = m.Sources[0].Version
 			source.At = optional(m.Sources[0].At)
@@ -140,10 +146,20 @@ func Cards(ctx context.Context, u CardUnit, answer Output, sent map[string]works
 // https with a host and no user, at most three.
 func Links(raw []string) []workspace.DeskLinkItem {
 	links := []workspace.DeskLinkItem{}
+	seen := map[string]bool{}
 	for _, link := range raw {
+		link = strings.TrimSpace(link)
 		u, err := url.Parse(link)
-		if err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Host != "" && u.User == nil && len(link) <= cardLinkBytes && len(links) < cardLinks {
-			links = append(links, workspace.DeskLinkItem{URL: u.String(), Host: u.Hostname()})
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || len(link) > cardLinkBytes {
+			continue
+		}
+		item := workspace.DeskLinkItem{URL: u.String(), Host: u.Hostname()}
+		if key := item.DedupKey(); !seen[key] {
+			seen[key] = true
+			links = append(links, item)
+			if len(links) == cardLinks {
+				break
+			}
 		}
 	}
 	return links

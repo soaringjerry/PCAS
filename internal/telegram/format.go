@@ -80,7 +80,6 @@ func buildTurnParts(turn workspace.SecretaryTurn, prefix, timezone string) (turn
 	}
 
 	var parts turnParts
-	var rows [][]button
 
 	// 1. Voice memo transcript or inbound prefix in a sleek native quote bar.
 	if prefix = strings.TrimSpace(prefix); prefix != "" {
@@ -102,20 +101,15 @@ func buildTurnParts(turn workspace.SecretaryTurn, prefix, timezone string) (turn
 	}
 
 	// 3. Action receipts + structured provenance cards + collapsible team summary.
-	var footers []string
-	if receiptBlock, undoRows := formatReceiptsBlock(turn.Receipts); receiptBlock != "" {
-		footers = append(footers, receiptBlock)
-		rows = append(rows, undoRows...)
+	receipts, rows := formatReceiptsBlock(turn.Receipts)
+	replyHTML := parts.replyHTML
+	if len(parts.bubblesHTML) >= 2 {
+		replyHTML = strings.Join(parts.bubblesHTML, "\n\n")
 	}
-	for _, card := range turn.Cards {
-		if block := formatCardBlock(card, loc); block != "" {
-			footers = append(footers, block)
-		}
-	}
-	if teamBlock := formatTeamSummaryBlock(turn.TeamSummary, turn.TeamSteps); teamBlock != "" {
-		footers = append(footers, teamBlock)
-	}
-	parts.footerHTML = strings.Join(footers, "\n\n")
+	parts.footerHTML = joinNonEmpty(receipts,
+		formatProvenanceCards(turn.Cards, loc, replyHTML),
+		formatTeamSummaryBlock(turn.TeamSummary, turn.TeamSteps),
+	)
 
 	// 4. Clarifying question & smart-packed option buttons (always preserved).
 	if turn.Ask != nil {
@@ -385,141 +379,6 @@ func formatReceiptsBlock(receipts []workspace.DeskReceipt) (string, [][]button) 
 	return tghtml.AutoBlockquote(inner, 5, 320), rows
 }
 
-func formatCardBlock(card workspace.DeskCard, loc *time.Location) string {
-	switch card.Kind {
-	case "sources":
-		items := cardItems[workspace.DeskSourceItem](card.Items)
-		if len(items) == 0 {
-			return ""
-		}
-		var quoteLines []string
-		seen := make(map[string]bool, len(items))
-		for _, item := range items {
-			txt := singleLine(item.Text)
-			if txt == "" || seen[txt] {
-				continue
-			}
-			seen[txt] = true
-			if len(quoteLines) >= 6 {
-				break
-			}
-			timePrefix := ""
-			if item.At != nil && strings.TrimSpace(*item.At) != "" {
-				timePrefix = "<code>" + tghtml.Escape(date(item.At, loc)) + "</code> "
-			}
-			quoteLines = append(quoteLines, "• "+timePrefix+tghtml.Escape(clip(txt, 140)))
-		}
-		if len(quoteLines) == 0 {
-			return tghtml.Blockquote(fmt.Sprintf("📎 <b>依据 %d 条记录</b>", len(items)))
-		}
-		header := fmt.Sprintf("📎 <b>依据 %d 条记录</b>", len(items))
-		if len(items) > len(quoteLines) {
-			quoteLines = append(quoteLines, fmt.Sprintf("<i>… 还有 %d 条依据</i>", len(items)-len(quoteLines)))
-		}
-		return tghtml.ExpandableBlockquote(header + "\n" + strings.Join(quoteLines, "\n"))
-
-	case "links":
-		items := cardItems[workspace.DeskLinkItem](card.Items)
-		if len(items) == 0 {
-			return ""
-		}
-		var lines []string
-		for _, item := range items {
-			if strings.TrimSpace(item.URL) != "" {
-				lines = append(lines, "• "+tghtml.FormatLink(item.URL, ""))
-			} else if strings.TrimSpace(item.Host) != "" {
-				lines = append(lines, "• "+tghtml.Escape(clip(item.Host, 100)))
-			}
-		}
-		if len(lines) == 0 {
-			return ""
-		}
-		inner := "🔗 <b>参考链接</b>\n" + strings.Join(lines, "\n")
-		return tghtml.AutoBlockquote(inner, 4, 280)
-
-	case "timeline":
-		items := cardItems[workspace.DeskTimelineItem](card.Items)
-		if len(items) == 0 {
-			return ""
-		}
-		title := strings.TrimSpace(card.Title)
-		if title == "" {
-			title = "相关记录"
-		}
-		var lines []string
-		for i, item := range items {
-			if i >= 8 {
-				lines = append(lines, fmt.Sprintf("<i>… 还有 %d 条记录</i>", len(items)-i))
-				break
-			}
-			icon := "•"
-			suffix := ""
-			body := tghtml.Escape(clip(singleLine(item.Text), 150))
-			switch item.Status {
-			case "done":
-				icon = "✅"
-			case "dropped":
-				icon = "✕"
-				body = "<s>" + body + "</s>"
-				suffix = " <i>· 已取消</i>"
-			case "changed":
-				icon = "🔄"
-				suffix = " <i>· 已变更</i>"
-			}
-			if len(item.Mentions) > 0 {
-				var names []string
-				for _, m := range item.Mentions {
-					if name := strings.TrimSpace(m.Name); name != "" {
-						names = append(names, name)
-						if len(names) >= 2 {
-							break
-						}
-					}
-				}
-				if len(names) > 0 {
-					suffix += " <i>· " + tghtml.Escape(strings.Join(names, "、")) + "</i>"
-				}
-			}
-			lines = append(lines, fmt.Sprintf("%s <code>%s</code> %s%s", icon, tghtml.Escape(date(item.At, loc)), body, suffix))
-		}
-		inner := "🕰 <b>" + tghtml.Escape(title) + "</b>\n" + strings.Join(lines, "\n")
-		return tghtml.AutoBlockquote(inner, 4, 280)
-
-	case "tasks":
-		items := cardItems[workspace.DeskTaskItem](card.Items)
-		if len(items) == 0 {
-			return ""
-		}
-		var lines []string
-		for i, item := range items {
-			if i >= 8 {
-				lines = append(lines, fmt.Sprintf("<i>… 还有 %d 项待办</i>", len(items)-i))
-				break
-			}
-			icon := "○"
-			titleHTML := "<b>" + tghtml.Escape(clip(item.Title, 140)) + "</b>"
-			switch item.Status {
-			case "done":
-				icon = "✅"
-				titleHTML = "<s>" + tghtml.Escape(clip(item.Title, 140)) + "</s>"
-			case "doing":
-				icon = "🔵"
-			case "waiting":
-				icon = "⏳"
-			}
-			dueStr := "<code>" + tghtml.Escape(date(item.Due, loc)) + "</code>"
-			proj := ""
-			if item.Project != nil && strings.TrimSpace(*item.Project) != "" {
-				proj = " <i>[" + tghtml.Escape(clip(*item.Project, 24)) + "]</i>"
-			}
-			lines = append(lines, fmt.Sprintf("%s %s · %s%s", icon, titleHTML, dueStr, proj))
-		}
-		inner := "📌 <b>相关待办</b>\n" + strings.Join(lines, "\n")
-		return tghtml.AutoBlockquote(inner, 5, 280)
-	}
-	return ""
-}
-
 func assembleMultiBubbleChunks(p turnParts) []string {
 	prefixHTML := p.prefixHTML
 	footerHTML := p.footerHTML
@@ -558,53 +417,6 @@ func assembleMultiBubbleChunks(p turnParts) []string {
 		chunks = chunks[:5]
 	}
 	return chunks
-}
-
-func formatTeamSummaryBlock(summary string, steps []workspace.TeamStep) string {
-	summary = strings.TrimSpace(summary)
-	if summary == "" {
-		return ""
-	}
-	header := "<b>" + tghtml.Escape(clip(summary, 200)) + "</b>"
-	if len(steps) == 0 {
-		return tghtml.Blockquote(header)
-	}
-	var lines []string
-	for i, st := range steps {
-		if i >= 8 {
-			lines = append(lines, fmt.Sprintf("<i>… 还有 %d 步，详见观测台</i>", len(steps)-i))
-			break
-		}
-		who := strings.TrimSpace(st.RoleName)
-		if who == "" {
-			who = strings.TrimSpace(st.Role)
-		}
-		if who == "" {
-			who = st.Tool
-		}
-		detail := strings.TrimSpace(st.Summary)
-		if detail == "" {
-			detail = st.Tool
-		}
-		dur := ""
-		if st.DurationMS > 0 {
-			dur = fmt.Sprintf(" <i>(%dms)</i>", st.DurationMS)
-		}
-		errTag := ""
-		if st.Error != "" {
-			errTag = " ⚠️"
-		}
-		round := st.Round
-		if round <= 0 {
-			round = 1
-		}
-		line := fmt.Sprintf("• <code>R%d</code> %s：%s%s%s", round, tghtml.Escape(who), tghtml.Escape(clip(detail, 100)), dur, errTag)
-		if reason := singleLine(st.Reason); reason != "" {
-			line += "\n   <i>↳ 原因：" + tghtml.Escape(clip(reason, 80)) + "</i>"
-		}
-		lines = append(lines, line)
-	}
-	return tghtml.ExpandableBlockquote(header + "\n" + strings.Join(lines, "\n"))
 }
 
 func formatAskBlock(ask *workspace.DeskAsk) string {

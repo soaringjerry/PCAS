@@ -2,6 +2,8 @@
 package intakestore
 
 import (
+	"sync"
+
 	"github.com/soaringjerry/PCAS/internal/postgres/callstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
@@ -13,6 +15,7 @@ import (
 
 // Intake works on the store's core.
 type Intake struct {
+	parsing sync.Map // attachment key -> completion channel
 	*kernel.DB
 	*sourcestore.Sources
 	*ownerstore.Owners

@@ -619,8 +619,14 @@ func TestGraphV2SensitivityFirewallAndBackgroundEraseScrub(t *testing.T) {
 
 	// 3. GraphInvestigator (archivist_investigate_graph) enforces agent trust circle: cloud blocked, local allowed.
 	inv := s.TeamToolsStore().(teamtools.GraphInvestigator)
-	cloudAgent := workspace.Agent{ID: "cloud-sec", Channel: "api"}
-	localAgent := workspace.Agent{ID: "local-llm", Channel: "local"}
+	cloudAgent := workspace.Agent{ID: "cloud-sec", Channel: "api", MemoryKinds: []string{"fact"}}
+	localAgent := workspace.Agent{ID: "local-llm", Channel: "local", MemoryKinds: []string{"fact"}}
+	// Grant both agents all fixture claims so the sensitivity policy alone distinguishes them.
+	for _, id := range []memory.ID{pubClaim, privClaim, finClaim} {
+		if _, err := s.Pool.Exec(ctx, `INSERT INTO record_grants VALUES($1,$2,$3),($1,$2,$4)`, scope.OwnerID, id, cloudAgent.ID, localAgent.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	if _, err := inv.ResolveGraphEntityKey(ctx, scope, cloudAgent, "PrivateClinicX"); err == nil {
 		t.Fatal("cloud agent must NOT resolve sensitive-connector entity PrivateClinicX")
@@ -632,14 +638,14 @@ func TestGraphV2SensitivityFirewallAndBackgroundEraseScrub(t *testing.T) {
 		t.Fatalf("local agent must be allowed to resolve PrivateClinicX, got (%q, %v)", key, err)
 	}
 
-	cloudInsights, err := inv.ListGraphInsights(ctx, scope, cloudAgent, "active")
+	cloudInsights, err := inv.ListGraphInsights(ctx, scope, cloudAgent, nil, "active")
 	if err != nil {
 		t.Fatalf("ListGraphInsights(cloud): %v", err)
 	}
 	if len(cloudInsights) != 1 || cloudInsights[0].Title != "PublicProjectA 公开线索" {
 		t.Fatalf("cloud agent must only see public insight, got %+v", cloudInsights)
 	}
-	localInsights, err := inv.ListGraphInsights(ctx, scope, localAgent, "active")
+	localInsights, err := inv.ListGraphInsights(ctx, scope, localAgent, nil, "active")
 	if err != nil || len(localInsights) != 3 {
 		t.Fatalf("local agent must see all 3 insights, got len=%d err=%v", len(localInsights), err)
 	}

@@ -258,7 +258,7 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 			WeaveGraph(context.Context, memory.Scope, string) (graphintel.WeaveApplySummary, error)
 			RunGraphDetective(context.Context, memory.Scope) (graphintel.DetectiveRunResult, error)
 		}); ok {
-			mux.HandleFunc("POST /v1/workspace/knowledge/weave", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+			mux.HandleFunc("POST /v1/workspace/knowledge/weave", s.authorizeWithTimeout(95*time.Second, func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 				if !scope.IsOwner {
 					s.fail(w, memory.ErrForbidden)
 					return
@@ -300,7 +300,7 @@ func (s *Server) libraryRoutes(mux *http.ServeMux) {
 				}
 				writeJSON(w, http.StatusOK, out)
 			}))
-			mux.HandleFunc("POST /v1/workspace/knowledge/detective/run", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+			mux.HandleFunc("POST /v1/workspace/knowledge/detective/run", s.authorizeWithTimeout(95*time.Second, func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 				if !scope.IsOwner {
 					s.fail(w, memory.ErrForbidden)
 					return

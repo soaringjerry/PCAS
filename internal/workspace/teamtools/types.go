@@ -156,9 +156,9 @@ type Store interface {
 // agent trust tier and owner_memory_policy sensitivity redlines.
 type GraphInvestigator interface {
 	ResolveGraphEntityKey(ctx context.Context, scope memory.Scope, agent workspace.Agent, nameOrKey string) (string, error)
-	ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, key string, hops, limit int) (workspace.KnowledgeSubgraph, error)
-	ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, fromKey, toKey string) (workspace.KnowledgePathResult, error)
-	ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, state string) ([]graphintel.Insight, error)
+	ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, key string, hops, limit int) (workspace.KnowledgeSubgraph, error)
+	ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, fromKey, toKey string) (workspace.KnowledgePathResult, error)
+	ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, state string) ([]graphintel.Insight, error)
 }
 
 // Dependencies holds shared application-level capabilities wired once in app.

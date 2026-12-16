@@ -268,7 +268,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return nil, err
 	}
 	// Model callers need mentions below, but not history or grant details.
-	if !currentOnly {
+	if !currentOnly && (scope.IsOwner || !opts.Query.Retired) {
 		rows, err = tx.Query(ctx, `SELECT c.claim_id::text,rv.recorded_at,rv.actor,c.value #>> '{}',c.reason FROM claim_revisions c JOIN record_versions rv
 	 ON(rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version) WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) ORDER BY c.claim_id,c.version`, string(scope.OwnerID), ids)
 		if err != nil {

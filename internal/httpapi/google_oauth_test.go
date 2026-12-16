@@ -114,13 +114,16 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 		},
 	)
 
-	doReq := func(method, path string, body any, auth bool) *httptest.ResponseRecorder {
+	doReq := func(method, path string, body any, auth bool, cookies ...*http.Cookie) *httptest.ResponseRecorder {
 		var buf io.Reader
 		if body != nil {
 			b, _ := json.Marshal(body)
 			buf = bytes.NewReader(b)
 		}
 		req := httptest.NewRequest(method, path, buf)
+		for _, cookie := range cookies {
+			req.AddCookie(cookie)
+		}
 		if body != nil {
 			req.Header.Set("Content-Type", "application/json")
 		}
@@ -171,13 +174,19 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 	}
 
 	// 4. Complete OAuth via public callback route (no Bearer header, verified by CSRF state).
-	cbRec := doReq(http.MethodGet, "/v1/connectors/google/callback?state="+url.QueryEscape(state)+"&code=ok-code", nil, false)
+	callback := "/v1/connectors/google/callback?state=" + url.QueryEscape(state) + "&code=ok-code"
+	missing := doReq(http.MethodGet, callback, nil, false)
+	if missing.Code != http.StatusFound || missing.Header().Get("Location") != "/inputs?tab=connectors&google=error&reason=invalid_state" {
+		t.Fatalf("callback without state cookie: %d %q", missing.Code, missing.Header().Get("Location"))
+	}
+	cookies := rec.Result().Cookies()
+	cbRec := doReq(http.MethodGet, callback, nil, false, cookies...)
 	if cbRec.Code != http.StatusFound || cbRec.Header().Get("Location") != "/inputs?tab=connectors&google=connected" {
 		t.Fatalf("unexpected callback redirect: code=%d loc=%q", cbRec.Code, cbRec.Header().Get("Location"))
 	}
 
 	// Replaying the same state must fail cleanly.
-	cbReplay := doReq(http.MethodGet, "/v1/connectors/google/callback?state="+url.QueryEscape(state)+"&code=ok-code", nil, false)
+	cbReplay := doReq(http.MethodGet, callback, nil, false, cookies...)
 	if cbReplay.Code != http.StatusFound || !strings.Contains(cbReplay.Header().Get("Location"), "google=error") {
 		t.Fatalf("expected error redirect on state replay, got code=%d loc=%q", cbReplay.Code, cbReplay.Header().Get("Location"))
 	}

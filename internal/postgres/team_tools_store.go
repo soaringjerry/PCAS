@@ -38,22 +38,17 @@ func (t teamToolsStore) ListMemoriesForAgent(ctx context.Context, scope memory.S
 	if len(page.Items) == 0 {
 		return []workspace.Memory{}, nil
 	}
-	if q.Retired {
-		out := make([]workspace.Memory, 0, len(page.Items))
-		for _, m := range page.Items {
-			if agent.IncludeInferred || (m.Trust != "inferred" && m.Acquisition != "inferred") {
-				out = append(out, m)
-			}
-		}
-		return out, nil
-	}
 	ids := make([]string, 0, len(page.Items))
 	for _, m := range page.Items {
 		ids = append(ids, m.ID)
 	}
 	var allowed []workspace.Memory
-	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		var e error
+		if q.Retired {
+			allowed, e = t.store.RetiredMemoriesTx(ctx, tx, scope, agent, thing, ids)
+			return e
+		}
 		allowed, e = t.store.UseMemoriesTx(ctx, tx, scope, agent, thing, ids)
 		return e
 	})
@@ -809,56 +804,58 @@ func (t teamToolsStore) graphSensitivityContext(ctx context.Context, scope memor
 	return f, blocked, err
 }
 
-func (t teamToolsStore) filterGraphEdgesForAgent(ctx context.Context, scope memory.Scope, edges []workspace.KnowledgeGraphEdge, allowedKeys map[string]bool, f statestore.GraphSensitivityFilter) ([]workspace.KnowledgeGraphEdge, error) {
-	if !f.Active {
-		return edges, nil
-	}
-	var allClaims, allSources []string
+func (t teamToolsStore) filterGraphEdgesForAgent(ctx context.Context, access statestore.EvidenceAccess, edges []workspace.KnowledgeGraphEdge, allowedKeys map[string]bool, f statestore.GraphSensitivityFilter) ([]workspace.KnowledgeGraphEdge, error) {
+	var all statestore.EvidenceIDs
+	var manual []string
 	for _, e := range edges {
 		if !allowedKeys[e.Source] || !allowedKeys[e.Target] {
 			continue
 		}
-		allClaims = append(allClaims, e.EvidenceClaimIDs...)
-		allSources = append(allSources, e.EvidenceSourceIDs...)
-	}
-	var blockedClaims, blockedSources map[string]bool
-	if len(allClaims) > 0 || len(allSources) > 0 {
-		err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			var e error
-			blockedClaims, e = statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), allClaims, f)
-			if e != nil {
-				return e
+		all.Claims = append(all.Claims, e.EvidenceClaimIDs...)
+		all.Sources = append(all.Sources, e.EvidenceSourceIDs...)
+		if e.Origin == "manual" && len(e.EvidenceClaimIDs)+len(e.EvidenceSourceIDs) == 0 {
+			for _, key := range []string{e.Source, e.Target} {
+				_, id, _ := strings.Cut(key, ":")
+				if memory.ID(id).Valid() {
+					manual = append(manual, id)
+				}
 			}
-			blockedSources, e = statestore.BlockedEvidenceSourcesTx(ctx, tx, string(scope.OwnerID), allSources, f)
-			return e
-		})
-		if err != nil {
-			return nil, err
 		}
+	}
+	var visible statestore.VisibleEvidence
+	granted := map[string]bool{}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		var err error
+		visible, err = access.VisibleEvidenceTx(ctx, tx, f, all)
+		if err != nil || len(manual) == 0 {
+			return err
+		}
+		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(g.record_id::text) FROM record_grants g
+ JOIN memory_records r ON (r.owner_id,r.id)=(g.owner_id,g.record_id)
+ WHERE g.owner_id=$1 AND g.principal_id=$2 AND g.record_id=ANY($3::uuid[]) AND r.kind='entity' AND r.state='active'
+ AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=g.owner_id AND ex.thing_id=$4 AND ex.memory_id=g.record_id)`, string(access.Scope.OwnerID), access.Agent.ID, manual, access.Thing)
+		if err != nil {
+			return err
+		}
+		for _, id := range ids {
+			granted["entity:"+id] = true
+			granted["place:"+id] = true
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	out := make([]workspace.KnowledgeGraphEdge, 0, len(edges))
 	for _, e := range edges {
 		if !allowedKeys[e.Source] || !allowedKeys[e.Target] {
 			continue
 		}
-		sensitive := false
-		for _, cid := range e.EvidenceClaimIDs {
-			if blockedClaims[cid] {
-				sensitive = true
-				break
-			}
-		}
-		if !sensitive {
-			for _, sid := range e.EvidenceSourceIDs {
-				if blockedSources[sid] {
-					sensitive = true
-					break
-				}
-			}
-		}
-		if sensitive {
+		refs, ok := visible.Refs(statestore.EvidenceIDs{Claims: e.EvidenceClaimIDs, Sources: e.EvidenceSourceIDs})
+		if !ok && !(e.Origin == "manual" && len(e.EvidenceClaimIDs)+len(e.EvidenceSourceIDs) == 0 && granted[e.Source] && granted[e.Target]) {
 			continue
 		}
+		e.EvidenceRefs = refs
 		out = append(out, e)
 	}
 	return out, nil
@@ -918,7 +915,7 @@ LIMIT 1`, string(scope.OwnerID), q, escQ, blockedSlice).Scan(&entityID, &entityT
 	return "entity:" + entityID, nil
 }
 
-func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, key string, hops, limit int) (workspace.KnowledgeSubgraph, error) {
+func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, key string, hops, limit int) (workspace.KnowledgeSubgraph, error) {
 	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
 	if err != nil {
 		return workspace.KnowledgeSubgraph{}, err
@@ -928,8 +925,8 @@ func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scop
 		return workspace.KnowledgeSubgraph{}, memory.ErrNotFound
 	}
 	sub, err := t.store.ReadKnowledgeSubgraph(ctx, scope, key, hops, limit)
-	if err != nil || !f.Active {
-		return sub, err
+	if err != nil {
+		return workspace.KnowledgeSubgraph{}, err
 	}
 	allowedKeys := make(map[string]bool, len(sub.Nodes))
 	keptNodes := make([]workspace.KnowledgeGraphNode, 0, len(sub.Nodes))
@@ -937,19 +934,36 @@ func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scop
 		if blocked[n.EntityID] {
 			continue
 		}
+		// Community labels and alerts come from the unfiltered owner graph.
+		n.CommunityName, n.HasAlert = "", false
 		keptNodes = append(keptNodes, n)
 		allowedKeys[n.Key] = true
 	}
-	keptEdges, err := t.filterGraphEdgesForAgent(ctx, scope, sub.Edges, allowedKeys, f)
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, sub.Edges, allowedKeys, f)
 	if err != nil {
 		return workspace.KnowledgeSubgraph{}, err
 	}
-	sub.Nodes = keptNodes
-	sub.Edges = keptEdges
+	// Do not return neighbors reachable only through a withheld edge.
+	reachable := map[string]bool{sub.CenterKey: true}
+	for range sub.Hops {
+		next := map[string]bool{}
+		for _, edge := range keptEdges {
+			if reachable[edge.Source] || reachable[edge.Target] {
+				next[edge.Source] = true
+				next[edge.Target] = true
+			}
+		}
+		for key := range next {
+			reachable[key] = true
+		}
+	}
+	sub.Nodes = slices.DeleteFunc(keptNodes, func(n workspace.KnowledgeGraphNode) bool { return !reachable[n.Key] })
+	sub.Edges = slices.DeleteFunc(keptEdges, func(e workspace.KnowledgeGraphEdge) bool { return !reachable[e.Source] || !reachable[e.Target] })
+	sub.Communities = nil
 	return sub, nil
 }
 
-func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, fromKey, toKey string) (workspace.KnowledgePathResult, error) {
+func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, fromKey, toKey string) (workspace.KnowledgePathResult, error) {
 	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
 	if err != nil {
 		return workspace.KnowledgePathResult{}, err
@@ -960,8 +974,8 @@ func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, a
 		return workspace.KnowledgePathResult{}, memory.ErrNotFound
 	}
 	res, err := t.store.ReadKnowledgePath(ctx, scope, fromKey, toKey)
-	if err != nil || !f.Active {
-		return res, err
+	if err != nil {
+		return workspace.KnowledgePathResult{}, err
 	}
 	allowedKeys := make(map[string]bool, len(res.Nodes))
 	for _, n := range res.Nodes {
@@ -977,72 +991,36 @@ func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, a
 		}
 		allowedKeys[n.Key] = true
 	}
-	keptEdges, err := t.filterGraphEdgesForAgent(ctx, scope, res.Edges, allowedKeys, f)
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, res.Edges, allowedKeys, f)
 	if err != nil {
 		return workspace.KnowledgePathResult{}, err
 	}
-	if len(keptEdges) != len(res.Edges) {
-		res.Found = false
-		res.Hops = 0
-		res.Nodes = []workspace.KnowledgeGraphNode{}
-		res.Edges = []workspace.KnowledgeGraphEdge{}
-		return res, nil
+	if len(keptEdges) != len(res.Edges) || len(keptEdges) == 0 {
+		return workspace.KnowledgePathResult{FromKey: fromKey, ToKey: toKey}, nil
 	}
+	res.Edges = keptEdges
+	// Owner-wide embedding centroids can include denied claims.
+	res.SemanticSimilarity, res.SemanticBridge = 0, false
 	return res, nil
 }
 
-func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, state string) ([]graphintel.Insight, error) {
+func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, state string) ([]graphintel.Insight, error) {
 	f, blocked, err := t.graphSensitivityContext(ctx, scope, agent)
 	if err != nil {
 		return nil, err
 	}
 	list, err := t.store.ListInsights(ctx, scope, state)
-	if err != nil || !f.Active {
-		return list, err
+	if err != nil {
+		return nil, err
 	}
-	var allClaims, allSources []string
-	for _, ins := range list {
-		for _, ev := range ins.Evidence {
-			if ev.ClaimID != "" {
-				allClaims = append(allClaims, ev.ClaimID)
-			}
-			if ev.SourceID != "" {
-				allSources = append(allSources, ev.SourceID)
-			}
-		}
-	}
-	var blockedClaims, blockedSources map[string]bool
-	if len(allClaims) > 0 || len(allSources) > 0 {
-		if err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-			var e error
-			blockedClaims, e = statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), allClaims, f)
-			if e != nil {
-				return e
-			}
-			blockedSources, e = statestore.BlockedEvidenceSourcesTx(ctx, tx, string(scope.OwnerID), allSources, f)
-			return e
-		}); err != nil {
-			return nil, err
-		}
-	}
-	out := make([]graphintel.Insight, 0, len(list))
-	for _, ins := range list {
-		if (ins.EntityID != "" && blocked[ins.EntityID]) || (ins.SecondaryEntityID != "" && blocked[ins.SecondaryEntityID]) {
-			continue
-		}
-		hitSensitive := false
-		for _, ev := range ins.Evidence {
-			if f.ConnectorBlocked(ev.Connector) || blockedClaims[ev.ClaimID] || blockedSources[ev.SourceID] {
-				hitSensitive = true
-				break
-			}
-		}
-		if hitSensitive {
-			continue
-		}
-		out = append(out, ins)
-	}
-	return out, nil
+	access := statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}
+	var out []graphintel.Insight
+	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		var err error
+		out, err = access.FilterInsightsTx(ctx, tx, f, blocked, list)
+		return err
+	})
+	return out, err
 }
 
 func (t teamToolsStore) LoadChannelOverviewForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, channel string, kinds []string) (persona.Dataset, error) {
@@ -1055,7 +1033,7 @@ func (t teamToolsStore) LoadChannelOverviewForAgent(ctx context.Context, scope m
 		if err != nil {
 			return err
 		}
-		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
+		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{AgentID: agent.ID, Agent: &agent, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
 	})
 	return ds, err
 }
@@ -1070,7 +1048,7 @@ func (t teamToolsStore) ReadPersonaForAgent(ctx context.Context, scope memory.Sc
 		if err != nil {
 			return err
 		}
-		q := statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Limit: statestore.PersonaSampleLimit}
+		q := statestore.PersonaQuery{AgentID: agent.ID, Agent: &agent, Thing: thing, Limit: statestore.PersonaSampleLimit}
 		row, err := statestore.ReadPersonaTx(ctx, tx, scope.OwnerID, f, q)
 		if err != nil {
 			return err

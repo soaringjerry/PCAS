@@ -48,7 +48,11 @@ func isAlwaysBlockedIP(ip net.IP) bool {
 	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
-	if netip.MustParsePrefix("100.64.0.0/10").Contains(addr) {
+	if netip.MustParsePrefix("100.64.0.0/10").Contains(addr) ||
+		netip.MustParsePrefix("0.0.0.0/8").Contains(addr) ||
+		netip.MustParsePrefix("64:ff9b::/96").Contains(addr) ||
+		netip.MustParsePrefix("fe80::/10").Contains(addr) ||
+		netip.MustParsePrefix("169.254.0.0/16").Contains(addr) {
 		return true
 	}
 	// AWS/cloud IPv6 metadata endpoint fd00:ec2::254
@@ -97,19 +101,26 @@ func isAlwaysBlockedHostLiteral(host string) bool {
 	return false
 }
 
+// BlockedHTTPHost checks literal targets before resolution. Local bridges
+// may use private addresses but must still pass the metadata exclusions.
+func BlockedHTTPHost(host string, allowLocal bool) bool {
+	// Refuse scoped IPv6 addresses.
+	if strings.Contains(host, "%") {
+		return true
+	}
+	if allowLocal {
+		return isAlwaysBlockedHostLiteral(host)
+	}
+	return isBlockedHostLiteral(host)
+}
+
 func dialWithIPPolicy(ctx context.Context, network, addr string, allowLocal bool) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
 	}
-	if allowLocal {
-		if isAlwaysBlockedHostLiteral(host) {
-			return nil, fmt.Errorf("blocked_remote_host")
-		}
-	} else {
-		if isBlockedHostLiteral(host) {
-			return nil, fmt.Errorf("blocked_remote_host")
-		}
+	if BlockedHTTPHost(host, allowLocal) {
+		return nil, fmt.Errorf("blocked_remote_host")
 	}
 	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
 	if err != nil || len(ips) == 0 {
@@ -149,16 +160,36 @@ func safeDialContext(ctx context.Context, network, addr string) (net.Conn, error
 
 // A wrapped default transport cannot be cloned to install the guarded dialer.
 func cloneDefaultTransport() *http.Transport {
+	tr := &http.Transport{ForceAttemptHTTP2: true}
 	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		return base.Clone()
+		tr = base.Clone()
 	}
-	return &http.Transport{Proxy: http.ProxyFromEnvironment, ForceAttemptHTTP2: true}
+	tr.Proxy = nil
+	tr.DialTLS, tr.DialTLSContext = nil, nil
+	tr.DialContext = safeDialContext
+	return tr
 }
 
-// safeHTTPClient returns an HTTP client whose transport blocks SSRF targets and redirects.
-func safeHTTPClient(timeout time.Duration) *http.Client {
+var publicTransport = cloneDefaultTransport()
+var localTransport = func() *http.Transport {
 	tr := cloneDefaultTransport()
-	tr.DialContext = safeDialContext
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return dialWithIPPolicy(ctx, network, addr, true)
+	}
+	return tr
+}()
+
+func safeHTTPClient(timeout time.Duration) *http.Client {
+	return GuardedHTTPClient(timeout, false)
+}
+
+// GuardedHTTPClient shares connections only within the same address policy.
+// Provider credentials and request bodies must never follow redirects.
+func GuardedHTTPClient(timeout time.Duration, allowLocal bool) *http.Client {
+	tr := publicTransport
+	if allowLocal {
+		tr = localTransport
+	}
 	return &http.Client{
 		Timeout:   timeout,
 		Transport: tr,
@@ -196,11 +227,9 @@ func FetchPublicWebpage(ctx context.Context, rawURL string, maxRunes int) (Publi
 		return PublicWebpage{}, fmt.Errorf("blocked_remote_host")
 	}
 
-	tr := cloneDefaultTransport()
-	tr.DialContext = safeDialContext
 	client := &http.Client{
 		Timeout:   10 * time.Second,
-		Transport: tr,
+		Transport: publicTransport,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 3 {
 				return fmt.Errorf("too_many_redirects")
@@ -275,18 +304,5 @@ func FetchPublicWebpage(ctx context.Context, rawURL string, maxRunes int) (Publi
 // local poll bridges only when PCAS_ALLOW_LOCAL_POLL=true (cloud metadata stays blocked).
 func pollHTTPClient(timeout time.Duration) *http.Client {
 	allowLocal := strings.EqualFold(strings.TrimSpace(os.Getenv("PCAS_ALLOW_LOCAL_POLL")), "true")
-	if !allowLocal {
-		return safeHTTPClient(timeout)
-	}
-	tr := cloneDefaultTransport()
-	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-		return dialWithIPPolicy(ctx, network, addr, true)
-	}
-	return &http.Client{
-		Timeout:   timeout,
-		Transport: tr,
-		CheckRedirect: func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		},
-	}
+	return GuardedHTTPClient(timeout, allowLocal)
 }

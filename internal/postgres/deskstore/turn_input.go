@@ -391,6 +391,7 @@ func (u *inputUnit) UseMemories(ctx context.Context, agent workspace.Agent, thin
 	return u.store.UseMemoriesTx(ctx, u.tx, u.scope, agent, thing, ids)
 }
 
-func (u *inputUnit) ContextAnchor(ctx context.Context, projectID string) (roles.SituationPin, string, string, []string, error) {
-	return statestore.ReadContextAnchorTx(ctx, u.tx, u.scope.OwnerID, "secretary", projectID)
+func (u *inputUnit) ContextAnchor(ctx context.Context, projectID string, agent workspace.Agent, thing *string) (roles.ContextAnchor, error) {
+	access := statestore.EvidenceAccess{Scope: u.scope, Agent: agent, Thing: thing, Reader: u.store}
+	return access.ReadContextAnchorTx(ctx, u.tx, "secretary", projectID)
 }

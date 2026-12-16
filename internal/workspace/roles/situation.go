@@ -12,6 +12,14 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
+// ContextAnchor carries the versioned evidence separately from display cards.
+type ContextAnchor struct {
+	Pin                     SituationPin
+	LatestPlace, CustomName string
+	Rules                   []string
+	Refs                    []memory.Ref
+}
+
 // SituationPin holds the owner's explicit overrides for "我是谁 / 我在哪 / 我在干什么".
 type SituationPin struct {
 	IdentitySummary string     `json:"identitySummary"`

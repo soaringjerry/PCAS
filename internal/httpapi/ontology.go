@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"time"
@@ -56,12 +57,15 @@ func (s *Server) ontologyRoutes(mux *http.ServeMux) {
 	}
 
 	if aiAuditor, hasAI := s.options.Workspace.(workspace.OntologyAIAuditor); hasAI {
-		mux.HandleFunc("POST /v1/workspace/knowledge/audit/ai", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		mux.HandleFunc("POST /v1/workspace/knowledge/audit/ai", s.authorizeWithTimeout(95*time.Second, func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 			if !scope.IsOwner {
 				s.fail(w, memory.ErrForbidden)
 				return
 			}
-			out, err := aiAuditor.AuditOntologyWithAI(r.Context(), scope)
+			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(95 * time.Second))
+			ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+			defer cancel()
+			out, err := aiAuditor.AuditOntologyWithAI(ctx, scope)
 			if err != nil {
 				if errors.Is(err, workspace.ErrOntologyAIUnavailable) {
 					writeJSON(w, http.StatusServiceUnavailable, map[string]string{

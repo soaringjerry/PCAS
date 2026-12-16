@@ -87,6 +87,11 @@ Accounting failures retain the paid response for recovery.
 Application failure does not repeat generation.
 Legacy saved responses can lack invocation metadata. Recovery does not invent it.
 
+The observation panel names the Butler, persona and graph stages and offers direct retry for blocked jobs with invalid output.
+For `*_output_invalid` and `topic_project_uncertain`, the queue discards the rejected response from the retry cache.
+The owner command `retryJob` also clears these responses for previously blocked or failed jobs.
+The next attempt can call the model again. The call journal and usage records retain each invocation.
+
 The gateway pins the selected provider and rates before reservation.
 Lost responses and interrupted calls return `provider_outcome_unknown` and use the existing queue's bounded recovery.
 Each replacement has a new invocation ID, `retry_of_id`, attempt number, limit, and recovery reason.
@@ -226,6 +231,9 @@ The worker checks every 30 minutes. A valid `PCAS_OWNER_ID` limits the Butler pa
 Otherwise, the worker reads the current workspace owners before each patrol and checks each owner separately.
 It considers the next 14 days of deadlines and the last 14 days of local mail.
 Only the latest imported message per account and thread can qualify. An unsynced reply can be missing.
+Butler treats payment failures and low balances as bill alerts even when the message asks a question.
+For a relevant inquiry with billing or expiry signals, Butler accepts an empty draft with a valid rationale as an alert.
+The same deadline window applies. Alerts have no reply address, thread headers or draft body.
 The queue combines duplicate work by source version or deadline window. Stored actions also prevent repeat alerts.
 Each call includes up to 3,000 text characters and the omitted count to bound context.
 The `memory.butler` stage uses the Butler role, daily background budget and maintenance reserve.

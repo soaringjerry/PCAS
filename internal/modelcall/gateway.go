@@ -500,7 +500,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				return g.CallWebSearch(ctx, request.OwnerID, request.ExecutionID, request.RootExecutionID, "web_search", query, limit)
 			}
 		}
-		result, callErr := g.generate(ctx, provider, request.Instructions.Text(), modelPrompt, mode)
+		result, callErr := g.generate(ctx, request.OwnerID, provider, request.Instructions.Text(), modelPrompt, mode)
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
@@ -631,10 +631,13 @@ func OutcomeUnknown(err error) bool {
 const PersistenceTimeout = 5 * time.Second
 
 // generate submits a pinned provider for either a journaled turn or a direct probe.
-func (g *Gateway) generate(ctx context.Context, p ai.Provider, system, prompt string, mode ai.GenerationMode) (ai.Result, error) {
+func (g *Gateway) generate(ctx context.Context, ownerID memory.ID, p ai.Provider, system, prompt string, mode ai.GenerationMode) (ai.Result, error) {
 	if p.Protocol == ai.DecisionProtocol {
 		usage, _, err := g.decide(ctx, p, prompt)
 		return usage, err
+	}
+	if mode.CacheKey == "" {
+		mode.CacheKey = ai.PromptCacheKey(string(ownerID), system)
 	}
 	return g.providers.GenerateProvider(ctx, p, system, prompt, mode)
 }

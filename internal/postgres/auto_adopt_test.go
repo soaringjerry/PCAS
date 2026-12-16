@@ -68,7 +68,7 @@ func TestAdoptionMatchesFrontend(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := os.ReadFile("../../web/src/pages/ThingPage.tsx")
+	page, err := os.ReadFile("../../web/src/pages/ThingActivity.tsx")
 	if err != nil {
 		t.Fatal(err)
 	}

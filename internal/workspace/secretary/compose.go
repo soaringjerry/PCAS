@@ -61,8 +61,8 @@ type Context struct {
 	Plan              memory.QueryPlan
 	Use               contextbuilder.UseContext
 	Tier              string
-	// CachePrefixBytes is the byte length of the Static-First L1+L2 prefix in
-	// the rendered model input, used to place explicit cache_control breakpoints.
+	// CachePrefixBytes covers the stable workspace and any prior turns
+	// after identifier masking. Recent item statuses can change each turn.
 	CachePrefixBytes int
 }
 
@@ -300,7 +300,6 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			return "", nil, err
 		}
 	}
-	workspaceHistory := RenderWorkspaceHistory(view)
 	c.Tier = u.Tier(ctx)
 	if c.Tier == "" {
 		c.Tier = "light"
@@ -406,12 +405,17 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	prompt.WriteString(stableRendered)
 	c.CachePrefixBytes = len(stableRendered)
 
-	// L3 (Append-Only Conversation History): 本对话历史 + 本对话的事项 (R*).
-	prompt.WriteString(workspaceHistory)
+	// L3 grows with each prior turn. Leave the empty heading outside the prefix.
+	turnsRendered := HideIdentifiers(RenderWorkspaceTurns(view))
+	prompt.WriteString(turnsRendered)
+	if len(view.History) > 0 {
+		c.CachePrefixBytes = prompt.Len()
+	}
 
-	// L4 (Per-Turn Dynamic Tail): Candidate fine-grained G*, Supplemental
+	// L4 (Per-Turn Dynamic Tail): Recent items (R*), candidate G*, supplemental
 	// memories, Source excerpts, Source evidence + single-line gap notice,
 	// Handover evidence, Context anchor, and THIS.
+	prompt.WriteString(HideIdentifiers(RenderWorkspaceRecentItems(view)))
 	prompt.WriteString(shown.DynamicText)
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	var claims []contextbuilder.Claim

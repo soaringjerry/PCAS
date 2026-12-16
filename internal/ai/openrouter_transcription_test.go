@@ -261,7 +261,7 @@ func TestOpenRouterChatCachingWebPluginAndExactCost(t *testing.T) {
 	system := strings.Repeat("S", 2500)
 	prefix := strings.Repeat("P", 1400)
 	prompt := prefix + "\n动态问题：今天东京天气如何？"
-	out, err := r.generateProviderWithCache(context.Background(), p, system, prompt, nil, len(prefix), true)
+	out, err := r.generateProviderWithCache(context.Background(), p, system, prompt, nil, GenerationMode{CachePrefixBytes: len(prefix), Search: true})
 	if err != nil {
 		t.Fatalf("generateProviderWithCache: %v", err)
 	}
@@ -307,7 +307,7 @@ func TestOpenRouterChatCachingWebPluginAndExactCost(t *testing.T) {
 		managed:          true,
 		apiKey:           "sk-or-v1-chat-secret",
 	}
-	if _, err := r.generateProviderWithCache(context.Background(), anth, "sys", "hi", nil, 0, false); err != nil {
+	if _, err := r.generateProviderWithCache(context.Background(), anth, "sys", "hi", nil, GenerationMode{}); err != nil {
 		t.Fatalf("anthropic over openrouter: %v", err)
 	}
 	if seenHeaders.Get("x-api-key") != "sk-or-v1-chat-secret" || seenHeaders.Get("Authorization") != "Bearer sk-or-v1-chat-secret" {

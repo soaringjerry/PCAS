@@ -74,7 +74,7 @@ func (g *Gateway) ProbeProvider(ctx context.Context, ownerID memory.ID, provider
 	var result ai.Result
 	_, err := g.recorded(ctx, req, true, func() (ai.Result, error) {
 		var callErr error
-		result, callErr = g.generate(ctx, p, system.Text(), prompt, ai.GenerationMode{})
+		result, callErr = g.generate(ctx, ownerID, p, system.Text(), prompt, ai.GenerationMode{})
 		return result, callErr
 	})
 	return probeResult(p, start, result.Text, err), nil

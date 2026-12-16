@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 )
 
 func TestSelfcheckReusesAvailableDraftProviderOnlyForSharedPrefixes(t *testing.T) {
@@ -32,5 +33,30 @@ func TestSelfcheckReusesAvailableDraftProviderOnlyForSharedPrefixes(t *testing.T
 		if err != nil || paid.Provider != tc.want || route == nil || route.RoleKey != "auditor" || !route.AutoRouted || route.ProviderID != tc.want || route.StickyUsed != tc.sticky || j.preparedReq.ProviderID != req.ProviderID {
 			t.Errorf("%+v: route=%+v paid=%+v err=%v", tc, route, paid, err)
 		}
+	}
+}
+
+func TestGatewaySharesPromptCacheKeyWithSelfcheck(t *testing.T) {
+	for _, role := range []string{"secretary", "deputy"} {
+		t.Run(role, func(t *testing.T) {
+			req := generationRequest()
+			req.Function = role
+			req.Instructions = prompts.Must(role)
+			want := ai.PromptCacheKey(string(req.OwnerID), req.Instructions.Text())
+			for _, stage := range []string{"answer", "selfcheck"} {
+				req.Stage = stage
+				if stage == "selfcheck" {
+					req.Instructions = prompts.SharedPrefix(role+"-selfcheck", role)
+					req.ModelInput += " extra context"
+				}
+				f := &generationFixture{provider: ai.Provider{ID: "default", Protocol: "openai"}}
+				if _, err := New(f, f, f, f).Call(t.Context(), req); err != nil {
+					t.Fatal(err)
+				}
+				if want == "" || f.mode.CacheKey != want {
+					t.Errorf("%s cache key %q, want %q", stage, f.mode.CacheKey, want)
+				}
+			}
+		})
 	}
 }

@@ -200,23 +200,6 @@ func readSSEEvents(ctx context.Context, body io.Reader, onEvent func(eventName, 
 }
 
 func parseSSEErrorEnvelope(protocol, key string, raw []byte) *ProviderError {
-	var env struct {
-		Type  string `json:"type"`
-		Code  any    `json:"code"`
-		Error *struct {
-			Code                  any    `json:"code"`
-			Type, Status, Message string `json:"type"`
-			Msg                   string `json:"message"`
-		} `json:"error"`
-		Response *struct {
-			Error *struct {
-				Code    any    `json:"code"`
-				Type    string `json:"type"`
-				Message string `json:"message"`
-			} `json:"error"`
-		} `json:"response"`
-	}
-	// Decode flexibly using a generic map so standard error fields never collide.
 	var root map[string]any
 	if json.Unmarshal(raw, &root) != nil {
 		return nil
@@ -229,7 +212,6 @@ func parseSSEErrorEnvelope(protocol, key string, raw []byte) *ProviderError {
 	}
 	evType, _ := root["type"].(string)
 	if errMap == nil && evType != "error" && evType != "response.failed" {
-		_ = env
 		return nil
 	}
 	code, msg := "", ""

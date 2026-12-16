@@ -101,8 +101,8 @@ type Request struct {
 	OnProgress  ai.ToolProgressFunc
 	OnTextDelta ai.TextDeltaFunc
 	MaxRounds   int
-	Refs       []memory.Ref
-	Policy     Policy
+	Refs        []memory.Ref
+	Policy      Policy
 	// ModeFallback states that the caller validates the output itself.
 	// When the selected provider lacks schema or search, the gateway submits
 	// ordinary generation and names the missing capabilities in Unsupported.

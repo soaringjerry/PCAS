@@ -91,10 +91,10 @@ type botCall struct {
 	body   map[string]json.RawMessage
 }
 type botFixture struct {
-	mu       sync.Mutex
-	updates  []update
-	calls    []botCall
-	seq      int64
+	mu        sync.Mutex
+	updates   []update
+	calls     []botCall
+	seq       int64
 	fileSize  int64
 	fileData  string
 	failSend  bool

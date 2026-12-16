@@ -22,7 +22,17 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
-const xScopes = "tweet.read users.read like.read bookmark.read offline.access"
+const (
+	xScopes                     = "tweet.read users.read like.read bookmark.read offline.access"
+	DefaultXSyncIntervalMinutes = 1440  // 24 hours
+	MinXSyncIntervalMinutes     = 60    // 1 hour
+	MaxXSyncIntervalMinutes     = 10080 // 7 days
+	xUserCacheMaxEntries        = 2000
+	xUserCacheTTL               = 30 * 24 * time.Hour
+	xTweetFields                = "created_at,author_id,conversation_id,referenced_tweets,entities,note_tweet,attachments"
+	xMediaFields                = "type,url,preview_image_url,alt_text"
+	xPostExpansions             = "referenced_tweets.id,attachments.media_keys"
+)
 
 var (
 	ErrXBusy         = errors.New("x_sync_running")
@@ -33,23 +43,27 @@ var (
 )
 
 type XPreferences struct {
-	SyncPosts     bool `json:"syncPosts"`
-	SyncBookmarks bool `json:"syncBookmarks"`
-	SyncLikes     bool `json:"syncLikes"`
-	MaxResults    int  `json:"maxResults"`
+	SyncPosts           bool `json:"syncPosts"`
+	SyncBookmarks       bool `json:"syncBookmarks"`
+	SyncLikes           bool `json:"syncLikes"`
+	AutoSync            bool `json:"autoSync"`
+	SyncIntervalMinutes int  `json:"syncIntervalMinutes"`
+	MaxResults          int  `json:"maxResults"`
 }
 
 type XConfigInput struct {
-	ClientID      string `json:"clientId"`
-	ClientSecret  string `json:"clientSecret"`
-	AccessToken   string `json:"accessToken"`
-	BearerToken   string `json:"bearerToken"`
-	Username      string `json:"username"`
-	UseEnvToken   bool   `json:"useEnvToken"`
-	SyncPosts     *bool  `json:"syncPosts"`
-	SyncBookmarks *bool  `json:"syncBookmarks"`
-	SyncLikes     *bool  `json:"syncLikes"`
-	MaxResults    int    `json:"maxResults"`
+	ClientID            string `json:"clientId"`
+	ClientSecret        string `json:"clientSecret"`
+	AccessToken         string `json:"accessToken"`
+	BearerToken         string `json:"bearerToken"`
+	Username            string `json:"username"`
+	UseEnvToken         bool   `json:"useEnvToken"`
+	SyncPosts           *bool  `json:"syncPosts"`
+	SyncBookmarks       *bool  `json:"syncBookmarks"`
+	SyncLikes           *bool  `json:"syncLikes"`
+	AutoSync            *bool  `json:"autoSync"`
+	SyncIntervalMinutes int    `json:"syncIntervalMinutes"`
+	MaxResults          int    `json:"maxResults"`
 }
 
 type XAccountSummary struct {
@@ -58,6 +72,7 @@ type XAccountSummary struct {
 	Username         string               `json:"username"`
 	Mode             string               `json:"mode"`
 	LastSyncAt       time.Time            `json:"lastSyncAt,omitzero"`
+	NextSyncAt       time.Time            `json:"nextSyncAt,omitzero"`
 	Imported         int                  `json:"imported"`
 	LastError        string               `json:"lastError,omitempty"`
 	RateLimitedUntil map[string]time.Time `json:"rateLimitedUntil,omitempty"`
@@ -82,12 +97,19 @@ type xToken struct {
 	Scope   string    `json:"scope,omitempty"`
 }
 
+type xCachedUser struct {
+	Username  string    `json:"username"`
+	Name      string    `json:"name,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+}
+
 // The API can return a minimum page larger than the remaining allowance.
 // Retry that page without counting committed rows as overlap.
 type xCursor struct {
-	Token    string
-	Consumed []string
-	Overlap  int
+	Token       string
+	Consumed    []string
+	Overlap     int
+	PendingHead string `json:"PendingHead,omitempty"`
 }
 
 type xAccount struct {
@@ -97,12 +119,21 @@ type xAccount struct {
 	// Resume a capped incremental window before committing its high-water mark.
 	UntilID, Newest            string
 	BookmarkCursor, LikeCursor xCursor
+	BookmarkHead               string    `json:"BookmarkHead,omitempty"`
+	LikeHead                   string    `json:"LikeHead,omitempty"`
+	LastAttemptAt              time.Time `json:"LastAttemptAt,omitzero"`
 }
 
 type xOwner struct {
 	XPreferences
 	ClientID, ClientSecret string
 	Accounts               map[string]*xAccount
+	UserCache              map[string]xCachedUser `json:"userCache,omitempty"`
+}
+
+type XDueSync struct {
+	OwnerID   string
+	AccountID string
 }
 
 type xPending struct {
@@ -164,6 +195,15 @@ func (m *XManager) readLocked() (map[string]*xOwner, error) {
 		if o == nil || o.Accounts == nil || o.MaxResults < 1 || o.MaxResults > 1000 {
 			return nil, errors.New("invalid X owner")
 		}
+		if o.SyncIntervalMinutes == 0 {
+			o.SyncIntervalMinutes = DefaultXSyncIntervalMinutes
+		}
+		if o.SyncIntervalMinutes < MinXSyncIntervalMinutes || o.SyncIntervalMinutes > MaxXSyncIntervalMinutes {
+			return nil, errors.New("invalid X owner")
+		}
+		if o.UserCache == nil {
+			o.UserCache = map[string]xCachedUser{}
+		}
 		for _, a := range o.Accounts {
 			if a == nil {
 				return nil, errors.New("invalid X account")
@@ -183,7 +223,18 @@ func (m *XManager) owner(id string) (*xOwner, error) {
 	if o := f[id]; o != nil {
 		return o, nil
 	}
-	return &xOwner{XPreferences: XPreferences{true, true, true, 100}, Accounts: map[string]*xAccount{}}, nil
+	return &xOwner{
+		XPreferences: XPreferences{
+			SyncPosts:           true,
+			SyncBookmarks:       true,
+			SyncLikes:           true,
+			AutoSync:            false,
+			SyncIntervalMinutes: DefaultXSyncIntervalMinutes,
+			MaxResults:          100,
+		},
+		Accounts:  map[string]*xAccount{},
+		UserCache: map[string]xCachedUser{},
+	}, nil
 }
 
 func (m *XManager) save(id string, o *xOwner) error {
@@ -245,6 +296,85 @@ func (o *xOwner) credentials() (string, string) {
 	return strings.TrimSpace(os.Getenv("PCAS_X_CLIENT_ID")), strings.TrimSpace(os.Getenv("PCAS_X_CLIENT_SECRET"))
 }
 
+func (o *xOwner) effectiveIntervalMinutes() int {
+	if o.SyncIntervalMinutes < MinXSyncIntervalMinutes {
+		return DefaultXSyncIntervalMinutes
+	}
+	if o.SyncIntervalMinutes > MaxXSyncIntervalMinutes {
+		return MaxXSyncIntervalMinutes
+	}
+	return o.SyncIntervalMinutes
+}
+
+func (o *xOwner) accountHasEnabledStream(a *xAccount) bool {
+	enabled := map[string]bool{"posts": o.SyncPosts, "likes": o.SyncLikes, "bookmarks": o.SyncBookmarks}
+	for _, s := range a.availableStreams() {
+		if enabled[s] {
+			return true
+		}
+	}
+	return false
+}
+
+func (o *xOwner) nextAutoSyncAt(a *xAccount, now time.Time) time.Time {
+	if !o.AutoSync || !o.accountHasEnabledStream(a) {
+		return time.Time{}
+	}
+	interval := time.Duration(o.effectiveIntervalMinutes()) * time.Minute
+	var next time.Time
+	if !a.LastSyncAt.IsZero() {
+		next = a.LastSyncAt.Add(interval)
+	}
+	if a.LastAttemptAt.After(a.LastSyncAt) {
+		retryAt := a.LastAttemptAt.Add(min(interval, time.Hour))
+		if retryAt.After(next) {
+			next = retryAt
+		}
+	}
+	if next.IsZero() {
+		return now.UTC()
+	}
+	return next.UTC()
+}
+
+func (o *xOwner) cacheUsers(users []xUser, now time.Time) {
+	if len(users) == 0 {
+		return
+	}
+	if o.UserCache == nil {
+		o.UserCache = map[string]xCachedUser{}
+	}
+	for _, u := range users {
+		if u.ID == "" || u.Username == "" {
+			continue
+		}
+		o.UserCache[u.ID] = xCachedUser{Username: u.Username, Name: u.Name, UpdatedAt: now}
+	}
+	if len(o.UserCache) <= xUserCacheMaxEntries {
+		return
+	}
+	type entry struct {
+		id string
+		at time.Time
+	}
+	all := make([]entry, 0, len(o.UserCache))
+	for id, u := range o.UserCache {
+		all = append(all, entry{id: id, at: u.UpdatedAt})
+	}
+	slices.SortFunc(all, func(a, b entry) int {
+		if a.at.Before(b.at) {
+			return -1
+		}
+		if a.at.After(b.at) {
+			return 1
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	for _, e := range all[:len(all)-xUserCacheMaxEntries] {
+		delete(o.UserCache, e.id)
+	}
+}
+
 func (m *XManager) Status(id, redirect string) (XStatus, error) {
 	o, err := m.owner(id)
 	if err != nil {
@@ -252,6 +382,7 @@ func (m *XManager) Status(id, redirect string) (XStatus, error) {
 	}
 	client, _ := o.credentials()
 	env := strings.TrimSpace(os.Getenv("PCAS_X_BEARER_TOKEN")) != ""
+	now := time.Now().UTC()
 	v := XStatus{
 		XPreferences: o.XPreferences, ClientConfigured: client != "", TokenConfigured: env || len(o.Accounts) > 0,
 		EnvToken: env, Connected: len(o.Accounts) > 0, RedirectURI: redirect, Accounts: []XAccountSummary{},
@@ -259,12 +390,14 @@ func (m *XManager) Status(id, redirect string) (XStatus, error) {
 	v.Configured = v.ClientConfigured || v.TokenConfigured
 	for _, a := range o.Accounts {
 		for k, until := range a.RateLimitedUntil {
-			if !until.After(time.Now()) {
+			if !until.After(now) {
 				delete(a.RateLimitedUntil, k)
 			}
 		}
-		a.XAccountSummary.Streams = a.availableStreams()
-		v.Accounts = append(v.Accounts, a.XAccountSummary)
+		summary := a.XAccountSummary
+		summary.Streams = a.availableStreams()
+		summary.NextSyncAt = o.nextAutoSyncAt(a, now)
+		v.Accounts = append(v.Accounts, summary)
 	}
 	slices.SortFunc(v.Accounts, func(a, b XAccountSummary) int { return strings.Compare(a.Username, b.Username) })
 	return v, nil
@@ -304,6 +437,15 @@ func (m *XManager) SaveConfig(ctx context.Context, id string, in XConfigInput) e
 	}
 	if in.SyncLikes != nil {
 		o.SyncLikes = *in.SyncLikes
+	}
+	if in.AutoSync != nil {
+		o.AutoSync = *in.AutoSync
+	}
+	if in.SyncIntervalMinutes != 0 {
+		if in.SyncIntervalMinutes < MinXSyncIntervalMinutes || in.SyncIntervalMinutes > MaxXSyncIntervalMinutes {
+			return memory.ErrInvalid
+		}
+		o.SyncIntervalMinutes = in.SyncIntervalMinutes
 	}
 	if in.MaxResults != 0 {
 		if in.MaxResults < 1 || in.MaxResults > 1000 {
@@ -348,6 +490,7 @@ func (o *xOwner) bind(u xUser, mode string, t xToken) {
 	}
 	a.UserID, a.Username, a.Mode, a.Token = u.ID, u.Username, mode, t
 	a.LastError = ""
+	o.cacheUsers([]xUser{u}, time.Now().UTC())
 }
 
 func (m *XManager) Disconnect(id, account string) error {
@@ -577,6 +720,7 @@ func (m *XManager) Probe(ctx context.Context, id, account string) (XAccountSumma
 				return XAccountSummary{}, ErrXCredentials
 			}
 			a.Username = u.Username
+			o.cacheUsers([]xUser{u}, time.Now().UTC())
 		}
 	}
 	if saveErr := m.save(id, o); saveErr != nil {
@@ -779,6 +923,34 @@ func (m *XManager) ConnectedOwners() ([]string, error) {
 	return ids, nil
 }
 
+func (m *XManager) DueAutoSync(now time.Time) ([]XDueSync, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	f, err := m.readLocked()
+	if err != nil {
+		return nil, err
+	}
+	var due []XDueSync
+	for ownerID, o := range f {
+		if !o.AutoSync || len(o.Accounts) == 0 {
+			continue
+		}
+		for uid, a := range o.Accounts {
+			nextAt := o.nextAutoSyncAt(a, now)
+			if !nextAt.IsZero() && !now.Before(nextAt) {
+				due = append(due, XDueSync{OwnerID: ownerID, AccountID: uid})
+			}
+		}
+	}
+	slices.SortFunc(due, func(a, b XDueSync) int {
+		if c := strings.Compare(a.OwnerID, b.OwnerID); c != 0 {
+			return c
+		}
+		return strings.Compare(a.AccountID, b.AccountID)
+	})
+	return due, nil
+}
+
 func (a *xAccount) availableStreams() []string {
 	streams := []string{"posts"}
 	if a.Mode != "app" {
@@ -848,7 +1020,7 @@ func (m *XManager) Sync(ctx context.Context, scope memory.Scope, store XStore, a
 				}
 				break
 			}
-			err = m.syncStream(ctx, scope, store, a, stream, limit, &p)
+			err = m.syncStream(ctx, scope, store, o, a, stream, limit, &p)
 			if errors.Is(err, ErrXRateLimit) {
 				p.Deferred++
 			} else if err != nil {
@@ -858,6 +1030,8 @@ func (m *XManager) Sync(ctx context.Context, scope memory.Scope, store XStore, a
 		if !attempted {
 			continue
 		}
+		now := time.Now().UTC()
+		a.LastAttemptAt = now
 		if p.Failed > before.Failed {
 			a.LastError = "部分数据同步失败，请检查 X 授权与访问权限"
 		} else if p.Deferred == before.Deferred {
@@ -865,7 +1039,7 @@ func (m *XManager) Sync(ctx context.Context, scope memory.Scope, store XStore, a
 		}
 		a.Imported += p.Imported - before.Imported
 		if p.Listed != before.Listed || p.Failed == before.Failed && p.Deferred == before.Deferred {
-			a.LastSyncAt = time.Now().UTC()
+			a.LastSyncAt = now
 		}
 		if err = m.save(id, o); err != nil {
 			return p, err
@@ -878,41 +1052,248 @@ func (m *XManager) Sync(ctx context.Context, scope memory.Scope, store XStore, a
 	return p, nil
 }
 
-func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XStore, a *xAccount, stream string, limit int, p *XProgress) error {
-	endpoint := map[string]string{"posts": "tweets", "bookmarks": "bookmarks", "likes": "liked_tweets"}[stream]
-	q := url.Values{
-		"tweet.fields": {"created_at,author_id,conversation_id,in_reply_to_user_id,referenced_tweets,entities,note_tweet,public_metrics"},
-		"expansions":   {"author_id,referenced_tweets.id,referenced_tweets.id.author_id,attachments.media_keys"},
-		"user.fields":  {"name,username"},
-		"media.fields": {"type,url,preview_image_url,alt_text"},
+func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XStore, o *xOwner, a *xAccount, stream string, limit int, p *XProgress) error {
+	if stream == "posts" {
+		return m.syncPostsStream(ctx, scope, store, o, a, limit, p)
 	}
-	next, newest := "", ""
-	if stream == "posts" && a.SinceID != "" {
-		q.Set("since_id", a.SinceID)
-		newest = a.Newest
-		if a.UntilID != "" {
-			q.Set("until_id", a.UntilID)
+	return m.syncReactionStream(ctx, scope, store, o, a, stream, limit, p)
+}
+
+func (m *XManager) resolveAuthors(ctx context.Context, o *xOwner, a *xAccount, tweets []xTweet, page *xPage) error {
+	present := make(map[string]bool, len(page.Includes.Users)+1)
+	if a.UserID != "" {
+		present[a.UserID] = true
+	}
+	for _, u := range page.Includes.Users {
+		if u.ID != "" {
+			present[u.ID] = true
 		}
 	}
-	var cursor *xCursor
-	switch stream {
-	case "bookmarks":
-		cursor = &a.BookmarkCursor
-	case "likes":
+	now := time.Now().UTC()
+	need := map[string]bool{}
+	collect := func(uid string) {
+		if uid == "" || present[uid] || need[uid] {
+			return
+		}
+		if cached, ok := o.UserCache[uid]; ok && cached.Username != "" && !cached.UpdatedAt.IsZero() && now.Sub(cached.UpdatedAt) < xUserCacheTTL {
+			page.Includes.Users = append(page.Includes.Users, xUser{ID: uid, Username: cached.Username, Name: cached.Name})
+			present[uid] = true
+			return
+		}
+		need[uid] = true
+	}
+	refIDs := map[string]bool{}
+	for _, t := range tweets {
+		collect(t.Author)
+		for _, ref := range t.Refs {
+			if ref.ID != "" {
+				refIDs[ref.ID] = true
+			}
+		}
+	}
+	for _, q := range page.Includes.Tweets {
+		if refIDs[q.ID] {
+			collect(q.Author)
+			for _, ref := range q.Refs {
+				if ref.ID != "" {
+					refIDs[ref.ID] = true
+				}
+			}
+		}
+	}
+	// Pick up authors of tweets referenced by expanded retweet originals.
+	for _, q := range page.Includes.Tweets {
+		if refIDs[q.ID] {
+			collect(q.Author)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	missing := make([]string, 0, len(need))
+	for uid := range need {
+		missing = append(missing, uid)
+	}
+	slices.Sort(missing)
+	for i := 0; i < len(missing); i += 100 {
+		chunk := missing[i:min(i+100, len(missing))]
+		q := url.Values{
+			"ids":         {strings.Join(chunk, ",")},
+			"user.fields": {"name,username"},
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.BaseURL+"/users?"+q.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+a.Token.Access)
+		var out struct {
+			Data []xUser
+		}
+		if err = m.do(req, a, "users", &out); err != nil {
+			return err
+		}
+		o.cacheUsers(out.Data, now)
+		for _, u := range out.Data {
+			if u.ID != "" && !present[u.ID] {
+				present[u.ID] = true
+				page.Includes.Users = append(page.Includes.Users, u)
+			}
+		}
+	}
+	return nil
+}
+
+func (m *XManager) hydrateTweets(ctx context.Context, a *xAccount, tweets []xTweet, page *xPage) (map[string]xTweet, error) {
+	haveTweets := make(map[string]bool, len(page.Includes.Tweets))
+	for _, q := range page.Includes.Tweets {
+		if q.ID != "" {
+			haveTweets[q.ID] = true
+		}
+	}
+	haveMedia := make(map[string]bool, len(page.Includes.Media))
+	for _, med := range page.Includes.Media {
+		if med.Key != "" {
+			haveMedia[med.Key] = true
+		}
+	}
+	haveUsers := make(map[string]bool, len(page.Includes.Users))
+	for _, u := range page.Includes.Users {
+		if u.ID != "" {
+			haveUsers[u.ID] = true
+		}
+	}
+	needSet := map[string]bool{}
+	var needIDs []string
+	for _, t := range tweets {
+		if t.ID == "" || needSet[t.ID] {
+			continue
+		}
+		missing := false
+		for _, ref := range t.Refs {
+			if ref.ID != "" && !haveTweets[ref.ID] {
+				missing = true
+				break
+			}
+		}
+		if !missing {
+			for _, key := range t.Attachments.Keys {
+				if key != "" && !haveMedia[key] {
+					missing = true
+					break
+				}
+			}
+		}
+		if missing {
+			needSet[t.ID] = true
+			needIDs = append(needIDs, t.ID)
+		}
+	}
+	if len(needIDs) == 0 {
+		return nil, nil
+	}
+	hydrated := make(map[string]xTweet, len(needIDs))
+	for i := 0; i < len(needIDs); i += 100 {
+		chunk := needIDs[i:min(i+100, len(needIDs))]
+		q := url.Values{
+			"ids":          {strings.Join(chunk, ",")},
+			"tweet.fields": {xTweetFields},
+			"expansions":   {xPostExpansions},
+			"media.fields": {xMediaFields},
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.BaseURL+"/tweets?"+q.Encode(), nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+a.Token.Access)
+		var out xPage
+		if err = m.do(req, a, "tweets", &out); err != nil {
+			return nil, err
+		}
+		for _, t := range out.Data {
+			if t.ID != "" {
+				hydrated[t.ID] = t
+			}
+		}
+		for _, qTweet := range out.Includes.Tweets {
+			if qTweet.ID != "" && !haveTweets[qTweet.ID] {
+				haveTweets[qTweet.ID] = true
+				page.Includes.Tweets = append(page.Includes.Tweets, qTweet)
+			}
+		}
+		for _, med := range out.Includes.Media {
+			if med.Key != "" && !haveMedia[med.Key] {
+				haveMedia[med.Key] = true
+				page.Includes.Media = append(page.Includes.Media, med)
+			}
+		}
+		for _, u := range out.Includes.Users {
+			if u.ID != "" && !haveUsers[u.ID] {
+				haveUsers[u.ID] = true
+				page.Includes.Users = append(page.Includes.Users, u)
+			}
+		}
+	}
+	return hydrated, nil
+}
+
+func reactionPageSize(stream string, incremental, hasHead, resuming bool, consumed, pageIndex, remaining int) int {
+	var size int
+	switch {
+	case consumed > 0:
+		size = min(100, remaining+consumed)
+	case !incremental:
+		size = min(100, remaining)
+	case resuming:
+		steps := []int{25, 50, 100}
+		size = min(steps[min(pageIndex, len(steps)-1)], remaining)
+	case stream == "bookmarks":
+		if pageIndex == 0 {
+			if hasHead {
+				size = 1
+			} else {
+				size = min(3, remaining)
+			}
+		} else {
+			steps := []int{5, 15, 50, 100}
+			size = min(steps[min(pageIndex-1, len(steps)-1)], remaining)
+		}
+	default: // likes: X API requires max_results >= 5
+		steps := []int{5, 10, 25, 50, 100}
+		size = min(steps[min(pageIndex, len(steps)-1)], remaining)
+	}
+	if stream == "likes" {
+		size = max(5, size)
+	} else {
+		size = max(1, size)
+	}
+	return min(100, size)
+}
+
+func (m *XManager) syncReactionStream(ctx context.Context, scope memory.Scope, store XStore, o *xOwner, a *xAccount, stream string, limit int, p *XProgress) error {
+	endpoint := "bookmarks"
+	kind := "bookmark"
+	cursor := &a.BookmarkCursor
+	headPtr := &a.BookmarkHead
+	if stream == "likes" {
+		endpoint = "liked_tweets"
+		kind = "like"
 		cursor = &a.LikeCursor
+		headPtr = &a.LikeHead
 	}
-	if cursor != nil {
-		next = cursor.Token
-	}
+	recordID := func(tid string) string { return "x:" + kind + ":" + a.UserID + ":" + tid }
+	next := cursor.Token
+	knownHead := *headPtr
+	resuming := cursor.Token != "" || len(cursor.Consumed) > 0
+	incremental := knownHead != "" || !a.LastSyncAt.IsZero()
+	pageIndex := 0
 	for remaining := limit; remaining > 0; {
+		q := url.Values{
+			"tweet.fields": {xTweetFields},
+			"max_results":  {strconv.Itoa(reactionPageSize(stream, incremental, knownHead != "", resuming, len(cursor.Consumed), pageIndex, remaining))},
+		}
 		if next != "" {
 			q.Set("pagination_token", next)
 		}
-		size := min(100, remaining)
-		if stream != "bookmarks" {
-			size = max(5, size)
-		}
-		q.Set("max_results", strconv.Itoa(size))
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.BaseURL+"/users/"+url.PathEscape(a.UserID)+"/"+endpoint+"?"+q.Encode(), nil)
 		if err != nil {
 			return err
@@ -926,21 +1307,183 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			if len(page.Errors) > 0 {
 				return errors.New("X stream unavailable")
 			}
+			if pageIndex == 0 && !resuming {
+				*headPtr = ""
+			}
 			break
 		}
-		type entry struct {
-			record   Record
-			streamID string // Empty for expanded originals.
+		candidates := make([]xTweet, 0, len(page.Data))
+		partial := false
+		for _, t := range page.Data {
+			if slices.Contains(cursor.Consumed, t.ID) {
+				continue
+			}
+			if len(candidates) >= remaining {
+				partial = true
+				break
+			}
+			if t.ID == "" {
+				return errors.New("missing X post id")
+			}
+			candidates = append(candidates, t)
 		}
-		records := make([]entry, 0, len(page.Data))
+		if pageIndex == 0 && !resuming && len(candidates) > 0 {
+			cursor.PendingHead = candidates[0].ID
+		}
+		ids := make([]string, len(candidates))
+		for i, t := range candidates {
+			ids[i] = recordID(t.ID)
+		}
+		known, err := store.ExistingExternalIDs(ctx, scope, "x", ids)
+		if err != nil {
+			return err
+		}
+		// Head unchanged: stop immediately without expanding details or paging.
+		if pageIndex == 0 && !resuming && knownHead != "" && len(candidates) > 0 && candidates[0].ID == knownHead && known[recordID(candidates[0].ID)] {
+			p.Listed++
+			p.Duplicates++
+			m.report(string(scope.OwnerID), *p)
+			*cursor = xCursor{}
+			return nil
+		}
+		overlap := cursor.Overlap
+		toProcess := make([]xTweet, 0, len(candidates))
+		newTweets := make([]xTweet, 0, len(candidates))
+		for _, t := range candidates {
+			toProcess = append(toProcess, t)
+			if known[recordID(t.ID)] {
+				overlap++
+				if overlap >= 3 {
+					break
+				}
+			} else {
+				overlap = 0
+				newTweets = append(newTweets, t)
+			}
+		}
+		var hydrated map[string]xTweet
+		if len(newTweets) > 0 {
+			hydrated, err = m.hydrateTweets(ctx, a, newTweets, &page)
+			if err != nil {
+				return err
+			}
+			authorInput := make([]xTweet, len(newTweets))
+			for i, t := range newTweets {
+				if full, ok := hydrated[t.ID]; ok {
+					authorInput[i] = full
+				} else {
+					authorInput[i] = t
+				}
+			}
+			if err = m.resolveAuthors(ctx, o, a, authorInput, &page); err != nil {
+				return err
+			}
+		}
+		for _, t := range toProcess {
+			p.Listed++
+			if known[recordID(t.ID)] {
+				p.Duplicates++
+				cursor.Consumed = append(cursor.Consumed, t.ID)
+				cursor.Overlap++
+				// Three consecutive matches tolerate isolated re-likes and re-bookmarks.
+				if cursor.Overlap >= 3 {
+					if cursor.PendingHead != "" {
+						*headPtr = cursor.PendingHead
+					}
+					*cursor = xCursor{}
+					m.report(string(scope.OwnerID), *p)
+					return nil
+				}
+				continue
+			}
+			full := t
+			if h, ok := hydrated[t.ID]; ok {
+				full = h
+			}
+			r := page.record(a, full, stream)
+			result, err := store.IngestConnectorRecord(ctx, scope, "x", r)
+			if err != nil && !errors.Is(err, memory.ErrBlocked) {
+				return err
+			}
+			cursor.Consumed = append(cursor.Consumed, t.ID)
+			cursor.Overlap = 0
+			if result.Duplicate || errors.Is(err, memory.ErrBlocked) {
+				p.Duplicates++
+			} else {
+				p.Imported++
+			}
+		}
+		m.report(string(scope.OwnerID), *p)
+		remaining -= len(toProcess)
+		if !partial && page.Meta.Next == "" {
+			break
+		}
+		if page.Meta.Next != "" && next == page.Meta.Next {
+			return errors.New("X repeated page token")
+		}
+		if !partial {
+			cursor.Token, cursor.Consumed = page.Meta.Next, nil
+		}
+		if remaining == 0 {
+			return nil
+		}
+		next = page.Meta.Next
+		pageIndex++
+	}
+	if cursor.PendingHead != "" {
+		*headPtr = cursor.PendingHead
+	}
+	*cursor = xCursor{}
+	return nil
+}
+
+func (m *XManager) syncPostsStream(ctx context.Context, scope memory.Scope, store XStore, o *xOwner, a *xAccount, limit int, p *XProgress) error {
+	q := url.Values{
+		"tweet.fields": {xTweetFields},
+		"expansions":   {xPostExpansions},
+		"media.fields": {xMediaFields},
+	}
+	next, newest := "", ""
+	if a.SinceID != "" {
+		q.Set("since_id", a.SinceID)
+		newest = a.Newest
+		if a.UntilID != "" {
+			q.Set("until_id", a.UntilID)
+		}
+	}
+	for remaining := limit; remaining > 0; {
+		if next != "" {
+			q.Set("pagination_token", next)
+		}
+		size := max(5, min(100, remaining))
+		q.Set("max_results", strconv.Itoa(size))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.BaseURL+"/users/"+url.PathEscape(a.UserID)+"/tweets?"+q.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		req.Header.Set("Authorization", "Bearer "+a.Token.Access)
+		var page xPage
+		if err = m.do(req, a, "posts", &page); err != nil {
+			return err
+		}
+		if len(page.Data) == 0 {
+			if len(page.Errors) > 0 {
+				return errors.New("X stream unavailable")
+			}
+			break
+		}
+		type pendingItem struct {
+			tweet    xTweet
+			stream   string
+			streamID string
+			convID   string
+			id       string
+		}
+		items := make([]pendingItem, 0, len(page.Data))
 		seen := map[string]bool{}
-		ids := make([]string, 0, len(page.Data))
 		listed, lastID := 0, ""
 		partial := false
 		for _, t := range page.Data {
-			if cursor != nil && slices.Contains(cursor.Consumed, t.ID) {
-				continue
-			}
 			if listed >= remaining {
 				partial = true
 				break
@@ -951,59 +1494,60 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 			if newest == "" {
 				newest = t.ID
 			}
-			r := page.record(a, t, stream)
+			r := page.record(a, t, "posts")
 			if r.Role == "user" {
 				for _, ref := range t.Refs {
 					if ref.Type != "quoted" && ref.Type != "replied_to" {
 						continue
 					}
-					for _, q := range page.Includes.Tweets {
-						if q.ID == "" || q.ID != ref.ID || seen[q.ID] {
+					for _, qTweet := range page.Includes.Tweets {
+						if qTweet.ID == "" || qTweet.ID != ref.ID || seen[qTweet.ID] {
 							continue
 						}
-						seen[q.ID] = true
-						related := page.record(a, q, "reference")
-						related.ConversationID = r.ConversationID
-						records = append(records, entry{record: related})
+						seen[qTweet.ID] = true
+						related := page.record(a, qTweet, "reference")
+						items = append(items, pendingItem{tweet: qTweet, stream: "reference", convID: r.ConversationID, id: related.ID})
 					}
 				}
 			}
-			records = append(records, entry{record: r, streamID: t.ID})
+			items = append(items, pendingItem{tweet: t, stream: "posts", streamID: t.ID, id: r.ID})
 			listed++
 			lastID = t.ID
 		}
-		for _, item := range records {
-			ids = append(ids, item.record.ID)
+		ids := make([]string, len(items))
+		for i, item := range items {
+			ids[i] = item.id
 		}
 		known, err := store.ExistingExternalIDs(ctx, scope, "x", ids)
 		if err != nil {
 			return err
 		}
-		for _, item := range records {
-			r := item.record
+		var newTweets []xTweet
+		for _, item := range items {
+			if !known[item.id] {
+				newTweets = append(newTweets, item.tweet)
+			}
+		}
+		if len(newTweets) > 0 {
+			if err = m.resolveAuthors(ctx, o, a, newTweets, &page); err != nil {
+				return err
+			}
+		}
+		for _, item := range items {
 			if item.streamID != "" {
 				p.Listed++
 			}
-			if known[r.ID] {
+			if known[item.id] {
 				p.Duplicates++
-				if cursor != nil && item.streamID != "" {
-					cursor.Consumed = append(cursor.Consumed, item.streamID)
-					cursor.Overlap++
-					// Three consecutive matches tolerate isolated re-likes and re-bookmarks.
-					if cursor.Overlap >= 3 {
-						*cursor = xCursor{}
-						return nil
-					}
-				}
 				continue
+			}
+			r := page.record(a, item.tweet, item.stream)
+			if item.convID != "" {
+				r.ConversationID = item.convID
 			}
 			result, err := store.IngestConnectorRecord(ctx, scope, "x", r)
 			if err != nil && !errors.Is(err, memory.ErrBlocked) {
 				return err
-			}
-			if cursor != nil && item.streamID != "" {
-				cursor.Consumed = append(cursor.Consumed, item.streamID)
-				cursor.Overlap = 0
 			}
 			if result.Duplicate || errors.Is(err, memory.ErrBlocked) {
 				p.Duplicates++
@@ -1019,14 +1563,7 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 		if page.Meta.Next != "" && next == page.Meta.Next {
 			return errors.New("X repeated page token")
 		}
-		if cursor != nil {
-			if !partial {
-				cursor.Token, cursor.Consumed = page.Meta.Next, nil
-			}
-			if remaining == 0 {
-				return nil
-			}
-		} else if a.SinceID != "" && listed > 0 {
+		if a.SinceID != "" && listed > 0 {
 			// Timeline requests can return at least five posts. Resume below
 			// the last committed ID, never past an unseen post.
 			a.UntilID, a.Newest = lastID, newest
@@ -1036,10 +1573,7 @@ func (m *XManager) syncStream(ctx context.Context, scope memory.Scope, store XSt
 		}
 		next = page.Meta.Next
 	}
-	if cursor != nil {
-		*cursor = xCursor{}
-	}
-	if stream == "posts" && newest != "" {
+	if newest != "" {
 		a.SinceID, a.UntilID, a.Newest = newest, "", ""
 	}
 	return nil

@@ -182,32 +182,50 @@ func RunXAutoSync(ctx context.Context, m *connectors.XManager, store connectors.
 	if m == nil || store == nil {
 		return
 	}
-	ticker := time.NewTicker(30 * time.Minute)
+	startup := time.NewTimer(30 * time.Second)
+	select {
+	case <-ctx.Done():
+		startup.Stop()
+		return
+	case <-startup.C:
+	}
+	runDue := func() {
+		due, err := m.DueAutoSync(time.Now().UTC())
+		if err != nil {
+			if logger != nil {
+				logger.Warn("cannot read X connections")
+			}
+			return
+		}
+		for _, item := range due {
+			if ctx.Err() != nil {
+				return
+			}
+			scope := memory.Scope{OwnerID: memory.ID(item.OwnerID), PrincipalID: "x-autosync", IsOwner: true}
+			if !scope.Valid() {
+				continue
+			}
+			run, cancel := context.WithTimeout(ctx, 3*time.Minute)
+			progress, err := m.Sync(run, scope, store, item.AccountID, "all", 0)
+			cancel()
+			if logger != nil {
+				if err != nil && !errors.Is(err, connectors.ErrXBusy) || progress.Failed > 0 {
+					logger.Warn("X auto-sync incomplete", "owner", item.OwnerID, "account", item.AccountID, "listed", progress.Listed, "imported", progress.Imported, "duplicates", progress.Duplicates, "failed", progress.Failed, "deferred", progress.Deferred)
+				} else if !errors.Is(err, connectors.ErrXBusy) {
+					logger.Info("X auto-sync completed", "owner", item.OwnerID, "account", item.AccountID, "listed", progress.Listed, "imported", progress.Imported, "duplicates", progress.Duplicates, "deferred", progress.Deferred)
+				}
+			}
+		}
+	}
+	runDue()
+	ticker := time.NewTicker(5 * time.Minute)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			ids, err := m.ConnectedOwners()
-			if err != nil && logger != nil {
-				logger.Warn("cannot read X connections")
-			}
-			for _, id := range ids {
-				if ctx.Err() != nil {
-					return
-				}
-				scope := memory.Scope{OwnerID: memory.ID(id), PrincipalID: "x-autosync", IsOwner: true}
-				if !scope.Valid() {
-					continue
-				}
-				run, cancel := context.WithTimeout(ctx, 3*time.Minute)
-				progress, err := m.Sync(run, scope, store, "", "all", 0)
-				cancel()
-				if logger != nil && (err != nil && !errors.Is(err, connectors.ErrXBusy) || progress.Failed > 0) {
-					logger.Warn("X auto-sync incomplete", "failed", progress.Failed, "deferred", progress.Deferred)
-				}
-			}
+			runDue()
 		}
 	}
 }

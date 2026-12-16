@@ -444,6 +444,7 @@ export interface XAccount {
   streams: string[]
   imported: number
   lastSyncAt?: string
+  nextSyncAt?: string
   lastError?: string
   rateLimitedUntil?: Record<string, string>
 }
@@ -458,6 +459,8 @@ export interface XStatus {
   syncPosts: boolean
   syncBookmarks: boolean
   syncLikes: boolean
+  autoSync: boolean
+  syncIntervalMinutes: number
   maxResults: number
   accounts: XAccount[]
 }

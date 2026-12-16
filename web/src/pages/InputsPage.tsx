@@ -25,7 +25,7 @@ import { ChannelItemsSheet } from '../components/inputs/ChannelItemsSheet'
 import { ConnectorModal } from '../components/inputs/ConnectorModal'
 import { GmailInboxSheet, GmailSettingsSheet } from '../components/inputs/GmailDrawers'
 import { XCooldown, XFeedSheet, XSettingsSheet } from '../components/inputs/XDrawers'
-import { useXConnection } from '../components/inputs/useXConnection'
+import { formatXInterval, useXConnection } from '../components/inputs/useXConnection'
 import { SensorsDrawer } from '../components/inputs/SensorsDrawer'
 import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
 import { ConfirmModal } from '../components/Overlay'
@@ -407,7 +407,8 @@ export function InputsPage() {
               </div>
               <p className="tiny muted in-channel-meta">
                 {x.status?.connected
-                  ? x.status.accounts.map((a) => `@${a.username} · ${a.mode === 'app' ? '仅公开推文 · ' : ''}${a.lastSyncAt ? formatTimestamp(a.lastSyncAt, tz) : '尚未同步'}`).join(' / ')
+                  ? `${x.status.autoSync ? `每 ${formatXInterval(x.status.syncIntervalMinutes)} 自动同步` : '手动/按需同步（省费）'} · ` +
+                    x.status.accounts.map((a) => `@${a.username} · ${a.mode === 'app' ? '仅公开推文 · ' : ''}${a.lastSyncAt ? formatTimestamp(a.lastSyncAt, tz) : '尚未同步'}`).join(' / ')
                   : '只读同步推文、收藏与点赞，支持 OAuth 2.0 或令牌直连'}
               </p>
               {x.status?.accounts.map((a) => <XCooldown key={a.userId} account={a} />)}

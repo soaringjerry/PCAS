@@ -354,7 +354,7 @@ func (a extractionStore) Input(ctx context.Context, j worker.Job, source memory.
 	if in.Adjacent, err = s.adjacentContext(ctx, scope, source); err != nil {
 		return in, err
 	}
-	if in.Associative, in.KnownEntities, err = s.associativeContext(ctx, scope, source); err != nil {
+	if in.Associative, in.KnownEntities, err = s.associativeContext(ctx, scope, source, in.Adjacent); err != nil {
 		return in, err
 	}
 	var settings workspace.Settings

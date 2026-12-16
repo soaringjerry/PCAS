@@ -46,7 +46,7 @@ func TestOrganizeCompareIndependentHourlyCalls(t *testing.T) {
 				_, a := compareEntityFixture(t, s, scope, "虚构额度同名", "虚构人物甲")
 				_, b := compareEntityFixture(t, s, scope, "虚构额度同名", "虚构人物乙")
 				compareEntityGroup(t, s, scope, "project", "虚构额度项目", a, b)
-				job = compareJob(t, s, scope, true, comparison.RuleVersion)
+				job = compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 				process = (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process
 			}
 			for stage, limit := range map[string]int{organize.Stage: 40, comparison.Stage: 40, comparison.EntityStage: 30, interpstore.EntityCandidatesStage: 6, handover.Stage: 2} {

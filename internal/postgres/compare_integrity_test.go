@@ -83,7 +83,7 @@ func TestCompareEntityUndoAfterUserEditRefusesAtomically(t *testing.T) {
 	old, a := compareEntityFixture(t, s, scope, "小陈", "小陈负责虚构松林项目")
 	keep, b := compareEntityFixture(t, s, scope, "陈亮", "陈亮就是小陈，负责虚构松林项目")
 	compareEntityGroup(t, s, scope, "project", "虚构松林项目", a, b)
-	j := compareJob(t, s, scope, true, comparison.RuleVersion)
+	j := compareJob(t, s, scope, true, comparison.EntityRuleVersion)
 	if err := (comparison.EntityService{Store: s.EntityCompareStore(), Generator: jobCalls(s), Version: comparison.EntityRuleVersion}).Process(context.Background(), j); err != nil {
 		t.Fatal(err)
 	}

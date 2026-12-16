@@ -29,6 +29,8 @@ type Group struct {
 	Name        string    `json:"name"`
 	Description string    `json:"desc"`
 	Parent      string    `json:"parent,omitempty"`
+	Mentions    int       `json:"mentions,omitempty"`
+	Official    bool      `json:"official,omitempty"`
 	ID          memory.ID `json:"-"`
 }
 

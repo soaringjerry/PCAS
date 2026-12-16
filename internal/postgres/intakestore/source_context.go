@@ -2,6 +2,7 @@ package intakestore
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/interpretation/extraction"
@@ -137,7 +138,7 @@ func (a *associations) addKnown(text string) {
 	}
 }
 
-func (s *Intake) associativeContext(ctx context.Context, scope memory.Scope, source memory.SourceResult) ([]map[string]any, []string, error) {
+func (s *Intake) associativeContext(ctx context.Context, scope memory.Scope, source memory.SourceResult, adjacent []map[string]any) ([]map[string]any, []string, error) {
 	src := source.Source
 	if !kernel.OneOf(src.Connector, "capture", "desk", "desk-incomplete", "telegram", "memory-input") ||
 		source.Context != nil && (source.Context.Role != "user" || source.Context.Branch == "historical") {
@@ -156,14 +157,27 @@ func (s *Intake) associativeContext(ctx context.Context, scope memory.Scope, sou
 		} else if at.IsZero() {
 			at = time.Now()
 		}
-		if kernel.OneOf(src.Connector, "capture", "memory-input") && (source.Context == nil || source.Context.Conversation == "") {
+		if kernel.OneOf(src.Connector, "capture", "memory-input", "telegram") && (source.Context == nil || source.Context.Conversation == "") {
 			if err := out.recentFocus(ctx, tx, scope, src.ID, at); err != nil {
 				return err
 			}
 		}
+		var ctxParts []string
+		for _, msg := range adjacent {
+			if txt, _ := msg["text"].(string); txt != "" && txt != OutdatedDeskAnswer {
+				ctxParts = append(ctxParts, txt)
+			}
+		}
+		for _, entry := range out.entries {
+			for _, field := range []string{"question", "answer", "text"} {
+				if txt, _ := entry[field].(string); txt != "" && txt != OutdatedDeskAnswer {
+					ctxParts = append(ctxParts, txt)
+				}
+			}
+		}
 		tokens := memory.SearchTokens(src.Text)
 		tokens = tokens[:min(16, len(tokens))]
-		if err := out.knownEntities(ctx, tx, owner, tokens); err != nil {
+		if err := out.knownEntities(ctx, tx, owner, src.Text, tokens, strings.Join(ctxParts, "\n")); err != nil {
 			return err
 		}
 		return out.relatedMemories(ctx, tx, owner, tokens, at)
@@ -224,47 +238,32 @@ ORDER BY at DESC, src.id DESC LIMIT 2`, owner, from, to, string(id))
 	return rows.Err()
 }
 
-func (a *associations) knownEntities(ctx context.Context, tx pgx.Tx, owner string, tokens []string) error {
-	rows, err := tx.Query(ctx, `
-SELECT ev.name,ev.entity_type,names.aliases
-FROM memory_records er
-JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
-CROSS JOIN LATERAL (
- SELECT array_agg(a.alias ORDER BY a.alias) AS aliases FROM aliases a
- WHERE (a.owner_id,a.entity_id,a.entity_version)=(er.owner_id,er.id,er.version)
-) names
-WHERE er.owner_id=$1 AND er.kind='entity' AND er.state='active'
- AND ev.entity_type IN ('organization','person','project','place','topic')
- AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id=er.owner_id AND m.merged_id=er.id AND m.undone_at IS NULL)
-ORDER BY EXISTS (
- SELECT 1 FROM unnest($2::text[]) tok
- WHERE strpos(lower(ev.name),tok)>0 OR EXISTS (
-  SELECT 1 FROM unnest(names.aliases) alias WHERE strpos(lower(alias),tok)>0)
-) DESC, (ev.entity_type IN ('organization','person','project','place')) DESC, er.updated_at DESC, er.id
-LIMIT 24`, owner, tokens)
+func (a *associations) knownEntities(ctx context.Context, tx pgx.Tx, owner, srcText string, tokens []string, contextText string) error {
+	candidates, err := EntityCandidatesTx(ctx, tx, owner)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
+	ranked := extraction.RankEntities(candidates, srcText, tokens, contextText)
 	var entities []map[string]any
-	for rows.Next() {
-		var name, kind string
-		var aliases []string
-		if err := rows.Scan(&name, &kind, &aliases); err != nil {
-			return err
+	for _, c := range ranked {
+		entity := map[string]any{"name": c.Name, "type": c.Type}
+		if len(c.Aliases) > 0 {
+			entity["aliases"] = c.Aliases[:min(4, len(c.Aliases))]
 		}
-		entity := map[string]any{"name": name, "type": kind}
-		if len(aliases) > 0 {
-			entity["aliases"] = aliases[:min(4, len(aliases))]
+		if c.CoreProject {
+			entity["core_project"] = true
+		}
+		if c.Mentions > 0 {
+			entity["mentions"] = c.Mentions
+		}
+		if c.NearMatch != "" {
+			entity["near_match"] = c.NearMatch
 		}
 		entities = append(entities, entity)
-		a.addKnown(name)
-		for _, alias := range aliases {
+		a.addKnown(c.Name)
+		for _, alias := range c.Aliases {
 			a.addKnown(alias)
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if len(entities) > 0 {
 		a.entries = append(a.entries, map[string]any{"kind": "known_entities", "entities": entities})
@@ -315,3 +314,46 @@ ORDER BY ranked.token_matches DESC,ranked.at DESC,ranked.id`, owner, tokens, at)
 }
 
 type ExtractedWhen = extraction.When
+
+// EntityCandidatesTx counts each current claim once even if it both names
+// the entity as its subject and mentions it in another role.
+func EntityCandidatesTx(ctx context.Context, tx pgx.Tx, owner string) ([]extraction.EntityCandidate, error) {
+	rows, err := tx.Query(ctx, `
+WITH current_claims AS MATERIALIZED (
+ SELECT mr.id, mr.version, cr.subject_id
+ FROM claims cl
+ JOIN memory_records mr ON (mr.owner_id,mr.id)=(cl.owner_id,cl.id)
+ JOIN claim_revisions cr ON (cr.owner_id,cr.claim_id,cr.version)=(mr.owner_id,mr.id,mr.version)
+ WHERE cl.owner_id=$1 AND cl.retired='' AND mr.state='active'
+), memberships AS (
+ SELECT subject_id AS entity_id,id AS claim_id FROM current_claims
+ UNION
+ SELECT cm.entity_id,c.id FROM current_claims c
+ JOIN claim_mentions cm ON cm.owner_id=$1 AND cm.claim_id=c.id AND cm.claim_version=c.version
+), counts AS (
+ SELECT entity_id,count(*) AS n FROM memberships GROUP BY entity_id
+)
+SELECT ev.name,ev.entity_type,
+ (SELECT array_agg(a.alias ORDER BY a.alias) FROM aliases a
+  WHERE (a.owner_id,a.entity_id,a.entity_version)=(er.owner_id,er.id,er.version)),
+ (EXISTS (SELECT 1 FROM work_items w WHERE w.owner_id=er.owner_id AND w.kind='project'
+          AND w.status<>'done' AND lower(btrim(w.title))=lower(btrim(ev.name)))
+  OR (ev.entity_type='project' AND ev.disambiguation ? 'work_item_id')) AS core_project,
+ coalesce(counts.n,0) AS mentions,er.updated_at
+FROM memory_records er
+JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
+LEFT JOIN counts ON counts.entity_id=er.id
+WHERE er.owner_id=$1 AND er.kind='entity' AND er.state='active'
+ AND ev.entity_type IN ('organization','person','project','place','topic')
+ AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id=er.owner_id AND m.merged_id=er.id AND m.undone_at IS NULL)
+ORDER BY (ev.entity_type IN ('project','organization','person')) DESC, core_project DESC,
+ mentions DESC,er.updated_at DESC,er.id LIMIT 250`, owner)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (extraction.EntityCandidate, error) {
+		var e extraction.EntityCandidate
+		err := row.Scan(&e.Name, &e.Type, &e.Aliases, &e.CoreProject, &e.Mentions, &e.UpdatedAt)
+		return e, err
+	})
+}

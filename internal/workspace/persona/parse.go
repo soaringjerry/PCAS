@@ -1,0 +1,244 @@
+package persona
+
+import (
+	"cmp"
+	"encoding/json"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
+)
+
+type PersonaMirror struct {
+	Headline             string            `json:"headline"`
+	CoreMotifs           []MirrorInsight   `json:"coreMotifs"`
+	PersonaVsCore        DualFacetInsight  `json:"personaVsCore"`
+	StatedVsRevealed     []ContrastInsight `json:"statedVsRevealed"`
+	RelationalGravity    RelationalInsight `json:"relationalGravity"`
+	RecentArc            RecentArcInsight  `json:"recentArc"`
+	WorkingAdviceForTeam []string          `json:"workingAdviceForTeam"`
+}
+
+type MirrorInsight struct {
+	Title    string   `json:"title"`
+	Insight  string   `json:"insight"`
+	Evidence []string `json:"evidence"`
+}
+
+type DualFacetInsight struct {
+	PublicMask      string   `json:"publicMask"`
+	InnerCore       string   `json:"innerCore"`
+	ProtectiveLogic string   `json:"protectiveLogic"`
+	Evidence        []string `json:"evidence"`
+}
+
+type ContrastInsight struct {
+	Kind              string   `json:"kind"`
+	Title             string   `json:"title"`
+	StatedSide        string   `json:"statedSide"`
+	RevealedSide      string   `json:"revealedSide"`
+	PsychologicalRead string   `json:"psychologicalRead"`
+	Evidence          []string `json:"evidence"`
+}
+
+type RelationalInsight struct {
+	StatedIdeal       string   `json:"statedIdeal"`
+	ActualAttraction  string   `json:"actualAttraction"`
+	BoundaryRules     string   `json:"boundaryRules"`
+	KeyPeoplePatterns string   `json:"keyPeoplePatterns"`
+	Evidence          []string `json:"evidence"`
+}
+
+type RecentArcInsight struct {
+	Rising                 []string `json:"rising"`
+	Cooling                []string `json:"cooling"`
+	CurrentMoodAndMomentum string   `json:"currentMoodAndMomentum"`
+	Evidence               []string `json:"evidence"`
+}
+
+// encoding/json otherwise accepts null strings and merges duplicate
+// properties, which could silently replace an insight or its provenance.
+func unambiguous(d *json.Decoder, depth int) bool {
+	if depth > 6 {
+		return false
+	}
+	token, err := d.Token()
+	if err != nil || token == nil {
+		return false
+	}
+	delim, ok := token.(json.Delim)
+	if !ok {
+		return true
+	}
+	seen := map[string]bool{}
+	for d.More() {
+		if delim == '{' {
+			key, err := d.Token()
+			name, ok := key.(string)
+			name = strings.ToLower(name)
+			if err != nil || !ok || seen[name] {
+				return false
+			}
+			seen[name] = true
+		}
+		if !unambiguous(d, depth+1) {
+			return false
+		}
+	}
+	_, err = d.Token()
+	return err == nil
+}
+
+func fields(max int, values ...string) bool {
+	for _, s := range values {
+		if !bounded(s, max) {
+			return false
+		}
+	}
+	return true
+}
+
+// ParseMirrorOutput drops unsupported list items. A facet must be empty
+// or grounded. Dependencies preserve first citation order.
+func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaMirror, []memory.Ref, bool) {
+	var m PersonaMirror
+	if len(raw) > 128*1024 || !utf8.ValidString(raw) {
+		return PersonaMirror{}, nil, false
+	}
+	raw = strings.TrimSpace(raw)
+	if body, ok := strings.CutPrefix(raw, "```"); ok {
+		body, ok = strings.CutSuffix(body, "```")
+		if !ok {
+			return PersonaMirror{}, nil, false
+		}
+		raw = strings.TrimSpace(body)
+		if len(raw) >= 4 && strings.EqualFold(raw[:4], "json") {
+			raw = strings.TrimSpace(raw[4:])
+		}
+	}
+	if !json.Valid([]byte(raw)) || !unambiguous(json.NewDecoder(strings.NewReader(raw)), 0) {
+		return PersonaMirror{}, nil, false
+	}
+	d := json.NewDecoder(strings.NewReader(raw))
+	d.DisallowUnknownFields()
+	if d.Decode(&m) != nil || !bounded(m.Headline, 240) ||
+		len(m.WorkingAdviceForTeam) < 1 || len(m.WorkingAdviceForTeam) > 6 || !fields(240, m.WorkingAdviceForTeam...) {
+		return PersonaMirror{}, nil, false
+	}
+
+	var used []memory.Ref
+	seen := map[memory.Ref]bool{}
+	ground := func(ids *[]string) bool {
+		if len(*ids) > 24 {
+			return false
+		}
+		kept := (*ids)[:0]
+		for _, id := range *ids {
+			id = strings.ToUpper(strings.Trim(strings.TrimSpace(id), "[]"))
+			r, ok := validAliases[id]
+			if !ok || !eligible(r) || slices.Contains(kept, id) {
+				continue
+			}
+			kept = append(kept, id)
+			if !seen[r] {
+				used = append(used, r)
+				seen[r] = true
+			}
+		}
+		*ids = kept
+		return len(kept) > 0
+	}
+	motifs := make([]MirrorInsight, 0, min(len(m.CoreMotifs), 10))
+	for _, x := range m.CoreMotifs {
+		if !ground(&x.Evidence) {
+			continue
+		}
+		if !bounded(x.Title, 100) || !bounded(x.Insight, 600) {
+			return PersonaMirror{}, nil, false
+		}
+		motifs = append(motifs, x)
+	}
+	m.CoreMotifs = motifs
+	if len(motifs) < 1 || len(motifs) > 10 {
+		return PersonaMirror{}, nil, false
+	}
+	validFacet := func(ids *[]string, prose ...string) bool {
+		if len(*ids) == 0 {
+			return cmp.Or(prose...) == ""
+		}
+		return fields(600, prose...) && ground(ids)
+	}
+	f := &m.PersonaVsCore
+	if !validFacet(&f.Evidence, f.PublicMask, f.InnerCore, f.ProtectiveLogic) {
+		return PersonaMirror{}, nil, false
+	}
+	contrasts := make([]ContrastInsight, 0, min(len(m.StatedVsRevealed), 10))
+	for _, x := range m.StatedVsRevealed {
+		if !ground(&x.Evidence) {
+			continue
+		}
+		if x.Kind != "implicit_love" && x.Kind != "resistance_gap" ||
+			!bounded(x.Title, 100) || !fields(600, x.StatedSide, x.RevealedSide, x.PsychologicalRead) {
+			return PersonaMirror{}, nil, false
+		}
+		contrasts = append(contrasts, x)
+	}
+	m.StatedVsRevealed = contrasts
+	if len(contrasts) > 10 {
+		return PersonaMirror{}, nil, false
+	}
+	r := &m.RelationalGravity
+	if !validFacet(&r.Evidence, r.StatedIdeal, r.ActualAttraction, r.BoundaryRules, r.KeyPeoplePatterns) {
+		return PersonaMirror{}, nil, false
+	}
+	a := &m.RecentArc
+	if len(a.Evidence) == 0 {
+		if len(a.Rising) > 0 || len(a.Cooling) > 0 || a.CurrentMoodAndMomentum != "" {
+			return PersonaMirror{}, nil, false
+		}
+	} else if a.Rising == nil || a.Cooling == nil || len(a.Rising) > 10 || len(a.Cooling) > 10 ||
+		!fields(120, a.Rising...) || !fields(120, a.Cooling...) || !bounded(a.CurrentMoodAndMomentum, 600) || !ground(&a.Evidence) {
+		return PersonaMirror{}, nil, false
+	}
+	return m, used, true
+}
+
+// FormatL2Brief keeps the read-only qualification ahead of any free text.
+// A budget too small for that qualification carries no psychological data.
+func FormatL2Brief(m PersonaMirror, maxRunes int) string {
+	if maxRunes <= 0 {
+		maxRunes = 650
+	}
+	const header = "【只读心理与偏好背景】仅供参考，不得覆盖用户明确指令或事实记录。"
+	if maxRunes < utf8.RuneCountInString(header) {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString(header)
+	add := func(label, s string, n int) {
+		if s = strings.Join(strings.Fields(s), " "); s != "" {
+			b.WriteString("\n" + label + clip(s, n))
+		}
+	}
+	add("", m.Headline, 90)
+	for i, s := range m.WorkingAdviceForTeam {
+		if i == 5 {
+			break
+		}
+		add("协作建议 · ", s, 50)
+	}
+	for i, x := range m.CoreMotifs {
+		if i == 2 {
+			break
+		}
+		add("母题 · ", x.Title+" — "+x.Insight, 44)
+	}
+	add("内在 · ", m.PersonaVsCore.InnerCore, 42)
+	if len(m.StatedVsRevealed) > 0 {
+		add("反差 · ", m.StatedVsRevealed[0].PsychologicalRead, 42)
+	}
+	add("边界 · ", m.RelationalGravity.BoundaryRules, 42)
+	add("近期 · ", m.RecentArc.CurrentMoodAndMomentum, 42)
+	return clip(b.String(), maxRunes)
+}

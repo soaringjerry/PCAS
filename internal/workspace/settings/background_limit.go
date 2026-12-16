@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 )
 
@@ -22,7 +23,7 @@ func BackgroundLimit(stage string, daily float64) float64 {
 		limit = math.Inf(1)
 	}
 	switch stage {
-	case butler.Stage, comparison.Stage, organize.Stage, aliasscan.Stage, projecthandover.Stage, graphintel.WeaveStage, graphintel.DetectiveStage:
+	case butler.Stage, comparison.Stage, organize.Stage, aliasscan.Stage, projecthandover.Stage, graphintel.WeaveStage, graphintel.DetectiveStage, persona.Stage:
 		if daily > 0 {
 			limit = min(limit, daily*0.8)
 		}

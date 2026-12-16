@@ -16,6 +16,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
@@ -207,3 +208,11 @@ func (w Workspace) RunGraphDetective(ctx context.Context, scope memory.Scope) (g
 
 // XManager shares one refresh lock across HTTP, auto-sync, and team tools.
 func (w Workspace) XManager() *connectors.XManager { return w.application.X }
+
+func (w Workspace) GetPersona(ctx context.Context, scope memory.Scope) (persona.PersonaView, error) {
+	return Persona(w.application.Store).Get(ctx, scope)
+}
+
+func (w Workspace) RefreshPersona(ctx context.Context, scope memory.Scope) (persona.PersonaView, error) {
+	return Persona(w.application.Store).RefreshNow(ctx, scope)
+}

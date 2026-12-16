@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -73,9 +75,29 @@ func MineCandidatesWithFunnel(ds DetectiveDataset) ([]DetectiveCandidate, map[st
 
 	for _, kind := range minerOrder {
 		list := distinctCandidates(rawByKind[kind], ds)
-		// Cap each individual miner to at most 4 candidates so no single miner starves the other 5.
-		const maxPerKind = 4
+		cleanByKind[kind] = list
 		funnel[kind] = DetectiveKindFunnel{Mined: len(list)}
+	}
+	// Keep the highest ranked expiry before applying the silence quota.
+	// An expiry-only scan still gets the normal four slots.
+	cliffs := cleanByKind[InsightSilenceCliff]
+	hasOther := slices.ContainsFunc(cliffs, func(c DetectiveCandidate) bool { return !strings.HasPrefix(c.DedupeKey, "expiry:") })
+	for _, kind := range minerOrder[1:] {
+		hasOther = hasOther || len(cleanByKind[kind]) > 0
+	}
+	if hasOther {
+		seen := false
+		cleanByKind[InsightSilenceCliff] = slices.DeleteFunc(cliffs, func(c DetectiveCandidate) bool {
+			if !strings.HasPrefix(c.DedupeKey, "expiry:") {
+				return false
+			}
+			duplicate := seen
+			seen = true
+			return duplicate
+		})
+	}
+	for kind, list := range cleanByKind {
+		const maxPerKind = 4
 		if len(list) > maxPerKind {
 			list = list[:maxPerKind]
 		}
@@ -202,7 +224,7 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 	if s.Store == nil {
 		return out, memory.ErrInvalid
 	}
-	release, err := acquireManualGuard("detective", scope.OwnerID, DetectiveHourlyCalls)
+	release, err := AcquireManualGuard("detective", scope.OwnerID, DetectiveHourlyCalls)
 	if err != nil {
 		return out, err
 	}

@@ -48,3 +48,30 @@ func TestRoutineEconomyYieldsToExplicitRoutingAndLocalPreference(t *testing.T) {
 		}
 	}
 }
+
+func TestAutomaticRoutineWorkBypassesGeneralBackgroundPin(t *testing.T) {
+	reg := &Registry{}
+	pool := []Provider{
+		{ID: "specialist", Protocol: "openai", Model: "pro", InputPerMillion: 15},
+		{ID: "fast", Protocol: "openai", Model: "gemini-4-neon", InputPerMillion: 1},
+		{ID: "local", Protocol: "openai", Local: true},
+	}
+	policy := RoutingPolicy{AutoEnabled: true, BackgroundProvider: "specialist"}
+	for _, role := range []string{"organize", "compare", "alias_scan", "alias_confirm", "extraction", "date_tidy", "topic_project"} {
+		for _, local := range []bool{false, true} {
+			policy.PreferLocalBackground = local
+			want := "fast"
+			if local {
+				want = "local"
+			}
+			if got := reg.selectFromSnapshot(policy, pool, SelectionRequest{Role: role, StickyProviderID: "specialist"}); got.ProviderID != want {
+				t.Errorf("%s local=%v: %+v", role, local, got)
+			}
+		}
+	}
+	for _, req := range []SelectionRequest{{Role: "auditor"}, {Role: "extraction", ManualProviderID: "specialist"}, {Role: "compare", PreferredTier: "reasoning"}} {
+		if got := reg.selectFromSnapshot(policy, pool, req); got.ProviderID != "specialist" {
+			t.Error(req, got)
+		}
+	}
+}

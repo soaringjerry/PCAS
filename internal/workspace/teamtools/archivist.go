@@ -311,8 +311,7 @@ func (s *Session) execArchivistSearchSources(ctx context.Context, rawArgs json.R
 		Limit     int    `json:"limit"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
-	query := strings.TrimSpace(args.Query)
-	connector := strings.TrimSpace(args.Connector)
+	query, connector := NormalizeSourceSearchQuery(args.Query, args.Connector)
 	limit := args.Limit
 	if limit <= 0 {
 		limit = 5
@@ -428,8 +427,7 @@ func (s *Session) execArchivistScanSources(ctx context.Context, rawArgs json.Raw
 		Limit     int    `json:"limit"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
-	query := strings.TrimSpace(args.Query)
-	connector := strings.TrimSpace(args.Connector)
+	query, connector := NormalizeSourceSearchQuery(args.Query, args.Connector)
 	limit := args.Limit
 	if limit <= 0 {
 		limit = 30

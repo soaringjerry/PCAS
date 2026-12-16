@@ -22,6 +22,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 )
 
@@ -323,6 +324,7 @@ func TestEachLimitedStageKeepsItsContractCeiling(t *testing.T) {
 		graphintel.WeaveStage:                  graphintel.WeaveHourlyCalls,
 		graphintel.DetectiveStage:              graphintel.DetectiveHourlyCalls,
 		butler.Stage:                           10,
+		persona.Stage:                          persona.HourlyCalls,
 	}
 	if !reflect.DeepEqual(stagelimits.Hourly(), expected) {
 		t.Fatal("stage ceilings differ from contract", stagelimits.Hourly())

@@ -54,7 +54,7 @@ func phase26Digest(t *testing.T, f *phase26LoadedFixture, tables []string) map[s
 	}
 	return out
 }
-func TestPhase26G6B3B7B8LibraryAndC1C2Content(t *testing.T) {
+func TestLibraryReadsAndHandoverPreserveAllRequirementsAndDeadlines(t *testing.T) {
 	f := phase26LoadFixture(t)
 	model := phase26NewModel(t, f)
 	phase26LibraryPrecondition(t, f)
@@ -162,6 +162,8 @@ func TestPhase26G6B3B7B8LibraryAndC1C2Content(t *testing.T) {
 		t.Fatal("handover made extra provider calls")
 	}
 	var input struct {
+		Input        struct{ OmittedMemories int }
+		Memories     []struct{ N int }
 		Refs         []memory.Ref
 		Requirements []workspace.AssistantRequirement
 		Deadlines    []workspace.LibraryDeadline
@@ -170,13 +172,25 @@ func TestPhase26G6B3B7B8LibraryAndC1C2Content(t *testing.T) {
 		t.Fatal(err)
 	}
 	expected := map[memory.ID]bool{}
-	for _, indices := range f.Corpus.Handover {
+	// The mandatory claims alone exceed the candidate budget.
+	omitted := 0
+	for kind, indices := range f.Corpus.Handover {
+		if kind != "rule" && kind != "deadline" {
+			omitted += len(indices)
+			continue
+		}
 		for _, i := range indices {
 			expected[f.Claims[i]] = true
 		}
 	}
 	actual := map[memory.ID]bool{}
-	for _, ref := range input.Refs {
+	if input.Input.OmittedMemories != omitted || len(input.Memories) != len(expected) || len(input.Refs) != len(expected) {
+		t.Fatalf("memories=%d refs=%d omitted=%d, want %d backed claims and %d omitted", len(input.Memories), len(input.Refs), input.Input.OmittedMemories, len(expected), omitted)
+	}
+	for i, ref := range input.Refs {
+		if input.Memories[i].N != i+1 || (i > 0 && input.Refs[i-1].ID >= ref.ID) {
+			t.Fatalf("unstable handover numbering at index %d: %v", i, ref)
+		}
 		actual[ref.ID] = true
 	}
 	if !reflect.DeepEqual(expected, actual) || len(input.Requirements) != 366 || len(input.Deadlines) != 48 {

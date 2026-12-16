@@ -90,5 +90,12 @@ Keep warm team-role identity (`前台总管`, `掌门人`, `区域经理`, `交�
 
 Keep top-bar navigation compact with four items: Search (`⌘K` / `Ctrl K`), Library (`/library`), Observe (`/observe`), and Settings (`/settings`, active on both `/settings` and `/inputs`).
 Flatten Library into three single-level tabs (`记忆 · 来源 · 目录`, with `列表 | 星图` view switch inside `目录`), keep the personal profile & handover summary (`我的记忆总结`) directly visible at the top of `记忆` alongside a `画像与日程` drawer trigger, and keep training data under Settings (`数据`).
+
+The [Library summary](../../web/src/components/NowPanel.tsx) opens the owner’s deep profile (`深层画像`) when a mirror is available.
+Otherwise, show the global handover (`交接底本`) first if it has content.
+If neither exists, offer generation only when the [persona service](../memory-service.md#4-current-processing-values) reports available records.
+Keep both views accessible during a refresh. Show the generation time, coverage, and any change to the underlying evidence.
+Each citation opens its original excerpt and links to the memory or the cited source version.
+
 Normalize all legacy and backend-emitted deep links through `web/src/routes/canonical.ts` using replace redirects that preserve unrelated query parameters and hash fragments.
 Expose a single `<main>` landmark per route, zero horizontal overflow down to 390px viewports, keyboard arrow navigation on segmented controls, and one unified `/` shortcut handler that focuses the active page's primary input (or opens search) without leaking through open modals or IME composition.

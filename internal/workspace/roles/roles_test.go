@@ -175,7 +175,7 @@ func TestUsagePurposesBelongToTheirTeamRoles(t *testing.T) {
 	for role, purposes := range map[string][]string{
 		"secretary": {"secretary", "answer"},
 		"deputy":    {"deputy", "project_handover", "effort"},
-		"archivist": {"alias_scan", "alias_confirm", "selector", "reader", "specialist", "card", "organize", "compare", "entity_compare", "entity_candidates", "graph_weave", "graph_detective"},
+		"archivist": {"alias_scan", "alias_confirm", "selector", "reader", "specialist", "card", "organize", "compare", "entity_compare", "entity_candidates", "graph_weave", "graph_detective", "persona"},
 		"scout":     {"extraction", "embedding", "vision", "query_embedding", "transcription"},
 		"butler":    {"handover", "topic_project", "date_tidy", "butler"},
 		"auditor":   {"selfcheck"},

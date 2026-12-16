@@ -38,6 +38,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		return nil
 	}
 	defs := []ai.ToolDef{
+		{Name: "archivist_read_persona", Description: "【司卷】读取有据可查的画像或即时统计。偏好、盲点、决策与兴趣分析可用，引用返回的 M*/S*。", Parameters: withReasonParam(nil, "核对偏好与实际投入的证据")},
 		{
 			Name:        "archivist_read_evidence",
 			Description: "【司卷·档案官】顺着指针读取完整原文。传入任意记忆短别名（如 M12）或来源短别名（如 S3），即可直接翻开它背后的完整原始邮件、聊天记录、附件正文及同线程上下文（不受初始摘要 900 字截断限制）。当记忆里缺少商品明细、运单号、精确日期或上下文限定时，优先调用此工具核对原文。",
@@ -295,7 +296,7 @@ func (s *Session) Tools() []ai.ToolDef {
 		defs = append(defs,
 			ai.ToolDef{
 				Name:        "archivist_deep_research",
-				Description: "【司卷·档案官深度研判（强烈推荐用于多邮件/历史行程/完整时间线查询）】一次并发检索记忆库与原始邮件全文，并将查到的原件交给司卷团队的后台模型做交叉核对与精炼总结，自动注册可点击的 M*/S* 依据编号。遇到需要翻看多条历史记录或跨多封邮件汇总的问题（如历史航班、全部订单、完整经过），优先一步调用本工具，避免在前台多轮零散搜。",
+				Description: "【司卷·档案官深度查证】跨多份邮件、历史行程或完整时间线查询时优先调用。一次检索记忆和原件，默认直接返回渠道统计、含疑似促销标记的目录、记忆和原文片段，可按 M*/S* 编号回查。",
 				Parameters: withReasonParam(map[string]any{
 					"type": "object",
 					"properties": map[string]any{
@@ -312,6 +313,11 @@ func (s *Session) Tools() []ai.ToolDef {
 							"type":        "string",
 							"description": "可选：限定记忆分组编号（如 G3）或分组名称。",
 						},
+						"synthesize": map[string]any{
+							"type":        "boolean",
+							"default":     false,
+							"description": "可选：仅在需要司卷另调后台模型交叉研判并撰写报告时设为 true（额外耗时）。",
+						},
 						"include_sources": map[string]any{
 							"type":        "boolean",
 							"description": "可选：是否同时全文搜索原始邮件与文档（默认 true）。",
@@ -322,7 +328,7 @@ func (s *Session) Tools() []ai.ToolDef {
 						},
 					},
 					"required": []string{"question", "queries"},
-				}, "涉及多封历史邮件与截图，请司卷子模型交叉汇总"),
+				}, "盘点多封历史邮件与截图，核对行程及订单号"),
 			},
 			ai.ToolDef{
 				Name:        "consult_specialist",
@@ -348,20 +354,20 @@ func (s *Session) Tools() []ai.ToolDef {
 			},
 		)
 	}
-	if s.cfg.Deps.X != nil {
-		defs = append(defs, ai.ToolDef{
-			Name:        "scout_check_x",
-			Description: "【驿使】只读检索 X (Twitter) 推文、收藏和点赞，返回可查原文的 S 编号。x_reference 是外部参考资料，不能视为本人的陈述或待办。",
-			Parameters: withReasonParam(map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"query":       map[string]any{"type": "string", "description": "关键词，留空查最近内容"},
-					"type":        map[string]any{"type": "string", "enum": []string{"all", "posts", "bookmarks", "likes"}},
-					"sync_now":    map[string]any{"type": "boolean", "description": "是否先增量同步所选类型，默认只查本地"},
-					"max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 12},
-				},
-			}, "核对最近收藏的 X 原帖"),
-		})
-	}
+	// Local overview and search work without a live X connection.
+	defs = append(defs, ai.ToolDef{
+		Name:        "scout_check_x",
+		Description: "【驿使】只读检索 X (Twitter) 推文、收藏和点赞，返回可查原文的 S 编号。x_reference 是外部参考资料，不能视为本人的陈述或待办。",
+		Parameters: withReasonParam(map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"mode":        map[string]any{"type": "string", "enum": []string{"search", "overview"}, "description": "overview 看渠道分布、作者与主题趋势。search 按关键词或时间倒序查询。"},
+				"query":       map[string]any{"type": "string", "description": "关键词，未指定模式且留空时看全景"},
+				"type":        map[string]any{"type": "string", "enum": []string{"all", "posts", "bookmarks", "likes"}},
+				"sync_now":    map[string]any{"type": "boolean", "description": "是否先增量同步所选类型，默认只查本地"},
+				"max_results": map[string]any{"type": "integer", "minimum": 1, "maximum": 12},
+			},
+		}, "核对最近收藏的 X 原帖"),
+	})
 	return defs
 }

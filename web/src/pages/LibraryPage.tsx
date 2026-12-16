@@ -462,6 +462,7 @@ function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const { facets, problem: facetsProblem, retry: retryFacets } = useMemoryFacets()
   const opened = useMemory(openId, list.items.find((m) => m.id === openId))
   const [recalling, setRecalling] = useState(false)
+  const [source, setSource] = useState<{ id: string; version: number; excerpt: string }>()
   const { organize } = useStore().state
   const filtered = retired ? Boolean(q) : Boolean(inGroups || q || entity || group || nature || trust)
   const setWithin = (keys: string[], patch: Record<string, null> = {}) =>
@@ -529,7 +530,14 @@ function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   return (
     <>
       {recalling && <RecallSheet query={typed.text} onClose={() => setRecalling(false)} />}
-      {!retired && <HandoverSummaryCard onOpenSchedule={onOpenSchedule} />}
+      {source && <SourceSheet id={source.id} version={source.version} conversation={{ excerpt: source.excerpt }} onClose={() => setSource(undefined)} />}
+      {!retired && (
+        <HandoverSummaryCard
+          onOpenSchedule={onOpenSchedule}
+          onOpenMemory={(id) => change({ m: id, merged: null })}
+          onOpenSource={(id, version, excerpt) => setSource({ id, version, excerpt })}
+        />
+      )}
       <div className="mem-controls">
         <div className="toolbar">
           <label className="search">

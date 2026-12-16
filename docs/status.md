@@ -42,7 +42,7 @@ A daily ceiling and a maintenance limit protect interactive capacity.
 
 The [read-only X (Twitter) connector](connectors.md#10-read-only-x-twitter-connector) uses API v2 and exposes `/v1/connectors/x/*`.
 The `scout_check_x` tool searches visible records and can refresh streams first.
-PCAS stores statements from app timelines, reposts, bookmarks, likes and expanded originals in the `reference` memory layer.
+PCAS indexes app timelines, reposts, bookmarks, likes and expanded originals without extracting statements from each record.
 These records cannot create personal tasks or ideas.
 
 [Read-only Gmail backfill](connectors.md#read-only-gmail-history) defaults to 365 days and a hard cap of 300 new messages per account.

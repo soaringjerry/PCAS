@@ -31,22 +31,15 @@ func (s *Desk) PrepareDeskAttachments(ctx context.Context, scope memory.Scope, r
 		if !original.Source.HasAttachment || original.Source.State != "active" || original.Source.MediaType == "application/x-pcas-archive" {
 			return nil, memory.ErrInvalid
 		}
-		err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-			_, err := tx.Exec(ctx, "INSERT INTO desk_attachments(owner_id,source_id,source_version,request_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", string(scope.OwnerID), string(ref.ID), ref.Version, req.RequestID)
+		// Supersedable requests bind the file in the ordered turn transaction.
+		// A rollback then leaves the same source available to the merged request.
+		if !workspace.HasSupersede(ctx) {
+			err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+				return bindDeskAttachment(ctx, tx, scope, req, ref)
+			})
 			if err != nil {
-				return err
+				return nil, err
 			}
-			var request string
-			if err := tx.QueryRow(ctx, "SELECT request_id::text FROM desk_attachments WHERE owner_id=$1 AND source_id=$2 AND source_version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&request); err != nil {
-				return err
-			}
-			if !strings.EqualFold(request, req.RequestID) {
-				return memory.ErrConflict
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
 		}
 		a := DeskAttachment{Ref: ref, Media: original.Source.MediaType}
 		parsed, parseErr := s.ReadAttachmentWith(ctx, scope, ref, nil, read)
@@ -57,6 +50,21 @@ func (s *Desk) PrepareDeskAttachments(ctx context.Context, scope memory.Scope, r
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+func bindDeskAttachment(ctx context.Context, tx pgx.Tx, scope memory.Scope, req workspace.DeskTurnRequest, ref memory.Ref) error {
+	_, err := tx.Exec(ctx, "INSERT INTO desk_attachments(owner_id,source_id,source_version,request_id) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING", string(scope.OwnerID), string(ref.ID), ref.Version, req.RequestID)
+	if err != nil {
+		return err
+	}
+	var request string
+	if err := tx.QueryRow(ctx, "SELECT request_id::text FROM desk_attachments WHERE owner_id=$1 AND source_id=$2 AND source_version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&request); err != nil {
+		return err
+	}
+	if !strings.EqualFold(request, req.RequestID) {
+		return memory.ErrConflict
+	}
+	return nil
 }
 
 func (s *Desk) DeskAttachmentReceiptTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, turn string, a DeskAttachment) (workspace.DeskReceipt, error) {

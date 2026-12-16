@@ -23,18 +23,12 @@ func anthropicToolDefs(defs []ToolDef) []any {
 	return out
 }
 
-func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cachePrefixBytes int, rt *toolLoopRuntime) (outcome Result, callErr error) {
+func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
-	var sysField any = system
-	if len(system) >= 2048 {
-		sysField = []any{map[string]any{
-			"type":          "text",
-			"text":          system,
-			"cache_control": map[string]string{"type": "ephemeral"},
-		}}
-	}
+	sysField := cacheableSystemContent(system, rt.defs)
+	var breakpoint toolCacheBreakpoint
 	messages := []any{
-		map[string]any{"role": "user", "content": anthropicUserContent(prompt, cachePrefixBytes, nil)},
+		map[string]any{"role": "user", "content": anthropicUserContent(prompt, cache.CachePrefixBytes, nil)},
 	}
 	var total Result
 	tools := anthropicToolDefs(rt.defs)
@@ -62,7 +56,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		}
 		if err := r.call(ctx, p, "/messages", body, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes, false)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
@@ -125,7 +119,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		}
 		if len(batch) > 0 && offerTools {
 			outputs := rt.executeBatch(ctx, round, strings.Join(textParts, ""), batch)
-			toolResults := make([]any, 0, len(batch))
+			toolResults := make([]map[string]any, 0, len(batch))
 			for idx := range batch {
 				toolResults = append(toolResults, map[string]any{
 					"type":        "tool_result",
@@ -135,6 +129,9 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 			}
 			messages = append(messages, map[string]any{"role": "assistant", "content": assistantBlocks})
 			messages = append(messages, map[string]any{"role": "user", "content": toolResults})
+			if len(system)+len(prompt)+rt.cumulativeBytes >= minCachePrefixBytes {
+				breakpoint.markAnthropic(toolResults[len(toolResults)-1])
+			}
 			continue
 		}
 		total.Text = strings.Join(textParts, "")

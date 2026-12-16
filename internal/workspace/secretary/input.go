@@ -114,9 +114,13 @@ func RenderWorkspaceStable(v WorkspaceView) (text string, clipped []int) {
 	return out.String(), clipped
 }
 
-// RenderWorkspaceHistory writes the append-only conversation layer (L3):
-// conversation turns and recent items (R*).
+// RenderWorkspaceHistory keeps prior turns and recent items in display order.
 func RenderWorkspaceHistory(v WorkspaceView) string {
+	return RenderWorkspaceTurns(v) + RenderWorkspaceRecentItems(v)
+}
+
+// RenderWorkspaceTurns writes prior turns and their visible receipts.
+func RenderWorkspaceTurns(v WorkspaceView) string {
 	var out strings.Builder
 	fmt.Fprintln(&out, "\n本对话历史：")
 	for _, t := range v.History {
@@ -140,6 +144,12 @@ func RenderWorkspaceHistory(v WorkspaceView) string {
 			}
 		}
 	}
+	return out.String()
+}
+
+// RenderWorkspaceRecentItems writes the current state of the R* items.
+func RenderWorkspaceRecentItems(v WorkspaceView) string {
+	var out strings.Builder
 	fmt.Fprintln(&out, "本对话的事项：")
 	for i, t := range v.Recent {
 		fmt.Fprintf(&out, "R%d：%s（%s；截止 %s）\n", i+1, t.Title, t.Status, t.Due)

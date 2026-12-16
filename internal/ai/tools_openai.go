@@ -26,20 +26,16 @@ func openAIChatToolDefs(defs []ToolDef) []any {
 	return out
 }
 
-func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, system, prompt string, cachePrefixBytes int, rt *toolLoopRuntime) (outcome Result, callErr error) {
+func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	isOR := isOpenRouterURL(p.BaseURL)
 	var sysMsg any = system
 	var userMsg any = prompt
-	if isOR && isOpenRouterCacheableModel(p.Model) {
-		if len(system) >= 2048 {
-			sysMsg = []any{map[string]any{
-				"type":          "text",
-				"text":          system,
-				"cache_control": map[string]string{"type": "ephemeral"},
-			}}
-		}
-		userMsg = openRouterUserContent(prompt, cachePrefixBytes, nil)
+	cacheable := isOR && isOpenRouterCacheableModel(p.Model)
+	var breakpoint toolCacheBreakpoint
+	if cacheable {
+		sysMsg = cacheableSystemContent(system, rt.defs)
+		userMsg = openRouterUserContent(prompt, cache.CachePrefixBytes, nil)
 	}
 	messages := []any{
 		map[string]any{"role": "system", "content": sysMsg},
@@ -57,6 +53,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			"max_completion_tokens": p.MaxOutput,
 			"stream":                false,
 		}
+		p.setPromptCacheKey(body, cache.CacheKey)
 		if offerTools {
 			body["tools"] = tools
 			body["tool_choice"] = "auto"
@@ -84,7 +81,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 		}
 		if err := r.call(ctx, p, "/chat/completions", body, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cachePrefixBytes, false)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
@@ -152,17 +149,20 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			}
 
 			outputs := rt.executeBatch(ctx, round, msg.Content, batch)
-			toolMessages := make([]any, 0, len(batch))
+			messages = append(messages, verbatim)
+			var toolMessage map[string]any
 			for idx, call := range batch {
-				toolMessages = append(toolMessages, map[string]any{
+				toolMessage = map[string]any{
 					"role":         "tool",
 					"tool_call_id": callIDs[idx],
 					"name":         call.Name,
 					"content":      outputs[idx],
-				})
+				}
+				messages = append(messages, toolMessage)
 			}
-			messages = append(messages, verbatim)
-			messages = append(messages, toolMessages...)
+			if cacheable && len(system)+len(prompt)+rt.cumulativeBytes >= minCachePrefixBytes {
+				breakpoint.markOpenRouter(toolMessage, outputs[len(outputs)-1])
+			}
 			continue
 		}
 

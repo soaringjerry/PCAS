@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"encoding/json"
+	"strings"
+
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -75,6 +77,8 @@ type DeskTurnsResponse struct {
 }
 type DeskSourceItem struct {
 	Kind          string  `json:"kind,omitempty"`
+	Connector     string  `json:"connector,omitempty"`
+	Label         string  `json:"label,omitempty"`
 	MemoryID      string  `json:"memoryId"`
 	Version       int     `json:"version"`
 	Text          string  `json:"text"`
@@ -86,6 +90,19 @@ type DeskLinkItem struct {
 	URL  string `json:"url"`
 	Host string `json:"host"`
 }
+
+// DedupKey keeps distinct paths on the same host and leaves the original href intact.
+func (item DeskLinkItem) DedupKey() string {
+	key := strings.TrimSpace(item.URL)
+	if key == "" {
+		key = strings.TrimSpace(item.Host)
+	}
+	if !strings.ContainsAny(key, "?#") {
+		key = strings.TrimSuffix(key, "/")
+	}
+	return strings.ToLower(key)
+}
+
 type DeskTimelineItem struct {
 	EventFrom      string          `json:"eventFrom,omitempty"`
 	EventTo        string          `json:"eventTo,omitempty"`

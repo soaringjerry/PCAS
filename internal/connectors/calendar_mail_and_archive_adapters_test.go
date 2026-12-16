@@ -86,7 +86,7 @@ func TestParseYufoloAndIMArchives(t *testing.T) {
 	}
 }
 
-func TestCheckConfigurationPhase5Kinds(t *testing.T) {
+func TestCheckConfigurationForNativeConnectorKinds(t *testing.T) {
 	valid := []ConfigureRequest{
 		{Name: "School IMAP", Kind: "email_imap", TokenEnv: "PCAS_CONNECTOR_IMAP_PASS", IntervalSeconds: 300, Config: map[string]any{"host": "imap.uni.edu", "username": "me@uni.edu"}},
 		{Name: "Class ICS", Kind: "calendar_ics", URL: "webcal://uni.edu/timetable.ics", IntervalSeconds: 600},

@@ -611,14 +611,14 @@ async function setupObserveMock(page: Page, state = baseState()) {
         claimVersion: 2,
         class: 'past',
         decision: 'drop',
-        entryTitle: '乘高铁返程',
+        entryTitle: '乘高铁前往星桥',
         title: '',
         reason: '四个月前的一次性行程，已过去',
         itemId: null,
         actionId: 'act-tidy-drop-1',
         undone: false,
         undoable: true,
-        claimText: '打算四个月前乘高铁返程',
+        claimText: '打算四个月前乘高铁前往星桥',
       },
       {
         id: 'claim-keep:1:habit',
@@ -1065,7 +1065,7 @@ test('Phase 4 closure: tidy review tab, input coverage gaps, and reverse tracing
 
   // 1. Tidy review tab lists date_tidy decisions across days, filters cleanly, undoes via actionId, and lists auto-created items.
   await page.goto('/observe?tab=tidy')
-  await expect(page.getByText('乘高铁返程', { exact: true })).toBeVisible()
+  await expect(page.getByText('乘高铁前往星桥', { exact: true })).toBeVisible()
   await expect(page.getByText('四个月前的一次性行程，已过去')).toBeVisible()
   await page.getByRole('button', { name: '放回去' }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'undoAction', id: 'act-tidy-drop-1' })

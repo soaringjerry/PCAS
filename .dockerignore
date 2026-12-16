@@ -10,3 +10,4 @@ config/agent-tokens.json
 data
 bin
 docs
+.privacy-blocklist.local

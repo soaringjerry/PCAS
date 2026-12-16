@@ -8,6 +8,7 @@ import (
 )
 
 func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *testing.T) {
+	const webmailDomain = "gmail.com"
 	entities := []EntityRef{
 		{ID: "e-alex", Kind: "person", Name: "Alex Chen"},
 		{ID: "e-nv", Kind: "organization", Name: "NovaVoice"},
@@ -30,7 +31,7 @@ func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *test
 			SourceID:        "src-2",
 			Connector:       "gmail",
 			Title:           "Weekend coffee",
-			Body:            `From: Alice Chen <alice.chen@gmail.com>` + "\n" + `Let us catch up next week.`,
+			Body:            `From: Alice Chen <fixture-alice@` + webmailDomain + `>` + "\n" + `Let us catch up next week.`,
 			ConversationKey: "gmail:thread-xyz",
 			EntityIDs:       []string{"e-alice"},
 		},
@@ -62,7 +63,7 @@ func TestExtractSelectorsAndLinksConnectsOrgEmailDomainAndIgnoresWebmail(t *test
 	if !hasSelector("e-alex", "email_domain", "novavoice.example") {
 		t.Fatalf("expected novavoice.example domain selector on Alex; got %+v", sels)
 	}
-	if hasSelector("e-alice", "email_domain", "gmail.com") {
+	if hasSelector("e-alice", "email_domain", webmailDomain) {
 		t.Fatalf("webmail domain gmail.com must NEVER be stored as an org selector")
 	}
 
@@ -420,7 +421,7 @@ func TestSelectorsPreserveCJKAndSuppressBulkNewsletters(t *testing.T) {
 			SourceID:  "src-zh",
 			Connector: "gmail",
 			Title:     "合作确认",
-			Body:      "From: 陳明 <ming@xingchen.example>\n星辰科技团队 @xingchen_dev 联系电话 +86 138-0013-8000",
+			Body:      "From: 陳明 <ming@xingchen.example>\n星辰科技团队 @xingchen_dev 联系电话 +1 202-555-0148",
 			EntityIDs: []string{"e-zh-person", "e-zh-org"},
 		},
 		{

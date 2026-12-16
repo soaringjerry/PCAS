@@ -45,7 +45,10 @@ PCAS_TEST_DATABASE_URL='postgres://...' make test-integration
 cd web && npm run lint && npm run type-check && npm run build
 ```
 
+Install the reviewed hooks with `scripts/install-git-hooks.sh` in each clone.
+Use a GitHub noreply address for both Git identities.
 Run `make fmt` and `make check` before each Git commit.
+Run `python3 scripts/privacy_guard.py --staged` after staging.
 If you change `internal/postgres`, run `make test-integration`.
 The test database must support pgvector.
 If you change `web/`, run the three frontend commands.
@@ -109,6 +112,13 @@ Keep these boundaries intact. If a task needs an exception, stop and ask the coo
    Do not create a new table for this purpose without an approved migration scope.
 4. Business logic in `internal/postgres`. Put new business rules and workflow decisions in the responsible domain package outside storage.
    Keep SQL, locks, leases, and transactions in the corresponding storage package under `internal/postgres/`.
+5. Keep personal records out of this public repository.
+   Follow the [publication checks](docs/tasks/process.md#10-publication-checks) before each commit and push.
+   Use synthetic fixtures in code, prompt examples, tests, documentation, and evaluation evidence.
+   Never copy a private record into a public regression test or a tracked list of blocked terms.
+   Keep real names, handles, personal domains, identifiers, and quotations out of Git metadata and PR discussions.
+   Keep raw model input, replies, network traces, and screenshots outside Git and public CI artifacts.
+   If a check blocks a change, replace the sensitive content and check the full outgoing range again.
 
 ## 7 Tests
 

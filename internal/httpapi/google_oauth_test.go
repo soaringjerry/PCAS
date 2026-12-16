@@ -64,7 +64,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 				"scope":         "https://www.googleapis.com/auth/userinfo.email https://www.googleapis.com/auth/gmail.readonly",
 			})
 		case "/userinfo":
-			_ = json.NewEncoder(w).Encode(map[string]string{"email": "user@gmail.com"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"email": "user@gmail.example"})
 		case "/gmail/v1/users/me/messages":
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"messages": []map[string]string{{"id": "gm-101", "threadId": "th-101"}},
@@ -97,7 +97,8 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 	mgr.UserInfoURL = "https://google.test/userinfo"
 
 	ownerID := memory.NewID()
-	creds, err := LoadCredentials("test-secret-token-1234567890123456", ownerID, "")
+	const testToken = "test-secret-token-1234567890123456"
+	creds, err := LoadCredentials(testToken, ownerID, "")
 	if err != nil {
 		t.Fatalf("LoadCredentials: %v", err)
 	}
@@ -128,7 +129,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 		}
 		if auth {
-			req.Header.Set("Authorization", "Bearer test-secret-token-1234567890123456")
+			req.Header.Set("Authorization", "Bearer "+testToken)
 		}
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
@@ -204,7 +205,7 @@ func TestGoogleOAuthAndGmailSyncHTTPRoutes(t *testing.T) {
 		Status     connectors.GoogleStatusView `json:"status"`
 	}
 	_ = json.Unmarshal(sync1.Body.Bytes(), &res1)
-	if res1.Fetched != 1 || res1.Imported != 1 || res1.Duplicates != 0 || len(res1.Proposals) != 1 || res1.Status.Email != "user@gmail.com" {
+	if res1.Fetched != 1 || res1.Imported != 1 || res1.Duplicates != 0 || len(res1.Proposals) != 1 || res1.Status.Email != "user@gmail.example" {
 		t.Fatalf("unexpected sync1 response: %+v", res1)
 	}
 

@@ -1,0 +1,21 @@
+name: privacy
+on:
+  push:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+permissions:
+  contents: read
+jobs:
+  privacy:
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check outgoing commits and public metadata
+        run: python3 -I scripts/privacy_guard.py --event "$GITHUB_EVENT_PATH"
+      - name: Exercise privacy checks in disposable repositories
+        run: python3 scripts/privacy_guard_test.py

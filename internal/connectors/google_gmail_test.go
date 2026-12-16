@@ -72,7 +72,7 @@ func TestGoogleGmailOAuthPKCERefreshFetchAndDisconnect(t *testing.T) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]string{"email": "student@gmail.com"})
+			_ = json.NewEncoder(w).Encode(map[string]string{"email": "student@gmail.example"})
 
 		case r.Method == http.MethodGet && r.URL.Path == "/gmail/v1/users/me/messages":
 			if r.Header.Get("Authorization") != "Bearer ya29.refreshed-token" {
@@ -95,7 +95,7 @@ func TestGoogleGmailOAuthPKCERefreshFetchAndDisconnect(t *testing.T) {
 					"headers": []map[string]string{
 						{"name": "Subject", "value": "COMP3121 Assignment 3 — due in 6 days"},
 						{"name": "From", "value": "prof@university.edu"},
-						{"name": "To", "value": "student@gmail.com"},
+						{"name": "To", "value": "student@gmail.example"},
 						{"name": "Date", "value": "Mon, 07 Dec 2026 09:30:00 +0000"},
 					},
 					"parts": []map[string]any{
@@ -209,7 +209,7 @@ func TestGoogleGmailOAuthPKCERefreshFetchAndDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CompleteAuth failed: %v", err)
 	}
-	if gotOwner != ownerID || gotEmail != "student@gmail.com" {
+	if gotOwner != ownerID || gotEmail != "student@gmail.example" {
 		t.Fatalf("unexpected CompleteAuth result: owner=%q email=%q", gotOwner, gotEmail)
 	}
 	if _, _, err := mgr.CompleteAuth(context.Background(), state, "auth-code-123"); err != ErrGoogleInvalidState {
@@ -221,7 +221,7 @@ func TestGoogleGmailOAuthPKCERefreshFetchAndDisconnect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidAccessToken failed: %v", err)
 	}
-	if tok != "ya29.refreshed-token" || refreshCalls.Load() != 1 || acc.Email != "student@gmail.com" {
+	if tok != "ya29.refreshed-token" || refreshCalls.Load() != 1 || acc.Email != "student@gmail.example" {
 		t.Fatalf("expected refreshed token (calls=%d), got tok=%q email=%q", refreshCalls.Load(), tok, acc.Email)
 	}
 
@@ -413,7 +413,7 @@ func TestGoogleGmailPaginationPreDedupDateFallbackMultipartAndAttachments(t *tes
 	res, err := mgr.FetchGmailMessagesPaged(context.Background(), "tok", GmailFetchOptions{
 		Query:        "in:inbox",
 		MaxResults:   4,
-		AccountEmail: "student@gmail.com",
+		AccountEmail: "student@gmail.example",
 		FilterExisting: func(_ context.Context, ids []string) (map[string]bool, error) {
 			return map[string]bool{"gmail:m-old-1": true}, nil
 		},
@@ -432,7 +432,7 @@ func TestGoogleGmailPaginationPreDedupDateFallbackMultipartAndAttachments(t *tes
 	if !strings.Contains(res.Emails[0].BodyText, "First plain paragraph.") || !strings.Contains(res.Emails[0].BodyText, "Second plain paragraph.") {
 		t.Fatalf("expected both plain parts concatenated, got %q", res.Emails[0].BodyText)
 	}
-	if res.Records[0].ConversationID != "gmail-thread:t-2" || res.Records[0].EpisodeTitle != "COMP3121 Lab Notes" || res.Records[0].Branch != "student@gmail.com" {
+	if res.Records[0].ConversationID != "gmail-thread:t-2" || res.Records[0].EpisodeTitle != "COMP3121 Lab Notes" || res.Records[0].Branch != "student@gmail.example" {
 		t.Fatalf("unexpected thread metadata: %+v", res.Records[0])
 	}
 	if len(res.Attachments["gmail:m-new-2"]) != 1 || res.Attachments["gmail:m-new-2"][0].Filename != "Lab_Spec.pdf" {
@@ -482,7 +482,7 @@ func TestGoogleMultiAccountAddAndDisconnect(t *testing.T) {
 			})
 		case "/userinfo":
 			if r.Header.Get("Authorization") == "Bearer ya29.tok-1" {
-				_ = json.NewEncoder(w).Encode(map[string]string{"email": "primary@gmail.com"})
+				_ = json.NewEncoder(w).Encode(map[string]string{"email": "primary@gmail.example"})
 			} else {
 				_ = json.NewEncoder(w).Encode(map[string]string{"email": "school@edu.au"})
 			}
@@ -515,11 +515,11 @@ func TestGoogleMultiAccountAddAndDisconnect(t *testing.T) {
 		t.Fatalf("CompleteAuth 2: %v", err)
 	}
 	view, _ := mgr.Status(ownerID, redir)
-	if len(view.Accounts) != 2 || view.Email != "primary@gmail.com" || view.Accounts[1].Email != "school@edu.au" {
+	if len(view.Accounts) != 2 || view.Email != "primary@gmail.example" || view.Accounts[1].Email != "school@edu.au" {
 		t.Fatalf("expected 2 connected accounts, got %+v", view.Accounts)
 	}
 	// Disconnect primary -> secondary should promote cleanly!
-	if err := mgr.DisconnectAccount(context.Background(), ownerID, "primary@gmail.com"); err != nil {
+	if err := mgr.DisconnectAccount(context.Background(), ownerID, "primary@gmail.example"); err != nil {
 		t.Fatalf("DisconnectAccount primary: %v", err)
 	}
 	viewAfter, _ := mgr.Status(ownerID, redir)

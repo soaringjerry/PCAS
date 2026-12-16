@@ -174,8 +174,8 @@ func TestDateTidySchedulesAndDeduplicatesSameDaySiblingDeadlinesWithDifferentTit
 
 	titles := []string{
 		"CloudBike Pro 及其他产品自动续订扣款",
-		"Zoomo 备用电池租赁付款及续租",
-		"Zoomo 备用电池租赁自动续订扣款",
+		"CloudBike 备用电池租赁付款及续租",
+		"CloudBike 备用电池租赁自动续订扣款",
 	}
 	var refs []memory.Ref
 	cloudbikeID := memory.NewID()

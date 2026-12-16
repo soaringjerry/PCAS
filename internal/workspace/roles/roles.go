@@ -241,7 +241,7 @@ var coreSpecs = []coreSpec{
 			"L2 冻结快照：实体目录摘要 + 既有层级关系",
 			"L3 动态尾部：待查问题 / 待整理声明批次",
 		},
-		promptNames: []string{"memory-reader", "ontology-audit", "organize", "compare", "graph-weave", "graph-detective"},
+		promptNames: []string{"memory-reader", "ontology-audit", "organize", "compare", "graph-weave", "graph-detective", "persona-mirror"},
 	},
 	{
 		key:            "scout",

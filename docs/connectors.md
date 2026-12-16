@@ -1,6 +1,6 @@
 # PCAS Input Reference
 
-Current implementation reference. Updated 2026-12-15.
+Current implementation reference. Updated 2026-12-16.
 
 PCAS reads [Gmail and Google Calendar](#6-sign-in-with-google-gmail-oauth-20--pkce-multi-account--multi-calendar) and [X](#10-read-only-x-twitter-connector) through separate connectors.
 Other inputs include Telegram, IMAP, calendar feeds, Yufolo transcripts, IM archives, companion signals and geofences.
@@ -10,6 +10,21 @@ Each record keeps a source identity, version, text, statement time, role, parent
 Duplicate source versions do not create duplicate memory.
 Source storage and asynchronous interpretation have different progress states.
 See [Project Status](status.md) for delivered functions and remaining targets.
+
+## Input signal policy
+
+The [signal policy](../internal/connectors/signal_policy.go) assigns each source to one of four tiers.
+The [extraction service](../internal/interpretation/extraction/service.go) uses the tier and the connector to decide whether to extract statements from an individual record.
+
+| Tier | Examples | Individual statement extraction |
+|---|---|---|
+| `direct_self` | Owner messages and verified posts by the owner on X | Eligible |
+| `personal_contract` | Mail, calendar entries and direct messages from other people | Eligible except for the internal connectors `actions`, `corrections` and `memory-input` |
+| `attention_and_media` | X references (`x_reference`), incidental group chat (`group_bystander`), browsing history and passive media | Skip |
+| `sensor_telemetry` | GPS readings, geofence events and screen heartbeats | Skip |
+
+PCAS stores passive sources and telemetry and indexes available text for full-text and vector search.
+The extraction job records an empty result without a model call. Tokenization and embedding proceed independently.
 
 ## 1 Webhook Input
 
@@ -281,8 +296,13 @@ PCAS uses the reset time from X or waits 15 minutes if that time is unavailable.
 Only verified user accounts can supply owner statements from their own posts, replies, and quotes.
 PCAS keeps expanded originals in separate `x_reference` records in the same conversation.
 App timelines, reposts, bookmarks, and likes also use `x_reference`.
-PCAS indexes these records for search and skips individual extraction.
+The [input signal policy](#input-signal-policy) treats these records as passive material.
 Existing reference statements retain their attribution. These records cannot create personal tasks or ideas.
+
+The [`scout_check_x` tool](../internal/workspace/teamtools/x_scout.go) searches local records or gives a panoramic view of a stream.
+With an empty query, it selects `overview` unless the caller specifies `search`.
+The [overview](../internal/workspace/teamtools/persona_tool.go) shows counts, leading authors, topic trends and representative sources visible to the agent.
+See the [sampling limits](memory-service.md#4-current-processing-values) before interpreting the counts.
 
 Disconnecting removes the connection and retains imported records.
 Training exports exclude samples that depend on X sources or statements supported by X, including dependencies of runs.

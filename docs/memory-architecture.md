@@ -1,6 +1,6 @@
 # PCAS Memory Architecture
 
-Current memory specification. Updated 2026-12-15.
+Current memory specification. Updated 2026-12-16.
 
 The core keeps sources, interprets changes, retrieves information, and supplies current context to the team.
 Product requirements are in the [Whitepaper](whitepaper.md#3-memory-core).
@@ -14,7 +14,7 @@ Code paths and HTTP interfaces are in the [Service Reference](memory-service.md)
 | Context | Original messages, files, media, and conversation context. | Source ID and version. |
 | Structured | Entities, statements, evidence, relationships, and time. | Record ID and version. |
 | Vector | Semantic indexes of stored text. | Record reference, provider, model, and dimension. |
-| Current state | Handovers, dates, and user requirements. | Source dependencies and processing-rule version. |
+| Current state | Handovers, dates, user requirements and the Owner Persona Mirror. | Source dependencies and processing-rule version. |
 
 Keep source media and parsed representations as different objects.
 Vectors, summaries, and handovers are derived data. They must not create an independent fact store.
@@ -67,6 +67,12 @@ Parsing, chunking, extraction, indexing, and vector generation can proceed async
 Duplicate source versions do not create duplicate records.
 Unprocessed sources stay available for retrieval. Show the coverage gap.
 
+The [input signal policy](../internal/connectors/signal_policy.go) assigns each source to one of four tiers.
+Owner statements (`direct_self`) and personal communications (`personal_contract`) can supply statements for extraction.
+PCAS stores passive references and media (`attention_and_media`) and sensor readings (`sensor_telemetry`) without extracting statements from each record.
+PCAS still indexes available text for full-text and vector search.
+The [Input Reference](connectors.md#input-signal-policy) lists connector exceptions.
+
 Extraction uses surrounding conversation when necessary. Each statement and relationship has evidence.
 Keep branches and speaker roles different. Shared branch content must have duplicate control.
 Comparison selects candidates from related scopes and entities.
@@ -116,6 +122,11 @@ Scoped requirements enter through related retrieval.
 A handover includes its update time. Give priority to newer source information.
 Source content and remembered requirements do not authorize unrelated work.
 
+The [global handover](#7-current-state-and-dates) normally draws on up to 180 eligible memories.
+Pinned memories and evidence for requirements and deadlines can exceed this limit.
+When all citations remain current and permitted, the [Owner Persona Mirror](#owner-persona-mirror) supplies a [read-only L2 brief](../internal/postgres/statestore/roles_situation.go) to the Secretary and Deputy.
+Verifiable facts, explicit instructions and newer user decisions always take precedence over persona inferences.
+
 Context depth uses the cost of an error, task scope, user needs, and available time.
 The implemented light, medium, and heavy modes permit different retrieval and review budgets.
 The service records the mode, groups read, omitted content, and failed reads.
@@ -140,10 +151,16 @@ The system checks access, scope, and affected versions before applying generated
 
 ## 7 Current State and Dates
 
-Current state comprises global and project handovers, a date table, and scoped user requirements.
+Current state includes global and project handovers, a date table, scoped user requirements and the derived [Owner Persona Mirror](#owner-persona-mirror).
 It does not use the removed per-group status cards.
 Project handovers use current memory, tasks, dates, current document versions, and deputy results.
 Each handover statement has a source.
+
+To bound model input, the [global handover selector](../internal/currentstate/handover/candidates.go) uses a default limit of 180 candidates.
+[Storage](../internal/postgres/statestore/status_handover.go) reads current revisions and supporting evidence in a batch to assess trust. It excludes inferred statements.
+The selector keeps all eligible pinned memories and all eligible memories that support requirements or deadlines, even above the limit.
+The selector ranks other candidates for the remaining places. Storage records the number omitted in `omittedMemories`.
+See the [ranking rules](memory-service.md#4-current-processing-values).
 
 Affected changes invalidate the applicable view. Unchanged input does not trigger an unnecessary rewrite.
 During regeneration or failure, the previous accepted handover stays available with its update time.
@@ -157,6 +174,25 @@ Closing a date marks the applicable memory version as done, dropped, or transfer
 
 The source memory stays available. Undo restores date state when its dependencies permit restoration.
 Background date review records its decision and reason. Uncertain results keep the previous state.
+
+### Owner Persona Mirror
+
+The [persona service](../internal/workspace/persona/) derives behavioral patterns from current statements and sources.
+[Migration `076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) stores one mirror per owner with its statistics and versioned evidence references.
+
+The [vector calculation](../internal/workspace/persona/vectors.go) subtracts the mean vector for each combination of channel and modality.
+For groups with fewer than four vectors, it uses the global mean.
+Before [topic clustering](../internal/workspace/persona/clustering.go), the service separates positive, negative and neutral observations by polarity.
+The resulting dossier compares stated preferences with observed behavior. A bookmark or like alone does not establish agreement.
+
+The `memory.persona` stage uses the dossier to generate the mirror.
+Each `[E*]` citation, such as `[E2]`, identifies a specific statement or source version.
+The [validator](../internal/workspace/persona/parse.go) discards patterns and contrasts without valid evidence references.
+
+On each read, [storage](../internal/postgres/statestore/persona_store.go) checks the cited versions and access rules.
+If any cited statement or source changes, becomes restricted or leaves the current record set, PCAS withholds the mirror and its L2 brief.
+This includes superseded versions, withdrawn sources and retired statements.
+The owner can still read current statistics and [request a refresh](memory-service.md#2-http-interfaces).
 
 ## 8 Consistency and Recovery
 
@@ -265,6 +301,10 @@ It checks six kinds of patterns (`say_do_gap`, `silence_cliff`, `semantic_bridge
 The [semantic bridge check](../internal/workspace/graphintel/detective_miners_structure.go) compares statement vectors for entities more than two hops apart or in separate components.
 The [temporal check](../internal/workspace/graphintel/detective_miners_temporal.go) tests associations across independent weeks and checks for counterexamples.
 A [model review](../internal/prompts/graph-detective.txt) then checks the evidence for coincidences and counterexamples.
+
+When other behavioral patterns qualify, the Detective keeps at most one expiry candidate per scan.
+It keeps the highest-ranked expiry so other patterns can reach review.
+If only expiries qualify, the usual limit of four candidates for that pattern applies.
 
 For each [expiry](../internal/workspace/graphintel/detective_expiry.go), the Detective selects at most one specific primary entity and an optional partner.
 It excludes `area` nodes and nodes that represent the owner.

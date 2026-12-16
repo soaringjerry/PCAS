@@ -39,7 +39,7 @@ func (f *directFixture) Vision(_ context.Context, _ string, instruction string, 
 	f.texts = []string{instruction}
 	return ai.Result{Text: f.text, InputTokens: 900, OutputTokens: 30, Cost: 0.002}, f.err
 }
-func (f *directFixture) TranscribeUsage(_ context.Context, audio io.Reader, _ string) (string, *int64, error) {
+func (f *directFixture) TranscribeProviderUsage(_ context.Context, _ ai.Provider, audio io.Reader, _ string, _ bool) (string, *int64, error) {
 	f.calls++
 	f.events = append(f.events, "provider")
 	_, _ = io.Copy(io.Discard, audio)

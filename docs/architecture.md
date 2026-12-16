@@ -2,10 +2,11 @@
 
 Current architecture specification. Updated 2026-12-16.
 
-The [database migrations](../internal/postgres/migrations/) span `001`–`078`.
+The [database migrations](../internal/postgres/migrations/) span `001`–`079`.
 [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) adds storage for the Owner Persona Mirror and permits `persona` usage records.
 [Migration 078](../internal/postgres/migrations/078_integrity_foreign_keys.sql) removes orphan role profiles and situation pins.
 Foreign keys remove both types of records when the workspace owner is deleted.
+[Migration 079](../internal/postgres/migrations/079_gateway_probe_and_search_purposes.sql) adds the `probe` and `web_search` usage purposes.
 
 Phase 3.9 established domain boundaries, a unified model gateway (`internal/modelcall`) and an embedded prompt registry (`internal/prompts`).
 The PostgreSQL adapter spans 25 packages, including `kernel`. Automated tests check the boundaries.
@@ -164,6 +165,9 @@ Persisted derived data needs a responsible processing service separate from the 
 All production application model calls enter one gateway.
 This includes generation, readers, review, embeddings, vision, transcription, routing, and connection checks that invoke a model.
 Provider adapters implement transport and provider-specific parameters below that boundary.
+The [decision adapter](../internal/ai/decisions.go) sends prepared questions and returns answers and usage.
+The [gateway](../internal/modelcall/decisions.go) builds the JEV questions and ranks the answers.
+Provider packages cannot import the prompt registry.
 Evaluation tools use isolated data and accounting. List their permitted entry points explicitly.
 
 | Record group | Required information |
@@ -190,8 +194,10 @@ Daily budget read models (`budgetstore.BreakdownSinceTx`, `activitystore/activit
 Rate-limit handling sits at the provider, gateway, and worker boundary ([ratelimit.go](../internal/ai/ratelimit.go)):
 - **Proactive Codex quota headroom guard**: tracks reported 5-hour and 7-day subscription windows and pauses background worker LLM jobs when utilization reaches 85% (5h) or 92% (7d), reserving remaining headroom for interactive secretary and deputy turns.
 - **Per-provider cooldown & adaptive pacing**: records exponential HTTP 429 cooldowns honoring upstream `Retry-After` headers and paces background worker concurrency adaptively.
-- **Zero-usage `provider_rate_limited` settlement**: when an upstream provider rejects a call before consuming tokens (`429` with zero usage), the gateway settles the reservation to `0` without fabricating a phantom `model_usage` row, and the worker defers queued LLM jobs cleanly (`jobs.go` `Defer`) without burning attempt counters.
-- **Bounded connectivity probes, multi-search pool & live `web_search` tool execution**: owner-only `Registry.TestProvider` performs a minimal-token connectivity check (`POST /v1/models/pool/{id}/test`) with structured diagnostics without creating business records. [search_provider.go](../internal/ai/search_provider.go) manages multiple concurrent external web search providers (Tavily, Parallel Search, Bocha, Brave, Serper, Exa, Jina, SearXNG, custom) with an 8-second per-engine timeout, top-2 parallel fan-out with a 3.5-second hedge grace window after the first provider returns hits, URL deduplication, and sequential fallback behind SSRF guards; [search_tool.go](../internal/ai/search_tool.go) exposes them as a bounded native `web_search` tool loop inside `Registry.GenerateProvider` across OpenAI Chat (preserving verbatim assistant tool messages including Gemini `thought_signature` and DeepSeek `reasoning_content`), OpenAI Responses, and Anthropic Messages (preserving verbatim `thinking`/`tool_use` content blocks), summing multi-round token usage and recording executed `Result.Searches`.
+- For ordinary generation, a zero-token HTTP 429 response releases the reservation without a usage record. The worker can defer the job without consuming an attempt.
+- The owner can run [connectivity probes](../internal/modelcall/probes.go) for text, embeddings, decisions, transcription and search. The gateway records each attempt and its latency, including failures with zero tokens.
+- The [search gateway](../internal/modelcall/search.go) checks the daily budget before each external request. It queries two providers in parallel for up to eight seconds. After the first hit, the other provider has at most 3.5 seconds to respond. The gateway removes duplicate URLs and tries fallback providers in sequence if both initial providers return no hits.
+- The [tool loop](../internal/ai/tools.go) and team tools use the same search gateway. The [provider adapter](../internal/ai/search_provider.go) applies network restrictions and normalizes results.
 - **Secretary turn budget & safe failure diagnostics**: interactive secretary answer generation ([asker.go](../internal/workspace/secretary/asker.go)) allows up to `90s` (`ModelTimeout`, staying inside `/v1/desk/turn`'s `110s` handler budget) so thinking models running multi-round web search finish cleanly, while optional `selfcheck` remains capped at `30s` ([ask.go](../internal/workspace/secretary/ask.go)). When a turn falls back to keeping the owner's words, `CaptureDiagnostic` ([rules.go](../internal/workspace/secretary/rules.go)) emits a bounded machine-readable `errorCode` (e.g. `timeout`, `http_4xx`/`http_5xx`, `rate_limited`, `codex_*`, `provider_outcome_unknown`, `budget_exceeded`) and a safe Chinese explanation on `DeskReceipt` without leaking raw provider bodies, URLs, or credentials, rendered in the secretary thread alongside a direct `/observe?tab=usage` link.
 
 The gateway owns provider invocation, call records, and the mechanics of reservation and settlement.

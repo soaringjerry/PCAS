@@ -1,19 +1,19 @@
 package ai
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/prompts"
 )
 
 // GenerationMode specifies required capabilities, not fallback preferences.
 // Empty mode preserves the existing ordinary generation request.
 type GenerationMode struct {
-	Search bool
-	Schema json.RawMessage
+	Search         bool
+	ExternalSearch func(context.Context, string, int) ([]SearchHit, error)
+	Schema         json.RawMessage
 	// CachePrefixBytes marks the byte boundary separating the stable prefix
 	// from the per-turn dynamic tail of the user prompt. Providers that require
 	// explicit cache breakpoints (Anthropic) emit a cache_control block at this
@@ -53,8 +53,6 @@ func (r *Registry) CheckGeneration(p Provider, mode GenerationMode) error {
 			return &CapabilityError{Capability: "tools"}
 		case mode.Search:
 			return &CapabilityError{Capability: "web_search"}
-		case len(mode.Schema) > 0 && !bytes.Equal(mode.Schema, prompts.MustSchema("jev-sieve").Bytes()):
-			return &CapabilityError{Capability: "output_schema"}
 		}
 		return nil
 	}

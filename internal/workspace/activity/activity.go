@@ -15,6 +15,10 @@ import (
 // JobTitle is what a processing stage does, in the owner's words.
 func JobTitle(stage string) string {
 	switch strings.SplitN(stage, ":", 2)[0] {
+	case "probe":
+		return "连通性探针"
+	case "web_search":
+		return "外部联网搜索"
 	case "source.parse":
 		return "读取附件"
 	case "source.chunk":

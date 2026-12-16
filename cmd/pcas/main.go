@@ -209,7 +209,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	memSvc := memory.NewService(db)
 	sender := connectors.NewGoogleSenderManager("")
 	review := butler.Review{Store: db, Sender: sender}
-	apiOpts := httpapi.Options{GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

@@ -11,9 +11,11 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/ai/siwc"
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -33,6 +35,10 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s := &Server{sources: sources, retriever: retriever, auth: auth, ready: ready, logger: logger, progress: newDeskProgressHub()}
 	if len(options) > 0 {
 		s.options = options[0]
+	}
+	if models := s.options.Models; models != nil && s.options.Gateway == nil {
+		// Standalone handlers have no database. The service supplies app.Gateway.
+		s.options.Gateway = modelcall.New(models, nil, nil, nil).WithDirectCalls(models, standaloneJournal{})
 	}
 	if s.options.Google == nil {
 		s.options.Google = connectors.NewGoogleGmailManager("")
@@ -75,6 +81,15 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.ordersAndDossierRoutes(mux)
 	s.memoryPolicyRoutes(mux)
 	return mux
+}
+
+type standaloneJournal struct{}
+
+func (standaloneJournal) Begin(context.Context, modelcall.DirectRequest) (modelcall.DirectCall, error) {
+	return modelcall.DirectCall{InvocationID: memory.NewID()}, nil
+}
+func (standaloneJournal) Finish(context.Context, modelcall.DirectRequest, modelcall.DirectCall, ai.Result, error) error {
+	return nil
 }
 
 type endpoint func(http.ResponseWriter, *http.Request, memory.Scope)

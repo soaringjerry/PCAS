@@ -216,7 +216,7 @@ export function buildObserveStories({
         cacheHitPct: 0,
         durationMs: null,
         hasIssue: true,
-        diagnosticDetail: job.errorDetail || job.detail || reasonLabel(job.errorCode || '') || job.title,
+        diagnosticDetail: job.detail || job.title,
         hasDeferral: false,
         executionId: job.id,
         primaryUsageId: null,

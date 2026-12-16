@@ -370,8 +370,6 @@ type ChannelSourcePage struct {
 	Next            string              `json:"next,omitempty"`
 }
 type Job struct {
-	Stage     string `json:"stage,omitempty"`
-	ErrorCode string `json:"errorCode,omitempty"`
 	ID        string `json:"id"`
 	Title     string `json:"title"`
 	Trigger   string `json:"trigger"`

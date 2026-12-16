@@ -906,7 +906,7 @@
 }
 .obs-trace-diagnostic > div {
   min-width: 0;
-  flex: 1 1 24rem;
+  flex: 1 1 14rem;
 }
 .obs-trace-diagnostic strong {
   color: var(--red);

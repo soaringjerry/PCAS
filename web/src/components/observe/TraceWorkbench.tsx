@@ -93,7 +93,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
         </div>
       </header>
       {activeDiagnostic && (
-        <div className="obs-trace-diagnostic" role="alert">
+        <section className="obs-trace-diagnostic" aria-label="失败步骤诊断">
           <div>
             <strong>{[activeDiagnostic.stage, [activeDiagnostic.provider, activeDiagnostic.model].filter(Boolean).join('/')].filter(Boolean).join(' · ') || '执行异常'}</strong>
             <div>报错详情：{activeDiagnostic.message}</div>
@@ -110,7 +110,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
               {activeDiagnostic.callId !== tree.resolvedCallId ? '定位失败步骤' : '查看原始输出'}
             </Button>
           )}
-        </div>
+        </section>
       )}
 
       {/* Mobile 4-segment switcher: 经过 · 组装 · 依据 · 原文 */}

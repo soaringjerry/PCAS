@@ -88,13 +88,12 @@ func (s *Desk) DeskStore() secretary.TurnStore { return deskStore{s} }
 
 type deskStore struct{ store *Desk }
 
-func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.DeskTurnRequest, steps secretary.Steps) (workspace.DeskTurnResponse, error) {
+func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.DeskTurnRequest, steps secretary.Steps) (out workspace.DeskTurnResponse, err error) {
 	s := a.store
-	var out workspace.DeskTurnResponse
 	if err := kernel.RequireOwner(scope); err != nil {
 		return out, err
 	}
-	req, err := secretary.CheckRequest(req)
+	req, err = secretary.CheckRequest(req)
 	if err != nil {
 		return out, err
 	}
@@ -119,6 +118,14 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 	}
 	ctx, persistCancel := context.WithTimeout(context.WithoutCancel(ctx), persistTimeout)
 	defer persistCancel()
+	defer func() {
+		// An existing result takes priority over cancellation of a replay.
+		if err != nil && workspace.IsSuperseded(requestCtx) {
+			if _, lookupErr := s.DeskTurnByRequest(ctx, scope, req.RequestID); errors.Is(lookupErr, memory.ErrNotFound) {
+				err = workspace.ErrSuperseded
+			}
+		}
+	}()
 	hash := sha256.Sum256(kernel.JSON(req)) // The original body, before trimming, fences retries.
 	ownerPrepStarted := time.Now()
 	prepared, err := s.PrepareUseOwner(ctx, scope)
@@ -154,6 +161,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 		attachments, err = s.PrepareDeskAttachments(requestCtx, scope, req, steps.ReadAttachment)
 		timing.AddPrepare(time.Since(attachmentStarted))
 		if err != nil {
+			s.failSecretaryTicket(ctx, requestCtx, string(scope.OwnerID), req.RequestID, ticket)
 			return out, err
 		}
 	}
@@ -325,9 +333,21 @@ func (t *secretarySession) Asked(state *secretary.Asking) {
 }
 
 func (t *secretarySession) BeginWrite(ctx context.Context) error {
+	if !workspace.CommitSupersedePoint(t.secretaryAsk.requestCtx) {
+		return workspace.ErrSuperseded
+	}
 	s := t.secretaryAsk
 	s.timing.BeginWrite(t.c.Tier)
 	_, err := s.tx.Exec(ctx, "SELECT 1 FROM workspace_owners WHERE owner_id=$1 FOR UPDATE", string(s.scope.OwnerID))
+	if err == nil && workspace.HasSupersede(s.requestCtx) {
+		// Binding earlier would hold a foreign-key lock on the owner across
+		// generation and block the model journal's separate transaction.
+		for _, ref := range s.req.Attachments {
+			if err := bindDeskAttachment(ctx, s.tx, s.scope, s.req, ref); err != nil {
+				return err
+			}
+		}
+	}
 	return err
 }
 

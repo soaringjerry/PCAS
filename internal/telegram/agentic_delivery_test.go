@@ -126,17 +126,7 @@ func TestTelegramAsyncModeHandlesZeroTokenCommandWhileTurnIsInFlight(t *testing.
 		return workspace.DeskTurnResponse{ConversationID: *in.ConversationID, Turn: turn}, nil
 	}
 	p.store = ps
-	p.asyncTurns = true
-	p.turnCh = make(chan queuedTurn, 8)
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		p.runTurnWorker(ctx)
-	}()
+	enableAsync(t, p)
 
 	// Step 1: enqueue slow AI turn — step() should return immediately without blocking!
 	b.enqueue(textUpdate(30, "帮我翻查过去三个月的所有订单"))
@@ -150,9 +140,7 @@ func TestTelegramAsyncModeHandlesZeroTokenCommandWhileTurnIsInFlight(t *testing.
 	// Step 2: while slow AI turn is STILL running, send /help (0-token command) and verify instant reply!
 	b.enqueue(textUpdate(31, "/help"))
 	step(t, p)
-	if len(b.of("sendMessage")) == 0 {
-		t.Fatal("expected /help command to respond immediately while AI turn is in flight")
-	}
+	waitBotCalls(t, b, "sendMessage", 1)
 
 	// Release slow turn and verify clean shutdown with zero goroutine leaks.
 	close(release)
@@ -161,6 +149,5 @@ func TestTelegramAsyncModeHandlesZeroTokenCommandWhileTurnIsInFlight(t *testing.
 	case <-time.After(time.Second):
 		t.Fatal("slow turn did not finish after release")
 	}
-	close(p.turnCh)
-	wg.Wait()
+	waitBotCalls(t, b, "sendMessage", 2)
 }

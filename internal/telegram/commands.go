@@ -75,9 +75,11 @@ func (p *poller) handleCommand(ctx context.Context, c notify.Credentials, m *mes
 	}
 	switch cmd {
 	case "new":
-		c.TelegramConversation = requestID(botChat(c), fmt.Sprintf("new:%d", m.ID))
-		if err := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); err != nil {
-			return true, err
+		if !p.asyncTurns {
+			c.TelegramConversation = requestID(botChat(c), fmt.Sprintf("new:%d", m.ID))
+			if err := p.settings.UpdateTelegramProgress(c.TelegramToken, c.TelegramChatID, c.TelegramOffset, c.TelegramConversation); err != nil {
+				return true, err
+			}
 		}
 		_, err := p.api.sendHTMLReply(ctx, c.TelegramToken, c.TelegramChatID, m.ID,
 			"🆕 <b>已开始新对话</b>\n<i>之前的上下文不会混入接下来的交流。</i>",

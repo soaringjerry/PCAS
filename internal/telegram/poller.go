@@ -48,17 +48,6 @@ type preparedTurn struct {
 	Prefix  string
 }
 
-type queuedTurn struct {
-	creds        notify.Credentials
-	event        string
-	replyToID    int64
-	conversation string
-	text         string
-	prefix       string
-	attachments  []memory.Ref
-	coalescable  bool
-}
-
 type poller struct {
 	review         butler.Review
 	settings       notify.Settings
@@ -70,6 +59,7 @@ type poller struct {
 	retry          time.Duration
 	coalesceBursts bool
 	burstWindow    time.Duration
+	maxBurstWait   time.Duration
 	bubbleDelay    time.Duration
 	asyncTurns     bool
 	logger         *slog.Logger
@@ -77,7 +67,7 @@ type poller struct {
 	menuSynced     bool
 	failedUpdateID int64
 	failedCount    int
-	turnCh         chan queuedTurn
+	async          *asyncCoordinator
 }
 
 // Run is started only by serve. The supervisor cancels in-flight polling and
@@ -92,7 +82,8 @@ func Run(ctx context.Context, s store, models transcriber, settings notify.Setti
 		interval:       5 * time.Second,
 		retry:          3 * time.Second,
 		coalesceBursts: true,
-		burstWindow:    900 * time.Millisecond,
+		burstWindow:    2200 * time.Millisecond,
+		maxBurstWait:   5500 * time.Millisecond,
 		bubbleDelay:    220 * time.Millisecond,
 		asyncTurns:     true,
 		logger:         logger,
@@ -137,28 +128,28 @@ func (p *poller) run(ctx context.Context) {
 
 func (p *poller) start(ctx context.Context, token, chatID string) context.CancelFunc {
 	session, cancel := context.WithCancel(ctx)
-	// DeskTurn can finish an accepted turn after cancellation. A separate
-	// session owns its transient state so new credentials take effect promptly.
+	// Each credential pair owns its pending input and workers.
 	sessionPoller := *p
 	sessionPoller.state = state{}
-	go func() { defer cancel(); sessionPoller.poll(session, token, chatID) }()
-	return cancel
+	sessionPoller.async = nil
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer cancel()
+		sessionPoller.poll(session, token, chatID)
+	}()
+	return func() {
+		cancel()
+		<-done
+	}
 }
 
 func (p *poller) poll(ctx context.Context, token, chatID string) {
-	var wg sync.WaitGroup
-	if p.asyncTurns {
-		p.turnCh = make(chan queuedTurn, 16)
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			p.runTurnWorker(ctx)
-		}()
-		defer func() {
-			close(p.turnCh)
-			wg.Wait()
-		}()
-	}
+	defer func() {
+		if p.async != nil {
+			p.async.wg.Wait()
+		}
+	}()
 	for ctx.Err() == nil {
 		if err := p.step(ctx, token, chatID); err != nil {
 			if ctx.Err() != nil {
@@ -174,56 +165,6 @@ func (p *poller) poll(ctx context.Context, token, chatID string) {
 	}
 }
 
-func (p *poller) runTurnWorker(ctx context.Context) {
-	var workerState state
-	for first := range p.turnCh {
-		if ctx.Err() != nil {
-			return
-		}
-		item := first
-		// Coalesce any additional consecutive plain-text bubbles queued while
-		// the previous turn was finishing, so rapid follow-ups become one turn.
-		if item.coalescable {
-			for drained := 0; drained < 5; drained++ {
-				select {
-				case next, ok := <-p.turnCh:
-					if !ok {
-						goto runOne
-					}
-					if next.coalescable && next.conversation == item.conversation && utf8.RuneCountInString(item.text+"\n"+next.text) <= 3800 {
-						item.text = item.text + "\n" + next.text
-						item.replyToID = next.replyToID
-						item.event = fmt.Sprintf("burst:%s:%d", item.event, next.replyToID)
-					} else {
-						// Run the accumulated burst first, then process next immediately.
-						p.executeQueuedTurn(ctx, &workerState, item)
-						item = next
-						if !item.coalescable {
-							goto runOne
-						}
-					}
-				default:
-					goto runOne
-				}
-			}
-		}
-	runOne:
-		p.executeQueuedTurn(ctx, &workerState, item)
-		workerState.Pending = nil
-	}
-}
-
-func (p *poller) executeQueuedTurn(ctx context.Context, st *state, item queuedTurn) {
-	if ctx.Err() != nil {
-		return
-	}
-	if err := p.turn(ctx, item.creds, st, item.event, item.replyToID, item.conversation, item.text, item.prefix, item.attachments...); err != nil && ctx.Err() == nil {
-		if p.logger != nil {
-			p.logger.Warn("telegram async turn failed", "error", err)
-		}
-		_ = p.sayReply(ctx, item.creds, item.replyToID, "刚才处理这句话时遇到一点波动，请再发一次试试。")
-	}
-}
 func pause(ctx context.Context, d time.Duration) bool {
 	timer := time.NewTimer(d)
 	defer timer.Stop()
@@ -258,7 +199,12 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 			p.menuSynced = true
 		}
 	}
-	if err := p.pendingButler(ctx, c); err != nil && p.logger != nil {
+	if p.asyncTurns {
+		if p.async == nil {
+			p.async = newAsyncCoordinator(ctx, p)
+		}
+		p.async.checkButler(c)
+	} else if err := p.pendingButler(ctx, c); err != nil && p.logger != nil {
 		p.logger.Warn("Butler card delivery pending")
 	}
 	var updates []update
@@ -278,10 +224,17 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 		if u.ID < c.TelegramOffset {
 			continue
 		}
-		// Coalesce consecutive WeChat-style rapid plain-text bursts from the owner
-		// into a single coherent turn when burst coalescing is enabled (always on
-		// in Run), while keeping attachments, commands, and duplicate update IDs
-		// completely distinct.
+		if p.asyncTurns {
+			if err := p.async.accept(&c, u); err != nil {
+				return err
+			}
+			// The poller alone advances the offset and switches conversations.
+			if err := p.settings.UpdateTelegramProgress(token, chatID, u.ID+1, c.TelegramConversation); err != nil {
+				return err
+			}
+			continue
+		}
+		// Synchronous callers can group plain text within this poll.
 		if (p.coalesceBursts || p.burstWindow > 0) && isCoalescablePlainText(u.Message, chatID) {
 			group := []update{u}
 			combinedLen := utf8.RuneCountInString(strings.TrimSpace(u.Message.Text))
@@ -304,39 +257,6 @@ func (p *poller) step(ctx context.Context, token, chatID string) error {
 				group = append(group, next)
 				combinedLen += 1 + nextLen
 				i++
-			}
-			if p.burstWindow > 0 && i == len(updates)-1 && len(group) < 6 {
-				deadline := time.Now().Add(p.burstWindow)
-				for len(group) < 6 && time.Now().Before(deadline) && ctx.Err() == nil {
-					if !pause(ctx, min(350*time.Millisecond, time.Until(deadline))) {
-						return ctx.Err()
-					}
-					var more []update
-					peekErr := p.api.call(ctx, token, "getUpdates", map[string]any{
-						"offset":          group[len(group)-1].ID + 1,
-						"timeout":         0,
-						"limit":           10,
-						"allowed_updates": []string{"message", "callback_query"},
-					}, &more)
-					if peekErr != nil || len(more) == 0 {
-						break
-					}
-					sort.SliceStable(more, func(a, b int) bool { return more[a].ID < more[b].ID })
-					for _, mu := range more {
-						if mu.ID <= group[len(group)-1].ID {
-							continue
-						}
-						if isCoalescablePlainText(mu.Message, chatID) && len(group) < 6 {
-							nextLen := utf8.RuneCountInString(strings.TrimSpace(mu.Message.Text))
-							if combinedLen+1+nextLen <= 3800 {
-								group = append(group, mu)
-								combinedLen += 1 + nextLen
-								continue
-							}
-						}
-						updates = append(updates, mu)
-					}
-				}
 			}
 			if len(group) > 1 {
 				last := group[len(group)-1]
@@ -513,31 +433,19 @@ func (p *poller) handleBurst(ctx context.Context, c notify.Credentials, st *stat
 	}
 	first, last := group[0].Message, group[len(group)-1].Message
 	event := fmt.Sprintf("burst:%d-%d", first.ID, last.ID)
-	return p.dispatchTurn(ctx, c, st, event, last.ID, c.TelegramConversation, strings.Join(parts, "\n"), "", true)
-}
-
-func (p *poller) dispatchTurn(ctx context.Context, c notify.Credentials, st *state, event string, replyToID int64, conversation, text, prefix string, coalescable bool, attachments ...memory.Ref) error {
-	if p.asyncTurns && p.turnCh != nil {
-		select {
-		case p.turnCh <- queuedTurn{
-			creds:        c,
-			event:        event,
-			replyToID:    replyToID,
-			conversation: conversation,
-			text:         text,
-			prefix:       prefix,
-			attachments:  attachments,
-			coalescable:  coalescable,
-		}:
-			return nil
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-	return p.turn(ctx, c, st, event, replyToID, conversation, text, prefix, attachments...)
+	return p.turn(ctx, ctx, st, queuedTurn{creds: c, event: event, replyToID: last.ID, text: strings.Join(parts, "\n")})
 }
 
 func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u update) error {
+	var item queuedTurn
+	if err := p.prepareUpdate(ctx, c, st, u, &item); err != nil || item.event == "" {
+		return err
+	}
+	return p.turn(ctx, ctx, st, item)
+}
+
+// prepareUpdate handles immediate actions and returns any input that needs a secretary turn.
+func (p *poller) prepareUpdate(ctx context.Context, c notify.Credentials, st *state, u update, item *queuedTurn) error {
 	if u.Callback != nil {
 		q := u.Callback
 		if !authorized(q.Message, c.TelegramChatID) || strconv.FormatInt(q.From.ID, 10) != c.TelegramChatID {
@@ -549,7 +457,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		if handled, err := p.handleActionCallback(ctx, c, q); handled {
 			return err
 		}
-		return p.callback(ctx, c, st, q)
+		return p.callback(ctx, c, q, item)
 	}
 	m := u.Message
 	if !authorized(m, c.TelegramChatID) {
@@ -594,7 +502,8 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 		f = &m.Photo[len(m.Photo)-1]
 	}
 	if st.Pending != nil && st.Pending.Request.RequestID == requestID(botChat(c), event) {
-		return p.turn(ctx, c, st, event, m.ID, c.TelegramConversation, st.Pending.Request.Text, st.Pending.Prefix, st.Pending.Request.Attachments...)
+		*item = messageTurn(c, m.ID, st.Pending.Request.Text, st.Pending.Prefix, st.Pending.Request.Attachments)
+		return nil
 	}
 	if f != nil {
 		data, path, err := p.api.download(ctx, c.TelegramToken, *f)
@@ -609,15 +518,7 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 			name = filepath.Base(path)
 		}
 		if audio {
-			var transcript string
-			if p.models == nil {
-				err = memory.ErrUnavailable
-			} else {
-				stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
-				asrCtx := ai.WithTranscriptionHint(ctx, p.recentVoiceHint(ctx, c.TelegramConversation))
-				transcript, err = p.models.TranscribeVoice(asrCtx, p.scope, bytes.NewReader(data), name, float64(f.Duration))
-				stopTyping()
-			}
+			transcript, err := p.prepareVoice(ctx, c, data, name, f.Duration)
 			if err == nil {
 				text = strings.TrimSpace(transcript)
 				prefix = "🎤 听到：" + text
@@ -642,12 +543,10 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 			}
 		} else {
 			if m.Document != nil {
-				lowerName := strings.ToLower(name)
-				lowerMIME := strings.ToLower(f.MIME)
-				if strings.HasSuffix(lowerName, ".ics") || strings.Contains(lowerMIME, "text/calendar") {
+				switch documentImport(name, f.MIME) {
+				case "ics":
 					return p.handleICSDocument(ctx, c, m.ID, data, name)
-				}
-				if strings.HasSuffix(lowerName, ".eml") || strings.Contains(lowerMIME, "message/rfc822") {
+				case "eml":
 					return p.handleEMLDocument(ctx, c, m.ID, data, name)
 				}
 			}
@@ -666,7 +565,8 @@ func (p *poller) handle(ctx context.Context, c notify.Credentials, st *state, u 
 	if text == "" && len(attachments) == 0 {
 		return nil
 	}
-	return p.dispatchTurn(ctx, c, st, event, m.ID, c.TelegramConversation, text, prefix, isCoalescablePlainText(m, c.TelegramChatID), attachments...)
+	*item = messageTurn(c, m.ID, text, prefix, attachments)
+	return nil
 }
 
 func (p *poller) ingest(ctx context.Context, c notify.Credentials, m *message, f file, data []byte, name string) error {
@@ -685,7 +585,11 @@ func (p *poller) saveAttachment(ctx context.Context, c notify.Credentials, m *me
 	return result, err
 }
 
-func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, event string, replyToID int64, conversation, text, prefix string, attachments ...memory.Ref) error {
+// Only generation observes a soft interrupt. Lookups, progress cleanup and
+// delivery still use the credential session's lifetime.
+func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTurn) error {
+	c, event, replyToID := item.creds, item.event, item.replyToID
+	text, prefix := item.text, item.prefix
 	saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 	if lookupErr == nil {
 		return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
@@ -693,7 +597,7 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 	if !errors.Is(lookupErr, memory.ErrNotFound) {
 		return lookupErr
 	}
-	request := workspace.DeskTurnRequest{RequestID: requestID(botChat(c), event), ConversationID: &conversation, Text: text, Attachments: attachments}
+	request := workspace.DeskTurnRequest{RequestID: requestID(botChat(c), event), ConversationID: &c.TelegramConversation, Text: text, Attachments: item.attachments}
 	if st.Pending != nil && st.Pending.Request.RequestID == request.RequestID {
 		request, prefix = st.Pending.Request, st.Pending.Prefix
 		text = request.Text
@@ -702,42 +606,38 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		return p.sayReply(ctx, c, replyToID, "这句话超过 4000 字，请分成几句发给我。")
 	}
 	st.Pending = &preparedTurn{Request: request, Prefix: prefix}
-	stopTyping := p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
+	stopTyping := func() {}
+	if !p.asyncTurns {
+		stopTyping = p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
+	}
 
 	var progressMu sync.Mutex
 	var progressMsgID int64
+	var finished bool
 	var lastProgressAt time.Time
 	var lastProgressText string
 
-	turnCtx := modelcall.WithProgress(ctx, func(ev ai.ToolProgress) {
+	turnCtx := modelcall.WithProgress(generation, func(ev ai.ToolProgress) {
 		status := teamtools.FormatProgressStatus(ev)
 		if status == "" {
 			return
 		}
 		progressMu.Lock()
+		defer progressMu.Unlock()
 		msgID := progressMsgID
 		now := time.Now()
-		if status == lastProgressText {
-			progressMu.Unlock()
-			return
-		}
-		if msgID != 0 && now.Sub(lastProgressAt) < 1500*time.Millisecond {
-			progressMu.Unlock()
+		if finished || generation.Err() != nil || status == lastProgressText || (msgID != 0 && now.Sub(lastProgressAt) < 1500*time.Millisecond) {
 			return
 		}
 		lastProgressAt = now
 		lastProgressText = status
-		progressMu.Unlock()
 
+		// Finish an already submitted send so cleanup can delete its message.
 		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		if msgID == 0 {
 			if id, sendErr := p.api.sendReply(sendCtx, c.TelegramToken, c.TelegramChatID, replyToID, status, nil); sendErr == nil && id > 0 {
-				progressMu.Lock()
-				if progressMsgID == 0 {
-					progressMsgID = id
-				}
-				progressMu.Unlock()
+				progressMsgID = id
 			}
 		} else {
 			_ = p.api.editMessage(sendCtx, c.TelegramToken, c.TelegramChatID, msgID, status, "", nil)
@@ -746,8 +646,8 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 
 	clearProgress := func() {
 		progressMu.Lock()
+		finished = true
 		msgID := progressMsgID
-		progressMsgID = 0
 		progressMu.Unlock()
 		if msgID > 0 {
 			delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
@@ -756,19 +656,19 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 		}
 	}
 
+	defer clearProgress()
+	if workspace.IsSuperseded(generation) {
+		stopTyping()
+		return workspace.ErrSuperseded
+	}
 	out, err := p.store.DeskTurn(turnCtx, p.scope, request)
 	stopTyping()
-	if err != nil {
-		clearProgress()
-	}
 	if errors.Is(err, memory.ErrConflict) {
 		// Another accepted turn may have committed between lookup and execution.
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
-			deliverErr := p.deliver(ctx, c, savedID, replyToID, saved, prefix)
-			clearProgress()
-			return deliverErr
+			return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
 			return lookupErr
@@ -777,17 +677,20 @@ func (p *poller) turn(ctx context.Context, c notify.Credentials, st *state, even
 	if err != nil {
 		return err
 	}
-	deliverErr := p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
-	clearProgress()
-	return deliverErr
+	return p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
 }
 
 func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {
-	if strings.HasPrefix(prefix, "🎤 听到：") {
+	if strings.HasPrefix(prefix, "🎤 听到：") && !p.asyncTurns {
 		prefix = "🎤 听到：" + out.Turn.Text
 	}
-	if out.Turn.Text == "" {
-		prefix = ""
+	// A merged reply quotes only voice transcripts. Never echo a transcript
+	// removed from a saved turn.
+	for _, line := range strings.Split(strings.TrimPrefix(prefix, "🎤 听到："), "\n") {
+		if out.Turn.Text == "" || !strings.Contains(out.Turn.Text, line) {
+			prefix = ""
+			break
+		}
 	}
 	chunks, rows := formatChunks(out.Turn, prefix, out.State.Settings.Timezone)
 	id, err := p.api.sendHTMLChunksPaced(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows, p.bubbleDelay)
@@ -797,7 +700,7 @@ func (p *poller) deliver(ctx context.Context, c notify.Credentials, request stri
 	return p.settings.RecordTelegramReceipt(c.TelegramToken, c.TelegramChatID, c.TelegramBotID, notify.TelegramReceipt{MessageID: id, RequestID: request, ConversationID: out.ConversationID, TurnID: out.Turn.ID})
 }
 
-func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, q *callback) error {
+func (p *poller) callback(ctx context.Context, c notify.Credentials, q *callback, item *queuedTurn) error {
 	var binding *notify.TelegramReceipt
 	for i := range c.TelegramReceipts {
 		r := &c.TelegramReceipts[i]
@@ -891,7 +794,8 @@ func (p *poller) callback(ctx context.Context, c notify.Credentials, st *state, 
 			return err
 		}
 		_ = p.api.editReplyMarkup(ctx, c.TelegramToken, c.TelegramChatID, q.Message.ID, nil)
-		return p.turn(ctx, c, st, "answer:"+turn.ID, q.Message.ID, binding.ConversationID, turn.Ask.Options[index], "")
+		*item = queuedTurn{creds: c, event: "answer:" + turn.ID, replyToID: q.Message.ID, text: turn.Ask.Options[index]}
+		return nil
 	}
 	return p.api.answer(ctx, c.TelegramToken, q.ID, "这个按钮已失效。")
 }

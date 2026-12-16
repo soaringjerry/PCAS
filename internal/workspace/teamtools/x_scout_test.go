@@ -40,8 +40,11 @@ type xScoutTransport struct{ calls int }
 func (tr *xScoutTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	tr.calls++
 	body := `{"data":{"id":"7","username":"alice"}}`
-	if r.URL.Path == "/2/users/7/liked_tweets" {
+	switch r.URL.Path {
+	case "/2/users/7/liked_tweets":
 		body = `{"data":[{"id":"5","author_id":"9","text":"hidden content"}]}`
+	case "/2/users":
+		body = `{"data":[{"id":"9","username":"bob","name":"Bob"}]}`
 	}
 	return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
 }
@@ -67,7 +70,7 @@ func TestScoutXLiveSyncNeverReturnsUnfilteredPosts(t *testing.T) {
 	st := &xRestrictedStore{}
 	sess := NewSession(SessionConfig{Scope: scope, Deps: Dependencies{Store: st, X: m}})
 	out, trace := sess.Execute(t.Context(), ai.ToolCall{Name: "scout_check_x", Arguments: json.RawMessage(`{"type":"likes","sync_now":true}`)})
-	if tr.calls != 2 || len(st.ingested) != 1 || st.ingested[0].Role != "x_reference" || trace.Count != 0 || strings.Contains(out, "hidden content") {
+	if tr.calls != 3 || len(st.ingested) != 1 || st.ingested[0].Role != "x_reference" || trace.Count != 0 || strings.Contains(out, "hidden content") {
 		t.Fatal(trace, out, tr.calls)
 	}
 }

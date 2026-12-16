@@ -253,7 +253,7 @@ func (s Service) run(ctx context.Context, owner memory.ID, job *worker.Job) erro
 			Instructions: instructions, Schema: prompts.MustSchema("persona-mirror"), ModeFallback: true,
 			ContextBuilderVersion: "persona-mirror-v2", Prompt: record, ModelInput: d.PromptJSON, Refs: refs,
 			Policy: modelcall.InteractivePolicy{
-				Kind: "ontology", Token: string(memory.NewID()), Origin: now.UTC().Format(time.RFC3339Nano), AgentID: "archivist",
+				Kind: "owner_action", Token: string(memory.NewID()), Origin: now.UTC().Format(time.RFC3339Nano), AgentID: "archivist",
 				Usage: modelcall.Usage{Purpose: "persona", Tier: "light", MemoryRefs: refs},
 			},
 		}

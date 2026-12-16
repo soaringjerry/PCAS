@@ -499,7 +499,10 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	if r.shouldUseToolLoop(p, mode) {
 		return r.generateWithTools(ctx, p, system, prompt, mode)
 	}
-	if p.Protocol == DecisionProtocol || (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
+	if p.Protocol == DecisionProtocol {
+		return Result{}, memory.ErrUnavailable
+	}
+	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
 		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
 	}
 	defer measureInvocation(ctx, &outcome)()
@@ -585,8 +588,7 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	}
 	defer measureInvocation(ctx, &outcome)()
 	if p.Protocol == DecisionProtocol {
-		result, _, err := r.decide(ctx, p, prompt)
-		return result, err
+		return Result{}, memory.ErrUnavailable
 	}
 	if p.Protocol == "siwc" {
 		var result siwc.Result

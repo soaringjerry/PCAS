@@ -27,7 +27,7 @@ func (f fakeDirectProviders) EmbedProviderUsage(context.Context, ai.Provider, []
 func (f fakeDirectProviders) Vision(context.Context, string, string, ai.Image) (ai.Result, error) {
 	return ai.Result{}, nil
 }
-func (f fakeDirectProviders) TranscribeUsage(context.Context, io.Reader, string) (string, *int64, error) {
+func (f fakeDirectProviders) TranscribeProviderUsage(context.Context, ai.Provider, io.Reader, string, bool) (string, *int64, error) {
 	return "", nil, nil
 }
 

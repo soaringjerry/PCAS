@@ -18,13 +18,13 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`078`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`079`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
 | Commands and reversible undo | [Item commands](../internal/workspace/itemcommand/) and [Workspace commands](../internal/workspace/command/). |
 | Background queue coordination | [Worker](../internal/worker/worker.go). |
-| Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, dynamic multi-turn tool loop, multi-search pool, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-turn tool loop](../internal/ai/tools.go) (`tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search tool loop](../internal/ai/search_tool.go). |
+| Unified model gateway, prompt registry, rate-limit governor, OpenRouter/ASR adapters, dynamic multi-turn tool loop, multi-search pool, and auto-router | [Gateway](../internal/modelcall/gateway.go), [Prompt registry](../internal/prompts/registry.go), [Call store](../internal/postgres/callstore/), [Multi-turn tool loop](../internal/ai/tools.go) (`tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`), [Multi-model router](../internal/ai/router.go), [OpenRouter Hub](../internal/ai/openrouter.go), [Audio transcription](../internal/ai/transcription.go), [Rate-limit governor](../internal/ai/ratelimit.go), [Multi-search pool](../internal/ai/search_provider.go), and [External search gateway](../internal/modelcall/search.go). |
 | Date closure, date review, effort, and topic projects | [Date review](../internal/currentstate/datereview/), [Effort](../internal/workspace/effort/), and [Topic projects](../internal/workspace/topicproject/). |
 | Multimodal connectors and Telegram Super-Bot | [Connectors](../internal/connectors/), [Google OAuth/Gmail](../internal/connectors/google_gmail.go), [Telegram Super-Bot](../internal/telegram/commands.go), and [Telegram HTML/Markdown Formatter](../internal/telegram/tghtml/tghtml.go). |
 
@@ -77,6 +77,9 @@ The input manifest records missing source coverage and upstream causal informati
 The current adapter uses the job as its local root. It does not reconstruct the upstream event chain.
 
 `model_usage` remains authoritative for recorded tokens, estimated costs, and duration (including `purpose = 'specialist'` for synchronous specialist sub-agent consultations via migration `072_specialist_usage_purpose.sql`).
+The gateway uses `callstore.DirectCalls` for owner connectivity tests (`probe`) and external tool searches (`web_search`).
+Each provider attempt has a call record, a usage record and a duration, even when the provider reports no tokens.
+Search providers have no configured query price. The gateway marks the zero cost as an estimate and blocks searches when the daily budget is exhausted.
 `background_usage` remains the budget reservation and settlement record.
 Do not add its totals to usage spending.
 Join usage by owner and usage identity. A missing usage row does not mean zero cost.
@@ -102,7 +105,7 @@ The queue uses its existing backoff. Repeating a call within the same active lea
 
 Unknown calls retain their estimated budget reservations with accounting state `held`.
 Partial usage is recorded separately. It does not establish complete actual spending.
-When a provider rejects a request with HTTP 429 and zero token usage (`provider_rate_limited`), the gateway settles the reservation to `0` without fabricating a `model_usage` row, triggers per-provider cooldown (`ratelimit.go`), and allows the worker to defer queued LLM jobs cleanly without exhausting attempts.
+When a provider rejects a generation job with HTTP 429 and zero token usage (`provider_rate_limited`), the gateway settles the reservation to `0` without fabricating a `model_usage` row, triggers per-provider cooldown (`ratelimit.go`), and allows the worker to defer queued LLM jobs cleanly without exhausting attempts.
 
 After the attempt limit, the job returns `provider_recovery_exhausted` and pauses.
 If a budget cannot cover recovery, it returns `provider_recovery_budget_exhausted` and pauses.
@@ -131,6 +134,7 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/activity/day` | Read one local day (or one DST-safe elapsed hour `?hour=N`) of owner activity, per-hour `hourly` rollups, cost, reasons, and explicit gaps. |
 | `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
 | `GET`, `PUT /v1/models/decision` | Read or replace the owner's [JEV settings](#openrouter-decisions). Responses omit credentials. |
+| `POST /v1/models/transcription/test` | Test the selected transcription provider with 0.5 seconds of synthetic silence. Only the owner can run this test. |
 | `POST /v1/models/decision/test` | Test the saved decision model with a synthetic invoice. Return latency, resolved model, choice and probabilities. Only the owner can run this test. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
 | `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `reason` notes and `errorDetail`), and error details (`068_model_call_payloads.sql`). |

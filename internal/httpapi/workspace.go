@@ -43,6 +43,7 @@ type Options struct {
 	Editor       memory.Editor
 	Activity     memory.Activity
 	Models       *ai.Registry
+	Gateway      *modelcall.Gateway
 	WebDir       string
 	PublicURL    string
 }

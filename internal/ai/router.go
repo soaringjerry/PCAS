@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -991,7 +990,10 @@ type ProviderTestResult struct {
 	Error        string `json:"error,omitempty"`
 }
 
-func formatProviderTestError(err error) string {
+func FormatProviderTestError(err error) string {
+	if errors.Is(err, errOpenRouterGuardrail) {
+		return "被 OpenRouter 隐私/ZDR 护栏拦截（HTTP 404），请前往 OpenRouter Guardrails 放行该模型，或改用支持 ZDR 的模型（如 qwen/qwen3-asr-1.7b）"
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return "连接超时（超过 20 秒未响应），请检查接口地址或网络连通性"
 	}
@@ -1003,6 +1005,8 @@ func formatProviderTestError(err error) string {
 		switch {
 		case pe.HTTPStatus == 401:
 			return "鉴权失败（HTTP 401），请检查 API Key 是否正确"
+		case pe.HTTPStatus == 402:
+			return "账户余额不足（HTTP 402），请先为 OpenRouter 或供应商账户充值"
 		case pe.HTTPStatus == 403:
 			return "访问被拒绝（HTTP 403），请检查密钥权限、余额或网络地域限制"
 		case pe.HTTPStatus == 404:
@@ -1023,49 +1027,4 @@ func formatProviderTestError(err error) string {
 		return "该模型当前不可用，请检查配置或账号登录状态"
 	}
 	return "连接失败，请检查接口地址、网络连通性与协议类型"
-}
-
-// TestProvider runs a minimal live generation probe against a configured provider.
-func (r *Registry) TestProvider(ctx context.Context, id string) (ProviderTestResult, error) {
-	if r == nil {
-		return ProviderTestResult{}, memory.ErrUnavailable
-	}
-	id = strings.TrimSpace(id)
-	if id == "" {
-		return ProviderTestResult{}, memory.ErrInvalid
-	}
-	p, ok := r.Get(id)
-	if !ok {
-		return ProviderTestResult{}, memory.ErrNotFound
-	}
-	out := ProviderTestResult{
-		ProviderID:   p.ID,
-		ProviderName: p.Name,
-		Model:        p.Model,
-		Protocol:     p.Protocol,
-	}
-	if !r.providerAvailable(p) {
-		out.Error = "该模型尚未配置可用密钥或登录状态"
-		return out, nil
-	}
-	probe := p
-	if probe.Protocol != "codex" && probe.Protocol != "siwc" && (probe.MaxOutput == 0 || probe.MaxOutput > 64) {
-		probe.MaxOutput = 64
-	}
-	testCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-	defer cancel()
-	start := time.Now()
-	res, err := r.GenerateProvider(testCtx, probe, "Connectivity check. Reply briefly.", "Reply with OK.")
-	out.LatencyMS = time.Since(start).Milliseconds()
-	if err != nil {
-		out.Error = formatProviderTestError(err)
-		return out, nil
-	}
-	preview := strings.TrimSpace(res.Text)
-	if runes := []rune(preview); len(runes) > 80 {
-		preview = string(runes[:80]) + "…"
-	}
-	out.OK = true
-	out.ReplyPreview = preview
-	return out, nil
 }

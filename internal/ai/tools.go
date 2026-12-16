@@ -196,12 +196,12 @@ func cleanProgressPreamble(text string) string {
 }
 
 type toolLoopRuntime struct {
-	registry   *Registry
-	defs       []ToolDef
-	execute    ToolExecutor
-	onProgress ToolProgressFunc
-	maxRounds  int
-	loopStart  time.Time
+	externalSearch func(context.Context, string, int) ([]SearchHit, error)
+	defs           []ToolDef
+	execute        ToolExecutor
+	onProgress     ToolProgressFunc
+	maxRounds      int
+	loopStart      time.Time
 
 	mu              sync.Mutex
 	searches        []string
@@ -237,14 +237,14 @@ func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 		maxRounds = HardMaxToolRounds
 	}
 	return &toolLoopRuntime{
-		registry:     r,
-		defs:         defs,
-		execute:      mode.Execute,
-		onProgress:   mode.OnProgress,
-		maxRounds:    maxRounds,
-		loopStart:    time.Now(),
-		seenQueries:  map[string]bool{},
-		seenCallKeys: map[string]bool{},
+		externalSearch: mode.ExternalSearch,
+		defs:           defs,
+		execute:        mode.Execute,
+		onProgress:     mode.OnProgress,
+		maxRounds:      maxRounds,
+		loopStart:      time.Now(),
+		seenQueries:    map[string]bool{},
+		seenCallKeys:   map[string]bool{},
 	}
 }
 
@@ -442,19 +442,8 @@ func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output st
 		}
 	}()
 	runBuiltinSearch := func() (string, ToolTrace) {
-		q := parseWebSearchQuery(call.Arguments, "")
-		rt.mu.Lock()
-		searches := append([]string{}, rt.searches...)
-		seen := make(map[string]bool, len(rt.seenQueries))
-		for k, v := range rt.seenQueries {
-			seen[k] = v
-		}
-		rt.mu.Unlock()
-		out := rt.registry.executeWebSearchTool(ctx, call.Name, q, &searches, seen)
-		rt.mu.Lock()
-		rt.searches = searches
-		rt.seenQueries = seen
-		rt.mu.Unlock()
+		q := parseWebSearchQuery(call.Arguments)
+		out := rt.executeWebSearchTool(ctx, q)
 		return out, ToolTrace{Role: "scout", Tool: webSearchToolName, Query: q, Summary: "联网检索", Count: 1}
 	}
 	if call.Name == webSearchToolName && rt.execute == nil {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,10 +22,12 @@ const Stage = "source.extract"
 // Input is what storage reads for the model input of one source.
 type Input struct {
 	// Project is the project of the source, or empty.
-	Project    string
-	Timezone   string
-	Adjacent   []map[string]any
-	Conditions []map[string]string
+	Project       string
+	Timezone      string
+	Adjacent      []map[string]any
+	Conditions    []map[string]string
+	Associative   []map[string]any
+	KnownEntities []string
 }
 
 // Result is the read answer for one source text.
@@ -158,7 +161,19 @@ func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 	if err != nil {
 		return err
 	}
-	modelInput, err := json.Marshal(map[string]any{"source_project_id": input.Project, "source": source.Source.Text, "source_context": source.Context, "expressed_at": ExpressedAt(source), "timezone": input.Timezone, "adjacent_messages": input.Adjacent, "pending_conditions": input.Conditions})
+	payload := map[string]any{
+		"source_project_id":  input.Project,
+		"source":             source.Source.Text,
+		"source_context":     source.Context,
+		"expressed_at":       ExpressedAt(source),
+		"timezone":           input.Timezone,
+		"adjacent_messages":  input.Adjacent,
+		"pending_conditions": input.Conditions,
+	}
+	if len(input.Associative) > 0 {
+		payload["associative_context"] = input.Associative
+	}
+	modelInput, err := json.Marshal(payload)
 	if err != nil {
 		return err
 	}
@@ -166,6 +181,11 @@ func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 	for _, message := range input.Adjacent {
 		if text, ok := message["text"].(string); ok {
 			mentionText += "\n" + text
+		}
+	}
+	for _, name := range input.KnownEntities {
+		if name := strings.TrimSpace(name); name != "" {
+			mentionText += "\n" + name
 		}
 	}
 	record, err := json.Marshal(map[string]any{"rawPrompt": string(modelInput)})
@@ -200,6 +220,7 @@ func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 		// Only a call that costs nothing is made again without the owner.
 		return &worker.JobError{Code: "model_output_invalid", Retry: s.Store.Unpaid(instructions.Text() + string(modelInput))}
 	}
+	output.Items = slices.DeleteFunc(output.Items, unresolvedMemory)
 	return s.Store.Apply(ctx, job, Result{Source: source, Project: paidScope.ProjectID, Output: output, MentionText: mentionText, Location: location})
 }
 
@@ -237,5 +258,21 @@ func (s Service) conversation(ctx context.Context, job worker.Job, conversation 
 			return &worker.JobError{Code: "model_output_invalid", Retry: s.Store.Unpaid(instructions.Text() + prompt)}
 		}
 	}
+	output.Items = slices.DeleteFunc(output.Items, func(i ConversationItem) bool { return unresolvedMemory(i.Item) })
 	return work.Apply(ctx, output)
+}
+
+// Match only explicit missing referents. A tentative date or a quotation
+// does not by itself make an otherwise self-contained statement unusable.
+func unresolvedMemory(item Item) bool {
+	if item.Kind != "memory" {
+		return false
+	}
+	text := strings.Join(strings.Fields(item.Text), "")
+	for _, placeholder := range []string{"具体服务或商家未明确", "具体商家未明确", "具体服务未明确", "扣款方未明确", "收款方未明确", "具体对象未明确", "指代对象未明确"} {
+		if strings.Contains(text, placeholder) {
+			return true
+		}
+	}
+	return false
 }

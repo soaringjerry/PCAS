@@ -21,6 +21,7 @@ type ObservationRecord struct {
 	Polarity                     Polarity
 	Pinned                       bool // Only explicitly pinned rules bypass the recurrence filter.
 	Title, Text, AuthorOrPeer    string
+	ownerAccount                 string // Synced X account, never evidence of post authorship.
 	Entities                     []EntityTag
 	At                           time.Time
 	ConversationID               string
@@ -74,7 +75,7 @@ func channel(r *ObservationRecord) string {
 	switch r.Connector {
 	case "x":
 		return "x"
-	case "gmail", "mail":
+	case "gmail", "mail", "email", "imap", "email_imap", "email-import", "gmail-attachment":
 		return "mail"
 	case "desk", "telegram", "wechat", "chat", "archive-records", "archive", "capture", "yufolo-im", "desk-incomplete":
 		return "chat"
@@ -103,7 +104,18 @@ func clip(s string, n int) string {
 }
 
 func excerpt(r *ObservationRecord, n int) string {
-	return clip(cmp.Or(strings.TrimSpace(r.Text), strings.TrimSpace(r.Title)), n)
+	if r.Connector != "x" {
+		return clip(cmp.Or(strings.TrimSpace(r.Text), strings.TrimSpace(r.Title)), n)
+	}
+	body := observationText(r)
+	author := r.AuthorOrPeer
+	if r.ownerAccount == "" {
+		author = cmp.Or(xBylineAuthor(r), author)
+	}
+	if author != "" {
+		body = author + ": " + body
+	}
+	return clip(body, n)
 }
 
 func ratio(a, b int) float64 {

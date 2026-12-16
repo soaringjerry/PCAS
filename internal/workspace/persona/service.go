@@ -21,7 +21,7 @@ const (
 	HourlyCalls            = 2
 	InteractiveHourlyCalls = 6
 	MinimumInterval        = 6 * time.Hour
-	RuleVersion            = 1
+	RuleVersion            = 2
 )
 
 var (
@@ -276,7 +276,7 @@ func (s Service) run(ctx context.Context, owner memory.ID, job *worker.Job) erro
 			OwnerID: owner, ExecutionID: id, RootExecutionID: id,
 			Function: "persona", Stage: "answer", ProviderID: "auto",
 			Instructions: instructions, Schema: prompts.MustSchema("persona-mirror"), ModeFallback: true,
-			ContextBuilderVersion: "persona-mirror-v1", Prompt: record, ModelInput: d.PromptJSON, Refs: refs,
+			ContextBuilderVersion: "persona-mirror-v2", Prompt: record, ModelInput: d.PromptJSON, Refs: refs,
 			Policy: modelcall.InteractivePolicy{
 				Kind: "ontology", Token: string(memory.NewID()), Origin: now.UTC().Format(time.RFC3339Nano), AgentID: "archivist",
 				Usage: modelcall.Usage{Purpose: "persona", Tier: "light", MemoryRefs: refs},

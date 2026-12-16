@@ -14,12 +14,12 @@ func TestInvestmentAcrossAttitudesAndStalledIntentions(t *testing.T) {
 	now := time.Date(2026, 12, 15, 12, 0, 0, 0, time.UTC)
 	past := now.AddDate(0, 0, -15)
 	rs := []ObservationRecord{
-		{Text: "I hate pottery", Nature: "preference", Connector: "desk", SignalTier: "direct_self", At: past},
-		{Text: "pottery", Connector: "x", SubKind: "bookmark", SpeakerRole: "x_reference", At: now},
-		{Text: "pottery", Connector: "x", SubKind: "like", SpeakerRole: "x_reference", At: past},
-		{Text: "pottery", Connector: "gmail", SubKind: "receipt", At: past},
-		{Text: "pottery", Connector: "wechat", ConversationTurns: 8, ConversationID: "chat", At: now},
-		{Text: "pottery", Connector: "wechat", ConversationTurns: 12, ConversationID: "chat", At: now},
+		{Text: "I hate ceramics", Nature: "preference", Connector: "desk", SignalTier: "direct_self", At: past},
+		{Text: "ceramics", Connector: "x", SubKind: "bookmark", SpeakerRole: "x_reference", At: now},
+		{Text: "ceramics", Connector: "x", SubKind: "like", SpeakerRole: "x_reference", At: past},
+		{Text: "ceramics", Connector: "gmail", SubKind: "receipt", At: past},
+		{Text: "ceramics", Connector: "wechat", ConversationTurns: 8, ConversationID: "chat", At: now},
+		{Text: "ceramics", Connector: "wechat", ConversationTurns: 12, ConversationID: "chat", At: now},
 		{Text: "marathon", Nature: "plan", SignalTier: "direct_self", At: past},
 		{Text: "marathon", Category: "goal", Nature: "intention", SignalTier: "direct_self", At: now},
 		{Text: "marathon", Nature: "intention", SignalTier: "direct_self", SpeakerRole: "group_bystander", At: now},
@@ -29,7 +29,7 @@ func TestInvestmentAcrossAttitudesAndStalledIntentions(t *testing.T) {
 	}
 	ds := Dataset{Now: now, Records: rs, WorkItems: []WorkItemSignal{
 		{Title: "marathon", Status: "open", CreatedAt: past},
-		{Title: "pottery", Status: "done", CompletedAt: &past, DueAt: &past},
+		{Title: "ceramics", Status: "done", CompletedAt: &past, DueAt: &past},
 	}, ActionStats: ActionStats{TotalActions: 4, UndoCount: 1, RecentUndoExamples: []string{"marathon"}}}
 	d := BuildConceptualizationDossier(ds)
 	if len(d.StatedVsRevealed) != 2 {
@@ -38,7 +38,7 @@ func TestInvestmentAcrossAttitudesAndStalledIntentions(t *testing.T) {
 	for _, row := range d.StatedVsRevealed {
 		switch row.Kind {
 		case "implicit_love":
-			if row.Revealed != 5 || row.Aversions != 1 || row.Completed != 1 || row.Stated != 1 || len(row.Evidence) < 2 {
+			if row.Revealed != 4 || row.Aversions != 1 || row.Completed != 1 || row.Stated != 1 || len(row.Evidence) < 2 {
 				t.Fatal(row)
 			}
 		case "resistance_gap":
@@ -62,9 +62,9 @@ func TestLocalVisibilityWindowsAndDaylightSaving(t *testing.T) {
 	rs := []ObservationRecord{
 		{Ref: ref(0), Connector: "gmail", Text: "contracts", At: time.Date(2026, 7, 10, 12, 0, 0, 0, time.UTC)},
 		{Ref: ref(1), Connector: "x", SubKind: "post", SpeakerRole: "owner", Text: "contracts", At: time.Date(2026, 1, 10, 12, 0, 0, 0, time.UTC)},
-		{Ref: ref(2), Connector: "desk", Text: "sleep", At: time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)},
-		{Ref: ref(3), Connector: "x", SubKind: "like", Text: "sleep", At: time.Date(2026, 1, 10, 3, 0, 0, 0, time.UTC)},
-		{Ref: ref(4), Connector: "wechat", SpeakerRole: "group_bystander", Text: "sleep", At: time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)},
+		{Ref: ref(2), Connector: "desk", Text: "sleeping", At: time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)},
+		{Ref: ref(3), Connector: "x", SubKind: "like", Text: "sleeping", At: time.Date(2026, 1, 10, 3, 0, 0, 0, time.UTC)},
+		{Ref: ref(4), Connector: "wechat", SpeakerRole: "group_bystander", Text: "sleeping", At: time.Date(2026, 7, 10, 3, 0, 0, 0, time.UTC)},
 	}
 	ny := BuildConceptualizationDossier(Dataset{Records: rs, Timezone: "America/New_York"})
 	f := ny.PersonaVsCore
@@ -84,8 +84,8 @@ func TestLateNightImportedChatsNeedNoSubKind(t *testing.T) {
 	at := time.Date(2026, 12, 15, 1, 0, 0, 0, time.UTC)
 	for _, connector := range []string{"archive-records", "archive", "capture", "yufolo-im", "desk-incomplete"} {
 		d := BuildConceptualizationDossier(Dataset{Records: []ObservationRecord{
-			{Ref: ref(0), Connector: connector, At: at, Text: "pottery"},
-			{Ref: ref(1), Connector: connector, At: at, Text: "pottery", SpeakerRole: "assistant"},
+			{Ref: ref(0), Connector: connector, At: at, Text: "ceramics"},
+			{Ref: ref(1), Connector: connector, At: at, Text: "ceramics", SpeakerRole: "assistant"},
 		}})
 		f := d.PersonaVsCore
 		if f.LateNightCount != 1 || f.LateNightShare != 1 || len(f.LateNight) != 1 ||
@@ -99,9 +99,9 @@ func TestInterpersonalPreferencesNeedASocialCue(t *testing.T) {
 	for _, r := range []ObservationRecord{
 		{Category: "opinion", Text: "前提是对方付钱或双方能友好交流"},
 		{Category: "taste", Text: "喜欢真诚有锋芒的人"},
-		{Category: "identity", Title: "Relationship boundaries"},
-		{Nature: "preference", Text: "合作看重人品"},
-		{Category: "taste", Text: "喜欢真诚", Entities: []EntityTag{{Kind: "person", Name: "Rae"}}},
+		{Category: "identity", Text: "Relationship boundaries"},
+		{Nature: "preference", Text: "选择合作伙伴时看重人品"},
+		{Category: "taste", Text: "我特别喜欢真诚坦率", Entities: []EntityTag{{Kind: "person", Name: "Rae"}}},
 	} {
 		r.Ref, r.SignalTier, r.Polarity = ref(1), "direct_self", PolarityPositive
 		d := BuildConceptualizationDossier(Dataset{Records: []ObservationRecord{r}})
@@ -124,8 +124,8 @@ func TestSocialBoundariesAndAttentionHaveSeparateSources(t *testing.T) {
 	now := time.Date(2026, 12, 15, 23, 10, 0, 0, time.UTC)
 	people := []EntityTag{{ID: "p", Kind: "person", Name: "Rae"}}
 	rs := []ObservationRecord{
-		{Ref: ref(0), Connector: "desk", Text: "讨厌朋友迟到", Category: "rule", SignalTier: "direct_self", At: now, Entities: people},
-		{Ref: ref(1), Connector: "wechat", Text: "欣赏守时", Category: "other_person", SignalTier: "direct_self", At: now.Add(-60 * time.Hour), Entities: people},
+		{Ref: ref(0), Connector: "desk", Text: "我很讨厌朋友迟到", Category: "rule", SignalTier: "direct_self", At: now, Entities: people},
+		{Ref: ref(1), Connector: "wechat", Text: "我很欣赏守时的朋友", Category: "other_person", SignalTier: "direct_self", At: now.Add(-60 * time.Hour), Entities: people},
 		{Ref: ref(2), Connector: "x", SubKind: "like", AuthorOrPeer: "@artist", Text: "love art", Category: "other_person", SpeakerRole: "x_reference", At: now},
 		{Ref: ref(3), Connector: "x", SubKind: "bookmark", AuthorOrPeer: "@artist", Text: "love art", At: now},
 		{Ref: ref(4), Connector: "x", SubKind: "post", AuthorOrPeer: "@artist", Text: "love art", At: now},
@@ -148,7 +148,7 @@ func TestActivitySharesTrackRisingCoreAndCoolingTopics(t *testing.T) {
 	for _, v := range []struct {
 		word string
 		days []int
-	}{{"painting", []int{0, 1, 2}}, {"hiking", []int{31, 60, 180}}, {"reading", []int{15, 40}}} {
+	}{{"painting", []int{0, 1, 2}}, {"trekking", []int{31, 60, 180}}, {"literature", []int{15, 40}}} {
 		for _, day := range v.days {
 			ds.Records = append(ds.Records, ObservationRecord{Ref: ref(len(ds.Records)), Text: v.word, At: now.AddDate(0, 0, -day)})
 		}
@@ -158,7 +158,7 @@ func TestActivitySharesTrackRisingCoreAndCoolingTopics(t *testing.T) {
 		t.Fatal(d.PromptJSON)
 	}
 	for _, x := range d.RecentDrift {
-		want := map[string]string{"painting": "rising", "hiking": "cooling", "reading": "core"}
+		want := map[string]string{"painting": "rising", "trekking": "cooling", "literature": "core"}
 		if want[x.Keywords[0]] != x.Trend || x.Trend == "rising" && (x.Share7d != 1 || x.Share30d != 0.75 || x.BaselineShare != 0) {
 			t.Fatal(x)
 		}
@@ -174,7 +174,7 @@ func TestEvidenceBudgetPreservesVerbatimTextAndVersionedAliases(t *testing.T) {
 	}
 	ds := Dataset{Records: rs, PreviousSummary: strings.Repeat("之前", 700)}
 	d := BuildConceptualizationDossier(ds)
-	if utf8.RuneCountInString(d.PromptJSON) > 16000 || len(d.EvidenceMap) == 0 || d.Omitted == 0 || d.PromptJSON != BuildConceptualizationDossier(ds).PromptJSON {
+	if utf8.RuneCountInString(d.PromptJSON) > 26000 || len(d.EvidenceMap) == 0 || d.Omitted == 0 || d.PromptJSON != BuildConceptualizationDossier(ds).PromptJSON {
 		t.Fatal("unstable or unbounded dossier")
 	}
 	var payload struct {
@@ -188,7 +188,9 @@ func TestEvidenceBudgetPreservesVerbatimTextAndVersionedAliases(t *testing.T) {
 		if e.Alias != fmt.Sprintf("E%d", j+1) || e.Channel != "x" || e.Bucket == "" || e.Date == "" || r.Version != 2 || !strings.Contains(e.Excerpt, "<&雪") {
 			t.Fatal(e, r)
 		}
-		if !slices.ContainsFunc(rs, func(x ObservationRecord) bool { return x.Ref == r && strings.HasPrefix(x.Text, e.Excerpt) }) {
+		if !slices.ContainsFunc(rs, func(x ObservationRecord) bool {
+			return x.Ref == r && strings.HasPrefix(x.AuthorOrPeer+": "+x.Text, e.Excerpt)
+		}) {
 			t.Fatal("excerpt lost provenance")
 		}
 	}

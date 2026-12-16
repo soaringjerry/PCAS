@@ -50,8 +50,8 @@ func TestPersonaDatasetAndTeamToolsOverviewRespectSensitivity(t *testing.T) {
 	scope := personaOwner(t, s)
 	now := time.Now().UTC()
 	for _, kind := range []string{"like", "bookmark", "post", "retweet", "reference"} {
-		id := insertGraphTestSource(t, s, scope, "x", "x:"+kind+":10", "thread", "Drawing", kind+" sketchbook practice", now.Add(-time.Hour))
-		if _, err := s.Pool.Exec(ctx, `UPDATE source_contexts SET branch='@artist',role='x_reference' WHERE source_id=$1`, id); err != nil {
+		id := insertGraphTestSource(t, s, scope, "x", "x:"+kind+":10", "thread", "X Drawing (@artist): sketchbook practice", kind+" sketchbook practice", now.Add(-time.Hour))
+		if _, err := s.Pool.Exec(ctx, `UPDATE source_contexts SET branch='@owner',role='x_reference' WHERE source_id=$1`, id); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := s.Pool.Exec(ctx, `INSERT INTO embeddings VALUES($1,$2,1,'tiny',3,'[1,2,3]')`, scope.OwnerID, id); err != nil {
@@ -187,6 +187,13 @@ func TestPersonaRetiredClaimVetoesBriefAndToolEvidence(t *testing.T) {
 	if err != nil || !view.Stale || view.Mirror != nil || view.Evidence[0].Current || brief("deputy") || strings.Contains(read("cloud"), "Drawing focus") {
 		t.Fatal(view, err)
 	}
+	if err = s.Delete(ctx, scope, memory.DeleteRequest{Targets: []memory.Ref{{ID: sid, Version: 1, Kind: memory.SourceKind}}}); err != nil {
+		t.Fatal(err)
+	}
+	var scrubbed bool
+	if err = s.Pool.QueryRow(ctx, `SELECT mirror_json='{}'::jsonb AND evidence_refs='[]'::jsonb AND built_at IS NULL AND stale FROM owner_personas WHERE owner_id=$1`, scope.OwnerID).Scan(&scrubbed); err != nil || !scrubbed {
+		t.Fatal("owner_personas retained erased evidence at rest", err, scrubbed)
+	}
 }
 
 func TestPersonaJobPersistsGroundedOutputAndSkipsUnchangedInput(t *testing.T) {
@@ -262,7 +269,7 @@ func TestPersonaSamplesSmallChannelsAndUsesChunkVectors(t *testing.T) {
 	insertGraphTestSource(t, s, scope, "desk", "old", "", "", "old notes", now.AddDate(0, 0, -15))
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		for _, q := range []string{
-			`INSERT INTO memory_records(owner_id,id,version,kind) SELECT $1,gen_random_uuid(),1,'source' FROM generate_series(1,2500)`,
+			`INSERT INTO memory_records(owner_id,id,version,kind) SELECT $1,gen_random_uuid(),1,'source' FROM generate_series(1,3300)`,
 			`INSERT INTO record_versions(owner_id,record_id,version) SELECT owner_id,id,1 FROM memory_records WHERE owner_id=$1 ON CONFLICT DO NOTHING`,
 			`INSERT INTO sources(owner_id,id,connector,external_id) SELECT owner_id,id,'archive-records',id::text FROM memory_records WHERE owner_id=$1 ON CONFLICT DO NOTHING`,
 			`INSERT INTO source_versions(owner_id,source_id,version,external_version,content_hash,body,media_type) SELECT owner_id,id,1,'v1',decode(repeat('ab',32),'hex'),'old mail','text/plain' FROM sources WHERE owner_id=$1 AND connector='archive-records'`,
@@ -283,7 +290,7 @@ func TestPersonaSamplesSmallChannelsAndUsesChunkVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	ds, _, err := s.LoadPersonaDataset(ctx, scope.OwnerID, now)
-	if err != nil || len(ds.Records) != 2400 || ds.Omitted != 102 || ds.ActionStats.UndoCount != 1 || len(ds.LocationStays) != 1 || ds.LocationStays[0].DurationMinutes != 30 {
+	if err != nil || len(ds.Records) != 3200 || ds.Omitted != 102 || ds.ActionStats.UndoCount != 1 || len(ds.LocationStays) != 1 || ds.LocationStays[0].DurationMinutes != 30 {
 		t.Fatal(err, len(ds.Records), ds.Omitted, ds.ActionStats, ds.LocationStays)
 	}
 	desk, vector := false, false
@@ -313,5 +320,36 @@ func TestPersonaAnchorKeepsTransactionUsableBeforeMigration(t *testing.T) {
 	}
 	if _, err = tx.Exec(ctx, "SELECT 1"); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestPersonaSamplePrioritizesDirectSemanticClaimsWithoutAssistantReplies(t *testing.T) {
+	s := testStore(t)
+	scope := personaOwner(t, s)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	id := insertGraphTestSource(t, s, scope, "desk", "author", "thread", "", "我在大学同时学习设计和工程。", now.AddDate(-1, 0, 0))
+	assistant := insertGraphTestSource(t, s, scope, "desk", "assistant", "thread", "", "我来帮你整理一下学习计划。", now)
+	b4Exec(t, s, `UPDATE source_contexts SET role='assistant' WHERE source_id=$1`, assistant)
+	person := b3Entity(t, s, scope, "self", "owner")
+	identity := insertGraphTestClaim(t, s, scope, id, person, "fact", "我在大学同时学习设计和工程。", now.AddDate(-1, 0, 0), nil)
+	b4Exec(t, s, `UPDATE claim_revisions SET category='identity',memory_layer='semantic' WHERE claim_id=$1`, identity)
+	insertGraphTestClaim(t, s, scope, id, person, "fact", "I am working on a new project", now, nil)
+	insertGraphTestClaim(t, s, scope, assistant, person, "fact", "An assistant reply attached to a claim", now, nil)
+	var ds persona.Dataset
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		f, err := statestore.LoadGraphSensitivityFilterTx(ctx, tx, scope.OwnerID)
+		if err != nil {
+			return err
+		}
+		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{Limit: 2}, &ds)
+	})
+	if err != nil || len(ds.Records) != 2 || ds.Omitted != 1 {
+		t.Fatal(ds, err)
+	}
+	for _, r := range ds.Records {
+		if r.Ref.ID != id && r.Ref.ID != identity {
+			t.Fatal("unexpected record", r)
+		}
 	}
 }

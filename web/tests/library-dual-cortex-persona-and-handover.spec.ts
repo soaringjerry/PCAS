@@ -65,9 +65,12 @@ test('the grounded profile opens first and its citations open the exact source v
   const card = await library(page, persona)
   await page.goto('/library')
   await expect(card.getByRole('radio', { name: '深层画像' })).toBeChecked()
+  for (const name of ['反复出现的驱动力', '外显气场与内在底色', '言行反差与真实投入', '重要关系与相处边界', '近期重心与变化']) {
+    await expect(card.getByRole('heading', { name, exact: true })).toBeVisible()
+  }
   for (const detail of [
     headline, '09:30', '5 条记忆 · 3 份来源 · 2 个渠道', '给试错留空间', '从配方到合作，都先用小样验证。',
-    '对外强调效率', '独处时享受打磨', '小步验证让变化可控', '隐性真爱 / 口嫌体正直', '心理阻抗 / 未动 Flag',
+    '对外强调效率', '独处时享受打磨', '小步验证让变化可控', '藏不住的偏爱', '卡住的一步',
     '只是随手做做', '每周测试配方', '享受手艺的积累', '彼此独立', '愿意一起试做的伙伴', '保留独处时间',
     '从观望转向实践', '升温面包配方', '降温周末市集',
   ]) await expect(card).toContainText(detail)
@@ -133,7 +136,7 @@ test('cold start works without a handover and safely renders a sparse profile', 
   await page.goto('/library')
   await card.getByRole('button', { name: '生成深层画像' }).click()
   await expect(card).toContainText(headline)
-  await expect(card).not.toContainText('外显盔甲')
+  await expect(card).not.toContainText('外显气场')
   await expect(card).not.toContainText('言行反差')
   await noSidewaysScroll(page)
   expect(await card.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)

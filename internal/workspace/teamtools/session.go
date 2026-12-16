@@ -287,6 +287,14 @@ func (s *Session) registerSource(src SourceDetail) string {
 	defer s.mu.Unlock()
 	key := fmt.Sprintf("%s@%d", src.ID, src.Version)
 	if alias, ok := s.srcByKey[key]; ok {
+		item := s.cfg.Sources[alias]
+		if item.Connector == "" {
+			item.Connector = src.Connector
+		}
+		if item.Label == "" {
+			item.Label = src.Title
+		}
+		s.cfg.Sources[alias] = item
 		return alias
 	}
 	alias := contextbuilder.NextAlias("S", s.cfg.Sources)
@@ -298,6 +306,8 @@ func (s *Session) registerSource(src SourceDetail) string {
 	excerpt := clipRunes(contextbuilder.FoldLongURLs(hideUUIDs(src.Body)), 600)
 	s.cfg.Sources[alias] = workspace.DeskSourceItem{
 		Kind:          "source",
+		Connector:     src.Connector,
+		Label:         src.Title,
 		MemoryID:      src.ID,
 		Version:       src.Version,
 		Text:          excerpt,

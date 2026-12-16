@@ -1,0 +1,656 @@
+/* ================= Gate (login / loading) ================= */
+
+.gate {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: 24px 16px;
+  background:
+    radial-gradient(60% 50% at 50% 0%, var(--blue-soft), transparent 70%),
+    var(--bg-2);
+}
+
+.gate-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(380px, 100%);
+  padding: 32px 28px 24px;
+  border-radius: 20px;
+  background: var(--bg);
+  box-shadow: 0 0 0 0.5px var(--sep), var(--shadow);
+}
+
+.gate-card h1 {
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.gate-card > p {
+  margin-top: -8px;
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.gate-logo {
+  width: 44px;
+  height: 44px;
+  margin-bottom: 4px;
+  border-radius: 11px;
+  box-shadow: 0 4px 14px rgb(59 75 219 / 30%);
+}
+
+.gate-loading {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+  width: auto;
+  padding: 16px 20px;
+}
+
+.gate-loading .gate-logo {
+  width: 28px;
+  height: 28px;
+  margin: 0;
+  border-radius: 7px;
+  box-shadow: none;
+}
+
+.connection-banner {
+  position: fixed;
+  top: 12px;
+  left: 50%;
+  z-index: 100;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: min(560px, calc(100vw - 24px));
+  padding: 8px 8px 8px 14px;
+  border-radius: 12px;
+  background: var(--elevated);
+  box-shadow: 0 0 0 0.5px var(--sep-strong), var(--shadow-lg);
+  color: var(--label);
+  font-size: 13px;
+  transform: translateX(-50%);
+  animation: drop-in 200ms ease;
+}
+
+.connection-banner > svg {
+  flex: none;
+  color: var(--orange);
+}
+
+@keyframes drop-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -8px);
+  }
+}
+
+.save-status {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 99;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: var(--r-pill);
+  background: var(--elevated);
+  box-shadow: 0 0 0 0.5px var(--sep-strong), var(--shadow);
+  color: var(--label-2);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+/* ================= Sheets, modals, pages ================= */
+
+.side-sheet-head h2 {
+  font-size: 20px;
+}
+
+.side-sheet-head .btn-close {
+  margin: -4px -6px 0 0;
+  color: var(--label-2);
+}
+
+.side-sheet-head .btn-close:hover {
+  background: var(--fill);
+  color: var(--label);
+}
+
+.sheet-subtitle {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-2);
+}
+
+.modal-title {
+  margin-bottom: 10px;
+  font-size: 18px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 20px;
+}
+
+.modal {
+  animation: modal-in 160ms ease;
+}
+
+@keyframes modal-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -48%) scale(0.98);
+  }
+}
+
+.stack > .section {
+  margin-top: 0;
+}
+
+.section > .section-title {
+  margin-bottom: 8px;
+}
+
+.section-note {
+  margin: -2px 4px 10px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.meta-line {
+  gap: 2px 4px;
+  margin-left: -8px;
+}
+
+.meta-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  color: var(--label-2);
+}
+
+.meta-text svg {
+  color: var(--purple);
+}
+
+.meta-line > .link-btn,
+.meta-line > span:not(.meta-text) {
+  padding: 0 8px;
+}
+
+.hint-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: -4px 4px 12px;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.hint-line svg {
+  flex: none;
+  margin-top: 3px;
+}
+
+.toolbar .btn {
+  height: 32px;
+}
+
+.toolbar .search {
+  height: 32px;
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--label-3);
+}
+
+.status-dot.on {
+  background: var(--green);
+  box-shadow: 0 0 0 3px var(--green-soft);
+}
+
+.device-login {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: 12px;
+  background: var(--blue-soft);
+}
+
+.device-login a {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.device-code-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.device-code {
+  padding: 4px 12px;
+  border-radius: 8px;
+  background: var(--bg);
+  font-family: var(--mono);
+  font-size: 22px;
+  letter-spacing: 0.14em;
+}
+
+/* Source cards */
+.source-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 18px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 140ms ease;
+}
+
+.source-card:hover {
+  border-color: color-mix(in srgb, var(--blue) 36%, var(--sep));
+  box-shadow: var(--shadow);
+  transform: translateY(-1px);
+}
+
+.source-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.source-card-head .stamp {
+  flex: none;
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+}
+
+.source-card-head .stamp.kind-said {
+  border-color: transparent;
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+.source-card-head .stamp.kind-note,
+.source-card-head .stamp.kind-capture {
+  border-color: transparent;
+  background: var(--green-soft);
+  color: var(--green);
+}
+
+.source-card-head .stamp.kind-telegram {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--chart-5) 14%, transparent);
+  color: var(--chart-5);
+}
+
+.source-card-head .stamp.kind-import {
+  border-color: transparent;
+  background: var(--purple-soft);
+  color: var(--purple);
+}
+
+.source-card-head .stamp.kind-file {
+  border-color: transparent;
+  background: var(--orange-soft);
+  color: var(--orange);
+}
+
+.source-name {
+  color: var(--label);
+  font-weight: 600;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.source-note {
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.source-card-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: auto;
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.source-open {
+  display: inline-flex;
+  align-items: center;
+  margin-left: auto;
+  color: var(--blue);
+  font-weight: 500;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+
+.source-card:hover .source-open,
+.source-card:focus-visible .source-open {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .source-open {
+    opacity: 1;
+  }
+}
+
+.source-text {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--sep);
+  border-radius: 12px;
+  background: var(--elevated-2);
+  color: var(--label);
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .source-text {
+    background: var(--elevated);
+  }
+}
+
+:root[data-theme="dark"] .source-text {
+  background: var(--elevated);
+}
+
+/* Opened from a conversation: the words come first and scroll inside the sheet. */
+.source-read {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  height: 100%;
+}
+
+.source-read > * {
+  flex: none;
+}
+
+.source-read > .source-words {
+  flex: 0 1 auto;
+  min-height: 52px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.conversation-context > div { margin-top: 12px; }
+.conversation-message { min-width: 0; }
+.conversation-message .row { flex-wrap: wrap; }
+.conversation-message .source-text {
+  margin-top: 8px;
+  max-height: 20rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+/* The passage the card quoted: tinted, nothing that moves. */
+.source-words mark {
+  padding: 2px 0;
+  border-radius: 3px;
+  background: var(--blue-soft);
+  color: inherit;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* Recall */
+.recall-result {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--sep);
+  border-radius: 12px;
+  background: var(--elevated-2);
+}
+
+.recall-summary {
+  font-size: 14px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.recall-notes {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+/* Composer context list rows use a checkbox label that fills the row. */
+.check-row .checkbox {
+  font-size: 13.5px;
+}
+
+.city-input {
+  width: 160px;
+  flex: none;
+}
+
+/* ===== U4 导入聊天记录：开始 ===== */
+
+.imp-flow {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+/* The file on its way up: a bar and what it is doing. */
+.imp-wait {
+  display: grid;
+  gap: 6px;
+}
+
+.imp-preview {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+/* How much is in the file: three numbers side by side. */
+.imp-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.imp-stats > div {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: var(--r);
+  background: var(--fill);
+  min-width: 0;
+}
+
+.imp-stats strong {
+  overflow: hidden;
+  color: var(--label);
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 26px;
+  text-overflow: ellipsis;
+}
+
+.imp-stats span {
+  color: var(--label-2);
+  font-size: 12px;
+}
+
+.imp-span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--label);
+  font-size: 13px;
+}
+
+.imp-span svg {
+  flex: none;
+  color: var(--label-3);
+}
+
+/* Of those messages: new, here already, beyond the limit. */
+.imp-split {
+  display: flex;
+  height: 8px;
+  overflow: hidden;
+  border-radius: var(--r-pill);
+  background: var(--fill-2);
+}
+
+.imp-split i {
+  flex: none;
+  min-width: 0;
+}
+
+.imp-split .new,
+.imp-legend .new::before {
+  background: var(--blue);
+}
+
+.imp-split .had,
+.imp-legend .had::before {
+  background: var(--label-3);
+}
+
+.imp-split .out,
+.imp-legend .out::before {
+  background: var(--orange);
+}
+
+.imp-legend,
+.imp-gaps {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.imp-legend li {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+
+.imp-legend li::before {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  content: "";
+}
+
+.imp-legend .new {
+  color: var(--label);
+}
+
+.imp-gaps li {
+  overflow-wrap: anywhere;
+}
+
+/* Imports and how far each has got. */
+.imp-list {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.imp-item {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--fill);
+}
+
+.imp-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.imp-head strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.imp-item p {
+  margin: 0;
+}
+
+/* Stage counts: stored is blue, gone through for memories is the assistant's purple. */
+.imp-meter {
+  display: grid;
+  grid-template-columns: minmax(4.3em, auto) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.imp-activity { color: var(--label-1); }
+
+.imp-meter-label {
+  white-space: nowrap;
+  color: var(--label-2);
+}
+
+.imp-meter-count {
+  color: var(--label-2);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.imp-note {
+  margin: 0;
+}
+
+.imp-meter.organized .progress > div {
+  background: var(--purple);
+}
+
+/* ===== U4 导入聊天记录：结束 ===== */

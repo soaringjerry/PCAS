@@ -10,7 +10,7 @@
     "dev": "vite --host",
     "build": "tsc -b && vite build",
     "preview": "vite preview --host",
-    "lint": "eslint .",
+    "lint": "eslint . && node scripts/check-file-budgets.mjs",
     "type-check": "tsc -b --pretty false"
   },
   "dependencies": {

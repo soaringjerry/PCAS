@@ -10,6 +10,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
 
+const PersonaSampleLimit = 3200
+
 // PersonaQuery narrows the same current-record query for previews and tools.
 // A nil IDs slice means a dataset scan. A non-nil empty slice matches nothing.
 type PersonaQuery struct {
@@ -44,7 +46,7 @@ func (s *State) personaDataset(ctx context.Context, owner memory.ID, now time.Ti
 		if err != nil {
 			return err
 		}
-		if err = PersonaRecordsTx(ctx, tx, owner, f, PersonaQuery{Limit: 2400, statsOnly: statsOnly}, &ds); err != nil {
+		if err = PersonaRecordsTx(ctx, tx, owner, f, PersonaQuery{Limit: PersonaSampleLimit, statsOnly: statsOnly}, &ds); err != nil {
 			return err
 		}
 		return personaActivityTx(ctx, tx, owner, f, &ds)
@@ -86,7 +88,7 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 	}
 	selection := `WITH ` + blocked + `,
  candidates AS (
- SELECT r.id,r.version,r.kind,s.connector,r.id AS sid,r.version AS sv,coalesce(rv.expressed_at,rv.recorded_at) AS ts
+ SELECT r.id,r.version,r.kind,s.connector,r.id AS sid,r.version AS sv,coalesce(rv.expressed_at,rv.recorded_at) AS ts, ''::text AS facet
  FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.kind='source' AND r.state='active' AND rv.state='active'
@@ -97,7 +99,9 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
  WHERE (e.owner_id,e.source_id,e.source_version)=(r.owner_id,r.id,r.version))
  AND ` + vis + `
  UNION ALL
- SELECT r.id,r.version,r.kind,coalesce(src.connector,'memory'),src.source_id,src.source_version,coalesce(rv.expressed_at,rv.recorded_at)
+ SELECT r.id,r.version,r.kind,coalesce(src.connector,'memory'),src.source_id,src.source_version,coalesce(rv.expressed_at,rv.recorded_at),
+ CASE WHEN cr.acquisition='direct' AND cr.memory_layer='semantic'
+ AND cr.category IN ('identity','opinion','taste','goal','other_person','progress') THEN cr.category ELSE '' END
  FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions cr ON (cr.owner_id,cr.claim_id,cr.version)=(r.owner_id,r.id,r.version)
@@ -110,8 +114,14 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
  AND ($5::uuid[] IS NULL OR r.id=ANY($5)) AND claim_source_is_current(r.owner_id,r.id,r.version,now())
  AND NOT cr.category=ANY($3::text[]) AND NOT coalesce(cr.subject_id=ANY($4::uuid[]),false)
  AND NOT EXISTS(SELECT 1 FROM blocked b WHERE b.claim_id=r.id)
+ ), stratified AS (
+ SELECT *,row_number() OVER (PARTITION BY connector,kind,facet ORDER BY ts DESC,id) AS category_pos
+ FROM candidates c WHERE NOT EXISTS (
+   SELECT 1 FROM source_contexts sc WHERE (sc.owner_id,sc.source_id,sc.source_version)=($1,c.sid,c.sv) AND sc.role='assistant'
+ )
  ), ranked AS (
- SELECT *,row_number() OVER (PARTITION BY connector,kind ORDER BY ts DESC,id) AS pos,count(*) OVER () AS total FROM candidates
+ SELECT *,row_number() OVER (PARTITION BY connector,kind ORDER BY facet='',category_pos,ts DESC,id) AS pos,
+ count(*) OVER () AS total FROM stratified
  ), selected AS MATERIALIZED (
  SELECT * FROM ranked ORDER BY pos,ts DESC,id LIMIT $8
  )`

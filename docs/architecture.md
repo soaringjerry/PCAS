@@ -2,7 +2,7 @@
 
 Current architecture specification. Updated 2026-12-16.
 
-The [database migrations](../internal/postgres/migrations/) span `001`–`076`.
+The [database migrations](../internal/postgres/migrations/) span `001`–`077`.
 [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) adds storage for the Owner Persona Mirror and permits `persona` usage records.
 
 Phase 3.9 established domain boundaries, a unified model gateway (`internal/modelcall`) and an embedded prompt registry (`internal/prompts`).

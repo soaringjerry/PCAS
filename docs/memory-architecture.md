@@ -74,6 +74,8 @@ PCAS still indexes available text for full-text and vector search.
 The [Input Reference](connectors.md#input-signal-policy) lists connector exceptions.
 
 Extraction uses surrounding conversation when necessary. Each statement and relationship has evidence.
+The [extraction rules](../internal/prompts/reference-extraction.txt) exclude unresolved fragments, transient reactions, routine meal and ride receipts, and notices without specific changes.
+The original sources remain searchable. A tentative plan can qualify when its subject and purpose are clear.
 Keep branches and speaker roles different. Shared branch content must have duplicate control.
 Comparison selects candidates from related scopes and entities.
 
@@ -122,7 +124,7 @@ Scoped requirements enter through related retrieval.
 A handover includes its update time. Give priority to newer source information.
 Source content and remembered requirements do not authorize unrelated work.
 
-The [global handover](#7-current-state-and-dates) normally draws on up to 180 eligible memories.
+The [global handover](#7-current-state-and-dates) normally draws on up to 260 eligible memories.
 Pinned memories and evidence for requirements and deadlines can exceed this limit.
 When all citations remain current and permitted, the [Owner Persona Mirror](#owner-persona-mirror) supplies a [read-only L2 brief](../internal/postgres/statestore/roles_situation.go) to the Secretary and Deputy.
 Verifiable facts, explicit instructions and newer user decisions always take precedence over persona inferences.
@@ -156,7 +158,12 @@ It does not use the removed per-group status cards.
 Project handovers use current memory, tasks, dates, current document versions, and deputy results.
 Each handover statement has a source.
 
-To bound model input, the [global handover selector](../internal/currentstate/handover/candidates.go) uses a default limit of 180 candidates.
+[Migration 077](../internal/postgres/migrations/077_panoramic_handover_members.sql) retains current rules, deadlines and recent or repeated identity, goal and taste statements.
+It also includes durable, direct semantic statements about identity, tastes, goals, opinions, other people and progress regardless of age.
+Direct statements about people and progress also qualify within 90 days or with two independent sources.
+The original identity, goal and taste window remains 30 days or two independent sources.
+
+To bound model input, the [global handover selector](../internal/currentstate/handover/candidates.go) uses a default limit of 260 candidates.
 [Storage](../internal/postgres/statestore/status_handover.go) reads current revisions and supporting evidence in a batch to assess trust. It excludes inferred statements.
 The selector keeps all eligible pinned memories and all eligible memories that support requirements or deadlines, even above the limit.
 The selector ranks other candidates for the remaining places. Storage records the number omitted in `omittedMemories`.
@@ -179,6 +186,10 @@ Background date review records its decision and reason. Uncertain results keep t
 
 The [persona service](../internal/workspace/persona/) derives behavioral patterns from current statements and sources.
 [Migration `076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) stores one mirror per owner with its statistics and versioned evidence references.
+
+Rule version 2 excludes assistant replies, text shorter than eight characters and automated payment, billing and shipping notices before clustering.
+The dossier samples identity, worldview, tastes, projects, relationships and attention to liked or bookmarked X posts.
+It filters known owner aliases from people and reads X authors from post bylines. The sync account does not establish authorship.
 
 The [vector calculation](../internal/workspace/persona/vectors.go) subtracts the mean vector for each combination of channel and modality.
 For groups with fewer than four vectors, it uses the global mean.

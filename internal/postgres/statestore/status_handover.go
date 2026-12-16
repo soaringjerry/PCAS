@@ -135,11 +135,10 @@ SELECT c.claim_id::text,c.version,c.value #>> '{}',c.category,c.durable,rv.expre
 	for rows.Next() {
 		var m handover.Candidate
 		var inferred bool
-		var acquisition string
-		if err := rows.Scan(&m.ID, &m.Version, &m.Text, &m.Category, &m.Durable, &m.ExpressedAt, &m.Pinned, &acquisition, &inferred, &m.DistinctSources, &m.MentionCount); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Text, &m.Category, &m.Durable, &m.ExpressedAt, &m.Pinned, &m.Acquisition, &inferred, &m.DistinctSources, &m.MentionCount); err != nil {
 			return nil, err
 		}
-		m.Trust = extraction.Trust(m.Text, acquisition, inferred, m.DistinctSources)
+		m.Trust = extraction.Trust(m.Text, m.Acquisition, inferred, m.DistinctSources)
 		if m.Trust != "inferred" {
 			candidates = append(candidates, m)
 		}

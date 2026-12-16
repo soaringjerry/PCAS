@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ArrowUpRight, BookOpen, Compass, Layers, Orbit, RotateCw, Scale } from 'lucide-react'
+import { ArrowUpRight, BookOpen, Compass, Layers, Orbit, RotateCw, Scale, TrendingUp } from 'lucide-react'
 import type { PersonaEvidencePreview, PersonaMirror, PersonaView } from '../domain/persona'
 import { formatDateTime } from '../domain/time'
 import { APIError } from '../store/api'
@@ -61,7 +61,7 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
       <div className="persona-grid">
         {coreMotifs.length > 0 && (
           <section>
-            <h3><Compass size={16} />跨领域核心母题</h3>
+            <h3><Compass size={16} />反复出现的驱动力</h3>
             {coreMotifs.map((item, i) => (
               <div className="stack-sm" key={i}>
                 <h4>{item.title}</h4>
@@ -73,54 +73,55 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
         )}
         {(facets.publicMask || facets.innerCore || facets.protectiveLogic) && (
           <section>
-            <h3><Layers size={16} />外显盔甲 vs 内核底色</h3>
+            <h3><Layers size={16} />外显气场与内在底色</h3>
             <div className="stack-sm">
-              <Detail label="外显呈现" value={facets.publicMask} />
-              <Detail label="深夜内核" value={facets.innerCore} />
-              <Detail label="保护机制" value={facets.protectiveLogic} />
+              <Detail label="对外风格" value={facets.publicMask} />
+              <Detail label="私下状态" value={facets.innerCore} />
+              <Detail label="守护的边界" value={facets.protectiveLogic} />
               {citations(facets.evidence)}
             </div>
           </section>
         )}
         {statedVsRevealed.length > 0 && (
           <section>
-            <h3><Scale size={16} />言行反差与心理阻抗</h3>
+            <h3><Scale size={16} />言行反差与真实投入</h3>
             {statedVsRevealed.map((item, i) => (
               <div className="stack-sm" key={i}>
                 <div className="row">
                   <h4>{item.title}</h4>
                   {item.kind === 'implicit_love'
-                    ? <Tag tone="success">隐性真爱 / 口嫌体正直</Tag>
-                    : <Tag tone="warning">心理阻抗 / 未动 Flag</Tag>}
+                    ? <Tag tone="success">藏不住的偏爱</Tag>
+                    : <Tag tone="warning">卡住的一步</Tag>}
                 </div>
-                <Detail label="口头表达" value={item.statedSide} />
-                <Detail label="真实投入" value={item.revealedSide} />
-                <Detail label="深层解读" value={item.psychologicalRead} />
+                <Detail label="他的说法" value={item.statedSide} />
+                <Detail label="实际行动" value={item.revealedSide} />
+                <Detail label="背后原因" value={item.psychologicalRead} />
                 {citations(item.evidence)}
               </div>
             ))}
           </section>
         )}
-        {(hasRelations || hasArc) && (
+        {hasRelations && (
           <section>
-            <h3><Orbit size={16} />关系模式与近期心境</h3>
-            {hasRelations && (
-              <div className="stack-sm">
-                <Detail label="理想关系" value={relations.statedIdeal} />
-                <Detail label="实际吸引" value={relations.actualAttraction} />
-                <Detail label="相处边界" value={relations.boundaryRules} />
-                <Detail label="重要关系" value={relations.keyPeoplePatterns} />
-                {citations(relations.evidence)}
-              </div>
-            )}
-            {hasArc && (
-              <div className="stack-sm">
-                <Detail label="近期心境" value={arc.currentMoodAndMomentum} />
-                {arc.rising.length > 0 && <div className="row small">升温{arc.rising.map((s, i) => <Tag tone="warning" key={i}>{s}</Tag>)}</div>}
-                {arc.cooling.length > 0 && <div className="row small">降温{arc.cooling.map((s, i) => <Tag tone="info" key={i}>{s}</Tag>)}</div>}
-                {citations(arc.evidence)}
-              </div>
-            )}
+            <h3><Orbit size={16} />重要关系与相处边界</h3>
+            <div className="stack-sm">
+              <Detail label="交往标准" value={relations.statedIdeal} />
+              <Detail label="吸引他的特质" value={relations.actualAttraction} />
+              <Detail label="相处边界" value={relations.boundaryRules} />
+              <Detail label="身边的人" value={relations.keyPeoplePatterns} />
+              {citations(relations.evidence)}
+            </div>
+          </section>
+        )}
+        {hasArc && (
+          <section>
+            <h3><TrendingUp size={16} />近期重心与变化</h3>
+            <div className="stack-sm">
+              {arc.currentMoodAndMomentum && <p>{arc.currentMoodAndMomentum}</p>}
+              {arc.rising.length > 0 && <div className="row small">升温{arc.rising.map((s, i) => <Tag tone="warning" key={i}>{s}</Tag>)}</div>}
+              {arc.cooling.length > 0 && <div className="row small">降温{arc.cooling.map((s, i) => <Tag tone="info" key={i}>{s}</Tag>)}</div>}
+              {citations(arc.evidence)}
+            </div>
           </section>
         )}
       </div>

@@ -16,6 +16,7 @@ import (
 // fake is the storage and the model of one extraction job.
 type fake struct {
 	source                  memory.SourceResult
+	input                   *Input
 	imported, stale, unpaid bool
 	notConfigured, notReady bool
 	finished, assistantOnly bool
@@ -69,6 +70,9 @@ func (f *fake) Ready() error {
 	return nil
 }
 func (f *fake) Input(context.Context, worker.Job, memory.SourceResult) (Input, error) {
+	if f.input != nil {
+		return *f.input, nil
+	}
 	return Input{Project: "p1", Timezone: "Asia/Singapore", Adjacent: []map[string]any{{"role": "assistant", "text": "虚构的松木公司怎么样？"}}, Conditions: []map[string]string{}}, nil
 }
 func (f *fake) Unpaid(string) bool { return f.unpaid }
@@ -118,6 +122,36 @@ func TestExtractionSendsTheSourceAndAppliesTheAnswer(t *testing.T) {
 	r := f.result
 	if r == nil || r.Project != "p1" || len(r.Output.Items) != 1 || r.Location.String() != "Asia/Singapore" || r.MentionText != "我在虚构的松木公司工作。\n虚构的松木公司怎么样？" || !reflect.DeepEqual(f.log, []string{"call extraction", "applied"}) {
 		t.Fatalf("%+v %v", r, f.log)
+	}
+}
+
+func TestAssociativeExtractionGroundsKnownOrganizationFromHomophone(t *testing.T) {
+	const note = "我忘关了那个优付的Z的自动扣款"
+	f := &fake{
+		source: source("capture", note, nil),
+		input: &Input{
+			Timezone: "Asia/Singapore",
+			Associative: []map[string]any{{
+				"kind":     "known_entities",
+				"entities": []map[string]any{{"name": "Youfoodz", "type": "organization"}},
+			}},
+			KnownEntities: []string{"  Youfoodz ", " "},
+		},
+		answer: `{"items":[{"kind":"memory","text":"我忘关了 Youfoodz 的自动扣款","nature":"fact","subject":"我","quote":"我忘关了那个优付的Z的自动扣款","confidence":0.95,"acquisition":"direct","organizations":["Youfoodz","Invented"]}]}`,
+	}
+	if err := run(f, job); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(f.modelInput, `{"adjacent_messages":null,"associative_context":[{"entities":[{"name":"Youfoodz","type":"organization"}],"kind":"known_entities"}]`) {
+		t.Fatal(f.modelInput)
+	}
+	r := f.result
+	if r == nil || len(r.Output.Items) != 1 || r.MentionText != note+"\nYoufoodz" {
+		t.Fatalf("unexpected applied result: %+v", r)
+	}
+	d := Decide(r.Output.Items[0], Facts{Source: r.Source, MentionText: r.MentionText, Location: r.Location})
+	if d.Action != Remember || !reflect.DeepEqual(d.Mentions, []Mention{{Name: "Youfoodz", Role: "organization"}}) {
+		t.Fatalf("unexpected decision: %+v", d)
 	}
 }
 

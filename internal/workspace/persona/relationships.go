@@ -2,6 +2,7 @@ package persona
 
 import (
 	"cmp"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -101,4 +102,70 @@ func (r ranking) sorted() []GravityRank {
 		return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(b.DistinctDays, a.DistinctDays), cmp.Compare(a.Name, b.Name), cmp.Compare(a.samples[0], b.samples[0]))
 	})
 	return out
+}
+
+// Only explicit introductions supply names. Other people mentioned in an
+// identity statement may be colleagues, teachers or family.
+var introduction = regexp.MustCompile(`(?i)(?:我叫|我是|我的名字是|(?:^|[，。；,;]|我的?)(?:英文名|中文名|本名|姓名)(?:叫|是|为)?|大家叫我|叫我|\bmy name is |\bcall me |\bi am )\s*[:：]?\s*([a-z][a-z'-]*(?:[ ]+[a-z][a-z'-]*){0,2}|[\p{Han}]{2,4})`)
+
+func aliasKey(name string) string {
+	return strings.ToLower(strings.TrimPrefix(strings.Join(strings.Fields(name), " "), "@"))
+}
+
+func ownerAliases(rs []ObservationRecord) (names, accounts map[string]bool) {
+	accounts = map[string]bool{}
+	names = map[string]bool{"我": true, "本人": true, "用户": true, "用户本人": true, "owner": true, "self": true}
+	add := func(name string) {
+		name = aliasKey(name)
+		if name == "" {
+			return
+		}
+		names[name] = true
+		parts := strings.FieldsFunc(name, func(c rune) bool { return c == ' ' || c == '.' || c == '_' || c == '-' })
+		if len(parts) > 0 {
+			names[strings.Join(parts, " ")] = true
+			names[strings.Join(parts, "")] = true
+			names[parts[0]] = true
+			if stem := strings.TrimRight(parts[0], "0123456789"); len(stem) >= 3 {
+				names[stem] = true
+			}
+			if len(parts) > 1 {
+				names[parts[0]+" "+parts[1]] = true
+			}
+		}
+	}
+	for i := range rs {
+		r := &rs[i]
+		if r.SpeakerRole == "assistant" {
+			continue
+		}
+		if r.Connector == "x" {
+			accounts[aliasKey(r.ownerAccount)] = true
+			add(r.ownerAccount)
+			if r.SpeakerRole == "owner" {
+				accounts[aliasKey(r.AuthorOrPeer)] = true
+				add(r.AuthorOrPeer)
+			}
+		}
+		if channel(r) == "mail" {
+			if local, _, ok := strings.Cut(r.AuthorOrPeer, "@"); ok {
+				local, _, _ = strings.Cut(local, "+")
+				add(local)
+			}
+		}
+		for _, e := range r.Entities {
+			if e.Kind == "self" {
+				add(e.Name)
+			}
+		}
+		if r.Category == "identity" && direct(r) {
+			for _, m := range introduction.FindAllStringSubmatchIndex(r.Text, -1) {
+				// “我是 Allie 的同事” identifies a colleague, not the owner.
+				if !strings.HasPrefix(strings.TrimSpace(r.Text[m[1]:]), "的") {
+					add(r.Text[m[2]:m[3]])
+				}
+			}
+		}
+	}
+	return names, accounts
 }

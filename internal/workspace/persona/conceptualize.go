@@ -12,6 +12,7 @@ import (
 // Evidence aliases in the returned rankings resolve in both PromptJSON and
 // EvidenceMap. The payload contains source data only.
 type ConceptualizationDossier struct {
+	LifeFacets          map[string][]string   `json:"lifeFacets"`
 	CoreMotifs          []TopicSignal         `json:"coreMotifs"`
 	PersonaVsCore       Rhythm                `json:"personaVsCore"`
 	StatedVsRevealed    []ContrastSignal      `json:"statedVsRevealed"`
@@ -70,7 +71,7 @@ func silent(r *ObservationRecord) bool {
 	return r.Connector == "x" && (r.SubKind == "like" || r.SubKind == "bookmark")
 }
 func direct(r *ObservationRecord) bool {
-	return r.SignalTier == "direct_self" && (r.SpeakerRole == "" || r.SpeakerRole == "owner") && !silent(r)
+	return !silent(r) && (r.SpeakerRole == "owner" || r.SignalTier == "direct_self" && (r.SpeakerRole == "" || r.SpeakerRole == "user"))
 }
 
 func facet(r *ObservationRecord, t time.Time) (public, private bool) {
@@ -117,19 +118,29 @@ func summarizePlaces(stays []LocationStaySignal, w windows) []PlaceSummary {
 // and investment are observations, not diagnoses or authorization.
 func BuildConceptualizationDossier(ds Dataset) ConceptualizationDossier {
 	loc := location(ds.Timezone)
-	rs := ds.Records
+	rs := portraitRecords(ds.Records)
 	w := periods(ds.Now, loc, rs)
 	fs := describe(rs, ds.ActiveEmbeddingModel)
 	cs := cluster(rs, fs, loc, 0)
-	d := ConceptualizationDossier{PreviousSummary: clip(ds.PreviousSummary, 600), LocationStays: summarizePlaces(ds.LocationStays, w)}
+	d := ConceptualizationDossier{Omitted: len(ds.Records) - len(rs), PreviousSummary: clip(ds.PreviousSummary, 600), LocationStays: summarizePlaces(ds.LocationStays, w)}
 	d.DecisionFingerprint = fingerprint(ds)
 	rhythm := &d.PersonaVsCore
+	// A named person or creator can matter even if their topic did not recur.
+	people, creators := newRanking(), newRanking()
 	var total activity
 	var timed, night int
 	for i := range rs {
 		r := &rs[i]
 		total.count(r.At, w)
 		t := r.At.In(loc)
+		for _, e := range r.Entities {
+			if e.Kind == "person" && e.Name != "" {
+				people.add(cmp.Or(e.ID, aliasKey(e.Name)), e.Name, i, t, fs[i].words[:min(len(fs[i].words), 4)])
+			}
+		}
+		if r.Connector == "x" && r.AuthorOrPeer != "" && r.SpeakerRole != "owner" && (r.SubKind != "post" || r.SpeakerRole == "x_reference") {
+			creators.add(aliasKey(r.AuthorOrPeer), r.AuthorOrPeer, i, t, fs[i].words[:min(len(fs[i].words), 4)])
+		}
 		if !t.IsZero() && (direct(r) || silent(r) || r.SpeakerRole == "owner" || channel(r) == "mail" || r.SpeakerRole == "" && channel(r) == "chat") {
 			timed++
 			if late(t) {
@@ -160,7 +171,7 @@ func BuildConceptualizationDossier(ds Dataset) ConceptualizationDossier {
 	rhythm.LateNightShare = ratio(night+ds.ActionStats.LateNightActions, timed+ds.ActionStats.TotalActions)
 	links := newLedger(cs, fs, rs, loc)
 	links.attach(ds, w)
-	people, creators := newRanking(), newRanking()
+
 	var pairs [][2]int
 	var days, nights int
 	for ci, c := range cs {
@@ -188,12 +199,6 @@ func BuildConceptualizationDossier(ds Dataset) ConceptualizationDossier {
 				if e.Kind != "" {
 					kinds[e.Kind] = true
 				}
-				if e.Kind == "person" && e.Name != "" {
-					people.add(cmp.Or(e.ID, e.Name), e.Name, i, t, c.Keywords)
-				}
-			}
-			if silent(r) && r.AuthorOrPeer != "" {
-				creators.add(r.AuthorOrPeer, r.AuthorOrPeer, i, t, c.Keywords)
 			}
 		}
 		topic := func(ids []int) TopicSignal {
@@ -241,6 +246,6 @@ func BuildConceptualizationDossier(ds Dataset) ConceptualizationDossier {
 	d.RelationalGravity.People = people.sorted()
 	d.RelationalGravity.Creators = creators.sorted()
 	d.StatedVsRevealed = links.contrasts()
-	d.pack(rs, fs, loc)
+	d.pack(rs, fs, loc, facetSamples(rs, fs, cs))
 	return d
 }

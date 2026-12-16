@@ -72,18 +72,6 @@ func (a *account) flag(t time.Time) {
 	}
 }
 
-func paid(r *ObservationRecord) bool {
-	if channel(r) != "mail" {
-		return false
-	}
-	text := strings.ToLower(r.Title + " " + r.Text)
-	if containsAny(text, "未付款", "待支付", "unpaid", "payment due", "payment failed") {
-		return false
-	}
-	return r.SubKind == "receipt" || r.SubKind == "paid" || containsAny(text, "已付款", "支付成功", "收据", "payment received", "paid invoice", "receipt") ||
-		(r.SubKind == "bill" || r.SubKind == "billing") && strings.Contains(text, "paid")
-}
-
 func (a *account) observe(r *ObservationRecord, i int, p Polarity, loc *time.Location) {
 	if direct(r) {
 		intent := r.Nature == "intention" || r.Nature == "plan" || r.Category == "goal"
@@ -103,7 +91,7 @@ func (a *account) observe(r *ObservationRecord, i int, p Polarity, loc *time.Loc
 		deep = !a.threads[r.ConversationID]
 		a.threads[r.ConversationID] = true
 	}
-	if silent(r) || deep || paid(r) {
+	if silent(r) || deep {
 		a.Revealed++
 		a.actions = append(a.actions, i)
 	}

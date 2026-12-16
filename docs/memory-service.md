@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-16.
 
-The latest migration is [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql).
+The latest migration is [`077_panoramic_handover_members.sql`](../internal/postgres/migrations/077_panoramic_handover_members.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`076`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`077`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -338,15 +338,26 @@ The [signal policy](../internal/connectors/signal_policy.go) distinguishes owner
 Owner statements and personal communications remain eligible for extraction, subject to the [connector exceptions](connectors.md#input-signal-policy).
 For passive material and telemetry, the extraction service records an empty result. Tokenization and embedding run independently.
 
+For direct owner input, [extraction](../internal/interpretation/extraction/service.go) can use `associative_context` to resolve pronouns and speech recognition errors.
+The [read-only queries](../internal/postgres/intakestore/source_context.go) exclude archive imports, historical branches and messages from other speakers.
+To limit model input, they select up to 24 active entities with four aliases each and ten adopted or confirmed statements.
+Only notes without a conversation can also include three Secretary exchanges and two notes from the preceding 45 minutes.
+Extraction checks the dependencies of each reply and withholds outdated answers.
+Only the current source can supply a verbatim quotation. Empty context adds no field to the request.
+
 Source search and inventory scans recognize an X channel name with a stream marker, unless another connector is specified.
 Both ignore single ASCII characters. A nonempty query without usable terms returns no matches.
 For multiple terms, a match on one term shorter than four bytes needs a second match.
 This limits incidental substring matches while allowing alternative keywords.
 
 Migration `076` stores one [Owner Persona Mirror](memory-architecture.md#owner-persona-mirror) per owner.
-To limit processing time, the dossier samples up to 2,400 current statements and sources.
+To limit processing time, the dossier samples up to 3,200 current statements and sources.
 It alternates between connectors and record kinds so large imports cannot displace small channels.
-The newest records in each group come first. Statistics report excluded observation counts in `omittedRows`.
+The query excludes assistant replies and prioritizes direct semantic statements across the six [biographical categories](memory-architecture.md#7-current-state-and-dates).
+Within each group, newer records come first. Statistics report sampling exclusions in `omittedRows`.
+The dossier selects up to five excerpts per life facet and reuses citations for matching excerpts.
+To keep the encoded input within 26,000 characters, it reduces ranking depth, quote count and excerpt width together.
+The dossier reports filtered observations and omitted ranking rows in `omittedRows`.
 The background job waits at least six hours between builds and skips unchanged inputs for a current mirror.
 Manual refresh admits six attempts per owner per rolling hour in each service process.
 
@@ -369,9 +380,11 @@ Compare the checked counts with the list lengths to identify omissions.
 Channel counts can use one third of the budget. The tool reports excess channels in `channelsOmitted`.
 With `synthesize=true` and evidence available, the tool requests one specialist report. It returns the dossier if synthesis is unavailable.
 
-[Global handover selection](../internal/currentstate/handover/candidates.go) limits model input to 180 eligible memories by default.
+[Global handover selection](../internal/currentstate/handover/candidates.go) limits model input to 260 eligible memories by default.
 It always retains pinned memories and evidence for requirements and deadlines, even when these alone exceed the limit.
-Remaining slots favor repeated statements, durable facts, more distinct sources, more mentions, then newer statements, in that order.
+The selector cycles through identity, goals, progress, opinions, tastes and other people before using remaining categories.
+Within each category, it favors repeated statements, direct acquisition, durable facts, more distinct sources, more mentions and newer statements.
+The nine sections can use 2,800 characters including headings. Longer results fail validation and the previous handover stays available.
 Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
 
 When `CachePrefixBytes > 0`, the [gateway](../internal/modelcall/gateway.go) reuses the available answer provider from the same execution for `selfcheck`.

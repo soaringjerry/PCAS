@@ -58,10 +58,12 @@ type Patrol struct {
 }
 
 var (
-	billSignal = regexp.MustCompile(`(?i)\b(bill(ing)?|invoices?|renew(al|s|ing)?|subscriptions?|expiry|expir(es?|ed|ing|ation)|quotas?|domain renewal|certificate renewal|usage alert|low balance|payment due|auto-renew|credits? (low|remaining)|usage limit)\b|续费|到期|过期|账单|扣款|配额|额度|欠费|订阅|发票`)
-	inquiry    = regexp.MustCompile(`(?i)\?|？|\b(please|request|proposal|contract|partnership|partner|collaboration|quotation|quote|inquiries|inquiry|follow[ -]?up|confirm|feedback|urgent|approval|action required|meeting)\b|合作|确认|请|咨询|跟进|合同|报价|回复`)
-	automated  = regexp.MustCompile(`(?i)no[ ._-]?reply|do[ ._-]?not[ ._-]?reply|mailer-daemon|notifications?@|newsletter|digest@|marketing@|unsubscribe|manage preferences|view in browser|退订|取消订阅`)
-	msgID      = regexp.MustCompile(`^<[^<>\s@]+@[^<>\s@]+>$`)
+	billSignal      = regexp.MustCompile(`(?i)\b(bill(ing)?|invoices?|renew(al|s|ing)?|subscriptions?|expiry|expir(es?|ed|ing|ation)|quotas?|domain renewal|certificate renewal|usage alert|low balance|payment due|auto-renew|credits? (low|remaining)|usage limit)\b|续费|到期|过期|账单|扣款|配额|额度|欠费|订阅|发票`)
+	inquiry         = regexp.MustCompile(`(?i)\?|？|\b(please|request|proposal|contract|partnership|partner|collaboration|quotation|quote|inquiries|inquiry|follow[ -]?up|confirm|feedback|urgent|approval|action required|meeting)\b|合作|确认|请|咨询|跟进|合同|报价|回复`)
+	automated       = regexp.MustCompile(`(?i)no[ ._-]?reply|do[ ._-]?not[ ._-]?reply|mailer-daemon|notifications?@|newsletter|digest@|marketing@|unsubscribe|manage preferences|view in browser|退订|取消订阅`)
+	automatedSender = regexp.MustCompile(`(?i)^(failed-?payments?|billing|invoices?|payments?|statements?|accounts?|receipts?|alerts?|subscriptions?|renewals?|auto-?confirm)@`)
+	billSubject     = regexp.MustCompile(`(?i)\b(payment\b.*\b(unsuccessful|failed|declined|overdue)\b|low balance\b|action required:.*\b(payment|billing|subscription)\b|past due\b|invoice #)`)
+	msgID           = regexp.MustCompile(`^<[^<>\s@]+@[^<>\s@]+>$`)
 )
 
 func (c Candidate) StageName() string {
@@ -102,14 +104,14 @@ func (c Candidate) classify() (Action, bool) {
 	if err == nil && strings.EqualFold(addr.Address, c.Account) {
 		return Action{}, false
 	}
-	bulk := c.Headers.Bulk || automated.MatchString(a.From+" "+c.Subject+" "+c.Text)
+	bulk := c.Headers.Bulk || (err == nil && automatedSender.MatchString(addr.Address)) || automated.MatchString(a.From+" "+c.Subject+" "+c.Text)
 	text := a.Subject + " " + c.Text
-	billing := billSignal.MatchString(text)
-	if billing && (bulk || err != nil || !inquiry.MatchString(text)) {
+	reply := !bulk && err == nil && inquiry.MatchString(text)
+	if billSubject.MatchString(a.Subject) || (!reply && billSignal.MatchString(text)) {
 		a.Kind = Bill
 		return a, true
 	}
-	if bulk || err != nil || !inquiry.MatchString(text) || len(addr.Address) > 254 {
+	if !reply || len(addr.Address) > 254 {
 		return Action{}, false
 	}
 	a.Kind = Email
@@ -218,10 +220,10 @@ func (p Patrol) Schedule(ctx context.Context, scope memory.Scope) (int, error) {
 }
 
 type proposal struct {
-	Relevant  *bool  `json:"relevant"`
-	Rationale string `json:"rationale"`
-	Draft     string `json:"draftBody"`
-	Due       string `json:"expiresOrDueAt"`
+	Relevant  *bool   `json:"relevant"`
+	Rationale string  `json:"rationale"`
+	Draft     *string `json:"draftBody"`
+	Due       string  `json:"expiresOrDueAt"`
 }
 
 func (p Patrol) Process(ctx context.Context, job worker.Job) error {
@@ -267,6 +269,20 @@ func (p Patrol) Process(ctx context.Context, job worker.Job) error {
 		if a.Rationale == "" || strings.ContainsRune(a.Rationale, 0) {
 			return invalid
 		}
+		if a.Kind == Email {
+			switch {
+			case out.Draft == nil:
+				return invalid
+			case validBody(*out.Draft):
+				a.Body = strings.TrimSpace(*out.Draft)
+			case strings.TrimSpace(*out.Draft) == "" && billSignal.MatchString(a.Subject+" "+c.Text):
+				// An alert has no reply target and must pass the same due window as a direct bill.
+				a.Kind = Bill
+				a.Recipient, a.ThreadID, a.InReplyTo, a.References, a.Body = "", "", "", "", ""
+			default:
+				return invalid
+			}
+		}
 		if a.Due == nil && out.Due != "" {
 			due, err := time.Parse(time.RFC3339, out.Due)
 			if err != nil {
@@ -276,12 +292,6 @@ func (p Patrol) Process(ctx context.Context, job worker.Job) error {
 				break
 			}
 			a.Due = &due
-		}
-		if a.Kind == Email {
-			if !validBody(out.Draft) {
-				return invalid
-			}
-			a.Body = strings.TrimSpace(out.Draft)
 		}
 		a.ID, a.State, a.Revision, a.Token = string(memory.NewID()), Awaiting, 1, newToken()
 		return p.Store.FinishButler(ctx, job, &a)
@@ -314,10 +324,10 @@ func (p Patrol) rewrite(ctx context.Context, job worker.Job, suffix string) erro
 		return err
 	}
 	var out proposal
-	if json.Unmarshal([]byte(output), &out) != nil || !validBody(out.Draft) {
+	if json.Unmarshal([]byte(output), &out) != nil || out.Draft == nil || !validBody(*out.Draft) {
 		a.LastError = "butler_output_invalid"
 	} else {
-		a.Body = strings.TrimSpace(out.Draft)
+		a.Body = strings.TrimSpace(*out.Draft)
 	}
 	expected := a.Key()
 	a.State, a.Rewrite, a.Token = Awaiting, "", newToken()

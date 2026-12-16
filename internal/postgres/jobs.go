@@ -107,6 +107,9 @@ func (s *Store) finishAttempt(ctx context.Context, job worker.Job, state, code s
 		if err := kernel.LockJob(ctx, tx, job); err != nil {
 			return err
 		}
+		if err := s.Journal().DiscardInvalidResultTx(ctx, tx, job.OwnerID, job.ID, code); err != nil {
+			return err
+		}
 		_, err := tx.Exec(ctx, `UPDATE memory_jobs SET state=$3,error_code=$4,available_at=now()+$5*interval '1 second',lease_until=NULL,lease_token=NULL,updated_at=now()
             WHERE id=$1 AND lease_token=$2`, string(job.ID), string(job.LeaseToken), state, code, delay.Seconds())
 		if err != nil {

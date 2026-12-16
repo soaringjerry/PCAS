@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -148,6 +149,15 @@ func (a Journal) saveWithRetry(ctx context.Context, writeTx func(persist context
 		case <-time.After(time.Second):
 		}
 	}
+}
+
+// DiscardInvalidResultTx removes only rejected output while the caller holds
+// the job lock. A failed business write still needs its original paid result.
+func (a Journal) DiscardInvalidResultTx(ctx context.Context, tx pgx.Tx, owner, job memory.ID, code string) error {
+	if !strings.HasSuffix(code, "_output_invalid") && code != "topic_project_uncertain" {
+		return nil
+	}
+	return kernel.DiscardPaidResult(ctx, tx, worker.Job{OwnerID: owner, ID: job})
 }
 
 // Queue and action owners submit recovery changes to the journal adapter.

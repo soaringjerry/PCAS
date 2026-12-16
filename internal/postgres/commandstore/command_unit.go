@@ -179,8 +179,22 @@ func (u *commandUnit) SetSampleState(ctx context.Context, id, state string) (boo
 }
 
 func (u *commandUnit) RetryJob(ctx context.Context, id string) (bool, error) {
-	tag, err := u.tx.Exec(ctx, "UPDATE memory_jobs SET state='queued',attempts=0,error_code='',available_at=now(),updated_at=now() WHERE owner_id=$1 AND id=$2 AND state IN ('failed','blocked')", u.owner(), id)
-	return err == nil && tag.RowsAffected() > 0, err
+	// Jobs blocked before invalid results were discarded can still have a
+	// cached response. Read the old code under the lock before clearing it.
+	var code string
+	err := u.tx.QueryRow(ctx, `SELECT error_code FROM memory_jobs
+ WHERE owner_id=$1 AND id=$2 AND state IN ('failed','blocked') FOR UPDATE`, u.owner(), id).Scan(&code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if err := u.store.Journal().DiscardInvalidResultTx(ctx, u.tx, u.scope.OwnerID, memory.ID(id), code); err != nil {
+		return false, err
+	}
+	_, err = u.tx.Exec(ctx, "UPDATE memory_jobs SET state='queued',attempts=0,error_code='',available_at=now(),updated_at=now() WHERE owner_id=$1 AND id=$2", u.owner(), id)
+	return err == nil, err
 }
 
 func (u *commandUnit) DismissJob(ctx context.Context, id string) (bool, error) {

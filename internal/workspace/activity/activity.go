@@ -27,6 +27,14 @@ func JobTitle(stage string) string {
 		return "建立检索索引"
 	case "memory.summary":
 		return "更新摘要"
+	case "memory.butler":
+		return "邮件与账单巡查"
+	case "memory.persona":
+		return "更新深层画像"
+	case "memory.graph_weave":
+		return "编织关系图谱"
+	case "memory.graph_detective":
+		return "图谱线索巡查"
 	}
 	return "后台整理"
 }
@@ -58,6 +66,10 @@ func JobProblem(code string) string {
 		return "模型调用没成功"
 	case "model_output_invalid":
 		return "模型的输出没看懂"
+	case "butler_output_invalid":
+		return "管家草稿格式不符合要求"
+	case "persona_output_invalid", "graph_weave_output_invalid", "graph_detective_output_invalid", "date_tidy_output_invalid", "topic_project_output_invalid":
+		return "模型的输出格式不符合要求"
 	}
 	return "没做完"
 }
@@ -80,7 +92,7 @@ func Job(id, stage, state, code, source string, created, next time.Time) workspa
 	}
 	if state == "blocked" {
 		j.Recovery = "配置对应模型或处理器后重试"
-		if code == "model_call_failed" || code == "model_output_invalid" {
+		if code == "model_call_failed" || strings.HasSuffix(code, "_output_invalid") {
 			j.Recovery = "可以直接重试"
 		} else if code == "provider_recovery_exhausted" || code == "provider_recovery_budget_exhausted" {
 			j.Recovery = "通道恢复后可直接点重试，不需要的话也可点忽略"

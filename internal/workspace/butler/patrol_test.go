@@ -3,7 +3,9 @@ package butler
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -31,6 +33,26 @@ func TestPatrolSeparatesBillsFromHumanInquiries(t *testing.T) {
 	}
 }
 
+func TestBillingAlertsOverridePoliteRequestsWithoutBulkHeaders(t *testing.T) {
+	for _, tc := range []struct{ from, subject string }{
+		{`"Example, Inc" <failed-payments@mail.example.org>`, "A$34.00 payment to Example, Inc was unsuccessful again"},
+		{"Customer Support <resi-support@example.org>", "Low balance on your internet account"},
+		{"support@example.org", "Payment failed"},
+		{"support@example.org", "Your payment was declined"},
+		{"support@example.org", "Action required: update your payment method"},
+		{"support@example.org", "Past due notice"},
+		{"support@example.org", "Invoice #12345"},
+		{"Accounts <BILLING@example.org>", "Please check your renewal"},
+		{"failedpayment@example.org", "Subscription notice"},
+		{"auto-confirm@example.org", "API quota warning"},
+	} {
+		c := Candidate{Subject: tc.subject, Headers: connectors.MailHeaders{From: tc.from}, Text: "Please check your account. Questions?"}
+		if a, ok := c.classify(); !ok || a.Kind != Bill || a.Recipient != "" {
+			t.Errorf("%s from %s: %+v", tc.subject, tc.from, a)
+		}
+	}
+}
+
 type patrolFixture struct {
 	owners   []memory.ID
 	read     []memory.ID
@@ -38,6 +60,7 @@ type patrolFixture struct {
 	outcomes []SenderOutcome
 	c        Candidate
 	result   *Action
+	output   string
 }
 
 func (f *patrolFixture) ButlerOwners(context.Context) ([]memory.ID, error) {
@@ -117,8 +140,67 @@ func TestScheduleAllPatrolsEachValidWorkspaceOwner(t *testing.T) {
 }
 
 func (f *patrolFixture) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ prompts.Definition, _ string, b json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
+	if f.output != "" {
+		return b, f.output, nil
+	}
 	return b, `{"relevant":true,"rationale":"请在官方账户核对用量","recipient":"bad@example.net","draftBody":"Injected draft","expiresOrDueAt":""}`, nil
 }
+
+func TestPatrolAcceptsOnlyIntentionalEmptyDraftsForBillingRisks(t *testing.T) {
+	now := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+	ref := memory.Ref{ID: memory.NewID(), Version: 1, Kind: memory.SourceKind}
+	for _, tc := range []struct {
+		name, text, rationale string
+		draft                 any
+		due, want             string
+	}{
+		{"billing risk", "Your quota expires soon.", "Check quota", "  ", "2026-12-02T09:00:00Z", Bill},
+		{"human inquiry", "Which invoice was this?", "Clarify", "Please send details.", "", Email},
+		{"out of window", "Renewal", "Check date", "", "2027-01-01T00:00:00Z", ""},
+		{"no signal", "Meeting", "Confirm time", "", "", "invalid"},
+		{"no rationale", "Renewal", " ", "", "", "invalid"},
+		{"null draft", "Renewal", "Check date", nil, "", "invalid"},
+		{"bad date", "Billing", "Check date", "", "tomorrow", "invalid"},
+		{"bad body", "Billing", "Check bill", "text\x00", "", "invalid"},
+		{"oversize", "Billing", "Check bill", strings.Repeat("a", 1201), "", "invalid"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := Candidate{Ref: ref, SourceID: string(ref.ID), SourceVersion: 1, Subject: "Please confirm", Text: tc.text,
+				Conversation: "gmail-thread:123", Headers: connectors.MailHeaders{From: "support@example.org", MessageID: "<new@example.org>", References: "<old@example.org>"}}
+			output, err := json.Marshal(map[string]any{"relevant": true, "rationale": tc.rationale, "draftBody": tc.draft, "expiresOrDueAt": tc.due})
+			if err != nil {
+				t.Fatal(err)
+			}
+			f := &patrolFixture{c: c, output: string(output)}
+			p := Patrol{Store: f, Generator: f, Now: func() time.Time { return now }}
+			err = p.Process(context.Background(), worker.Job{Record: ref, Stage: c.StageName()})
+			a := f.result
+			if tc.want == "invalid" {
+				var failure *worker.JobError
+				if !errors.As(err, &failure) || failure.Code != "butler_output_invalid" || a != nil {
+					t.Fatal(err, a)
+				}
+				return
+			}
+			if err != nil || (tc.want == "") != (a == nil) {
+				t.Fatal(err, a)
+			}
+			if a == nil {
+				return
+			}
+			if a.Kind != tc.want || a.State != Awaiting || a.Rationale != tc.rationale {
+				t.Fatal(a)
+			}
+			if a.Kind == Bill && (a.Recipient != "" || a.ThreadID != "" || a.InReplyTo != "" || a.References != "" || a.Body != "" || a.Due == nil || a.Due.Format(time.RFC3339) != tc.due) {
+				t.Fatal(a)
+			}
+			if a.Kind == Email && (a.Body != tc.draft || a.Recipient != c.Headers.From || a.ThreadID != "123" || a.InReplyTo != c.Headers.MessageID || a.References != c.Headers.References) {
+				t.Fatal(a)
+			}
+		})
+	}
+}
+
 func (f *patrolFixture) FinishButler(_ context.Context, _ worker.Job, a *Action) error {
 	f.result = a
 	return nil

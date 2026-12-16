@@ -248,7 +248,7 @@ func (a extractionStore) Source(ctx context.Context, j worker.Job) (memory.Sourc
 		return source, false, err
 	}
 	var imported bool
-	err = a.store.Pool.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM archive_entries WHERE owner_id=$1 AND source_id=$2 AND source_version=$3)", string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&imported)
+	err = a.store.Pool.QueryRow(ctx, archiveEntrySQL, string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&imported)
 	return source, imported, err
 }
 
@@ -354,6 +354,9 @@ func (a extractionStore) Input(ctx context.Context, j worker.Job, source memory.
 	if in.Adjacent, err = s.adjacentContext(ctx, scope, source); err != nil {
 		return in, err
 	}
+	if in.Associative, in.KnownEntities, err = s.associativeContext(ctx, scope, source); err != nil {
+		return in, err
+	}
 	var settings workspace.Settings
 	if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
@@ -437,7 +440,7 @@ func (u sourceUnit) WakeIdeas(ctx context.Context) (bool, error) {
 
 func (u sourceUnit) Imported(ctx context.Context) (bool, error) {
 	var imported bool
-	err := u.tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM archive_entries WHERE owner_id=$1 AND source_id=$2 AND source_version=$3)", u.owner(), string(u.job.Record.ID), u.job.Record.Version).Scan(&imported)
+	err := u.tx.QueryRow(ctx, archiveEntrySQL, u.owner(), string(u.job.Record.ID), u.job.Record.Version).Scan(&imported)
 	return imported, err
 }
 

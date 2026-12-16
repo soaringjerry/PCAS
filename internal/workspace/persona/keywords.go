@@ -19,6 +19,8 @@ type features struct {
 // Remove connector phrases before SearchTokens splits them into CJK bigrams.
 var connectorBoilerplate = strings.NewReplacer(
 	"点赞", " ", "收藏", " ", "公开推文", " ", "推文", " ", "转推", " ",
+	"主题", " ", "发件人", " ", "发件", " ", "收件人", " ", "收件", " ", "件人", " ",
+	"时间", " ", "邮件", " ", "通知", " ", "我", " ",
 	"原作者", " ", "发布时间", " ", "关联原帖", " ", "媒体", " ",
 )
 
@@ -42,7 +44,7 @@ func keywords(title, text string) []string {
 			continue
 		}
 		switch w {
-		case "http", "https", "www", "com", "org", "net", "status",
+		case "your", "from", "subject", "http", "https", "www", "com", "org", "net", "status",
 			"the", "and", "or", "for", "in", "at", "is", "to", "of", "an", "on", "it", "are", "my", "not", "like", "love", "prefer", "enjoy", "hate", "avoid", "want", "plan", "dislike", "喜欢", "讨厌", "偏好", "热爱", "计划", "决定", "我想", "我爱", "我的", "我喜", "我讨", "我不", "一个", "这个", "的是", "今天", "打算", "准备":
 			prev = ""
 			continue

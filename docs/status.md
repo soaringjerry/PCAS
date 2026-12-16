@@ -4,7 +4,7 @@ Current status snapshot. Updated 2026-12-16.
 
 Phase 6 PRs #431–#441 cover secretary recall and review, X and Gmail imports, Butler approvals and the Owner Persona Mirror.
 They also update graph curation, evaluation and call traces.
-The database schema includes migrations through [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql).
+The database schema includes migrations through [`077_panoramic_handover_members.sql`](../internal/postgres/migrations/077_panoramic_handover_members.sql).
 
 The historical baseline covers `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
@@ -106,7 +106,7 @@ If any citation refers to a superseded, withdrawn, retired or restricted claim o
 Verifiable facts and newer user decisions take precedence over persona inferences.
 
 [Global handover preparation](../internal/postgres/statestore/status_handover.go) batches trust checks.
-To bound model input, the [selector](../internal/currentstate/handover/candidates.go) normally keeps up to 180 eligible memories.
+To bound model input, the [selector](../internal/currentstate/handover/candidates.go) normally keeps up to 260 eligible memories.
 It retains all pinned memories and evidence for requirements and deadlines even above this limit.
 The saved input reports exclusions in `omittedMemories`.
 

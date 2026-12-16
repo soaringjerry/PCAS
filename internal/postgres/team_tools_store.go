@@ -1070,7 +1070,7 @@ func (t teamToolsStore) ReadPersonaForAgent(ctx context.Context, scope memory.Sc
 		if err != nil {
 			return err
 		}
-		q := statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Limit: 2400}
+		q := statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Limit: statestore.PersonaSampleLimit}
 		row, err := statestore.ReadPersonaTx(ctx, tx, scope.OwnerID, f, q)
 		if err != nil {
 			return err

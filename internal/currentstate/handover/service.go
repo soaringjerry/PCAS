@@ -32,7 +32,7 @@ var Titles = []string{"他是谁和现在的处境", "怎么跟他配合", "现�
 const NoBasis = "（暂无依据）"
 
 // BodyCharacters is the longest handover that is accepted.
-const BodyCharacters = 1800
+const BodyCharacters = 2800
 
 // MinimumInterval is the shortest time between two written handovers.
 const MinimumInterval = time.Hour
@@ -85,7 +85,7 @@ func Parse(text string, trusts []string) (string, bool) {
 			if body != NoBasis || len(section.Refs) != 0 {
 				return "", false
 			}
-		} else if body == "" {
+		} else if body == "" || body == NoBasis {
 			return "", false
 		}
 		sections = append(sections, "## "+Titles[i]+"\n"+body)

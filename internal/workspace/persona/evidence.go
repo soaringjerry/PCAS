@@ -33,8 +33,8 @@ func take[T any](rows []T, n int, omitted *int) []T {
 
 // Limit all rankings together so a verbose channel cannot crowd out the
 // other operators. Always measure escaped JSON, never truncate encoded data.
-func (d *ConceptualizationDossier) pack(rs []ObservationRecord, fs []features, loc *time.Location) {
-	for _, budget := range []struct{ depth, quotes, width int }{{8, 3, 144}, {5, 2, 108}, {3, 2, 80}, {2, 1, 60}, {1, 1, 32}, {0, 0, 0}} {
+func (d *ConceptualizationDossier) pack(rs []ObservationRecord, fs []features, loc *time.Location, facets map[string][]int) {
+	for _, budget := range []struct{ depth, quotes, width int }{{8, 3, 190}, {6, 2, 160}, {5, 2, 108}, {3, 2, 80}, {2, 1, 60}, {1, 1, 32}, {0, 0, 0}} {
 		v := *d
 		n := budget.depth
 		v.CoreMotifs = take(v.CoreMotifs, n, &v.Omitted)
@@ -52,32 +52,52 @@ func (d *ConceptualizationDossier) pack(rs []ObservationRecord, fs []features, l
 		table := []evidence{}
 		v.EvidenceMap = map[string]memory.Ref{}
 		aliases := map[memory.Ref]string{}
-		bind := func(g *Grounding) {
-			g.Evidence = nil
+		quotes := map[string]string{}
+		bindSamples := func(g *Grounding, limit int) {
+			g.Evidence = []string{}
 			for _, i := range g.samples {
-				if len(g.Evidence) >= budget.quotes {
+				if len(g.Evidence) >= limit {
 					break
 				}
 				r := &rs[i]
 				if !eligible(r.Ref) {
 					continue
 				}
+				quote := excerpt(r, budget.width)
+				// Ignore formatting and terminal punctuation, but preserve
+				// meaningful differences such as 1.5 vs 15 or @a_b vs @ab.
+				key := strings.ToLower(strings.Join(strings.Fields(quote), " "))
+				key = strings.TrimRight(key, " .!?。！？…")
+				if key == "" {
+					continue
+				}
 				id := aliases[r.Ref]
 				if id == "" {
+					id = quotes[key]
+				}
+				if id == "" {
 					id = "E" + strconv.Itoa(len(table)+1)
-					aliases[r.Ref], v.EvidenceMap[id] = id, r.Ref
+					quotes[key], v.EvidenceMap[id] = id, r.Ref
 					date := ""
 					if !r.At.IsZero() {
 						date = r.At.In(loc).Format(time.DateOnly)
 					}
 					tag := clip(r.SubKind, 24) + "/" + clip(modality(r.Modality), 16) + "/" + string(fs[i].polarity)
-					table = append(table, evidence{id, date, clip(r.Connector, 32), tag, clip(r.SpeakerRole, 24), clip(r.SignalTier, 24), excerpt(r, budget.width)})
+					table = append(table, evidence{id, date, clip(r.Connector, 32), tag, clip(r.SpeakerRole, 24), clip(r.SignalTier, 24), quote})
 				}
+				aliases[r.Ref] = id
 				if !slices.Contains(g.Evidence, id) {
 					g.Evidence = append(g.Evidence, id)
 				}
 			}
 		}
+		v.LifeFacets = make(map[string][]string, len(facetNames))
+		for _, name := range facetNames {
+			g := Grounding{samples: facets[name]}
+			bindSamples(&g, min(n, 5))
+			v.LifeFacets[name] = g.Evidence
+		}
+		bind := func(g *Grounding) { bindSamples(g, budget.quotes) }
 		for _, list := range [][]TopicSignal{v.CoreMotifs, rhythm.Daytime, rhythm.LateNight, rel.Standards} {
 			for j := range list {
 				bind(&list[j].Grounding)
@@ -98,7 +118,7 @@ func (d *ConceptualizationDossier) pack(rs []ObservationRecord, fs []features, l
 			ConceptualizationDossier
 			Evidence []evidence `json:"evidence"`
 		}{v, table})
-		if err == nil && utf8.RuneCount(data) <= 16000 {
+		if err == nil && utf8.RuneCount(data) <= 26000 {
 			v.PromptJSON = string(data)
 			*d = v
 			return

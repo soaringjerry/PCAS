@@ -13,7 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-var HandoverVersion = 2
+var HandoverVersion = 3
 
 var statusFields = []string{"status", "deadline", "decided", "blocker", "next", "preference", "people"}
 

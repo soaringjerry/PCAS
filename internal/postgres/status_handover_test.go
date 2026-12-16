@@ -128,7 +128,12 @@ func TestStatusHandoverParser(t *testing.T) {
 	}
 	output.Sections[0].Title = statestore.HandoverTitles[0]
 	output.Sections[0].Refs = []int{1}
+	output.Sections[2].Refs = []int{2}
 	output.Sections[0].Body = strings.Repeat("字", 1800)
+	if _, valid := statestore.ParseHandover(string(kernel.JSON(output)), ms); !valid {
+		t.Fatal("rejected expanded handover")
+	}
+	output.Sections[0].Body = strings.Repeat("字", 2800)
 	if _, valid := statestore.ParseHandover(string(kernel.JSON(output)), ms); valid {
 		t.Fatal("accepted overlong handover")
 	}

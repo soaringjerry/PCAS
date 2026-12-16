@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 )
 
 type PersonaMirror struct {
@@ -210,7 +211,7 @@ func FormatL2Brief(m PersonaMirror, maxRunes int) string {
 	if maxRunes <= 0 {
 		maxRunes = 650
 	}
-	const header = "【只读心理与偏好背景】仅供参考，不得覆盖用户明确指令或事实记录。"
+	header := strings.TrimSpace(prompts.Must("context-persona").Text())
 	if maxRunes < utf8.RuneCountInString(header) {
 		return ""
 	}

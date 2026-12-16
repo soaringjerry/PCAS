@@ -381,171 +381,186 @@ func (s *State) UpsertOwnerSituation(ctx context.Context, scope memory.Scope, pi
 	})
 }
 
-// ReadContextAnchorTx fetches owner situational pins, latest 24h geofence place,
-// and standing rules for roleKey (plus optional shop:<projectID>) inside an
-// existing transaction using a savepoint so pre-069 test fixtures remain safe.
+// ReadContextAnchorTx is the owner preview. Model callers supply the actual
+// agent and destination through EvidenceAccess.
 func ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, roleKey, projectID string) (roles.SituationPin, string, string, []string, error) {
-	var pin roles.SituationPin
-	var latestPlace, customName string
-	var rules []string
-	if !ownerID.Valid() {
-		return pin, "", "", nil, nil
-	}
-	owner := string(ownerID)
-	sp, err := tx.Begin(ctx)
-	if err != nil {
-		return pin, "", "", nil, err
-	}
-	defer func() { _ = sp.Rollback(ctx) }()
+	a := EvidenceAccess{Scope: memory.Scope{OwnerID: ownerID, PrincipalID: "owner", IsOwner: true}}
+	anchor, err := a.ReadContextAnchorTx(ctx, tx, roleKey, projectID)
+	return anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.Rules, err
+}
 
-	if err := sp.QueryRow(ctx, `SELECT identity_summary,location_pin,focus_pin FROM owner_situation WHERE owner_id=$1`, owner).
-		Scan(&pin.IdentitySummary, &pin.LocationPin, &pin.FocusPin); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-			return roles.SituationPin{}, "", "", nil, nil
+func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string) (roles.ContextAnchor, error) {
+	var out roles.ContextAnchor
+	if err := kernel.RequireOwner(a.Scope); err != nil {
+		return out, err
+	}
+	if (a.Reader == nil) != (a.Agent.ID == "") {
+		return out, memory.ErrForbidden
+	}
+	ownerID := a.Scope.OwnerID
+	owner := string(ownerID)
+	// A savepoint keeps legacy fixtures usable when a table is absent.
+	err := pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
+		err := sp.QueryRow(ctx, `SELECT identity_summary,location_pin,focus_pin FROM owner_situation WHERE owner_id=$1`, owner).Scan(&out.Pin.IdentitySummary, &out.Pin.LocationPin, &out.Pin.FocusPin)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
 		}
-		return pin, "", "", nil, err
-	}
-	var place string
-	if err := sp.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', '')
- FROM memory_signals s
- LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
- LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
- WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at >= now() - interval '24 hours'
- ORDER BY s.occurred_at DESC, s.id DESC LIMIT 1`, owner).Scan(&place); err == nil {
-		latestPlace = strings.TrimSpace(place)
-	}
-	keys := []string{}
-	if roles.ValidRoleKey(roleKey) {
-		keys = append(keys, roleKey)
-	}
-	if memory.ID(projectID).Valid() {
-		keys = append(keys, "shop:"+projectID)
-	}
-	if len(keys) > 0 {
-		rows, err := sp.Query(ctx, `SELECT role_key, custom_name, standing_rules FROM role_profiles WHERE owner_id=$1 AND role_key = ANY($2)`, owner, keys)
+		var f GraphSensitivityFilter
+		if a.Reader != nil {
+			f, err = LoadGraphSensitivityFilterForAgentTx(ctx, sp, ownerID, a.Agent)
+		} else {
+			f, err = LoadGraphSensitivityFilterTx(ctx, sp, ownerID)
+		}
 		if err != nil {
-			var pgErr *pgconn.PgError
-			if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-				return pin, latestPlace, "", nil, nil
-			}
-			return pin, latestPlace, "", nil, err
+			return err
 		}
+		if out.Pin.LocationPin == "" && !f.ConnectorBlocked("location") && !f.CategoryBlocked("location") {
+			if err := a.latestPlaceTx(ctx, sp, roleKey, f, &out); err != nil {
+				return err
+			}
+		}
+		keys := []string{}
+		if roles.ValidRoleKey(roleKey) {
+			keys = append(keys, roleKey)
+		}
+		if memory.ID(projectID).Valid() {
+			keys = append(keys, "shop:"+projectID)
+		}
+		rows, err := sp.Query(ctx, `SELECT role_key,custom_name,standing_rules FROM role_profiles WHERE owner_id=$1 AND role_key=ANY($2)`, owner, keys)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
 		for rows.Next() {
-			var rk, nm string
-			var rRaw []byte
-			if err := rows.Scan(&rk, &nm, &rRaw); err != nil {
-				rows.Close()
-				return pin, latestPlace, "", nil, err
+			var key, name string
+			var rules []string
+			if err := rows.Scan(&key, &name, &rules); err != nil {
+				return err
 			}
-			if rk == roleKey && nm != "" {
-				customName = nm
+			if key == roleKey {
+				out.CustomName = name
 			}
-			var rr []string
-			_ = json.Unmarshal(rRaw, &rr)
-			rules = append(rules, rr...)
+			out.Rules = append(out.Rules, rules...)
 		}
-		rows.Close()
-	}
-	if roleKey == "secretary" {
-		iSp, spErr := sp.Begin(ctx)
-		if spErr == nil {
-			sensFilter, sfErr := LoadGraphSensitivityFilterTx(ctx, iSp, memory.ID(owner))
-			var blockedEnts map[string]bool
-			if sfErr == nil && sensFilter.Active {
-				blockedEnts, sfErr = ComputeBlockedEntitySetTx(ctx, iSp, owner, sensFilter)
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if roleKey == "secretary" {
+			if err := a.detectiveCuesTx(ctx, sp, f, &out); err != nil {
+				return err
 			}
-			if sfErr != nil {
-				_ = iSp.Rollback(ctx)
-			} else {
-				iRows, iErr := iSp.Query(ctx, `
-SELECT title, action_text, coalesce(entity_id::text, ''), coalesce(secondary_entity_id::text, ''), coalesce(evidence_refs, '[]'::jsonb)
-FROM memory_patterns
-WHERE owner_id = $1 AND state = 'active' AND confidence >= 0.85
-  AND kind IN ('silence_cliff', 'say_do_gap', 'conflict_double_bind')
-ORDER BY confidence DESC, updated_at DESC
-LIMIT 8`, owner)
-				if iErr == nil {
-					type cueRow struct {
-						title, hint, e1, e2 string
-						evRaw               []byte
-					}
-					var cands []cueRow
-					for iRows.Next() {
-						var cr cueRow
-						if iRows.Scan(&cr.title, &cr.hint, &cr.e1, &cr.e2, &cr.evRaw) == nil && strings.TrimSpace(cr.title) != "" {
-							cands = append(cands, cr)
-						}
-					}
-					iRows.Close()
-					added := 0
-					for _, cr := range cands {
-						if added >= 2 {
-							break
-						}
-						if sensFilter.Active {
-							if (cr.e1 != "" && blockedEnts[cr.e1]) || (cr.e2 != "" && blockedEnts[cr.e2]) {
-								continue
-							}
-							var evs []graphintel.InsightSource
-							_ = json.Unmarshal(cr.evRaw, &evs)
-							blocked := false
-							var cids, sids []string
-							for _, ev := range evs {
-								if sensFilter.ConnectorBlocked(ev.Connector) {
-									blocked = true
-									break
-								}
-								if ev.ClaimID != "" {
-									cids = append(cids, ev.ClaimID)
-								}
-								if ev.SourceID != "" {
-									sids = append(sids, ev.SourceID)
-								}
-							}
-							if !blocked && len(cids) > 0 {
-								if bc, err := BlockedEvidenceClaimsTx(ctx, iSp, owner, cids, sensFilter); err == nil && len(bc) > 0 {
-									blocked = true
-								}
-							}
-							if !blocked && len(sids) > 0 {
-								if bs, err := BlockedEvidenceSourcesTx(ctx, iSp, owner, sids, sensFilter); err == nil && len(bs) > 0 {
-									blocked = true
-								}
-							}
-							if blocked {
-								continue
-							}
-						}
-						rules = append(rules, graphintel.FormatDetectiveSituationCue(cr.title, cr.hint))
-						added++
-					}
-					_ = iSp.Commit(ctx)
-				} else {
-					_ = iSp.Rollback(ctx)
+		}
+		if roleKey != "secretary" && roleKey != "deputy" {
+			return nil
+		}
+		q := PersonaQuery{}
+		if a.Reader != nil {
+			q = PersonaQuery{AgentID: a.Agent.ID, Agent: &a.Agent, Thing: a.Thing}
+		}
+		row, err := ReadPersonaTx(ctx, sp, ownerID, f, q)
+		if err != nil || !row.Ready || row.Stale || row.Mirror == nil {
+			return err
+		}
+		if a.Reader != nil {
+			var ids EvidenceIDs
+			for _, ref := range row.Refs {
+				if ref.Kind == memory.ClaimKind {
+					ids.Claims = append(ids.Claims, string(ref.ID))
 				}
 			}
-		}
-	}
-	if roleKey == "secretary" || roleKey == "deputy" {
-		err := pgx.BeginFunc(ctx, sp, func(tx pgx.Tx) error {
-			f, err := LoadGraphSensitivityFilterTx(ctx, tx, ownerID)
+			visible, err := a.VisibleEvidenceTx(ctx, sp, f, ids)
 			if err != nil {
 				return err
 			}
-			row, err := ReadPersonaTx(ctx, tx, ownerID, f, PersonaQuery{})
-			if err == nil && row.Ready && !row.Stale && row.Mirror != nil {
-				rules = append(rules, persona.FormatL2Brief(*row.Mirror, 620))
+			for _, ref := range row.Refs {
+				if ref.Kind == memory.ClaimKind && visible[string(ref.ID)] != ref {
+					return nil
+				}
 			}
+		}
+		out.Rules = append(out.Rules, persona.FormatL2Brief(*row.Mirror, 620))
+		out.Refs = append(out.Refs, row.Refs...)
+		return nil
+	})
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+		return out, nil
+	}
+	return out, err
+}
+
+func (a EvidenceAccess) latestPlaceTx(ctx context.Context, tx pgx.Tx, role string, f GraphSensitivityFilter, out *roles.ContextAnchor) error {
+	var place, sourceID, placeID string
+	var version int
+	err := tx.QueryRow(ctx, `SELECT coalesce(ev.name,s.payload->>'placeName',s.payload->>'label',''),
+ coalesce(s.source_id::text,''),coalesce(s.source_version,0),coalesce(s.place_id::text,'')
+ FROM memory_signals s
+ LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
+ LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
+ WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at>=now()-interval '24 hours'
+ AND (NOT $2 OR (s.source_id IS NOT NULL AND EXISTS(
+ SELECT 1 FROM record_grants g WHERE g.owner_id=s.owner_id AND g.record_id=s.source_id AND g.principal_id=$3)
+ AND (s.place_id IS NULL OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=s.owner_id AND g.record_id=s.place_id AND g.principal_id=$3))))
+ ORDER BY s.occurred_at DESC,s.id DESC LIMIT 1`, string(a.Scope.OwnerID), role == "deputy" && a.Reader != nil, a.Agent.ID).Scan(&place, &sourceID, &version, &placeID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if f.EntityBlocked(placeID) || strings.TrimSpace(place) == "" {
+		return nil
+	}
+	if sourceID != "" {
+		visible, err := a.VisibleEvidenceTx(ctx, tx, f, EvidenceIDs{Sources: []string{sourceID}})
+		if err != nil {
 			return err
-		})
-		var pgErr *pgconn.PgError
-		if err != nil && (!errors.As(err, &pgErr) || pgErr.Code != "42P01") {
-			return pin, latestPlace, customName, rules, err
+		}
+		if visible[sourceID].Version != version {
+			return nil
+		}
+		out.Refs = append(out.Refs, visible[sourceID])
+	}
+	out.LatestPlace = strings.TrimSpace(place)
+	return nil
+}
+
+func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphSensitivityFilter, out *roles.ContextAnchor) error {
+	owner := string(a.Scope.OwnerID)
+	rows, err := tx.Query(ctx, `SELECT title,action_text,coalesce(entity_id::text,''),coalesce(secondary_entity_id::text,''),evidence_refs
+ FROM memory_patterns WHERE owner_id=$1 AND state='active' AND confidence>=0.85
+ AND kind IN ('silence_cliff','say_do_gap','conflict_double_bind')
+ ORDER BY confidence DESC,updated_at DESC LIMIT 8`, owner)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var list []graphintel.Insight
+	for rows.Next() {
+		var ins graphintel.Insight
+		if err := rows.Scan(&ins.Title, &ins.ActionHint, &ins.EntityID, &ins.SecondaryEntityID, &ins.Evidence); err != nil {
+			return err
+		}
+		if strings.TrimSpace(ins.Title) != "" {
+			list = append(list, ins)
 		}
 	}
-	_ = sp.Commit(ctx)
-	return pin, latestPlace, customName, rules, nil
+	if err := rows.Err(); err != nil || len(list) == 0 {
+		return err
+	}
+	blocked, err := ComputeBlockedEntitySetTx(ctx, tx, owner, f)
+	if err != nil {
+		return err
+	}
+	list, err = a.FilterInsightsTx(ctx, tx, f, blocked, list)
+	if err != nil {
+		return err
+	}
+	for _, ins := range list[:min(2, len(list))] {
+		out.Rules = append(out.Rules, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
+		out.Refs = append(out.Refs, ins.EvidenceRefs...)
+	}
+	return nil
 }
 
 // ReadContextAnchorRaw fetches owner situational pins, latest geofence place, and

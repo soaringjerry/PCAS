@@ -354,3 +354,30 @@ func VerifyRunAccessTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, run w
 	}
 	return verify(ctx, tx, scope, run, true)
 }
+
+// TeamClaimVisibleSQL applies grants, item exclusions and the destination
+// project to a claim_revisions alias before ranking or hydration.
+func TeamClaimVisibleSQL(claim, principal, thing string) string {
+	return fmt.Sprintf(`EXISTS (SELECT 1 FROM record_grants g WHERE g.owner_id=%[1]s.owner_id AND g.record_id=%[1]s.claim_id AND g.principal_id=%[2]s)
+ AND `, claim, principal) + destinationVisibleSQL(claim+".owner_id", claim+".claim_id", claim+".scope", thing)
+}
+
+// TeamEvidenceSourceVisibleSQL also checks the source's own file scope and
+// the destination of claims supported by the current source version.
+func TeamEvidenceSourceVisibleSQL(record, principal, thing string) string {
+	owner, id := record+".owner_id", record+".id"
+	return TeamSourceVisibleSQL(owner, id, principal, thing) +
+		` AND EXISTS(SELECT 1 FROM source_versions file WHERE (file.owner_id,file.source_id,file.version)=(` + owner + "," + id + "," + record + `.version)
+ AND ` + destinationVisibleSQL("file.owner_id", "file.source_id", "file.scope", thing) + `)
+ AND NOT EXISTS(SELECT 1 FROM evidence ev
+ JOIN memory_records cr ON (cr.owner_id,cr.id,cr.version)=(ev.owner_id,ev.target_id,ev.target_version) AND cr.state='active'
+ JOIN claim_revisions rev ON (rev.owner_id,rev.claim_id,rev.version)=(cr.owner_id,cr.id,cr.version)
+ WHERE (ev.owner_id,ev.source_id,ev.source_version)=(` + owner + "," + id + "," + record + `.version)
+ AND (` + destinationVisibleSQL("rev.owner_id", "rev.claim_id", "rev.scope", thing) + `) IS NOT TRUE)`
+}
+
+func destinationVisibleSQL(owner, id, scope, thing string) string {
+	return fmt.Sprintf(`NOT EXISTS (SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=%[1]s AND ex.thing_id=%[4]s::uuid AND ex.memory_id=%[2]s)
+ AND (%[4]s::uuid IS NULL OR coalesce(%[3]s->>'project_id','')='' OR %[3]s->>'project_id'=
+ (SELECT CASE WHEN w.kind='project' THEN w.id::text ELSE w.project_id::text END FROM work_items w WHERE w.owner_id=%[1]s AND w.id=%[4]s))`, owner, id, scope, thing)
+}

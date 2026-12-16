@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -516,27 +517,39 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		trace.Error = "graph_unavailable"
 		return marshalToolJSON(map[string]any{"error": "当前实例未启用关系图谱侦查接口"}), trace
 	}
-	// Helper to register up to cap grounded S* source aliases via permission-checked ReadSourceForAgent.
-	registerEvidenceSources := func(sourceIDs []string, maxCount int) []string {
-		if len(sourceIDs) == 0 || s.cfg.Deps.Store == nil {
-			return nil
-		}
-		var refs []string
-		for _, sid := range sourceIDs {
-			if len(refs) >= maxCount {
-				break
+	// Record every version returned by the authorization read. Only the
+	// optional source previews have a display limit.
+	trackEvidence := func(refs []memory.Ref) {
+		s.mu.Lock()
+		if s.cfg.Dependencies != nil {
+			for _, ref := range refs {
+				if !slices.Contains(*s.cfg.Dependencies, ref) {
+					*s.cfg.Dependencies = append(*s.cfg.Dependencies, ref)
+				}
 			}
-			src, _, err := s.cfg.Deps.Store.ReadSourceForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, sid, 0)
-			if err != nil {
+		}
+		s.mu.Unlock()
+	}
+	registerEvidence := func(refs []memory.Ref) []string {
+		trackEvidence(refs)
+		var aliases []string
+		for _, ref := range refs {
+			if ref.Kind != memory.SourceKind {
 				continue
 			}
-			refs = append(refs, s.registerSource(src))
+			src, _, err := s.cfg.Deps.Store.ReadSourceForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, string(ref.ID), ref.Version)
+			if err == nil {
+				aliases = append(aliases, s.registerSource(src))
+			}
+			if len(aliases) == 2 {
+				break
+			}
 		}
-		return refs
+		return aliases
 	}
 
 	switch mode {
-	case "neighborhood":
+	case "neighborhood", "subgraph":
 		query := strings.TrimSpace(args.Entity)
 		if query == "" {
 			trace.Error = "missing_entity"
@@ -551,7 +564,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		if hops < 1 || hops > 2 {
 			hops = 2
 		}
-		sub, err := inv.ReadGraphSubgraph(ctx, s.cfg.Scope, s.cfg.Agent, key, hops, 36)
+		sub, err := inv.ReadGraphSubgraph(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, key, hops, 36)
 		if err != nil {
 			s.failTrace(ctx, &trace, "subgraph_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取关系图谱邻域失败"}), trace
@@ -569,7 +582,6 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 			})
 		}
 		edges := make([]map[string]any, 0, min(len(sub.Edges), 40))
-		regBudget := 8
 		for i, e := range sub.Edges {
 			if i >= 40 {
 				break
@@ -584,20 +596,18 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 				"validFrom": e.ValidFrom,
 				"validTo":   e.ValidTo,
 			}
-			if regBudget > 0 && len(e.EvidenceSourceIDs) > 0 {
-				if sRefs := registerEvidenceSources(e.EvidenceSourceIDs, min(2, regBudget)); len(sRefs) > 0 {
-					row["sourceRefs"] = sRefs
-					regBudget -= len(sRefs)
-				}
+			if sRefs := registerEvidence(e.EvidenceRefs); len(sRefs) > 0 {
+				row["sourceRefs"] = sRefs
 			}
 			edges = append(edges, row)
 		}
 		// Surface active detective insights touching the focused entity (matched by exact key/ID, never ambiguous name).
 		var focusInsights []map[string]any
-		if allIns, iErr := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, "active"); iErr == nil {
+		if allIns, iErr := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, "active"); iErr == nil {
 			for _, ins := range allIns {
 				if (ins.EntityKey != "" && ins.EntityKey == sub.CenterKey) ||
 					(ins.SecondaryEntityKey != "" && ins.SecondaryEntityKey == sub.CenterKey) {
+					trackEvidence(ins.EvidenceRefs)
 					focusInsights = append(focusInsights, map[string]any{
 						"kind":       ins.KindLabel,
 						"title":      ins.Title,
@@ -639,7 +649,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 			s.failTrace(ctx, &trace, "entity_not_found", err)
 			return marshalToolJSON(map[string]any{"error": "未找到终点实体：" + toQ}), trace
 		}
-		res, err := inv.ReadGraphPath(ctx, s.cfg.Scope, s.cfg.Agent, fromKey, toKey)
+		res, err := inv.ReadGraphPath(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, fromKey, toKey)
 		if err != nil {
 			s.failTrace(ctx, &trace, "path_failed", err)
 			return marshalToolJSON(map[string]any{"error": "查询两点关系链失败"}), trace
@@ -658,7 +668,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 				"tier":     e.EpistemicTier,
 				"weight":   e.Weight,
 			}
-			if sRefs := registerEvidenceSources(e.EvidenceSourceIDs, 2); len(sRefs) > 0 {
+			if sRefs := registerEvidence(e.EvidenceRefs); len(sRefs) > 0 {
 				row["sourceRefs"] = sRefs
 			}
 			chain = append(chain, row)
@@ -680,7 +690,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		}), trace
 
 	case "insights":
-		list, err := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, "active")
+		list, err := inv.ListGraphInsights(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, "active")
 		if err != nil {
 			s.failTrace(ctx, &trace, "insights_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取图谱侦探洞察失败"}), trace
@@ -690,12 +700,6 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		for _, ins := range list {
 			if filter != "" && !strings.Contains(strings.ToLower(ins.EntityName+" "+ins.SecondaryEntityName+" "+ins.Title+" "+ins.Summary), filter) {
 				continue
-			}
-			var evSourceIDs []string
-			for _, ev := range ins.Evidence {
-				if ev.SourceID != "" {
-					evSourceIDs = append(evSourceIDs, ev.SourceID)
-				}
 			}
 			row := map[string]any{
 				"kind":          ins.KindLabel,
@@ -709,7 +713,7 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 				"actionHint":    ins.ActionHint,
 				"evidenceCount": len(ins.Evidence),
 			}
-			if sRefs := registerEvidenceSources(evSourceIDs, 2); len(sRefs) > 0 {
+			if sRefs := registerEvidence(ins.EvidenceRefs); len(sRefs) > 0 {
 				row["sourceRefs"] = sRefs
 			}
 			items = append(items, row)

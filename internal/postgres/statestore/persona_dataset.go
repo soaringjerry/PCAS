@@ -7,6 +7,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
 
@@ -17,6 +19,7 @@ const PersonaSampleLimit = 3200
 type PersonaQuery struct {
 	IDs       []string
 	AgentID   string
+	Agent     *workspace.Agent
 	Thing     *string
 	Channel   string
 	SubKinds  []string
@@ -81,10 +84,15 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 		blocked = `blocked AS (SELECT NULL::uuid claim_id,NULL::int version WHERE false)`
 	}
 	args := []any{string(owner), f.BlockedConnectorsSlice(), f.BlockedCategoriesSlice(), f.BlockedEntityIDsSlice(), q.IDs, q.Channel, q.SubKinds, q.Limit, ds.ActiveEmbeddingModel}
-	vis := "true"
+	vis, claimVis := "true", "true"
 	if q.AgentID != "" {
-		vis = accessstore.TeamSourceVisibleSQL("$1", "s.id", "$10", "$11")
+		vis = accessstore.TeamEvidenceSourceVisibleSQL("r", "$10", "$11")
+		claimVis = accessstore.TeamClaimVisibleSQL("cr", "$10", "$11")
 		args = append(args, q.AgentID, q.Thing)
+		if q.Agent != nil {
+			claimVis += " AND cr.nature=ANY($12::text[]) AND ($13 OR " + memoryread.HumanMemorySQL("cr") + ")"
+			args = append(args, q.Agent.MemoryKinds, q.Agent.IncludeInferred)
+		}
 	}
 	selection := `WITH ` + blocked + `,
  candidates AS (
@@ -113,6 +121,7 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
  AND (rv.valid_from IS NULL OR rv.valid_from<=now()) AND (rv.valid_to IS NULL OR rv.valid_to>now())
  AND ($5::uuid[] IS NULL OR r.id=ANY($5)) AND claim_source_is_current(r.owner_id,r.id,r.version,now())
  AND NOT cr.category=ANY($3::text[]) AND NOT coalesce(cr.subject_id=ANY($4::uuid[]),false)
+ AND ` + claimVis + `
  AND NOT EXISTS(SELECT 1 FROM blocked b WHERE b.claim_id=r.id)
  ), stratified AS (
  SELECT *,row_number() OVER (PARTITION BY connector,kind,facet ORDER BY ts DESC,id) AS category_pos

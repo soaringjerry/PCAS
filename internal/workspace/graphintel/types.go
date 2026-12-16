@@ -8,6 +8,8 @@ package graphintel
 import (
 	"strings"
 	"time"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
 const (
@@ -259,6 +261,7 @@ type SelectorRecord struct {
 
 // Insight is one criminological or behavioral detective discovery backed by evidence.
 type Insight struct {
+	EvidenceRefs        []memory.Ref    `json:"-"`
 	ID                  string          `json:"id"`
 	Kind                string          `json:"kind"`
 	KindLabel           string          `json:"kindLabel"`

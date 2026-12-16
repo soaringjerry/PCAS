@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`077`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`078`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -192,7 +192,19 @@ The confirmation estimates extraction costs at $0.015–$0.02 per new message. T
 - For messages older than 30 days, backfill keeps filenames and skips attachment downloads unless both `backfillAttachments` and `syncAttachments` are enabled.
   These messages do not create automatic tasks.
 
+### Connector access
+
+Google OAuth callbacks require the state cookie from the browser that requested authorization.
+X refreshes OAuth tokens with five minutes or less remaining before sync.
+Search providers reject redirects and check resolved addresses before connecting.
+Local providers can use private networks. Metadata, link-local, multicast and shared address ranges remain blocked.
+
 ### Detective insights
+
+Graph weaving, Detective runs and AI ontology audits allow 90 seconds for processing within a 95-second request deadline.
+The Archivist checks each supporting statement and source against the agent and destination before returning a relationship or insight.
+The turn or run tracks every returned evidence version, including versions without a preview.
+Retired memory searches enforce the same grants, project boundaries, exclusions, memory kinds and sensitivity rules as current searches.
 
 When other behavioral patterns qualify, the [Detective](memory-architecture.md#graph-detective) keeps at most one expiry candidate per scan.
 A manual Detective scan returns only active insights. The drawer checks the state before it displays each card.
@@ -215,13 +227,14 @@ The following owner-only routes start at `/v1/workspace/butler/actions`.
 
 | Method and suffix | Result |
 |---|---|
-| `GET` | List `actions` with state, revision, callback token, draft, evidence IDs, due time and delivery status. |
+| `GET` | List up to 200 actions. Drafts, approvals, pending sends, failures and uncertain deliveries precede closed history. Newest actions appear first within each group. |
 | `POST /patrol` | Queue eligible work. HTTP 202 returns the new job count in `queued`. |
 | `POST /{id}/edit` | Replace `draftBody`. Supply 1–1,200 characters so the complete body fits on a Telegram card. |
 | `POST /{id}/approve` | Explicitly approve the displayed reply for one Gmail submission. |
 | `POST /{id}/ignore` | Close the alert or draft without sending. |
 | `POST /{id}/task`, `POST /{id}/handled` | Create a linked task or acknowledge a bill. Both record `approved` and `executedAt`. |
 
+If a rewrite fails validation twice, the Butler returns the original draft for review and retains the edit instructions.
 Each action POST requires the current `revision` and `callbackToken` in JSON. Stale approvals return HTTP 409.
 An unconnected [sender](connectors.md#separate-gmail-sender-for-butler) leaves the draft in `awaiting_approval`.
 Approval locks the version before `approved` and `sending`. Gmail acceptance records `sent` and the message ID.
@@ -275,6 +288,11 @@ The source write and work event share a transaction.
 Workers commit with a lease and fencing token.
 Derived results keep dependencies. Reads and result application check the applicable current versions and access.
 
+Attachment parsing releases database connections during file and model work.
+Before saving a result, the worker checks the original version and reuses any result another worker saved.
+
+Deletion removes source suggestions and clears the owner's stored mirror, statistics and persona call bodies.
+Uncited observations can contribute to the statistics.
 Deletion follows scope and clears affected copies. Blocking markers contain no source text.
 Training exports keep the selected samples and versions.
 
@@ -363,7 +381,10 @@ Manual refresh admits six attempts per owner per rolling hour in each service pr
 
 A withdrawn, superseded, retired, or restricted citation makes the mirror stale.
 The service withholds stale prose and returns current statistics.
-The Secretary and Deputy use only current briefs. Latest decisions and verifiable facts take precedence over the mirror.
+The Secretary and Deputy use only current briefs with permitted citations, including inline citations.
+The service tracks brief and Detective evidence separately from the displayed cards.
+A location block suppresses automatic location signals. A deputy also needs explicit access to the signal source and any linked place.
+Latest decisions and verifiable facts take precedence over the mirror.
 The [`archivist_read_persona` tool](../internal/workspace/teamtools/persona_tool.go) checks agent permissions and returns the mirror or computes statistics from visible evidence.
 The tool registers statement and source aliases for citations. It makes no model call.
 

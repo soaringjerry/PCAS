@@ -118,8 +118,7 @@ func (s *Intake) OpenAttachment(ctx context.Context, scope memory.Scope, id memo
 	return file, source.Source.Title, source.Source.MediaType, err
 }
 
-// ProcessAttachmentWith handles the job of one uploaded file. read parses an
-// original file under the lock of that original.
+// ProcessAttachmentWith handles the job of one uploaded file.
 func (s *Intake) ProcessAttachmentWith(ctx context.Context, j worker.Job, read attachment.Read) error {
 	scope := memory.Scope{OwnerID: j.OwnerID, PrincipalID: "worker", IsOwner: true}
 	file, title, media, err := s.OpenAttachment(ctx, scope, j.Record.ID, j.Record.Version)
@@ -151,54 +150,74 @@ func (s *Intake) ProcessAttachmentWith(ctx context.Context, j worker.Job, read a
 
 type ParsedAttachment = attachment.Parsed
 
-// Serialize parsing per original across API and worker processes. Existing OCR
-// derivatives are reused, never upgraded or reread by this change.
+// ReadAttachmentWith serializes local parses without holding a pool connection.
+// Other processes may race the parse, so the writer checks again under lock.
 func (s *Intake) ReadAttachmentWith(ctx context.Context, scope memory.Scope, ref memory.Ref, job *worker.Job, read attachment.Read) (ParsedAttachment, error) {
 	var parsed ParsedAttachment
-	select {
-	case s.Slots <- struct{}{}:
-	case <-ctx.Done():
-		return parsed, ctx.Err()
+	key := fmt.Sprintf("attachment:%s:%s%d", scope.OwnerID, ref.ID, ref.Version)
+	done := make(chan struct{})
+	for {
+		prior, busy := s.parsing.LoadOrStore(key, done)
+		if !busy {
+			break
+		}
+		select {
+		case <-prior.(chan struct{}):
+		case <-ctx.Done():
+			return parsed, ctx.Err()
+		}
 	}
-	defer func() { <-s.Slots }()
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", "attachment:"+string(scope.OwnerID)+":"+string(ref.ID)+fmt.Sprint(ref.Version)); err != nil {
-			return err
-		}
-		original, err := s.GetSource(ctx, scope, ref.ID, ref.Version)
-		if err != nil {
-			return err
-		}
-		if !original.Source.HasAttachment || original.Source.State != "active" {
-			return memory.ErrNotFound
-		}
-		parsed.Title, parsed.Media = original.Source.Title, original.Source.MediaType
-		err = tx.QueryRow(ctx, `SELECT v.body,v.representation FROM source_versions v JOIN memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version) WHERE v.owner_id=$1 AND v.derived_from_id=$2 AND v.derived_from_version=$3 AND r.state='active' ORDER BY v.version DESC LIMIT 1`, string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&parsed.Text, &parsed.Representation)
-		if err == nil {
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
-		}
-		parsed, err = s.parseAttachment(ctx, scope, ref, job, read)
-		if err != nil {
+	defer close(done)
+	defer s.parsing.Delete(key)
+
+	original, err := s.GetSource(ctx, scope, ref.ID, ref.Version)
+	if err != nil {
+		return parsed, err
+	}
+	if !original.Source.HasAttachment || original.Source.State != "active" {
+		return parsed, memory.ErrNotFound
+	}
+	parsed.Title, parsed.Media = original.Source.Title, original.Source.MediaType
+	existing := func(q interface {
+		QueryRow(context.Context, string, ...any) pgx.Row
+	}) error {
+		return q.QueryRow(ctx, `SELECT v.body,v.representation FROM source_versions v
+ JOIN memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version)
+ JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ WHERE v.owner_id=$1 AND v.derived_from_id=$2 AND v.derived_from_version=$3 AND r.state='active' AND rv.state='active'
+ ORDER BY v.version DESC LIMIT 1`, string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&parsed.Text, &parsed.Representation)
+	}
+	if err = existing(s.Pool); !errors.Is(err, pgx.ErrNoRows) {
+		return parsed, err
+	}
+	parsed, err = s.parseAttachment(ctx, scope, ref, job, read)
+	if err != nil {
+		return ParsedAttachment{}, err
+	}
+	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", key); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "SELECT 1 FROM workspace_owners WHERE owner_id=$1 FOR UPDATE", string(scope.OwnerID)); err != nil {
 			return err
+		}
+		// Deletion during the external call must not resurrect derived material.
+		var active bool
+		if err := tx.QueryRow(ctx, "SELECT state='active' AND version=$3 FROM memory_records WHERE owner_id=$1 AND id=$2 FOR SHARE", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
+			return memory.ErrNotFound
+		} else if err != nil {
+			return err
+		}
+		if !active {
+			return memory.ErrNotFound
 		}
 		if job != nil {
 			if err := kernel.LockJob(ctx, tx, *job); err != nil {
 				return err
 			}
 		}
-		// Deletion during the external call must not resurrect derived material.
-		var active bool
-		if err := tx.QueryRow(ctx, "SELECT state='active' AND version=$3 FROM memory_records WHERE owner_id=$1 AND id=$2 FOR SHARE", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&active); err != nil {
+		if err := existing(tx); !errors.Is(err, pgx.ErrNoRows) {
 			return err
-		}
-		if !active {
-			return memory.ErrNotFound
 		}
 		derived, err := s.IngestTx(ctx, tx, scope, memory.IngestRequest{Connector: "attachment-text", ExternalID: fmt.Sprintf("%s:%d", ref.ID, ref.Version), ExternalVersion: "parser-1", Title: parsed.Title + " · " + parsed.Representation, Text: parsed.Text, MediaType: "text/plain"})
 		if err != nil {
@@ -215,8 +234,12 @@ func (s *Intake) ReadAttachmentWith(ctx context.Context, scope memory.Scope, ref
 		_, err = tx.Exec(ctx, "UPDATE workspace_owners SET revision=revision+1 WHERE owner_id=$1", string(scope.OwnerID))
 		return err
 	})
-	return parsed, err
+	if err != nil {
+		return ParsedAttachment{}, err
+	}
+	return parsed, nil
 }
+
 func (s *Intake) parseAttachment(ctx context.Context, scope memory.Scope, ref memory.Ref, job *worker.Job, read attachment.Read) (ParsedAttachment, error) {
 	file, title, media, err := s.OpenAttachment(ctx, scope, ref.ID, ref.Version)
 	if err != nil {

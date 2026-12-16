@@ -3,7 +3,7 @@
 Current documentation index. Updated 2026-12-16.
 
 The [Phase 6 release](status.md#phase-6-delivery) at `4b9349f6` includes Butler approvals, read-only X sync and the Owner Persona Mirror.
-The database migrations span `001`–`076`.
+The database migrations span `001`–`078`.
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered capabilities and recorded deployments from remaining Phase 6 and 7 targets.
@@ -21,7 +21,7 @@ Historical tasks, research, and evaluations are evidence. They do not assign new
 | [Executor Rules](../AGENTS.md) | Required reading, code checks, reuse, tests, architecture guardrails, and code map. |
 | [Writing Guide](writing-guide.md) | STE100 rules and project terminology. |
 | [Project Status](status.md) | Phase 6 delivery, deployment checks, remaining targets and known boundaries. |
-| [Service Reference](memory-service.md) | HTTP interfaces, domain and storage boundaries, migrations `001`–`076` and processing limits. |
+| [Service Reference](memory-service.md) | HTTP interfaces, domain and storage boundaries, migrations `001`–`078` and processing limits. |
 | [Memory benchmarks and training export](memory-benchmark.md) | LongMemEval, LoCoMo, frozen evaluation databases, batch scoring and recorded training examples. |
 | [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
 | [Input Reference](connectors.md) | Signal tiers, Gmail, Calendar, read-only X sync, Butler approval cards, Telegram, native adapters, archives, webhooks and limits. |

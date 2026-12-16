@@ -211,6 +211,7 @@ type KnowledgeGraphNode struct {
 //   - "claim": direct single-claim PMI-weighted co-occurrence
 //   - "conversation": shared conversation thread association
 type KnowledgeGraphEdge struct {
+	EvidenceRefs      []memory.Ref   `json:"-"`
 	ID                string         `json:"id,omitempty"`
 	Source            string         `json:"source"`
 	Target            string         `json:"target"`

@@ -6,9 +6,11 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
+	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 
 	"github.com/jackc/pgx/v5"
@@ -72,18 +74,25 @@ func (s *Use) StartUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 
 // Access, exclusions and destination scope are checked in one set, not per memory.
 func (s *Use) UseMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
-	// Ungrouped retrieved claims use the same policy; the membership view is only
-	// used for group enumeration, not as an access condition.
+	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, false)
+}
+
+// RetiredMemoriesTx reads the retired head revision with the same grant,
+// destination and trust policy as a current memory.
+func (s *Use) RetiredMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
+	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, true)
+}
+
+func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string, retired bool) ([]workspace.Memory, error) {
 	allowed, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(c.claim_id::text) FROM claim_revisions c JOIN memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
- WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=c.owner_id AND ex.thing_id=$3::uuid AND ex.memory_id=c.claim_id)
- AND ($3::uuid IS NULL OR coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=coalesce((SELECT CASE WHEN w.kind='project' THEN w.id::text ELSE w.project_id::text END FROM work_items w WHERE w.owner_id=$1 AND w.id=$3),''))`, string(scope.OwnerID), ids, thing)
+ WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) AND `+accessstore.TeamClaimVisibleSQL("c", "$4", "$3"), string(scope.OwnerID), ids, thing, agent.ID)
 	if err != nil {
 		return nil, err
 	}
 	if allowed == nil {
 		allowed = []string{}
 	}
-	ms, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, true, memoryread.MemoryReadOptions{UseCurrent: true, IDs: allowed})
+	ms, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, !retired, memoryread.MemoryReadOptions{UseCurrent: !retired, IDs: allowed, Query: workspace.MemoryQuery{Retired: retired}})
 	if err != nil {
 		return nil, err
 	}
@@ -125,9 +134,20 @@ func (s *Use) UseMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, 
 			cRows.Close()
 		}
 	}
+	var blocked map[string]bool
+	if retired {
+		f, err := statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return nil, err
+		}
+		blocked, err = statestore.BlockedEvidenceClaimsTx(ctx, tx, string(scope.OwnerID), allowed, f)
+		if err != nil {
+			return nil, err
+		}
+	}
 	out := []workspace.Memory{}
 	for _, m := range ms {
-		if !contextbuilder.MemoryAllowed(m, agent) {
+		if blocked[m.ID] || !contextbuilder.MemoryKindAllowed(m, agent) || (m.Retired != "") != retired {
 			continue
 		}
 		if polConfigured {

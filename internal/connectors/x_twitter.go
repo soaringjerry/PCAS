@@ -622,7 +622,7 @@ func (m *XManager) exchange(ctx context.Context, o *xOwner, form url.Values, a *
 // Caller owns the owner's exclusive lease. Persist the rotated grant before
 // using the new access token, including on a connectivity probe.
 func (m *XManager) refresh(ctx context.Context, id string, o *xOwner, a *xAccount) error {
-	if a.Mode != "oauth" || time.Until(a.Token.Expires) > time.Minute {
+	if a.Mode != "oauth" || time.Until(a.Token.Expires) > 5*time.Minute {
 		return nil
 	}
 	if a.Token.Refresh == "" {

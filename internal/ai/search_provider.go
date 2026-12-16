@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -121,7 +122,7 @@ func validSearchConfig(c SearchConfig) bool {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
 		return false
 	}
-	if !c.Local && isBlockedCloudEndpoint(u.Hostname()) {
+	if connectors.BlockedHTTPHost(u.Hostname(), c.Local) {
 		return false
 	}
 	return true
@@ -687,10 +688,7 @@ func normalizeSearchURL(raw string) string {
 }
 
 func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query string, maxResults int) ([]SearchHit, error) {
-	client := r.HTTP
-	if client == nil {
-		client = &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	}
+	client := connectors.GuardedHTTPClient(15*time.Second, cfg.Local)
 	reqCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 

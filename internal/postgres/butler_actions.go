@@ -54,7 +54,7 @@ func scanButler(row pgx.Row) (butler.Action, error) {
 }
 
 func (s *Store) ListButler(ctx context.Context, scope memory.Scope) ([]butler.Action, error) {
-	return s.butlerRows(ctx, scope, " ORDER BY created_at DESC,id")
+	return s.butlerRows(ctx, scope, " ORDER BY (b.state IN ('draft','awaiting_approval','approved','sending','failed','uncertain')) DESC, b.created_at DESC, b.id LIMIT 200")
 }
 
 func (s *Store) PendingButler(ctx context.Context, scope memory.Scope) ([]butler.Action, error) {
@@ -147,8 +147,8 @@ func (s *Store) FinishRewrite(ctx context.Context, j worker.Job, expected butler
 		}
 		_, err := tx.Exec(ctx, `WITH pending AS (
  SELECT id FROM butler_actions b WHERE owner_id=$1 AND id=$2 AND revision=$3 AND callback_token=$4 AND state=$5 AND `+currentButlerInput+` FOR UPDATE OF b)
- UPDATE butler_actions SET draft_body=$6,state=$7,revision_request='',last_error=$8,callback_token=$9,updated_at=now()
- WHERE owner_id=$1 AND id IN (SELECT id FROM pending)`, string(j.OwnerID), expected.ID, expected.Revision, expected.Token, butler.Draft, a.Body, a.State, a.LastError, a.Token)
+ UPDATE butler_actions SET draft_body=$6,state=$7,revision_request=$10,last_error=$8,callback_token=$9,updated_at=now()
+ WHERE owner_id=$1 AND id IN (SELECT id FROM pending)`, string(j.OwnerID), expected.ID, expected.Revision, expected.Token, butler.Draft, a.Body, a.State, a.LastError, a.Token, a.Rewrite)
 		if err != nil {
 			return err
 		}

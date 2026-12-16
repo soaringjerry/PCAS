@@ -2,8 +2,10 @@
 
 Current architecture specification. Updated 2026-12-16.
 
-The [database migrations](../internal/postgres/migrations/) span `001`–`077`.
+The [database migrations](../internal/postgres/migrations/) span `001`–`078`.
 [`076_owner_persona_mirror.sql`](../internal/postgres/migrations/076_owner_persona_mirror.sql) adds storage for the Owner Persona Mirror and permits `persona` usage records.
+[Migration 078](../internal/postgres/migrations/078_integrity_foreign_keys.sql) removes orphan role profiles and situation pins.
+Foreign keys remove both types of records when the workspace owner is deleted.
 
 Phase 3.9 established domain boundaries, a unified model gateway (`internal/modelcall`) and an embedded prompt registry (`internal/prompts`).
 The PostgreSQL adapter spans 25 packages, including `kernel`. Automated tests check the boundaries.

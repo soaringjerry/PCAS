@@ -120,31 +120,6 @@ func InputHash(ds Dataset) string {
 	return fmt.Sprintf("%x", h.Sum(nil))
 }
 
-// EvidenceAliases follows ParseMirrorOutput's first-citation order. E numbers
-// refer to the original dossier and are not indexes into the used refs.
-func (m PersonaMirror) EvidenceAliases() []string {
-	seen := map[string]bool{}
-	var ids []string
-	add := func(list []string) {
-		for _, id := range list {
-			if !seen[id] {
-				ids = append(ids, id)
-				seen[id] = true
-			}
-		}
-	}
-	for _, x := range m.CoreMotifs {
-		add(x.Evidence)
-	}
-	add(m.PersonaVsCore.Evidence)
-	for _, x := range m.StatedVsRevealed {
-		add(x.Evidence)
-	}
-	add(m.RelationalGravity.Evidence)
-	add(m.RecentArc.Evidence)
-	return ids
-}
-
 func (s Service) Get(ctx context.Context, scope memory.Scope) (PersonaView, error) {
 	if !scope.IsOwner || !scope.OwnerID.Valid() {
 		return PersonaView{}, memory.ErrForbidden

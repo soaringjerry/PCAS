@@ -226,6 +226,19 @@ type proposal struct {
 	Due       string  `json:"expiresOrDueAt"`
 }
 
+func proposalJSON(output string) []byte {
+	output = strings.TrimSpace(output)
+	if body, ok := strings.CutPrefix(output, "```"); ok {
+		if body, ok = strings.CutSuffix(body, "```"); ok {
+			output = strings.TrimSpace(body)
+			if len(output) >= 4 && strings.EqualFold(output[:4], "json") {
+				output = strings.TrimSpace(output[4:])
+			}
+		}
+	}
+	return []byte(output)
+}
+
 func (p Patrol) Process(ctx context.Context, job worker.Job) error {
 	if id, ok := strings.CutPrefix(job.Stage, Stage+":rewrite:"); ok {
 		return p.rewrite(ctx, job, id)
@@ -259,7 +272,7 @@ func (p Patrol) Process(ctx context.Context, job worker.Job) error {
 		}
 		var out proposal
 		invalid := &worker.JobError{Code: "butler_output_invalid"}
-		if json.Unmarshal([]byte(output), &out) != nil || out.Relevant == nil {
+		if json.Unmarshal(proposalJSON(output), &out) != nil || out.Relevant == nil {
 			return invalid
 		}
 		if !*out.Relevant {
@@ -324,12 +337,16 @@ func (p Patrol) rewrite(ctx context.Context, job worker.Job, suffix string) erro
 		return err
 	}
 	var out proposal
-	if json.Unmarshal([]byte(output), &out) != nil || out.Draft == nil || !validBody(*out.Draft) {
+	if json.Unmarshal(proposalJSON(output), &out) != nil || out.Draft == nil || !validBody(*out.Draft) {
+		if job.Attempts < 2 {
+			return &worker.JobError{Code: "butler_output_invalid", Retry: true}
+		}
 		a.LastError = "butler_output_invalid"
 	} else {
 		a.Body = strings.TrimSpace(*out.Draft)
+		a.Rewrite, a.LastError = "", ""
 	}
 	expected := a.Key()
-	a.State, a.Rewrite, a.Token = Awaiting, "", newToken()
+	a.State, a.Token = Awaiting, newToken()
 	return p.Store.FinishRewrite(ctx, job, expected, a)
 }

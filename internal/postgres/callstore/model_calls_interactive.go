@@ -614,7 +614,8 @@ SELECT c.id::text, c.execution_id::text
 FROM model_calls c
 WHERE c.owner_id=$1
   AND (
-    (jsonb_typeof(c.input_manifest->'memoryRefs')='array'
+    c.function_name='persona' OR c.stage LIKE 'persona%' OR c.stage LIKE 'memory.persona%'
+    OR (jsonb_typeof(c.input_manifest->'memoryRefs')='array'
       AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.input_manifest->'memoryRefs') ref WHERE ref->>'id'=ANY($2::text[])))
     OR EXISTS(SELECT 1 FROM sources s WHERE s.owner_id=$1 AND s.id=ANY($2::uuid[]) AND s.connector IN ('desk','capture','desk-incomplete') AND lower(s.external_id)=c.execution_id::text)
     OR EXISTS(SELECT 1 FROM memory_jobs j WHERE j.owner_id=$1 AND j.id=c.execution_id AND j.record_id=ANY($2::uuid[]))
@@ -651,7 +652,7 @@ FOR UPDATE`, string(owner), ids)
 DELETE FROM background_model_results
 WHERE owner_id=$1
   AND (
-    (cardinality($2::uuid[]) > 0 AND job_id=ANY($2::uuid[]))
+    purpose LIKE 'persona%' OR (cardinality($2::uuid[]) > 0 AND job_id=ANY($2::uuid[]))
     OR (jsonb_typeof(refs)='array' AND EXISTS(SELECT 1 FROM jsonb_array_elements(refs) ref WHERE ref->>'id'=ANY($3::text[])))
   )`, string(owner), jobIDs, ids); err != nil {
 		return err

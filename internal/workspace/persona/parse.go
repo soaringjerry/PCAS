@@ -3,6 +3,7 @@ package persona
 import (
 	"cmp"
 	"encoding/json"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -129,7 +130,26 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 	}
 
 	var used []memory.Ref
-	seen := map[memory.Ref]bool{}
+	seen := map[memory.Ref]string{}
+	canonical := func(id string) string {
+		r, ok := validAliases[id]
+		if !ok || !eligible(r) {
+			return ""
+		}
+		if prior := seen[r]; prior != "" {
+			return prior
+		}
+		seen[r] = id
+		used = append(used, r)
+		return id
+	}
+	for _, field := range m.prose() {
+		for _, match := range inlineCitation.FindAllStringSubmatch(*field, -1) {
+			if !eligible(validAliases[strings.ToUpper(match[1])]) {
+				return PersonaMirror{}, nil, false
+			}
+		}
+	}
 	ground := func(ids *[]string) bool {
 		if len(*ids) > 24 {
 			return false
@@ -137,14 +157,8 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 		kept := (*ids)[:0]
 		for _, id := range *ids {
 			id = strings.ToUpper(strings.Trim(strings.TrimSpace(id), "[]"))
-			r, ok := validAliases[id]
-			if !ok || !eligible(r) || slices.Contains(kept, id) {
-				continue
-			}
-			kept = append(kept, id)
-			if !seen[r] {
-				used = append(used, r)
-				seen[r] = true
+			if id = canonical(id); id != "" && !slices.Contains(kept, id) {
+				kept = append(kept, id)
 			}
 		}
 		*ids = kept
@@ -202,6 +216,13 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 		!fields(120, a.Rising...) || !fields(120, a.Cooling...) || !bounded(a.CurrentMoodAndMomentum, 600) || !ground(&a.Evidence) {
 		return PersonaMirror{}, nil, false
 	}
+	// Keep explicit evidence first for compatibility with stored mirrors.
+	// Repeated aliases for one record version must use the same spelling in prose.
+	for _, field := range m.prose() {
+		*field = inlineCitation.ReplaceAllStringFunc(*field, func(match string) string {
+			return "[" + canonical(strings.ToUpper(match[1:len(match)-1])) + "]"
+		})
+	}
 	return m, used, true
 }
 
@@ -242,4 +263,59 @@ func FormatL2Brief(m PersonaMirror, maxRunes int) string {
 	add("边界 · ", m.RelationalGravity.BoundaryRules, 42)
 	add("近期 · ", m.RecentArc.CurrentMoodAndMomentum, 42)
 	return clip(b.String(), maxRunes)
+}
+
+var inlineCitation = regexp.MustCompile(`\[([Ee][0-9]{1,4})\]`)
+
+// prose enumerates the fields in a stable order for both parsing and reload.
+func (m *PersonaMirror) prose() []*string {
+	fields := []*string{&m.Headline}
+	for i := range m.CoreMotifs {
+		x := &m.CoreMotifs[i]
+		fields = append(fields, &x.Title, &x.Insight)
+	}
+	f := &m.PersonaVsCore
+	fields = append(fields, &f.PublicMask, &f.InnerCore, &f.ProtectiveLogic)
+	for i := range m.StatedVsRevealed {
+		x := &m.StatedVsRevealed[i]
+		fields = append(fields, &x.Title, &x.StatedSide, &x.RevealedSide, &x.PsychologicalRead)
+	}
+	r := &m.RelationalGravity
+	fields = append(fields, &r.StatedIdeal, &r.ActualAttraction, &r.BoundaryRules, &r.KeyPeoplePatterns)
+	for _, list := range [][]string{m.RecentArc.Rising, m.RecentArc.Cooling, m.WorkingAdviceForTeam} {
+		for i := range list {
+			fields = append(fields, &list[i])
+		}
+	}
+	return append(fields, &m.RecentArc.CurrentMoodAndMomentum)
+}
+
+// EvidenceAliases follows ParseMirrorOutput's first-citation order. E numbers
+// refer to the original dossier and are not indexes into the used refs.
+func (m PersonaMirror) EvidenceAliases() []string {
+	seen := map[string]bool{}
+	var ids []string
+	add := func(list []string) {
+		for _, id := range list {
+			if !seen[id] {
+				ids = append(ids, id)
+				seen[id] = true
+			}
+		}
+	}
+	for _, x := range m.CoreMotifs {
+		add(x.Evidence)
+	}
+	add(m.PersonaVsCore.Evidence)
+	for _, x := range m.StatedVsRevealed {
+		add(x.Evidence)
+	}
+	add(m.RelationalGravity.Evidence)
+	add(m.RecentArc.Evidence)
+	for _, field := range m.prose() {
+		for _, match := range inlineCitation.FindAllStringSubmatch(*field, -1) {
+			add([]string{strings.ToUpper(match[1])})
+		}
+	}
+	return ids
 }

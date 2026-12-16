@@ -247,3 +247,34 @@ func TestRewriteInstructionsNeverBecomeTheApprovedBody(t *testing.T) {
 		t.Fatal(*f.result)
 	}
 }
+
+func TestPatrolAcceptsFencedDraftAndRewrite(t *testing.T) {
+	c := Candidate{Subject: "Please confirm", Headers: connectors.MailHeaders{From: "alex@example.org"}}
+	f := &patrolFixture{c: c, output: "```json\n" + `{"relevant":true,"rationale":"Meeting","draftBody":"Original"}` + "\n```"}
+	p := Patrol{Store: f, Generator: f, Now: time.Now}
+	if err := p.Process(t.Context(), worker.Job{Stage: c.StageName()}); err != nil || f.result == nil || f.result.Body != "Original" {
+		t.Fatal(err, f.result)
+	}
+	f.result.State, f.result.Rewrite = Draft, "Make it shorter"
+	f.output = "```\n" + `{"draftBody":"New"}` + "\n```"
+	if err := p.Process(t.Context(), worker.Job{Stage: f.result.RewriteStage()}); err != nil || f.result.Body != "New" || f.result.Rewrite != "" || f.result.State != Awaiting {
+		t.Fatal(err, f.result)
+	}
+}
+
+func TestFailedRewriteRetriesAndPreservesInstructions(t *testing.T) {
+	for _, output := range []string{"invalid", "{}", `{"draftBody":" "}`} {
+		a := Action{ID: string(memory.NewID()), Revision: 2, Token: newToken(), State: Draft, Rewrite: "Keep the dates", Body: "Original"}
+		f := &patrolFixture{result: &a, output: output}
+		p := Patrol{Store: f, Generator: f}
+		job := worker.Job{Stage: a.RewriteStage(), Attempts: 1}
+		var failure *worker.JobError
+		if err := p.Process(t.Context(), job); !errors.As(err, &failure) || !failure.Retry || failure.Code != "butler_output_invalid" || f.result.State != Draft || f.result.Rewrite != "Keep the dates" {
+			t.Fatal(err, f.result)
+		}
+		job.Attempts++
+		if err := p.Process(t.Context(), job); err != nil || f.result.State != Awaiting || f.result.LastError != "butler_output_invalid" || f.result.Body != "Original" || f.result.Rewrite != "Keep the dates" {
+			t.Fatal(err, f.result)
+		}
+	}
+}

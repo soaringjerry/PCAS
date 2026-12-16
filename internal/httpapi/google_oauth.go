@@ -234,27 +234,21 @@ func (s *Server) handleGoogleCallback(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 
 	q := r.URL.Query()
+	state := strings.TrimSpace(q.Get("state"))
+	http.SetCookie(w, &http.Cookie{
+		Name:     googleStateCookie,
+		Path:     "/v1/connectors/google/callback",
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1,
+	})
+	if ck, err := r.Cookie(googleStateCookie); err != nil || ck.Value == "" || subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) != 1 {
+		http.Redirect(w, r, "/inputs?tab=connectors&google=error&reason=invalid_state", http.StatusFound)
+		return
+	}
 	if errCode := strings.TrimSpace(q.Get("error")); errCode != "" {
 		http.Redirect(w, r, "/inputs?tab=connectors&google=error&reason="+url.QueryEscape(errCode), http.StatusFound)
 		return
 	}
-	state := strings.TrimSpace(q.Get("state"))
 	code := strings.TrimSpace(q.Get("code"))
-	// If the browser carries our short-lived OAuth state-binding cookie, enforce constant-time match (anti-Login-CSRF).
-	if ck, err := r.Cookie(googleStateCookie); err == nil && ck.Value != "" {
-		http.SetCookie(w, &http.Cookie{
-			Name:     googleStateCookie,
-			Value:    "",
-			Path:     "/v1/connectors/google/callback",
-			HttpOnly: true,
-			SameSite: http.SameSiteLaxMode,
-			MaxAge:   -1,
-		})
-		if subtle.ConstantTimeCompare([]byte(ck.Value), []byte(state)) != 1 {
-			http.Redirect(w, r, "/inputs?tab=connectors&google=error&reason=invalid_state", http.StatusFound)
-			return
-		}
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
 	defer cancel()
 

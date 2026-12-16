@@ -40,8 +40,8 @@ func (u *reviewUnit) Memories(context.Context, string, []string) ([]workspace.Me
 }
 func (u *reviewUnit) HistoryRequests(context.Context, string) ([]string, error) { return nil, nil }
 func (u *reviewUnit) Overflow(context.Context, string, int) error               { return nil }
-func (u *reviewUnit) ContextAnchor(context.Context, string) (roles.SituationPin, string, string, []string, error) {
-	return roles.SituationPin{FocusPin: "现场任务"}, "", "", nil, nil
+func (u *reviewUnit) ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error) {
+	return roles.ContextAnchor{Pin: roles.SituationPin{FocusPin: "现场任务"}}, nil
 }
 func (u *reviewUnit) Sources(context.Context, string, *string, []memory.RecallExcerpt, []string, int, int) ([]memory.RecallExcerpt, error) {
 	return u.excerpts, nil

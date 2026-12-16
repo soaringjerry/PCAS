@@ -471,10 +471,11 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 	}
 	if anchorProvider, ok := u.(interface {
-		ContextAnchor(context.Context, string) (roles.SituationPin, string, string, []string, error)
+		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
 	}); ok {
-		if pin, place, roleName, standingRules, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID); aErr == nil {
-			if block := roles.FormatContextAnchor(pin, place, roleName, standingRules); block != "" {
+		if anchor, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID, c.Agent, req.ThingID); aErr == nil {
+			if block := roles.FormatContextAnchor(anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.Rules); block != "" {
+				c.Dependencies = uniqueRefs(append(c.Dependencies, anchor.Refs...))
 				prompt.WriteString(block)
 			}
 		}

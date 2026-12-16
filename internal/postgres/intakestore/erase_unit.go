@@ -193,7 +193,14 @@ func (u eraseUnit) DropAnswers(ctx context.Context, ids []string, receipt string
 }
 
 func (u eraseUnit) Detach(ctx context.Context, ids []string) error {
+	// Aggregate statistics can include observations outside the cited evidence.
+	if _, err := u.tx.Exec(ctx, `UPDATE owner_personas
+ SET mirror_json='{}'::jsonb, dossier_stats='{}'::jsonb, evidence_refs='[]'::jsonb, input_hash='', built_at=NULL, stale=true, updated_at=now()
+ WHERE owner_id=$1`, u.owner()); err != nil {
+		return err
+	}
 	return u.exec(ctx, ids,
+		`DELETE FROM proactive_suggestions WHERE owner_id=$1 AND source_id=ANY($2::uuid[])`,
 		`INSERT INTO blob_cleanup_jobs(owner_id,blob_key) SELECT owner_id,blob_key FROM source_versions WHERE owner_id=$1 AND source_id=ANY($2::uuid[]) AND blob_key IS NOT NULL ON CONFLICT DO NOTHING`,
 		`DELETE FROM capture_candidates WHERE owner_id=$1 AND document->>'resolvedInto'=ANY($2::text[])`,
 		`DELETE FROM entity_selectors WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR entity_id=ANY($2::uuid[]))`,
@@ -260,12 +267,6 @@ func (u eraseUnit) Detach(ctx context.Context, ids []string) error {
 		`DELETE FROM memory_signals
 		 WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR entity_id=ANY($2::uuid[]) OR place_id=ANY($2::uuid[]))`,
 		`DELETE FROM graph_weaver_state WHERE owner_id=$1 AND entity_id=ANY($2::uuid[])`,
-		`UPDATE owner_personas
-		 SET mirror_json='{}'::jsonb, dossier_stats='{}'::jsonb, evidence_refs='[]'::jsonb, input_hash='', built_at=NULL, stale=true, updated_at=now()
-		 WHERE owner_id=$1 AND EXISTS (
-		   SELECT 1 FROM jsonb_array_elements(coalesce(evidence_refs, '[]'::jsonb)) ref
-		   WHERE ref->>'id' = ANY($2::text[])
-		 )`,
 		`DELETE FROM evidence WHERE owner_id=$1 AND (source_id=ANY($2::uuid[]) OR target_id=ANY($2::uuid[]))`,
 		`DELETE FROM episode_members WHERE owner_id=$1 AND member_id=ANY($2::uuid[])`,
 		`DELETE FROM derived_dependencies WHERE owner_id=$1 AND dependency_id=ANY($2::uuid[])`,

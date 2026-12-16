@@ -427,3 +427,30 @@ func TestGenerateProviderExecutesExternalWebSearchToolAcrossProtocols(t *testing
 		}
 	})
 }
+
+func TestSearchBlocksMetadataEvenForLocalProviders(t *testing.T) {
+	for _, host := range []string{"0.1.2.3", "169.254.1.2", "metadata.google.internal", "100.64.2.1", "224.0.0.1", "[64:ff9b::7f00:1]", "[fe80::1]", "[fd00:ec2::254]"} {
+		for _, local := range []bool{false, true} {
+			if validSearchConfig(SearchConfig{Provider: "custom", BaseURL: "http://" + host, Local: local}) {
+				t.Fatalf("allowed %s local=%v", host, local)
+			}
+		}
+	}
+}
+
+func TestSearchGuardAppliesWithRegistryClient(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/redirect" {
+			http.Redirect(w, r, "/private", http.StatusTemporaryRedirect)
+			return
+		}
+		t.Error("unexpected request", r.URL.Path)
+	}))
+	defer srv.Close()
+	reg := Registry{HTTP: srv.Client()}
+	for _, cfg := range []SearchConfig{{Provider: "custom", BaseURL: srv.URL}, {Provider: "custom", BaseURL: srv.URL + "/redirect", Local: true}} {
+		if _, err := reg.runWebSearch(t.Context(), cfg, "test", 1); err == nil {
+			t.Fatal("expected blocked request")
+		}
+	}
+}

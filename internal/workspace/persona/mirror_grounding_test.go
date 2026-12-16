@@ -155,3 +155,23 @@ func TestBriefIsReadOnlyDeterministicAndRuneBounded(t *testing.T) {
 		t.Fatal("advice crowded out")
 	}
 }
+
+func TestMirrorTracksInlineEvidenceInProse(t *testing.T) {
+	aliases := map[string]memory.Ref{"E1": ref(1), "E2": ref(2), "E3": ref(1), "E4": ref(4), "E5": ref(5), "E6": {}}
+	m := groundedMirror()
+	m.Headline += " [e4]"
+	m.WorkingAdviceForTeam[0] += " [E5] [E4] [e3]"
+	got, used, ok := ParseMirrorOutput(mirrorJSON(t, m), aliases)
+	if !ok || !slices.Equal(used, []memory.Ref{ref(1), ref(2), ref(4), ref(5)}) || !slices.Equal(got.EvidenceAliases(), []string{"E1", "E2", "E4", "E5"}) {
+		t.Fatal(ok, used, got.EvidenceAliases())
+	}
+	for i := range m.prose() {
+		for _, bad := range []string{" [E999]", " [e6]"} {
+			invalid := groundedMirror()
+			*invalid.prose()[i] += bad
+			if _, _, ok := ParseMirrorOutput(mirrorJSON(t, invalid), aliases); ok {
+				t.Fatalf("accepted invalid inline citation %s in field %d", bad, i)
+			}
+		}
+	}
+}

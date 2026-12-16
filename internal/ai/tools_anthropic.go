@@ -46,17 +46,8 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		if offerTools {
 			body["tools"] = tools
 		}
-		var resp struct {
-			StopReason string            `json:"stop_reason"`
-			Content    []json.RawMessage `json:"content"`
-			Usage      struct {
-				Input              int `json:"input_tokens"`
-				Output             int `json:"output_tokens"`
-				CacheReadInput     int `json:"cache_read_input_tokens"`
-				CacheCreationInput int `json:"cache_creation_input_tokens"`
-			} `json:"usage"`
-		}
-		if err := r.call(ctx, p, "/messages", body, &resp); err != nil {
+		var resp anthropicStreamResp
+		if err := r.callAnthropic(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
 				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}

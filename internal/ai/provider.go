@@ -507,7 +507,12 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 	}
 	defer measureInvocation(ctx, &outcome)()
 	r.prepareCodexCall()
-	result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, mode.Search, mode.Schema, nil)
+	codexCtx := ctx
+	if mode.OnTextDelta != nil {
+		mode.OnTextDelta(TextDelta{Round: 0, Reset: true})
+		codexCtx = withCodexDelta(ctx, func(d string) { mode.OnTextDelta(TextDelta{Round: 0, Delta: d}) })
+	}
+	result, err := r.Codex.generateResult(codexCtx, p.Model, system, prompt, mode.Search, mode.Schema, nil)
 	r.finishCodexCall(err)
 	return p.accountWithError(result, system+prompt, nil, err), err
 }
@@ -527,16 +532,26 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	if p.Protocol == "siwc" {
 		var result siwc.Result
 		var err error
+		siwcCtx := ctx
+		if mode.OnTextDelta != nil {
+			mode.OnTextDelta(TextDelta{Round: 0, Reset: true})
+			siwcCtx = siwc.WithDelta(ctx, func(d string) { mode.OnTextDelta(TextDelta{Round: 0, Delta: d}) })
+		}
 		if image != nil {
-			result, err = r.ChatGPT.Vision(ctx, p.Model, prompt, image.DataURL())
+			result, err = r.ChatGPT.Vision(siwcCtx, p.Model, prompt, image.DataURL())
 		} else {
-			result, err = r.ChatGPT.Generate(ctx, p.Model, system, prompt)
+			result, err = r.ChatGPT.Generate(siwcCtx, p.Model, system, prompt)
 		}
 		return p.accountWithError(Result{Text: result.Text, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}, system+prompt, image, err), err
 	}
 	if p.Protocol == "codex" {
 		r.prepareCodexCall()
-		result, err := r.Codex.generateResult(ctx, p.Model, system, prompt, false, nil, image)
+		codexCtx := ctx
+		if mode.OnTextDelta != nil {
+			mode.OnTextDelta(TextDelta{Round: 0, Reset: true})
+			codexCtx = withCodexDelta(ctx, func(d string) { mode.OnTextDelta(TextDelta{Round: 0, Delta: d}) })
+		}
+		result, err := r.Codex.generateResult(codexCtx, p.Model, system, prompt, false, nil, image)
 		r.finishCodexCall(err)
 		return p.accountWithError(result, system+prompt, image, err), err
 	}
@@ -593,6 +608,9 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 				body["messages"] = []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
 			}
 		}
+	}
+	if mode.OnTextDelta != nil {
+		return r.generateHTTPStreamingResult(ctx, p, path, body, system, prompt, image, isOR, mode.OnTextDelta)
 	}
 	var result struct {
 		Choices []struct {

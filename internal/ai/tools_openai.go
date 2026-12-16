@@ -66,28 +66,8 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			body["tools"] = tools
 			body["tool_choice"] = "auto"
 		}
-		var resp struct {
-			Choices []struct {
-				FinishReason string          `json:"finish_reason"`
-				Message      json.RawMessage `json:"message"`
-			} `json:"choices"`
-			Usage struct {
-				Prompt              int     `json:"prompt_tokens"`
-				Completion          int     `json:"completion_tokens"`
-				Input               int     `json:"input_tokens"`
-				Output              int     `json:"output_tokens"`
-				Cost                float64 `json:"cost"`
-				PromptTokensDetails struct {
-					CachedTokens     int `json:"cached_tokens"`
-					CacheWriteTokens int `json:"cache_write_tokens"`
-				} `json:"prompt_tokens_details"`
-				InputTokensDetails struct {
-					CachedTokens     int `json:"cached_tokens"`
-					CacheWriteTokens int `json:"cache_write_tokens"`
-				} `json:"input_tokens_details"`
-			} `json:"usage"`
-		}
-		if err := r.call(ctx, p, "/chat/completions", body, &resp); err != nil {
+		var resp openAIChatStreamResp
+		if err := r.callOpenAIChat(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
 				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}

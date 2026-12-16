@@ -270,6 +270,9 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 		}
 		finished := make(chan returned, 1)
 		bound := request
+		if replyStream := modelcall.ReplyStream(workCtx); replyStream != nil {
+			bound.OnTextDelta = newReplyStreamExtractor(replyStream).OnDelta
+		}
 		go func() {
 			paid, err := m.Calls.Call(modelcall.Timed(callCtx, "answer"), bound)
 			finished <- returned{paid, err}

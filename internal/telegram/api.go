@@ -23,6 +23,7 @@ var (
 	errFile               = errors.New("telegram attachment unavailable or exceeds 20 MB")
 	errHTMLRejected       = errors.New("telegram rejected html markup")
 	errMessageNotModified = errors.New("telegram message not modified")
+	errDraftUnsupported   = errors.New("telegram message draft unsupported")
 )
 
 type botAPI struct {
@@ -60,6 +61,13 @@ func (a botAPI) call(ctx context.Context, token, method string, input, output an
 	}
 	decodeErr := json.NewDecoder(io.LimitReader(resp.Body, 2<<20)).Decode(&envelope)
 	if resp.StatusCode != http.StatusOK || decodeErr != nil || !envelope.OK {
+		status := resp.StatusCode
+		if envelope.ErrorCode != 0 {
+			status = envelope.ErrorCode
+		}
+		if method == "sendMessageDraft" && (status == http.StatusBadRequest || status == http.StatusNotFound) {
+			return errDraftUnsupported
+		}
 		if decodeErr == nil && (resp.StatusCode == http.StatusBadRequest || envelope.ErrorCode == http.StatusBadRequest) {
 			desc := strings.ToLower(envelope.Description)
 			if strings.Contains(desc, "message is not modified") {
@@ -320,6 +328,17 @@ func (a botAPI) sendHTMLChunksPaced(ctx context.Context, token, chatID string, r
 		lastID = id
 	}
 	return lastID, nil
+}
+
+func (a botAPI) sendMessageDraft(ctx context.Context, token, chatID string, draftID int64, text string) error {
+	if draftID <= 0 {
+		draftID = 1
+	}
+	return a.call(ctx, token, "sendMessageDraft", map[string]any{
+		"chat_id":  chatID,
+		"draft_id": draftID,
+		"text":     tghtml.ClipPlain(text, tghtml.MaxMessageUTF16),
+	}, nil)
 }
 
 func (a botAPI) deleteMessage(ctx context.Context, token, chatID string, messageID int64) error {

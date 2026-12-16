@@ -130,7 +130,7 @@ func TestAsyncSupersedeBeforeWriteRemovesProgressAndReplaysOnce(t *testing.T) {
 	})
 	f.send(t, textUpdate(1, "Message 1"))
 	f.wantTurn(t, "Message 1")
-	waitBotCalls(t, f.botFixture, "sendMessage", 1)
+	waitBotCalls(t, f.botFixture, "sendMessageDraft", 1)
 	time.Sleep(100 * time.Millisecond)
 	f.send(t, textUpdate(2, "Message 2"))
 	select {
@@ -139,10 +139,10 @@ func TestAsyncSupersedeBeforeWriteRemovesProgressAndReplaysOnce(t *testing.T) {
 		t.Fatal("generation not canceled")
 	}
 	f.wantTurn(t, "Message 1\nMessage 2")
-	sent := f.wantReplies(t, 1, 2)
-	deleted := waitBotCalls(t, f.botFixture, "deleteMessage", 1)
-	if decode[int64](deleted[0].body["message_id"]) != 101 || decode[string](sent[1].body["text"]) != "Final" || len(f.requests) != 0 {
-		t.Fatal("expected only the temporary progress message and one final reply")
+	sent := f.wantReplies(t, 2)
+	drafts := waitBotCalls(t, f.botFixture, "sendMessageDraft", 2)
+	if decode[string](drafts[1].body["text"]) != "" || decode[string](sent[0].body["text"]) != "Final" || len(f.requests) != 0 {
+		t.Fatalf("expected superseded draft cleared with empty text and one final reply, got drafts=%d sent=%d", len(drafts), len(sent))
 	}
 }
 

@@ -26,8 +26,19 @@ type GenerationMode struct {
 	Tools          []ToolDef
 	Execute        ToolExecutor
 	OnProgress     ToolProgressFunc
+	OnTextDelta    TextDeltaFunc
 	MaxRounds      int
 }
+
+// TextDelta carries one incremental assistant text chunk from a streaming round.
+type TextDelta struct {
+	Round int
+	Reset bool
+	Delta string
+}
+
+// TextDeltaFunc receives incremental assistant text chunks during generation.
+type TextDeltaFunc func(TextDelta)
 
 var ErrUnsupportedCapability = errors.New("provider_capability_unsupported")
 

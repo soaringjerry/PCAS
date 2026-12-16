@@ -13,17 +13,13 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
-	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
-	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 type store interface {
@@ -61,6 +57,7 @@ type poller struct {
 	burstWindow    time.Duration
 	maxBurstWait   time.Duration
 	bubbleDelay    time.Duration
+	draftInterval  time.Duration
 	asyncTurns     bool
 	logger         *slog.Logger
 	state          state
@@ -85,6 +82,7 @@ func Run(ctx context.Context, s store, models transcriber, settings notify.Setti
 		burstWindow:    2200 * time.Millisecond,
 		maxBurstWait:   5500 * time.Millisecond,
 		bubbleDelay:    220 * time.Millisecond,
+		draftInterval:  defaultDraftInterval,
 		asyncTurns:     true,
 		logger:         logger,
 	}
@@ -611,52 +609,10 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		stopTyping = p.api.startTyping(ctx, c.TelegramToken, c.TelegramChatID)
 	}
 
-	var progressMu sync.Mutex
-	var progressMsgID int64
-	var finished bool
-	var lastProgressAt time.Time
-	var lastProgressText string
+	streamer := newDraftStreamer(ctx, generation, p.api, c.TelegramToken, c.TelegramChatID, replyToID, p.draftInterval)
+	defer streamer.Finish(false)
+	turnCtx := streamer.Context()
 
-	turnCtx := modelcall.WithProgress(generation, func(ev ai.ToolProgress) {
-		status := teamtools.FormatProgressStatus(ev)
-		if status == "" {
-			return
-		}
-		progressMu.Lock()
-		defer progressMu.Unlock()
-		msgID := progressMsgID
-		now := time.Now()
-		if finished || generation.Err() != nil || status == lastProgressText || (msgID != 0 && now.Sub(lastProgressAt) < 1500*time.Millisecond) {
-			return
-		}
-		lastProgressAt = now
-		lastProgressText = status
-
-		// Finish an already submitted send so cleanup can delete its message.
-		sendCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		if msgID == 0 {
-			if id, sendErr := p.api.sendReply(sendCtx, c.TelegramToken, c.TelegramChatID, replyToID, status, nil); sendErr == nil && id > 0 {
-				progressMsgID = id
-			}
-		} else {
-			_ = p.api.editMessage(sendCtx, c.TelegramToken, c.TelegramChatID, msgID, status, "", nil)
-		}
-	})
-
-	clearProgress := func() {
-		progressMu.Lock()
-		finished = true
-		msgID := progressMsgID
-		progressMu.Unlock()
-		if msgID > 0 {
-			delCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			_ = p.api.deleteMessage(delCtx, c.TelegramToken, c.TelegramChatID, msgID)
-			cancel()
-		}
-	}
-
-	defer clearProgress()
 	if workspace.IsSuperseded(generation) {
 		stopTyping()
 		return workspace.ErrSuperseded
@@ -668,6 +624,7 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
+			streamer.Finish(true)
 			return p.deliver(ctx, c, savedID, replyToID, saved, prefix)
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
@@ -677,6 +634,7 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 	if err != nil {
 		return err
 	}
+	streamer.Finish(true)
 	return p.deliver(ctx, c, request.RequestID, replyToID, out, prefix)
 }
 

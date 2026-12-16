@@ -1,0 +1,171 @@
+/* =========================================================================
+   Responsive Breakpoints (strictly AFTER base rules!)
+   ========================================================================= */
+@media (max-width: 900px) {
+  .obs-desktop-only {
+    display: none;
+  }
+
+  .obs-mobile-only {
+    display: inline-flex;
+  }
+
+  .obs-wb-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+
+  .obs-wb-left {
+    position: static;
+  }
+
+  .obs-mobile-wb-tabs {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--sp-2);
+    border-bottom: 1px solid var(--sep);
+  }
+
+  .obs-wb-grid.mobile-pane-tree .obs-wb-right {
+    display: none;
+  }
+  .obs-wb-grid:not(.mobile-pane-tree) .obs-wb-left {
+    display: none;
+  }
+
+  .obs-prompt-workbench {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .obs-minimap-track,
+  .obs-minimap-rail {
+    display: none;
+  }
+
+  .obs-minimap-mobile {
+    position: sticky;
+    top: 0;
+    z-index: 10;
+    display: flex;
+    height: 12px;
+    width: 100%;
+    gap: 2px;
+    padding: 2px 0;
+    background: var(--bg-canvas);
+  }
+
+  .obs-mm-hseg {
+    position: relative;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background: var(--layer-color, var(--blue));
+    opacity: 0.72;
+    cursor: pointer;
+  }
+  .obs-mm-hseg.dynamic {
+    opacity: 0.5;
+  }
+  .obs-mm-hseg.active {
+    opacity: 1;
+  }
+
+  .obs-mobile-wb-footer {
+    position: sticky;
+    bottom: 0;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: var(--sp-2) var(--sp-3);
+    border-top: 1px solid var(--sep);
+    background: var(--elevated);
+  }
+
+  .obs-lab-grid,
+  .obs-firewall-grid,
+  .obs-order-receipt-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .obs-preset-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 640px) {
+  .obs-page-head {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-3);
+    margin-bottom: var(--sp-4);
+  }
+
+  .obs-tabs {
+    width: 100%;
+  }
+
+  .obs-tabs .seg {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .obs-feed-row {
+    gap: var(--sp-3);
+    padding: var(--sp-3);
+  }
+
+  .obs-row-time {
+    width: 44px;
+  }
+
+  .obs-rhythm-detail {
+    padding-left: var(--sp-3);
+  }
+
+  .obs-alert-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .obs-acc-head {
+    flex-wrap: wrap;
+    padding: var(--sp-3);
+  }
+
+  .obs-acc-summary {
+    display: none;
+  }
+
+  .obs-heat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .obs-tier-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .obs-tier-pills {
+    width: 100%;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .obs-donut-layout {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-4);
+  }
+
+  .obs-trace-header {
+    gap: var(--sp-3);
+  }
+
+  .obs-trace-head-left {
+    flex-direction: column;
+    gap: var(--sp-2);
+  }
+}

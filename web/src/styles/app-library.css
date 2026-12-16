@@ -1,0 +1,831 @@
+/* ===== U2 记忆卡片与筛选：开始 ===== */
+
+/* The memory itself: the way in for the keyboard, looking like plain text. */
+.mem-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+/* When it happens, then who and where. Absent when a memory has none of them. */
+.mem-marks {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 6px;
+  min-width: 0;
+}
+
+.mem-entry .mem-marks {
+  margin: 6px 0 5px;
+}
+
+.event-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+  color: var(--label);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.event-time svg {
+  color: var(--label-3);
+}
+
+.mention {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: min(100%, 17em);
+  height: 22px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--fill);
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12px;
+}
+
+.mention svg {
+  flex: none;
+  color: var(--label-3);
+}
+
+.mention-name,
+.mem-facet-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+button.mention {
+  cursor: pointer;
+  transition: background 120ms, color 120ms;
+}
+
+button.mention:hover {
+  background: var(--fill-2);
+  color: var(--label);
+}
+
+button.mention.on {
+  background: var(--blue-soft);
+  color: var(--blue);
+}
+
+button.mention.on svg {
+  color: inherit;
+}
+
+.mention-rest {
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+/* Unified elevated search & facet control card in Library */
+.mem-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 16px 0 14px;
+  padding: 16px 18px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r-lg);
+  background: var(--elevated);
+  box-shadow: var(--shadow-card);
+}
+
+.mem-controls .toolbar {
+  margin-bottom: 0;
+}
+
+@media (max-width: 640px) {
+  .mem-controls {
+    padding: 12px 14px;
+  }
+
+  .mem-controls .toolbar .seg {
+    max-width: 100%;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mem-controls .toolbar .seg::-webkit-scrollbar {
+    display: none;
+  }
+
+  .mem-controls .toolbar .seg button {
+    flex: none;
+    white-space: nowrap;
+  }
+}
+
+/* People and places to narrow the list by. */
+.mem-facets {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--sep);
+}
+
+.mem-facet {
+  display: grid;
+  grid-template-columns: 4.6em minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.mem-facet-label {
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 26px;
+}
+
+.mem-facet-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.mem-facet-chips .chip {
+  max-width: 100%;
+}
+
+.mem-facet-chips .n {
+  color: var(--label-3);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.mem-facet-chips .chip.on .n {
+  color: inherit;
+  opacity: 0.7;
+}
+
+.mem-facet-more {
+  padding: 0 4px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.mem-facet-find {
+  max-width: 340px;
+}
+
+.mem-facet-none {
+  margin: 0;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.mem-summary {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0 4px 10px;
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+/* Still reading, or could not read: one line where the memories would be. */
+.mem-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 22px 16px;
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.list > .mem-state {
+  border-top: 1px solid var(--sep);
+}
+
+.mem-state.failed {
+  color: var(--label);
+}
+
+.mem-state.failed > svg {
+  flex: none;
+  color: var(--red);
+}
+
+.mem-state > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* In the sheet: the same facts, one per line with its name. */
+.mem-facts {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+}
+
+.mem-facts > div {
+  display: grid;
+  grid-template-columns: 7.5em minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+}
+
+.mem-facts dt {
+  color: var(--label-2);
+  font-size: 12.5px;
+  line-height: 22px;
+}
+
+.mem-facts dd {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 22px;
+}
+
+/* ===== U2 记忆卡片与筛选：结束 ===== */
+
+
+/* ===== U5 导入时先存着：开始 ===== */
+
+/* Store only, or organize as well: two plain options, one of them on. */
+.imp-choice {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.imp-choice button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms, border-color 120ms;
+}
+
+.imp-choice button:hover {
+  background: var(--fill);
+}
+
+.imp-choice button.on {
+  border-color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.imp-choice i {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  border: 1.5px solid var(--label-3);
+  border-radius: 50%;
+}
+
+.imp-choice button.on i {
+  border: 5px solid var(--blue);
+}
+
+.imp-choice span {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.imp-choice strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.imp-choice small {
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+/* ===== U5 导入时先存着：结束 ===== */
+
+
+/* ===== 资料库：按出处合并的来源 ===== */
+
+/* One original inside a library entry: a full-width row that opens it. */
+.source-item {
+  width: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.source-item .item-title {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+/* ================= What matters now, at the top of the library ================= */
+
+.now {
+  margin-bottom: 18px;
+}
+
+.now-bar {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.now-bar h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.now-about {
+  min-width: 0;
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.now-bar .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.now-body {
+  border-top: 1px solid var(--sep);
+}
+
+.now-block {
+  padding: 14px 16px;
+}
+
+.lib-handover-card {
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.lib-handover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lib-handover-title-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.lib-handover-title-row h2 {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--label);
+}
+
+.lib-handover-icon {
+  color: var(--blue);
+  flex: none;
+}
+
+.lib-handover-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.lib-handover-actions .link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.lib-handover-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border-top: 1px solid var(--sep);
+  padding-top: 12px;
+}
+
+.persona-panel,
+.persona-evidence {
+  overflow-wrap: anywhere;
+  line-height: 1.65;
+}
+
+.persona-banner {
+  padding: 14px 16px;
+  border-radius: var(--r);
+  background: linear-gradient(115deg, var(--purple-soft), var(--blue-soft));
+}
+
+.persona-headline {
+  text-wrap: pretty;
+  margin: 6px 0 10px;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.persona-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.persona-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.persona-grid section {
+  padding: 14px;
+  border: 1px solid var(--sep);
+  border-radius: var(--r);
+}
+
+.persona-grid h3 {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+
+.persona-grid h3 svg {
+  color: var(--purple);
+}
+
+.persona-grid h4,
+.persona-evidence h3 {
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+.persona-grid .stack-sm + .stack-sm,
+.persona-evidence article + article {
+  border-top: 1px solid var(--sep);
+  margin-top: 12px;
+  padding-top: 12px;
+}
+
+.persona-detail strong {
+  margin-right: 8px;
+  color: var(--label-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.persona-grid .tag,
+.persona-evidence .tag {
+  white-space: normal;
+  max-width: 100%;
+}
+
+.persona-citations button {
+  max-width: 100%;
+  padding: 3px 9px;
+  border: 0;
+  border-radius: var(--r-sm);
+  color: var(--blue);
+  background: var(--blue-soft);
+  font: 600 12px/20px var(--mono);
+  cursor: pointer;
+}
+
+.persona-citations button:hover {
+  color: var(--on-blue);
+  background: var(--blue);
+}
+
+.persona-advice {
+  margin: 0;
+  padding-left: 20px;
+}
+
+.persona-evidence blockquote {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--purple);
+  background: var(--elevated-2);
+  white-space: pre-wrap;
+}
+
+.persona-evidence .btn {
+  align-self: flex-start;
+}
+
+.now-block + .now-block {
+  border-top: 1px solid var(--sep);
+}
+
+.now-block-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin-bottom: 10px;
+}
+
+.now-block-head h3 {
+  margin: 0;
+  color: var(--label-2);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.now-written {
+  color: var(--label-3);
+  font-size: 12.5px;
+}
+
+.now-handover {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 28px;
+}
+
+.now-part {
+  min-width: 0;
+}
+
+.now-part h4 {
+  margin: 0 0 4px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.now-part p {
+  margin: 0;
+  color: var(--label);
+  font-size: 14px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.now-more {
+  margin-top: 10px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.now-none {
+  margin: 0;
+  color: var(--label-3);
+  font-size: 13px;
+}
+
+.now-dates + .now-dates {
+  margin-top: 14px;
+}
+
+.now-dates h4 {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.now-dates h4 .n {
+  color: var(--label-3);
+  font-size: 11.5px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.now-dates-overdue h4 {
+  color: var(--orange);
+}
+
+.now-dates ul {
+  margin: 0 -8px;
+  padding: 0;
+  list-style: none;
+}
+
+.now-dates li button {
+  display: grid;
+  grid-template-columns: 15.5em minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 4px 16px;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  line-height: 1.5;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.now-dates li button:hover {
+  background: var(--fill);
+}
+
+.now-when {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.now-when-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.now-when svg {
+  flex: none;
+  margin-top: 3.5px;
+  color: var(--label-3);
+}
+
+.now-what {
+  min-width: 0;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.now-note {
+  margin-left: 8px;
+  color: var(--orange);
+  font-size: 12.5px;
+}
+
+.now-said {
+  display: block;
+  margin-top: 2px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.now-body > .mem-state + .now-block,
+.now-body > .now-block + .mem-state,
+.now-body > .mem-state + .mem-state {
+  border-top: 1px solid var(--sep);
+}
+
+.mem-applies {
+  display: block;
+  margin-top: 2px;
+  color: var(--label-2);
+  font-size: 12.5px;
+}
+
+.now-kind {
+  color: var(--label-3);
+  font-size: 12.5px;
+  line-height: 1.65;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .now-dates li button {
+    grid-template-columns: 12.5em minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
+}
+
+@media (max-width: 600px) {
+  .now-handover {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .now-dates li button {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 10px;
+  }
+
+  .now-what {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+}
+
+/* A memory that was replaced or merged away: what took its place, and the way back. */
+.mem-retired {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+}
+
+.mem-retired-by {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 4px;
+  min-width: 0;
+  margin: 4px 0 0;
+  color: var(--label-2);
+  font-size: 13px;
+}
+
+.mem-retired .mem-retired-by {
+  margin: 0;
+}
+
+.mem-retired-by .link-btn {
+  min-width: 0;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.mem-entry > .btn {
+  flex: none;
+  align-self: center;
+}
+
+.mem-merged {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mem-merged li {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--fill);
+}
+
+.mem-merged-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.mem-merged-head > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.mem-merged-head > .btn {
+  flex: none;
+}

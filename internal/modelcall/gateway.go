@@ -96,10 +96,11 @@ type Request struct {
 	CachePrefixBytes int
 	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
 	// calling for interactive agent turns (Secretary & Deputy).
-	Tools      []ai.ToolDef
-	Execute    ai.ToolExecutor
-	OnProgress ai.ToolProgressFunc
-	MaxRounds  int
+	Tools       []ai.ToolDef
+	Execute     ai.ToolExecutor
+	OnProgress  ai.ToolProgressFunc
+	OnTextDelta ai.TextDeltaFunc
+	MaxRounds   int
 	Refs       []memory.Ref
 	Policy     Policy
 	// ModeFallback states that the caller validates the output itself.
@@ -436,6 +437,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			Tools:            request.Tools,
 			Execute:          request.Execute,
 			OnProgress:       progressFn,
+			OnTextDelta:      request.OnTextDelta,
 			MaxRounds:        request.MaxRounds,
 		}
 		request.Unsupported = nil

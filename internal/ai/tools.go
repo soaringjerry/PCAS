@@ -205,6 +205,7 @@ type toolLoopRuntime struct {
 	defs            []ToolDef
 	execute         ToolExecutor
 	onProgress      ToolProgressFunc
+	onTextDelta     TextDeltaFunc
 	maxRounds       int
 	loopStart       time.Time
 
@@ -259,6 +260,7 @@ func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 		defs:            defs,
 		execute:         mode.Execute,
 		onProgress:      mode.OnProgress,
+		onTextDelta:     mode.OnTextDelta,
 		maxRounds:       maxRounds,
 		loopStart:       time.Now(),
 		seenQueries:     map[string]bool{},

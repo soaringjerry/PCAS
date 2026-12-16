@@ -349,7 +349,15 @@ func (c *Codex) Vision(ctx context.Context, model, instruction string, image Ima
 }
 
 type codexUsageKey struct{}
+type codexDeltaKey struct{}
 type codexTokenUsage struct{ Input, CachedInput, Output int }
+
+func withCodexDelta(ctx context.Context, fn func(string)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, codexDeltaKey{}, fn)
+}
 
 // The capture belongs to this thread/turn; concurrent calls never share counters.
 func (c *Codex) generateResult(ctx context.Context, model, system, prompt string, web bool, schema json.RawMessage, image *Image) (Result, error) {
@@ -464,6 +472,8 @@ func (c *Codex) generate(ctx context.Context, model, system, prompt string, web 
 	var lastError *CodexError
 	var output strings.Builder
 	var searches []string
+	onDelta, _ := ctx.Value(codexDeltaKey{}).(func(string))
+	sawDelta := false
 	for {
 		select {
 		case <-ctx.Done():
@@ -480,6 +490,7 @@ func (c *Codex) generate(ctx context.Context, model, system, prompt string, web 
 			var p struct {
 				ThreadID   string          `json:"threadId"`
 				TurnID     string          `json:"turnId"`
+				Delta      string          `json:"delta"`
 				Error      *codexTurnError `json:"error"`
 				WillRetry  bool            `json:"willRetry"`
 				TokenUsage struct {
@@ -518,9 +529,18 @@ func (c *Codex) generate(ctx context.Context, model, system, prompt string, web 
 			if event.Method == "item/completed" && p.Item.Type == "webSearch" && p.Item.Query != "" {
 				searches = append(searches, p.Item.Query)
 			}
+			if event.Method == "item/agentMessage/delta" && (p.TurnID == "" || p.TurnID == turn.Turn.ID) && p.Delta != "" {
+				sawDelta = true
+				if onDelta != nil {
+					onDelta(p.Delta)
+				}
+			}
 			if event.Method == "item/completed" && p.Item.Type == "agentMessage" {
 				output.WriteString(p.Item.Text)
 				output.WriteByte('\n')
+				if !sawDelta && onDelta != nil && p.Item.Text != "" {
+					onDelta(p.Item.Text)
+				}
 			}
 			if event.Method == "turn/completed" {
 				if p.Turn.ID != "" && p.Turn.ID != turn.Turn.ID {

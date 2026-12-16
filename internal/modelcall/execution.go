@@ -126,3 +126,25 @@ func Progress(ctx context.Context) ai.ToolProgressFunc {
 	fn, _ := ctx.Value(progressKey{}).(ai.ToolProgressFunc)
 	return fn
 }
+
+type replyStreamKey struct{}
+
+// ReplyStreamFunc receives progressive human-readable preview text for an
+// interactive reply while generation is still in flight.
+type ReplyStreamFunc func(preview string)
+
+// WithReplyStream attaches a live reply preview listener to ctx. Only the
+// primary interactive answer stage (such as Secretary's answer generation)
+// streams into this callback; auxiliary calls (JEV, specialists, selfcheck) do not.
+func WithReplyStream(ctx context.Context, fn ReplyStreamFunc) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, replyStreamKey{}, fn)
+}
+
+// ReplyStream returns the live reply preview listener attached to ctx, or nil.
+func ReplyStream(ctx context.Context) ReplyStreamFunc {
+	fn, _ := ctx.Value(replyStreamKey{}).(ReplyStreamFunc)
+	return fn
+}

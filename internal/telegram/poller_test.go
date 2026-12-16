@@ -95,9 +95,10 @@ type botFixture struct {
 	updates  []update
 	calls    []botCall
 	seq      int64
-	fileSize int64
-	fileData string
-	failSend bool
+	fileSize  int64
+	fileData  string
+	failSend  bool
+	failDraft bool
 }
 
 func (b *botFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -126,6 +127,12 @@ func (b *botFixture) serve(w http.ResponseWriter, r *http.Request) {
 		result = b.updates
 	case "getFile":
 		result = map[string]any{"file_path": "voice/test.ogg", "file_size": b.fileSize}
+	case "sendMessageDraft":
+		if b.failDraft {
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: method unsupported"})
+			return
+		}
 	case "sendMessage":
 		if b.failSend {
 			w.WriteHeader(500)

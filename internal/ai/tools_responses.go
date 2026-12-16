@@ -47,20 +47,8 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 		if offerTools {
 			body["tools"] = tools
 		}
-		var resp struct {
-			IncompleteDetails *struct {
-				Reason string `json:"reason"`
-			} `json:"incomplete_details"`
-			Output []json.RawMessage `json:"output"`
-			Usage  struct {
-				Input              int `json:"input_tokens"`
-				Output             int `json:"output_tokens"`
-				InputTokensDetails struct {
-					CachedTokens int `json:"cached_tokens"`
-				} `json:"input_tokens_details"`
-			} `json:"usage"`
-		}
-		if err := r.call(ctx, p, "/responses", body, &resp); err != nil {
+		var resp responsesStreamResp
+		if err := r.callResponses(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
 				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}

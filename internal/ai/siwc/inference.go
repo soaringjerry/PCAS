@@ -47,6 +47,21 @@ func (m *Manager) Models(ctx context.Context) ([]Model, error) {
 	return m.models(ctx, a)
 }
 
+type siwcDeltaKey struct{}
+
+// WithDelta attaches an incremental text delta listener for streaming SSE calls.
+func WithDelta(ctx context.Context, fn func(string)) context.Context {
+	if fn == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, siwcDeltaKey{}, fn)
+}
+
+func deltaListener(ctx context.Context) func(string) {
+	fn, _ := ctx.Value(siwcDeltaKey{}).(func(string))
+	return fn
+}
+
 // Generate consumes SSE through response.completed. No partial output is ever
 // treated as a completed assistant result. This body is independent of API-key
 // Responses: no max_output_tokens, previous_response_id or other forbidden keys.
@@ -108,7 +123,7 @@ func (m *Manager) generate(ctx context.Context, model, instructions, prompt, dat
 		m.pauseOnLimit(ctx, a, err)
 		return Result{}, err
 	}
-	result, err := consumeStream(resp)
+	result, err := consumeStream(resp, deltaListener(ctx))
 	if err != nil {
 		m.pauseOnLimit(ctx, a, err)
 		return Result{}, err
@@ -143,7 +158,7 @@ func (m *Manager) pauseOnLimit(ctx context.Context, a Account, err error) {
 		return nil
 	})
 }
-func consumeStream(resp *http.Response) (Result, error) {
+func consumeStream(resp *http.Response, onDelta func(string)) (Result, error) {
 	scanner := bufio.NewScanner(io.LimitReader(resp.Body, 32<<20))
 	scanner.Buffer(make([]byte, 4096), 4<<20)
 	var result Result
@@ -184,6 +199,9 @@ func consumeStream(resp *http.Response) (Result, error) {
 		switch event.Type {
 		case "response.output_text.delta":
 			result.Text += event.Delta
+			if onDelta != nil && event.Delta != "" {
+				onDelta(event.Delta)
+			}
 		case "response.failed", "response.incomplete", "error":
 			code, param := event.Response.Error.Code, event.Response.Error.Param
 			if code == "" {

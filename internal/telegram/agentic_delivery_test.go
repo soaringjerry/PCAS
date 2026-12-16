@@ -57,30 +57,37 @@ func TestTelegramLiveProgressMultiBubbleAndCollapsibleTeamSummary(t *testing.T) 
 	b.enqueue(textUpdate(10, "我买的玩具啥时候发货"))
 	step(t, p)
 
+	drafts := b.of("sendMessageDraft")
+	if len(drafts) != 1 {
+		t.Fatalf("expected 1 native sendMessageDraft progress preview, got %d", len(drafts))
+	}
+	draftText := decode[string](drafts[0].body["text"])
+	if !strings.Contains(draftText, "司卷") || !strings.Contains(draftText, "Gmail") {
+		t.Fatalf("expected warm first-round progress status in draft, got %q", draftText)
+	}
+	if gotID := decode[int64](drafts[0].body["draft_id"]); gotID <= 0 || gotID > 1_000_000_000 {
+		t.Fatalf("expected positive 31-bit draft_id, got %d", gotID)
+	}
+
 	sent := b.of("sendMessage")
-	// Expected messages: 1 quick progress message + 2 final bubbles = 3 sendMessage calls!
-	if len(sent) != 3 {
-		t.Fatalf("expected 3 sendMessage calls (1 live progress + 2 bubbles), got %d", len(sent))
+	// Expected permanent messages: 2 final bubbles = 2 sendMessage calls (zero temporary message clutter!).
+	if len(sent) != 2 {
+		t.Fatalf("expected 2 sendMessage calls (2 final bubbles), got %d", len(sent))
 	}
-	progressText := decode[string](sent[0].body["text"])
-	if !strings.Contains(progressText, "司卷") || !strings.Contains(progressText, "Gmail") {
-		t.Fatalf("expected warm first-round progress status, got %q", progressText)
-	}
-	bubble1 := decode[string](sent[1].body["text"])
-	bubble2 := decode[string](sent[2].body["text"])
+	bubble1 := decode[string](sent[0].body["text"])
+	bubble2 := decode[string](sent[1].body["text"])
 	if bubble1 != "查到啦！" {
 		t.Fatalf("expected clean first short bubble, got %q", bubble1)
 	}
 	if !strings.Contains(bubble2, "DHL") || !strings.Contains(bubble2, "🤝 本轮协作") || !strings.Contains(bubble2, "<blockquote expandable>") || !strings.Contains(bubble2, "✓ 已建：核对 DHL 物流") {
 		t.Fatalf("expected final bubble to carry receipts and collapsible team summary, got %q", bubble2)
 	}
-	rows := decode[keyboard](sent[2].body["reply_markup"]).Rows
+	rows := decode[keyboard](sent[1].body["reply_markup"]).Rows
 	if len(rows) != 1 || !strings.HasPrefix(rows[0][0].Data, "u:") {
 		t.Fatalf("expected undo keyboard on final bubble, got %+v", rows)
 	}
-	deleted := b.of("deleteMessage")
-	if len(deleted) != 1 {
-		t.Fatalf("expected temporary live progress message to be deleted after final reply delivery, got %d deleteMessage calls", len(deleted))
+	if deleted := b.of("deleteMessage"); len(deleted) != 0 {
+		t.Fatalf("expected zero deleteMessage calls with native sendMessageDraft, got %d", len(deleted))
 	}
 }
 

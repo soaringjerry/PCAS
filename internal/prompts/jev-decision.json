@@ -1,6 +1,6 @@
 {
   "type": "choice",
-  "instructions": "Evaluate candidate %s for answering the user query.",
+  "instructions": "Evaluate candidate {{CANDIDATE_ID}} for answering the user query.",
   "criteria": {
     "drop": "Unrelated or noisy for answering the user query.",
     "keep": "Relevant summary worth keeping as a pointer; original source text not needed.",

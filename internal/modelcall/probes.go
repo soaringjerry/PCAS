@@ -55,7 +55,8 @@ func (g *Gateway) ProbeProvider(ctx context.Context, ownerID memory.ID, provider
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	start := time.Now()
-	const system, prompt = "Connectivity check. Reply briefly.", "Reply with OK."
+	system := prompts.Must("probe-connectivity-system")
+	prompt := prompts.Must("probe-connectivity-user").Text()
 	if p.Embedding {
 		req := probeRequest(ownerID, p, "embedding", prompt)
 		_, err := g.CallEmbedding(ctx, req, []string{prompt})
@@ -64,15 +65,16 @@ func (g *Gateway) ProbeProvider(ctx context.Context, ownerID memory.ID, provider
 	if p.Protocol != "codex" && p.Protocol != "siwc" && (p.MaxOutput == 0 || p.MaxOutput > 64) {
 		p.MaxOutput = 64
 	}
-	req := probeRequest(ownerID, p, "text_generation", system+prompt)
+	req := probeRequest(ownerID, p, "text_generation", system.Text()+prompt)
+	req.Instructions = system
 	if p.Protocol == ai.DecisionProtocol {
 		req = probeRequest(ownerID, p, "decision", prompt)
-		req.Instructions = prompts.Must("decision-probe")
+		req.Instructions = prompts.MustSchema("decision-probe").Definition()
 	}
 	var result ai.Result
 	_, err := g.recorded(ctx, req, true, func() (ai.Result, error) {
 		var callErr error
-		result, callErr = g.generate(ctx, p, system, prompt, ai.GenerationMode{})
+		result, callErr = g.generate(ctx, p, system.Text(), prompt, ai.GenerationMode{})
 		return result, callErr
 	})
 	return probeResult(p, start, result.Text, err), nil
@@ -91,9 +93,9 @@ func (g *Gateway) ProbeDecision(ctx context.Context, ownerID memory.ID) ai.Decis
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	start := time.Now()
-	const input = "What is the invoice total?\nM1 | The invoice total is $42.50."
+	input := prompts.Must("probe-decision-input").Text()
 	req := probeRequest(ownerID, p, "decision", input)
-	req.Instructions = prompts.Must("jev-decision")
+	req.Instructions = prompts.MustSchema("jev-decision").Definition()
 	out := ai.DecisionTestResult{Model: p.Model}
 	_, err := g.recorded(ctx, req, true, func() (ai.Result, error) {
 		usage, resp, err := g.decide(ctx, p, input)

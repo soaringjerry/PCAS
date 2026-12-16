@@ -15,8 +15,9 @@ var schemaFiles embed.FS
 // Bytes returns a copy; JSON re-encoding would change required field order.
 type Schema struct{ definition Definition }
 
-func (s Schema) Name() string { return s.definition.Name() }
-func (s Schema) Hash() string { return s.definition.Hash() }
+func (s Schema) Name() string           { return s.definition.Name() }
+func (s Schema) Hash() string           { return s.definition.Hash() }
+func (s Schema) Definition() Definition { return s.definition }
 func (s Schema) Bytes() json.RawMessage {
 	if s.Name() == "" {
 		return nil

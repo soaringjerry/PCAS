@@ -91,7 +91,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 		fmt.Fprintf(&catalog, "%s：%s（%s，%d条）\n", alias, g.Name, g.Kind, g.Count)
 	}
 	contextbuilder.WriteProjectHandover(&catalog, u.ProjectHandover)
-	catalog.WriteString(`只输出 JSON：{"groups":["目录里的G编号"]}。` + "\n")
+	catalog.WriteString(prompts.Must("reader-catalog-tail").Text())
 	selectionID := memory.NewID()
 	keys := []string{}
 	requested := append([]string{}, u.RequiredGroups...)
@@ -171,7 +171,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 					continue
 				}
 				batchRefs := Refs(ms)
-				raw, e := s.Calls.Call(readCtx, persist, scope, agent.ID, fmt.Sprintf("%s:group:%s:%d", task.Phase, key, offset), prompts.Must("memory-reader"), "这件事："+text+"\n分组："+key+"\n"+WriteMemories(ms, u.Location)+`只输出 JSON：{"used":["上面的记忆ID"]}。`, prompts.MustSchema("use-reader"), modelcall.Usage{Purpose: "reader", Tier: "heavy", TurnID: task.Turn, RunID: task.Run, MemoryRefs: batchRefs, Plan: plan([]string{key})})
+				raw, e := s.Calls.Call(readCtx, persist, scope, agent.ID, fmt.Sprintf("%s:group:%s:%d", task.Phase, key, offset), prompts.Must("memory-reader"), "这件事："+text+"\n分组："+key+"\n"+WriteMemories(ms, u.Location)+prompts.Must("reader-group-tail").Text(), prompts.MustSchema("use-reader"), modelcall.Usage{Purpose: "reader", Tier: "heavy", TurnID: task.Turn, RunID: task.Run, MemoryRefs: batchRefs, Plan: plan([]string{key})})
 				err = e
 				if err != nil {
 					break

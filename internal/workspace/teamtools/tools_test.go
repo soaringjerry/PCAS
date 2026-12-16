@@ -862,6 +862,9 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	if len(prepared) != 2 {
 		t.Fatalf("expected 2 specialist gateway calls, got %d", len(prepared))
 	}
+	if prepared[0].Instructions.Name() != "specialist-deep-research" || prepared[1].Instructions.Name() != "specialist-consult" {
+		t.Fatalf("unexpected specialist instructions: %q, %q", prepared[0].Instructions.Name(), prepared[1].Instructions.Name())
+	}
 	if !strings.Contains(prepared[0].ModelInput, "跨多封邮件汇总全部天捷航段") || !strings.Contains(string(prepared[0].Prompt), "跨多封邮件汇总全部天捷航段") {
 		t.Fatalf("deep research specialist request missing reason: input=%s prompt=%s", prepared[0].ModelInput, string(prepared[0].Prompt))
 	}

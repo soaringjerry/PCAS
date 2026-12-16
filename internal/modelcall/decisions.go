@@ -27,7 +27,7 @@ func decisionBatch(model, prompt string) (ai.DecisionRequest, []string) {
 	add := func(id string) {
 		if _, exists := req.Questions[id]; !exists {
 			ids = append(ids, id)
-			req.Questions[id] = json.RawMessage(fmt.Sprintf(prompts.Must("jev-decision").Text(), id))
+			req.Questions[id] = json.RawMessage(strings.ReplaceAll(string(prompts.MustSchema("jev-decision").Bytes()), "{{CANDIDATE_ID}}", id))
 		}
 	}
 	if json.Unmarshal([]byte(prompt), &digest) == nil && digest.Candidates != nil {
@@ -45,7 +45,7 @@ func decisionBatch(model, prompt string) (ai.DecisionRequest, []string) {
 		}
 	}
 	if len(ids) == 0 {
-		req.Questions["probe"] = json.RawMessage(prompts.Must("decision-probe").Text())
+		req.Questions["probe"] = json.RawMessage(string(prompts.MustSchema("decision-probe").Bytes()))
 	}
 	return req, ids
 }

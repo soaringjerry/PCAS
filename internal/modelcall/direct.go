@@ -29,7 +29,7 @@ type DirectRequest struct {
 	Stage           string
 	Provider        ai.Provider
 	Estimate        float64
-	// Instructions identifies the registered prompt for vision or a decision probe.
+	// Instructions identifies the registered prompt for vision or a model probe.
 	// Embeddings and transcriptions have none.
 	Instructions prompts.Definition
 	// Refs name the records that the input belongs to. A query has none.

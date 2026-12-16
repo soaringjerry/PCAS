@@ -4,9 +4,10 @@ import { deadlineGroups, deadlineKindLabel, groupDeadlines, handoverSections, ty
 import type { Deadline, Handover } from '../domain/status'
 import { formatDateTime } from '../domain/time'
 import { useStore } from '../store/context'
-import { useDeadlines, useHandover, type Read } from '../store/now'
+import { useDeadlines, useHandover, usePersona, type Read } from '../store/now'
 import { SideSheet } from './Overlay'
-import { Button, Spinner } from './ui'
+import { PersonaPanel, type PersonaLinks } from './PersonaPanel'
+import { Button, Seg, Spinner } from './ui'
 
 /** Parts of the note shown before 「看全文」; the rest is one click away and counted on the button. */
 const PARTS_SHOWN = 2
@@ -165,22 +166,25 @@ function NowBody({ onOpen }: { onOpen: (memoryId: string) => void }) {
   )
 }
 
-/**
- * Inline personal profile & memory summary card for the Knowledge Library (/library),
- * restoring direct visibility of the synthesized global handover ("他是谁和现在的处境" / "怎么跟他配合")
- * without re-adding the heavy legacy "眼下" schedule wall.
- */
-export function HandoverSummaryCard({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
+type ProfileTab = 'persona' | 'handover'
+
+/** Only the current-memory tab needs the owner persona. */
+export function HandoverSummaryCard({ onOpenSchedule, ...links }: PersonaLinks & { onOpenSchedule?: () => void }) {
   const timeZone = useStore().state.settings.timezone ?? 'UTC'
   const handover = useHandover()
+  const persona = usePersona()
+  const [selection, setSelection] = useState<ProfileTab>()
   const [collapsed, setCollapsed] = useState(false)
   const [expandedAll, setExpandedAll] = useState(false)
 
-  if (!handover.value) return null
-  const sections = handoverSections(handover.value.body)
-  if (sections.length === 0) return null
+  const sections = handoverSections(handover.value?.body ?? '')
+  const view = persona.value
+  if (!sections.length && !view?.ready && !view?.stats.totalCount) return null
 
-  const written = handover.value.builtAt ? formatDateTime(handover.value.builtAt, timeZone) : ''
+  // Follow independent reads until the owner explicitly selects a view.
+  const hasMirror = view?.ready && view.mirror
+  const active = selection ?? (hasMirror || !sections.length ? 'persona' : 'handover')
+  const written = handover.value?.builtAt ? formatDateTime(handover.value.builtAt, timeZone) : ''
   const shown = expandedAll ? sections : sections.slice(0, PARTS_SHOWN)
 
   return (
@@ -189,12 +193,17 @@ export function HandoverSummaryCard({ onOpenSchedule }: { onOpenSchedule?: () =>
         <div className="lib-handover-title-row">
           <Sparkles size={15} className="lib-handover-icon" aria-hidden="true" />
           <h2 id="lib-handover-title">我的记忆总结</h2>
-          <span className="tiny muted">人物画像与近况摘要</span>
+          {persona.phase === 'ready' && !collapsed && (
+            <Seg<ProfileTab> label="记忆总结视图" value={active} onChange={setSelection} items={[
+              { value: 'persona', label: '深层画像' },
+              { value: 'handover', label: '交接底本' },
+            ]} />
+          )}
         </div>
         <div className="lib-handover-actions">
-          {written && (
+          {active === 'handover' && written && (
             <span className="now-written">
-              {handover.value.stale ? '正在更新，下面是上一份，' : ''}
+              {handover.value?.stale ? '正在更新，下面是上一份，' : ''}
               写于 {written}
             </span>
           )}
@@ -213,8 +222,12 @@ export function HandoverSummaryCard({ onOpenSchedule }: { onOpenSchedule?: () =>
           </button>
         </div>
       </div>
-      {!collapsed && (
+      {!collapsed && active === 'persona' && view && (
+        <PersonaPanel key={view.builtAt} view={view} timeZone={timeZone} refresh={persona.refresh} refreshing={persona.refreshing} {...links} />
+      )}
+      {!collapsed && active === 'handover' && (
         <div className="lib-handover-body">
+          {sections.length === 0 && <Part read={handover} what="交接说明">{() => <p className="now-none">还没有交接说明。</p>}</Part>}
           <div className="now-handover">
             {shown.map((s, i) => (
               <div key={i} className="now-part">

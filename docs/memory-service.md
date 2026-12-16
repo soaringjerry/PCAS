@@ -156,6 +156,8 @@ Connector tokens can write only to their connector.
 | `GET`, `POST /v1/signals`, `GET`, `POST /v1/places/geofences` | Record/query 0-LLM multimodal companion signals and manage Haversine geofences. |
 | `GET /v1/workspace/suggestions`, `POST .../suggestions/{id}/{accept\|dismiss}`, `GET /v1/workspace/calendar` | Manage proactive arrival/assignment suggestions and view external calendar events + schedule conflicts. |
 | `GET /v1/workspace/knowledge/tree`, `.../node`, `.../graph`, `.../subgraph`, `.../path`, `.../search`, `POST .../edge-evidence`, `POST .../relations/{id}`, `GET .../export.zip` | Read virtual Markdown knowledge repository (including `organizations/`), node dossiers (with typed relations & selectors), versioned-cached ego-debiased PMI constellation graph (`includeSelf`, `until=YYYY-MM`), full-DB 1–2 hop investigation subgraph, weighted Dijkstra shortest path + pgvector semantic bridge, full-DB entity search, grounded edge evidence snippets, one-click relation correction (`confirm`/`reverse`/`update`/`delete` with permanent suppression), or Obsidian/GitHub `.zip` archive. |
+| `GET /v1/workspace/persona` | Only the owner can read the current mirror, evidence previews, and statistics. This read makes no model call. |
+| `POST /v1/workspace/persona/refresh` | Only the owner can request synthesis. Errors include 409 for concurrent refresh, 429 for rate limits, and 503 for an unavailable provider. |
 | `GET /v1/workspace/knowledge/insights`, `POST .../insights/{id}/feedback`, `POST .../insights/{id}/act`, `POST .../weave`, `POST .../detective/run` | Inspect criminological/behavioral detective insights (`active`/`confirmed`/`resolved`/`dismissed`), confirm/dismiss/resolve/reopen insights, promote an insight directly into a workspace task, and trigger guarded on-demand AI graph weaving or detective scans through `modelcall.Gateway` (returning `409` if in-flight, `429` if rate-limited, `503` if model unconfigured). |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
 | `POST /v1/workspace/knowledge/audit/unknowns` | Preview or apply [unknown entity cleanup](#unknown-entity-cleanup). Only the owner can run this operation. |
@@ -320,9 +322,54 @@ Within a batch, the first nonblank title wins. An untitled batch preserves the p
 For an untitled episode, keyword and vector indexing use a source title from the linked member versions.
 If no nonblank text remains, the embedding job finishes without a provider call.
 
+The [signal policy](../internal/connectors/signal_policy.go) distinguishes owner statements, personal communications, passive material and sensor readings.
+Owner statements and personal communications remain eligible for extraction.
+Passive material and telemetry finish individual extraction with an empty result. Tokenization and embedding run independently.
+
+Source search and inventory scans recognize an X channel name with a stream marker, unless another connector is specified.
+Both ignore single ASCII characters. A nonempty query without usable terms returns no matches.
+For multiple terms, a match on one term shorter than four bytes needs a second match.
+This limits incidental substring matches while allowing alternative keywords.
+
+Migration `076` stores one [persona mirror](../internal/workspace/persona/service.go) per owner.
+To limit processing time, the dossier samples up to 2,400 current statements and sources.
+It alternates between connectors and record kinds so large imports cannot displace small channels.
+The newest records in each group come first. Statistics report excluded observation counts in `omittedRows`.
+The background job waits at least six hours between builds and skips unchanged inputs for a current mirror.
+Manual refresh admits six attempts per owner per rolling hour in each service process.
+
+A withdrawn, superseded, retired, or restricted citation makes the mirror stale.
+The service withholds stale prose and returns current statistics.
+The Secretary and Deputy use only current briefs. Latest decisions and verifiable facts take precedence over the mirror.
+The `archivist_read_persona` tool checks agent permissions and returns the mirror or computes statistics from visible evidence.
+The tool registers statement and source aliases for citations. It makes no model call.
+
+The `scout_check_x` tool selects overview mode for an empty query unless the caller requests search.
+Overview filters the requested stream before selecting up to 1,000 recent visible sources to bound clustering time.
+Counts, authors, and trends describe that sample. The response reports excluded records in `omittedRows` and links representative sources with `S` aliases.
+The graph detective reserves at most one expiry slot when other eligible patterns exist.
+
+[Deep research](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
+It checks up to 24 memories, 12 sources, and 40 inventory headers.
+The dossier includes channel counts, citation aliases, dated headers with promotional flags, up to 16 memories, and up to 10 excerpts.
+The tool alternates between lists and omits entries that exceed the 7,000-byte JSON budget.
+Compare the checked counts with the list lengths to identify omissions.
+Channel counts can use one third of the budget. The tool reports excess channels in `channelsOmitted`.
+With `synthesize=true` and evidence available, the tool requests one specialist report. It returns the dossier if synthesis is unavailable.
+
+[Global handover selection](../internal/currentstate/handover/candidates.go) limits model input to 180 eligible memories by default.
+It always retains pinned memories and evidence for requirements and deadlines, even when these alone exceed the limit.
+Remaining slots favor repeated statements, durable facts, more distinct sources, more mentions, then newer statements, in that order.
+Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
+
+A self-check with a shared prefix reuses the available answer provider from the same execution.
+An explicit auditor provider takes precedence. The journal retains the auditor role.
+
 The [router](../internal/ai/router.go) prefers low-cost `fast` models for routine background jobs.
 The purposes are `organize`, `alias_scan`, `alias_confirm`, `extraction`, `date_tidy`, `topic_project`, and `compare`.
-Role settings, a fixed background provider, and the local model preference take precedence over this default.
+Role settings take precedence. Automatic routing ignores the general background pin for these jobs.
+With automatic routing off, a fixed background provider takes precedence.
+Otherwise the local preference selects an available local model before the fast tier.
 The budget downgrade threshold still applies.
 
 A positive `PCAS_DAILY_BACKGROUND_BUDGET_USD` sets a daily ceiling for background spending.

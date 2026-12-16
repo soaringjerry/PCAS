@@ -15,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
 	"github.com/soaringjerry/PCAS/internal/workspace/topicproject"
 )
@@ -60,6 +61,7 @@ var Responses = []Response{
 	{topicproject.Stage, "Scheduled freshness check: a topic's evidence changed", "Workspace", "Project candidate specialist", jobKey + "; the stage names the topic, its input hash, and the project page", func(db Store) worker.Handler { return TopicProject(db).Process }},
 	{graphintel.WeaveStage, "Scheduled freshness check: unwoven knowledge graph entities exist", "Workspace", "Knowledge graph weaving specialist", jobKey + "; the stage names the rule version and batch", func(db Store) worker.Handler { return GraphWeave(db).Process }},
 	{graphintel.DetectiveStage, "Scheduled freshness check: periodic behavioral and link-analysis detective scan", "Workspace", "Knowledge graph detective specialist", jobKey + "; the stage names the scan batch", func(db Store) worker.Handler { return GraphDetective(db).Process }},
+	{persona.Stage, "Scheduled freshness check for the owner persona", "Workspace", "Persona synthesis specialist", jobKey + "; the stage names the synthesis batch", func(db Store) worker.Handler { return Persona(db).Process }},
 	{butler.Stage, "Scheduled or manual email and expiry patrol", "Workspace", "Butler", jobKey + "; the stage names the mail or deadline window", func(db Store) worker.Handler { return Butler(db).Process }},
 }
 

@@ -72,6 +72,10 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 			}
 		case "archivist_deep_research":
 			add("让司卷深度盘点档案并交叉核对")
+		case "archivist_read_persona":
+			add("让司卷核对偏好与行为证据")
+		case "scout_check_x":
+			add("让驿使核对 X 动态")
 		case "archivist_investigate_graph":
 			add("让司卷在关系图谱上排查多跳暗线与洞察")
 		case "scout_check_gmail":
@@ -116,6 +120,7 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	archRead, archMem, archGrp, archSrc, archScan, archDeep, archGraph := 0, 0, 0, 0, 0, 0, 0
 	scoutGmailLive, scoutGmailLocal, scoutGmailNew, scoutWeb, scoutFetch := 0, 0, 0, 0, 0
 	butlerCount, shopCount := 0, 0
+	var readPersona, checkedX bool
 	consultRoles := []string{}
 	seenConsult := map[string]bool{}
 
@@ -151,6 +156,10 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 			archScan++
 		case "archivist_deep_research":
 			archDeep++
+		case "archivist_read_persona":
+			readPersona = true
+		case "scout_check_x":
+			checkedX = true
 		case "archivist_investigate_graph":
 			archGraph++
 		case "scout_check_gmail":
@@ -185,6 +194,9 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 
 	var parts []string
 	var archParts []string
+	if readPersona {
+		archParts = append(archParts, "核对了偏好与行为证据")
+	}
 	if archDeep > 0 {
 		archParts = append(archParts, fmt.Sprintf("深度研判了 %d 次档案", archDeep))
 	}
@@ -211,6 +223,9 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	}
 
 	var scoutParts []string
+	if checkedX {
+		scoutParts = append(scoutParts, "查了 X 动态")
+	}
 	if scoutGmailLive > 0 {
 		if scoutGmailNew > 0 {
 			scoutParts = append(scoutParts, fmt.Sprintf("实时查了 Gmail（新入库 %d 封）", scoutGmailNew))

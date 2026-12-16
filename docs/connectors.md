@@ -281,7 +281,8 @@ PCAS uses the reset time from X or waits 15 minutes if that time is unavailable.
 Only verified user accounts can supply owner statements from their own posts, replies, and quotes.
 PCAS keeps expanded originals in separate `x_reference` records in the same conversation.
 App timelines, reposts, bookmarks, and likes also use `x_reference`.
-Extraction stores reported information in the reference layer and prevents personal tasks and ideas from these records.
+PCAS indexes these records for search and skips individual extraction.
+Existing reference statements retain their attribution. These records cannot create personal tasks or ideas.
 
 Disconnecting removes the connection and retains imported records.
 Training exports exclude samples that depend on X sources or statements supported by X, including dependencies of runs.

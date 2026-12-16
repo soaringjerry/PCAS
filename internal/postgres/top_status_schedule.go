@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
 
 func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) {
@@ -165,6 +166,12 @@ func (s *Store) ScheduleGraphIntel(ctx context.Context, now time.Time) (int, err
 				stage: graphintel.WeaveStage,
 				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
 					return statestore.EnqueueGraphWeaveTx(ctx, tx, owner, anchor, now)
+				},
+			},
+			{
+				stage: persona.Stage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return statestore.EnqueuePersonaTx(ctx, tx, owner, anchor, now)
 				},
 			},
 			{

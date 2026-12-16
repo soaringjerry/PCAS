@@ -17,6 +17,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -285,27 +286,11 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 		limit = 8
 	}
 	connector = strings.TrimSpace(connector)
-	rawTerms := strings.Fields(strings.TrimSpace(query))
-	patterns := make([]string, 0, min(len(rawTerms), 6))
-	for _, tok := range rawTerms {
-		upper := strings.ToUpper(tok)
-		if upper == "OR" || upper == "AND" || strings.Contains(tok, ":") {
-			// Skip Gmail operators like newer_than:14d or boolean words when doing local SQL ILIKE.
-			if after, ok := strings.CutPrefix(strings.ToLower(tok), "from:"); ok && strings.TrimSpace(after) != "" {
-				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
-			} else if after, ok := strings.CutPrefix(strings.ToLower(tok), "subject:"); ok && strings.TrimSpace(after) != "" {
-				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
-			}
-			continue
-		}
-		tok = strings.Trim(tok, `"'()`)
-		if tok != "" {
-			patterns = append(patterns, "%"+escapeLike(tok)+"%")
-		}
-		if len(patterns) >= 6 {
-			break
-		}
+	patterns := buildSourceSearchPatterns(query)
+	if len(patterns) == 0 && strings.TrimSpace(query) != "" {
+		return []teamtools.SourceDetail{}, nil
 	}
+	patterns = patterns[:min(len(patterns), 6)]
 
 	var out []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
@@ -330,9 +315,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
    AND (cardinality($7::text[]) = 0 OR NOT (s.connector = ANY($7::text[])))
    AND ($2='' OR s.connector=$2)
    AND `+vis+`
-   AND (cardinality($5::text[]) = 0 OR EXISTS (
-     SELECT 1 FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\'
-   ))
+   AND `+sourceSearchMatchSQL+`
  ORDER BY match_score DESC, coalesce(rv.expressed_at, rv.recorded_at) DESC, r.id DESC
  LIMIT $6`, string(scope.OwnerID), connector, agent.ID, thing, patterns, limit, blocked)
 		if err != nil {
@@ -352,22 +335,32 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 	return out, err
 }
 
+// Preserve alternate search terms, but a short token (under four bytes
+// without the two wildcards) cannot qualify a multi-term match by itself.
+const sourceSearchMatchSQL = `(cardinality($5::text[]) = 0 OR EXISTS (
+ SELECT 1 FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\'
+ HAVING count(*) >= 2 OR bool_or(cardinality($5::text[]) = 1 OR octet_length(p) >= 6)
+))`
+
 func buildSourceSearchPatterns(query string) []string {
-	rawTerms := strings.Fields(strings.TrimSpace(query))
-	patterns := make([]string, 0, min(len(rawTerms), 8))
-	for _, tok := range rawTerms {
-		upper := strings.ToUpper(tok)
-		if upper == "OR" || upper == "AND" || strings.Contains(tok, ":") {
-			if after, ok := strings.CutPrefix(strings.ToLower(tok), "from:"); ok && strings.TrimSpace(after) != "" {
-				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
-			} else if after, ok := strings.CutPrefix(strings.ToLower(tok), "subject:"); ok && strings.TrimSpace(after) != "" {
-				patterns = append(patterns, "%"+escapeLike(strings.TrimSpace(after))+"%")
-			}
+	patterns := make([]string, 0, 8)
+	for _, tok := range strings.Fields(query) {
+		if strings.EqualFold(tok, "OR") || strings.EqualFold(tok, "AND") {
 			continue
 		}
+		if op, value, ok := strings.Cut(tok, ":"); ok {
+			if !strings.EqualFold(op, "from") && !strings.EqualFold(op, "subject") {
+				continue
+			}
+			tok = value
+		}
 		tok = strings.Trim(tok, `"'()`)
-		if tok != "" {
-			patterns = append(patterns, "%"+escapeLike(tok)+"%")
+		if tok == "" || len(tok) == 1 && tok[0] < 128 {
+			continue
+		}
+		pattern := "%" + escapeLike(tok) + "%"
+		if !slices.ContainsFunc(patterns, func(p string) bool { return strings.EqualFold(p, pattern) }) {
+			patterns = append(patterns, pattern)
 		}
 		if len(patterns) >= 8 {
 			break
@@ -409,6 +402,9 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 		ByConnector: map[string]int{},
 		Items:       []teamtools.SourceScanHit{},
 	}
+	if len(patterns) == 0 && strings.TrimSpace(query) != "" {
+		return out, nil
+	}
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
 		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
@@ -426,9 +422,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
    AND ($6::timestamptz IS NULL OR coalesce(rv.expressed_at, rv.recorded_at) >= $6::timestamptz)
    AND ($7::timestamptz IS NULL OR coalesce(rv.expressed_at, rv.recorded_at) <= $7::timestamptz)
    AND ` + vis + `
-   AND (cardinality($5::text[]) = 0 OR EXISTS (
-     SELECT 1 FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\'
-   ))`
+   AND ` + sourceSearchMatchSQL
 
 		// 1. Exact per-connector match counts across all visible sources.
 		countRows, err := tx.Query(ctx, `SELECT s.connector, count(*)::int
@@ -1049,4 +1043,85 @@ func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scop
 		out = append(out, ins)
 	}
 	return out, nil
+}
+
+func (t teamToolsStore) LoadChannelOverviewForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, channel string, kinds []string) (persona.Dataset, error) {
+	ds := persona.Dataset{Now: t.store.BusinessNow()}
+	if !scope.IsOwner || !scope.Valid() || agent.ID == "" || channel != "x" {
+		return ds, memory.ErrForbidden
+	}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		f, err := statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return err
+		}
+		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
+	})
+	return ds, err
+}
+
+func (t teamToolsStore) ReadPersonaForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string) (teamtools.PersonaData, error) {
+	var out teamtools.PersonaData
+	if !scope.IsOwner || !scope.Valid() || agent.ID == "" {
+		return out, memory.ErrForbidden
+	}
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
+		f, err := statestore.LoadGraphSensitivityFilterForAgentTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return err
+		}
+		q := statestore.PersonaQuery{AgentID: agent.ID, Thing: thing, Limit: 2400}
+		row, err := statestore.ReadPersonaTx(ctx, tx, scope.OwnerID, f, q)
+		if err != nil {
+			return err
+		}
+		allowed := func(refs []memory.Ref) error {
+			ids := []string{}
+			for _, r := range refs {
+				if r.Kind == memory.ClaimKind {
+					ids = append(ids, string(r.ID))
+				}
+			}
+			out.Memories = map[memory.Ref]workspace.Memory{}
+			if len(ids) == 0 {
+				return nil
+			}
+			ms, err := t.store.UseMemoriesTx(ctx, tx, scope, agent, thing, ids)
+			if err != nil {
+				return err
+			}
+			for _, m := range ms {
+				out.Memories[memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}] = m
+			}
+			return nil
+		}
+		if row.Ready && !row.Stale {
+			if err = allowed(row.Refs); err != nil {
+				return err
+			}
+			if !slices.ContainsFunc(row.Refs, func(r memory.Ref) bool { _, ok := out.Memories[r]; return r.Kind == memory.ClaimKind && !ok }) {
+				out.Mirror, out.Evidence = row.Mirror, row.Evidence
+				return nil
+			}
+		}
+		// A denied citation invalidates the whole synthesis. Rebuild statistics
+		// using visible observations only, without owner-wide task or location data.
+		out.Dataset.Now = t.store.BusinessNow()
+		if err = statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, q, &out.Dataset); err != nil {
+			return err
+		}
+		refs := make([]memory.Ref, 0, len(out.Dataset.Records))
+		for _, r := range out.Dataset.Records {
+			refs = append(refs, r.Ref)
+		}
+		if err = allowed(refs); err != nil {
+			return err
+		}
+		out.Dataset.Records = slices.DeleteFunc(out.Dataset.Records, func(r persona.ObservationRecord) bool {
+			_, ok := out.Memories[r.Ref]
+			return r.Ref.Kind == memory.ClaimKind && !ok
+		})
+		return nil
+	})
+	return out, err
 }

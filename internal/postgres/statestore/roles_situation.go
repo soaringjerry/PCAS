@@ -13,6 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
@@ -524,6 +525,23 @@ LIMIT 8`, owner)
 					_ = iSp.Rollback(ctx)
 				}
 			}
+		}
+	}
+	if roleKey == "secretary" || roleKey == "deputy" {
+		err := pgx.BeginFunc(ctx, sp, func(tx pgx.Tx) error {
+			f, err := LoadGraphSensitivityFilterTx(ctx, tx, ownerID)
+			if err != nil {
+				return err
+			}
+			row, err := ReadPersonaTx(ctx, tx, ownerID, f, PersonaQuery{})
+			if err == nil && row.Ready && !row.Stale && row.Mirror != nil {
+				rules = append(rules, persona.FormatL2Brief(*row.Mirror, 620))
+			}
+			return err
+		})
+		var pgErr *pgconn.PgError
+		if err != nil && (!errors.As(err, &pgErr) || pgErr.Code != "42P01") {
+			return pin, latestPlace, customName, rules, err
 		}
 	}
 	_ = sp.Commit(ctx)

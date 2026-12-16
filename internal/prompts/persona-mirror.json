@@ -1,0 +1,185 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "headline": {
+      "type": "string"
+    },
+    "coreMotifs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "insight": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "title",
+          "insight",
+          "evidence"
+        ]
+      }
+    },
+    "personaVsCore": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "publicMask": {
+          "type": "string"
+        },
+        "innerCore": {
+          "type": "string"
+        },
+        "protectiveLogic": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "publicMask",
+        "innerCore",
+        "protectiveLogic",
+        "evidence"
+      ]
+    },
+    "statedVsRevealed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "implicit_love",
+              "resistance_gap"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "statedSide": {
+            "type": "string"
+          },
+          "revealedSide": {
+            "type": "string"
+          },
+          "psychologicalRead": {
+            "type": "string"
+          },
+          "evidence": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "statedSide",
+          "revealedSide",
+          "psychologicalRead",
+          "evidence"
+        ]
+      }
+    },
+    "relationalGravity": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "statedIdeal": {
+          "type": "string"
+        },
+        "actualAttraction": {
+          "type": "string"
+        },
+        "boundaryRules": {
+          "type": "string"
+        },
+        "keyPeoplePatterns": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "statedIdeal",
+        "actualAttraction",
+        "boundaryRules",
+        "keyPeoplePatterns",
+        "evidence"
+      ]
+    },
+    "recentArc": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rising": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "cooling": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "currentMoodAndMomentum": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "rising",
+        "cooling",
+        "currentMoodAndMomentum",
+        "evidence"
+      ]
+    },
+    "workingAdviceForTeam": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 3,
+      "maxItems": 5
+    }
+  },
+  "required": [
+    "headline",
+    "coreMotifs",
+    "personaVsCore",
+    "statedVsRevealed",
+    "relationalGravity",
+    "recentArc",
+    "workingAdviceForTeam"
+  ]
+}

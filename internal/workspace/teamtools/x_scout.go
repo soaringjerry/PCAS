@@ -12,13 +12,14 @@ import (
 
 func (s *Session) execScoutCheckX(ctx context.Context, raw json.RawMessage) (string, ai.ToolTrace) {
 	var args struct {
+		Mode       string `json:"mode"`
 		Query      string `json:"query"`
 		Type       string `json:"type"`
 		SyncNow    bool   `json:"sync_now"`
 		MaxResults int    `json:"max_results"`
 	}
 	trace := ai.ToolTrace{Tool: "scout_check_x", Role: "scout"}
-	if json.Unmarshal(raw, &args) != nil || (args.Type != "" && args.Type != "all" && args.Type != "posts" && args.Type != "bookmarks" && args.Type != "likes") {
+	if json.Unmarshal(raw, &args) != nil || (args.Mode != "" && args.Mode != "overview" && args.Mode != "search") || (args.Type != "" && args.Type != "all" && args.Type != "posts" && args.Type != "bookmarks" && args.Type != "likes") {
 		trace.Error = "invalid_arguments"
 		return marshalToolJSON(map[string]string{"error": trace.Error}), trace
 	}
@@ -48,6 +49,9 @@ func (s *Session) execScoutCheckX(ctx context.Context, raw json.RawMessage) (str
 				live = "已检查启用的数据流"
 			}
 		}
+	}
+	if args.Mode == "overview" || args.Mode == "" && query == "" {
+		return s.xOverview(ctx, args.Type, live)
 	}
 	// Query through the agent's visibility filter even after live ingestion.
 	// A stream keyword helps the bounded scan rank its rows before the cutoff.

@@ -14,6 +14,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
 
 const (
@@ -121,9 +122,19 @@ type RecallFunc func(ctx context.Context, scope memory.Scope, in memory.RecallRe
 // WebSearchFunc invokes PCAS's configured multi-search provider pool.
 type WebSearchFunc func(ctx context.Context, query string, maxResults int) ([]ai.SearchHit, error)
 
+// PersonaData contains only evidence visible to the requesting agent.
+type PersonaData struct {
+	Mirror   *persona.PersonaMirror
+	Evidence []persona.PersonaEvidencePreview
+	Memories map[memory.Ref]workspace.Memory
+	Dataset  persona.Dataset
+}
+
 // Store provides read-only memory/source/schedule/project queries and canonical
 // connector ingestion without importing concrete PostgreSQL packages.
 type Store interface {
+	ReadPersonaForAgent(context.Context, memory.Scope, workspace.Agent, *string) (PersonaData, error)
+	LoadChannelOverviewForAgent(context.Context, memory.Scope, workspace.Agent, *string, string, []string) (persona.Dataset, error)
 	ListMemoriesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, q workspace.MemoryQuery) ([]workspace.Memory, error)
 	GroupMemoriesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, groupKey, query string, limit int) ([]workspace.Memory, error)
 	ClaimEvidenceSources(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, claimID string, claimVersion int) ([]SourceDetail, error)

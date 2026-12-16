@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
@@ -91,10 +92,16 @@ type Request struct {
 // RoleRoutingHint supplies the calling role's saved routing preference and
 // most recently used provider (for prompt-cache stickiness).
 type RoleRoutingHint struct {
-	RoleKey           string
-	PreferredProvider string
-	PreferredTier     string
-	StickyProviderID  string
+	RoleKey                 string
+	PreferredProvider       string
+	PreferredTier           string
+	StickyProviderID        string
+	SameExecutionProviderID string
+}
+
+// IsSelfcheck identifies review stages, including named sub-stages.
+func (r Request) IsSelfcheck() bool {
+	return r.Stage == "selfcheck" || strings.HasPrefix(r.Stage, "selfcheck:")
 }
 
 // RoutingDecision records why the gateway selected the provider for a call.
@@ -284,6 +291,14 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		RoleRouting(context.Context, Request) RoleRoutingHint
 	}); ok {
 		hint = rr.RoleRouting(ctx, *request)
+	}
+	// The shared prefix belongs to this execution's draft, even when the
+	// auditor usually works on another provider. Keep the agent binding intact.
+	if id := hint.SameExecutionProviderID; request.IsSelfcheck() && request.CachePrefixBytes > 0 && hint.PreferredProvider == "" && id != "" {
+		if p, ok := g.providers.Get(id); ok && p.Protocol != ai.DecisionProtocol && g.providers.Available(id) {
+			request.Routing = &RoutingDecision{RoleKey: hint.RoleKey, ProviderID: id, StickyUsed: true, AutoRouted: true}
+			return p, nil
+		}
 	}
 	if router, ok := g.providers.(interface {
 		RoutingPolicy() ai.RoutingPolicy

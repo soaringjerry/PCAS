@@ -30,8 +30,8 @@ func TestDecisionBatchRanksOnlyReviewedLabelsAndAccountsExactUsage(t *testing.T)
 		var body struct {
 			Model, State string
 			Questions    map[string]struct {
-				Type     string
-				Criteria map[string]string
+				Type, Instructions string
+				Criteria           map[string]string
 			}
 			ResponseFormat any `json:"response_format"`
 		}
@@ -40,7 +40,7 @@ func TestDecisionBatchRanksOnlyReviewedLabelsAndAccountsExactUsage(t *testing.T)
 		}
 		for _, id := range []string{"M1", "S1", "M2", "S2", "M3", "S3", "M4", "M5"} {
 			q := body.Questions[id]
-			if q.Type != "choice" || len(q.Criteria) != 3 {
+			if q.Type != "choice" || len(q.Criteria) != 3 || !strings.Contains(q.Instructions, id) {
 				t.Fatal(id, q)
 			}
 		}
@@ -92,8 +92,12 @@ func TestDecisionProbeAndBatchReuseConnectionAndRespectZeroTokens(t *testing.T) 
 	defer srv.Close()
 	p := ai.Provider{ID: "reader", Protocol: ai.DecisionProtocol, BaseURL: srv.URL + "/api/v1", Model: ai.DefaultDecisionModel, InputPerMillion: 0.042}
 	r := &ai.Registry{HTTP: srv.Client(), Config: ai.Configuration{Providers: []ai.Provider{p}}}
-	if probe, err := probeGateway(r).ProbeProvider(t.Context(), "owner", p.ID); err != nil || !probe.OK {
+	journal := &directFixture{}
+	if probe, err := probeGateway(r).WithDirectCalls(r, journal).ProbeProvider(t.Context(), "owner", p.ID); err != nil || !probe.OK {
 		t.Fatal(probe, err)
+	}
+	if journal.begun.Instructions.Name() != "decision-probe" {
+		t.Errorf("unexpected probe instructions: %q", journal.begun.Instructions.Name())
 	}
 	reused := false
 	ctx := httptrace.WithClientTrace(t.Context(), &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { reused = info.Reused }})

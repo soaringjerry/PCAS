@@ -88,21 +88,24 @@ func (r *Registry) shouldUseToolLoop(p Provider, mode GenerationMode) bool {
 	return r.shouldUseExternalSearchTool(p, mode)
 }
 
-func webSearchToolDef() ToolDef {
+// ToolDirectives supplies the gateway's registered instructions for a tool loop.
+type ToolDirectives struct {
+	WebSearchTool     ToolDef
+	DuplicateNotice   string
+	EmptySearchNotice string
+	NearLimitNotice   string
+}
+
+// WebSearchToolDef builds a fresh parameter map for each invocation.
+func WebSearchToolDef(description, query, reason string) ToolDef {
 	return ToolDef{
 		Name:        webSearchToolName,
-		Description: "Search the live web for real-time news, current events, dates, prices, documentation, or external facts via configured search engines. Call only when live external web information is needed.",
+		Description: description,
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"query": map[string]any{
-					"type":        "string",
-					"description": "Focused web search query for up-to-date information.",
-				},
-				"reason": map[string]any{
-					"type":        "string",
-					"description": "必填备注（10-30字）：简短说明为何必须进行本步联网检索（例如：查证最新公开政策或价格）。",
-				},
+				"query":  map[string]any{"type": "string", "description": query},
+				"reason": map[string]any{"type": "string", "description": reason},
 			},
 			"required": []string{"query", "reason"},
 		},
@@ -196,12 +199,14 @@ func cleanProgressPreamble(text string) string {
 }
 
 type toolLoopRuntime struct {
-	externalSearch func(context.Context, string, int) ([]SearchHit, error)
-	defs           []ToolDef
-	execute        ToolExecutor
-	onProgress     ToolProgressFunc
-	maxRounds      int
-	loopStart      time.Time
+	directives      ToolDirectives
+	customWebSearch bool
+	externalSearch  func(context.Context, string, int) ([]SearchHit, error)
+	defs            []ToolDef
+	execute         ToolExecutor
+	onProgress      ToolProgressFunc
+	maxRounds       int
+	loopStart       time.Time
 
 	mu              sync.Mutex
 	searches        []string
@@ -215,15 +220,26 @@ type toolLoopRuntime struct {
 
 func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 	defs := make([]ToolDef, 0, len(mode.Tools)+1)
-	hasSearchTool := false
+	directives := mode.ToolDirectives
+	if directives.DuplicateNotice == "" {
+		directives.DuplicateNotice = `{"notice":"duplicate"}`
+	}
+	hasSearchTool, customWebSearch := false, false
 	for _, d := range mode.Tools {
 		defs = append(defs, d)
-		if d.Name == webSearchToolName || d.Name == "scout_web_search" {
+		switch d.Name {
+		case webSearchToolName:
+			hasSearchTool, customWebSearch = true, true
+		case "scout_web_search":
 			hasSearchTool = true
 		}
 	}
 	if mode.Search && !hasSearchTool && r.HasExternalWebSearch() {
-		defs = append(defs, webSearchToolDef())
+		search := directives.WebSearchTool
+		if search.Name == "" {
+			search = WebSearchToolDef("", "", "")
+		}
+		defs = append(defs, search)
 	}
 	maxRounds := mode.MaxRounds
 	if maxRounds <= 0 {
@@ -237,14 +253,16 @@ func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
 		maxRounds = HardMaxToolRounds
 	}
 	return &toolLoopRuntime{
-		externalSearch: mode.ExternalSearch,
-		defs:           defs,
-		execute:        mode.Execute,
-		onProgress:     mode.OnProgress,
-		maxRounds:      maxRounds,
-		loopStart:      time.Now(),
-		seenQueries:    map[string]bool{},
-		seenCallKeys:   map[string]bool{},
+		directives:      directives,
+		customWebSearch: customWebSearch,
+		externalSearch:  mode.ExternalSearch,
+		defs:            defs,
+		execute:         mode.Execute,
+		onProgress:      mode.OnProgress,
+		maxRounds:       maxRounds,
+		loopStart:       time.Now(),
+		seenQueries:     map[string]bool{},
+		seenCallKeys:    map[string]bool{},
 	}
 }
 
@@ -336,7 +354,7 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 		rt.mu.Unlock()
 
 		if isDup {
-			outputs[i] = `{"notice":"该工具刚才已使用完全相同的参数查询过。请改换关键词、换用其他工具，或直接综合已有证据给出最终回复。"}`
+			outputs[i] = rt.directives.DuplicateNotice
 			traces[i] = ToolTrace{
 				Round:   round + 1,
 				Role:    inferRoleFromToolName(c.Name),
@@ -413,9 +431,9 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 
 	if len(outputs) > 0 {
 		if stagnant == 1 && !allDuplicate {
-			outputs[len(outputs)-1] += "\n[提示：本轮检索未命中有效记录。请先对照上轮对话话题检查是否属于语音同音/拼写误差，或直接简短向用户确认，勿反复空搜。]"
+			outputs[len(outputs)-1] += rt.directives.EmptySearchNotice
 		} else if nearLimit {
-			outputs[len(outputs)-1] += "\n[提示：本轮查证额度即将达到上限，请直接综合已有证据给出答复，或在缺少关键信息时简短向用户确认。]"
+			outputs[len(outputs)-1] += rt.directives.NearLimitNotice
 		}
 	}
 
@@ -441,27 +459,12 @@ func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output st
 			}
 		}
 	}()
-	runBuiltinSearch := func() (string, ToolTrace) {
+	if call.Name == webSearchToolName && (rt.execute == nil || !rt.customWebSearch) {
 		q := parseWebSearchQuery(call.Arguments)
 		out := rt.executeWebSearchTool(ctx, q)
 		return out, ToolTrace{Role: "scout", Tool: webSearchToolName, Query: q, Summary: "联网检索", Count: 1}
 	}
-	if call.Name == webSearchToolName && rt.execute == nil {
-		return runBuiltinSearch()
-	}
 	if rt.execute != nil {
-		if call.Name == webSearchToolName {
-			hasCustom := false
-			for _, d := range rt.defs {
-				if d.Name == webSearchToolName && d.Description != webSearchToolDef().Description {
-					hasCustom = true
-					break
-				}
-			}
-			if !hasCustom {
-				return runBuiltinSearch()
-			}
-		}
 		return rt.execute(ctx, call)
 	}
 	return `{"error":"unsupported tool"}`, ToolTrace{Tool: call.Name, Error: "unsupported_tool"}

@@ -577,7 +577,7 @@ func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 
 func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T) {
 	// Builtin web_search schema always requires reason alongside query.
-	wsDef := webSearchToolDef()
+	wsDef := WebSearchToolDef("search", "query", "reason")
 	reqFields, _ := wsDef.Parameters["required"].([]string)
 	hasReasonReq := false
 	for _, f := range reqFields {
@@ -723,5 +723,29 @@ func TestToolLoopCapturesSanitizedReasonAndStripsReasonFromDedupKey(t *testing.T
 	}
 	if len(callingReasons) < 1 || !strings.Contains(callingReasons[0], "核对用户历史亚航记录") {
 		t.Fatalf("expected calling progress to include reason, got %+v", callingReasons)
+	}
+}
+
+func TestToolLoopUsesSuppliedNotices(t *testing.T) {
+	directives := ToolDirectives{DuplicateNotice: "duplicate", EmptySearchNotice: "\nempty", NearLimitNotice: "\nlimit"}
+	payload := strings.Repeat("x", MaxCumulativeToolBytes)
+	rt := (&Registry{}).newToolLoopRuntime(GenerationMode{
+		ToolDirectives: directives,
+		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
+			if call.Name == "large" {
+				return payload, ToolTrace{Count: 1}
+			}
+			return "[]", ToolTrace{}
+		},
+	})
+	for round, tc := range []struct{ tool, want string }{
+		{"search", "[]" + directives.EmptySearchNotice},
+		{"search", directives.DuplicateNotice},
+		{"large", payload + directives.NearLimitNotice},
+	} {
+		got := rt.executeBatch(t.Context(), round, "", []ToolCall{{Name: tc.tool}})
+		if len(got) != 1 || got[0] != tc.want {
+			t.Errorf("incorrect tool response for round %d", round)
+		}
 	}
 }

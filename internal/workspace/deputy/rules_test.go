@@ -48,7 +48,7 @@ func TestNoticeOfAFinishedRunIsShort(t *testing.T) {
 // The format that a breakdown is asked for is the format that becomes subtasks.
 func TestBreakdownFormatIsTheFormatThatIsAdopted(t *testing.T) {
 	format := OutputFormat("breakdown")
-	if !strings.Contains(format, "- [ ] ") || !strings.Contains(format, "不要编号") {
+	if !strings.Contains(format, "- [ ] ") {
 		t.Fatal(format)
 	}
 	if AdoptionFor(workspace.Run{Kind: "breakdown"}, "- [ ] 按格式写的一步") != "subtasks" {

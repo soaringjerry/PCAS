@@ -569,6 +569,7 @@ func (s WeaveService) WeaveNow(ctx context.Context, scope memory.Scope, focusKey
 		Stage:                 "answer",
 		ProviderID:            "auto",
 		Instructions:          prompts.Must("graph-weave"),
+		Schema:                prompts.MustSchema("graph-weave"),
 		ModeFallback:          true,
 		ContextBuilderVersion: "graph-weave-v2",
 		Prompt:                payloadBytes,

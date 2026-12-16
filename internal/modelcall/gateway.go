@@ -24,6 +24,30 @@ var (
 	ErrNotApplicable           = errors.New("paid_result_not_applicable")
 )
 
+// Load only the built-in search section. Team tool selection belongs to the workspace.
+type searchToolSpec struct {
+	Description, QueryDescription, ReasonDescription string
+}
+
+var webSearch = func() searchToolSpec {
+	var catalog struct {
+		ReasonTemplate string
+		WebSearch      struct{ Description, QueryDescription, ReasonExample string }
+	}
+	if err := json.Unmarshal(prompts.MustSchema("team-tools").Bytes(), &catalog); err != nil {
+		panic(err)
+	}
+	web := catalog.WebSearch
+	if web.Description == "" || web.QueryDescription == "" || web.ReasonExample == "" || !strings.Contains(catalog.ReasonTemplate, "{{EXAMPLE}}") {
+		panic("invalid team-tools webSearch definition")
+	}
+	return searchToolSpec{
+		Description:       web.Description,
+		QueryDescription:  web.QueryDescription,
+		ReasonDescription: strings.ReplaceAll(catalog.ReasonTemplate, "{{EXAMPLE}}", web.ReasonExample),
+	}
+}()
+
 // RateLimitError signals that a background call was deferred before submission
 // due to an active provider cooldown or subscription quota headroom guard.
 type RateLimitError struct {
@@ -423,6 +447,16 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 			if mode.Search && errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Search: true}), ai.ErrUnsupportedCapability) {
 				mode.Search, request.Unsupported = false, append(request.Unsupported, "web_search")
+			}
+		}
+		if mode.Search || len(mode.Tools) > 0 {
+			mode.ToolDirectives = ai.ToolDirectives{
+				DuplicateNotice:   prompts.Must("tool-loop-duplicate").Text(),
+				EmptySearchNotice: prompts.Must("tool-loop-empty-search").Text(),
+				NearLimitNotice:   prompts.Must("tool-loop-near-limit").Text(),
+			}
+			if mode.Search {
+				mode.ToolDirectives.WebSearchTool = ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription)
 			}
 		}
 		invocation, err := g.journal.Prepare(ctx, request, provider)

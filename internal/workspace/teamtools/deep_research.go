@@ -518,7 +518,6 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, re
 			fmt.Fprintf(&promptBuf, "\n[%s | %s | %s | %s]\n%s\n", rs.alias, connectorDisplayName(rs.src.Connector), s.formatDate(at), clipRunes(rs.src.Title, 80), body)
 		}
 	}
-	promptBuf.WriteString("\n请基于以上全库资料，给出条理极清晰、完全忠于原件的专业查证报告（不超过 650 字），包含四部分：\n1. 直接结论：若能按日期/航段/订单号去重统计则给确切数字与排名；若缺少完整清单则明确说明无法精确统计，绝不编造；\n2. 高价值关联事实：汇总年份分段、历史累计数字/里程碑、提到过的其他实体与精确日期，全部标注对应 [M*]/[S*] 编号及来源文件名/标题；\n3. 渠道核查与排噪说明：说明查了哪些渠道，主动指出哪些属于「疑似促销/推广」邮件不能充当真实记录；\n4. 缺口与补齐建议：精准指出缺少哪类外部数据（如某 App 导出记录、CSV、个人主页链接或特定截图），便于前台向主人建议。")
 
 	modelInput := clipRunes(promptBuf.String(), DeepResearchPromptRunes)
 
@@ -546,7 +545,7 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, re
 	req.Function = "specialist"
 	req.Stage = "specialist:archivist"
 	req.ProviderID = "auto"
-	req.Instructions = prompts.Must("specialist-consult")
+	req.Instructions = prompts.Must("specialist-deep-research")
 	req.Schema = prompts.Schema{}
 	req.Search = false
 	req.ModeFallback = true

@@ -49,7 +49,11 @@ func TestProviderConnectivityProbe(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	res, err := probeGateway(reg).ProbeProvider(context.Background(), "owner", "gemini-test")
+	journal := &directFixture{}
+	res, err := probeGateway(reg).WithDirectCalls(reg, journal).ProbeProvider(context.Background(), "owner", "gemini-test")
+	if journal.begun.Instructions.Name() != "probe-connectivity-system" {
+		t.Errorf("unexpected connectivity instructions: %q", journal.begun.Instructions.Name())
+	}
 	if err != nil || !res.OK || res.ReplyPreview != "OK from probe" || res.Model != "gemini-2.5-flash" {
 		t.Fatalf("expected successful probe, got %+v err=%v", res, err)
 	}
@@ -138,6 +142,9 @@ func TestDecisionProbeRejectsIncompleteDistributionAndRecordsUsage(t *testing.T)
 	}
 	journal := &directFixture{}
 	result := probeGateway(reg).WithDirectCalls(reg, journal).ProbeDecision(t.Context(), "owner")
+	if journal.begun.Instructions.Name() != "jev-decision" {
+		t.Errorf("unexpected decision instructions: %q", journal.begun.Instructions.Name())
+	}
 	if result.OK || result.Error == "" || result.Probabilities != nil || journal.finished == nil || journal.usage.Cost != 0.0005 || journal.usage.DurationMS == nil {
 		t.Fatal(result, journal.finished, journal.usage)
 	}

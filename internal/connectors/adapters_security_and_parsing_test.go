@@ -304,7 +304,7 @@ func TestStudioDetectRejectsNoiseFalsePositives(t *testing.T) {
 		{
 			name: "casual email mentioning project without deliverable cues",
 			em: ParsedEmail{
-				From:     "friend@gmail.com",
+				From:     "friend@gmail.example",
 				Subject:  "Weekend coffee",
 				BodyText: "How is your side project going? Let's catch up soon!",
 			},

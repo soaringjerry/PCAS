@@ -100,12 +100,12 @@ func TestAsyncBurstSlidesAcrossPollsAndSkipsDuplicateAndForeignUpdates(t *testin
 	f.send(t, textUpdate(10, "查下账单"))
 	waitBotCalls(t, f.botFixture, "sendChatAction", 1)
 	time.Sleep(30 * time.Millisecond)
-	f.send(t, textUpdate(11, "昨天的 Youfoodz"), textUpdate(11, "duplicate"))
+	f.send(t, textUpdate(11, "昨天的 FreshBox"), textUpdate(11, "duplicate"))
 	time.Sleep(30 * time.Millisecond)
 	foreign := textUpdate(12, "foreign")
 	foreign.Message.Chat.ID = 777
-	f.send(t, foreign, textUpdate(13, "看能不能退"))
-	req := f.wantTurn(t, "查下账单\n昨天的 Youfoodz\n看能不能退")
+	f.send(t, foreign, textUpdate(13, "看能不能改期"))
+	req := f.wantTurn(t, "查下账单\n昨天的 FreshBox\n看能不能改期")
 	f.wantReplies(t, 13)
 	c, err := f.settings.Read()
 	if err != nil || c.TelegramOffset != 14 || req.RequestID != requestID(botChat(c), "burst:10-13") || len(f.of("getUpdates")) != 3 {
@@ -208,7 +208,7 @@ func (v slowVoice) TranscribeVoice(ctx context.Context, _ memory.Scope, _ io.Rea
 	close(v.started)
 	select {
 	case <-time.After(80 * time.Millisecond):
-		return "昨天的优福", nil
+		return "昨天的福瑞盒", nil
 	case <-ctx.Done():
 		return "", ctx.Err()
 	}
@@ -227,12 +227,12 @@ func TestAsyncVoiceAndTextKeepMessageOrderWhileCommandsProceed(t *testing.T) {
 		t.Fatal("transcription did not start")
 	}
 	time.Sleep(20 * time.Millisecond)
-	f.send(t, textUpdate(202, "不对，是 Youfoodz"))
+	f.send(t, textUpdate(202, "不对，是 FreshBox"))
 	f.send(t, textUpdate(203, "/help"))
-	f.wantTurn(t, "昨天的优福\n不对，是 Youfoodz")
+	f.wantTurn(t, "昨天的福瑞盒\n不对，是 FreshBox")
 	sent := f.wantReplies(t, 203, 202)
 	reply := decode[string](sent[1].body["text"])
-	if !strings.Contains(reply, "🎤 <b>听到</b>：昨天的优福") || strings.Contains(reply, "不对") {
+	if !strings.Contains(reply, "🎤 <b>听到</b>：昨天的福瑞盒") || strings.Contains(reply, "不对") {
 		t.Fatalf("bad transcript quote: %s", reply)
 	}
 }

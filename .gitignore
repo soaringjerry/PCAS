@@ -7,6 +7,7 @@
 .env
 .env.*
 !.env.example
+.privacy-blocklist.local
 data/
 
 # Build output
@@ -25,3 +26,19 @@ config/agent-tokens.json
 # Phase 2.5 private evaluation outputs: scripts reject all Git paths too.
 **/pcas-v2-private/
 **/pcas-v2-run.*/
+
+# Private diagnostics, local stores and credentials
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dump
+*.hnsw
+*.har
+*.log
+*.pem
+*.key
+auth.json
+credentials.json
+gitleaks-report.json

@@ -32,7 +32,7 @@ async function mountUpgradedInputs(page: Page) {
     clientId: 'demo.apps.googleusercontent.com',
     secretConfigured: true,
     connected: true,
-    email: 'primary@gmail.com',
+    email: 'primary@gmail.example',
     gmailQuery: 'newer_than:30d -category:promotions -category:social',
     maxResults: 200,
     autoSync: true,
@@ -51,7 +51,7 @@ async function mountUpgradedInputs(page: Page) {
     redirectUri: 'http://localhost:5173/v1/connectors/google/callback',
     accounts: [
       {
-        email: 'primary@gmail.com',
+        email: 'primary@gmail.example',
         connected: true,
         primary: true,
         lastSyncAt: '2026-12-08T10:00:00Z',
@@ -102,7 +102,7 @@ async function mountUpgradedInputs(page: Page) {
       title: 'Flight Confirmation SYD-PVG',
       excerpt: 'Your booking reference is ABC123, departing at 21:30.',
       from: 'bookings@airline.com',
-      account: 'primary@gmail.com',
+      account: 'primary@gmail.example',
       attachments: [],
       expressedAt: '2026-12-07T14:00:00Z',
       recordedAt: '2026-12-07T14:02:00Z',
@@ -178,7 +178,7 @@ async function mountUpgradedInputs(page: Page) {
       lastSyncBody = route.request().postDataJSON() as Record<string, unknown>
       return route.fulfill({
         json: {
-          account: lastSyncBody.account || 'primary@gmail.com',
+          account: lastSyncBody.account || 'primary@gmail.example',
           fetched: 200,
           listed: 200,
           imported: 50,
@@ -313,7 +313,7 @@ test('Gmail 100x command center, synced email inbox, multi-calendar, connector C
   // 3. Open Gmail Settings drawer -> multi-account list + preset chip + paginated sync ("继续同步下一页")
   await page.getByRole('button', { name: /同步设置/ }).click()
   const gmSettings = page.getByRole('dialog')
-  await expect(gmSettings.getByText('primary@gmail.com', { exact: true })).toBeVisible()
+  await expect(gmSettings.getByText('primary@gmail.example', { exact: true })).toBeVisible()
   await expect(gmSettings.getByText('school@unsw.edu.au', { exact: true })).toBeVisible()
   await gmSettings.getByRole('button', { name: '近 90 天重要' }).click()
   await gmSettings.getByRole('button', { name: '保存过滤规则' }).click()

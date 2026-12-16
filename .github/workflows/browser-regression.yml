@@ -56,19 +56,13 @@ jobs:
             if curl -fsS http://127.0.0.1:18090/ >/dev/null; then exit 0; fi
             sleep 1
           done
-          cat /tmp/pcas-browser.log
+          echo "Browser service did not start. Inspect the service log locally."
           exit 1
-      - run: npx playwright test tests/secretary.spec.ts tests/phase3_5-hall.spec.ts tests/secretary-attachments.spec.ts tests/fixes.spec.ts tests/notify.spec.ts tests/buttons.spec.ts tests/timezone.spec.ts tests/settings-things-ux.spec.ts tests/usability-acceptance.spec.ts tests/phase2-batch1.spec.ts tests/phase2-batch2.spec.ts tests/phase2-batch3.spec.ts tests/phase2-batch4.spec.ts tests/evidence-context.spec.ts tests/phase2_5-batch1.spec.ts tests/phase2_6-now.spec.ts tests/phase2_5-trust.spec.ts tests/studio.spec.ts tests/studio-plan-files.spec.ts tests/observation-panel.spec.ts tests/legacy-links-land-on-current-views.spec.ts tests/slash-key-focuses-the-page-input.spec.ts tests/home-projects-merge-health-and-shopkeeper.spec.ts tests/thing-case-file-opens-on-demand-without-cost.spec.ts tests/home-full-schedule-and-handover-sheet.spec.ts tests/library-directory-switches-list-and-graph.spec.ts tests/knowledge-graph-investigation-canvas.spec.ts tests/settings-training-data-include-exclude-export.spec.ts tests/inputs-channel-cards-open-their-drawers.spec.ts tests/secretary-voice-memo-fills-the-current-input.spec.ts tests/import-opens-from-library-palette-and-inputs.spec.ts tests/team-playbook-keeps-people-first-and-tier-in-advanced.spec.ts tests/situation-sheet-folds-cache-details.spec.ts tests/settings-groups-replace-overview-tiles.spec.ts tests/observe-delegation-and-payload-inspection.spec.ts tests/observe-xray-prompt-assembly-and-memory-rules.spec.ts tests/openrouter-and-voice-transcription.spec.ts tests/library-dual-cortex-persona-and-handover.spec.ts
+      - run: python3 ../scripts/ci_test.py npx playwright test tests/secretary.spec.ts tests/phase3_5-hall.spec.ts tests/secretary-attachments.spec.ts tests/fixes.spec.ts tests/notify.spec.ts tests/buttons.spec.ts tests/timezone.spec.ts tests/settings-things-ux.spec.ts tests/usability-acceptance.spec.ts tests/phase2-batch1.spec.ts tests/phase2-batch2.spec.ts tests/phase2-batch3.spec.ts tests/phase2-batch4.spec.ts tests/evidence-context.spec.ts tests/phase2_5-batch1.spec.ts tests/phase2_6-now.spec.ts tests/phase2_5-trust.spec.ts tests/studio.spec.ts tests/studio-plan-files.spec.ts tests/observation-panel.spec.ts tests/legacy-links-land-on-current-views.spec.ts tests/slash-key-focuses-the-page-input.spec.ts tests/home-projects-merge-health-and-shopkeeper.spec.ts tests/thing-case-file-opens-on-demand-without-cost.spec.ts tests/home-full-schedule-and-handover-sheet.spec.ts tests/library-directory-switches-list-and-graph.spec.ts tests/knowledge-graph-investigation-canvas.spec.ts tests/settings-training-data-include-exclude-export.spec.ts tests/inputs-channel-cards-open-their-drawers.spec.ts tests/secretary-voice-memo-fills-the-current-input.spec.ts tests/import-opens-from-library-palette-and-inputs.spec.ts tests/team-playbook-keeps-people-first-and-tier-in-advanced.spec.ts tests/situation-sheet-folds-cache-details.spec.ts tests/settings-groups-replace-overview-tiles.spec.ts tests/observe-delegation-and-payload-inspection.spec.ts tests/observe-xray-prompt-assembly-and-memory-rules.spec.ts tests/openrouter-and-voice-transcription.spec.ts tests/library-dual-cortex-persona-and-handover.spec.ts
         working-directory: web
-      - run: PCAS_CHATGPT_DIRECT_ENABLED=false bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch3-backend.spec.ts --retries=0
-      - run: PCAS_CHATGPT_DIRECT_ENABLED=false bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-about-backend.spec.ts --retries=0
-      - run: PCAS_CHATGPT_DIRECT_ENABLED=false bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-trust-backend.spec.ts --retries=0
-      - uses: actions/upload-artifact@v4
-        if: failure()
-        with:
-          name: browser-regression-failure
-          path: web/test-results/
-          retention-days: 7
+      - run: PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch3-backend.spec.ts --retries=0
+      - run: PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-about-backend.spec.ts --retries=0
+      - run: PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-trust-backend.spec.ts --retries=0
 
   browser-real-backend-round:
     runs-on: ubuntu-latest
@@ -94,17 +88,10 @@ jobs:
         working-directory: web
       # Own tmpfs database, real serve + worker, and deterministic external services.
       # The runner cleans up only its recorded PIDs and its own container/volumes.
-      - run: bash web/tests/support/real-backend.sh
-      - run: bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/phase2-batch2
+      - run: python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
+      - run: python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/phase2-batch2
       - if: ${{ matrix.round == 1 }}
-        run: PCAS_IMPORT_CHUNK_SIZE=1 bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch4-backend.spec.ts --retries=0
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: real-backend-acceptance-round-${{ matrix.round }}
-          path: web/test-results/
-          if-no-files-found: error
-          retention-days: 7
+        run: PCAS_IMPORT_CHUNK_SIZE=1 python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch4-backend.spec.ts --retries=0
 
   # Keep one stable check; unsuccessful or skipped rounds must fail this gate.
   browser-real-backend:

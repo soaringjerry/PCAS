@@ -373,7 +373,7 @@ func TestButlerAndShopkeeperTools(t *testing.T) {
 			Conflicts: []workspace.CalendarConflict{{Summary: "与周四会议时间重叠"}},
 			Days:      []workspace.ScheduleDay{{Date: "2026-12-10", Items: []workspace.ScheduleEntry{{ID: string(memory.NewID()), Title: "寄回电池"}}}},
 		},
-		suggestions: []workspace.ProactiveSuggestion{{ID: "s1", Title: "今晚记得给 Zoomo 电池充电", Reason: "明天自动续租"}},
+		suggestions: []workspace.ProactiveSuggestion{{ID: "s1", Title: "今晚记得给 CloudBike 电池充电", Reason: "明天自动续租"}},
 		projects: map[string]ProjectInspection{
 			projID: {
 				Project: workspace.Item{ID: projID, Title: "家居改造"},
@@ -399,7 +399,7 @@ func TestButlerAndShopkeeperTools(t *testing.T) {
 		t.Fatalf("butler_check_schedule failed: %+v %s", sTr, sOut)
 	}
 	cOut, cTr := sess.Execute(context.Background(), ai.ToolCall{Name: "butler_check_context"})
-	if cTr.Error != "" || !strings.Contains(cOut, "Zoomo") {
+	if cTr.Error != "" || !strings.Contains(cOut, "CloudBike") {
 		t.Fatalf("butler_check_context failed: %+v %s", cTr, cOut)
 	}
 	pOut, pTr := sess.Execute(context.Background(), ai.ToolCall{Name: "shopkeeper_inspect", Arguments: json.RawMessage(`{"project":"P1"}`)})
@@ -505,7 +505,7 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 		memories: []workspace.Memory{{
 			ID:      memID,
 			Version: 1,
-			Text:    "2025年乘坐 AirAsia 航班从悉尼飞往吉隆坡（AK123）",
+			Text:    "2025年乘坐 SkyJet 航班从上海飞往东京（SJ123）",
 			Trust:   "stated",
 		}},
 		searchSrc: []SourceDetail{
@@ -513,8 +513,8 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 				ID:         srcID,
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "AirAsia Travel Itinerary SYD-KUL",
-				Body:       "Booking Reference ABC123. Flight D7 223 Sydney (SYD) to Kuala Lumpur (KUL) on 2025-07-14.",
+				Title:      "SkyJet Travel Itinerary PVG-HND",
+				Body:       "Booking Reference ABC123. Flight SJ 123 Shanghai (PVG) to Tokyo (HND) on 2025-07-14.",
 				RecordedAt: now,
 			},
 		},
@@ -554,7 +554,7 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	// 1. Multi-query hit offloads bulky archive synthesis to specialist:archivist (no recursive tools).
 	out, tr := sess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"我坐过 AirAsia 去过哪些地方？","queries":["AirAsia","亚航"],"synthesize":true}`),
+		Arguments: json.RawMessage(`{"question":"我坐过 SkyJet 去过哪些地方？","queries":["SkyJet","天捷航空"],"synthesize":true}`),
 	})
 	if tr.Error != "" || tr.Role != "archivist" || tr.Count < 2 {
 		t.Fatalf("unexpected trace: %+v out=%s", tr, out)
@@ -587,7 +587,7 @@ func TestArchivistDeepResearchOffloadsToArchivistModelAndRegistersCitations(t *t
 	})
 	_, emptyTr := emptySess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"A2A","queries":["A2A"],"synthesize":true}`),
+		Arguments: json.RawMessage(`{"question":"S2J","queries":["S2J"],"synthesize":true}`),
 	})
 	if emptyTr.Count != 0 || len(prepared) != 1 {
 		t.Fatalf("expected 0-hit deep research to skip specialist LLM call, got count=%d calls=%d", emptyTr.Count, len(prepared))
@@ -602,7 +602,7 @@ func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *
 				ID:         string(memory.NewID()),
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "AirAsia Big Sale! 50% off flights exclusive offer",
+				Title:      "SkyJet Big Sale! 50% off flights exclusive offer",
 				Body:       "Limited time flash sale! Book now for bonus points. Click unsubscribe anytime.",
 				RecordedAt: now,
 			},
@@ -610,16 +610,16 @@ func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *
 				ID:         string(memory.NewID()),
 				Version:    1,
 				Connector:  "gmail",
-				Title:      "AirAsia Booking Confirmation & Travel Itinerary SYD-KUL",
-				Body:       "Booking Reference ABC123. Flight D7 223 Sydney to Kuala Lumpur. E-ticket attached.",
+				Title:      "SkyJet Booking Confirmation & Travel Itinerary PVG-HND",
+				Body:       "Booking Reference ABC123. Flight SJ 123 Shanghai to Tokyo. E-ticket attached.",
 				RecordedAt: now.Add(-time.Hour),
 			},
 			{
 				ID:         string(memory.NewID()),
 				Version:    1,
 				Connector:  "archive-attachment",
-				Title:      "image(20260806-111219).png",
-				Body:       "JERRY / LAYERS — LEVEL 0 SURFACE. about.jerryspace.one/surface. Snapshot: 170+ Flights logged.",
+				Title:      "snapshot-travel-log.png",
+				Body:       "TRAVEL LOG — SUMMARY CARD. notes.example.org/trips. Snapshot: 24+ Flights logged.",
 				RecordedAt: now.Add(-2 * time.Hour),
 			},
 		},
@@ -632,15 +632,15 @@ func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *
 		AllowWebSearch: true,
 	})
 
-	// 1. Broad cross-source scan flags AirAsia promo newsletter while preserving real itinerary & screenshot.
+	// 1. Broad cross-source scan flags SkyJet promo newsletter while preserving real itinerary & screenshot.
 	out, tr := sess.Execute(context.Background(), ai.ToolCall{
 		Name:      "archivist_scan_sources",
-		Arguments: json.RawMessage(`{"query":"AirAsia Flights"}`),
+		Arguments: json.RawMessage(`{"query":"SkyJet Flights"}`),
 	})
 	if tr.Error != "" || tr.Count != 3 || !strings.Contains(tr.Summary, "1 份疑似促销邮件") {
 		t.Fatalf("unexpected scan trace: %+v out=%s", tr, out)
 	}
-	if !strings.Contains(out, `"promoCount":1`) || !strings.Contains(out, `"nonPromoCount":2`) || !strings.Contains(out, "image(20260806-111219).png") {
+	if !strings.Contains(out, `"promoCount":1`) || !strings.Contains(out, `"nonPromoCount":2`) || !strings.Contains(out, "snapshot-travel-log.png") {
 		t.Fatalf("expected promo separation and screenshot provenance in scan output: %s", out)
 	}
 
@@ -649,7 +649,7 @@ func TestArchivistScanSourcesSeparatesPromoCoversFilesAndFormatsDoneProgress(t *
 		Name:      "archivist_scan_sources",
 		Arguments: json.RawMessage(`{"connector":"files"}`),
 	})
-	if fileTr.Error != "" || fileTr.Count != 1 || !strings.Contains(fileOut, "170+ Flights logged") {
+	if fileTr.Error != "" || fileTr.Count != 1 || !strings.Contains(fileOut, "24+ Flights logged") {
 		t.Fatalf("expected connector=files to surface archive-attachment screenshot, got tr=%+v out=%s", fileTr, fileOut)
 	}
 
@@ -769,13 +769,13 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	projID := string(memory.NewID())
 	srcID := string(memory.NewID())
 	fs := &fakeToolsStore{
-		memories: []workspace.Memory{{ID: string(memory.NewID()), Version: 1, Text: "2025 年 7 月乘亚航赴吉隆坡"}},
+		memories: []workspace.Memory{{ID: string(memory.NewID()), Version: 1, Text: "2025 年 7 月乘天捷航空赴东京"}},
 		searchSrc: []SourceDetail{{
 			ID:         srcID,
 			Version:    1,
 			Connector:  "gmail",
-			Title:      "AirAsia Itinerary",
-			Body:       "Flight D7 223 SYD-KUL",
+			Title:      "SkyJet Itinerary",
+			Body:       "Flight SJ 123 PVG-HND",
 			RecordedAt: time.Now().UTC(),
 		}},
 		projectErr: errors.New("db temporarily busy"),
@@ -847,9 +847,9 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	})
 	_, drTr := sess.Execute(execCtx, ai.ToolCall{
 		Name:      "archivist_deep_research",
-		Arguments: json.RawMessage(`{"question":"亚航行程","queries":["AirAsia"],"synthesize":true,"reason":"跨多封邮件汇总全部亚航航段"}`),
+		Arguments: json.RawMessage(`{"question":"天捷行程","queries":["SkyJet"],"synthesize":true,"reason":"跨多封邮件汇总全部天捷航段"}`),
 	})
-	if drTr.Error != "" || drTr.Reason != "跨多封邮件汇总全部亚航航段" {
+	if drTr.Error != "" || drTr.Reason != "跨多封邮件汇总全部天捷航段" {
 		t.Fatalf("unexpected deep research trace: %+v", drTr)
 	}
 	_, csTr := sess.Execute(execCtx, ai.ToolCall{
@@ -865,7 +865,7 @@ func TestAllToolSchemasRequireReasonAndPropagateToTracesAndSubAgents(t *testing.
 	if prepared[0].Instructions.Name() != "specialist-deep-research" || prepared[1].Instructions.Name() != "specialist-consult" {
 		t.Fatalf("unexpected specialist instructions: %q, %q", prepared[0].Instructions.Name(), prepared[1].Instructions.Name())
 	}
-	if !strings.Contains(prepared[0].ModelInput, "跨多封邮件汇总全部亚航航段") || !strings.Contains(string(prepared[0].Prompt), "跨多封邮件汇总全部亚航航段") {
+	if !strings.Contains(prepared[0].ModelInput, "跨多封邮件汇总全部天捷航段") || !strings.Contains(string(prepared[0].Prompt), "跨多封邮件汇总全部天捷航段") {
 		t.Fatalf("deep research specialist request missing reason: input=%s prompt=%s", prepared[0].ModelInput, string(prepared[0].Prompt))
 	}
 	if !strings.Contains(prepared[1].ModelInput, "请度支结合日常习惯评估排期") || !strings.Contains(string(prepared[1].Prompt), "请度支结合日常习惯评估排期") {

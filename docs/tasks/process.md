@@ -1,6 +1,6 @@
 # PCAS Development Workflow
 
-Current workflow. Updated 2026-10-08.
+Current workflow. Updated 2026-12-16.
 
 This workflow applies to development, review, and release.
 Product decisions come from the [Whitepaper](../whitepaper.md).
@@ -139,3 +139,47 @@ For compatibility, identify the supported data or caller and the removal conditi
 Keep query fields in storage. Apply scope filters during retrieval.
 Finish pending writes before closing storage.
 Keep generated binaries and private indexes out of version control.
+
+## 10 Publication Checks
+
+This repository is public. Use synthetic examples and reserved domains such as `example.org`.
+Keep production records, tokens, raw model requests and replies, screenshots, and network captures outside the repository.
+Review filenames, branch names, commit messages, PR text and comments for identifying details.
+Never paste the matched text into a public report.
+
+### Before the first commit
+
+1. Copy your GitHub noreply address from your account email settings.
+2. Set it with `git config --local user.email '<your GitHub noreply address>'`.
+3. Review the hook files and `scripts/privacy_guard.py`. Run `scripts/install-git-hooks.sh` from the repository root.
+4. Repeat installation after a change to the hooks or scanner.
+
+The installer copies the hooks into the common Git directory. Linked worktrees share that copy.
+The installer leaves other hook configurations in place. Integrate these checks with the existing hooks if necessary.
+For local checks, store one private literal per line in `privacy/terms` under `git rev-parse --git-common-dir`.
+Restrict that file to the owner. Blank lines and lines that start with `#` have no effect.
+The scanner also accepts a private file specified by `PCAS_PRIVACY_BLOCKLIST`.
+Keep the file outside the checkout. Never send those terms to public CI.
+
+### Before publication
+
+Run `python3 scripts/privacy_guard.py --staged` after staging.
+The hook checks the index, both Git identities and the commit message.
+Use `git ls-files --stage` locally to locate a reported object.
+Before a push, the hook checks each outgoing commit, including intermediate changes and merge resolutions.
+For a manual check, run `python3 scripts/privacy_guard.py --range "$(git rev-parse origin/main)" "$(git rev-parse HEAD)"`.
+
+The scanner rejects new or changed databases, archives, raw logs, binary files, symlinks, submodules and LFS pointers.
+It rejects individual files above 8 MiB to bound memory use. A rejection stops the check at the first finding.
+Keep these files private and submit a synthetic text summary. Review necessary public assets separately before changing this policy.
+The scanner cannot identify every name or infer whether a story describes a real person. Review the complete staged change.
+
+The privacy workflow checks push and pull request events after GitHub receives them.
+It uses generic rules without private terms. A CI failure does not remove published content.
+Browser jobs keep raw reports on the temporary runner. Public test output includes only summary data and Go test timings.
+Reproduce failures with the underlying test command locally. Keep diagnostic files private.
+
+If a credential reaches GitHub, revoke or rotate it immediately.
+For personal data, record only affected object IDs and paths in a private location.
+Check commit metadata, PR references, workflow logs, and artifacts separately.
+Obtain approval before deleting records or rewriting history. Coordinate old PR and cache removal with GitHub Support.

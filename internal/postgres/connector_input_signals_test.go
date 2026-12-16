@@ -20,7 +20,7 @@ type phase5TestAuth struct{ scope memory.Scope }
 
 func (a phase5TestAuth) Authenticate(*http.Request) (memory.Scope, bool) { return a.scope, true }
 
-func TestPhase5SchoolEmailStudioLibraryArrivalAndCalendarConflicts(t *testing.T) {
+func TestSchoolEmailStudioLibraryArrivalAndCalendarConflicts(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	sc := owner()
@@ -203,12 +203,12 @@ func TestGmailChannelGroupingThreadContextPreDedupAndConnectorCRUD(t *testing.T)
 	r1, err := s.IngestConnectorRecord(ctx, sc, "gmail", connectors.Record{
 		ID:             "gmail:m1",
 		Title:          "COMP3121 Syllabus",
-		Text:           "主题：COMP3121 Syllabus\n发件人：prof@uni.edu\n收件人：me@gmail.com\n时间：2026-12-08T09:00:00Z\n附件：Syllabus.pdf\n\nWelcome to algorithms class.",
+		Text:           "主题：COMP3121 Syllabus\n发件人：prof@uni.edu\n收件人：me@gmail.example\n时间：2026-12-08T09:00:00Z\n附件：Syllabus.pdf\n\nWelcome to algorithms class.",
 		MediaType:      "message/rfc822",
 		ExpressedAt:    &t1,
 		ConversationID: "gmail-thread:thr-1",
 		Role:           "email",
-		Branch:         "me@gmail.com",
+		Branch:         "me@gmail.example",
 		EpisodeKey:     "gmail-thread:thr-1",
 		EpisodeTitle:   "COMP3121 Syllabus",
 	})
@@ -223,7 +223,7 @@ func TestGmailChannelGroupingThreadContextPreDedupAndConnectorCRUD(t *testing.T)
 		ExpressedAt:    &t2,
 		ConversationID: "gmail-thread:thr-1",
 		Role:           "email",
-		Branch:         "me@gmail.com",
+		Branch:         "me@gmail.example",
 		EpisodeKey:     "gmail-thread:thr-1",
 		EpisodeTitle:   "COMP3121 Syllabus",
 	})
@@ -268,12 +268,12 @@ func TestGmailChannelGroupingThreadContextPreDedupAndConnectorCRUD(t *testing.T)
 
 	// Verify GetSource exposes conversation context on Gmail source.
 	srcDetail, err := s.GetSource(ctx, sc, r1.ID, r1.Version)
-	if err != nil || srcDetail.Context == nil || srcDetail.Context.Conversation != "gmail:gmail-thread:thr-1" || srcDetail.Context.Branch != "me@gmail.com" {
+	if err != nil || srcDetail.Context == nil || srcDetail.Context.Conversation != "gmail:gmail-thread:thr-1" || srcDetail.Context.Branch != "me@gmail.example" {
 		t.Fatalf("expected Gmail source_context preserved, got %+v err=%v", srcDetail.Context, err)
 	}
 
 	// Verify GET /v1/connectors/google/messages supports search + account filtering + parsed sender/attachments/clean excerpt.
-	req := httptest.NewRequest("GET", "/v1/connectors/google/messages?account=me@gmail.com&q=Syllabus", nil)
+	req := httptest.NewRequest("GET", "/v1/connectors/google/messages?account=me@gmail.example&q=Syllabus", nil)
 	req.Header.Set("Authorization", "Bearer test")
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
@@ -285,7 +285,7 @@ func TestGmailChannelGroupingThreadContextPreDedupAndConnectorCRUD(t *testing.T)
 		t.Fatalf("decode messages page: %v", err)
 	}
 	if msgPage.Total != 2 || len(msgPage.Items) != 2 {
-		t.Fatalf("expected 2 emails for me@gmail.com matching Syllabus, got %+v", msgPage)
+		t.Fatalf("expected 2 emails for me@gmail.example matching Syllabus, got %+v", msgPage)
 	}
 	if msgPage.Items[1].From != "prof@uni.edu" || len(msgPage.Items[1].Attachments) != 1 || msgPage.Items[1].Attachments[0] != "Syllabus.pdf" {
 		t.Fatalf("expected enriched sender & attachments, got %+v", msgPage.Items[1])

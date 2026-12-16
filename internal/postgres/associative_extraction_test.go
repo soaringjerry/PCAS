@@ -32,18 +32,18 @@ func TestAssociativeExtractionResolvesHomophoneToExistingOrganization(t *testing
 	f := b1Model(t, s, nil)
 	// Outside the focus window, so only the committed memory and entity can help.
 	earlier := time.Now().Add(-24 * time.Hour)
-	const prior = "Youfoodz 每周三自动扣款送餐"
+	const prior = "FreshBox 每周三自动配送生鲜"
 	seed := b2Source(t, s, scope, "capture", "", prior, &earlier)
 	item := b2Item(prior, prior, "fact")
-	item["organizations"] = []string{"Youfoodz"}
+	item["organizations"] = []string{"FreshBox"}
 	first := b2One(t, b2Extract(t, s, scope, f, seed, item))
-	id := b2MentionID(t, first, "Youfoodz", "organization")
+	id := b2MentionID(t, first, "FreshBox", "organization")
 
-	const note = "我忘关了那个优付的Z的自动扣款，下周记得暂停"
-	const resolved = "我忘关了 Youfoodz 的自动扣款，下周要暂停"
+	const note = "我忘关了那个福瑞盒的自动续订，下周记得暂停"
+	const resolved = "我忘关了 FreshBox 的自动续订，下周要暂停"
 	src := b2Source(t, s, scope, "capture", "", note, nil)
 	item = b2Item(resolved, note, "fact")
-	item["organizations"] = []string{"Youfoodz"}
+	item["organizations"] = []string{"FreshBox"}
 	memories := b2Extract(t, s, scope, f, src, item)
 	var known, related bool
 	entries := extractionAssociations(t, f)
@@ -51,7 +51,7 @@ func TestAssociativeExtractionResolvesHomophoneToExistingOrganization(t *testing
 		switch entry.Kind {
 		case "known_entities":
 			for _, entity := range entry.Entities {
-				if entity.Name == "Youfoodz" && entity.Type == "organization" {
+				if entity.Name == "FreshBox" && entity.Type == "organization" {
 					known = true
 				}
 			}
@@ -67,8 +67,8 @@ func TestAssociativeExtractionResolvesHomophoneToExistingOrganization(t *testing
 		t.Fatalf("missing organization or committed memory: %+v", entries)
 	}
 	got := b2Detail(t, s, scope, string(b1MemoryRef(t, memories, resolved).ID))
-	b2Names(t, got, "organization", []string{"Youfoodz"})
-	b2Equal(t, b2MentionID(t, got, "Youfoodz", "organization"), id)
+	b2Names(t, got, "organization", []string{"FreshBox"})
+	b2Equal(t, b2MentionID(t, got, "FreshBox", "organization"), id)
 	b2E3NoSyntheticContext(t, s, scope)
 }
 
@@ -76,23 +76,23 @@ func TestAssociativeExtractionResolvesCaptureFromRecentSecretaryTurn(t *testing.
 	s, scope := testStore(t), owner()
 	f := b1Model(t, s, nil)
 	// Leave the desk source unprocessed so the exchange is the only grounding.
-	_, exchange, _ := b2E3Turn(t, s, scope, f, "", "帮我看看 Youfoodz 订单扣款", "Youfoodz 订单每周三扣款。")
+	_, exchange, _ := b2E3Turn(t, s, scope, f, "", "帮我看看 FreshBox 订阅账单", "FreshBox 订阅每周三续费。")
 	at, err := time.Parse(time.RFC3339Nano, exchange.Turn.CreatedAt)
 	if err != nil {
 		t.Fatal(err)
 	}
 	at = at.Add(2 * time.Minute)
-	const note = "以后它的消费限额设成 50 SGD"
+	const note = "以后它的月度预算设成 50 USD"
 	src := b2Source(t, s, scope, "capture", "", note, &at)
-	item := b2Item("以后 Youfoodz 的消费限额设成 50 SGD", note, "decision")
-	item["organizations"] = []string{"Youfoodz"}
+	item := b2Item("以后 FreshBox 的月度预算设成 50 USD", note, "decision")
+	item["organizations"] = []string{"FreshBox"}
 	got := b2One(t, b2Extract(t, s, scope, f, src, item))
 	entries := extractionAssociations(t, f)
 	if len(entries) != 1 || entries[0].Kind != "recent_focus" || entries[0].Surface != "secretary" ||
 		entries[0].Question != exchange.Turn.Text || entries[0].Answer != exchange.Turn.Reply {
 		t.Fatalf("expected only the recent exchange, got %+v", entries)
 	}
-	b2Names(t, got, "organization", []string{"Youfoodz"})
+	b2Names(t, got, "organization", []string{"FreshBox"})
 	if len(got.Sources) != 1 || got.Sources[0].SourceID != string(src.ID) || got.Sources[0].Excerpt != note {
 		t.Fatalf("expected only current note as evidence, got %+v", got.Sources)
 	}

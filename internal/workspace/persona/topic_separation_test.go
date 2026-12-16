@@ -105,8 +105,8 @@ func TestMacroTopicsDropIsolatedRemarksAndRetainPinnedRules(t *testing.T) {
 	for i := range 32 {
 		rs = append(rs, ObservationRecord{Ref: ref(i), Connector: "desk", Text: "爵士钢琴练习", At: now.AddDate(0, 0, -i)})
 	}
-	rs[0].Text = "我学的是心理学而不是精神病学"
-	rs[1].Text = "卫衣用 Arial"
+	rs[0].Text = "我学的是建筑学而不是土木工程"
+	rs[1].Text = "海报用 Helvetica"
 	rs[2].Text = "keep weekends free"
 	rs[2].Pinned = true
 	rs[2].Category = "rule"

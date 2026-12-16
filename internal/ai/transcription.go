@@ -549,7 +549,7 @@ type transcriptionHintContextKey struct{}
 
 // WithTranscriptionHint attaches compact recent conversation context / proper-noun
 // hints to ctx so voice transcription providers (Whisper, Qwen-Audio, etc.)
-// disambiguate domain terms and brand names (e.g. "AirAsia" vs "A2A").
+// disambiguate domain terms and brand names (e.g. "SkyJet" vs "S2J").
 func WithTranscriptionHint(ctx context.Context, hint string) context.Context {
 	clean := normalizeTranscriptionHint(hint)
 	if clean == "" {

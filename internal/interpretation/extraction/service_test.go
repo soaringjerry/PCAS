@@ -126,31 +126,31 @@ func TestExtractionSendsTheSourceAndAppliesTheAnswer(t *testing.T) {
 }
 
 func TestAssociativeExtractionGroundsKnownOrganizationFromHomophone(t *testing.T) {
-	const note = "我忘关了那个优付的Z的自动扣款"
+	const note = "我忘关了那个福瑞盒的自动续订"
 	f := &fake{
 		source: source("capture", note, nil),
 		input: &Input{
-			Timezone: "Asia/Singapore",
+			Timezone: "Asia/Shanghai",
 			Associative: []map[string]any{{
 				"kind":     "known_entities",
-				"entities": []map[string]any{{"name": "Youfoodz", "type": "organization"}},
+				"entities": []map[string]any{{"name": "FreshBox", "type": "organization"}},
 			}},
-			KnownEntities: []string{"  Youfoodz ", " "},
+			KnownEntities: []string{"  FreshBox ", " "},
 		},
-		answer: `{"items":[{"kind":"memory","text":"我忘关了 Youfoodz 的自动扣款","nature":"fact","subject":"我","quote":"我忘关了那个优付的Z的自动扣款","confidence":0.95,"acquisition":"direct","organizations":["Youfoodz","Invented"]}]}`,
+		answer: `{"items":[{"kind":"memory","text":"我忘关了 FreshBox 的自动续订","nature":"fact","subject":"我","quote":"我忘关了那个福瑞盒的自动续订","confidence":0.95,"acquisition":"direct","organizations":["FreshBox","Invented"]}]}`,
 	}
 	if err := run(f, job); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(f.modelInput, `{"adjacent_messages":null,"associative_context":[{"entities":[{"name":"Youfoodz","type":"organization"}],"kind":"known_entities"}]`) {
+	if !strings.HasPrefix(f.modelInput, `{"adjacent_messages":null,"associative_context":[{"entities":[{"name":"FreshBox","type":"organization"}],"kind":"known_entities"}]`) {
 		t.Fatal(f.modelInput)
 	}
 	r := f.result
-	if r == nil || len(r.Output.Items) != 1 || r.MentionText != note+"\nYoufoodz" {
+	if r == nil || len(r.Output.Items) != 1 || r.MentionText != note+"\nFreshBox" {
 		t.Fatalf("unexpected applied result: %+v", r)
 	}
 	d := Decide(r.Output.Items[0], Facts{Source: r.Source, MentionText: r.MentionText, Location: r.Location})
-	if d.Action != Remember || !reflect.DeepEqual(d.Mentions, []Mention{{Name: "Youfoodz", Role: "organization"}}) {
+	if d.Action != Remember || !reflect.DeepEqual(d.Mentions, []Mention{{Name: "FreshBox", Role: "organization"}}) {
 		t.Fatalf("unexpected decision: %+v", d)
 	}
 }

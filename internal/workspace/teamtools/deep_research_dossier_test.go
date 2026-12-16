@@ -17,10 +17,10 @@ func TestDeepResearchReturnsCitableDossierWithoutConsultingSpecialist(t *testing
 	owner := memory.NewID()
 	at := time.Date(2026, 7, 14, 21, 0, 0, 0, time.UTC)
 	store := &fakeToolsStore{
-		memories: []workspace.Memory{{ID: string(memory.NewID()), Version: 1, Text: "AirAsia flight D7223", Trust: "stated"}},
+		memories: []workspace.Memory{{ID: string(memory.NewID()), Version: 1, Text: "SkyJet flight SJ123", Trust: "stated"}},
 		searchSrc: []SourceDetail{
-			{ID: string(memory.NewID()), Version: 1, Connector: "gmail", Title: "AirAsia Big Sale", Body: "Limited time offer", ExpressedAt: &at, RecordedAt: at.Add(48 * time.Hour)},
-			{ID: string(memory.NewID()), Version: 1, Connector: "file-import", Title: "AirAsia itinerary", Body: "Booking reference ABC123", RecordedAt: at},
+			{ID: string(memory.NewID()), Version: 1, Connector: "gmail", Title: "SkyJet Big Sale", Body: "Limited time offer", ExpressedAt: &at, RecordedAt: at.Add(48 * time.Hour)},
+			{ID: string(memory.NewID()), Version: 1, Connector: "file-import", Title: "SkyJet itinerary", Body: "Booking reference ABC123", RecordedAt: at},
 		},
 	}
 	calls := 0
@@ -47,8 +47,8 @@ func TestDeepResearchReturnsCitableDossierWithoutConsultingSpecialist(t *testing
 		t.Fatal("synthesis must be an optional boolean defaulting to false")
 	}
 	for _, args := range []string{
-		`{"question":"Which flights?","queries":["AirAsia"]}`,
-		`{"question":"Which flights?","queries":["AirAsia"],"synthesize":false}`,
+		`{"question":"Which flights?","queries":["SkyJet"]}`,
+		`{"question":"Which flights?","queries":["SkyJet"],"synthesize":false}`,
 	} {
 		out, trace := sess.Execute(ctx, ai.ToolCall{Name: "archivist_deep_research", Arguments: json.RawMessage(args)})
 		var got struct {

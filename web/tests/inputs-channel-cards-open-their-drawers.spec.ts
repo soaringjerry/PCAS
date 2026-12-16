@@ -41,8 +41,8 @@ test.beforeEach(async ({ page }) => {
         json: {
           configured: true,
           connected: true,
-          email: 'me@gmail.com',
-          accounts: [{ email: 'me@gmail.com', primary: true, lastSyncImported: 18, lastSyncFetched: 20, lastSyncDuplicates: 2, lastSyncFailed: 0 }],
+          email: 'me@gmail.example',
+          accounts: [{ email: 'me@gmail.example', primary: true, lastSyncImported: 18, lastSyncFetched: 20, lastSyncDuplicates: 2, lastSyncFailed: 0 }],
           gmailQuery: 'newer_than:30d',
           maxResults: 100,
           autoSync: true,
@@ -260,12 +260,12 @@ test('Gmail requires confirmation before enabling or starting bounded history an
   await modal.getByRole('button', { name: '确认开启' }).click()
   await expect(toggle).toBeChecked()
   expect(writes).toEqual([{
-    account: 'me@gmail.com', fullBackfill: true, backfillWindowDays: 365, backfillMaxImports: 300, backfillAttachments: false,
+    account: 'me@gmail.example', fullBackfill: true, backfillWindowDays: 365, backfillMaxImports: 300, backfillAttachments: false,
   }])
   await toggle.click()
   await expect(toggle).not.toBeChecked()
   await expect(modal).toHaveCount(0)
-  expect(writes[1]).toEqual({ account: 'me@gmail.com', fullBackfill: false })
+  expect(writes[1]).toEqual({ account: 'me@gmail.example', fullBackfill: false })
 
   await page.getByRole('button', { name: /补捞时间范围/ }).click()
   await page.getByRole('option', { name: /不限年份/ }).click()
@@ -279,12 +279,12 @@ test('Gmail requires confirmation before enabling or starting bounded history an
   expect(writes).toHaveLength(2)
   await modal.getByRole('button', { name: '确认补捞' }).click()
   await expect.poll(() => writes.length).toBe(3)
-  expect(writes[2]).toMatchObject({ account: 'me@gmail.com', backfill: true, backfillWindowDays: -1, backfillMaxImports: 100, backfillAttachments: true })
+  expect(writes[2]).toMatchObject({ account: 'me@gmail.example', backfill: true, backfillWindowDays: -1, backfillMaxImports: 100, backfillAttachments: true })
 })
 
 test('Gmail confirms a cap increase before resuming and a reset before restarting', async ({ page }) => {
   const paused = {
-    connected: true, email: 'me@gmail.com', fullBackfill: true, backfillCapReached: true,
+    connected: true, email: 'me@gmail.example', fullBackfill: true, backfillCapReached: true,
     backfillWindowDays: 90, backfillMaxImports: 300, backfillImported: 300, backfillPageToken: 'saved',
   }
   const writes: unknown[] = []

@@ -136,7 +136,7 @@ async function mountPhase5(page: Page) {
       return route.fulfill({ json: googleStatus })
     }
     if (path === '/v1/connectors/google/sync' && method === 'POST') {
-      googleStatus = { ...googleStatus, connected: true, email: 'student@gmail.com', lastSyncAt: '2026-12-08T10:00:00Z', lastSyncImported: 3 }
+      googleStatus = { ...googleStatus, connected: true, email: 'student@gmail.example', lastSyncAt: '2026-12-08T10:00:00Z', lastSyncImported: 3 }
       return route.fulfill({
         json: {
           fetched: 5,

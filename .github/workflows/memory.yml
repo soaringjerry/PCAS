@@ -42,9 +42,9 @@ jobs:
           cache: true
       - run: go mod download
       - run: make fmt-check lint build
-      - run: python3 scripts/model_replay_test.py
-      - run: python3 scripts/replay_state_test.py
-      - run: go test -race -timeout 30m $(go list ./cmd/... ./internal/... | grep -v '/internal/postgres$')
+      - run: python3 scripts/ci_test.py python3 scripts/model_replay_test.py
+      - run: python3 scripts/ci_test.py python3 scripts/replay_state_test.py
+      - run: python3 scripts/ci_test.py go test -race -timeout 30m $(go list ./cmd/... ./internal/... | grep -v '/internal/postgres$')
 
   # The PostgreSQL integration tests take most of the time, so they run in
   # slices side by side, each with its own database.
@@ -91,7 +91,7 @@ jobs:
       # Pull requests into an integration branch run the fast gate (the scale and
       # concurrency tests are left out); pull requests into main, main itself and
       # the integration branches run everything.
-      - run: scripts/test-shard.sh ${{ matrix.slice }} 12
+      - run: python3 scripts/ci_test.py scripts/test-shard.sh ${{ matrix.slice }} 12
         env:
           GOFLAGS: -v
           PCAS_CI_FAST: ${{ (github.event_name == 'pull_request' && github.base_ref != 'main') && '1' || '' }}

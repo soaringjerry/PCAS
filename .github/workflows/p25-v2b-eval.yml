@@ -22,8 +22,8 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - run: go test -race ./cmd/pcas-eval/...
+      - run: python3 scripts/ci_test.py go test -race ./cmd/pcas-eval/...
       - run: go vet ./cmd/pcas-eval/...
-      - run: python3 scripts/p25-v2b-suite.py
-      - run: python3 scripts/p25-v2b-suite_test.py
-      - run: scripts/p25-v2-run.sh -fake -suite=testdata/phase2_5/doing-independent/suite.json -repeats=3 -workers=4
+      - run: python3 scripts/ci_test.py python3 scripts/p25-v2b-suite.py
+      - run: python3 scripts/ci_test.py python3 scripts/p25-v2b-suite_test.py
+      - run: python3 scripts/ci_test.py scripts/p25-v2-run.sh -fake -suite=testdata/phase2_5/doing-independent/suite.json -repeats=3 -workers=4

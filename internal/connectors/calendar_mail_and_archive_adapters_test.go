@@ -64,7 +64,7 @@ func TestParseEmailAndAnalyzeSchoolAssignment(t *testing.T) {
 }
 
 func TestParseYufoloAndIMArchives(t *testing.T) {
-	yufoloJSON := `{"session_id":"sess-9","title":"Sprint Sync","started_at":"2026-12-06T08:00:00Z","segments":[{"speaker":"Jerry","text":"Let us ship Phase 5 today.","start":0},{"speaker":"Alex","text":"Agreed, calendar conflicts first.","start":12}]}`
+	yufoloJSON := `{"session_id":"sess-9","title":"Sprint Sync","started_at":"2026-12-06T08:00:00Z","segments":[{"speaker":"Sam","text":"Let us ship Phase 5 today.","start":0},{"speaker":"Alex","text":"Agreed, calendar conflicts first.","start":12}]}`
 	b, matched, err := ParseYufoloOrTranscript("sync.json", []byte(yufoloJSON))
 	if err != nil || !matched || len(b.Records) != 1 {
 		t.Fatalf("expected 1 yufolo record, matched=%v err=%v len=%d", matched, err, len(b.Records))
@@ -86,7 +86,7 @@ func TestParseYufoloAndIMArchives(t *testing.T) {
 	}
 }
 
-func TestCheckConfigurationPhase5Kinds(t *testing.T) {
+func TestCheckConfigurationForNativeConnectorKinds(t *testing.T) {
 	valid := []ConfigureRequest{
 		{Name: "School IMAP", Kind: "email_imap", TokenEnv: "PCAS_CONNECTOR_IMAP_PASS", IntervalSeconds: 300, Config: map[string]any{"host": "imap.uni.edu", "username": "me@uni.edu"}},
 		{Name: "Class ICS", Kind: "calendar_ics", URL: "webcal://uni.edu/timetable.ics", IntervalSeconds: 600},

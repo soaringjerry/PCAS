@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder/reader"
 	"github.com/soaringjerry/PCAS/internal/input/attachment"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/modelcall/stagecall"
 	"github.com/soaringjerry/PCAS/internal/postgres"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
@@ -103,7 +104,13 @@ func TeamTools(db Store) *teamtools.Dependencies {
 		Gateway: Gateway(db),
 	}
 	if db.Models != nil {
-		deps.WebSearch = db.Models.WebSearch
+		deps.WebSearch = func(ctx context.Context, query string, maxResults int) ([]ai.SearchHit, error) {
+			execution, ok := modelcall.Execution(ctx)
+			if !ok {
+				return nil, memory.ErrInvalid
+			}
+			return deps.Gateway.CallWebSearch(ctx, execution.OwnerID, execution.ExecutionID, execution.RootExecutionID, "web_search", query, maxResults)
+		}
 		deps.HasWeb = db.Models.HasExternalWebSearch
 	}
 	return deps

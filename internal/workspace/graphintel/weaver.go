@@ -575,7 +575,7 @@ func (s WeaveService) WeaveNow(ctx context.Context, scope memory.Scope, focusKey
 		ModelInput:            string(payloadBytes),
 		Refs:                  cluster.Refs,
 		Policy: modelcall.InteractivePolicy{
-			Kind:    "ontology",
+			Kind:    "owner_action",
 			Token:   string(token),
 			Origin:  time.Now().UTC().Format(time.RFC3339Nano),
 			AgentID: "archivist",

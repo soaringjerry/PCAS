@@ -269,19 +269,8 @@ func toSearchStatus(editable bool, list []SearchConfig) SearchConfigStatus {
 // HasExternalWebSearch reports whether at least one valid external web search
 // provider is configured and enabled.
 func (r *Registry) HasExternalWebSearch() bool {
-	if r == nil || r.SettingsPath == "" {
-		return false
-	}
-	settings, err := r.readSettings()
-	if err != nil {
-		return false
-	}
-	for _, cfg := range resolveSearchProviders(settings) {
-		if cfg.Enabled && validSearchConfig(cfg) {
-			return true
-		}
-	}
-	return false
+	_, err := r.SearchTargets("")
+	return err == nil
 }
 
 // SearchStatus returns all configured web search providers without credentials.
@@ -487,204 +476,52 @@ func (r *Registry) DeleteSearchProvider(id string) (SearchConfigStatus, error) {
 	return toSearchStatus(true, next), nil
 }
 
-// TestSearchProvider runs a bounded connectivity check against one specific
-// configured search provider by ID (works even if paused so users can verify before enabling).
-func (r *Registry) TestSearchProvider(ctx context.Context, id, query string, maxResults int) ([]SearchHit, string, int64, error) {
+// SearchTarget pins the configuration without exposing credentials to the gateway.
+type SearchTarget struct{ config SearchConfig }
+
+func (t SearchTarget) Provider() Provider {
+	return Provider{ID: t.config.ID, Name: t.config.Name, Model: t.config.Provider, Protocol: "web_search"}
+}
+
+// SearchTargets selects the enabled pool or one saved provider, including a paused one for testing.
+func (r *Registry) SearchTargets(id string) ([]SearchTarget, error) {
 	if r == nil || r.SettingsPath == "" {
-		return nil, "", 0, memory.ErrUnavailable
-	}
-	id = strings.TrimSpace(id)
-	query = strings.TrimSpace(query)
-	if query == "" {
-		query = "OpenAI"
-	}
-	if maxResults <= 0 || maxResults > 10 {
-		maxResults = 3
-	}
-	settings, err := r.readSettings()
-	if err != nil {
-		return nil, "", 0, err
-	}
-	var target *SearchConfig
-	for _, item := range resolveSearchProviders(settings) {
-		if item.ID == id {
-			copyItem := item
-			target = &copyItem
-			break
-		}
-	}
-	if target == nil {
-		return nil, "", 0, memory.ErrNotFound
-	}
-	if !validSearchConfig(*target) {
-		return nil, target.Name, 0, memory.ErrInvalid
-	}
-	start := time.Now()
-	hits, err := r.runWebSearch(ctx, *target, query, maxResults)
-	latency := time.Since(start).Milliseconds()
-	for i := range hits {
-		hits[i].Source = target.Name
-	}
-	return hits, target.Name, latency, err
-}
-
-// WebSearch executes a bounded live query across enabled search providers.
-// When multiple providers are enabled, the top two are queried in parallel and
-// deduplicated by URL; any additional enabled providers serve as automatic fallbacks.
-func (r *Registry) WebSearch(ctx context.Context, query string, maxResults int) ([]SearchHit, error) {
-	if r == nil {
 		return nil, memory.ErrUnavailable
-	}
-	query = strings.TrimSpace(query)
-	if query == "" {
-		return nil, memory.ErrInvalid
-	}
-	if maxResults <= 0 || maxResults > 10 {
-		maxResults = 5
 	}
 	settings, err := r.readSettings()
 	if err != nil {
 		return nil, memory.ErrUnavailable
 	}
-	var active []SearchConfig
+	var targets []SearchTarget
 	for _, cfg := range resolveSearchProviders(settings) {
+		if id != "" {
+			if cfg.ID != id {
+				continue
+			}
+			if !validSearchConfig(cfg) {
+				return nil, memory.ErrInvalid
+			}
+			return []SearchTarget{{config: cfg}}, nil
+		}
 		if cfg.Enabled && validSearchConfig(cfg) {
-			active = append(active, cfg)
+			targets = append(targets, SearchTarget{config: cfg})
 		}
 	}
-	if len(active) == 0 {
+	if id != "" {
+		return nil, memory.ErrNotFound
+	}
+	if len(targets) == 0 {
 		return nil, memory.ErrUnavailable
 	}
-	if len(active) == 1 {
-		hits, err := r.runWebSearch(ctx, active[0], query, maxResults)
-		for i := range hits {
-			hits[i].Source = active[0].Name
-		}
-		return hits, err
-	}
-
-	// Query up to top 2 enabled providers in parallel for speed + diversity.
-	// Cap per-provider latency to 8s and allow at most a 3.5s grace window after
-	// the first provider returns hits so a slow secondary engine never stalls a turn.
-	fanout := active
-	var fallback []SearchConfig
-	if len(fanout) > 2 {
-		fanout = active[:2]
-		fallback = active[2:]
-	}
-	type searchOutcome struct {
-		idx  int
-		hits []SearchHit
-		err  error
-	}
-	fanCtx, fanCancel := context.WithTimeout(ctx, 8*time.Second)
-	defer fanCancel()
-	ch := make(chan searchOutcome, len(fanout))
-	for i, cfg := range fanout {
-		go func(idx int, c SearchConfig) {
-			h, e := r.runWebSearch(fanCtx, c, query, maxResults)
-			for j := range h {
-				h[j].Source = c.Name
-			}
-			ch <- searchOutcome{idx: idx, hits: h, err: e}
-		}(i, cfg)
-	}
-	results := make([]searchOutcome, len(fanout))
-	received := make([]bool, len(fanout))
-	gotHits := false
-	var graceTimer *time.Timer
-	var graceC <-chan time.Time
-	defer func() {
-		if graceTimer != nil {
-			graceTimer.Stop()
-		}
-	}()
-	for done := 0; done < len(fanout); {
-		select {
-		case res := <-ch:
-			results[res.idx] = res
-			received[res.idx] = true
-			done++
-			if res.err == nil && len(res.hits) > 0 && !gotHits && done < len(fanout) {
-				gotHits = true
-				graceTimer = time.NewTimer(3500 * time.Millisecond)
-				graceC = graceTimer.C
-			}
-		case <-graceC:
-			fanCancel()
-			done = len(fanout)
-		}
-	}
-
-	merged := make([]SearchHit, 0, maxResults)
-	seenURL := make(map[string]bool, maxResults*2)
-	var firstErr error
-	anySuccess := false
-	for i, res := range results {
-		if !received[i] {
-			continue
-		}
-		if res.err != nil {
-			if firstErr == nil {
-				firstErr = res.err
-			}
-			continue
-		}
-		anySuccess = true
-		for _, hit := range res.hits {
-			key := normalizeSearchURL(hit.URL)
-			if key != "" && seenURL[key] {
-				continue
-			}
-			if key != "" {
-				seenURL[key] = true
-			}
-			merged = append(merged, hit)
-			if len(merged) >= maxResults {
-				return merged, nil
-			}
-		}
-	}
-	// If top fan-out providers all failed or produced zero hits, try fallback providers sequentially.
-	if len(merged) == 0 {
-		for _, cfg := range fallback {
-			h, e := r.runWebSearch(ctx, cfg, query, maxResults)
-			if e != nil {
-				if firstErr == nil {
-					firstErr = e
-				}
-				continue
-			}
-			anySuccess = true
-			for _, hit := range h {
-				hit.Source = cfg.Name
-				key := normalizeSearchURL(hit.URL)
-				if key != "" && seenURL[key] {
-					continue
-				}
-				if key != "" {
-					seenURL[key] = true
-				}
-				merged = append(merged, hit)
-				if len(merged) >= maxResults {
-					return merged, nil
-				}
-			}
-			if len(merged) > 0 {
-				break
-			}
-		}
-	}
-	if !anySuccess && firstErr != nil {
-		return nil, firstErr
-	}
-	return merged, nil
+	return targets, nil
 }
 
-func normalizeSearchURL(raw string) string {
-	s := strings.TrimSpace(strings.ToLower(raw))
-	s = strings.TrimRight(s, "/")
-	return s
+func (r *Registry) WebSearchProvider(ctx context.Context, target SearchTarget, query string, maxResults int) ([]SearchHit, error) {
+	hits, err := r.runWebSearch(ctx, target.config, query, maxResults)
+	for i := range hits {
+		hits[i].Source = target.config.Name
+	}
+	return hits, err
 }
 
 func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query string, maxResults int) ([]SearchHit, error) {

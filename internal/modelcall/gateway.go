@@ -242,16 +242,6 @@ func (g *Gateway) SupportsTools(ctx context.Context, ownerID memory.ID, function
 	return err == nil && g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: []ai.ToolDef{{Name: "probe"}}}) == nil
 }
 
-// JEVRoute exposes the optional reader route without exposing provider secrets.
-func (g *Gateway) JEVRoute(turn string) ai.JEVRoute {
-	if g != nil {
-		if registry, ok := g.providers.(interface{ JEVRoute(string) ai.JEVRoute }); ok {
-			return registry.JEVRoute(turn)
-		}
-	}
-	return ai.JEVRoute{}
-}
-
 const (
 	JEVShadowStage = "reader:jev:shadow"
 	JEVCanaryStage = "reader:jev:canary"
@@ -279,7 +269,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		return provider, nil
 	}
 	if request.Stage == "reader:jev" && request.Instructions.Name() == "jev-sieve" {
-		if registry, ok := g.providers.(interface{ DecisionProvider() (ai.Provider, bool) }); ok {
+		if registry, ok := g.providers.(decisionProviders); ok {
 			if p, active := registry.DecisionProvider(); active && !p.Disabled {
 				request.Routing = &RoutingDecision{RoleKey: request.Stage, ProviderID: p.ID, AutoRouted: true}
 				return p, nil
@@ -439,6 +429,10 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		if err != nil {
 			return nil, err
 		}
+		if provider.Protocol == ai.DecisionProtocol && request.Schema.Name() != "" && request.Schema.Name() != "jev-sieve" {
+			err := &ai.CapabilityError{Capability: "output_schema"}
+			return nil, errors.Join(err, g.journal.PreparationFailed(ctx, request, invocation, err))
+		}
 		if err := g.providers.CheckGeneration(provider, mode); err != nil {
 			return nil, errors.Join(err, g.journal.PreparationFailed(ctx, request, invocation, err))
 		}
@@ -467,7 +461,12 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 			return nil, errors.Join(err, journalErr, settleErr, g.journal.AccountingState(ctx, request, saved, state))
 		}
-		result, callErr := g.providers.GenerateProvider(ctx, provider, request.Instructions.Text(), modelPrompt, mode)
+		if mode.Search {
+			mode.ExternalSearch = func(ctx context.Context, query string, limit int) ([]ai.SearchHit, error) {
+				return g.CallWebSearch(ctx, request.OwnerID, request.ExecutionID, request.RootExecutionID, "web_search", query, limit)
+			}
+		}
+		result, callErr := g.generate(ctx, provider, request.Instructions.Text(), modelPrompt, mode)
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
@@ -596,3 +595,12 @@ func OutcomeUnknown(err error) bool {
 // PersistenceTimeout keeps accounting independent of caller cancellation.
 // It retains the existing five-second persistence boundary.
 const PersistenceTimeout = 5 * time.Second
+
+// generate submits a pinned provider for either a journaled turn or a direct probe.
+func (g *Gateway) generate(ctx context.Context, p ai.Provider, system, prompt string, mode ai.GenerationMode) (ai.Result, error) {
+	if p.Protocol == ai.DecisionProtocol {
+		usage, _, err := g.decide(ctx, p, prompt)
+		return usage, err
+	}
+	return g.providers.GenerateProvider(ctx, p, system, prompt, mode)
+}

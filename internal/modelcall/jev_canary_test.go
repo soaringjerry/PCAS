@@ -1,9 +1,11 @@
-package ai
+package modelcall
 
 import (
 	"fmt"
 	"os"
 	"testing"
+
+	"github.com/soaringjerry/PCAS/internal/ai"
 )
 
 func TestJEVCanaryIsStableAndDedicatedProviderStaysOutOfAutomaticPool(t *testing.T) {
@@ -14,7 +16,7 @@ func TestJEVCanaryIsStableAndDedicatedProviderStaysOutOfAutomaticPool(t *testing
 		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		r, err := Load(path, nil)
+		r, err := ai.Load(path, nil)
 		if pct < 0 || pct > 100 {
 			if err == nil {
 				t.Fatal(pct)
@@ -24,14 +26,15 @@ func TestJEVCanaryIsStableAndDedicatedProviderStaysOutOfAutomaticPool(t *testing
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := r.SelectProvider(SelectionRequest{Role: "background"}); got.ProviderID != "" {
+		if got := r.SelectProvider(ai.SelectionRequest{Role: "background"}); got.ProviderID != "" {
 			t.Fatal(got)
 		}
+		gateway := New(r, nil, nil, nil)
 		selected := 0
 		for i := range 500 {
 			id := fmt.Sprint(i)
-			route := r.JEVRoute(id)
-			if route.Provider != "lora" || route.Model != "adapter" || route != r.JEVRoute(id) {
+			route := gateway.JEVRoute(id)
+			if route.Provider != "lora" || route.Model != "adapter" || route != gateway.JEVRoute(id) {
 				t.Fatal(route)
 			}
 			if route.Canary {

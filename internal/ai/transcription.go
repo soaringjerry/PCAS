@@ -730,7 +730,16 @@ func (r *Registry) Transcribe(ctx context.Context, file io.Reader, name string) 
 
 func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name string) (text string, durationMS *int64, callErr error) {
 	p, ok := r.Get(r.TranscriptionID())
-	if !ok || !r.Available(p.ID) || !p.Transcription {
+	if !ok {
+		return "", nil, memory.ErrUnavailable
+	}
+	return r.TranscribeProviderUsage(ctx, p, file, name, false)
+}
+
+// TranscribeProviderUsage keeps the selected provider and audio rate together.
+// Only the synthetic silence probe accepts a successful empty transcript.
+func (r *Registry) TranscribeProviderUsage(ctx context.Context, p Provider, file io.Reader, name string, probe bool) (text string, durationMS *int64, callErr error) {
+	if !r.providerAvailable(p) || !p.Transcription {
 		return "", nil, memory.ErrUnavailable
 	}
 	started := time.Now()
@@ -745,6 +754,10 @@ func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name str
 	}
 
 	format := sniffAudioFormat(name, data)
+	if probe {
+		text, _, err = r.submitTranscription(withoutTranscriptionHint(ctx), p, data, name, format, true)
+		return text, durationMS, err
+	}
 	activeCtx := ctx
 	text, status, err := r.submitTranscription(activeCtx, p, data, name, format, false)
 	// If an upstream ASR endpoint rejects the optional prompt hint with 400/422,
@@ -787,9 +800,9 @@ func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name str
 	return text, durationMS, nil
 }
 
-// buildProbeWAV synthesizes a tiny valid 0.5-second 16kHz mono 16-bit PCM WAV
+// SyntheticProbeWAV synthesizes a tiny valid 0.5-second 16kHz mono 16-bit PCM WAV
 // clip in memory (~16 KiB) for bounded transcription connectivity probes.
-func buildProbeWAV() []byte {
+func SyntheticProbeWAV() []byte {
 	const (
 		sampleRate = 16000
 		numSamples = 8000 // 0.5s
@@ -815,52 +828,9 @@ func buildProbeWAV() []byte {
 	return buf.Bytes()
 }
 
-// TestTranscription runs a bounded live connectivity probe against the active
-// audio transcription provider using a synthetic 0.5s PCM WAV clip.
-func (r *Registry) TestTranscription(ctx context.Context) (TranscriptionTestResult, error) {
-	if r == nil {
-		return TranscriptionTestResult{}, memory.ErrUnavailable
-	}
-	p, ok := r.Get(r.TranscriptionID())
-	if !ok || !p.Transcription {
-		return TranscriptionTestResult{Error: "尚未配置或启用语音识别服务"}, nil
-	}
-	proto := "openai_multipart"
+func (p Provider) TranscriptionProtocol() string {
 	if isOpenRouterURL(p.BaseURL) {
-		proto = "openrouter_json"
+		return "openrouter_json"
 	}
-	out := TranscriptionTestResult{
-		Provider: p.Name,
-		Model:    p.Model,
-		Protocol: proto,
-	}
-	if !r.providerAvailable(p) {
-		out.Error = "尚未配置可用的语音识别 API Key"
-		return out, nil
-	}
-	testCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
-	defer cancel()
-	start := time.Now()
-	text, status, err := r.submitTranscription(testCtx, p, buildProbeWAV(), "probe.wav", "wav", true)
-	out.LatencyMS = time.Since(start).Milliseconds()
-	if err != nil {
-		switch {
-		case errors.Is(err, errOpenRouterGuardrail):
-			out.Error = "被 OpenRouter 隐私/ZDR 护栏拦截（HTTP 404），请前往 OpenRouter Guardrails 放行该模型，或改用支持 ZDR 的模型（如 qwen/qwen3-asr-1.7b）"
-		case status == http.StatusPaymentRequired:
-			out.Error = "账户余额不足（HTTP 402），请先为 OpenRouter 或供应商账户充值"
-		default:
-			out.Error = formatProviderTestError(err)
-		}
-		return out, nil
-	}
-	out.OK = true
-	preview := strings.TrimSpace(text)
-	if preview == "" {
-		preview = "静音测试音频已正常识别（空文本）"
-	} else if runes := []rune(preview); len(runes) > 80 {
-		preview = string(runes[:80]) + "…"
-	}
-	out.TextPreview = preview
-	return out, nil
+	return "openai_multipart"
 }

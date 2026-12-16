@@ -122,7 +122,7 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 			s.fail(w, memory.ErrUnavailable)
 			return
 		}
-		res, err := s.options.Models.TestProvider(r.Context(), r.PathValue("id"))
+		res, err := s.options.Gateway.ProbeProvider(r.Context(), scope.OwnerID, r.PathValue("id"))
 		if err != nil {
 			s.fail(w, err)
 			return
@@ -233,34 +233,7 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, out)
 	}))
-	mux.HandleFunc("POST /v1/models/search/providers/{id}/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
-		if !scope.IsOwner {
-			s.fail(w, memory.ErrForbidden)
-			return
-		}
-		if s.options.Models == nil {
-			s.fail(w, memory.ErrUnavailable)
-			return
-		}
-		var in struct {
-			Query string `json:"query"`
-		}
-		if r.Body != nil && r.ContentLength != 0 {
-			if !decode(w, r, &in) {
-				return
-			}
-		}
-		if in.Query == "" {
-			in.Query = "OpenAI"
-		}
-		hits, name, latencyMs, err := s.options.Models.TestSearchProvider(r.Context(), r.PathValue("id"), in.Query, 3)
-		if err != nil {
-			s.fail(w, err)
-			return
-		}
-		writeJSON(w, 200, map[string]any{"ok": true, "provider": name, "latency_ms": latencyMs, "count": len(hits), "hits": hits})
-	}))
-	mux.HandleFunc("POST /v1/models/search/test", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+	searchProbe := s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {
 			s.fail(w, memory.ErrForbidden)
 			return
@@ -273,28 +246,35 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 			ID    string `json:"id"`
 			Query string `json:"query"`
 		}
-		if !decode(w, r, &in) {
-			return
-		}
-		if in.Query == "" {
-			in.Query = "OpenAI"
-		}
-		if strings.TrimSpace(in.ID) != "" {
-			hits, name, latencyMs, err := s.options.Models.TestSearchProvider(r.Context(), in.ID, in.Query, 3)
-			if err != nil {
-				s.fail(w, err)
+		id := r.PathValue("id")
+		if id == "" || (r.Body != nil && r.ContentLength != 0) {
+			if !decode(w, r, &in) {
 				return
 			}
-			writeJSON(w, 200, map[string]any{"ok": true, "provider": name, "latency_ms": latencyMs, "count": len(hits), "hits": hits})
-			return
 		}
-		hits, err := s.options.Models.WebSearch(r.Context(), in.Query, 3)
+		if id == "" {
+			id = strings.TrimSpace(in.ID)
+		}
+		start := time.Now()
+		hits, err := s.options.Gateway.ProbeWebSearch(r.Context(), scope.OwnerID, id, in.Query)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		writeJSON(w, 200, map[string]any{"ok": true, "count": len(hits), "hits": hits})
-	}))
+		out := map[string]any{"ok": true, "count": len(hits), "hits": hits}
+		if id != "" {
+			out["latency_ms"] = time.Since(start).Milliseconds()
+			for _, provider := range s.options.Models.SearchStatus().Providers {
+				if provider.ID == id {
+					out["provider"] = provider.Name
+					break
+				}
+			}
+		}
+		writeJSON(w, 200, out)
+	})
+	mux.HandleFunc("POST /v1/models/search/providers/{id}/test", searchProbe)
+	mux.HandleFunc("POST /v1/models/search/test", searchProbe)
 
 	decision := s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {
@@ -310,7 +290,7 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		var err error
 		switch r.Method {
 		case http.MethodPost:
-			writeJSON(w, http.StatusOK, models.TestDecision(r.Context()))
+			writeJSON(w, http.StatusOK, s.options.Gateway.ProbeDecision(r.Context(), scope.OwnerID))
 			return
 		case http.MethodPut:
 			var in struct {
@@ -394,12 +374,12 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(45 * time.Second))
 		testCtx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 30*time.Second)
 		defer cancel()
-		res, err := s.options.Models.TestTranscription(testCtx)
+		res, err := s.options.Gateway.ProbeTranscription(testCtx, scope.OwnerID)
 		if err != nil {
 			s.fail(w, err)
 			return
 		}
-		writeJSON(w, 200, res)
+		writeJSON(w, 200, ai.TranscriptionTestResult{OK: res.OK, Provider: res.ProviderName, Model: res.Model, Protocol: res.Protocol, LatencyMS: res.LatencyMS, TextPreview: res.ReplyPreview, Error: res.Error})
 	}))
 
 	// Full OpenRouter platform integration: shared API key, live credit status,

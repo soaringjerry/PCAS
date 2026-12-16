@@ -1,17 +1,6 @@
 package ai
 
-import (
-	"crypto/sha256"
-	"encoding/binary"
-	"fmt"
-)
-
-// JEVRoute contains no endpoint or credentials. A dedicated provider stays
-// outside the automatic pool even when the canary percentage is zero.
-type JEVRoute struct {
-	Provider, Model string
-	Canary          bool
-}
+import "fmt"
 
 func (r *Registry) validateJEV() error {
 	c := r.Config
@@ -39,12 +28,4 @@ func (r *Registry) JEVProvider() (Provider, bool) {
 	return Provider{}, false
 }
 
-func (r *Registry) JEVRoute(turn string) JEVRoute {
-	p, ok := r.JEVProvider()
-	if !ok || p.Disabled {
-		return JEVRoute{}
-	}
-	digest := sha256.Sum256([]byte(turn))
-	bucket := int(binary.BigEndian.Uint64(digest[:8]) % 100)
-	return JEVRoute{Provider: p.ID, Model: p.Model, Canary: turn != "" && bucket < r.Config.JEVCanaryPercent}
-}
+func (r *Registry) JEVCanaryPercent() int { return r.Config.JEVCanaryPercent }

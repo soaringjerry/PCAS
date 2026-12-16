@@ -264,7 +264,7 @@ func (s DetectiveService) RunNow(ctx context.Context, scope memory.Scope) (Detec
 		ModelInput:            string(payloadBytes),
 		Refs:                  refs,
 		Policy: modelcall.InteractivePolicy{
-			Kind:    "ontology",
+			Kind:    "owner_action",
 			Token:   string(token),
 			Origin:  time.Now().UTC().Format(time.RFC3339Nano),
 			AgentID: "archivist",

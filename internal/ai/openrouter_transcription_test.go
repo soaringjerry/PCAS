@@ -189,7 +189,7 @@ func TestStandardOpenAIMultipartTranscriptionAndManagedPrecedence(t *testing.T) 
 		t.Fatalf("expected managed transcription precedence, got %q", r.TranscriptionID())
 	}
 
-	wav := buildProbeWAV()
+	wav := SyntheticProbeWAV()
 	text, durationMS, err := r.TranscribeUsage(context.Background(), bytes.NewReader(wav), "memo.wav")
 	if err != nil {
 		t.Fatalf("TranscribeUsage multipart: %v", err)
@@ -211,53 +211,6 @@ func TestStandardOpenAIMultipartTranscriptionAndManagedPrecedence(t *testing.T) 
 	}
 	if r.TranscriptionID() != "static-whisper" {
 		t.Fatalf("expected fallback to static-whisper after delete, got %q", r.TranscriptionID())
-	}
-}
-
-func TestTranscriptionConnectivityProbeAndRedaction(t *testing.T) {
-	statusCode := 200
-	respBody := `{"text":""}`
-	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		var body map[string]any
-		_ = json.NewDecoder(req.Body).Decode(&body)
-		audioObj, _ := body["input_audio"].(map[string]any)
-		if audioObj["format"] != "wav" {
-			t.Errorf("probe expected wav format, got %v", audioObj["format"])
-		}
-		raw, err := base64.StdEncoding.DecodeString(audioObj["data"].(string))
-		if err != nil || len(raw) < 44 || string(raw[:4]) != "RIFF" {
-			t.Errorf("probe did not send valid RIFF WAV payload")
-		}
-		return jsonResponse(statusCode, respBody), nil
-	})}
-
-	r := &Registry{SettingsPath: filepath.Join(t.TempDir(), "model-api.json"), HTTP: client}
-	if res, err := r.TestTranscription(context.Background()); err != nil || res.OK || res.Error == "" {
-		t.Fatalf("unconfigured probe should fail cleanly, got %+v err=%v", res, err)
-	}
-
-	if _, err := r.SaveTranscriptionConfig(TranscriptionConfig{
-		Provider:       "openrouter",
-		BaseURL:        DefaultOpenRouterBaseURL,
-		APIKey:         "sk-or-v1-SUPER-SECRET-KEY",
-		Model:          "qwen/qwen-audio-3.1-asr-flash",
-		AudioPerMinute: 0.0015,
-		CostMode:       "paid",
-		Enabled:        true,
-	}); err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	res, err := r.TestTranscription(context.Background())
-	if err != nil || !res.OK || res.Protocol != "openrouter_json" || res.Model != "qwen/qwen-audio-3.1-asr-flash" {
-		t.Fatalf("expected ok probe on empty silence text, got %+v err=%v", res, err)
-	}
-
-	statusCode = 401
-	respBody = `{"error":{"message":"invalid key sk-or-v1-SUPER-SECRET-KEY"}}`
-	res, err = r.TestTranscription(context.Background())
-	if err != nil || res.OK || strings.Contains(res.Error, "SUPER-SECRET-KEY") {
-		t.Fatalf("expected failed probe with secret redacted, got %+v err=%v", res, err)
 	}
 }
 
@@ -586,24 +539,24 @@ func TestOpenRouterMasterKeyRotationUpdatesChildrenAndASRSilenceAndZDRDiagnostic
 	// connectivity test must report OK:true and use the rotated key.
 	statusCode = 400
 	respBody = `{"error":{"message":"HTTP 400: ASR_RESPONSE_HAVE_NO_WORDS","code":400}}`
-	res, err := r.TestTranscription(context.Background())
-	if err != nil || !res.OK {
-		t.Fatalf("expected OK probe on ASR_RESPONSE_HAVE_NO_WORDS, got %+v err=%v", res, err)
+	p, _ := r.Get(r.TranscriptionID())
+	if _, _, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true); err != nil {
+		t.Fatalf("expected OK probe on ASR_RESPONSE_HAVE_NO_WORDS, got %v", err)
 	}
 	if lastAuth != "Bearer sk-or-v1-new-workspace-key" {
 		t.Fatalf("expected rotated auth header, got %q", lastAuth)
 	}
 	// Real transcription call on silence returns empty transcription error cleanly.
-	if _, _, err := r.TranscribeUsage(context.Background(), bytes.NewReader(buildProbeWAV()), "silence.wav"); !errors.Is(err, errEmptyTranscription) {
+	if _, _, err := r.TranscribeUsage(context.Background(), bytes.NewReader(SyntheticProbeWAV()), "silence.wav"); !errors.Is(err, errEmptyTranscription) {
 		t.Fatalf("expected errEmptyTranscription, got %v", err)
 	}
 
 	// OpenRouter ZDR/Guardrail 404 surfaces actionable Chinese guidance without leaking secrets.
 	statusCode = 404
 	respBody = `{"error":{"message":"ZDR violation (guardrail): 1 endpoint excluded; sk-or-v1-new-workspace-key","code":404}}`
-	res, err = r.TestTranscription(context.Background())
-	if err != nil || res.OK || !strings.Contains(res.Error, "ZDR") || strings.Contains(res.Error, "sk-or-v1") {
-		t.Fatalf("expected safe ZDR diagnostic, got %+v err=%v", res, err)
+	_, _, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true)
+	if message := FormatProviderTestError(err); err == nil || !strings.Contains(message, "ZDR") || strings.Contains(message, "sk-or-v1") {
+		t.Fatalf("expected safe ZDR diagnostic, got %v", err)
 	}
 }
 
@@ -645,7 +598,7 @@ func TestTranscriptionContextHintSentAndGracefullyFallsBackOnHTTP400(t *testing.
 	}
 
 	ctx := WithTranscriptionHint(context.Background(), "最近对话：我的AirAsia会员号是多少？")
-	text, _, err := r.TranscribeUsage(ctx, bytes.NewReader(buildProbeWAV()), "voice.wav")
+	text, _, err := r.TranscribeUsage(ctx, bytes.NewReader(SyntheticProbeWAV()), "voice.wav")
 	if err != nil {
 		t.Fatalf("TranscribeUsage with hint fallback: %v", err)
 	}

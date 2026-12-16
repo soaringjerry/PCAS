@@ -1,0 +1,146 @@
+package modelcall
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/memory"
+)
+
+type searchProviders interface {
+	SearchTargets(string) ([]ai.SearchTarget, error)
+	WebSearchProvider(context.Context, ai.SearchTarget, string, int) ([]ai.SearchHit, error)
+}
+
+func (g *Gateway) ProbeWebSearch(ctx context.Context, ownerID memory.ID, id, query string) ([]ai.SearchHit, error) {
+	if strings.TrimSpace(query) == "" {
+		query = "OpenAI"
+	}
+	execution := memory.NewID()
+	return g.search(ctx, DirectRequest{OwnerID: ownerID, ExecutionID: execution, RootExecutionID: execution, Function: "probe"}, strings.TrimSpace(id), query, 3)
+}
+
+func (g *Gateway) CallWebSearch(ctx context.Context, ownerID, executionID, rootExecutionID memory.ID, purpose, query string, maxResults int) ([]ai.SearchHit, error) {
+	if purpose == "" {
+		purpose = "web_search"
+	}
+	return g.search(ctx, DirectRequest{OwnerID: ownerID, ExecutionID: executionID, RootExecutionID: rootExecutionID, Function: purpose}, "", query, maxResults)
+}
+
+// Each provider attempt, including fallback, has its own reservation and latency.
+// A unique stage permits simultaneous searches in the same admitted execution.
+func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query string, maxResults int) ([]ai.SearchHit, error) {
+	providers, ok := g.providers.(searchProviders)
+	if !ok {
+		return nil, ErrNotConfigured
+	}
+	query = strings.TrimSpace(query)
+	if query == "" {
+		return nil, memory.ErrInvalid
+	}
+	if maxResults <= 0 || maxResults > 10 {
+		maxResults = 5
+	}
+	targets, err := providers.SearchTargets(id)
+	if err != nil {
+		return nil, err
+	}
+	if len(targets) == 0 {
+		return nil, memory.ErrUnavailable
+	}
+	invoke := func(ctx context.Context, target ai.SearchTarget) ([]ai.SearchHit, error) {
+		req := request
+		req.Operation, req.Stage = "web_search", "web_search:"+string(memory.NewID())
+		req.Inputs, req.Bytes, req.Provider = 1, len(query), target.Provider()
+		var hits []ai.SearchHit
+		_, err := g.recorded(ctx, req, true, func() (ai.Result, error) {
+			start := time.Now()
+			var callErr error
+			hits, callErr = providers.WebSearchProvider(ctx, target, query, maxResults)
+			ms := time.Since(start).Milliseconds()
+			// Search configurations have no per-query price.
+			return ai.Result{DurationMS: &ms, CostEstimated: true}, callErr
+		})
+		if err != nil {
+			return nil, err
+		}
+		return hits, nil
+	}
+	if len(targets) == 1 {
+		return invoke(ctx, targets[0])
+	}
+
+	// Merge the first two providers in configuration order. After the first
+	// hit, give its peer 3.5 seconds, then cancel and finish its accounting.
+	fanCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	type outcome struct {
+		index int
+		hits  []ai.SearchHit
+		err   error
+	}
+	results := make(chan outcome, 2)
+	for i, target := range targets[:2] {
+		go func() {
+			hits, err := invoke(fanCtx, target)
+			results <- outcome{i, hits, err}
+		}()
+	}
+	first := <-results
+	if len(first.hits) > 0 {
+		timer := time.AfterFunc(3500*time.Millisecond, cancel)
+		defer timer.Stop()
+	}
+	second := <-results
+	if first.index != 0 {
+		first, second = second, first
+	}
+	var merged []ai.SearchHit
+	seen := map[string]bool{}
+	var firstErr error
+	success := false
+	for i, target := range targets {
+		var hits []ai.SearchHit
+		var err error
+		switch i {
+		case 0:
+			hits, err = first.hits, first.err
+		case 1:
+			hits, err = second.hits, second.err
+		default:
+			if len(merged) > 0 {
+				return merged, nil
+			}
+			hits, err = invoke(ctx, target)
+		}
+		if err != nil {
+			// Only a provider failure permits another attempt.
+			var failure *Failure
+			if !errors.As(err, &failure) {
+				return nil, err
+			}
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		success = true
+		for _, hit := range hits {
+			key := strings.TrimRight(strings.ToLower(strings.TrimSpace(hit.URL)), "/")
+			if key != "" && seen[key] {
+				continue
+			}
+			seen[key] = true
+			if len(merged) < maxResults {
+				merged = append(merged, hit)
+			}
+		}
+	}
+	if !success {
+		return nil, firstErr
+	}
+	return merged, nil
+}

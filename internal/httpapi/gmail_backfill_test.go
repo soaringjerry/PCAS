@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/connectors"
+	"github.com/soaringjerry/PCAS/internal/connectors/googlesync"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -142,12 +143,12 @@ func TestGmailBackfillResumesAfterRestartAndConservesEveryListedMessage(t *testi
 		t.Fatalf("missing next tick: %+v", due)
 	}
 	interrupt = true
-	if _, status, _, _ := server.executeGoogleSync(t.Context(), scope, googleSyncRequest{}); status != http.StatusBadGateway {
+	if _, status, _, _ := server.executeGoogleSync(t.Context(), scope, googlesync.Request{}); status != http.StatusBadGateway {
 		t.Fatal(status)
 	}
 	check(5, 1, 1, 1, 2, "next+page", false)
 	interrupt = false
-	if out, status, _, _ := server.executeGoogleSync(t.Context(), scope, googleSyncRequest{Account: "owner@example.org", automatic: true}); status != 200 || !out.Backfill {
+	if out, status, _, _ := server.executeGoogleSync(t.Context(), scope, googlesync.Request{Account: "owner@example.org", Automatic: true}); status != 200 || !out.Backfill {
 		t.Fatalf("%d %+v", status, out)
 	}
 	check(8, 3, 2, 1, 2, "", true)
@@ -184,7 +185,7 @@ func TestGmailBackfillCapPausesHistoryButKeepsNewMailAndResumesAtSavedPage(t *te
 			io.WriteString(w, `{"messages":[{"id":"new"}]}`)
 		}
 	})
-	run := func(in googleSyncRequest, history bool, count int, token string, paused bool) connectors.GoogleStatusView {
+	run := func(in googlesync.Request, history bool, count int, token string, paused bool) connectors.GoogleStatusView {
 		t.Helper()
 		out, status, code, _ := s.executeGoogleSync(t.Context(), scope, in)
 		if status != 200 || out.Backfill != history || out.Listed != out.Imported+out.Duplicates+out.FilteredNoise+out.Failed {
@@ -198,15 +199,15 @@ func TestGmailBackfillCapPausesHistoryButKeepsNewMailAndResumesAtSavedPage(t *te
 		}
 		return view
 	}
-	run(googleSyncRequest{MaxResults: 1000}, true, 300, "resume", true)
-	if v := run(googleSyncRequest{automatic: true}, false, 300, "resume", true); v.LastSyncImported != 1 {
+	run(googlesync.Request{MaxResults: 1000}, true, 300, "resume", true)
+	if v := run(googlesync.Request{Automatic: true}, false, 300, "resume", true); v.LastSyncImported != 1 {
 		t.Fatal("paused history blocked new mail")
 	}
-	run(googleSyncRequest{Backfill: true, BackfillWindowDays: -1, BackfillMaxImports: new(300)}, false, 300, "resume", true)
-	if v := run(googleSyncRequest{Backfill: true, BackfillMaxImports: new(301)}, true, 301, "later", true); v.BackfillMaxImports != 301 {
+	run(googlesync.Request{Backfill: true, BackfillWindowDays: -1, BackfillMaxImports: new(300)}, false, 300, "resume", true)
+	if v := run(googlesync.Request{Backfill: true, BackfillMaxImports: new(301)}, true, 301, "later", true); v.BackfillMaxImports != 301 {
 		t.Fatal("raised cap was not saved")
 	}
-	run(googleSyncRequest{ResetBackfill: true, BackfillWindowDays: -1}, true, 0, "", false)
+	run(googlesync.Request{ResetBackfill: true, BackfillWindowDays: -1}, true, 0, "", false)
 	want := []string{
 		"newer_than:365d -in:spam -in:trash|history|2",
 		"newer_than:30d -in:spam -in:trash||100",
@@ -221,7 +222,7 @@ func TestGmailBackfillCapPausesHistoryButKeepsNewMailAndResumesAtSavedPage(t *te
 
 type gmailAttachmentRecorder struct {
 	memory.Attachments
-	derivedAttachmentIngester
+	googlesync.DerivedAttachmentIngester
 	imported []string
 }
 
@@ -263,7 +264,7 @@ func TestGmailBackfillSkipsOldAttachmentDownloadsUnlessEnabled(t *testing.T) {
 					fmt.Fprintf(w, `{"id":%q,"internalDate":"%d","snippet":"Invoice","payload":{"parts":[{"filename":"invoice.pdf","mimeType":"application/pdf","body":{"attachmentId":%q}}]}}`, id, time.Now().AddDate(0, 0, -age).UnixMilli(), id)
 				}
 			})
-			out, status, _, _ := s.executeGoogleSync(t.Context(), scope, googleSyncRequest{SyncAttachments: &tc.syncAttachments})
+			out, status, _, _ := s.executeGoogleSync(t.Context(), scope, googlesync.Request{SyncAttachments: &tc.syncAttachments})
 			slices.Sort(downloads)
 			if status != 200 || out.Imported != 2 || !slices.Equal(downloads, tc.want) || len(atts.imported) != len(tc.want) || out.AttachmentsImported != len(tc.want) {
 				t.Fatalf("downloads %v, ingested %v, outcome %+v", downloads, atts.imported, out)
@@ -293,7 +294,7 @@ func TestInterruptedGmailBackfillCountsCommittedImportsBeforePageReplay(t *testi
 		}
 		fmt.Fprintf(w, `{"id":%q,"snippet":"Invoice"}`, id)
 	})
-	if _, status, code, _ := s.executeGoogleSync(ctx, scope, googleSyncRequest{}); status != http.StatusGatewayTimeout {
+	if _, status, code, _ := s.executeGoogleSync(ctx, scope, googlesync.Request{}); status != http.StatusGatewayTimeout {
 		t.Fatalf("expected interruption, got %d %s", status, code)
 	}
 	view, err := s.options.Google.Status(string(scope.OwnerID), "")

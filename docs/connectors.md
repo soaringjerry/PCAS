@@ -154,7 +154,7 @@ For new or changed limits, record the reason, overflow path, and count in the ap
 
 ## 6 Sign in with Google (Gmail OAuth 2.0 + PKCE, Multi-Account & Multi-Calendar)
 
-PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorization Code + PKCE (`S256`)** without app passwords or manual IMAP setup ([google_gmail.go](../internal/connectors/google_gmail.go), [google_oauth.go](../internal/httpapi/google_oauth.go)):
+PCAS supports direct Gmail read-only access via standard **OAuth 2.0 Authorization Code + PKCE (`S256`)** without app passwords or manual IMAP setup ([Gmail client](../internal/connectors/google_gmail_client.go), [sync service](../internal/connectors/googlesync/), [OAuth routes](../internal/httpapi/google_oauth.go)):
 
 - **Routes**:
   - `GET /v1/connectors/google/status` — returns non-secret connection status, multi-account summaries (`accounts`), derived `redirectUri`, Gmail filter query, batch scale (`maxResults`, default `100`, up to `1000`), background auto-sync settings (`autoSync`, `syncIntervalMinutes`), attachment parsing toggle (`syncAttachments`), selected `calendarIds`, and sync metrics (`lastSyncFetched`, `lastSyncImported`, `lastSyncDuplicates`, `lastSyncFailed`, `nextSyncAt`).
@@ -270,7 +270,7 @@ Reminder state, memory validity, and task status are different properties.
 
 ## 10 Read-only X (Twitter) connector
 
-The [X connector](../internal/connectors/x_twitter.go) reads posts, bookmarks, and likes.
+The [X connector](../internal/connectors/x_sync.go) reads posts, bookmarks, and likes.
 Select the streams in External Inputs. PCAS never posts, replies, likes, or changes bookmarks on X.
 
 | Connection | Account and access |

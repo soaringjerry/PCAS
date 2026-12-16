@@ -24,7 +24,7 @@ func openAIResponsesToolDefs(defs []ToolDef) []any {
 	return out
 }
 
-func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, system, prompt string, rt *toolLoopRuntime) (outcome Result, callErr error) {
+func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	inputItems := []any{
 		map[string]any{"role": "user", "content": prompt},
@@ -41,6 +41,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			"max_output_tokens": p.MaxOutput,
 			"store":             false,
 		}
+		p.setPromptCacheKey(body, cache.CacheKey)
 		if offerTools {
 			body["tools"] = tools
 		}
@@ -59,7 +60,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 		}
 		if err := r.call(ctx, p, "/responses", body, &resp); err != nil {
 			if round == 0 && isToolUnsupportedHTTPStatus(err) {
-				return r.generateProvider(ctx, p, system, prompt, nil)
+				return r.generateProviderWithCache(ctx, p, system, prompt, nil, cache)
 			}
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces

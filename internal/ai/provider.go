@@ -503,7 +503,7 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 		return Result{}, memory.ErrUnavailable
 	}
 	if (!mode.Search && len(mode.Schema) == 0) || (p.Protocol != "codex" && p.Search && len(mode.Schema) == 0) {
-		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
+		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode)
 	}
 	defer measureInvocation(ctx, &outcome)()
 	r.prepareCodexCall()
@@ -513,76 +513,10 @@ func (r *Registry) GenerateProvider(ctx context.Context, p Provider, system, pro
 }
 
 func (r *Registry) generateProvider(ctx context.Context, p Provider, system, prompt string, image *Image) (outcome Result, callErr error) {
-	return r.generateProviderWithCache(ctx, p, system, prompt, image, 0, false)
+	return r.generateProviderWithCache(ctx, p, system, prompt, image, GenerationMode{})
 }
 
-func openRouterUserContent(prompt string, cachePrefixBytes int, image *Image) any {
-	split := cachePrefixBytes
-	canSplit := split >= 1024 && split < len(prompt) && utf8.ValidString(prompt[:split])
-	if !canSplit && image == nil {
-		return prompt
-	}
-	blocks := make([]any, 0, 3)
-	if canSplit {
-		blocks = append(blocks,
-			map[string]any{
-				"type":          "text",
-				"text":          prompt[:split],
-				"cache_control": map[string]string{"type": "ephemeral"},
-			},
-			map[string]any{
-				"type": "text",
-				"text": prompt[split:],
-			},
-		)
-	} else {
-		blocks = append(blocks, map[string]string{"type": "text", "text": prompt})
-	}
-	if image != nil {
-		blocks = append(blocks, map[string]any{
-			"type":      "image_url",
-			"image_url": map[string]string{"url": image.DataURL()},
-		})
-	}
-	return blocks
-}
-
-func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any {
-	split := cachePrefixBytes
-	canSplit := split >= 1024 && split < len(prompt) && utf8.ValidString(prompt[:split])
-	if !canSplit && image == nil {
-		return prompt
-	}
-	blocks := make([]any, 0, 3)
-	if canSplit {
-		blocks = append(blocks,
-			map[string]any{
-				"type":          "text",
-				"text":          prompt[:split],
-				"cache_control": map[string]string{"type": "ephemeral"},
-			},
-			map[string]any{
-				"type": "text",
-				"text": prompt[split:],
-			},
-		)
-	} else {
-		blocks = append(blocks, map[string]string{"type": "text", "text": prompt})
-	}
-	if image != nil {
-		blocks = append(blocks, map[string]any{
-			"type": "image",
-			"source": map[string]string{
-				"type":       "base64",
-				"media_type": image.MediaType,
-				"data":       strings.TrimPrefix(image.DataURL(), "data:"+image.MediaType+";base64,"),
-			},
-		})
-	}
-	return blocks
-}
-
-func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, system, prompt string, image *Image, cachePrefixBytes int, searchRequested bool) (outcome Result, callErr error) {
+func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, system, prompt string, image *Image, mode GenerationMode) (outcome Result, callErr error) {
 	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
 		return Result{}, memory.ErrUnavailable
 	}
@@ -612,14 +546,8 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	var sysMsgContent any = system
 	var userMsgContent any = prompt
 	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
-		if len(system) >= 2048 {
-			sysMsgContent = []any{map[string]any{
-				"type":          "text",
-				"text":          system,
-				"cache_control": map[string]string{"type": "ephemeral"},
-			}}
-		}
-		userMsgContent = openRouterUserContent(prompt, cachePrefixBytes, image)
+		sysMsgContent = cacheableSystemContent(system, nil)
+		userMsgContent = openRouterUserContent(prompt, mode.CachePrefixBytes, image)
 	}
 	body := map[string]any{
 		"model":                 p.Model,
@@ -627,7 +555,7 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		"max_completion_tokens": p.MaxOutput,
 		"stream":                false,
 	}
-	if isOR && p.Protocol == "openai" && searchRequested && p.Search {
+	if isOR && p.Protocol == "openai" && mode.Search && p.Search {
 		lowModel := strings.ToLower(strings.TrimSpace(p.Model))
 		if !strings.HasSuffix(lowModel, ":online") && !strings.HasPrefix(lowModel, "perplexity/") {
 			body["plugins"] = []any{map[string]any{"id": "web"}}
@@ -639,16 +567,10 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 	}
 	if p.Protocol == "anthropic" {
 		path = "/messages"
-		var sysField any = system
-		if len(system) >= 2048 {
-			sysField = []any{map[string]any{
-				"type":          "text",
-				"text":          system,
-				"cache_control": map[string]string{"type": "ephemeral"},
-			}}
-		}
-		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": anthropicUserContent(prompt, cachePrefixBytes, image)}}, "max_tokens": p.MaxOutput}
+		sysField := cacheableSystemContent(system, nil)
+		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": anthropicUserContent(prompt, mode.CachePrefixBytes, image)}}, "max_tokens": p.MaxOutput}
 	}
+	p.setPromptCacheKey(body, mode.CacheKey)
 	if image != nil {
 		switch p.Protocol {
 		case "responses":

@@ -479,14 +479,16 @@ func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, pr
 	}
 	rt := r.newToolLoopRuntime(mode)
 	if len(rt.defs) == 0 {
-		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode.CachePrefixBytes, mode.Search)
+		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode)
 	}
+	// Keep cache hints on the single-shot fallback without re-enabling tools or search.
+	cache := GenerationMode{CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes}
 	switch p.Protocol {
 	case "anthropic":
-		return r.generateAnthropicWithTools(ctx, p, system, prompt, mode.CachePrefixBytes, rt)
+		return r.generateAnthropicWithTools(ctx, p, system, prompt, cache, rt)
 	case "responses":
-		return r.generateResponsesWithTools(ctx, p, system, prompt, rt)
+		return r.generateResponsesWithTools(ctx, p, system, prompt, cache, rt)
 	default:
-		return r.generateOpenAIChatWithTools(ctx, p, system, prompt, mode.CachePrefixBytes, rt)
+		return r.generateOpenAIChatWithTools(ctx, p, system, prompt, cache, rt)
 	}
 }

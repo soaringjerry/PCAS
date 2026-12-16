@@ -156,7 +156,11 @@ func TestReviewOpensOnlySelectedDynamicAliasesAndSharesTheBudget(t *testing.T) {
 			t.Fatalf("protected content misplaced: %s", phrase)
 		}
 	}
-	if !strings.Contains(input[:c.CachePrefixBytes], "稳定任务") || strings.Contains(input[:c.CachePrefixBytes], "历史问句") || strings.Contains(input, "促销") || strings.Contains(input, "索引噪声") || strings.Contains(input, "邻邻") || strings.Count(input, "款") != 600 || c.Sources["S3"].Text != strings.Repeat("证", 799)+"…" {
+	prefix := input[:c.CachePrefixBytes]
+	if !strings.Contains(prefix, "稳定任务") || !strings.Contains(prefix, "历史问句") || strings.Contains(prefix, "最近事项") {
+		t.Fatal("misplaced workspace cache boundary", prefix)
+	}
+	if strings.Contains(input, "促销") || strings.Contains(input, "索引噪声") || strings.Contains(input, "邻邻") || strings.Count(input, "款") != 600 || c.Sources["S3"].Text != strings.Repeat("证", 799)+"…" {
 		t.Fatal(input)
 	}
 	if len(u.opened) != 1 || u.opened[0].Label != "M3" || sent["M3"].ID != "bill" || c.Sources["S2"].SourceID != "second" || c.Sources["S3"].SourceID != "anchor" || !slices.Contains(c.Dependencies, memory.Ref{ID: "proof"}) {

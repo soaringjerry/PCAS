@@ -8,16 +8,17 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
-// GenerationMode specifies required capabilities, not fallback preferences.
+// GenerationMode specifies required capabilities and provider cache hints.
 // Empty mode preserves the existing ordinary generation request.
 type GenerationMode struct {
 	Search         bool
 	ExternalSearch func(context.Context, string, int) ([]SearchHit, error)
 	Schema         json.RawMessage
+	// CacheKey is an opaque routing hint for official OpenAI endpoints.
+	CacheKey string
 	// CachePrefixBytes marks the byte boundary separating the stable prefix
-	// from the per-turn dynamic tail of the user prompt. Providers that require
-	// explicit cache breakpoints (Anthropic) emit a cache_control block at this
-	// split; other providers receive the single prompt string untouched.
+	// from the dynamic tail. Anthropic and eligible OpenRouter models
+	// receive an explicit cache breakpoint at this split.
 	CachePrefixBytes int
 	// Tools, Execute, OnProgress, and MaxRounds enable a bounded multi-turn
 	// function-calling loop on HTTP protocols (openai, responses, anthropic).

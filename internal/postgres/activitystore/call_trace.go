@@ -109,6 +109,7 @@ type tracePlanGroup struct {
 }
 
 type traceTurn struct {
+	ConversationID *string   `json:"conversationId,omitempty"`
 	ID             string    `json:"id"`
 	ThingID        *string   `json:"thingId"`
 	Question       string    `json:"question"`
@@ -152,11 +153,22 @@ type usageCallTrace struct {
 // triggering turn/run, retrieval plan groups, sibling model_calls in the same
 // root execution, resolved cited/context memory refs, and resulting actions.
 func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id string) (json.RawMessage, error) {
+	var raw json.RawMessage
+	err := s.withUsageCallTrace(ctx, scope, id, func(_ pgx.Tx, out usageCallTrace) error {
+		var err error
+		raw, err = json.Marshal(out)
+		return err
+	})
+	return raw, err
+}
+
+// Keep all dependent reads in one snapshot, including a replay's comparison.
+func (s *Activity) withUsageCallTrace(ctx context.Context, scope memory.Scope, id string, consume func(pgx.Tx, usageCallTrace) error) error {
 	if err := kernel.RequireOwner(scope); err != nil {
-		return nil, err
+		return err
 	}
 	if !memory.ID(id).Valid() {
-		return nil, memory.ErrInvalid
+		return memory.ErrInvalid
 	}
 
 	out := usageCallTrace{
@@ -165,7 +177,7 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 		Actions:    []traceAction{},
 	}
 
-	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `SELECT u.id::text,u.at,u.purpose,u.agent_id,u.model,u.input_tokens,
  coalesce((to_jsonb(u)->>'cached_input_tokens')::int,0),coalesce((to_jsonb(u)->>'cache_write_tokens')::int,0),
  u.output_tokens,u.cost,coalesce((to_jsonb(u)->>'cache_savings')::double precision,0),
@@ -291,9 +303,9 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 		if out.Call.TurnID != nil && memory.ID(*out.Call.TurnID).Valid() {
 			var turn traceTurn
 			var deps []memory.Ref
-			err := tx.QueryRow(ctx, `SELECT id::text,thing_id::text,coalesce(question,''),coalesce(answer,''),created_at,coalesce(dependencies,'[]'::jsonb)
+			err := tx.QueryRow(ctx, `SELECT id::text,conversation_id::text,thing_id::text,coalesce(question,''),coalesce(answer,''),created_at,coalesce(dependencies,'[]'::jsonb)
  FROM desk_turns WHERE owner_id=$1 AND id=$2::uuid`, string(scope.OwnerID), *out.Call.TurnID).Scan(
-				&turn.ID, &turn.ThingID, &turn.Question, &turn.Answer, &turn.CreatedAt, &deps,
+				&turn.ID, &turn.ConversationID, &turn.ThingID, &turn.Question, &turn.Answer, &turn.CreatedAt, &deps,
 			)
 			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 				return err
@@ -356,12 +368,8 @@ func (s *Activity) UsageCallTrace(ctx context.Context, scope memory.Scope, id st
 			}
 		}
 
-		return nil
+		return consume(tx, out)
 	})
-	if err != nil {
-		return nil, err
-	}
-	return json.Marshal(out)
 }
 
 func resolveTracePlanGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, raw json.RawMessage) ([]tracePlanGroup, error) {

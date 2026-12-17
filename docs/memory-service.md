@@ -89,13 +89,43 @@ Configure a separate provider with `protocol` set to `gemini`, `embedding` set t
 Starting a backfill sends current indexed text to this provider through the worker.
 The worker submits at most 96 revisions per batch to bound inline response size.
 The gateway estimates batch costs at half the configured input rate.
-Use a provider that accepts `taskType` on text requests.
-Google documents that the stable [Gemini Embedding 2 model](https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2) does not support this field.
+Text requests send `taskType` (`RETRIEVAL_DOCUMENT` or `RETRIEVAL_QUERY`); binary image and audio payloads omit text task headers completely.
 
 The owner can start another pass for new or failed revisions after pending jobs finish.
 Check unresolved submissions with the provider before starting another pass.
 Cutover requires complete coverage of current legacy revisions for the selected model.
 Rollback retains both stores. Use the rebuild route for revisions created while the other store was active.
+
+### Cache comparison and offline replay
+
+The owner can compare one model call with a baseline or replay one usage record.
+Both reads use a consistent snapshot. Neither read calls a provider or changes billing.
+A non-owner receives HTTP 403. A missing record or a record of another owner returns HTTP 404.
+Malformed IDs and comparisons with the same call return HTTP 400.
+
+The cache report uses `pcas.cache-xray/v1`. Set `compareTo` to select another call.
+A self-check defaults to the previous answer in its execution.
+A secretary answer defaults to the previous answer in its conversation.
+Other calls use the previous matching function and stage, with preference for the same routing role.
+The picker lists up to 12 recent returned calls for that function.
+
+Offsets count bytes from zero within each input field. Line and column numbers start at one.
+The raw mismatch can occur inside a character. The common prefix ends at a UTF-8 boundary.
+The difference window covers up to 12 lines on each side of the change within 4 KiB.
+Older records use heading-based sections and one aggregate usage round.
+Missing payloads and truncated inputs limit the comparison.
+
+The report uses 1,024 input tokens and five minutes as estimates when recorded cache limits are unavailable.
+A low token count or long interval indicates a possible cause only.
+The estimated additional cost uses the baseline hit ratio or previous cache writes and the available input rates or observed savings.
+An unavailable estimate is null.
+
+The offline bundle uses `coyume.replay/v1`. It includes the comparison when a call record exists.
+Playback orders the request, retrieval, privacy checks, evidence selection and prompt assembly on a logical timeline.
+Chapter times use recorded execution and review durations where available. Missing durations use a five-second playback scale.
+The graph shows up to 50 nodes to limit display density. Coverage reports omitted nodes and missing evidence.
+Blocked records contribute aggregate counts only. Assistant notes end in a separate lane.
+The bundle can contain the owner's query and prompt excerpts. Keep exported files private.
 
 ### Background Call Evidence
 
@@ -181,6 +211,8 @@ Connector tokens can write only to their connector.
 | `POST /v1/models/transcription/test` | Test the selected transcription provider with 0.5 seconds of synthetic silence. Only the owner can run this test. |
 | `POST /v1/models/decision/test` | Test the saved decision model with a synthetic invoice. Return latency, resolved model, choice and probabilities. Only the owner can run this test. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
+| `GET /v1/workspace/model-calls/{id}/cache-xray` | [Compare cache breakpoints](#cache-comparison-and-offline-replay) with an optional `compareTo` call ID. |
+| `GET /v1/workspace/usage/calls/{id}/replay` | Read an [offline replay bundle](#cache-comparison-and-offline-replay) by usage ID. |
 | `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `reason` notes and `errorDetail`), and error details (`068_model_call_payloads.sql`). |
 | `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | Read worldlines and silent background roles with embedded prompts and 7-day cache statistics. Update names, badges, provider settings and standing rules. |
 | `GET /v1/workspace/skins` | List [skin packs](#companion-skins) in `skins` and read the active `skinId` and `worldlineSkins`. |

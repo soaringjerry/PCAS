@@ -1,6 +1,7 @@
 package secretary
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -29,5 +30,47 @@ func TestCasualDetectorRejectsAmbiguousOrScopedMessages(t *testing.T) {
 		if IsCasualFastPath(req, &c) {
 			t.Fatal(req)
 		}
+	}
+}
+
+func TestComposeCasualFastPathSkipsRecallAndPreservesExactPrefix(t *testing.T) {
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	turns := []workspace.SecretaryTurn{{Text: "之前聊的话题", Reply: "好的"}}
+	makeUnit := func() *reviewUnit {
+		u := &reviewUnit{}
+		u.use.Ready = true
+		u.use.Handover = workspace.Handover{Body: "主人固定交接信息"}
+		return u
+	}
+	recallCalls := 0
+	recall := func(context.Context, memory.Scope, memory.RecallRequest) (memory.RecallResult, error) {
+		recallCalls++
+		return memory.RecallResult{}, nil
+	}
+
+	// Normal turn runs recall.
+	normalCtx := Context{History: turns}
+	normalPrompt, _, err := Compose(t.Context(), makeUnit(), workspace.DeskTurnRequest{Text: "帮我查一下今天的会议安排"}, &normalCtx, recall, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recallCalls != 1 {
+		t.Fatalf("expected normal turn to call recall once, got %d", recallCalls)
+	}
+
+	// Casual banter skips recall and keeps static + history prefix byte-identical.
+	casualCtx := Context{History: turns}
+	casualPrompt, _, err := Compose(t.Context(), makeUnit(), workspace.DeskTurnRequest{Text: "开四天会麻了"}, &casualCtx, recall, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recallCalls != 1 {
+		t.Fatalf("expected casual fast-path to skip recall, got %d total calls", recallCalls)
+	}
+	if casualCtx.StaticPrefixBytes != normalCtx.StaticPrefixBytes || casualCtx.HistoryPrefixBytes != normalCtx.HistoryPrefixBytes {
+		t.Fatalf("prefix bytes diverged: casual=(%d,%d) normal=(%d,%d)", casualCtx.StaticPrefixBytes, casualCtx.HistoryPrefixBytes, normalCtx.StaticPrefixBytes, normalCtx.HistoryPrefixBytes)
+	}
+	if casualPrompt[:casualCtx.CachePrefixBytes] != normalPrompt[:normalCtx.CachePrefixBytes] {
+		t.Fatal("casual fast-path altered the cached prefix bytes")
 	}
 }

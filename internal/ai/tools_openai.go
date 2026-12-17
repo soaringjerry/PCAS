@@ -35,6 +35,8 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	var breakpoint toolCacheBreakpoint
 	if cacheable {
 		sysMsg, userMsg, cacheable = p.cacheContents(system, prompt, rt.defs, cache, nil)
+	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		userMsg, _ = p.geminiImplicitUserContent(prompt, cache, nil)
 	}
 	messages := []any{
 		map[string]any{"role": "system", "content": sysMsg},

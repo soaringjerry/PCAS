@@ -105,3 +105,45 @@ func TestShortStaticBoundaryFallsBackToSystemOnlyForGemini(t *testing.T) {
 		}
 	}
 }
+
+func TestGoogleGeminiOpenAICompatSplitsPlainPartsWithoutCacheControl(t *testing.T) {
+	prefix := strings.Repeat("p", 1200)
+	history := "one二"
+	mode := cacheToolMode()
+	mode.StaticPrefixBytes = len(prefix)
+	mode.CachePrefixBytes = len(prefix + history)
+	mode.HistoryPrefixBytes = mode.CachePrefixBytes
+	mode.HistoryTurnOffsets = []int{3, len(history)}
+	p := Provider{Protocol: "openai", Model: "gemini-4-neon", BaseURL: "https://generativelanguage.googleapis.com/v1beta/openai"}
+	var gotParts []any
+	var rawReq string
+	r := &Registry{HTTP: &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		raw, _ := io.ReadAll(req.Body)
+		rawReq = string(raw)
+		var body map[string]any
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		msgs := body["messages"].([]any)
+		gotParts, _ = msgs[1].(map[string]any)["content"].([]any)
+		return jsonResponse(200, chatDone), nil
+	})}}
+	prompt := prefix + history + "tail"
+	if _, err := r.GenerateProvider(t.Context(), p, "sys", prompt, mode); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(rawReq, `"cache_control"`) {
+		t.Fatalf("direct Gemini OpenAI-compat must not emit cache_control: %s", rawReq)
+	}
+	if len(gotParts) != 4 || gotParts[0].(map[string]any)["text"] != prefix || gotParts[1].(map[string]any)["text"] != "one" || gotParts[2].(map[string]any)["text"] != "二" || gotParts[3].(map[string]any)["text"] != "tail" {
+		t.Fatalf("unexpected Gemini plain parts: %#v", gotParts)
+	}
+	meta := r.CacheMetadata(t.Context(), p, "sys", prompt, mode)
+	if meta["cacheStrategy"] != "gemini_implicit_parts" {
+		t.Fatalf("unexpected cacheStrategy: %#v", meta["cacheStrategy"])
+	}
+	bps, _ := meta["breakpoints"].([]map[string]any)
+	if len(bps) != 2 || bps[0]["key"] != "static" || bps[1]["key"] != "history" {
+		t.Fatalf("unexpected Gemini breakpoints: %#v", meta["breakpoints"])
+	}
+}

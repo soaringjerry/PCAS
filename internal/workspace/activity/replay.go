@@ -137,8 +137,17 @@ type ReplayReference struct {
 	Score                 *float64
 }
 
+type replayPrivacyBlockInput struct {
+	ID      string `json:"id"`
+	Stage   string `json:"stage"`
+	StageID string `json:"stageId"`
+	Drawer  string `json:"drawer"`
+	Reason  string `json:"reason"`
+	Count   int    `json:"count"`
+}
+
 type replayMetadata struct {
-	PrivacyBlocks []ReplayPrivacyBlock
+	PrivacyBlocks []replayPrivacyBlockInput
 	ToolTraces    []struct {
 		Tool, Kind, Origin, MemoryOrigin string
 		Count, Round                     int

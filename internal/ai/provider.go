@@ -579,8 +579,11 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	path := "/chat/completions"
 	var sysMsgContent any = system
 	var userMsgContent any = prompt
+	geminiParts := false
 	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
 		sysMsgContent, userMsgContent, _ = p.cacheContents(system, prompt, nil, mode, image)
+	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		userMsgContent, geminiParts = p.geminiImplicitUserContent(prompt, mode, image)
 	}
 	body := map[string]any{
 		"model":                 p.Model,
@@ -611,7 +614,7 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 		case "anthropic":
 			// Handled above in anthropicUserContent to preserve any cache_control split.
 		default:
-			if !(isOR && isOpenRouterCacheableModel(p.Model)) {
+			if !(isOR && isOpenRouterCacheableModel(p.Model)) && !geminiParts {
 				body["messages"] = []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
 			}
 		}

@@ -327,44 +327,60 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if err != nil {
 		return "", nil, err
 	}
-	budget := memory.Budget{Candidates: 15, Tokens: 4000, Edges: 15, Hops: 1}
-	if c.Use.Ready {
-		budget.Candidates, budget.Tokens = 20, 6000
-	}
-	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
-	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
-	if err != nil {
-		return "", nil, err
-	}
-	for _, overflow := range []struct {
-		reason string
-		count  int
-	}{{"recall_budget", recalled.Coverage.Omitted}, {"source_recall_budget", recalled.Coverage.OmittedSources}} {
-		if err := u.Overflow(ctx, overflow.reason, overflow.count); err != nil {
+	fastPath := IsCasualFastPath(req, c)
+	if fastPath {
+		savedUse := c.Use
+		savedUse.Dependencies = slices.Clone(c.Use.Dependencies)
+		if err = u.FinishUse(ctx, c.Agent, req.ThingID, req.Text, nil, &c.Use); err != nil {
 			return "", nil, err
 		}
-	}
-	ids := make([]string, 0, len(recalled.Memories))
-	for _, ref := range recalled.Memories {
-		ids = append(ids, string(ref.ID))
-	}
-	memories, err := u.Memories(ctx, c.Agent.ID, ids)
-	if err != nil {
-		return "", nil, err
-	}
-	for _, m := range memories {
-		if contextbuilder.MemoryAllowed(m, c.Agent) {
-			c.Memories[m.ID] = m
+		if !IsCasualFastPath(req, c) {
+			c.Use = savedUse
+			fastPath = false
 		}
 	}
-	ranked := []workspace.Memory{}
-	for _, ref := range recalled.Memories {
-		if m, ok := c.Memories[string(ref.ID)]; ok {
-			ranked = append(ranked, m)
+	var recalled memory.RecallResult
+	var ranked []workspace.Memory
+	if !fastPath {
+		budget := memory.Budget{Candidates: 15, Tokens: 4000, Edges: 15, Hops: 1}
+		if c.Use.Ready {
+			budget.Candidates, budget.Tokens = 20, 6000
 		}
-	}
-	if err = u.FinishUse(ctx, c.Agent, req.ThingID, req.Text, ranked, &c.Use); err != nil {
-		return "", nil, err
+		recallQuery := buildRecallQueryAt(req.Text, c.History, business)
+		recalled, err = recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
+		if err != nil {
+			return "", nil, err
+		}
+		for _, overflow := range []struct {
+			reason string
+			count  int
+		}{{"recall_budget", recalled.Coverage.Omitted}, {"source_recall_budget", recalled.Coverage.OmittedSources}} {
+			if err := u.Overflow(ctx, overflow.reason, overflow.count); err != nil {
+				return "", nil, err
+			}
+		}
+		ids := make([]string, 0, len(recalled.Memories))
+		for _, ref := range recalled.Memories {
+			ids = append(ids, string(ref.ID))
+		}
+		memories, err := u.Memories(ctx, c.Agent.ID, ids)
+		if err != nil {
+			return "", nil, err
+		}
+		for _, m := range memories {
+			if contextbuilder.MemoryAllowed(m, c.Agent) {
+				c.Memories[m.ID] = m
+			}
+		}
+		ranked = []workspace.Memory{}
+		for _, ref := range recalled.Memories {
+			if m, ok := c.Memories[string(ref.ID)]; ok {
+				ranked = append(ranked, m)
+			}
+		}
+		if err = u.FinishUse(ctx, c.Agent, req.ThingID, req.Text, ranked, &c.Use); err != nil {
+			return "", nil, err
+		}
 	}
 	given := Memories{Use: c.Use, Location: loc, Recalled: ranked, TimeRelaxed: recalled.TimeRelaxed}
 	if req.ThingID != nil {
@@ -372,19 +388,22 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			return u.Readable(ctx, *req.ThingID, c.Agent.ID, memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind})
 		}
 	}
-	skipReview := req.SmokeID != "" || strings.TrimSpace(req.Text) == ""
-	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
-	if err != nil {
-		return "", nil, err
-	}
-	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
-	characters := sourceCharacters
-	if !skipReview && c.Judge == nil {
-		characters = contextbuilder.JEVRunes
-	}
-	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
-	if err != nil {
-		return "", nil, err
+	skipReview := fastPath || req.SmokeID != "" || strings.TrimSpace(req.Text) == ""
+	var excerpts []memory.RecallExcerpt
+	if !fastPath {
+		historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
+		if err != nil {
+			return "", nil, err
+		}
+		contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
+		characters := sourceCharacters
+		if !skipReview && c.Judge == nil {
+			characters = contextbuilder.JEVRunes
+		}
+		excerpts, err = u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
+		if err != nil {
+			return "", nil, err
+		}
 	}
 
 	given.Pointers = c.Judge != nil || skipReview

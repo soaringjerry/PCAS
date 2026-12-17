@@ -12,6 +12,21 @@ type cachePlan struct {
 }
 
 func (p Provider) cachePlan(system, prompt string, defs []ToolDef, m GenerationMode) cachePlan {
+	if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		plan := cachePlan{strategy: "implicit"}
+		split := m.StaticPrefixBytes
+		if split == 0 {
+			split = m.CachePrefixBytes
+		}
+		if split >= minCachePrefixBytes && split < len(prompt) && utf8.ValidString(prompt[:split]) {
+			plan.strategy = "gemini_implicit_parts"
+			plan.static = split
+			if end := m.HistoryPrefixBytes; end > split && end <= len(prompt) && utf8.ValidString(prompt[split:end]) {
+				plan.history = end
+			}
+		}
+		return plan
+	}
 	or := p.Protocol == "openai" && isOpenRouterURL(p.BaseURL) && isOpenRouterCacheableModel(p.Model)
 	if p.Protocol != "anthropic" && !or {
 		return cachePlan{strategy: "implicit"}
@@ -38,6 +53,46 @@ func (p Provider) cachePlan(system, prompt string, defs []ToolDef, m GenerationM
 		}
 	}
 	return plan
+}
+
+// geminiImplicitUserContent splits direct Google Gemini OpenAI-compat prompts
+// into plain text parts (no cache_control markers) along static and history
+// turn boundaries so Gemini's implicit prefix cache can match across turns.
+func (p Provider) geminiImplicitUserContent(prompt string, m GenerationMode, image *Image) (any, bool) {
+	plan := p.cachePlan("", prompt, nil, m)
+	if plan.strategy != "gemini_implicit_parts" || plan.static <= 0 {
+		return prompt, false
+	}
+	parts := []any{map[string]any{"type": "text", "text": prompt[:plan.static]}}
+	tailStart := plan.static
+	if plan.history > plan.static {
+		start := plan.static
+		for _, offset := range m.HistoryTurnOffsets {
+			if offset <= start-plan.static || offset >= plan.history-plan.static {
+				continue
+			}
+			end := plan.static + offset
+			if !utf8.RuneStart(prompt[end]) {
+				continue
+			}
+			parts = append(parts, map[string]any{"type": "text", "text": prompt[start:end]})
+			start = end
+		}
+		if start < plan.history {
+			parts = append(parts, map[string]any{"type": "text", "text": prompt[start:plan.history]})
+		}
+		tailStart = plan.history
+	}
+	if tailStart < len(prompt) {
+		parts = append(parts, map[string]any{"type": "text", "text": prompt[tailStart:]})
+	}
+	if image != nil {
+		parts = append(parts, map[string]any{
+			"type":      "image_url",
+			"image_url": map[string]string{"url": image.DataURL()},
+		})
+	}
+	return parts, true
 }
 
 func (p Provider) cacheContents(system, prompt string, defs []ToolDef, m GenerationMode, image *Image) (any, any, bool) {

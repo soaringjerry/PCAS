@@ -17,7 +17,7 @@ func stablePrefix(purpose, input string) int {
 	case "organize":
 		stable = []string{"rule", "timezone", "groups"}
 	case "compare":
-		stable = []string{"rule", "timezone", "group", "groups"}
+		stable = []string{"rule", "timezone", "group", "groups", "blockA"}
 	case "graph_weave":
 		stable = []string{"entities", "existingEdges", "rejectedEdges"}
 	default:

@@ -10,7 +10,9 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/versionstore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 func (s *State) ApplyOntologyProposal(ctx context.Context, scope memory.Scope, proposalID string) (workspace.OntologyProposal, error) {
@@ -141,13 +143,13 @@ WHERE owner_id = $1 AND id = $2::uuid AND state = 'pending'`, owner, proposalID)
 }
 
 func applyProposalTx(ctx context.Context, tx pgx.Tx, owner, proposalID string) (workspace.OntologyProposal, error) {
-	var action, srcID, tgtID, state string
+	var action, srcID, tgtID, state, reason, origin string
 	var rawPayload []byte
 	err := tx.QueryRow(ctx, `
-SELECT action, source_entity_id::text, coalesce(target_entity_id::text, ''), payload, state
+SELECT action, source_entity_id::text, coalesce(target_entity_id::text, ''), payload, state, reason, origin
 FROM entity_curation_proposals
 WHERE owner_id = $1 AND id = $2::uuid
-FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &state)
+FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &state, &reason, &origin)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return workspace.OntologyProposal{}, memory.ErrNotFound
 	}
@@ -188,6 +190,13 @@ FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &stat
 		}
 	}
 
+	actor := "user"
+	if origin == "llm_curator" {
+		actor = "ai"
+	}
+	if err := kernel.SetVersionMetaTx(ctx, tx, actor, reason, "", "", ""); err != nil {
+		return workspace.OntologyProposal{}, err
+	}
 	var snap governanceSnapshot
 	switch action {
 	case "reparent":
@@ -341,6 +350,7 @@ func (s *State) RetypeEntity(ctx context.Context, scope memory.Scope, entityID s
 	if err := kernel.RequireOwner(scope); err != nil {
 		return out, err
 	}
+	var unchanged bool
 	if !memory.ID(entityID).Valid() || !workspace.ValidEntityKind(req.EntityType) {
 		return out, memory.ErrInvalid
 	}
@@ -348,6 +358,21 @@ func (s *State) RetypeEntity(ctx context.Context, scope memory.Scope, entityID s
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := kernel.OwnerLock(ctx, tx, scope.OwnerID); err != nil {
 			return err
+		}
+		if err := kernel.SetVersionMetaTx(ctx, tx, "user", workspace.OntologyManualRetypeReason(req.EntityType), "", "", ""); err != nil {
+			return err
+		}
+		if req.BaseVersion != 0 || req.ExpectedEntityType != "" {
+			meta := versioning.VersionMeta{Actor: "user", Reason: workspace.OntologyManualRetypeReason(req.EntityType)}
+			_, write, err := versionstore.MergeRecordTx(ctx, tx, scope, versioning.Entity, entityID, req.BaseVersion, 0, req.ExpectedEntityType, req.EntityType, meta)
+			if err != nil {
+				return err
+			}
+			if !write {
+				unchanged = true
+				_, err = tx.Exec(ctx, "UPDATE workspace_owners SET revision=revision+1 WHERE owner_id=$1", owner)
+				return err
+			}
 		}
 		snap, err := execRetypeTx(ctx, tx, owner, entityID, req.EntityType)
 		if err != nil {
@@ -367,6 +392,10 @@ VALUES ($1, $2::uuid, $3, 'retype', $4::uuid, $5::jsonb, $6, 1.0, 'manual', 'app
 		out, err = readSingleProposalTx(ctx, tx, owner, pid)
 		return err
 	})
+	// Commit the candidate before reporting the concurrent edit to the caller.
+	if unchanged && err == nil {
+		return out, memory.ErrConflict
+	}
 	return out, err
 }
 
@@ -380,6 +409,9 @@ func (s *State) SetEntityVisibility(ctx context.Context, scope memory.Scope, ent
 	owner := string(scope.OwnerID)
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := kernel.OwnerLock(ctx, tx, scope.OwnerID); err != nil {
+			return err
+		}
+		if err := kernel.SetVersionMetaTx(ctx, tx, "user", "entity_visibility", "", "", ""); err != nil {
 			return err
 		}
 		_, err := execSetHiddenTx(ctx, tx, owner, entityID, hidden)
@@ -406,6 +438,9 @@ func (s *State) SplitEntityBySource(ctx context.Context, scope memory.Scope, ent
 		}
 		plan, err := graph.PlanSplit(entityID)
 		if err != nil {
+			return err
+		}
+		if err := kernel.SetVersionMetaTx(ctx, tx, "user", workspace.OntologyManualSplitReason(), "", "", ""); err != nil {
 			return err
 		}
 		snap, err := execSplitBySourceTx(ctx, tx, owner, entityID, plan.SplitTargets)

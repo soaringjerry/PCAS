@@ -13,6 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/postgres/versionstore"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/projecthandover"
@@ -245,6 +246,13 @@ func (u projectHandoverUnit) Event(outcome, reason string, count int) error {
 }
 
 func (u projectHandoverUnit) SaveHandover(project string, handover workspace.ProjectHandover, input projecthandover.Input) error {
+	if err := kernel.SetVersionMetaTx(u.ctx, u.tx, "system", "handover_refresh", "", "", ""); err != nil {
+		return err
+	}
+	handover, err := versionstore.MergeProjectRefresh(u.ctx, u.tx, u.job, project, handover)
+	if err != nil {
+		return err
+	}
 	hash, err := projecthandover.Fingerprint(input)
 	if err != nil {
 		return err

@@ -6,6 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -358,19 +359,7 @@ WHERE (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 		return snap, err
 	}
 
-	newRole := workspace.RoleForEntityType(newType)
-	if _, err := tx.Exec(ctx, `
-INSERT INTO claim_mentions (owner_id, claim_id, claim_version, entity_id, role)
-SELECT owner_id, claim_id, claim_version, entity_id, $3
-FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid
-ON CONFLICT DO NOTHING`, owner, entityID, newRole); err != nil {
-		return snap, err
-	}
-	if _, err := tx.Exec(ctx, `
-DELETE FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid AND role <> $3`, owner, entityID, newRole); err != nil {
-		return snap, err
-	}
-	return snap, nil
+	return snap, claimstore.SetMentionRolesTx(ctx, tx, owner, entityID, newType)
 }
 
 func getEntityHiddenTx(ctx context.Context, tx pgx.Tx, owner, entityID string) bool {

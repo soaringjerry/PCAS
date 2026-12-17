@@ -8,7 +8,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/actionlog"
@@ -18,12 +20,9 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/worker"
+	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
 func (s *Deputy) RunCommandTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c workspace.Command) error {
@@ -412,6 +411,9 @@ func (s *Deputy) autoAdoptResultTx(ctx context.Context, tx pgx.Tx, scope memory.
 	as := deputy.AdoptionFor(*run, run.Output)
 	summary := deputy.AdoptionSummary(*run, item, as)
 	id := string(memory.NewID())
+	if err := kernel.SetVersionMetaTx(ctx, tx, "deputy", summary, "", "", ""); err != nil {
+		return err
+	}
 	ctx = kernel.WithActor(ctx, "assistant")
 	ctx = actionlog.WithActionLog(ctx, id, "worker", "", summary)
 	if err := actionlog.BeginActionLogTx(ctx, tx); err != nil {

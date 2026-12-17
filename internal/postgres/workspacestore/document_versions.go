@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 func DocumentVersionTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, id string, version int) (workspace.DocumentVersion, error) {
@@ -122,90 +123,8 @@ func paragraphs(text string) []string {
 	return parts
 }
 
-// Linear-space LCS (Hirschberg) avoids a quadratic allocation for long writing.
-// It compares literal paragraphs; no semantic judgment is made here.
-type paragraphPair struct{ a, b int }
-
-func lcsRow(a, b []string) []int {
-	row := make([]int, len(b)+1)
-	for _, x := range a {
-		prev := 0
-		for j, y := range b {
-			old := row[j+1]
-			if x == y {
-				row[j+1] = prev + 1
-			} else {
-				row[j+1] = max(row[j], row[j+1])
-			}
-			prev = old
-		}
-	}
-	return row
-}
-func reverseStrings(a []string) []string {
-	b := make([]string, len(a))
-	for i := range a {
-		b[len(a)-1-i] = a[i]
-	}
-	return b
-}
-func paragraphPairs(a, b []string, ai, bi int) []paragraphPair {
-	if len(a) == 0 || len(b) == 0 {
-		return nil
-	}
-	if len(a) == 1 {
-		for j := range b {
-			if a[0] == b[j] {
-				return []paragraphPair{{ai, bi + j}}
-			}
-		}
-		return nil
-	}
-	half := len(a) / 2
-	left := lcsRow(a[:half], b)
-	right := lcsRow(reverseStrings(a[half:]), reverseStrings(b))
-	split, best := 0, -1
-	for j := 0; j <= len(b); j++ {
-		n := left[j] + right[len(b)-j]
-		if n > best {
-			split, best = j, n
-		}
-	}
-	return append(paragraphPairs(a[:half], b[:split], ai, bi), paragraphPairs(a[half:], b[split:], ai+half, bi+split)...)
-}
 func paragraphDiff(before, after string) []workspace.ParagraphChange {
-	a, b := paragraphs(before), paragraphs(after)
-	out := []workspace.ParagraphChange{}
-	pairs := append(paragraphPairs(a, b, 0, 0), paragraphPair{len(a), len(b)})
-	i, j := 0, 0
-	for _, p := range pairs {
-		for i < p.a || j < p.b {
-			c := workspace.ParagraphChange{}
-			if i < p.a && j < p.b {
-				x, y := i, j
-				c.Kind = "change"
-				c.BeforeIndex, c.AfterIndex = &x, &y
-				c.Before, c.After = a[i], b[j]
-				i++
-				j++
-			} else if i < p.a {
-				x := i
-				c.Kind = "delete"
-				c.BeforeIndex = &x
-				c.Before = a[i]
-				i++
-			} else {
-				y := j
-				c.Kind = "add"
-				c.AfterIndex = &y
-				c.After = b[j]
-				j++
-			}
-			out = append(out, c)
-		}
-		i, j = p.a+1, p.b+1
-	}
-	return out
+	return versioning.DiffLines(paragraphs(before), paragraphs(after), false)
 }
 func RestoreDocumentTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, doc workspace.Doc) error {
 	if _, err := tx.Exec(ctx, `SELECT set_config('pcas.restore_document',$1,true)`, doc.ID); err != nil {

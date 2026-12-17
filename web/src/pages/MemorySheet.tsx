@@ -1,3 +1,4 @@
+import { VersionHistoryButton } from '../components/VersionHistorySheet'
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, Trash2 } from 'lucide-react'
 import { Checkbox, Chip } from '../components/controls'
@@ -33,7 +34,9 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
 }) {
   const { state, dispatch } = useStore()
   const toast = useToast()
-  const [text, setText] = useState(memory.text)
+  const [draft, setText] = useState<string>()
+  const draftVersion = useRef(memory.recordVersion)
+  const text = draft ?? memory.text
   const [reason, setReason] = useState('')
   const [deleting, setDeleting] = useState(false)
   const [includeSources, setIncludeSources] = useState(false)
@@ -56,6 +59,7 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
           <TrustMark memory={memory} />
           {memory.epistemic === 'confirmed' && <Tag tone="success">已确认</Tag>}
           <ProjectLink id={memory.projectId} />
+          <VersionHistoryButton kind="claim" id={memory.id} onChanged={() => { setText(undefined); setReason('') }} />
         </>
       }
     >
@@ -67,7 +71,10 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
           </div>
         )}
         <div className="stack-sm">
-          <textarea className="textarea" style={{ minHeight: 84 }} value={text} onChange={(e) => setText(e.target.value)} aria-label="内容" />
+          <textarea className="textarea" style={{ minHeight: 84 }} value={text} onChange={(e) => {
+            if (draft === undefined) draftVersion.current = memory.recordVersion
+            setText(e.target.value)
+          }} aria-label="内容" />
           {memory.contextDependent && <p className="callout">这条记忆含有指代，请在「从哪来的」里查看当时对话，核对对象和限定。</p>}
           {changed && (
             <input className="input" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="为什么改？（会记成一次纠正）" />
@@ -78,9 +85,10 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
               variant="primary"
               disabled={!changed || !text.trim()}
               onClick={async () => {
-                if (!(await dispatch({ type: 'editMemory', id: memory.id, text: text.trim(), reason: reason.trim() }))) return
+                if (!(await dispatch({ type: 'editMemory', id: memory.id, expectedClaimVersion: draftVersion.current, text: text.trim(), reason: reason.trim() }))) return
+                setText(undefined)
                 setReason('')
-                toast.show('改好了，旧版本也留着')
+                toast.show(draftVersion.current === memory.recordVersion ? '改好了，旧版本也留着' : '已保存，请在历史版本中查看修改和冲突')
               }}
             >
               存为新版本

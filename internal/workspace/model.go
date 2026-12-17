@@ -438,6 +438,9 @@ type State struct {
 
 // Commands are validated on the server; callers never submit an entire state.
 type Command struct {
+	ExpectedClaimVersion int `json:"expectedClaimVersion,omitempty"`
+	ExpectedItemVersion  int `json:"expectedItemVersion,omitempty"`
+
 	DocumentID       string          `json:"documentId,omitempty"`
 	BaseVersion      int             `json:"baseVersion,omitempty"`
 	DeskTurnIDs      []string        `json:"deskTurnIds,omitempty"`

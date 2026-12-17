@@ -1,8 +1,8 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-16.
+Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`077_panoramic_handover_members.sql`](../internal/postgres/migrations/077_panoramic_handover_members.sql).
+The latest migration is [`080_object_version_history_and_conflicts.sql`](../internal/postgres/migrations/080_object_version_history_and_conflicts.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`079`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`080`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -162,6 +162,11 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/memory-groups`, `/memory-groups/{key}/memories` | Read memory groups and paginated members. |
 | `GET /v1/workspace/memories`, `/memories/{id}`, `/memory-facets` | Search memory, read one memory, or read filter values. |
 | `GET /v1/workspace/projects/{id}/handover`, `/timeline` | Read project status or plan. |
+| `GET /v1/workspace/versions/{kind}/{id}` | List [object versions](#object-history) with attribution and change counts, newest first. |
+| `GET /v1/workspace/versions/{kind}/{id}/diff?from=A&to=B` | Compare any two version numbers in the specified order. |
+| `POST /v1/workspace/versions/{kind}/{id}/restore` | Apply `version` with an optional `reason` and append a new version. |
+| `GET /v1/workspace/conflicts` | Filter by `kind`, `id` and `state`. The default state is `open`. |
+| `POST /v1/workspace/conflicts/{id}/resolve` | Select `current`, `incoming` or `custom` in `choice`. Send `customText` for a manual merge. |
 | `GET /v1/workspace/documents/{id}/versions`, `/versions/{version}`, `/diff` | Read document history and differences. |
 | `GET`, `POST /v1/workspace/items/{id}/files` | Read or add workspace files. |
 | `DELETE /v1/workspace/items/{id}/files/{sourceId}` | Remove a workspace file. |
@@ -197,6 +202,33 @@ Full route methods and optional interfaces are in the [HTTP package](../internal
 Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
+
+### Object history
+
+Only the owner can read, compare, restore or resolve a version.
+Use the item, entity or claim UUID for `work_item`, `entity` or `claim`.
+Use the project UUID for `project_handover` and the owner UUID or `self` for `global_handover`.
+The owner can open `历史版本` from an item, the handover, a statement or a graph entity.
+Projects provide a separate handover history.
+
+The version list defaults to 50 entries. The maximum `limit` is 500 to bound comparison work per request.
+The latest version number gives the total. The slider and comparison routes also accept versions outside the list.
+The first version records the live content at migration or creation.
+Later entries identify the actor, reason and available source, turn and quotation.
+A restore requires a live object and preserves all previous versions. Deletion and undo retain the history.
+
+For a single item edit, send either `baseVersion` from history or `expectedItemVersion` from the item’s `recordVersion`.
+The server applies a stale edit to its original content and merges independent fields, paragraphs and checklist entries.
+When both writers change the same content, the server retains both candidates and leaves the current choice in place.
+Statement edits can send `expectedClaimVersion` from the statement’s `recordVersion`. Entity type edits can send `expectedEntityType` from the graph node.
+Both editors also accept a history `baseVersion`. When a concurrent type change prevents a retype, the server retains the competing candidate and returns HTTP 409.
+A handover refresh compares against the version at call preparation when a saved call identifies that time.
+The project handover keeps each sentence with its evidence.
+
+Keeping the current candidate closes the conflict without changing the object.
+Accepting the incoming candidate or editing a candidate creates a new version.
+A subsequent change to the disputed field blocks an outdated replacement.
+The server rejects a second resolution of a closed conflict.
 
 ### Gmail historical backfill
 

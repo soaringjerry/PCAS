@@ -14,16 +14,19 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/ownerstore"
+	"github.com/soaringjerry/PCAS/internal/postgres/versionstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workstore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/command"
 	"github.com/soaringjerry/PCAS/internal/workspace/itemcommand"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 // commandUnit is the storage of one workspace command. command.Apply
 // decides; commandUnit reads and writes in the transaction of the command.
 type commandUnit struct {
+	meta  versioning.VersionMeta
 	store *Commands
 	tx    pgx.Tx
 	scope memory.Scope
@@ -46,6 +49,19 @@ func (u *commandUnit) UndoAction(ctx context.Context, id string) error {
 }
 
 func (u *commandUnit) MemoryCommand(ctx context.Context, c workspace.Command) error {
+	if c.Type == "editMemory" && (c.BaseVersion != 0 || c.ExpectedClaimVersion != 0) {
+		if !memory.ID(c.ID).Valid() {
+			return memory.ErrInvalid
+		}
+		if err := intakestore.ActiveClaim(ctx, u.tx, u.scope, c.ID); err != nil {
+			return err
+		}
+		next, write, err := versionstore.MergeRecordTx(ctx, u.tx, u.scope, versioning.Claim, c.ID, c.BaseVersion, c.ExpectedClaimVersion, "", c.Text, u.meta)
+		if err != nil || !write {
+			return err
+		}
+		c.Text = next
+	}
 	return u.store.MemoryCommandTx(ctx, u.tx, u.scope, c)
 }
 
@@ -118,7 +134,23 @@ func (u *commandUnit) ItemExists(ctx context.Context, id string) (bool, error) {
 	return exists, err
 }
 
+func (u *commandUnit) ItemBase(ctx context.Context, id string, base, expected int) (versioning.VersionEntry, error) {
+	return versionstore.ItemBaseTx(ctx, u.tx, u.scope, id, base, expected)
+}
+func (u *commandUnit) MergeOrRecordConflict(ctx context.Context, base versioning.VersionEntry, current, incoming workspace.Item, summary string) (workspace.Item, error) {
+	meta := u.meta
+	if summary != "" {
+		meta.Reason = summary
+	}
+	return versionstore.MergeOrRecordConflict(ctx, u.tx, u.scope, base, current, incoming, meta)
+}
+
 func (u *commandUnit) SaveAction(ctx context.Context, item workspace.Item, summary string) error {
+	if summary != "" {
+		if err := kernel.SetVersionMetaTx(ctx, u.tx, u.meta.Actor, summary, u.meta.TriggerQuote, u.meta.TriggerSourceID, u.meta.TriggerTurnID); err != nil {
+			return err
+		}
+	}
 	return u.store.SaveAction(ctx, u.tx, u.scope, item, summary)
 }
 

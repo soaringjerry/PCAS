@@ -111,7 +111,9 @@ type EntityMergeRequest struct {
 }
 
 type EntityRetypeRequest struct {
-	EntityType string `json:"entityType"` // area, project, person, place, topic
+	BaseVersion        int    `json:"baseVersion,omitempty"`
+	ExpectedEntityType string `json:"expectedEntityType,omitempty"`
+	EntityType         string `json:"entityType"` // area, project, person, place, topic
 }
 
 var (

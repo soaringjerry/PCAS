@@ -1,3 +1,4 @@
+import { VersionHistoryButton } from '../VersionHistorySheet'
 import { Link } from 'react-router'
 import {
   ArrowUpRight,
@@ -160,6 +161,7 @@ export function GraphNodeDossier({
               <Button size="sm" onClick={() => onFilterInList(activeDossier.node)}>
                 <ListFilter size={13} /> 记忆列表
               </Button>
+              {activeDossier.node.entityId && <VersionHistoryButton kind="entity" id={activeDossier.node.entityId} onChanged={onRetry} />}
               {activeDossier.node.entityId && (
                 <Button size="sm" onClick={onToggleEdit}>
                   <SlidersHorizontal size={13} /> {editOpen ? '收起整理' : '整理此节点'}

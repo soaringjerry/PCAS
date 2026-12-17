@@ -360,7 +360,7 @@ func (m Asker) Check(ctx context.Context, timeout time.Duration, state *Asking, 
 }
 
 // RetryableModelError permits one new answer attempt after a known
-// transient Codex failure or an empty, length-limited answer.
+// transient failure or an empty, length-limited answer.
 func RetryableModelError(err error) bool {
 	var persistenceErr *modelcall.PersistenceError
 	if errors.As(err, &persistenceErr) {
@@ -369,13 +369,19 @@ func RetryableModelError(err error) bool {
 	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
 		return false
 	}
+	var failure *modelcall.Failure
+	if errors.As(err, &failure) && failure.Details != nil && failure.Details.PartialUsage {
+		return false
+	}
 	var detail *ai.CodexError
 	if !errors.As(err, &detail) {
 		if errors.Is(err, modelcall.ErrOutcomeUnknown) || errors.Is(err, modelcall.ErrTurnSuperseded) {
 			return false
 		}
-		// A definitive HTTP rejection must preserve the original capture and
-		// billing contract. Only empty truncations can repeat the answer.
+		if ai.IsRateLimited(err) {
+			var upstream *ai.ProviderError
+			return errors.As(err, &upstream) && !upstream.OutcomeUnknown && ai.RetryAfterDuration(err) <= 3*time.Second
+		}
 		return ai.IsOutputLimit(modelcall.FinishReason(err))
 	}
 	if detail.HTTPStatus != 0 {
@@ -414,8 +420,15 @@ func RetryModel(ctx context.Context, call func(context.Context) (ai.Result, erro
 		if attempt >= ModelAttempts || !RetryableModelError(err) {
 			return result, err
 		}
+		delay := ModelRetryDelay
+		if ai.IsRateLimited(err) {
+			delay = max(delay, ai.RetryAfterDuration(err))
+			if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+				return result, err
+			}
+		}
 		slog.WarnContext(ctx, "secretary model retry", "stage", "model", "error_type", ErrorType("model", err))
-		timer := time.NewTimer(ModelRetryDelay)
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()

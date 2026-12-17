@@ -47,7 +47,7 @@ func TestGmailBackfillRescuesBusinessAndOperationalMailBeforeFilteringBulk(t *te
 	}
 }
 
-func TestGmailPaginationFiltersBulkOnlyWithBackfillEnabled(t *testing.T) {
+func TestGmailPaginationFiltersBulkInBothSyncModes(t *testing.T) {
 	m := NewGoogleGmailManager(filepath.Join(t.TempDir(), "google-oauth.json"))
 	m.HTTP.Transport = xTransport(func(r *http.Request) *http.Response {
 		switch r.URL.Path {
@@ -61,8 +61,7 @@ func TestGmailPaginationFiltersBulkOnlyWithBackfillEnabled(t *testing.T) {
 	})
 	for _, enabled := range []bool{false, true} {
 		res, err := m.FetchGmailMessagesPaged(t.Context(), "token", GmailFetchOptions{FullBackfill: enabled})
-		if err != nil || res.TotalListed != 2 || len(res.Records)+res.SkippedNoise != 2 ||
-			enabled && (res.SkippedNoise != 1 || res.Records[0].ID != "gmail:quota") || !enabled && res.SkippedNoise != 0 {
+		if err != nil || res.TotalListed != 2 || len(res.Records) != 1 || res.SkippedNoise != 1 || res.Records[0].ID != "gmail:quota" {
 			t.Fatalf("enabled=%t: %+v %v", enabled, res, err)
 		}
 	}

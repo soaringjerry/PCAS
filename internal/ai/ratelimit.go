@@ -5,8 +5,12 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math/rand/v2"
+	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"golang.org/x/sync/semaphore"
 )
 
 const (
@@ -67,6 +71,10 @@ type providerLimitState struct {
 }
 
 type rateLimiter struct {
+	path         string
+	warn         sync.Once
+	active       atomic.Int64
+	gate         *semaphore.Weighted
 	mu           sync.Mutex
 	providers    map[string]*providerLimitState
 	codexQuota   codexQuotaSnapshot
@@ -76,6 +84,7 @@ type rateLimiter struct {
 
 func newRateLimiter() *rateLimiter {
 	return &rateLimiter{
+		gate:         semaphore.NewWeighted(1),
 		providers:    map[string]*providerLimitState{},
 		nowFn:        time.Now,
 		jitterMaxSec: 15,
@@ -83,11 +92,16 @@ func newRateLimiter() *rateLimiter {
 }
 
 func (r *Registry) getRateLimiter() *rateLimiter {
-	r.settingsMu.Lock()
-	defer r.settingsMu.Unlock()
-	if r.limiter == nil {
+	// Settings writes preview routes while holding settingsMu.
+	r.limiterOnce.Do(func() {
 		r.limiter = newRateLimiter()
-	}
+		if r.SettingsPath != "" {
+			path := filepath.Join(filepath.Dir(r.SettingsPath), "rate-limit-state.json")
+			if filepath.Clean(r.SettingsPath) != path && filepath.Clean(r.SettingsPath) != path+".lock" {
+				r.limiter.path = path
+			}
+		}
+	})
 	return r.limiter
 }
 
@@ -239,13 +253,12 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 	lim := r.getRateLimiter()
 	now := lim.now()
 
-	lim.mu.Lock()
-	st := lim.stateLocked(p.ID)
-	if st.cooldownUntil.After(now) {
-		until := st.cooldownUntil
-		lim.mu.Unlock()
+	state, _ := lim.readShared()
+	if until := lim.cooldown(p.ID, state); until.After(now) {
 		return until, nil
 	}
+	lim.mu.Lock()
+	st := lim.stateLocked(p.ID)
 	lastCallAt := st.lastCallAt
 	elevated := st.elevatedSpacing
 	lim.mu.Unlock()
@@ -298,6 +311,14 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 			}
 		}
 	}
+	// A turn or a remote 429 may have arrived during the pacing wait.
+	if lim.interactiveActive() {
+		return time.Time{}, ErrInteractiveBusy
+	}
+	state, _ = lim.readShared()
+	if until := lim.cooldown(p.ID, state); until.After(lim.now()) {
+		return until, nil
+	}
 	lim.mu.Lock()
 	lim.stateLocked(p.ID).lastCallAt = lim.now()
 	lim.mu.Unlock()
@@ -313,8 +334,8 @@ func (r *Registry) RecordCallSuccess(providerID string) {
 	lim := r.getRateLimiter()
 	now := lim.now()
 	lim.mu.Lock()
-	defer lim.mu.Unlock()
 	st := lim.stateLocked(providerID)
+	previous := st.cooldownUntil
 	st.consecutive429 = 0
 	st.cooldownUntil = time.Time{}
 	st.lastCallAt = now
@@ -323,6 +344,14 @@ func (r *Registry) RecordCallSuccess(providerID string) {
 		if st.elevatedSpacing < 2*time.Second {
 			st.elevatedSpacing = 0
 		}
+	}
+	lim.mu.Unlock()
+	if previous.After(now) {
+		lim.updateShared(func(s sharedLimits) {
+			if s.Cooldowns[providerID].Equal(previous) {
+				delete(s.Cooldowns, providerID)
+			}
+		})
 	}
 }
 
@@ -369,6 +398,14 @@ func (r *Registry) RecordRateLimit(ctx context.Context, p Provider, callErr erro
 	}
 	finalUntil := st.cooldownUntil
 	lim.mu.Unlock()
+
+	lim.updateShared(func(s sharedLimits) {
+		if shared := s.Cooldowns[p.ID]; shared.After(finalUntil) {
+			finalUntil = shared
+		} else {
+			s.Cooldowns[p.ID] = finalUntil
+		}
+	})
 
 	slog.WarnContext(ctx, "provider rate-limited, cooling down background traffic",
 		"provider", p.ID,

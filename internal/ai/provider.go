@@ -153,6 +153,7 @@ type Registry struct {
 	HTTP                       *http.Client
 	Codex                      *Codex
 	ChatGPT                    *siwc.Manager
+	limiterOnce                sync.Once
 	limiter                    *rateLimiter
 }
 

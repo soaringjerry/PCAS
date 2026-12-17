@@ -38,12 +38,28 @@ type ConversationReader interface {
 	SourceConversation(context.Context, Scope, ConversationRequest) (ConversationResult, error)
 }
 
+// MailHeaders preserves transport identities separately from untrusted body text.
+type MailHeaders struct {
+	From            string `json:"from"`
+	MessageID       string `json:"messageId"`
+	ListID          string `json:"listId,omitempty"`
+	ListUnsubscribe string `json:"listUnsubscribe,omitempty"`
+	Precedence      string `json:"precedence,omitempty"`
+	AutoSubmitted   string `json:"autoSubmitted,omitempty"`
+	InReplyTo       string `json:"inReplyTo,omitempty"`
+	References      string `json:"references"`
+	Bulk            bool   `json:"bulk"`
+	Sent            bool   `json:"sent"`
+}
+
 type SourceContext struct {
-	Conversation string   `json:"conversation,omitempty"`
-	Parent       string   `json:"parent,omitempty"`
-	Role         string   `json:"role,omitempty"`
-	Branch       string   `json:"branch,omitempty"`
-	Gaps         []string `json:"gaps"`
+	// Transport metadata is for local policy checks only.
+	Mail         *MailHeaders `json:"-"`
+	Conversation string       `json:"conversation,omitempty"`
+	Parent       string       `json:"parent,omitempty"`
+	Role         string       `json:"role,omitempty"`
+	Branch       string       `json:"branch,omitempty"`
+	Gaps         []string     `json:"gaps"`
 }
 type SummaryRequest struct {
 	ID      ID  `json:"id"`

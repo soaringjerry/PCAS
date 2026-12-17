@@ -195,6 +195,14 @@ func TestStaleHandoverIsRewrittenAtMostOnceAnHour(t *testing.T) {
 	if !errors.As(err, &wait) || wait.Code != "project_handover_interval" || !wait.NoAttempt || f.calls != 0 || time.Until(wait.Until) < 45*time.Minute {
 		t.Fatal(err, f.calls)
 	}
+	written, _ := time.Parse(time.RFC3339Nano, recent)
+	if jitter := wait.Until.Sub(written) - MinimumInterval; jitter < 30*time.Second || jitter > 180*time.Second {
+		t.Fatal("refresh outside jitter window", jitter)
+	}
+	service.Jitter = func() time.Duration { return 0 }
+	if err := service.Process(t.Context(), job); !errors.As(err, &wait) || !wait.Until.Equal(written.Add(MinimumInterval)) {
+		t.Fatal("unexpected deterministic refresh", err)
+	}
 	old := time.Now().Add(-2 * time.Hour).UTC().Format(time.RFC3339Nano)
 	f.existing.WrittenAt = &old
 	if err := service.Process(context.Background(), job); err != nil || f.calls != 1 || f.written == nil {

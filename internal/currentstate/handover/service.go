@@ -135,6 +135,7 @@ type Generator interface {
 type Service struct {
 	Store     Store
 	Generator Generator
+	Jitter    func() time.Duration
 }
 
 // Process handles one global handover job.
@@ -157,7 +158,7 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 				return err
 			}
 			if written != nil && time.Now().Before(written.Add(MinimumInterval)) {
-				return &worker.JobError{Code: "handover_interval", Until: written.Add(MinimumInterval), NoAttempt: true}
+				return &worker.JobError{Code: "handover_interval", Until: written.Add(MinimumInterval + worker.RefreshJitter(s.Jitter)), NoAttempt: true}
 			}
 			record, refs, err = r.Input()
 			return err

@@ -176,7 +176,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 		}
 	}
 	var sourceContext memory.SourceContext
-	contextErr := s.Pool.QueryRow(ctx, "SELECT conversation_key,parent_key,role,branch,gaps FROM source_contexts WHERE owner_id=$1 AND source_id=$2 AND source_version=$3", string(scope.OwnerID), string(id), result.Source.Version).Scan(&sourceContext.Conversation, &sourceContext.Parent, &sourceContext.Role, &sourceContext.Branch, &sourceContext.Gaps)
+	contextErr := s.Pool.QueryRow(ctx, "SELECT conversation_key,parent_key,role,branch,gaps,mail_headers FROM source_contexts WHERE owner_id=$1 AND source_id=$2 AND source_version=$3", string(scope.OwnerID), string(id), result.Source.Version).Scan(&sourceContext.Conversation, &sourceContext.Parent, &sourceContext.Role, &sourceContext.Branch, &sourceContext.Gaps, &sourceContext.Mail)
 	if contextErr == nil {
 		result.Context = &sourceContext
 	} else if !errors.Is(contextErr, pgx.ErrNoRows) {

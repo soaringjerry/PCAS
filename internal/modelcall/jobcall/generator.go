@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/prompts"
@@ -81,6 +82,9 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 		Schema: g.Schema, ModeFallback: g.ModeFallback,
 		Prompt: record, ModelInput: modelInput, Refs: refs, Policy: job,
 	})
+	if errors.Is(err, ai.ErrInteractiveBusy) {
+		return nil, &worker.JobError{Code: ai.ErrInteractiveBusy.Error(), Until: time.Now().Add(10 * time.Second), NoAttempt: true}
+	}
 	if errors.Is(err, modelcall.ErrNotConfigured) {
 		return nil, &worker.JobError{Code: "provider_not_configured"}
 	}

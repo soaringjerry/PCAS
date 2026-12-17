@@ -198,7 +198,12 @@ Incremental sync continues with the account query, which defaults to `newer_than
 If the cap is below 5000, raise it above the import count to resume from the saved cursor.
 
 [Email classification](../internal/connectors/email_classify.go) gives billing, renewal, quota, security, reply, academic and partnership messages priority over bulk filters.
-When backfill is enabled, PCAS uses Gmail categories and list headers to filter other promotions.
+Incremental Gmail sync and history backfill use the same filters for promotions and automated social updates.
+IMAP applies the same rules using mail headers without Gmail categories.
+Both connectors shorten tracking URLs and combine GitHub Actions notifications for each workflow run in a batch.
+Explicit `.eml` imports retain the source.
+For stored bulk mail, [signal classification](../internal/connectors/signal_policy.go) skips individual extraction unless the message is sent, a reply or high value.
+Full-text and vector indexing remain available. Transport headers stay outside the model input.
 For mail older than 30 days at import, PCAS retains facts, relationships and future deadlines.
 PCAS does not automatically create tasks, ideas or assignment projects from these messages.
 

@@ -136,9 +136,17 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		return Provider{}, false
 	}
 
-	// 1. Explicit manual override wins if available.
+	// Take one shared snapshot. Keep capability constraints ahead of
+	// cooldown preferences so an incompatible route cannot displace the
+	// only eligible provider.
+	lim := r.getRateLimiter()
+	state, _ := lim.readShared()
+	now := lim.now()
+	cooling := func(p Provider) bool { return lim.cooldown(p.ID, state).After(now) }
+
+	// 1. Explicit manual override wins if healthy.
 	if req.ManualProviderID != "" && req.ManualProviderID != "auto" {
-		if p, ok := findByID(candidates, req.ManualProviderID); ok {
+		if p, ok := findByID(candidates, req.ManualProviderID); ok && !cooling(p) {
 			reason := "按用户手动指定模型执行"
 			if out.RoleKey != "" {
 				reason = "按角色说明书指定的固定模型执行"
@@ -176,6 +184,23 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		filter(func(p Provider) bool {
 			return p.Vision || p.Protocol == "codex" || p.Protocol == "openai" || p.Protocol == "anthropic"
 		})
+	}
+
+	var healthy []Provider
+	for _, p := range pool {
+		if !cooling(p) {
+			healthy = append(healthy, p)
+		}
+	}
+	if len(healthy) > 0 {
+		if req.ManualProviderID != "" && req.ManualProviderID != "auto" {
+			if _, ok := findByID(candidates, req.ManualProviderID); ok {
+				fallback = true
+			}
+		}
+		pool = healthy
+	} else if p, ok := findByID(pool, req.ManualProviderID); ok {
+		return pick(p, "按用户手动指定模型执行", true, false)
 	}
 
 	// 3. Budget-aware downgrade when utilization crosses configured threshold.

@@ -64,6 +64,11 @@ type rateLimitedProviders interface {
 	RecordRateLimit(context.Context, ai.Provider, error) time.Time
 }
 
+type callCoordinator interface {
+	AcquireBackgroundGate(context.Context) (func(), error)
+	BeginInteractiveCall(context.Context) func()
+}
+
 type backgroundPolicy interface {
 	IsBackgroundJob() bool
 }
@@ -310,7 +315,9 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 	}
 	// The shared prefix belongs to this execution's draft, even when the
 	// auditor usually works on another provider. Keep the agent binding intact.
-	if id := hint.SameExecutionProviderID; request.IsSelfcheck() && request.CachePrefixBytes > 0 && hint.PreferredProvider == "" && id != "" {
+	cooldowns, _ := g.providers.(interface{ IsProviderCoolingDown(string) bool })
+	cooling := func(id string) bool { return cooldowns != nil && cooldowns.IsProviderCoolingDown(id) }
+	if id := hint.SameExecutionProviderID; request.IsSelfcheck() && request.CachePrefixBytes > 0 && hint.PreferredProvider == "" && id != "" && !cooling(id) {
 		if p, ok := g.providers.Get(id); ok && p.Protocol != ai.DecisionProtocol && g.providers.Available(id) {
 			request.Routing = &RoutingDecision{RoleKey: hint.RoleKey, ProviderID: id, StickyUsed: true, AutoRouted: true}
 			return p, nil
@@ -333,7 +340,8 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 			shouldRoute = true
 		case isDefaultOrAuto && policy.AutoEnabled:
 			shouldRoute = true
-		case policy.AutoEnabled && providerID == g.providers.ExtractionID():
+		// A cooldown can change ExtractionID between admission and retry.
+		case policy.AutoEnabled && (providerID == g.providers.ExtractionID() || cooling(providerID)):
 			shouldRoute = true
 		}
 		if shouldRoute {
@@ -405,11 +413,25 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		return nil, err
 	}
 	if saved == nil {
+		bp, ok := request.Policy.(backgroundPolicy)
+		isBackground := ok && bp.IsBackgroundJob()
+		if coordinator, ok := g.providers.(callCoordinator); ok {
+			if isBackground {
+				release, err := coordinator.AcquireBackgroundGate(ctx)
+				if err != nil {
+					return nil, err
+				}
+				defer release()
+			} else {
+				defer coordinator.BeginInteractiveCall(ctx)()
+			}
+		}
+		// Resolve after waiting so the route sees the preceding call's 429.
 		provider, err := g.resolveProvider(ctx, &request)
 		if err != nil {
 			return nil, err
 		}
-		if bp, ok := request.Policy.(backgroundPolicy); ok && bp.IsBackgroundJob() {
+		if isBackground {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {
 				cooldownUntil, err := rl.PrepareBackgroundCall(ctx, provider)
 				if err != nil {
@@ -538,10 +560,13 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 					until = time.Now().Add(retryAfter)
 				}
 				saved.RetryUntil = until
-				if sec := int(time.Until(until).Seconds()); sec > 0 {
+				// Interactive retries use the upstream delay, independently
+				// of the longer background circuit breaker.
+				if sec := int(time.Until(until).Seconds()); isBackground && sec > 0 {
 					saved.FailureDetails.RetryAfterSec = sec
 				}
-				if saved.InputTokens == 0 && saved.OutputTokens == 0 {
+				saved.FailureDetails.PartialUsage = saved.InputTokens > 0 || saved.OutputTokens > 0
+				if !saved.FailureDetails.PartialUsage {
 					saved.Cost = 0
 					saved.CacheSavings = 0
 					saved.CostEstimated = false

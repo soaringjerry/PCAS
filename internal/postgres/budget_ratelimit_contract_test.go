@@ -133,17 +133,17 @@ func TestRateLimitedDeferralPausesSiblingLLMJobsWithoutBlockingIndexing(t *testi
 	}
 
 	// Verify: deferred job kept attempts=0, sibling LLM jobs moved to >= until, indexing jobs stayed ready!
-	rows, err := s.Pool.Query(ctx, `SELECT stage, attempts, available_at FROM memory_jobs WHERE owner_id=$1`, string(scope.OwnerID))
+	rows, err := s.Pool.Query(ctx, `SELECT id::text, stage, attempts, available_at FROM memory_jobs WHERE owner_id=$1`, string(scope.OwnerID))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rows.Close()
 	llmPaused, indexReady := 0, 0
 	for rows.Next() {
-		var stage string
+		var id, stage string
 		var attempts int
 		var avail time.Time
-		if err := rows.Scan(&stage, &attempts, &avail); err != nil {
+		if err := rows.Scan(&id, &stage, &attempts, &avail); err != nil {
 			t.Fatal(err)
 		}
 		if attempts != 0 {
@@ -155,7 +155,10 @@ func TestRateLimitedDeferralPausesSiblingLLMJobsWithoutBlockingIndexing(t *testi
 			}
 			indexReady++
 		} else {
-			if avail.Before(until.Add(-time.Second)) {
+			if id == string(job.ID) && !avail.Equal(until) {
+				t.Fatal("trigger moved", avail)
+			}
+			if avail.Before(until) || avail.After(until.Add(2*time.Minute)) {
 				t.Fatalf("LLM stage %s was not paused until %v (available_at=%v)", stage, until, avail)
 			}
 			llmPaused++

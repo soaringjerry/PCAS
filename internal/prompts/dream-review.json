@@ -1,0 +1,164 @@
+{
+  "type": "object",
+  "properties": {
+    "ownerLedger": {
+      "type": "object",
+      "properties": {
+        "dailySummary": {
+          "type": "string"
+        },
+        "contradictions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "topic": {
+                "type": "string"
+              },
+              "earlierFact": {
+                "type": "string"
+              },
+              "todayStatement": {
+                "type": "string"
+              },
+              "question": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "topic",
+              "earlierFact",
+              "todayStatement",
+              "question"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "dailySummary",
+        "contradictions"
+      ],
+      "additionalProperties": false
+    },
+    "selfLedger": {
+      "type": "object",
+      "properties": {
+        "diaryEntries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "shared_experience",
+                  "feedback_taste",
+                  "independent_view",
+                  "dream_journal"
+                ]
+              },
+              "text": {
+                "type": "string"
+              },
+              "draftExcerpt": {
+                "type": "string"
+              },
+              "ownerRevision": {
+                "type": "string"
+              },
+              "lesson": {
+                "type": "string"
+              },
+              "mentionedEntities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "kind",
+              "text",
+              "draftExcerpt",
+              "ownerRevision",
+              "lesson",
+              "mentionedEntities"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "stateCard": {
+          "type": "object",
+          "properties": {
+            "mood": {
+              "type": "string"
+            },
+            "concerns": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string"
+                  },
+                  "projectId": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "text",
+                  "projectId"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "activeOpinions": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "topic": {
+                    "type": "string"
+                  },
+                  "stance": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "topic",
+                  "stance"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "recentSpark": {
+              "type": "string"
+            },
+            "bucketSummary": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "mood",
+            "concerns",
+            "activeOpinions",
+            "recentSpark",
+            "bucketSummary"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "diaryEntries",
+        "stateCard"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "ownerLedger",
+    "selfLedger"
+  ],
+  "additionalProperties": false
+}

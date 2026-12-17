@@ -78,6 +78,7 @@ async function mockApp(page: Page) {
       })
     }
     if (p === '/v1/workspace/items/' + TASK_ID + '/dossier') return route.fulfill({ status: 404, json: {} })
+    if (p === '/v1/workspace/conflicts') return route.fulfill({ json: { items: [] } })
     if (p === '/v1/desk/turns') return route.fulfill({ json: [] })
     return route.fulfill({ json: {} })
   })

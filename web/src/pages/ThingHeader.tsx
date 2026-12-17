@@ -1,5 +1,5 @@
 import { VersionHistoryButton } from '../components/VersionHistorySheet'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronDown, ChevronLeft, ChevronUp, Pencil, Trash2 } from 'lucide-react'
 import { OriginLine } from '../components/DossierSheet'
@@ -337,7 +337,7 @@ export function Header({
   }, [editingRich, notesBox])
 
   // Pressing "/" anywhere outside inputs jumps straight to this thing's bottom secretary.
-  useEffect(() => registerSlash(() => prefill(thing.id, draft(thing.id))), [draft, prefill, registerSlash, thing.id])
+  useLayoutEffect(() => registerSlash(() => prefill(thing.id, draft(thing.id))), [draft, prefill, registerSlash, thing.id])
 
   /** A title cannot be empty: leaving it blank puts the saved one back. */
   const commitTitle = () => {

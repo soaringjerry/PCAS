@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { AlertTriangle, ArrowUp, Check, Mic, Minus, Square, Undo2, X, Paperclip } from 'lucide-react'
 import {
@@ -357,12 +357,13 @@ export function Secretary({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key])
 
-  useEffect(
+  useLayoutEffect(
     () =>
       onPrefill((target, prefilled) => {
         if (target !== key) return
         setDraftState({ key, text: prefilled })
-        // Wait for the prefilled draft to render, then put the caret at its end.
+        input.current?.focus()
+        // Wait for any prefilled draft to render, then keep the caret at its end.
         requestAnimationFrame(() => {
           const el = input.current
           if (!el) return

@@ -1,7 +1,7 @@
 import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { HandoverSummaryCard } from '../components/NowPanel'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { CircleAlert, History, Info, RotateCw, Search } from 'lucide-react'
 import { EventTime, Fade, Groups, Mentions, ProjectLink, SaidAt, TrustMark } from '../components/Marks'
@@ -126,7 +126,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
 
   const { registerSlash } = useShell()
   // Pressing "/" outside inputs focuses the memory search box immediately.
-  useEffect(() => registerSlash(() => searchRef.current?.focus()), [registerSlash])
+  useLayoutEffect(() => registerSlash(() => searchRef.current?.focus()), [registerSlash])
   const type = (text: string) => {
     setTyped((t) => ({ ...t, text }))
     window.clearTimeout(typing.current)

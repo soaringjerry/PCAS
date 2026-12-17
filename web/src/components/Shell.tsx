@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { Activity, BookOpen, Search, Settings } from 'lucide-react'
 import type { RosterResponse, Situation } from '../domain/team'
@@ -94,7 +94,7 @@ export function Shell() {
     }
   }, [])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
@@ -116,6 +116,33 @@ export function Shell() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  const draft = useCallback((id: string) => draftsRef.current[id] ?? '', [])
+  const setDraft = useCallback(
+    (id: string, text: string) => {
+      draftsRef.current = { ...draftsRef.current, [id]: text }
+      persistNow()
+    },
+    [persistNow],
+  )
+  const prefill = useCallback(
+    (key: string, text: string) => {
+      draftsRef.current = { ...draftsRef.current, [key]: text }
+      persistNow()
+      prefillListeners.current.forEach((listener) => listener(key, text))
+    },
+    [persistNow],
+  )
+  const onPrefill = useCallback((listener: (key: string, text: string) => void) => {
+    prefillListeners.current.add(listener)
+    return () => void prefillListeners.current.delete(listener)
+  }, [])
+  const registerSlash = useCallback((handler: () => void) => {
+    slashHandlers.current = [...slashHandlers.current, handler]
+    return () => {
+      slashHandlers.current = slashHandlers.current.filter((h) => h !== handler)
+    }
+  }, [])
+
   const api = useMemo<ShellApi>(
     () => ({
       openPalette: () => setPalette(true),
@@ -132,26 +159,11 @@ export function Shell() {
       situation,
       refreshRoster,
       refreshSituation,
-      draft: (id) => draftsRef.current[id] ?? '',
-      setDraft: (id, text) => {
-        draftsRef.current = { ...draftsRef.current, [id]: text }
-        persistNow()
-      },
-      prefill: (key, text) => {
-        draftsRef.current = { ...draftsRef.current, [key]: text }
-        persistNow()
-        prefillListeners.current.forEach((listener) => listener(key, text))
-      },
-      onPrefill: (listener) => {
-        prefillListeners.current.add(listener)
-        return () => void prefillListeners.current.delete(listener)
-      },
-      registerSlash: (handler) => {
-        slashHandlers.current = [...slashHandlers.current, handler]
-        return () => {
-          slashHandlers.current = slashHandlers.current.filter((h) => h !== handler)
-        }
-      },
+      draft,
+      setDraft,
+      prefill,
+      onPrefill,
+      registerSlash,
       agentFor: (id) => state.agents.find((a) => a.id === agentsMap[id] && a.enabled)?.id ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
       setAgentFor: (id, agentId) => {
         const next = { ...agentsRef.current, [id]: agentId }
@@ -160,7 +172,7 @@ export function Shell() {
         persistNow()
       },
     }),
-    [agentsMap, persistNow, refreshRoster, refreshSituation, roster, situation, state.agents],
+    [agentsMap, draft, onPrefill, persistNow, prefill, refreshRoster, refreshSituation, registerSlash, roster, setDraft, situation, state.agents],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 

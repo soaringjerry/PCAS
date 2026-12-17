@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MapPin, Sparkles } from 'lucide-react'
 import { NowSheet } from '../components/NowPanel'
@@ -181,7 +181,7 @@ function Desk({
     return () => window.clearInterval(t)
   }, [])
 
-  useEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
+  useLayoutEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
 
   const lead = leadOf(full)
   const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])

@@ -30,7 +30,7 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
  FROM evidence e
- JOIN memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.source_id)
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.source_id)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(e.owner_id,e.source_id,e.source_version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
@@ -72,7 +72,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 		err = tx.QueryRow(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id)=(r.owner_id,r.id)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
@@ -94,7 +94,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
  FROM source_contexts c
- JOIN memory_records r ON (r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
+ JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
@@ -153,7 +153,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
  CASE WHEN cardinality($5::text[]) = 0 THEN 0
       ELSE (SELECT count(*) FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\')
  END AS match_score
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
@@ -274,7 +274,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 
 		// 1. Exact per-connector match counts across all visible sources.
 		countRows, err := tx.Query(ctx, `SELECT s.connector, count(*)::int
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
@@ -309,7 +309,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
  CASE WHEN cardinality($5::text[]) = 0 THEN 0
       ELSE (SELECT count(*)::int FROM unnest($5::text[]) p WHERE v.title ILIKE p ESCAPE '\' OR v.body ILIKE p ESCAPE '\')
  END AS match_score
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)

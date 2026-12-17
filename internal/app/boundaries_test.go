@@ -448,3 +448,40 @@ func TestAllRegisteredPromptsAndSchemasAreReferenced(t *testing.T) {
 		}
 	}
 }
+
+// Only shared indexing and physical erasure need unfiltered memory access.
+// Graph reads use owner views even for the relationship itself.
+func TestStorageReadsUseOwnerSafeViewsByDefault(t *testing.T) {
+	raw := regexp.MustCompile(`(?i)\b(from|join)\s+(memory_records|memory_text)\b`)
+	for _, dir := range discoverStoragePackages(t) {
+		for _, file := range nonTestGoFiles(t, dir) {
+			rel, err := filepath.Rel("../postgres", file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch filepath.ToSlash(rel) {
+			case "intakestore/processing.go", "intakestore/erase_unit.go":
+				continue
+			}
+			fs := token.NewFileSet()
+			f, err := parser.ParseFile(fs, file, nil, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return true
+				}
+				sql, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if match := raw.FindString(sql); match != "" {
+					t.Errorf("%s reads %q directly; use an owner or self view", fs.Position(lit.Pos()), match)
+				}
+				return true
+			})
+		}
+	}
+}

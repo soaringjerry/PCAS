@@ -160,7 +160,7 @@ func (s *State) DeadlinesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, 
 		return out, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT d.id::text,d.kind,d.at,d.recurrence,d.title,d.time_note,d.claim_id::text FROM deadlines d
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  WHERE d.owner_id=$1 AND r.state='active' AND rv.state='active' AND cl.retired=''

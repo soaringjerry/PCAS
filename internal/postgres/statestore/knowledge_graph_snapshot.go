@@ -44,8 +44,8 @@ func graphDataVersionTx(ctx context.Context, tx pgx.Tx, owner string) (string, e
 	var ver string
 	err := tx.QueryRow(ctx, `
 SELECT
-  coalesce((SELECT max(updated_at)::text || ':' || coalesce(sum(version),0)::text || ':' || count(*) FILTER (WHERE state='active')::text || ':' || count(*)::text FROM memory_records WHERE owner_id = $1), '0') || '|' ||
-  coalesce((SELECT count(*)::text FROM claim_mentions WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT max(updated_at)::text || ':' || coalesce(sum(version),0)::text || ':' || count(*) FILTER (WHERE state='active')::text || ':' || count(*)::text FROM owner_memory_records WHERE owner_id = $1), '0') || '|' ||
+  coalesce((SELECT count(*)::text FROM claim_mentions cm JOIN owner_memory_records r ON (r.owner_id,r.id)=(cm.owner_id,cm.claim_id) WHERE cm.owner_id = $1), '0') || '|' ||
   coalesce((SELECT max(updated_at)::text || ':' || count(*) FILTER (WHERE undone_at IS NULL)::text || ':' || count(*)::text FROM entity_relations WHERE owner_id = $1), '0') || '|' ||
   coalesce((SELECT count(*)::text FROM entity_selectors WHERE owner_id = $1), '0') || '|' ||
   coalesce((SELECT max(updated_at)::text || ':' || count(*)::text FROM memory_patterns WHERE owner_id = $1), '0') || '|' ||
@@ -110,7 +110,7 @@ func loadFullGraphSnapshotTx(ctx context.Context, tx pgx.Tx, owner string, inclu
 	if err := tx.QueryRow(ctx, `
 WITH active_claims AS (
   SELECT r.id, c.memory_layer
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -123,7 +123,7 @@ SELECT
   (SELECT count(*) FROM active_claims WHERE memory_layer = 'semantic'),
   (SELECT count(*) FROM active_claims WHERE memory_layer = 'episodic'),
   (SELECT count(*) FROM active_claims WHERE memory_layer = 'reference'),
-  (SELECT count(*) FROM sources s JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active')`, owner, untilTime).Scan(
+  (SELECT count(*) FROM sources s JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active')`, owner, untilTime).Scan(
 		&snap.stats.TotalMemories,
 		&snap.stats.SemanticCount,
 		&snap.stats.EpisodicCount,
@@ -141,7 +141,7 @@ SELECT
 	}
 	if err := tx.QueryRow(ctx, `
 SELECT count(*)
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active' AND ev.entity_type = 'unknown'
   AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)`, owner).Scan(&snap.unknownEntityCount); err != nil {
@@ -198,7 +198,7 @@ WHERE owner_id = $1 AND state = 'active' AND entity_id IS NOT NULL`, owner)
 	var ownerHints []string
 	ohRows, ohErr := tx.Query(ctx, `
 SELECT a.alias FROM aliases a
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE a.owner_id = $1 AND r.state = 'active' AND ev.entity_type = 'self'`, owner)
 	if ohErr != nil {
@@ -311,7 +311,7 @@ WHERE owner_id = $1 AND undone_at IS NULL
 	rows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, coalesce(rv.expressed_at, r.updated_at) AS ts
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -335,7 +335,7 @@ links AS (
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE ev.entity_type IN ('project', 'area', 'organization', 'person', 'topic')
   UNION
@@ -343,7 +343,7 @@ links AS (
     ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('project', 'area', 'organization', 'person', 'topic')
   UNION
@@ -352,7 +352,7 @@ links AS (
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
   JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE cm.role = 'place' OR ev.entity_type = 'place'
   UNION
@@ -360,7 +360,7 @@ links AS (
     ev.name, '' AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE c.subject_id IS NOT NULL AND ev.entity_type = 'place'
 )

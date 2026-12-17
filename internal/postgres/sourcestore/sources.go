@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 func SourceKey(connector, externalID string) []byte {
@@ -57,12 +58,12 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		var version int
 		var state string
 		err := tx.QueryRow(ctx, `SELECT s.id::text,r.version,r.state FROM sources s
-			JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+			JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 			WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=$3 FOR UPDATE OF r`,
 			string(scope.OwnerID), in.Connector, in.ExternalID).Scan(&id, &version, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
 			id = string(memory.NewID())
-			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'source',1)", string(scope.OwnerID), id); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version,memory_origin) VALUES($1,$2,'source',1,$3)", string(scope.OwnerID), id, selfmemory.SourceOrigin(in.Connector)); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO sources(owner_id,id,connector,external_id) VALUES($1,$2,$3,$4)", string(scope.OwnerID), id, in.Connector, in.ExternalID); err != nil {
@@ -105,7 +106,7 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 			// version. The canonical historical claims are retained, while the
 			// current view requires evidence from the latest source version.
 			rows, err := tx.Query(ctx, `SELECT DISTINCT k.claim_id::text FROM claim_source_keys k
-				JOIN memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.claim_id)
+				JOIN owner_memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.claim_id)
 				JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
 				WHERE k.owner_id=$1 AND k.source_id=$2 AND v.actor='ai'`, string(scope.OwnerID), id)
 			if err != nil {
@@ -149,7 +150,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 	var blobKey *string
 	err := s.Pool.QueryRow(ctx, `SELECT s.id::text,v.version,s.connector,s.external_id,v.external_version,v.title,v.body,v.media_type,
 		rv.valid_from,rv.valid_to,rv.time_precision,rv.expressed_at,rv.recorded_at,rv.state,v.representation,(v.blob_key IS NOT NULL OR v.attachment_redacted),v.blob_key,coalesce(to_jsonb(v)->'scope','{}'::jsonb)
-		FROM sources s JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+		FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 		JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) AND v.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
 		WHERE s.owner_id=$1 AND s.id=$2 AND r.state='active' AND rv.state='active'
@@ -204,7 +205,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 	if err != nil {
 		return result, err
 	}
-	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID)
+	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID)
 	if err != nil {
 		return result, err
 	}
@@ -233,7 +234,7 @@ func (s *Sources) ExistingExternalIDs(ctx context.Context, scope memory.Scope, c
 	}
 	rows, err := s.Pool.Query(ctx, `SELECT s.external_id
 		FROM sources s
-		JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+		JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 		WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=ANY($3::text[]) AND r.state='active'`,
 		string(scope.OwnerID), connector, externalIDs)
 	if err != nil {

@@ -15,7 +15,7 @@ func loadKnowledgeNodeRelationsTx(ctx context.Context, tx pgx.Tx, owner string, 
 		var hiddenStr string
 		_ = tx.QueryRow(ctx, `
 SELECT coalesce(ev.disambiguation->>'hidden_in_graph', 'false')
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, out.Node.EntityID).Scan(&hiddenStr)
 		out.Hidden = hiddenStr == "true"
@@ -24,7 +24,7 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, out
 		if err := tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type, ev.name
 FROM entity_relations rel
-JOIN memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.to_entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.to_entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE rel.owner_id = $1 AND rel.from_entity_id = $2::uuid AND rel.undone_at IS NULL
   AND rel.relation_type IN ('belongs_to', 'part_of')
@@ -40,7 +40,7 @@ LIMIT 1`, owner, out.Node.EntityID).Scan(&pID, &pKind, &pName); err == nil {
 		cRows, err := tx.Query(ctx, `
 SELECT er.id::text, ev.entity_type, ev.name
 FROM entity_relations rel
-JOIN memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.from_entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (rel.owner_id, rel.from_entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE rel.owner_id = $1 AND rel.to_entity_id = $2::uuid AND rel.undone_at IS NULL
   AND rel.relation_type IN ('belongs_to', 'part_of')
@@ -76,7 +76,7 @@ SELECT
   rel.valid_from, rel.valid_to,
   jsonb_array_length(rel.evidence_claim_ids) + jsonb_array_length(rel.evidence_source_ids)
 FROM entity_relations rel
-JOIN memory_records er ON (er.owner_id, er.id) = (
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (
   rel.owner_id,
   CASE WHEN rel.from_entity_id = $2::uuid THEN rel.to_entity_id ELSE rel.from_entity_id END
 ) AND er.state = 'active'

@@ -119,7 +119,7 @@ func handoverCandidatesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, id
 )
 SELECT c.claim_id::text,c.version,c.value #>> '{}',c.category,c.durable,rv.expressed_at,coalesce(a.pinned,false),
  c.acquisition, NOT `+memoryread.HumanMemorySQL("c")+`,coalesce(s.distinct_sources,0),coalesce(m.mention_count,0)
- FROM memory_records r JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN activity a ON(a.owner_id,a.record_id)=(r.owner_id,r.id)
  LEFT JOIN support s ON(s.target_id,s.target_version)=(r.id,r.version)

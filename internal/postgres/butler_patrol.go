@@ -38,7 +38,7 @@ func (s *Store) ButlerSenderOutcomes(ctx context.Context, owner memory.ID, limit
 const butlerInputs = `WITH mail AS (
  SELECT DISTINCT ON (coalesce(nullif(sc.conversation_key,''),s.id::text),sc.branch)
  s.id,sv.version,sv.title,sv.body,sc.branch,sc.conversation_key,sc.mail_headers
- FROM sources s JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+ FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
  JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN source_contexts sc ON (sc.owner_id,sc.source_id,sc.source_version)=(r.owner_id,r.id,r.version)
@@ -49,12 +49,12 @@ const butlerInputs = `WITH mail AS (
 ), due AS (
  SELECT d.claim_id,d.claim_version,d.id,d.title,d.at,coalesce(nullif(d.original_text,''),c.value #>> '{}','') AS body,
  e.source_id,e.source_version
- FROM deadlines d JOIN memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ FROM deadlines d JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN LATERAL (
- SELECT ev.source_id,ev.source_version FROM evidence ev JOIN memory_records src
+ SELECT ev.source_id,ev.source_version FROM evidence ev JOIN owner_memory_records src
  ON (src.owner_id,src.id,src.version)=(ev.owner_id,ev.source_id,ev.source_version)
  WHERE (ev.owner_id,ev.target_id,ev.target_version)=(r.owner_id,r.id,r.version)
  AND ev.stance='supports' AND src.state='active' ORDER BY ev.id LIMIT 1
@@ -118,8 +118,8 @@ func (s *Store) FinishButler(ctx context.Context, j worker.Job, a *butler.Action
 			_, err := tx.Exec(ctx, `INSERT INTO butler_actions(owner_id,id,kind,state,callback_token,dedup_key,source_id,source_version,deadline_id,
  account_email,from_header,recipient,subject,thread_id,in_reply_to_message_id,references_header,draft_body,rationale,expires_or_due_at,claim_id)
  SELECT $1,$2,$3,$4,$5,$6,$7,nullif($8::integer,0),$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,CASE WHEN $9::uuid IS NOT NULL THEN $20::uuid END
- WHERE EXISTS(SELECT 1 FROM memory_records WHERE owner_id=$1 AND id=$20 AND version=$21 AND state='active')
- AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM memory_records WHERE owner_id=$1 AND id=$7 AND version=$8 AND state='active'))
+ WHERE EXISTS(SELECT 1 FROM owner_memory_records WHERE owner_id=$1 AND id=$20 AND version=$21 AND state='active')
+ AND ($7::uuid IS NULL OR EXISTS(SELECT 1 FROM owner_memory_records WHERE owner_id=$1 AND id=$7 AND version=$8 AND state='active'))
  AND ($9::uuid IS NULL OR EXISTS(SELECT 1 FROM deadlines WHERE owner_id=$1 AND id=$9 AND at=$19 AND claim_id=$20 AND claim_version=$21))
  ON CONFLICT DO NOTHING`, string(j.OwnerID), a.ID, a.Kind, a.State, a.Token, a.DedupKey, kernel.NullString(a.SourceID), a.SourceVersion, kernel.NullString(a.DeadlineID),
 				a.AccountEmail, a.From, a.Recipient, a.Subject, a.ThreadID, a.InReplyTo, a.References, a.Body, a.Rationale, a.Due, string(j.Record.ID), j.Record.Version)

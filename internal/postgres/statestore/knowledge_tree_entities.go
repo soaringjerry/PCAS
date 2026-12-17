@@ -20,10 +20,10 @@ func loadKnowledgeTreeEntitiesTx(
 SELECT er.id::text, ev.name, count(DISTINCT r.id), max(coalesce(rv.expressed_at, r.updated_at)),
   ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
 FROM claim_mentions cm
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
-JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id)
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id)
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
 WHERE cm.owner_id = $1 AND cm.role = 'place' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = '' AND er.state = 'active'
@@ -72,7 +72,7 @@ ORDER BY count(DISTINCT r.id) DESC, ev.name`, owner)
 	orgRows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, coalesce(rv.expressed_at, r.updated_at) AS ts
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -90,7 +90,7 @@ org_hits AS (
 )
 SELECT er.id::text, ev.name, count(DISTINCT h.claim_id), max(h.ts)
 FROM org_hits h
-JOIN memory_records er ON (er.owner_id, er.id) = ($1, h.entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, h.entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
 WHERE ev.entity_type = 'organization'
 GROUP BY er.id, ev.name

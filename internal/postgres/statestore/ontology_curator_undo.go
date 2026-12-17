@@ -208,7 +208,7 @@ ON CONFLICT DO NOTHING`,
 			for _, al := range snap.AddedAliases {
 				if _, err := tx.Exec(ctx, `
 DELETE FROM aliases WHERE owner_id = $1 AND entity_id = $2::uuid AND alias = $3
- AND entity_version=coalesce(nullif($4::int,0),(SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2::uuid))`,
+ AND entity_version=coalesce(nullif($4::int,0),(SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2::uuid))`,
 					owner, snap.KeptID, al, snap.KeptVersion); err != nil {
 					return err
 				}
@@ -266,7 +266,7 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id = $5
 			if snap.OldType != "" {
 				// Neither direction rewrites disambiguation, including source_id.
 				tag, err := tx.Exec(ctx, `UPDATE entity_versions ev SET entity_type=$3
- FROM memory_records r WHERE (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r WHERE (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
  AND ev.owner_id=$1 AND ev.entity_id=$2 AND ev.entity_type=$4 AND ($5::int=0 OR ev.version=$5)`, owner, srcID, snap.OldType, snap.NewType, snap.EntityVersion)
 				if err != nil {
 					return err

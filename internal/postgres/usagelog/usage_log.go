@@ -471,7 +471,7 @@ func ResolveCallRefsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, previewL
    END,''),$3),
    coalesce(ch.source_id,ep_member.source_id)::text,
    coalesce(ch.source_version,ep_member.source_version)
-   FROM memory_records r
+   FROM owner_memory_records r
    JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version) AND v.state='active'
    LEFT JOIN claim_revisions c ON r.kind='claim' AND (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
    LEFT JOIN source_versions sv ON r.kind='source' AND (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)

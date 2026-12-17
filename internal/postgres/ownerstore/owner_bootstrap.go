@@ -63,7 +63,7 @@ func (s *Owners) EnsureOwner(ctx context.Context, tx pgx.Tx, scope memory.Scope)
 
 func InitializeAgentMemoriesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, agent string) error {
 	_, err := tx.Exec(ctx, `INSERT INTO record_grants(owner_id,record_id,principal_id)
-        SELECT r.owner_id,r.id,$2 FROM memory_records r JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+        SELECT r.owner_id,r.id,$2 FROM owner_memory_records r JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
         WHERE r.owner_id=$1 AND r.state='active' AND claim_source_is_current($1,c.claim_id,c.version,now())
         AND EXISTS(SELECT 1 FROM record_grants g JOIN workspace_agents ag ON(ag.owner_id,ag.id)=(g.owner_id,g.principal_id)
             WHERE g.owner_id=r.owner_id AND g.record_id=r.id)

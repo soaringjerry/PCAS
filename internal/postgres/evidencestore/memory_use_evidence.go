@@ -26,7 +26,7 @@ func useEvidenceAnchorsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, cl
  FROM jsonb_to_recordset($2::jsonb) AS c(id uuid,version integer)
  CROSS JOIN LATERAL(
  SELECT e.source_id,e.source_version,coalesce((e.locator->>'start_rune')::int,0) AS start,coalesce((e.locator->>'end_rune')::int,0) AS finish
- FROM evidence e JOIN memory_records r ON(r.owner_id,r.id,r.version)=(e.owner_id,e.source_id,e.source_version)
+ FROM evidence e JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(e.owner_id,e.source_id,e.source_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(r.owner_id,r.id,r.version)
  WHERE e.owner_id=$1 AND e.target_id=c.id AND e.target_version=c.version AND r.state='active' AND rv.state='active' AND sc.conversation_key<>'' AND sc.branch<>'historical'

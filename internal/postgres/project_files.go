@@ -91,7 +91,7 @@ func (s *Store) UploadProjectFile(ctx context.Context, scope memory.Scope, item,
 			return err
 		}
 		var source, state string
-		err = tx.QueryRow(ctx, `SELECT f.source_id::text,r.state FROM project_files f JOIN memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND f.content_hash=$3`, string(scope.OwnerID), project, hash).Scan(&source, &state)
+		err = tx.QueryRow(ctx, `SELECT f.source_id::text,r.state FROM project_files f JOIN owner_memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND f.content_hash=$3`, string(scope.OwnerID), project, hash).Scan(&source, &state)
 		if err == nil {
 			if state != "active" {
 				return memory.ErrBlocked
@@ -124,7 +124,7 @@ func (s *Store) UploadProjectFile(ctx context.Context, scope memory.Scope, item,
 func projectFileTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, id string) (workspace.ProjectFile, error) {
 	out := workspace.ProjectFile{SourceID: id, Status: "stored"}
 	var at time.Time
-	err := tx.QueryRow(ctx, `SELECT f.project_id::text,v.title,v.media_type,f.size,f.created_at FROM project_files f JOIN memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE f.owner_id=$1 AND f.source_id=$2 AND r.state='active'`, string(scope.OwnerID), id).Scan(&out.ProjectID, &out.Name, &out.MediaType, &out.Size, &at)
+	err := tx.QueryRow(ctx, `SELECT f.project_id::text,v.title,v.media_type,f.size,f.created_at FROM project_files f JOIN owner_memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE f.owner_id=$1 AND f.source_id=$2 AND r.state='active'`, string(scope.OwnerID), id).Scan(&out.ProjectID, &out.Name, &out.MediaType, &out.Size, &at)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, memory.ErrNotFound
 	}
@@ -166,7 +166,7 @@ func (s *Store) ListProjectFiles(ctx context.Context, scope memory.Scope, item s
 		if err != nil {
 			return err
 		}
-		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(f.source_id::text) FROM project_files f JOIN memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND r.state='active' ORDER BY f.created_at DESC,f.source_id`, string(scope.OwnerID), project)
+		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(f.source_id::text) FROM project_files f JOIN owner_memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND r.state='active' ORDER BY f.created_at DESC,f.source_id`, string(scope.OwnerID), project)
 		if err != nil {
 			return err
 		}
@@ -200,7 +200,7 @@ func (s *Store) DeleteProjectFile(ctx context.Context, scope memory.Scope, item,
 			return err
 		}
 		var version int
-		err = tx.QueryRow(ctx, `SELECT r.version FROM project_files f JOIN memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND f.source_id=$3 AND r.state='active' FOR UPDATE OF r`, string(scope.OwnerID), project, source).Scan(&version)
+		err = tx.QueryRow(ctx, `SELECT r.version FROM project_files f JOIN owner_memory_records r ON(r.owner_id,r.id)=(f.owner_id,f.source_id) WHERE f.owner_id=$1 AND f.project_id=$2 AND f.source_id=$3 AND r.state='active' FOR UPDATE OF r`, string(scope.OwnerID), project, source).Scan(&version)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return memory.ErrNotFound
 		}

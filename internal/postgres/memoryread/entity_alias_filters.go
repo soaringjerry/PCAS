@@ -27,7 +27,7 @@ func resolveMemoryEntityFiltersTx(ctx context.Context, tx pgx.Tx, owner memory.I
 		return nil
 	}
 	var kind string
-	err := tx.QueryRow(ctx, `SELECT ev.entity_type FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active'`, string(owner), opts.Query.Group).Scan(&kind)
+	err := tx.QueryRow(ctx, `SELECT ev.entity_type FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active'`, string(owner), opts.Query.Group).Scan(&kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil
 	}

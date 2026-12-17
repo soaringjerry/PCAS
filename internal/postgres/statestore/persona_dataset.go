@@ -62,7 +62,7 @@ const personaBlockedClaimsSQL = `
 blocked AS MATERIALIZED (
  SELECT c.claim_id,c.version
  FROM claim_revisions c
- JOIN memory_records r ON (r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
+ JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
  WHERE c.owner_id=$1 AND (c.category=ANY($3::text[]) OR c.subject_id=ANY($4::uuid[])
  OR EXISTS (SELECT 1 FROM claim_mentions cm WHERE (cm.owner_id,cm.claim_id,cm.claim_version)=(c.owner_id,c.claim_id,c.version) AND cm.entity_id=ANY($4::uuid[]))
  OR EXISTS (SELECT 1 FROM evidence e JOIN sources src ON (src.owner_id,src.id)=(e.owner_id,e.source_id)
@@ -74,7 +74,7 @@ blocked AS MATERIALIZED (
 func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSensitivityFilter, q PersonaQuery, ds *persona.Dataset) error {
 	if q.IDs == nil {
 		err := tx.QueryRow(ctx, `SELECT coalesce((SELECT nullif(settings->>'timezone','') FROM workspace_owners WHERE owner_id=$1),'UTC'),
- coalesce((SELECT model FROM embeddings WHERE owner_id=$1 GROUP BY model ORDER BY count(*) DESC, model LIMIT 1),'')`, string(owner)).Scan(&ds.Timezone, &ds.ActiveEmbeddingModel)
+ coalesce((SELECT model FROM embeddings e JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.record_id) WHERE e.owner_id=$1 GROUP BY model ORDER BY count(*) DESC, model LIMIT 1),'')`, string(owner)).Scan(&ds.Timezone, &ds.ActiveEmbeddingModel)
 		if err != nil {
 			return err
 		}
@@ -97,7 +97,7 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 	selection := `WITH ` + blocked + `,
  candidates AS (
  SELECT r.id,r.version,r.kind,s.connector,r.id AS sid,r.version AS sv,coalesce(rv.expressed_at,rv.recorded_at) AS ts, ''::text AS facet
- FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.kind='source' AND r.state='active' AND rv.state='active'
  AND ($5::uuid[] IS NULL OR r.id=ANY($5)) AND ($6::text='' OR s.connector=$6)
@@ -110,12 +110,12 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
  SELECT r.id,r.version,r.kind,coalesce(src.connector,'memory'),src.source_id,src.source_version,coalesce(rv.expressed_at,rv.recorded_at),
  CASE WHEN cr.acquisition='direct' AND cr.memory_layer='semantic'
  AND cr.category IN ('identity','opinion','taste','goal','other_person','progress') THEN cr.category ELSE '' END
- FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions cr ON (cr.owner_id,cr.claim_id,cr.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN LATERAL (SELECT e.source_id,e.source_version,s.connector FROM evidence e
  JOIN sources s ON (s.owner_id,s.id)=(e.owner_id,e.source_id)
- JOIN memory_records sr ON (sr.owner_id,sr.id,sr.version)=(e.owner_id,e.source_id,e.source_version) AND sr.state='active'
+ JOIN owner_memory_records sr ON (sr.owner_id,sr.id,sr.version)=(e.owner_id,e.source_id,e.source_version) AND sr.state='active'
  WHERE (e.owner_id,e.target_id,e.target_version)=(r.owner_id,r.id,r.version) AND e.stance='supports' ORDER BY e.id LIMIT 1) src ON true
  WHERE $6='' AND r.owner_id=$1 AND r.kind='claim' AND r.state='active' AND rv.state='active' AND cl.retired=''
  AND (rv.valid_from IS NULL OR rv.valid_from<=now()) AND (rv.valid_to IS NULL OR rv.valid_to>now())
@@ -161,7 +161,7 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
  coalesce((SELECT jsonb_agg(jsonb_build_object('ID',er.id,'Name',ev.name,'Kind',ev.entity_type) ORDER BY er.id)
  FROM (SELECT c.subject_id AS id UNION SELECT cm.entity_id FROM claim_mentions cm
  WHERE (cm.owner_id,cm.claim_id,cm.claim_version)=($1,r.id,r.version)) tags
- JOIN memory_records er ON (er.owner_id,er.id)=($1,tags.id) AND er.state='active'
+ JOIN owner_memory_records er ON (er.owner_id,er.id)=($1,tags.id) AND er.state='active'
  JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)), '[]'::jsonb)
  FROM selected r
  LEFT JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=($1,r.id,r.version)
@@ -220,7 +220,7 @@ func personaActivityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphS
 	}
 	rows, err = tx.Query(ctx, `SELECT coalesce(v.name,m.payload->>'placeName',m.payload->>'label',''),
  coalesce(m.payload->>'category',''),m.occurred_at,floor(extract(epoch from m.ended_at-m.occurred_at)/60)::int
- FROM memory_signals m LEFT JOIN memory_records r ON (r.owner_id,r.id)=(m.owner_id,m.place_id) AND r.state='active'
+ FROM memory_signals m LEFT JOIN owner_memory_records r ON (r.owner_id,r.id)=(m.owner_id,m.place_id) AND r.state='active'
  LEFT JOIN entity_versions v ON (v.owner_id,v.entity_id,v.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN sources s ON (s.owner_id,s.id)=(m.owner_id,m.source_id)
  WHERE m.owner_id=$1 AND m.kind='location' AND m.ended_at>m.occurred_at

@@ -84,7 +84,7 @@ func (u undoUnit) RestoreDeadlineCompletion(ctx context.Context, c command.Chang
 
 func (u undoUnit) AttachmentCurrent(ctx context.Context, ref memory.Ref) (bool, error) {
 	var active bool
-	err := u.tx.QueryRow(ctx, "SELECT r.state='active' AND r.version=$3 AND v.blob_key IS NOT NULL FROM memory_records r JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=$2 FOR UPDATE OF r", u.owner(), string(ref.ID), ref.Version).Scan(&active)
+	err := u.tx.QueryRow(ctx, "SELECT r.state='active' AND r.version=$3 AND v.blob_key IS NOT NULL FROM owner_memory_records r JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=$2 FOR UPDATE OF r", u.owner(), string(ref.ID), ref.Version).Scan(&active)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}

@@ -187,7 +187,7 @@ func TestMemoryRestoreAppendsRecordAndReinstatesRetirement(t *testing.T) {
 	entity, claim := string(memory.NewID()), string(memory.NewID())
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		for _, stmt := range []string{
-			`INSERT INTO memory_records(owner_id,id,kind,version) VALUES(@owner,@entity,'entity',1),(@owner,@claim,'claim',1)`,
+			`INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',@owner,@entity,'entity',1),('owner',@owner,@claim,'claim',1)`,
 			`INSERT INTO record_versions(owner_id,record_id,version) VALUES(@owner,@entity,1),(@owner,@claim,1)`,
 			`INSERT INTO entities(owner_id,id) VALUES(@owner,@entity)`,
 			`INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES(@owner,@entity,1,'topic','original')`,

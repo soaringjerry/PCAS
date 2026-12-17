@@ -182,7 +182,7 @@ func (s *Intake) ReadAttachmentWith(ctx context.Context, scope memory.Scope, ref
 		QueryRow(context.Context, string, ...any) pgx.Row
 	}) error {
 		return q.QueryRow(ctx, `SELECT v.body,v.representation FROM source_versions v
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE v.owner_id=$1 AND v.derived_from_id=$2 AND v.derived_from_version=$3 AND r.state='active' AND rv.state='active'
  ORDER BY v.version DESC LIMIT 1`, string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&parsed.Text, &parsed.Representation)
@@ -203,7 +203,7 @@ func (s *Intake) ReadAttachmentWith(ctx context.Context, scope memory.Scope, ref
 		}
 		// Deletion during the external call must not resurrect derived material.
 		var active bool
-		if err := tx.QueryRow(ctx, "SELECT state='active' AND version=$3 FROM memory_records WHERE owner_id=$1 AND id=$2 FOR SHARE", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
+		if err := tx.QueryRow(ctx, "SELECT state='active' AND version=$3 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 FOR SHARE", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&active); errors.Is(err, pgx.ErrNoRows) {
 			return memory.ErrNotFound
 		} else if err != nil {
 			return err

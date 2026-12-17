@@ -112,13 +112,13 @@ func execCrossTypeMergeTx(ctx context.Context, tx pgx.Tx, owner, mergedID, keptI
 	var mergedVer, keptVer int
 	var keptType string
 	if err := tx.QueryRow(ctx, `
-SELECT r.version FROM memory_records r
+SELECT r.version FROM owner_memory_records r
 WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
   AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = r.owner_id AND m.merged_id = r.id AND m.undone_at IS NULL)`, owner, mergedID).Scan(&mergedVer); err != nil {
 		return snap, memory.ErrNotFound
 	}
 	if err := tx.QueryRow(ctx, `
-SELECT r.version, ev.entity_type FROM memory_records r
+SELECT r.version, ev.entity_type FROM owner_memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
   AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = r.owner_id AND m.merged_id = r.id AND m.undone_at IS NULL)`, owner, keptID).Scan(&keptVer, &keptType); err != nil {
@@ -130,7 +130,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 	snap.KeptVersion = keptVer
 	// Capture exactly the revisions moved, including historical revisions.
 	sRows, err := tx.Query(ctx, `UPDATE claim_revisions SET subject_id=$3
- WHERE owner_id=$1 AND subject_id=$2 RETURNING claim_id::text,version`, owner, mergedID, keptID)
+ WHERE owner_id=$1 AND subject_id=$2 AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1) RETURNING claim_id::text,version`, owner, mergedID, keptID)
 	if err != nil {
 		return snap, err
 	}
@@ -141,7 +141,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 
 	// The statement snapshot sees the target roles before the insert.
 	mRows, err := tx.Query(ctx, `WITH moved AS (
- DELETE FROM claim_mentions WHERE owner_id=$1 AND entity_id=$2
+ DELETE FROM claim_mentions WHERE owner_id=$1 AND entity_id=$2 AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1)
  RETURNING owner_id,claim_id,claim_version,role
 ), added AS (
  INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role)
@@ -209,7 +209,7 @@ func execSplitBySourceTx(ctx context.Context, tx pgx.Tx, owner, srcID string, ta
 		}
 		var targetType string
 		if err := tx.QueryRow(ctx, `
-SELECT ev.entity_type FROM memory_records r
+SELECT ev.entity_type FROM owner_memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, t.TargetEntityID).Scan(&targetType); err != nil {
 			continue
@@ -223,7 +223,7 @@ SELECT m.claim_id::text, m.claim_version, m.role,
     WHERE (k.owner_id, k.claim_id, k.claim_version) = (m.owner_id, m.claim_id, m.claim_version)
       AND k.entity_id = $4::uuid AND k.role = $5
   )
-FROM claim_mentions m
+FROM claim_mentions m JOIN owner_claims c ON (c.owner_id,c.id)=(m.owner_id,m.claim_id)
 WHERE m.owner_id = $1 AND m.entity_id = $2::uuid AND m.claim_id = ANY($3::uuid[])`,
 			owner, srcID, t.ClaimIDs, t.TargetEntityID, targetRole)
 		if err != nil {
@@ -260,7 +260,7 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND claim_version = $3 AND entity_id
 
 		// Also migrate subject_id on claim_revisions when this claim's subject is srcID.
 		subRows, err := tx.Query(ctx, `
-SELECT claim_id::text, version FROM claim_revisions
+SELECT claim_id::text, version FROM owner_claim_revisions
 WHERE owner_id = $1 AND subject_id = $2::uuid AND claim_id = ANY($3::uuid[])`,
 			owner, srcID, t.ClaimIDs)
 		if err != nil {
@@ -297,7 +297,7 @@ WHERE owner_id = $1 AND claim_id = $2::uuid AND version = $4 AND subject_id = $5
 	_ = tx.QueryRow(ctx, `
 SELECT count(DISTINCT cm.claim_id)
 FROM claim_mentions cm
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
 WHERE cm.owner_id = $1 AND cm.entity_id = $2::uuid AND r.state = 'active'`, owner, srcID).Scan(&remaining)
 	if remaining <= 3 || float64(len(snap.SplitMoves)) >= float64(remaining)*2.0 {
 		prev := getEntityHiddenTx(ctx, tx, owner, srcID)
@@ -319,7 +319,7 @@ func execRetypeTx(ctx context.Context, tx pgx.Tx, owner, entityID, newType strin
 	}
 	// Keep the original source disambiguation on the entity in both directions.
 	err := tx.QueryRow(ctx, `
-SELECT ev.entity_type,ev.version FROM memory_records r
+SELECT ev.entity_type,ev.version FROM owner_memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
@@ -334,7 +334,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 		return snap, memory.ErrInvalid
 	}
 
-	mRows, err := tx.Query(ctx, `SELECT claim_id::text, claim_version, role FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid`, owner, entityID)
+	mRows, err := tx.Query(ctx, `SELECT claim_id::text, claim_version, role FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1)`, owner, entityID)
 	if err != nil {
 		return snap, err
 	}
@@ -353,7 +353,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 
 	if _, err := tx.Exec(ctx, `
 UPDATE entity_versions ev SET entity_type = $3
-FROM memory_records r
+FROM owner_memory_records r
 WHERE (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
   AND ev.owner_id = $1 AND ev.entity_id = $2::uuid`, owner, entityID, newType); err != nil {
 		return snap, err
@@ -366,7 +366,7 @@ func getEntityHiddenTx(ctx context.Context, tx pgx.Tx, owner, entityID string) b
 	var raw string
 	_ = tx.QueryRow(ctx, `
 SELECT coalesce(ev.disambiguation->>'hidden_in_graph', 'false')
-FROM memory_records r
+FROM owner_memory_records r
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'`, owner, entityID).Scan(&raw)
 	return raw == "true"
@@ -376,7 +376,7 @@ func setEntityHiddenTx(ctx context.Context, tx pgx.Tx, owner, entityID string, h
 	_, err := tx.Exec(ctx, `
 UPDATE entity_versions ev
 SET disambiguation = ev.disambiguation || jsonb_build_object('hidden_in_graph', $3::boolean)
-FROM memory_records r
+FROM owner_memory_records r
 WHERE (ev.owner_id, ev.entity_id, ev.version) = (r.owner_id, r.id, r.version)
   AND ev.owner_id = $1 AND ev.entity_id = $2::uuid`, owner, entityID, hidden)
 	return err

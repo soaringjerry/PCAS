@@ -356,7 +356,7 @@ func TestPostgresVersionMustExistAtCommit(t *testing.T) {
 	ctx := context.Background()
 	scope := owner()
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		_, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'claim',1)", string(scope.OwnerID), string(memory.NewID()))
+		_, err := tx.Exec(ctx, "INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,'claim',1)", string(scope.OwnerID), string(memory.NewID()))
 		return err
 	})
 	if err == nil {

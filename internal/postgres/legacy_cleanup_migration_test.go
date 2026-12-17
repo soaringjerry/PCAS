@@ -240,6 +240,7 @@ func b1LegacyDatabase(t *testing.T) (*Store, map[string]string) {
 			t.Fatal(err)
 		}
 	}
+	finish := legacyMemoryFixture(t, s)
 	scope := owner()
 	f := b1Model(t, s, `{"reply":"迁移前秘书回执","actions":[{"op":"create_task","title":"迁移前事项"}]}`)
 	b1Trip(t, s, scope)
@@ -259,6 +260,7 @@ func b1LegacyDatabase(t *testing.T) (*Store, map[string]string) {
 	if _, err := s.Pool.Exec(ctx, "INSERT INTO source_scope_revisions(owner_id,source_id,revision) VALUES($1,$2,1)", string(scope.OwnerID), string(src.ID)); err != nil {
 		t.Fatal(err)
 	}
+	finish()
 	return s, b1DatabaseRows(t, s, true)
 }
 func TestPhase2B1_G1_FreshDatabaseMigratesWithoutLegacyObjects(t *testing.T) {

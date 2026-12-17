@@ -64,7 +64,7 @@ func (s *State) knowledgeNodeTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		query = `
 SELECT DISTINCT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
 FROM claim_mentions cm
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -76,7 +76,7 @@ ORDER BY r.updated_at DESC, r.id::text`
 	case strings.HasPrefix(key, "self:"):
 		query = `
 SELECT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
-FROM memory_records r
+FROM owner_memory_records r
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -98,7 +98,7 @@ WITH hits AS (
 )
 SELECT r.id::text, c.memory_layer, c.category, coalesce(rv.expressed_at, r.updated_at), r.updated_at
 FROM hits h
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = ($1, h.claim_id, h.claim_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = ($1, h.claim_id, h.claim_version)
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -176,13 +176,26 @@ ORDER BY r.updated_at DESC, r.id::text`
 		err := tx.QueryRow(ctx, `
 SELECT ev.entity_type, ev.name, coalesce(ev.disambiguation->>'work_item_id', ''),
   ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
 WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&etype, &ename, &workItemID, &lat, &lng, &rad, &addr)
 		if err == pgx.ErrNoRows {
 			return out, memory.ErrNotFound
 		}
+		if err != nil {
+			return out, err
+		}
+		// Terminal notes never enter claimIDs, node counts, or related-node queries.
+		out.SelfNotes, err = kernel.QueryDocuments[workspace.SelfNoteRef](ctx, tx, `
+SELECT jsonb_build_object('id',r.id,'kind',c.scope->>'self_kind','text',c.value,'createdAt',r.created_at)
+FROM self_memory_records r
+JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
+JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+WHERE r.owner_id=$1 AND r.state='active' AND rv.state='active' AND cl.retired=''
+AND EXISTS (SELECT 1 FROM claim_mentions m WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version) AND m.entity_id=$2)
+ORDER BY r.created_at DESC,r.id LIMIT $3`, owner, eid, limit)
 		if err != nil {
 			return out, err
 		}
@@ -215,7 +228,7 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&etype, &ename, &
 		// Aliases.
 		alRows, err := tx.Query(ctx, `
 SELECT a.alias FROM aliases a
-JOIN memory_records er ON (er.owner_id, er.id, er.version) = (a.owner_id, a.entity_id, a.entity_version)
+JOIN owner_memory_records er ON (er.owner_id, er.id, er.version) = (a.owner_id, a.entity_id, a.entity_version)
 WHERE a.owner_id = $1 AND a.entity_id = $2::uuid ORDER BY a.alias LIMIT 8`, owner, eid)
 		if err == nil {
 			for alRows.Next() {
@@ -265,7 +278,7 @@ WHERE a.owner_id = $1 AND a.entity_id = $2::uuid ORDER BY a.alias LIMIT 8`, owne
 	relRows, err := tx.Query(ctx, `
 WITH base AS (
   SELECT r.id AS claim_id, r.version AS claim_version
-  FROM memory_records r
+  FROM owner_memory_records r
   WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[]) AND r.state = 'active'
 ),
 entity_links AS (
@@ -281,7 +294,7 @@ entity_links AS (
 SELECT key, kind, name, shared FROM (
   SELECT 'entity:' || er.id::text AS key, ev.entity_type AS kind, ev.name, count(DISTINCT el.claim_id) AS shared
   FROM entity_links el
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE ev.entity_type IN ('project', 'organization', 'topic', 'area', 'person')
     AND ('entity:' || er.id::text) <> $3
@@ -289,7 +302,7 @@ SELECT key, kind, name, shared FROM (
   UNION ALL
   SELECT 'place:' || er.id::text AS key, 'place' AS kind, ev.name, count(DISTINCT el.claim_id) AS shared
   FROM entity_links el
-  JOIN memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, el.entity_id) AND er.state = 'active'
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE el.role = 'place'
     AND ('place:' || er.id::text) <> $3

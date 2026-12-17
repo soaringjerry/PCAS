@@ -273,7 +273,7 @@ TestP2QueriesAreByteIdentical 13
 TestP2RandomVisibilityAndSourceSequence 18
 TestP2RecallTemporalAndVectorBytes 2
 TestP2SourceDependentArtifactsAreByteIdentical 10
-TestP2TurnSpeed 1
+TestTurnSpeed 1
 TestP3ComparePromptLive 1
 TestP3DurationSummaryExactAndHistoricalNull 1
 TestP3ExecutionTimingRecordsSecretaryAndDeputy 3

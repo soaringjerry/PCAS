@@ -289,14 +289,27 @@ func (s *Workspace) Export(ctx context.Context, scope memory.Scope, training, co
 				return err
 			}
 			sources, err := kernel.QueryDocuments[json.RawMessage](ctx, tx, `SELECT jsonb_build_object('id',s.id,'connector',s.connector,'external_id',s.external_id,'version',v.version,'external_version',v.external_version,'title',v.title,'text',v.body,'media_type',v.media_type,'expressed_at',rv.expressed_at,'recorded_at',rv.recorded_at)
-			FROM sources s JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) WHERE s.owner_id=$1 ORDER BY s.id,v.version`, string(scope.OwnerID))
+			FROM owner_sources s JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) WHERE s.owner_id=$1 ORDER BY s.id,v.version`, string(scope.OwnerID))
 			if err != nil {
 				return err
 			}
 			canonical := map[string][]json.RawMessage{}
 			// Names are a fixed server allowlist, never caller-supplied SQL.
 			for _, table := range []string{"memory_records", "record_versions", "sources", "source_versions", "entities", "entity_versions", "aliases", "episodes", "episode_members", "claims", "claim_revisions", "evidence", "relations", "activity", "record_grants", "claim_source_keys", "claim_key_redirects", "claim_reimport_blocks", "reimport_blocks", "record_reimport_blocks", "source_contexts", "episode_keys", "archive_entries", "claim_mentions", "source_extractions", "import_batches", "model_usage", "execution_timings"} {
-				rows, err := kernel.QueryDocuments[json.RawMessage](ctx, tx, "SELECT to_jsonb(t) FROM "+table+" t WHERE owner_id=$1", string(scope.OwnerID))
+				from := table + " t"
+				switch table {
+				case "memory_records":
+					from = "owner_memory_records t"
+				case "claims", "sources", "relations":
+					from += " JOIN owner_memory_records r USING(owner_id,id)"
+				case "record_versions", "activity", "record_grants":
+					from += " JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.record_id)"
+				case "claim_revisions", "claim_mentions", "claim_source_keys", "claim_key_redirects":
+					from += " JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.claim_id)"
+				case "evidence":
+					from += " JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.target_id)"
+				}
+				rows, err := kernel.QueryDocuments[json.RawMessage](ctx, tx, "SELECT to_jsonb(t) FROM "+from+" WHERE t.owner_id=$1", string(scope.OwnerID))
 				if err != nil {
 					return err
 				}
@@ -383,7 +396,7 @@ func ActivityTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, timezone str
 	}
 	rows, err := tx.Query(ctx, `WITH finished AS (
 		SELECT j.record_id,j.record_version,max(j.updated_at) AS at FROM memory_jobs j
-		JOIN memory_records r ON (r.owner_id,r.id,r.version)=(j.owner_id,j.record_id,j.record_version) AND r.state='active'
+		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(j.owner_id,j.record_id,j.record_version) AND r.state='active'
 		WHERE j.owner_id=$1 AND j.stage LIKE 'source.%'
 		GROUP BY j.record_id,j.record_version
 		HAVING bool_and(j.state='done') AND max(j.updated_at)>=now()-interval '2 days')

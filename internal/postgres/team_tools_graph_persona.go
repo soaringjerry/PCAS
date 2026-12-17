@@ -57,7 +57,7 @@ func (t teamToolsStore) filterGraphEdgesForAgent(ctx context.Context, access sta
 			return err
 		}
 		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(g.record_id::text) FROM record_grants g
- JOIN memory_records r ON (r.owner_id,r.id)=(g.owner_id,g.record_id)
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(g.owner_id,g.record_id)
  WHERE g.owner_id=$1 AND g.principal_id=$2 AND g.record_id=ANY($3::uuid[]) AND r.kind='entity' AND r.state='active'
  AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=g.owner_id AND ex.thing_id=$4 AND ex.memory_id=g.record_id)`, string(access.Scope.OwnerID), access.Agent.ID, manual, access.Thing)
 		if err != nil {
@@ -112,7 +112,7 @@ func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.
 	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
   AND (cardinality($4::uuid[]) = 0 OR NOT (er.id = ANY($4::uuid[])))

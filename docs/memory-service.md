@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`080_object_version_history_and_conflicts.sql`](../internal/postgres/migrations/080_object_version_history_and_conflicts.sql).
+The latest migration is [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`080`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`081`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -150,6 +150,10 @@ Connector tokens can write only to their connector.
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day (or one DST-safe elapsed hour `?hour=N`) of owner activity, per-hour `hourly` rollups, cost, reasons, and explicit gaps. |
+| `GET/POST /v1/workspace/self/memories` | Search or create [assistant memories](#assistant-memory). |
+| `GET/PUT /v1/workspace/self/state` | Read or replace the mood and concerns card. |
+| `GET/PUT /v1/workspace/self/settings` | Read or replace assistant memory settings. |
+| `POST /v1/workspace/self/reset` | Withdraw assistant memories and reset the card. |
 | `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
 | `GET`, `PUT /v1/models/decision` | Read or replace the owner's [JEV settings](#openrouter-decisions). Responses omit credentials. |
 | `POST /v1/models/transcription/test` | Test the selected transcription provider with 0.5 seconds of synthetic silence. Only the owner can run this test. |
@@ -206,11 +210,36 @@ Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
 
+### Assistant memory
+
+Only the owner can use the `/v1/workspace/self` routes.
+Each record has an immutable `memory_origin`. Owner queries include `owner` and `external` records.
+The assistant stores its own notes as `system_self` claims. An entity dossier lists matching notes in
+`selfNotes`. These notes do not contribute to owner recall, handovers, persona analysis or graph paths.
+
+To create a note, send `text` and a `kind` of `shared_experience`, `feedback_taste`, `independent_view`,
+`dream_journal` or `curiosity_note`. Optional `entityIds` link active entities in this workspace.
+Use `worldlineProjectId` to associate a note with a project.
+Search returns `items` and accepts `q`, `kind`, `entityId`, `projectId`, an inclusive RFC 3339 `since`
+and `limit` (default 50, maximum 500). Storage also accepts a query embedding for similarity search.
+
+The state card contains `mood`, `concerns`, `activeOpinions` and `recentSpark`.
+Each concern or opinion has a `text` field. The first write in each six-hour period freezes
+`bucketSummary` until the next period. Periods start at 00, 06, 12 and 18 in the owner's local time.
+Settings default to a disabled mood tail, dreams enabled at 03 local time, curiosity disabled,
+a daily curiosity budget of $0.05, two runs per day and the `default-minimal` skin.
+
+Send `{"mode":"all"}` to withdraw every active assistant record and clear the card.
+With `{"mode":"since","since":"2026-01-01T00:00:00Z"}`, the service withdraws records created
+at or after that instant and restores the last card version saved strictly before it.
+The response gives the `withdrawn` count and `restoredVersion`. A zero version indicates a blank card.
+Both modes preserve owner and external records and retain the card history.
+
 ### Object history
 
 Only the owner can read, compare, restore or resolve a version.
 Use the item, entity or claim UUID for `work_item`, `entity` or `claim`.
-Use the project UUID for `project_handover` and the owner UUID or `self` for `global_handover`.
+Use the project UUID for `project_handover` and the owner UUID or `self` for `global_handover` or `self_state`.
 The owner can open `历史版本` from an item, the handover, a statement or a graph entity.
 Projects provide a separate handover history.
 

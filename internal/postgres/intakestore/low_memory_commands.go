@@ -16,7 +16,7 @@ func SaveCandidate(ctx context.Context, tx pgx.Tx, scope memory.Scope, v workspa
 
 func ActiveClaim(ctx context.Context, tx pgx.Tx, scope memory.Scope, id string) error {
 	var exists bool
-	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM memory_records WHERE owner_id=$1 AND id=$2 AND kind='claim' AND state='active')", string(scope.OwnerID), id).Scan(&exists)
+	err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND kind='claim' AND state='active')", string(scope.OwnerID), id).Scan(&exists)
 	if err != nil {
 		return err
 	}

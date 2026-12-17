@@ -129,9 +129,9 @@ func (s *Workspace) projectHandoverInputTx(ctx context.Context, tx pgx.Tx, scope
 			out.Parts = append(out.Parts, projectInputPart{Evidence: workspace.ProjectEvidence{Kind: "run", ID: run.ID}, Content: map[string]any{"output": run.Output, "adopted": run.Adopted, "createdAt": run.CreatedAt, "finishedAt": run.FinishedAt}})
 		}
 	}
-	ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(r.id::text) FROM memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id) JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+	ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(r.id::text) FROM owner_memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id) JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.state='active' AND cl.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now()) AND (
- c.scope->>'project_id'=$2 OR EXISTS(SELECT 1 FROM status_current_members m JOIN entity_versions ev ON ev.owner_id=m.owner_id AND 'entity:'||ev.entity_id::text=m.key JOIN memory_records er ON(er.owner_id,er.id,er.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE m.owner_id=r.owner_id AND m.claim_id=r.id AND ev.disambiguation->>'work_item_id'=$2)) ORDER BY r.id`, string(scope.OwnerID), id)
+ c.scope->>'project_id'=$2 OR EXISTS(SELECT 1 FROM status_current_members m JOIN entity_versions ev ON ev.owner_id=m.owner_id AND 'entity:'||ev.entity_id::text=m.key JOIN owner_memory_records er ON(er.owner_id,er.id,er.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE m.owner_id=r.owner_id AND m.claim_id=r.id AND ev.disambiguation->>'work_item_id'=$2)) ORDER BY r.id`, string(scope.OwnerID), id)
 	if err != nil {
 		return out, nil, err
 	}
@@ -290,7 +290,7 @@ func currentProjectEvidenceTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 					query = `SELECT 1 FROM agent_runs r JOIN work_items w ON(w.owner_id,w.id)=(r.owner_id,r.thing_id) WHERE r.owner_id=$1 AND r.id=$2 AND r.status='done' AND (w.id=$3 OR w.project_id=$3) FOR SHARE OF r,w`
 					args = append(args, input.Project.ID)
 				case "memory":
-					query = `SELECT 1 FROM memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3 AND r.state='active' AND cl.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now()) FOR SHARE OF r,cl`
+					query = `SELECT 1 FROM owner_memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3 AND r.state='active' AND cl.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now()) FOR SHARE OF r,cl`
 					args = append(args, ref.Version)
 				default:
 					continue

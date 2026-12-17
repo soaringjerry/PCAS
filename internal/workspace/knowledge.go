@@ -156,6 +156,7 @@ type KnowledgeMemoryItem struct {
 }
 
 type KnowledgeNodeDossier struct {
+	SelfNotes         []SelfNoteRef            `json:"selfNotes,omitempty"`
 	Node              KnowledgeTreeEntry       `json:"node"`
 	Parent            *KnowledgeRelationEdge   `json:"parent,omitempty"`
 	Children          []KnowledgeRelationEdge  `json:"children,omitempty"`

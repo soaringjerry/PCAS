@@ -35,7 +35,7 @@ const topicMembersCTE = `WITH ids AS(
  SELECT cm.claim_id,cm.claim_version FROM claim_mentions cm WHERE cm.owner_id=$1 AND cm.entity_id=$2::uuid
  UNION SELECT c.claim_id,c.version FROM claim_revisions c WHERE c.owner_id=$1 AND c.subject_id=$2::uuid),
  m AS(SELECT r.owner_id,r.id AS claim_id,r.version AS claim_version FROM ids i
- JOIN memory_records r ON r.owner_id=$1 AND(r.id,r.version)=(i.claim_id,i.claim_version) AND r.state='active'
+ JOIN owner_memory_records r ON r.owner_id=$1 AND(r.id,r.version)=(i.claim_id,i.claim_version) AND r.state='active'
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id) AND cl.retired=''
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version) AND rv.state='active'
  WHERE claim_source_is_current(r.owner_id,r.id,r.version,now()))`
@@ -72,7 +72,7 @@ func topicProjectInputTx(ctx context.Context, tx pgx.Tx, owner memory.ID, topic 
 
 func topicProjectInputSharedTx(ctx context.Context, tx pgx.Tx, owner memory.ID, topic string, shared *topicProjectShared) (topicProjectInput, []memory.Ref, error) {
 	out := topicProjectInput{Key: "entity:" + topic, Memories: []map[string]any{}, Projects: []topicProjectSummary{}}
-	err := tx.QueryRow(ctx, `SELECT ev.name,ev.entity_type,r.version FROM memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND ev.entity_type IN('topic','project') AND coalesce(ev.disambiguation->>'work_item_id','')=''`, string(owner), topic).Scan(&out.Topic, &out.Kind, &out.Version)
+	err := tx.QueryRow(ctx, `SELECT ev.name,ev.entity_type,r.version FROM owner_memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND ev.entity_type IN('topic','project') AND coalesce(ev.disambiguation->>'work_item_id','')=''`, string(owner), topic).Scan(&out.Topic, &out.Kind, &out.Version)
 	if err != nil {
 		return out, nil, err
 	}
@@ -194,7 +194,7 @@ type topicScheduleUnit struct {
 // topicproject.Eligible is checked again on each topic's own input.
 func (u *topicScheduleUnit) Topics(ctx context.Context) ([]string, error) {
 	return kernel.QueryDocuments[string](ctx, u.tx, `WITH eligible AS MATERIALIZED(SELECT m.key FROM status_current_members m JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version) WHERE m.owner_id=$1 AND m.kind IN('topic','project') GROUP BY m.key HAVING count(*)>=$2 AND (bool_or(m.kind='project') OR bool_or(c.category='goal') AND bool_or(EXISTS(SELECT 1 FROM deadlines d WHERE(d.owner_id,d.claim_id,d.claim_version)=(m.owner_id,m.claim_id,m.claim_version) AND NOT(coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text)))))
- SELECT to_jsonb(r.id::text) FROM eligible g JOIN memory_records r ON r.owner_id=$1 AND 'entity:'||r.id::text=g.key JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.state='active' AND ev.entity_type IN('topic','project') AND coalesce(ev.disambiguation->>'work_item_id','')='' ORDER BY r.id`, string(u.owner), topicproject.Minimum)
+ SELECT to_jsonb(r.id::text) FROM eligible g JOIN owner_memory_records r ON r.owner_id=$1 AND 'entity:'||r.id::text=g.key JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.state='active' AND ev.entity_type IN('topic','project') AND coalesce(ev.disambiguation->>'work_item_id','')='' ORDER BY r.id`, string(u.owner), topicproject.Minimum)
 }
 
 func (u *topicScheduleUnit) Input(ctx context.Context, topic string) (topicproject.Input, bool, error) {
@@ -366,14 +366,14 @@ func (s *Workspace) UndoTopicProjectTx(ctx context.Context, tx pgx.Tx, scope mem
 		return true, workspace.ErrExpired
 	}
 	var linked string
-	err = tx.QueryRow(ctx, `SELECT coalesce(ev.disambiguation->>'work_item_id','') FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE r.owner_id=$1 AND r.id=$2`, string(scope.OwnerID), topic).Scan(&linked)
+	err = tx.QueryRow(ctx, `SELECT coalesce(ev.disambiguation->>'work_item_id','') FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE r.owner_id=$1 AND r.id=$2`, string(scope.OwnerID), topic).Scan(&linked)
 	if err != nil {
 		return true, err
 	}
 	if linked != project {
 		return true, workspace.ErrChangedSince
 	}
-	if _, err = tx.Exec(ctx, `UPDATE entity_versions ev SET disambiguation=disambiguation-'work_item_id' FROM memory_records r WHERE (r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) AND r.owner_id=$1 AND r.id=$2`, string(scope.OwnerID), topic); err != nil {
+	if _, err = tx.Exec(ctx, `UPDATE entity_versions ev SET disambiguation=disambiguation-'work_item_id' FROM owner_memory_records r WHERE (r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) AND r.owner_id=$1 AND r.id=$2`, string(scope.OwnerID), topic); err != nil {
 		return true, err
 	}
 	if created {

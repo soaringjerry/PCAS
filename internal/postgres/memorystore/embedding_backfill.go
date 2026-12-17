@@ -25,7 +25,7 @@ func (s *Memory) QueueEmbeddingBackfill(ctx context.Context, scope memory.Scope)
 	stage := fmt.Sprintf("memory.embed:%x", sha256.Sum256([]byte(model)))
 	tag, err := s.Pool.Exec(ctx, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage)
 		SELECT gen_random_uuid(),r.owner_id,r.id,r.version,$2
-		FROM memory_records r JOIN memory_text t ON (t.owner_id,t.id,t.version)=(r.owner_id,r.id,r.version)
+		FROM owner_memory_records r JOIN owner_memory_text t ON (t.owner_id,t.id,t.version)=(r.owner_id,r.id,r.version)
 		WHERE r.owner_id=$1 AND r.state='active' AND (
 		 (r.kind='claim' AND NOT EXISTS(SELECT 1 FROM embeddings e WHERE (e.owner_id,e.record_id,e.record_version)=(r.owner_id,r.id,r.version) AND e.model=$3))
 		 OR (r.kind='source' AND EXISTS(SELECT 1 FROM chunks c WHERE (c.owner_id,c.source_id,c.source_version)=(r.owner_id,r.id,r.version)

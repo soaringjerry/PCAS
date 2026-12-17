@@ -46,7 +46,7 @@ func entityComparisonSamplesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
  FROM (SELECT owner_id,claim_id,version,subject_id AS entity_id FROM claim_revisions WHERE owner_id=$1 AND subject_id IS NOT NULL
  UNION SELECT owner_id,claim_id,claim_version,entity_id FROM claim_mentions WHERE owner_id=$1) x
  JOIN claims cl ON(cl.owner_id,cl.id)=(x.owner_id,x.claim_id)
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(x.owner_id,x.claim_id,x.version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(x.owner_id,x.claim_id,x.version)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE cl.retired='' AND r.state='active' AND rv.state='active' AND ($2::uuid[] IS NULL OR x.entity_id=ANY($2::uuid[]))
@@ -280,7 +280,7 @@ func (u entityCompareUnit) EvidenceCurrent() (bool, error) {
 			continue
 		}
 		var live bool
-		if err := u.tx.QueryRow(u.ctx, "SELECT EXISTS(SELECT 1 FROM memory_records r JOIN claims c ON(c.owner_id,c.id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3 AND r.state='active' AND c.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now()))", u.owner(), string(ref.ID), ref.Version).Scan(&live); err != nil {
+		if err := u.tx.QueryRow(u.ctx, "SELECT EXISTS(SELECT 1 FROM owner_memory_records r JOIN claims c ON(c.owner_id,c.id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3 AND r.state='active' AND c.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now()))", u.owner(), string(ref.ID), ref.Version).Scan(&live); err != nil {
 			return false, err
 		}
 		if !live {
@@ -292,7 +292,7 @@ func (u entityCompareUnit) EvidenceCurrent() (bool, error) {
 
 func (u entityCompareUnit) LockEntities() (bool, error) {
 	for i := range u.pair.Entities {
-		if err := u.tx.QueryRow(u.ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", u.owner(), string(u.pair.Entities[i].Ref.ID)).Scan(&u.pair.Entities[i].Ref.Version); err != nil {
+		if err := u.tx.QueryRow(u.ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", u.owner(), string(u.pair.Entities[i].Ref.ID)).Scan(&u.pair.Entities[i].Ref.Version); err != nil {
 			return false, err
 		}
 	}
@@ -396,7 +396,7 @@ func mergeEntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, merged, kept
 	}
 	var available bool
 	if err := tx.QueryRow(ctx, `SELECT count(*)=2 FROM entity_versions ev
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
  WHERE ev.owner_id=$1 AND r.state='active' AND ((r.id=$2 AND r.version=$3) OR (r.id=$4 AND r.version=$5))
  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND (m.undone_at IS NULL OR m.rule=$6))`, string(owner), string(merged.ID), merged.Version, string(kept.ID), kept.Version, version).Scan(&available); err != nil {
 		return err
@@ -405,7 +405,7 @@ func mergeEntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, merged, kept
 		return nil
 	}
 	snapshot := EntityMergeSnapshot{Merged: merged, Kept: kept, Subjects: []entitySubjectChange{}, Mentions: []entityMentionChange{}, AddedAliases: []string{}}
-	rows, err := tx.Query(ctx, "SELECT claim_id::text,version FROM claim_revisions WHERE owner_id=$1 AND subject_id=$2 ORDER BY claim_id,version", string(owner), string(merged.ID))
+	rows, err := tx.Query(ctx, "SELECT claim_id::text,version FROM owner_claim_revisions WHERE owner_id=$1 AND subject_id=$2 ORDER BY claim_id,version", string(owner), string(merged.ID))
 	if err != nil {
 		return err
 	}
@@ -423,7 +423,7 @@ func mergeEntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, merged, kept
 		return err
 	}
 	rows, err = tx.Query(ctx, `SELECT m.claim_id::text,m.claim_version,m.role,EXISTS(SELECT 1 FROM claim_mentions k WHERE (k.owner_id,k.claim_id,k.claim_version,k.role)=(m.owner_id,m.claim_id,m.claim_version,m.role) AND k.entity_id=$3)
- FROM claim_mentions m WHERE m.owner_id=$1 AND m.entity_id=$2 ORDER BY m.claim_id,m.claim_version,m.role`, string(owner), string(merged.ID), string(kept.ID))
+ FROM claim_mentions m JOIN owner_claims c ON (c.owner_id,c.id)=(m.owner_id,m.claim_id) WHERE m.owner_id=$1 AND m.entity_id=$2 ORDER BY m.claim_id,m.claim_version,m.role`, string(owner), string(merged.ID), string(kept.ID))
 	if err != nil {
 		return err
 	}
@@ -502,7 +502,7 @@ func mergeEntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, merged, kept
 }
 
 const aliasPendingSQL = `SELECT d.left_id::text,d.right_id::text FROM entity_alias_candidates d
- JOIN memory_records a ON(a.owner_id,a.id)=(d.owner_id,d.left_id) JOIN memory_records b ON(b.owner_id,b.id)=(d.owner_id,d.right_id)
+ JOIN owner_memory_records a ON(a.owner_id,a.id)=(d.owner_id,d.left_id) JOIN owner_memory_records b ON(b.owner_id,b.id)=(d.owner_id,d.right_id)
  JOIN entity_versions av ON(av.owner_id,av.entity_id,av.version)=(a.owner_id,a.id,a.version)
  JOIN entity_versions bv ON(bv.owner_id,bv.entity_id,bv.version)=(b.owner_id,b.id,b.version)
  LEFT JOIN entity_alias_receipts done ON(done.owner_id,done.left_id,done.right_id,done.name_hash,done.rule)=(d.owner_id,d.left_id,d.right_id,d.name_hash,d.rule)

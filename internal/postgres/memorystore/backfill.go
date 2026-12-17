@@ -39,7 +39,7 @@ func (s *Memory) BackfillExtractions(ctx context.Context, now time.Time) (int, e
 		if capacity <= 0 {
 			return nil
 		}
-		rows, err := tx.Query(ctx, `SELECT r.owner_id::text,r.id::text,r.version FROM memory_records r
+		rows, err := tx.Query(ctx, `SELECT r.owner_id::text,r.id::text,r.version FROM owner_memory_records r
    JOIN sources src ON (src.owner_id,src.id)=(r.owner_id,r.id)
    JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
    JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)

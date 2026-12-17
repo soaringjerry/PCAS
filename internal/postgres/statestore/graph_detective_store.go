@@ -92,7 +92,7 @@ func (s *State) LoadDetectiveDataset(ctx context.Context, owner memory.ID, now t
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, c.nature, c.category, c.memory_layer,
     coalesce(c.value #>> '{}', '') AS text, coalesce(rv.expressed_at, r.updated_at) AS ts
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -182,7 +182,7 @@ SELECT d.claim_id::text, d.title, d.at,
   coalesce((SELECT e.source_id::text FROM evidence e WHERE e.owner_id = d.owner_id AND e.target_id = d.claim_id AND e.target_version = d.claim_version LIMIT 1), ''),
   coalesce((SELECT array_agg(DISTINCT cm.entity_id::text) FROM claim_mentions cm WHERE cm.owner_id = d.owner_id AND cm.claim_id = d.claim_id AND cm.claim_version = d.claim_version), ARRAY[]::text[])
 FROM deadlines d
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (d.owner_id, d.claim_id, d.claim_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (d.owner_id, d.claim_id, d.claim_version)
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (d.owner_id, d.claim_id, d.claim_version)
 WHERE d.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
@@ -225,8 +225,8 @@ WHERE d.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
 		centRows, cErr := tx.Query(ctx, `
 WITH active_model AS (
   SELECT model, dimensions
-  FROM embeddings
-  WHERE owner_id = $1
+  FROM embeddings e JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.record_id)
+  WHERE e.owner_id = $1
   GROUP BY model, dimensions
   ORDER BY count(*) DESC
   LIMIT 1
@@ -234,7 +234,7 @@ WITH active_model AS (
 ent_claims AS (
   SELECT cm.entity_id, r.id AS claim_id, r.version AS claim_version
   FROM claim_mentions cm
-  JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+  JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   WHERE cm.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
@@ -247,7 +247,7 @@ ent_claims AS (
   UNION
   SELECT c.subject_id AS entity_id, r.id AS claim_id, r.version AS claim_version
   FROM claim_revisions c
-  JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+  JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   WHERE c.owner_id = $1 AND c.subject_id IS NOT NULL AND r.state = 'active' AND cl.retired = ''
     AND (cardinality($2::text[]) = 0 OR NOT (c.category = ANY($2::text[])))
@@ -293,8 +293,8 @@ LIMIT 160`, ownerStr, blockedCats, blockedConns, blockedEnts)
 		confRows, cfErr := tx.Query(ctx, `
 WITH active_model AS (
   SELECT model
-  FROM embeddings
-  WHERE owner_id = $1
+  FROM embeddings e JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.record_id)
+  WHERE e.owner_id = $1
   GROUP BY model
   ORDER BY count(*) DESC
   LIMIT 1
@@ -305,7 +305,7 @@ rules_goals AS (
     c.subject_id,
     e.embedding,
     coalesce((SELECT ev.source_id::text FROM evidence ev WHERE ev.owner_id = r.owner_id AND ev.target_id = r.id AND ev.target_version = r.version LIMIT 1), '') AS source_id
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -406,7 +406,7 @@ WHERE p.owner_id = $1 AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.
   AND (
     EXISTS (
       SELECT 1 FROM claim_mentions cm
-      JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+      JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
       JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
       WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
         AND r.state = 'active' AND rv.state = 'active'
@@ -414,7 +414,7 @@ WHERE p.owner_id = $1 AND p.kind = 'silence_cliff' AND p.state = 'active' AND p.
     )
     OR EXISTS (
       SELECT 1 FROM claim_revisions c
-      JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+      JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
       JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
       WHERE c.owner_id = p.owner_id AND c.subject_id = p.entity_id
         AND r.state = 'active' AND rv.state = 'active'

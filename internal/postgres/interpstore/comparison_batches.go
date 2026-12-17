@@ -52,7 +52,7 @@ func ComparisonPlanTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version i
 	rows, err := tx.Query(ctx, `SELECT m.key,m.kind,m.name,p.position/$3,r.id::text,r.version,c.value #>> '{}',rv.expressed_at,
  (c.confirmation='confirmed' OR EXISTS(SELECT 1 FROM record_versions edited WHERE edited.owner_id=r.owner_id AND edited.record_id=r.id AND edited.version>1 AND edited.actor='user') OR `+restoredMemorySQL("$4")+`)
  FROM status_current_members m JOIN memory_comparison_members p ON(p.owner_id,p.group_key,p.claim_id)=(m.owner_id,m.key,m.claim_id)
- JOIN memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.claim_id)
+ JOIN owner_memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.claim_id)
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(m.owner_id,m.claim_id,m.claim_version)
@@ -167,7 +167,7 @@ func areaSemanticBatchesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, vers
 WITH area_emb AS (
 	SELECT DISTINCT ON (e.record_id) e.record_id, e.model, e.dimensions, e.embedding
 	FROM embeddings e
-	JOIN memory_records r ON (r.owner_id, r.id, r.version) = (e.owner_id, e.record_id, e.record_version)
+	JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (e.owner_id, e.record_id, e.record_version)
 	WHERE e.owner_id = $1 AND e.record_id = ANY($2::uuid[]) AND r.state = 'active'
 	ORDER BY e.record_id, e.model
 )

@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/selfstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	v "github.com/soaringjerry/PCAS/internal/workspace/versioning"
@@ -80,6 +81,8 @@ func applyTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, entry v.Version
 		edited.UpdatedAt = kernel.Stamp()
 		edited.History = append(edited.History, workspace.Revision{At: edited.UpdatedAt, By: "user", Summary: reason})
 		err = itemstore.SaveItem(ctx, tx, scope, *edited)
+	case v.SelfState:
+		err = selfstore.RestoreStateTx(ctx, tx, scope.OwnerID, entry.Snapshot)
 	case v.GlobalHandover:
 		err = tx.QueryRow(ctx, `UPDATE handovers SET body=$2::jsonb->>'body',built_at=clock_timestamp()
  WHERE owner_id=$1 RETURNING owner_id::text`, owner, entry.Snapshot).Scan(&id)
@@ -124,7 +127,7 @@ func restoreRecord(ctx context.Context, tx pgx.Tx, scope memory.Scope, e v.Versi
 		}
 	}
 	var next int
-	if err := tx.QueryRow(ctx, `SELECT version+1 FROM memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT version+1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next); err != nil {
 		return err
 	}
 	args := []any{owner, id, next, target.RecordVersion}

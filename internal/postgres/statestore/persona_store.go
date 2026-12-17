@@ -181,13 +181,13 @@ func EnqueuePersonaTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor me
  AND (state IN ('queued','leased') OR updated_at>$8))
  AND NOT EXISTS(SELECT 1 FROM owner_personas p WHERE p.owner_id=$2 AND (p.built_at>$8 OR (
  p.built_at IS NOT NULL AND NOT p.stale AND p.rule=$9
- AND NOT EXISTS(SELECT 1 FROM memory_records r WHERE r.owner_id=$2 AND r.kind IN ('source','claim','entity') AND r.updated_at>p.built_at)
+ AND NOT EXISTS(SELECT 1 FROM owner_memory_records r WHERE r.owner_id=$2 AND r.kind IN ('source','claim','entity') AND r.updated_at>p.built_at)
  AND NOT EXISTS(SELECT 1 FROM work_items WHERE owner_id=$2 AND updated_at>p.built_at)
  AND NOT EXISTS(SELECT 1 FROM owner_memory_policy WHERE owner_id=$2 AND updated_at>p.built_at)
  AND NOT EXISTS(SELECT 1 FROM action_log WHERE owner_id=$2 AND greatest(created_at,undone_at)>p.built_at)
  AND NOT EXISTS(SELECT 1 FROM memory_signals WHERE owner_id=$2 AND kind='location' AND created_at>p.built_at)
  AND NOT EXISTS(SELECT 1 FROM jsonb_to_recordset(p.evidence_refs) AS e(id uuid,version int)
- LEFT JOIN memory_records r ON (r.owner_id,r.id,r.version)=($2,e.id,e.version)
+ LEFT JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=($2,e.id,e.version)
  LEFT JOIN claims c ON (c.owner_id,c.id)=(r.owner_id,r.id)
  WHERE r.state IS DISTINCT FROM 'active' OR c.retired<>'')
  )))`, string(id), string(owner), string(anchor.ID), anchor.Version, persona.Stage+":"+string(id), graphDetectivePriority+1, now, now.Add(-persona.MinimumInterval), persona.RuleVersion)

@@ -36,7 +36,7 @@ type MemoryCursor struct {
 	Snapshot time.Time `json:"snapshot"`
 }
 
-const MemoryJoins = ` FROM memory_records r JOIN claim_revisions c ON (c.owner_id,c.claim_id)=(r.owner_id,r.id)
+const MemoryJoins = ` FROM owner_memory_records r JOIN claim_revisions c ON (c.owner_id,c.claim_id)=(r.owner_id,r.id)
  AND c.version=CASE WHEN $4 THEN (SELECT v.version FROM applicable_claim_versions($1,now(),now()) v WHERE v.claim_id=r.id) ELSE r.version END
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version)
  LEFT JOIN activity a ON (a.owner_id,a.record_id)=(r.owner_id,r.id)`
@@ -149,7 +149,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
 		args = append(args, opts.IDs)
-		joins := ` FROM memory_records r JOIN applicable use_av ON use_av.claim_id=r.id
+		joins := ` FROM owner_memory_records r JOIN applicable use_av ON use_av.claim_id=r.id
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,use_av.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version)
  LEFT JOIN activity a ON (a.owner_id,a.record_id)=(r.owner_id,r.id)`
@@ -318,7 +318,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	}
 
 	rows, err = tx.Query(ctx, `SELECT cm.claim_id::text,cm.claim_version,cm.entity_id::text,ev.name,cm.role FROM claim_mentions cm
- JOIN memory_records er ON(er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
+ JOIN owner_memory_records er ON(er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
  JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
  WHERE cm.owner_id=$1 AND cm.claim_id=ANY($2::uuid[]) ORDER BY cm.claim_id,cm.role,ev.name,cm.entity_id`, string(scope.OwnerID), ids)
 	if err != nil {
@@ -489,7 +489,7 @@ func (s *Reader) ListMemories(ctx context.Context, scope memory.Scope, q workspa
 			items = items[:q.Limit]
 			last := items[len(items)-1]
 			var at time.Time
-			if err := tx.QueryRow(ctx, "SELECT updated_at FROM memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&at); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT updated_at FROM owner_memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&at); err != nil {
 				return err
 			}
 			data, err := json.Marshal(MemoryCursor{At: at, ID: last.ID, Snapshot: opts.Snapshot})
@@ -533,14 +533,14 @@ func (s *Reader) MemoryFacets(ctx context.Context, scope memory.Scope) (workspac
 	}
 	rows, err := s.Pool.Query(ctx, `WITH counts AS(
  SELECT cm.entity_id,cm.role,ev.entity_type,ev.name,count(DISTINCT cm.claim_id) AS n FROM claim_mentions cm
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(cm.owner_id,cm.claim_id,cm.claim_version) AND r.state='active'
- JOIN memory_records er ON(er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(cm.owner_id,cm.claim_id,cm.claim_version) AND r.state='active'
+ JOIN owner_memory_records er ON(er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
  JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
  WHERE cm.owner_id=$1 AND cm.role IN('person','place','project','topic','area') AND claim_source_is_current($1,cm.claim_id,cm.claim_version,now())
  AND `+CurrentMemorySQL("cm.owner_id", "cm.claim_id")+`
  GROUP BY cm.entity_id,cm.role,ev.entity_type,ev.name), expanded AS(
  SELECT entity_id,role,name,CASE WHEN role='topic' AND entity_type IN('place','organization') THEN (
- SELECT count(*) FROM memory_records member JOIN claim_revisions revision
+ SELECT count(*) FROM owner_memory_records member JOIN claim_revisions revision
  ON(revision.owner_id,revision.claim_id,revision.version)=(member.owner_id,member.id,member.version)
  WHERE member.owner_id=$1 AND member.state='active' AND member.kind='claim'
  AND claim_source_is_current($1,member.id,member.version,now()) AND `+CurrentMemorySQL("member.owner_id", "member.id")+`

@@ -61,7 +61,7 @@ func p2QueryKind(sql string) string {
 		kind = "memory list"
 	case strings.Contains(sql, "FILTER (WHERE coalesce((to_jsonb(cl)"):
 		kind = "organize counts"
-	case strings.HasPrefix(sql, "SELECT count(*) FROM memory_records r JOIN claim_revisions"):
+	case strings.HasPrefix(sql, "SELECT count(*) FROM owner_memory_records r JOIN claim_revisions"):
 		kind = "memory total"
 	case strings.Contains(sql, "conversation_key") && strings.Contains(sql, "source_contexts"):
 		kind = "conversation window"
@@ -173,8 +173,8 @@ func p2Fixture(t *testing.T, n int) (*Store, memory.Scope) {
  CASE WHEN i%997=0 THEN '虚构人物霜叶准备季度汇报。' ELSE '虚构日常资料编号'||i||'，云杉记录盆栽生长。' END AS body FROM generate_series(1,30000) i`,
 			`CREATE TEMP TABLE p2_claims ON COMMIT DROP AS SELECT i,md5('p2-claim-'||i)::uuid AS id,
  CASE WHEN i%97=0 THEN '虚构人物霜叶的季度汇报第'||i||'项已经准备。' ELSE '虚构人物云杉的盆栽观察记录编号'||i||'。' END AS body FROM generate_series(1,$2::int) i`,
-			`INSERT INTO memory_records(owner_id,id,kind,version,created_at,updated_at) SELECT $1,id,'source',1,now()-interval '2 days'+i*interval '1 second',now()-interval '2 days'+i*interval '1 second' FROM p2_sources
- UNION ALL SELECT $1,id,'claim',1,now()-interval '1 day'+i*interval '1 second',now()-interval '1 day'+i*interval '1 second' FROM p2_claims`,
+			`INSERT INTO memory_records(memory_origin,owner_id,id,kind,version,created_at,updated_at) SELECT 'owner',$1,id,'source',1,now()-interval '2 days'+i*interval '1 second',now()-interval '2 days'+i*interval '1 second' FROM p2_sources
+ UNION ALL SELECT 'owner',$1,id,'claim',1,now()-interval '1 day'+i*interval '1 second',now()-interval '1 day'+i*interval '1 second' FROM p2_claims`,
 			`INSERT INTO record_versions(owner_id,record_id,version,actor,recorded_at,expressed_at) SELECT $1,id,1,'import',now()-interval '2 days'+i*interval '1 second',now()-interval '2 days'+i*interval '1 second' FROM p2_sources
  UNION ALL SELECT $1,id,1,'ai',now()-interval '1 day'+i*interval '1 second',now()-interval '1 day'+i*interval '1 second' FROM p2_claims`,
 			`INSERT INTO sources SELECT $1,id,'archive','p2/'||i FROM p2_sources`,
@@ -235,9 +235,9 @@ func p2Fixture(t *testing.T, n int) (*Store, memory.Scope) {
 	return s, scope
 }
 
-// PCAS_P2_PERF=1 go test -run '^TestP2TurnSpeed$' -count=1 -v ./internal/postgres
+// PCAS_P2_PERF=1 go test -run '^TestTurnSpeed$' -count=1 -v ./internal/postgres
 // Uses a real queue/admission/turn, an immediate HTTP fake and the full snapshot.
-func TestP2TurnSpeed(t *testing.T) {
+func TestTurnSpeed(t *testing.T) {
 	if os.Getenv("PCAS_P2_PERF") == "" {
 		t.Skip("set PCAS_P2_PERF for the synthetic 30,000-source performance fixture")
 	}

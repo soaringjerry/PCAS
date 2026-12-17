@@ -55,7 +55,7 @@ func CheckQueuedUseRunPromptTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 		}
 	}
 	var retired bool
-	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM claims WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND coalesce(to_jsonb(claims)->>'retired','')!='')", string(scope.OwnerID), ids).Scan(&retired); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM owner_claims claims WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND coalesce(to_jsonb(claims)->>'retired','')!='')", string(scope.OwnerID), ids).Scan(&retired); err != nil {
 		return err
 	}
 	if retired {
@@ -105,7 +105,7 @@ func RecordContextUseTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, even
 		return memory.ErrInvalid
 	}
 	var current int
-	err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active'", string(scope.OwnerID), string(event.Ref.ID)).Scan(&current)
+	err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active'", string(scope.OwnerID), string(event.Ref.ID)).Scan(&current)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return memory.ErrNotFound
 	}

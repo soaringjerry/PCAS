@@ -91,7 +91,7 @@ func (s *Intake) importArchiveReader(ctx context.Context, scope memory.Scope, na
 	err = s.Pool.QueryRow(ctx, `SELECT s.id::text,v.version,b.id::text FROM sources s
   JOIN source_versions v ON v.owner_id=s.owner_id AND v.source_id=s.id AND v.external_version='1'
   JOIN import_batches b ON b.owner_id=s.owner_id AND b.archive_id=s.id
-  JOIN memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
+  JOIN owner_memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
   WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=$3`, string(scope.OwnerID), namespace, archive.Hash).Scan(&ref.ID, &ref.Version, &out.BatchID)
 	if err == nil {
 		out.Refs = append(out.Refs, ref)
@@ -122,7 +122,7 @@ func (s *Intake) importArchiveReader(ctx context.Context, scope memory.Scope, na
 		var existing memory.Ref
 		existing.Kind = memory.SourceKind
 		err := tx.QueryRow(ctx, `SELECT s.id::text,r.version,b.id::text FROM sources s
-         JOIN memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
+         JOIN owner_memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
          JOIN import_batches b ON b.owner_id=s.owner_id AND b.archive_id=s.id
          WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=$3`, string(scope.OwnerID), namespace, archive.Hash).Scan(&existing.ID, &existing.Version, &out.BatchID)
 		if err == nil {
@@ -183,7 +183,7 @@ type ImportBatch = connectors.ImportBatch
 const importBatchSelect = `SELECT b.id::text,b.archive_id::text,r.version,b.name,b.state,b.total,b.stored,
  ledger.organized,b.hold_organizing,b.left_out,b.earliest,b.latest,b.error_code,b.created_at,b.updated_at,
  jobs.prepared,jobs.indexed,jobs.vectorized,coalesce(jobs.active_stage,''),ledger.failed,coalesce(jobs.budget_wait,false)
- FROM import_batches b JOIN memory_records r ON r.owner_id=b.owner_id AND r.id=b.archive_id
+ FROM import_batches b JOIN owner_memory_records r ON r.owner_id=b.owner_id AND r.id=b.archive_id
  CROSS JOIN LATERAL (
    SELECT count(*) FILTER (WHERE x.state IN ('done','empty')) AS organized,
      count(*) FILTER (WHERE x.state='failed') AS failed
@@ -549,10 +549,10 @@ func classifyArchiveTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, names
 	}
 	rows, err := tx.Query(ctx, `SELECT k.idx,
   EXISTS(SELECT 1 FROM reimport_blocks b WHERE b.owner_id=$1 AND b.source_key_hash=decode(k.hash,'hex'))
-  OR EXISTS(SELECT 1 FROM sources s JOIN memory_records r ON r.owner_id=s.owner_id AND r.id=s.id
+  OR EXISTS(SELECT 1 FROM sources s JOIN owner_memory_records r ON r.owner_id=s.owner_id AND r.id=s.id
    WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=k.id AND r.state!='active') AS blocked,
   EXISTS(SELECT 1 FROM sources s JOIN source_versions v ON v.owner_id=s.owner_id AND v.source_id=s.id
-   JOIN memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
+   JOIN owner_memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
    JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) AND rv.state='active'
    WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=k.id AND v.external_version=k.version) AS imported
   FROM jsonb_to_recordset($3::jsonb) AS k(idx integer,id text,version text,hash text) ORDER BY k.idx`, string(scope.OwnerID), namespace, kernel.JSON(keys))
@@ -645,7 +645,7 @@ func linkImportedArchiveTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, n
   FROM jsonb_to_recordset($5::jsonb) AS k(id text,version text,content_hash text,conversation text,parent text,role text,branch text,gaps jsonb)
   JOIN sources s ON s.owner_id=$1 AND s.connector=$2 AND s.external_id=k.id
   JOIN source_versions v ON v.owner_id=s.owner_id AND v.source_id=s.id AND v.external_version=k.version
-  JOIN memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
+  JOIN owner_memory_records r ON r.owner_id=s.owner_id AND r.id=s.id AND r.state='active'
   JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) AND rv.state='active'
   LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(v.owner_id,v.source_id,v.version)
  ), inserted AS (

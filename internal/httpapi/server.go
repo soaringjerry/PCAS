@@ -64,6 +64,7 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	mux.HandleFunc("POST /v1/memory/expand", s.authorize(s.expand))
 	s.workspaceRoutes(mux)
 	s.versionRoutes(mux)
+	s.selfMemoryRoutes(mux)
 	s.smokeRoutes(mux)
 	s.usageRoutes(mux)
 	s.connectorRoutes(mux)

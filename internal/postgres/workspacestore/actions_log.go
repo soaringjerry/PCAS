@@ -80,7 +80,7 @@ func (s *Workspace) DeleteUndoneTurnMemoriesTx(ctx context.Context, tx pgx.Tx, s
 	if err != nil {
 		return err
 	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM memory_records r
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM owner_memory_records r
 	 JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
 	 WHERE r.owner_id=$1 AND r.kind='claim' AND c.confirmation<>'confirmed'
 	 AND (c.nature IN ('plan','intention') OR NOT $3::boolean)

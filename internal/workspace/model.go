@@ -114,6 +114,49 @@ type Item struct {
 	CreatedAt     string      `json:"createdAt"`
 	UpdatedAt     string      `json:"updatedAt"`
 }
+
+// OpenWork reports whether the item can move between the two kinds of work.
+func (i Item) OpenWork() bool {
+	switch i.Kind {
+	case "task":
+		return i.Status == "todo" || i.Status == "doing" || i.Status == "waiting"
+	case "idea":
+		return i.Status == "active" || i.Status == "shelved" || i.Status == "awakened"
+	}
+	return false
+}
+
+const StaleAfter = 14 * 24 * time.Hour
+
+// IsStale uses elapsed days. The schedule owns dated and urgent tasks.
+func (i Item) IsStale(now time.Time) bool {
+	updated, err := time.Parse(time.RFC3339, i.UpdatedAt)
+	if err != nil || now.Sub(updated) < StaleAfter || !i.OpenWork() || i.Status == "awakened" {
+		return false
+	}
+	if i.Kind == "task" && (i.Due != "" || i.Scheduled != "" || i.Urgent) {
+		return false
+	}
+	future := func(value string) bool {
+		at, err := time.Parse(time.RFC3339, value)
+		return err == nil && at.After(now)
+	}
+	if future(i.Due) || future(i.Scheduled) || i.Wake != nil && future(i.Wake.SnoozedUntil) {
+		return false
+	}
+	for _, c := range i.Conditions {
+		if c.Kind == "time" && !c.Met && future(c.DueAt) {
+			return false
+		}
+	}
+	for _, t := range i.Triggers {
+		if t.Active && future(t.NextAt) {
+			return false
+		}
+	}
+	return true
+}
+
 type Candidate struct {
 	Reasons      []string  `json:"reasons,omitempty"`
 	Reason       string    `json:"reason,omitempty"`
@@ -254,12 +297,18 @@ type Adoption struct {
 	At       string `json:"at"`
 	Edited   bool   `json:"edited"`
 }
+
+// DelegateHistoryTurns bounds both automatic and manual handoffs.
+const DelegateHistoryTurns = 6
+
 type Run struct {
 	DocumentID               string               `json:"documentId,omitempty"`
 	BaseVersion              int                  `json:"baseVersion,omitempty"`
 	DocumentVersions         []RunDocumentVersion `json:"documentVersions"`
 	ProjectHandoverWrittenAt *string              `json:"projectHandoverWrittenAt"`
 	TargetHash               string               `json:"targetHash,omitempty"`
+	CachePrefixBytes         int                  `json:"cachePrefixBytes,omitempty"`
+	TaskContextBytes         int                  `json:"taskContextBytes,omitempty"`
 	MemoryContextRange       *[2]int              `json:"memoryContextRange,omitempty"`
 	MemoryTier               string               `json:"memoryTier,omitempty"`
 	MemoryGroups             []string             `json:"memoryGroups,omitempty"`
@@ -438,6 +487,9 @@ type State struct {
 
 // Commands are validated on the server; callers never submit an entire state.
 type Command struct {
+	ExpectedClaimVersion int `json:"expectedClaimVersion,omitempty"`
+	ExpectedItemVersion  int `json:"expectedItemVersion,omitempty"`
+
 	DocumentID       string          `json:"documentId,omitempty"`
 	BaseVersion      int             `json:"baseVersion,omitempty"`
 	DeskTurnIDs      []string        `json:"deskTurnIds,omitempty"`

@@ -158,7 +158,7 @@ func TestReviewOpensOnlySelectedDynamicAliasesAndSharesTheBudget(t *testing.T) {
 		}
 	}
 	prefix := input[:c.CachePrefixBytes]
-	if !strings.Contains(prefix, "稳定任务") || !strings.Contains(prefix, "历史问句") || strings.Contains(prefix, "最近事项") {
+	if strings.Contains(prefix, "稳定任务") || !strings.Contains(prefix, "历史问句") || strings.Contains(prefix, "最近事项") {
 		t.Fatal("misplaced workspace cache boundary", prefix)
 	}
 	if strings.Contains(input, "促销") || strings.Contains(input, "索引噪声") || strings.Contains(input, "邻邻") || strings.Count(input, "款") != 600 || c.Sources["S3"].Text != strings.Repeat("证", 799)+"…" {

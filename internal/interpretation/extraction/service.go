@@ -118,11 +118,7 @@ func (s Service) Process(ctx context.Context, job worker.Job) (err error) {
 	if current, err := s.Store.Current(ctx, job); err != nil || !current {
 		return err
 	}
-	var role, branch string
-	if source.Context != nil {
-		role, branch = source.Context.Role, source.Context.Branch
-	}
-	policy := connectors.ClassifySourceSignal(source.Source.Connector, role, branch, source.Source.MediaType, source.Source.Title)
+	policy := connectors.ClassifyExtractionSignal(source)
 	if policy.SkipSingleExtraction {
 		return s.Store.FinishEmpty(ctx, job)
 	}

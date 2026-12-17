@@ -72,12 +72,23 @@ func (d *diskState) account(id string) *Account {
 // flock serializes credential rotation across API, worker and local helpers.
 // The lock lives beside the atomically replaced credential file, not on it.
 func (m *Manager) locked(ctx context.Context, fn func(*diskState) error) error {
+	return WithFileLock(ctx, filepath.Join(m.dir, "session.lock"), func() error {
+		d, err := m.read()
+		if err != nil {
+			return err
+		}
+		return fn(&d)
+	})
+}
+
+// WithFileLock serializes short updates to atomically replaced files across processes.
+func WithFileLock(ctx context.Context, path string, fn func() error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(m.dir, "session.lock"), os.O_CREATE|os.O_RDWR|openNoFollow, 0600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|openNoFollow, 0600)
 	if err != nil {
-		return fmt.Errorf("cannot lock ChatGPT credentials")
+		return fmt.Errorf("cannot lock shared file")
 	}
 	defer f.Close()
 	if err := f.Chmod(0600); err != nil {
@@ -86,7 +97,7 @@ func (m *Manager) locked(ctx context.Context, fn func(*diskState) error) error {
 	for {
 		held, err := tryLock(f)
 		if err != nil {
-			return fmt.Errorf("cannot lock ChatGPT credentials")
+			return fmt.Errorf("cannot lock shared file")
 		}
 		if !held {
 			break
@@ -101,12 +112,9 @@ func (m *Manager) locked(ctx context.Context, fn func(*diskState) error) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	d, err := m.read()
-	if err != nil {
-		return err
-	}
-	return fn(&d)
+	return fn()
 }
+
 func (m *Manager) read() (diskState, error) {
 	var d diskState
 	f, err := os.OpenFile(filepath.Join(m.dir, "credentials.json"), os.O_RDONLY|openNoFollow, 0)

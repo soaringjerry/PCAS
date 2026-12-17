@@ -1,6 +1,10 @@
 package connectors
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
+)
 
 type SignalTier string
 
@@ -62,4 +66,28 @@ func ClassifySourceSignal(connector, role, branch, mediaType, title string) Sign
 		return SignalPolicy{Tier: SignalDirectSelf}
 	}
 	return SignalPolicy{Tier: SignalPersonalContract, SpeakerGuard: true}
+}
+
+// ClassifyExtractionSignal applies transport evidence before splitting a source
+// into windows or entering the imported-conversation path. Search stays intact.
+func ClassifyExtractionSignal(source memory.SourceResult) SignalPolicy {
+	var role, branch string
+	if source.Context != nil {
+		role, branch = source.Context.Role, source.Context.Branch
+	}
+	src := source.Source
+	policy := ClassifySourceSignal(src.Connector, role, branch, src.MediaType, src.Title)
+	if policy.SkipSingleExtraction || source.Context == nil || source.Context.Mail == nil {
+		return policy
+	}
+	h := source.Context.Mail
+	if h.Sent {
+		return policy
+	}
+	mail := ParsedEmail{From: h.From, Subject: src.Title, BodyText: src.Text}
+	if (h.Bulk || IsAutomatedSocialNoise(h.From, src.Title, h.AutoSubmitted, h.Precedence, h.ListID)) && classifyMail(mail, h, nil) != EmailHighValue {
+		policy.Tier = SignalAttentionAndMedia
+		policy.SkipSingleExtraction = true
+	}
+	return policy
 }

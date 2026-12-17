@@ -118,8 +118,9 @@ test('U3 300条记忆从接口翻至末尾不重复，390px无横向溢出', asy
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   }
   await expect(page.getByText(all.at(-1)!.text, { exact: true })).toBeVisible()
-  await expect(page.getByText(/^合成浏览器记忆\d{3}$/, { exact: true })).toHaveCount(gold.sequences.U3.total)
-  for (const m of all) await expect(page.getByText(m.text, { exact: true })).toHaveCount(1)
+  const rendered = page.getByText(/^合成浏览器记忆\d{3}$/, { exact: true })
+  await expect(rendered).toHaveCount(gold.sequences.U3.total)
+  expect((await rendered.allInnerTexts()).map(s => s.trim()).sort()).toEqual(all.map(m => m.text).sort())
   expect(mock.returned).toHaveLength(gold.sequences.U3.total)
   expect(new Set(mock.returned).size).toBe(gold.sequences.U3.unique)
   expect(mock.queries.length).toBeGreaterThan(1)

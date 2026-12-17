@@ -2,6 +2,7 @@ package command
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 	"time"
@@ -238,5 +239,57 @@ func TestTheLogNamesWhatACommandDid(t *testing.T) {
 	}
 	if !Undoable("deleteDoc") || Undoable("deleteThing") || Undoable("updateSettings") {
 		t.Fatal("undoable commands")
+	}
+}
+
+func (f *fakeUnit) DependentTasks(context.Context, string) ([]workspace.Item, error) { return nil, nil }
+
+func (f *fakeUnit) CopyFieldSources(context.Context, string, string, string) error { return nil }
+
+func TestUndoRestoresWorkOnItsOriginalID(t *testing.T) {
+	for _, tc := range []struct{ command, kind, status string }{
+		{"ideaPromote", "idea", "shelved"}, {"taskDemoteToIdea", "task", "waiting"}, {"archiveItem", "task", "doing"}, {"archiveItem", "idea", "active"},
+	} {
+		t.Run(tc.command+"_"+tc.kind, func(t *testing.T) {
+			if !Undoable(tc.command) {
+				t.Fatal("no undo receipt")
+			}
+			u := newFake()
+			item := workspace.NewItem(tc.kind, "Draft")
+			item.Status = tc.status
+			item.UpdatedAt = time.Now().Add(-15 * 24 * time.Hour).UTC().Format(time.RFC3339)
+			if item.Kind == "task" {
+				item.Notes = "Draft text"
+				item.Triggers = []workspace.Trigger{{ID: "follow", Active: true}}
+				if tc.command == "taskDemoteToIdea" {
+					item.DependsOn = []string{"other"}
+					item.Due = "2099-04-12T00:00:00Z"
+					item.Urgent = true
+				}
+			} else {
+				item.Body = "Draft text"
+			}
+			before, _ := json.Marshal(item)
+			u.items[item.ID] = item
+			if err := Apply(context.Background(), u, workspace.Command{Type: tc.command, ID: item.ID}, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+			if len(u.saved) != 1 || u.saved[0].ID != item.ID || u.saved[0].Status == tc.status {
+				t.Fatal(u.saved)
+			}
+			store := &undoStore{items: u.items, action: Action{Changes: []Change{{Table: "work_items", ID: item.ID, Before: before}}}}
+			if err := undo(store); err != nil {
+				t.Fatal(err)
+			}
+			got := store.items[item.ID]
+			if got.Version != item.Version+2 {
+				t.Fatal(got.Version)
+			}
+			got.UpdatedAt, got.Version = item.UpdatedAt, item.Version
+			restored, _ := json.Marshal(got)
+			if string(restored) != string(before) {
+				t.Fatalf("restored %s, want %s", restored, before)
+			}
+		})
 	}
 }

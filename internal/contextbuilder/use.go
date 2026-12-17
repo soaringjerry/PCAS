@@ -1,7 +1,9 @@
 package contextbuilder
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"sort"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -183,6 +185,19 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	return nil
 }
 
+// Keep G aliases in the same order for the renderer, readers and tools.
+func orderedResidents(groups []workspace.StatusCardRef) []workspace.StatusCardRef {
+	compare := func(a, b workspace.StatusCardRef) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Key, b.Key))
+	}
+	if slices.IsSortedFunc(groups, compare) {
+		return groups
+	}
+	out := slices.Clone(groups)
+	slices.SortFunc(out, compare)
+	return out
+}
+
 // PartitionDirectory splits the visible group directory into a stable L2
 // resident prefix (self, area, project, and active project group) and a bounded
 // L4 dynamic tail of recall-matched fine-grained groups (person, topic, place,
@@ -190,7 +205,7 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 // resident so small workspaces keep every group visible.
 func PartitionDirectory(index []workspace.StatusCardRef, proposed []string, projectGroup string) ([]workspace.StatusCardRef, int) {
 	if len(index) <= flatDirectoryThreshold {
-		return index, len(index)
+		return orderedResidents(index), len(index)
 	}
 	resident := make([]workspace.StatusCardRef, 0, len(index))
 	byKey := make(map[string]workspace.StatusCardRef, len(index))
@@ -217,7 +232,7 @@ func PartitionDirectory(index []workspace.StatusCardRef, proposed []string, proj
 		}
 	}
 	combined := make([]workspace.StatusCardRef, 0, len(resident)+len(dynamic))
-	combined = append(combined, resident...)
+	combined = append(combined, orderedResidents(resident)...)
 	combined = append(combined, dynamic...)
 	return combined, len(resident)
 }

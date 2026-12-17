@@ -8,12 +8,17 @@ package command
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
+	"slices"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/itemcommand"
+	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/settings"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 // defaultRunKind is the kind of the run of a delegation that names none.
@@ -52,8 +57,13 @@ type Unit interface {
 	// Actor is who changes a document.
 	Actor(ctx context.Context) string
 	ItemExists(ctx context.Context, id string) (bool, error)
+	ItemBase(context.Context, string, int, int) (versioning.VersionEntry, error)
+	MergeOrRecordConflict(context.Context, versioning.VersionEntry, workspace.Item, workspace.Item, string) (workspace.Item, error)
 	// SaveAction saves the item as an action of the owner's log.
 	SaveAction(ctx context.Context, item workspace.Item, summary string) error
+	DependentTasks(ctx context.Context, id string) ([]workspace.Item, error)
+	// CopyFieldSources carries run ownership when a conversion fills an empty field.
+	CopyFieldSources(ctx context.Context, id, from, to string) error
 	// ItemUse says whether the item has items under it and a running run.
 	ItemUse(ctx context.Context, id string) (children, running bool, err error)
 	// DeleteItem removes the item with its reminders, documents, runs,
@@ -260,11 +270,90 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 	if err != nil {
 		return err
 	}
+	if c.BaseVersion < 0 || c.ExpectedItemVersion < 0 || c.BaseVersion > 0 && c.ExpectedItemVersion > 0 {
+		return memory.ErrInvalid
+	}
+	if c.ExpectedItemVersion > item.Version {
+		return memory.ErrConflict
+	}
+	if c.BaseVersion > 0 || c.ExpectedItemVersion > 0 && c.ExpectedItemVersion != item.Version {
+		return editFromVersion(ctx, u, c, item, now)
+	}
+	before := item
 	summary, err := itemcommand.Apply(ctx, &item, c, u)
 	if err != nil {
 		return err
 	}
+	// Record dependent tasks first. Reverse undo restores the task before
+	// restoring links that must point at a task.
+	if before.Kind == "task" && item.Kind == "idea" {
+		dependents, err := u.DependentTasks(ctx, item.ID)
+		if err != nil {
+			return err
+		}
+		for _, other := range dependents {
+			other.DependsOn = slices.DeleteFunc(other.DependsOn, func(id string) bool { return id == item.ID })
+			other.Version++
+			other.UpdatedAt = item.UpdatedAt
+			if err := u.SaveAction(ctx, other, "移除已退回想法的前置待办"); err != nil {
+				return err
+			}
+		}
+	}
+	if before.Kind != item.Kind {
+		switch {
+		case before.Notes == "" && item.Notes != "":
+			err = u.CopyFieldSources(ctx, item.ID, "body", "notes")
+		case before.Body == "" && item.Body != "":
+			err = u.CopyFieldSources(ctx, item.ID, "notes", "body")
+		}
+		if err != nil {
+			return err
+		}
+	}
 	return u.SaveAction(ctx, item, summary)
+}
+
+// Apply the patch to what the editor saw. Never infer the incoming branch
+// from the live item, which can include unrelated intervening edits.
+func editFromVersion(ctx context.Context, u Unit, c workspace.Command, current workspace.Item, now time.Time) error {
+	switch c.Type {
+	case "updateTask", "updateProject", "renameThing", "setTaskStatus", "setNotes", "moveThing", "deferTask", "addCheck", "toggleCheck", "removeCheck", "ideaNote":
+	default:
+		return memory.ErrConflict
+	}
+	base, err := u.ItemBase(ctx, current.ID, c.BaseVersion, c.ExpectedItemVersion)
+	if err != nil {
+		return err
+	}
+	var incoming workspace.Item
+	if err = json.Unmarshal(base.Snapshot, &incoming); err != nil {
+		return err
+	}
+	if incoming.Kind != "" && incoming.Kind != current.Kind {
+		return memory.ErrConflict
+	}
+	summary, err := itemcommand.Apply(ctx, &incoming, c, u)
+	if err != nil {
+		return err
+	}
+	merged, err := u.MergeOrRecordConflict(ctx, base, current, incoming, summary)
+	if err != nil {
+		return err
+	}
+	if reflect.DeepEqual(merged, current) {
+		return nil
+	}
+	if merged.Due != current.Due {
+		loc, err := u.Location(ctx)
+		if err != nil {
+			return err
+		}
+		secretary.ApplyDueReminderAt(&merged, "", loc, now)
+	}
+	merged.Version++
+	merged.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
+	return u.SaveAction(ctx, merged, summary)
 }
 
 // delegate makes a task and queues its run in one command. The request
@@ -384,7 +473,17 @@ func oneOf(value string, values ...string) bool {
 }
 
 // undoableCommands are the commands whose action the owner can undo.
-var undoableCommands = map[string]bool{"restoreMemory": true, "completeDeadline": true, "addTask": true, "addIdea": true, "addProject": true, "updateTask": true, "updateProject": true, "setTaskStatus": true, "renameThing": true, "setNotes": true, "moveThing": true, "deferTask": true, "addCheck": true, "toggleCheck": true, "removeCheck": true, "ideaPromote": true, "ideaSnooze": true, "ideaShelve": true, "ideaDrop": true, "ideaContinue": true, "addCondition": true, "removeCondition": true, "adoptRun": true, "discardRun": true, "createDoc": true, "updateDoc": true, "deleteDoc": true, "bulkStatus": true, "bulkDefer": true, "bulkMove": true}
+var undoableCommands = map[string]bool{
+	"restoreMemory": true, "completeDeadline": true,
+	"addTask": true, "addIdea": true, "addProject": true, "updateTask": true, "updateProject": true,
+	"setTaskStatus": true, "renameThing": true, "setNotes": true, "moveThing": true, "deferTask": true,
+	"addCheck": true, "toggleCheck": true, "removeCheck": true,
+	"ideaPromote": true, "taskDemoteToIdea": true, "archiveItem": true,
+	"ideaSnooze": true, "ideaShelve": true, "ideaDrop": true, "ideaContinue": true,
+	"addCondition": true, "removeCondition": true, "adoptRun": true, "discardRun": true,
+	"createDoc": true, "updateDoc": true, "deleteDoc": true,
+	"bulkStatus": true, "bulkDefer": true, "bulkMove": true,
+}
 
 // Undoable is true when the action of the command can be undone.
 func Undoable(commandType string) bool { return undoableCommands[commandType] }
@@ -410,6 +509,12 @@ func Summary(c workspace.Command, title string) string {
 	switch {
 	case c.Type == "addTask" || c.Type == "addIdea" || c.Type == "addProject":
 		return "新建：" + title
+	case c.Type == "ideaPromote":
+		return "转为待办：" + title
+	case c.Type == "taskDemoteToIdea":
+		return "退回想法：" + title
+	case c.Type == "archiveItem":
+		return "归档关闭：" + title
 	case c.Type == "setTaskStatus" && c.Status == "done":
 		return "完成：" + title
 	}

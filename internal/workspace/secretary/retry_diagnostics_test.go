@@ -12,7 +12,7 @@ import (
 func TestRetryAndCaptureUsePersistedProviderFailure(t *testing.T) {
 	for _, status := range []int{408, 429, 500, 502, 503, 504} {
 		f := &modelcall.Failure{Code: "model_call_failed", Details: &modelcall.FailureDetails{HTTPStatus: status}}
-		if RetryableModelError(f) {
+		if RetryableModelError(f) != (status == 429) {
 			t.Fatal(status)
 		}
 		if code, _ := CaptureDiagnostic("model", f); !strings.HasPrefix(code, "http_") {

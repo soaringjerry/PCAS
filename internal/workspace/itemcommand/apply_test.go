@@ -10,17 +10,11 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-// effects records the task that an idea becomes.
-type effects struct{ promoted []workspace.Item }
+type effects struct{}
 
 func (e *effects) Location(context.Context) (*time.Location, error) {
 	return time.FixedZone("fictitious", 8*3600), nil
 }
-func (e *effects) PromoteIdea(_ context.Context, _ string, task workspace.Item) error {
-	e.promoted = append(e.promoted, task)
-	return nil
-}
-
 func apply(item *workspace.Item, c workspace.Command) (string, error) {
 	return Apply(context.Background(), item, c, &effects{})
 }
@@ -95,16 +89,15 @@ func TestANewDueTimeOfATaskIsATimeAndKeepsItsReminder(t *testing.T) {
 func TestAnIdeaBecomesATaskOnceAndAShelvedIdeaKeepsItsCondition(t *testing.T) {
 	idea := workspace.NewItem("idea", "虚构的想法")
 	idea.Body, idea.ProjectID = "虚构的说明", "p1"
-	fx := &effects{}
-	summary, err := Apply(context.Background(), &idea, workspace.Command{Type: "ideaPromote"}, fx)
-	if err != nil || summary != "转为待办" || idea.Status != "promoted" || len(fx.promoted) != 1 {
-		t.Fatal(summary, err)
+	idea.Wake = &workspace.Wake{Reason: "ready"}
+	idea.Sources = []workspace.SourceRef{{SourceID: "original"}}
+	id := idea.ID
+	summary, err := apply(&idea, workspace.Command{Type: "ideaPromote"})
+	if err != nil || summary != "转为待办" || idea.Kind != "task" || idea.Status != "todo" || idea.ID != id || idea.ProjectID != "p1" || idea.Notes != idea.Body || idea.Wake != nil || idea.Sources[0].SourceID != "original" || idea.Version != 2 {
+		t.Fatal(summary, err, idea)
 	}
-	if task := fx.promoted[0]; task.Kind != "task" || task.Title != "虚构的想法" || task.Notes != "虚构的说明" || task.ProjectID != "p1" || task.IdeaID != idea.ID {
-		t.Fatalf("%+v", task)
-	}
-	if _, err := Apply(context.Background(), &idea, workspace.Command{Type: "ideaPromote"}, fx); err != memory.ErrConflict || len(fx.promoted) != 1 {
-		t.Fatal("an idea becomes a task once", err)
+	if _, err := apply(&idea, workspace.Command{Type: "ideaPromote"}); err == nil || idea.Version != 2 {
+		t.Fatal("duplicate promotion", err)
 	}
 	shelved := workspace.NewItem("idea", "另一个想法")
 	if summary, err := apply(&shelved, workspace.Command{Type: "ideaShelve", Reason: "时机未到", Condition: "虚构的条件"}); err != nil || summary != "搁置：时机未到" || shelved.Status != "shelved" || len(shelved.Conditions) != 1 || shelved.Conditions[0].Kind != "event" {
@@ -115,5 +108,51 @@ func TestAnIdeaBecomesATaskOnceAndAShelvedIdeaKeepsItsCondition(t *testing.T) {
 	}
 	if Target(workspace.Command{ID: "a", TaskID: "t"}) != "t" || Target(workspace.Command{ID: "a", IdeaID: "i"}) != "i" || Target(workspace.Command{ID: "a"}) != "a" {
 		t.Fatal("target")
+	}
+}
+
+func TestDemotionStopsTaskRemindersAndPreservesWriting(t *testing.T) {
+	item := workspace.NewItem("task", "Draft")
+	id := item.ID
+	item.Status, item.Notes = "waiting", "Original"
+	item.Due, item.Scheduled, item.Urgent = "2099-01-01T00:00:00Z", "2098-12-31T00:00:00Z", true
+	item.DependsOn = []string{"other"}
+	item.Triggers = []workspace.Trigger{{ID: "due", Active: true}}
+	if _, err := apply(&item, workspace.Command{Type: "taskDemoteToIdea"}); err != nil {
+		t.Fatal(err)
+	}
+	if item.Kind != "idea" || item.Status != "active" || item.ID != id || item.Body != "Original" || item.RemindersOn || item.Triggers[0].Active || item.Due != "" || item.Scheduled != "" || item.Urgent || len(item.DependsOn) > 0 {
+		t.Fatal(item)
+	}
+	item.Body = "Another draft"
+	for _, kind := range []string{"ideaPromote", "taskDemoteToIdea"} {
+		if _, err := apply(&item, workspace.Command{Type: kind}); err != nil || item.Notes != "Original" || item.Body != "Another draft" {
+			t.Fatal(item, err)
+		}
+	}
+	for _, status := range []string{"done", "cancelled"} {
+		item.Kind, item.Status = "task", status
+		if _, err := apply(&item, workspace.Command{Type: "taskDemoteToIdea"}); err == nil || item.Status != status {
+			t.Fatal(item, err)
+		}
+	}
+}
+
+func TestTouchResetsReviewAndArchiveStopsReminders(t *testing.T) {
+	for kind, closed := range map[string]string{"idea": "dropped", "task": "cancelled"} {
+		item := workspace.NewItem(kind, "Draft")
+		old := time.Now().Add(-15 * 24 * time.Hour).Format(time.RFC3339)
+		item.UpdatedAt = old
+		if _, err := apply(&item, workspace.Command{Type: "touchItem"}); err != nil || item.Version != 2 || item.Title != "Draft" || item.IsStale(time.Now()) {
+			t.Fatal(item, err)
+		}
+		if _, err := apply(&item, workspace.Command{Type: "archiveItem"}); err == nil {
+			t.Fatal("archived a recently touched item")
+		}
+		item.UpdatedAt = old
+		item.Triggers = []workspace.Trigger{{Active: true}}
+		if _, err := apply(&item, workspace.Command{Type: "archiveItem"}); err != nil || item.Status != closed || item.RemindersOn || item.Triggers[0].Active || item.Wake != nil {
+			t.Fatal(item, err)
+		}
 	}
 }

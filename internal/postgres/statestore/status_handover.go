@@ -6,13 +6,13 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/soaringjerry/PCAS/internal/interpretation/extraction"
-	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
-	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/currentstate/handover"
+	"github.com/soaringjerry/PCAS/internal/interpretation/extraction"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/postgres/versionstore"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
@@ -272,7 +272,14 @@ func (u handoverUnit) Input() (json.RawMessage, []memory.Ref, error) {
 // If the input changed during generation, the valid text is kept and marked
 // stale, so that the next hourly update can catch up without discarding it.
 func (u handoverUnit) SaveHandover(body, inputHash string) error {
-	_, err := u.tx.Exec(u.ctx, `INSERT INTO handovers(owner_id,body,rule,built_at,stale,depends,input_hash)
+	if err := kernel.SetVersionMetaTx(u.ctx, u.tx, "system", "handover_refresh", "", "", ""); err != nil {
+		return err
+	}
+	body, err := versionstore.MergeGlobalRefresh(u.ctx, u.tx, u.job, body)
+	if err != nil {
+		return err
+	}
+	_, err = u.tx.Exec(u.ctx, `INSERT INTO handovers(owner_id,body,rule,built_at,stale,depends,input_hash)
  VALUES($1,$2,$3,clock_timestamp(),$4 IS DISTINCT FROM library_handover_hash($1),'[]',$4)
  ON CONFLICT(owner_id) DO UPDATE SET body=excluded.body,rule=excluded.rule,built_at=excluded.built_at,stale=excluded.stale,depends='[]',input_hash=excluded.input_hash`, string(u.job.OwnerID), body, HandoverVersion, inputHash)
 	return err

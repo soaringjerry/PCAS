@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
+import { VersionHistoryButton } from '../components/VersionHistorySheet'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronDown, ChevronLeft, ChevronUp, Pencil, Trash2 } from 'lucide-react'
 import { OriginLine } from '../components/DossierSheet'
@@ -6,6 +7,7 @@ import { FactPopover, type ActiveFactEditor, type FactEditorKind } from '../comp
 import { ConfirmModal } from '../components/Overlay'
 import { SaveMark, type SaveState } from '../components/ui'
 import { Markdown } from '../components/Markdown'
+import { isAwake, staleDays } from '../domain/hall'
 import { projectStatusLabel, taskStatusLabel } from '../domain/labels'
 import { effortText } from '../domain/studio'
 import type { TaskDossier } from '../domain/team'
@@ -119,7 +121,7 @@ function facts(state: ReturnType<typeof useStore>['state'], thing: Thing): Fact[
   if (thing.kind === 'idea') {
     const canAssignProject = !project && state.projects.length > 0
     return [
-      { text: ideaStatusText[thing.item.status] },
+      { text: thing.item.status === 'awakened' && !isAwake(thing.item) ? '已暂缓提醒' : ideaStatusText[thing.item.status] },
       ...inProject,
       ...(canAssignProject ? [{ text: '归到项目', add: true, editor: 'project' as const, editorTitle: '归属项目', say: '把这件事归到项目：' }] : []),
     ]
@@ -134,7 +136,7 @@ function facts(state: ReturnType<typeof useStore>['state'], thing: Thing): Fact[
 
 /** Single unified property bar: click any pill to edit directly (desktop Popover / mobile drawer), with a "或者跟秘书说" fallback. */
 function InfoLine({ thing }: { thing: Thing }) {
-  const { state } = useStore()
+  const { state, dispatchUndoable } = useStore()
   const { prefill } = useShell()
   const [active, setActive] = useState<{ index: number; editor: ActiveFactEditor } | null>(null)
   const anchorRef = useRef<HTMLElement | null>(null)
@@ -184,6 +186,18 @@ function InfoLine({ thing }: { thing: Thing }) {
           </span>
         ),
       )}
+      {thing.kind === 'task' && isOpenTask(thing.item) && (
+        <button type="button" className="fact" onClick={() => dispatchUndoable({ type: 'taskDemoteToIdea', id: thing.id }, '已退回想法')}>
+          退回想法
+        </button>
+      )}
+      {thing.kind !== 'project' && staleDays(thing.item) > 0 && (
+        <button type="button" className="fact" onClick={() => dispatchUndoable({ type: 'archiveItem', id: thing.id }, '已归档关闭')}>
+          归档关闭
+        </button>
+      )}
+      <VersionHistoryButton kind="work_item" id={thing.id} />
+      {thing.kind === 'project' && <VersionHistoryButton kind="project_handover" id={thing.id} label="交接历史版本" />}
       {active && (
         <FactPopover
           key={`${thing.id}-${active.index}-${active.editor.kind}`}
@@ -206,7 +220,7 @@ function DoneCircle({ task }: { task: Task }) {
       className={`circle title-check${done ? ' on' : ''}`}
       aria-label={done ? '改回没做完' : '做完了'}
       aria-pressed={done}
-      onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: task.id, status: done ? 'todo' : 'done' }, done ? '改回没做完了' : '做完了')}
+      onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: task.id, expectedItemVersion: task.recordVersion, status: done ? 'todo' : 'done' }, done ? '改回没做完了' : '做完了')}
     >
       {done && <Check size={14} strokeWidth={3} />}
     </button>
@@ -293,9 +307,13 @@ export function Header({
   const project = state.projects.find((p) => p.id === thingProjectId(thing))
   const saved = thingTitle(thing)
   const notes = thing.kind === 'project' ? thing.item.goal : thing.kind === 'idea' ? thing.item.body : (thing.item.notes ?? '')
-  const title = useFieldSave(saved, (text) => dispatch({ type: 'renameThing', id: thing.id, title: text }))
+  const titleBase = useRef(thing.item.recordVersion)
+  const noteBase = useRef(thing.item.recordVersion)
+  const title = useFieldSave(saved, (text) => dispatch({ type: 'renameThing', id: thing.id, expectedItemVersion: titleBase.current, title: text }))
   const note = useFieldSave(notes, (text) =>
-    thing.kind === 'project' ? dispatch({ type: 'updateProject', id: thing.id, patch: { goal: text } }) : dispatch({ type: 'setNotes', id: thing.id, text }),
+    thing.kind === 'project'
+      ? dispatch({ type: 'updateProject', id: thing.id, expectedItemVersion: noteBase.current, patch: { goal: text } })
+      : dispatch({ type: 'setNotes', id: thing.id, expectedItemVersion: noteBase.current, text }),
   )
   const [titleBox, putTitle] = useFollowSaved(saved, title.state)
   const [notesBox, putNotes] = useFollowSaved(notes, note.state)
@@ -319,7 +337,7 @@ export function Header({
   }, [editingRich, notesBox])
 
   // Pressing "/" anywhere outside inputs jumps straight to this thing's bottom secretary.
-  useEffect(() => registerSlash(() => prefill(thing.id, draft(thing.id))), [draft, prefill, registerSlash, thing.id])
+  useLayoutEffect(() => registerSlash(() => prefill(thing.id, draft(thing.id))), [draft, prefill, registerSlash, thing.id])
 
   /** A title cannot be empty: leaving it blank puts the saved one back. */
   const commitTitle = () => {
@@ -375,7 +393,7 @@ export function Header({
               e.currentTarget.blur()
             }
           }}
-          onFocus={(e) => (entered.current.title = e.target.value)}
+          onFocus={(e) => { entered.current.title = e.target.value; titleBase.current = thing.item.recordVersion }}
           onBlur={leaveTitle}
         />
         {/* Only a pointer target that shows the title can be edited; the field itself is what keyboards and readers reach. */}
@@ -408,7 +426,7 @@ export function Header({
           }}
         />
       )}
-      <InfoLine thing={thing} />
+      <InfoLine key={thing.kind} thing={thing} />
       <OriginLine dossier={dossier} onOpenDossier={onOpenDossier} />
       {showRichPreview ? (
         <div className={`thing-notes-rich${richExpanded ? ' expanded' : ''}`}>
@@ -445,7 +463,7 @@ export function Header({
             placeholder={thing.kind === 'project' ? '这个项目想做成什么（点这里直接写）' : '加点说明（点这里直接写）'}
             aria-label="说明"
             title="点一下直接改，离开就保存"
-            onFocus={(e) => (entered.current.notes = e.target.value)}
+            onFocus={(e) => { entered.current.notes = e.target.value; noteBase.current = thing.item.recordVersion }}
             onBlur={leaveNotes}
             onKeyDown={(e) => {
               if (e.key === 'Escape' && editingRich) {

@@ -72,13 +72,13 @@ type WorkspaceView struct {
 // holds, for each project whose goal and evidence were cut, the count of
 // characters that were left out. The caller records each count.
 func RenderWorkspace(v WorkspaceView) (text string, clipped []int) {
-	stable, clipped := RenderWorkspaceStable(v)
-	return stable + RenderWorkspaceHistory(v), clipped
+	snapshot, clipped := RenderWorkspaceSnapshot(v)
+	return RenderWorkspaceTurns(v) + snapshot + RenderWorkspaceRecentItems(v), clipped
 }
 
-// RenderWorkspaceStable writes the session-stable workspace portion (L2):
+// RenderWorkspaceSnapshot writes the current workspace in L4:
 // city/timezone, projects (P*), open tasks (T*), and ideas (I*).
-func RenderWorkspaceStable(v WorkspaceView) (text string, clipped []int) {
+func RenderWorkspaceSnapshot(v WorkspaceView) (text string, clipped []int) {
 	var out strings.Builder
 	fmt.Fprintf(&out, "用户所在城市：%s\n时区：%s\n\n项目列表：\n", v.City, v.Location)
 	projectNames := map[string]string{}
@@ -114,13 +114,11 @@ func RenderWorkspaceStable(v WorkspaceView) (text string, clipped []int) {
 	return out.String(), clipped
 }
 
-// RenderWorkspaceHistory keeps prior turns and recent items in display order.
-func RenderWorkspaceHistory(v WorkspaceView) string {
-	return RenderWorkspaceTurns(v) + RenderWorkspaceRecentItems(v)
-}
-
 // RenderWorkspaceTurns writes prior turns and their visible receipts.
 func RenderWorkspaceTurns(v WorkspaceView) string {
+	if len(v.History) == 0 {
+		return ""
+	}
 	var out strings.Builder
 	fmt.Fprintln(&out, "\n本对话历史：")
 	for _, t := range v.History {

@@ -15,7 +15,7 @@ if (databaseURL !== process.env.PCAS_DATABASE_URL || !['localhost', '127.0.0.1']
 const repo = fileURLToPath(new URL('../../', import.meta.url))
 
 test.use({ timezoneId: 'Asia/Shanghai', viewport: { width: 1440, height: 1000 } })
-test.afterEach(async ({ page }, info) => { await evidence(page, info, 'phase3_5-hall') })
+test.afterEach(async ({ page }, info) => { await evidence(page, info, 'home-schedule-and-work-pool') })
 
 // Everything here is made up. The memories and their dates go straight into the
 // schema, as the sorting would have left them; what is under test is the hall
@@ -55,7 +55,7 @@ func main(){
  if err=tx.Commit(ctx);err!=nil{panic(err)}
 }`
 
-test('大厅读真实后端：日程进「今天」和「这几天」，做完了落在记忆上，没时间的待办在「待办」', async ({ page }) => {
+test('大厅读真实后端：日程进「今天」和「这几天」，做完了落在记忆上，没时间的待办在「待办与想法」', async ({ page }) => {
   test.setTimeout(3 * 60_000)
   await login(page)
   await command(page, { type: 'updateSettings', patch: { timezone: 'Asia/Shanghai' } })
@@ -114,7 +114,7 @@ test('大厅读真实后端：日程进「今天」和「这几天」，做完�
   await expect(page.locator('.hall-task').filter({ hasText: '喂酸面团' })).toHaveCount(0)
   await expect(group('这几天').locator('.h-title')).toHaveText(['交房租', '去市集办续约'])
   await expect(page.getByRole('group', { name: '日期没说清的' })).toHaveCount(0)
-  await expect(page.getByRole('region', { name: '待办' }).locator('.h-title')).toHaveText(['重写春季菜单'])
+  await expect(page.getByRole('region', { name: '待办与想法', exact: true }).locator('.h-title')).toHaveText(['重写春季菜单'])
   await expect(page.getByRole('alert')).toHaveCount(0)
 
   // It opens onto what was said, and from there onto the memory.
@@ -136,6 +136,28 @@ test('大厅读真实后端：日程进「今天」和「这几天」，做完�
   expect((await read<{ items: Deadline[] }>('deadlines?expired=true')).items.map((d) => d.title)).toEqual(['给烤箱续保'])
 
   // A to-do with no time is finished from 待办.
-  await page.getByRole('region', { name: '待办' }).getByRole('button', { name: '做完了：重写春季菜单' }).click()
-  await expect(page.getByRole('region', { name: '待办' })).toHaveCount(0)
+  await page.getByRole('region', { name: '待办与想法', exact: true }).getByRole('button', { name: '做完了：重写春季菜单' }).click()
+  await expect(page.getByRole('region', { name: '待办与想法', exact: true }).locator('.pool-row')).toHaveCount(0)
+})
+
+test('the same workspace and document survive both conversions and undo', async ({ page }) => {
+  await login(page)
+  const id = crypto.randomUUID()
+  await command(page, { type: 'addIdea', id, title: 'Draft menu' })
+  await command(page, { type: 'createDoc', doc: { id: crypto.randomUUID(), thingId: id, title: 'Menu outline', body: 'Draft', by: 'user' } })
+  await page.goto(`/t/${id}`)
+  const check = async (action: string) => {
+    await expect(page.getByRole('button', { name: action, exact: true })).toBeVisible()
+    await expect(page).toHaveURL(new RegExp(`/t/${id}$`))
+    await expect(page.locator('.doc-name').filter({ hasText: 'Menu outline' })).toBeVisible()
+  }
+  await check('转为待办')
+  await page.getByRole('button', { name: '转为待办', exact: true }).click()
+  await check('退回想法')
+  await page.getByRole('button', { name: '退回想法', exact: true }).click()
+  await check('转为待办')
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await check('退回想法')
+  await page.reload()
+  await check('退回想法')
 })

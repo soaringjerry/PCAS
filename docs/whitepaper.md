@@ -131,6 +131,11 @@ Feedback changes future suggestions. "Do not suggest this again" has a lasting e
 An idea keeps its changes, postponement reason, and conditions for reconsideration.
 New information or a time condition can bring it back with a reason.
 The user can continue, convert it to a task, postpone it, or stop reminders.
+An open task can return to an idea. Both conversions keep the same workspace link, documents, sources and history.
+Returning to an idea clears task scheduling and dependencies and stops reminders. Undo restores the previous state.
+Home offers a review after 14 days without changes to untimed tasks or active or shelved ideas.
+Future reminders and time conditions defer this review. The owner can keep the item for another 14 days or archive it.
+Archiving cancels a task or drops an idea. The owner can undo either action.
 
 External correspondence belongs to its originating task or workspace.
 Replies return to that same work context.

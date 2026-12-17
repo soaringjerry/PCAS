@@ -386,7 +386,7 @@ func (s *State) UpsertOwnerSituation(ctx context.Context, scope memory.Scope, pi
 func ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, roleKey, projectID string) (roles.SituationPin, string, string, []string, error) {
 	a := EvidenceAccess{Scope: memory.Scope{OwnerID: ownerID, PrincipalID: "owner", IsOwner: true}}
 	anchor, err := a.ReadContextAnchorTx(ctx, tx, roleKey, projectID)
-	return anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.Rules, err
+	return anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.CombinedRules(), err
 }
 
 func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string) (roles.ContextAnchor, error) {
@@ -478,7 +478,7 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 				}
 			}
 		}
-		out.Rules = append(out.Rules, persona.FormatL2Brief(*row.Mirror, 620))
+		out.PersonaBrief = persona.FormatL2Brief(*row.Mirror, 620)
 		out.Refs = append(out.Refs, row.Refs...)
 		return nil
 	})
@@ -557,7 +557,7 @@ func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphS
 		return err
 	}
 	for _, ins := range list[:min(2, len(list))] {
-		out.Rules = append(out.Rules, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
+		out.DynamicCues = append(out.DynamicCues, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
 		out.Refs = append(out.Refs, ins.EvidenceRefs...)
 	}
 	return nil

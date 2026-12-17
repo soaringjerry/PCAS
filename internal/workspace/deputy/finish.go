@@ -76,6 +76,8 @@ func Finish(ctx context.Context, u FinishUnit, current, run workspace.Run, end E
 	current.MemoryGroups = run.MemoryGroups
 	current.MemoryTier = run.MemoryTier
 	current.MemoryContextRange = run.MemoryContextRange
+	current.CachePrefixBytes = run.CachePrefixBytes
+	current.TaskContextBytes = run.TaskContextBytes
 	current.Brief = run.Brief
 	current.FinishedAt = now.UTC().Format(time.RFC3339Nano)
 	current.Status = "done"

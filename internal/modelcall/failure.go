@@ -33,6 +33,7 @@ type FailureDetails struct {
 	Codex          *ai.CodexError `json:"codex,omitempty"`
 	HTTPStatus     int            `json:"httpStatus,omitempty"`
 	OutcomeUnknown bool           `json:"outcomeUnknown,omitempty"`
+	PartialUsage   bool           `json:"partialUsage,omitempty"`
 	RetryAfterSec  int            `json:"retryAfterSec,omitempty"`
 }
 
@@ -55,7 +56,7 @@ func failureDetails(err error) *FailureDetails {
 		}
 		out.OutcomeUnknown = provider.OutcomeUnknown
 		if provider.RetryAfter > 0 {
-			out.RetryAfterSec = int(provider.RetryAfter.Seconds())
+			out.RetryAfterSec = int((provider.RetryAfter-1)/time.Second) + 1
 		}
 	}
 	return out

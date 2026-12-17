@@ -36,7 +36,7 @@ func TestAHandoverIsWrittenAgainOnlyWhenItsInputChanged(t *testing.T) {
 		"changed soon after one": {Written{Hash: current, InputHash: &old, BuiltAt: &recent}, true, ptr(recent.Add(MinimumInterval))},
 	} {
 		s := &scheduleStore{written: c.written, members: c.members}
-		queued, err := Schedule(context.Background(), s, now)
+		queued, err := schedule(context.Background(), s, now, func() time.Duration { return 0 })
 		if err != nil || queued != (c.due != nil) || c.due != nil && !s.due[0].Equal(*c.due) {
 			t.Errorf("%s: queued = %v, due = %v, err = %v", name, queued, s.due, err)
 		}
@@ -44,3 +44,15 @@ func TestAHandoverIsWrittenAgainOnlyWhenItsInputChanged(t *testing.T) {
 }
 
 func ptr(t time.Time) *time.Time { return &t }
+
+func TestChangedHandoverRefreshSpreadsAfterMinimumInterval(t *testing.T) {
+	now := time.Now()
+	old := "old"
+	s := &scheduleStore{written: Written{Hash: "new", InputHash: &old, BuiltAt: &now}}
+	if queued, err := Schedule(t.Context(), s, now); err != nil || !queued {
+		t.Fatal(queued, err)
+	}
+	if delay := s.due[0].Sub(now) - MinimumInterval; delay < 30*time.Second || delay > 180*time.Second {
+		t.Fatal(delay)
+	}
+}

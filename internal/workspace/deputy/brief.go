@@ -17,8 +17,8 @@ import (
 // part that does not fit is counted, and the caller records the count.
 const briefLimit = 30000
 
-// Brief is the model input of one deputy run. Its parts are written in one
-// order: the item, the documents, the memories, the sources, and the request.
+// Brief holds the static anchor and memory, then the task, documents,
+// discussion, sources, live anchor and request.
 type Brief struct {
 	strings.Builder
 	// Documents are the document versions that the brief holds.
@@ -100,24 +100,38 @@ func claimRef(m workspace.Memory) memory.Ref {
 	return memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
 }
 
+const memoryHeading = "相关记忆（引用 ID 与版本；长期约束继续适用）："
+
+func hasCurrentMemory(u contextbuilder.UseContext) bool {
+	return u.Ready || u.ProjectHandover != nil || len(u.Rules) > 0 || len(u.Deadlines) > 0
+}
+
+// writeSelectedMemory renders already authorized claims for both the first
+// brief and a refresh. Legacy supplemental-only ranges have no heading.
+func (b *Brief) writeSelectedMemory(u contextbuilder.UseContext, loc *time.Location) {
+	if hasCurrentMemory(u) {
+		fmt.Fprintln(b, memoryHeading)
+	}
+	writeMem := func(m workspace.Memory) {
+		fmt.Fprintf(b, "[%s@%d / trust=%s] %s%s\n", m.ID, m.Version, m.Trust, m.Text, contextbuilder.MemorySuffix(m, loc))
+		b.MemoryIDs = append(b.MemoryIDs, m.ID)
+		b.Claims = append(b.Claims, contextbuilder.Claim{Label: m.ID, Ref: claimRef(m), Text: m.Text})
+	}
+	contextbuilder.WriteUseStable(&b.Builder, u, loc, writeMem)
+	b.CachePrefixBytes = b.Len()
+	contextbuilder.WriteUseDynamic(&b.Builder, u, loc, writeMem)
+	b.Versions = append(b.Versions, u.Dependencies...)
+}
+
 // Memories writes the memories of the run. With current state it writes the
 // handover, the requirements, the dates, and the selected memories. Without
 // it, it writes the supplemental memories that the agent may be given, up to
 // the limit of the brief. A memory is named by its identity and version. It
-// returns the count of memories that did not fit.
-func (b *Brief) Memories(u contextbuilder.UseContext, agent workspace.Agent, loc *time.Location) (omitted int) {
-	if u.Ready || u.ProjectHandover != nil || len(u.Rules) > 0 || len(u.Deadlines) > 0 {
-		// Keep handoff discussion outside the replaceable memory section.
-		fmt.Fprintln(b, "相关记忆（引用 ID 与版本；长期约束继续适用）：")
-		writeMem := func(m workspace.Memory) {
-			fmt.Fprintf(b, "[%s@%d / trust=%s] %s%s\n", m.ID, m.Version, m.Trust, m.Text, contextbuilder.MemorySuffix(m, loc))
-			b.MemoryIDs = append(b.MemoryIDs, m.ID)
-			b.Claims = append(b.Claims, contextbuilder.Claim{Label: m.ID, Ref: claimRef(m), Text: m.Text})
-		}
-		contextbuilder.WriteUseStable(&b.Builder, u, loc, writeMem)
-		b.CachePrefixBytes = b.Len()
-		contextbuilder.WriteUseDynamic(&b.Builder, u, loc, writeMem)
-		b.Versions = append(b.Versions, u.Dependencies...)
+// reserves taskBytes for the following task and documents and returns the
+// count of memories that did not fit.
+func (b *Brief) Memories(u contextbuilder.UseContext, agent workspace.Agent, loc *time.Location, taskBytes int) (omitted int) {
+	if hasCurrentMemory(u) {
+		b.writeSelectedMemory(u, loc)
 		return 0
 	}
 	// R12a: select against the brief without annotations. Keep their byte
@@ -126,7 +140,7 @@ func (b *Brief) Memories(u contextbuilder.UseContext, agent workspace.Agent, loc
 		if !contextbuilder.MemoryAllowed(m, agent) {
 			continue
 		}
-		if !b.fits(len(m.Text)) {
+		if !b.fits(taskBytes + len(m.Text)) {
 			omitted++
 			continue
 		}
@@ -213,14 +227,18 @@ func (b *Brief) Request(prompt, kind string, recallDates bool) {
 	b.WriteString(OutputFormat(kind))
 }
 
-// HeavyTask is what the heavy reader of a run is asked about: the request,
-// and the brief before its memory part.
+// HeavyTask preserves the task and document input for the reader without
+// including the memory block, source excerpts or the answer instructions.
 func HeavyTask(run workspace.Run) string {
-	task := run.Prompt
-	if bounds := run.MemoryContextRange; bounds != nil && bounds[0] >= 0 && bounds[0] <= len(run.Brief) {
-		task += "\n" + run.Brief[:bounds[0]]
+	bounds := run.MemoryContextRange
+	if bounds == nil || bounds[0] < 0 || bounds[1] < bounds[0] || bounds[1] > len(run.Brief) {
+		return run.Prompt
 	}
-	return task
+	if n := run.TaskContextBytes; n > 0 && n <= len(run.Brief)-bounds[1] {
+		return run.Prompt + "\n" + run.Brief[bounds[1]:bounds[1]+n]
+	}
+	// Previously queued runs put the task before memory.
+	return run.Prompt + "\n" + run.Brief[:bounds[0]]
 }
 
 // RefreshMemory puts the current state that the run reads now in the place
@@ -229,11 +247,13 @@ func HeavyTask(run workspace.Run) string {
 // discussion, and a memory can hold the same headings, so the part is never
 // found by its text. A brief without a range gets the part at its end.
 func RefreshMemory(run *workspace.Run, u contextbuilder.UseContext) {
-	var section strings.Builder
-	contextbuilder.WriteUse(&section, u, u.Location, func(m workspace.Memory) {
-		fmt.Fprintf(&section, "[%s@%d / trust=%s] %s\n", m.ID, m.Version, m.Trust, m.Text+contextbuilder.MemorySuffix(m, u.Location))
-	})
+	var section Brief
+	section.writeSelectedMemory(u, u.Location)
 	if bounds := run.MemoryContextRange; bounds != nil && bounds[0] >= 0 && bounds[1] >= bounds[0] && bounds[1] <= len(run.Brief) {
+		// Never mark a legacy task-first brief as a stable prefix.
+		if run.TaskContextBytes > 0 || bounds[0] == 0 {
+			run.CachePrefixBytes = bounds[0] + section.CachePrefixBytes
+		}
 		run.Brief = run.Brief[:bounds[0]] + section.String() + run.Brief[bounds[1]:]
 		run.MemoryContextRange = &[2]int{bounds[0], bounds[0] + section.Len()}
 		return

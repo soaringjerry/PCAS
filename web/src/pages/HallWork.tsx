@@ -1,26 +1,27 @@
-import { useEffect, useMemo, useState, type CSSProperties } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, Check, CircleAlert, FolderKanban, Lightbulb, ListChecks, Plus } from 'lucide-react'
+import { ArrowUpRight, Check, FolderKanban, Lightbulb, ListChecks, Plus, X } from 'lucide-react'
 import { RoleBadge } from '../components/RoleBadge'
 import {
   groupProjectsByArea,
   ideaNote,
-  ideaWall,
+  workPool,
+  STALE_DAYS,
+  type PoolRow,
   projectCards,
-  todoOrder,
   withShopHealth,
   type ProjectViewCard,
 } from '../domain/hall'
 import { projectStatusLabel } from '../domain/labels'
 import type { ShopsResponse } from '../domain/team'
-import { isOpenTask } from '../domain/things'
+import { Seg, type SegItem } from '../components/ui'
 import { formatAgo } from '../domain/time'
 import { api } from '../store/api'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
-import { useInProgress } from '../store/schedule'
+import { useToast } from '../store/toast'
 
-/* ---------- Projects (unified with shop health & shopkeeper) and Ideas ---------- */
+/* ---------- Projects (unified with shop health & shopkeeper) ---------- */
 
 const PROJECTS_SHOWN = 6
 
@@ -142,144 +143,105 @@ export function ProjectWall() {
   )
 }
 
-/**
- * 待办: to-dos with no time; whatever has a time is under 今天.
- */
-export function ProgressWall({ read }: { read: ReturnType<typeof useInProgress> }) {
-  const { state, dispatchUndoable } = useStore()
-  const { prefill } = useShell()
-  const timezone = state.settings.timezone ?? 'UTC'
-  if (read.value === undefined) {
-    if (read.phase !== 'failed') return null
-    return (
-      <section className="hall-panel hall-progress" aria-labelledby="hall-progress-title">
-        <header className="hall-head small">
-          <span className="hall-head-icon todos" aria-hidden="true">
-            <ListChecks size={15} />
-          </span>
-          <h2 id="hall-progress-title">待办</h2>
-        </header>
-        <p className="hall-problem" role="alert">
-          <CircleAlert size={14} />
-          <span>没读出来：{read.problem}</span>
-          <button type="button" className="link-btn" onClick={read.retry}>
-            重试
-          </button>
-        </p>
-      </section>
-    )
+type Filter = 'all' | 'task' | 'idea' | 'stale'
+
+function WorkRow({ row, project }: { row: PoolRow; project?: string }) {
+  const { state, dispatchUndoable, dispatch } = useStore()
+  const toast = useToast()
+  const { id, item, awake, stale } = row
+  const label = row.kind === 'idea'
+    ? awake ? '已唤醒' : item.status === 'shelved' ? '搁置' : '想法'
+    : item.status === 'doing' ? '进行中' : item.status === 'waiting' ? '等待' : '待办'
+  const detail = row.kind === 'idea' ? ideaNote(row.item) : row.item.waitingFor
+  const note = [
+    detail,
+    project,
+    item.creation && item.creation.by !== 'secretary' ? '后台建的' : '',
+    formatAgo(item.updatedAt, state.settings.timezone ?? 'UTC'),
+  ].filter(Boolean).join(' · ')
+  const keep = async () => {
+    if (await dispatch({ type: 'touchItem', id })) toast.show('已保留，14 天后再看')
   }
-  const items = todoOrder(read.value.items.filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)))
-  if (items.length === 0 && read.value.remaining === 0) return null
+
   return (
-    <section className="hall-panel hall-progress" aria-labelledby="hall-progress-title">
-      <header className="hall-head small">
-        <span className="hall-head-icon todos" aria-hidden="true">
-          <ListChecks size={15} />
-        </span>
-        <h2 id="hall-progress-title">待办</h2>
-        <span className="hall-count">{items.length + read.value.remaining}</span>
-        <span className="hall-head-meta">没定时间的</span>
-        <button
-          type="button"
-          className="hall-head-act"
-          onClick={() => prefill('desk', '记一条待办：')}
-        >
-          <Plus size={13} />
-          记一件
-        </button>
-      </header>
-      <div className="hall-scroll">
-        {items.map((task) => {
-          const project = state.projects.find((p) => p.id === task.projectId)?.name
-          return (
-            <div key={task.id} className={`hall-task${task.urgent ? ' urgent' : ''}`}>
-              <button
-                type="button"
-                className="hall-check"
-                aria-label={`做完了：${task.title}`}
-                title="做完了"
-                onClick={() => dispatchUndoable({ type: 'setTaskStatus', id: task.id, status: 'done' }, '做完了')}
-              >
-                <span className="ring">
-                  <Check size={11} strokeWidth={2.5} aria-hidden="true" />
-                </span>
-              </button>
-              <Link to={`/t/${task.id}`} className="hall-task-body">
-                <span className="h-title">{task.title}</span>
-                <span className="h-note">{[task.urgent ? '你说过要尽快' : '', project, task.creation && task.creation.by !== 'secretary' ? '后台建的' : '', formatAgo(task.updatedAt, timezone)].filter(Boolean).join(' · ')}</span>
-              </Link>
-            </div>
-          )
-        })}
-        {read.value.remaining > 0 && <p className="hall-foot">还有 {read.value.remaining} 件没列出来，在各自的项目里，搜索也能找到。</p>}
+    <li className={`pool-row${awake ? ' awake' : ''}`}>
+      <div className="hall-task">
+        {row.kind === 'task' ? (
+          <button type="button" className="hall-check" aria-label={`做完了：${item.title}`} title="做完了"
+            onClick={() => dispatchUndoable({ type: 'setTaskStatus', id, status: 'done' }, '做完了')}>
+            <span className="ring"><Check size={11} strokeWidth={2.5} aria-hidden /></span>
+          </button>
+        ) : <Lightbulb className="pool-bulb" size={16} aria-hidden />}
+        <Link to={`/t/${id}`} className="hall-task-body">
+          <span className="pool-title">
+            <span className="h-title">{item.title}</span>
+            <span className="pool-badge">{label}</span>
+            {stale > 0 && <span className="pool-badge stale">久置 {stale} 天</span>}
+          </span>
+          <span className="h-note">{note}</span>
+        </Link>
+        {row.kind === 'idea' && (
+          <button type="button" className={`hall-btn${awake ? ' solid' : ''}`} onClick={() => dispatchUndoable({ type: 'ideaPromote', id }, '已转为待办')}>
+            {awake ? '转成待办' : '转待办'}
+          </button>
+        )}
       </div>
-    </section>
+      {awake && item.wake && (
+        <div className="pool-actions">
+          <button type="button" className="link-btn" onClick={() => dispatchUndoable({ type: 'ideaSnooze', id, days: 7 }, '已暂缓 7 天')}>再放 7 天</button>
+        </div>
+      )}
+      {stale > 0 && (
+        <div className="pool-actions">
+          <button type="button" className="link-btn" onClick={() => dispatchUndoable({ type: 'archiveItem', id }, '已归档关闭')}>归档关闭</button>
+          <button type="button" className="link-btn" onClick={keep}>再留 14 天</button>
+        </div>
+      )}
+    </li>
   )
 }
 
-export function IdeaWall() {
-  const { state, dispatchUndoable } = useStore()
+export function WorkPoolWall() {
+  const { state } = useStore()
   const { prefill } = useShell()
-  const { awake, drifting } = ideaWall(state)
-  const flows = drifting.length >= 5
-  const loop = flows ? [...drifting, ...drifting] : drifting
-  const style = { '--flow-duration': `${Math.max(36, drifting.length * 7)}s` } as CSSProperties
-  const totalIdeas = awake.length + drifting.length
+  const [filter, setFilter] = useState<Filter>('all')
+  const [dismissed, setDismissed] = useState('')
+  const rows = workPool(state)
+  const tasks = rows.filter((r) => r.kind === 'task')
+  const stale = rows.filter((r) => r.stale > 0)
+  const review = stale.map((r) => r.id).join(',')
+  const selected = filter === 'stale' && !stale.length ? 'all' : filter
+  const items: SegItem<Filter>[] = [
+    { value: 'all', label: '全部', count: rows.length },
+    { value: 'task', label: '待办', count: tasks.length },
+    { value: 'idea', label: '想法', count: rows.length - tasks.length },
+  ]
+  if (stale.length) items.push({ value: 'stale', label: '久置待理', count: stale.length })
+  const shown = selected === 'stale' ? stale : selected === 'task' ? tasks : selected === 'all' ? rows : rows.filter((r) => r.kind === 'idea')
+  const projects = new Map(state.projects.map((p) => [p.id, p.name]))
 
   return (
-    <section className="hall-panel hall-ideas" aria-labelledby="hall-ideas-title">
+    <section className="hall-panel hall-pool" aria-labelledby="hall-pool-title">
       <header className="hall-head small">
-        <span className="hall-head-icon ideas" aria-hidden="true">
-          <Lightbulb size={15} />
-        </span>
-        <h2 id="hall-ideas-title">想法</h2>
-        {totalIdeas > 0 && <span className="hall-count">{totalIdeas}</span>}
-        <span className="hall-head-meta">{flows ? '闲时慢慢流过，指着它就停' : ''}</span>
-        <button
-          type="button"
-          className="hall-head-act"
-          onClick={() => prefill('desk', '要不')}
-        >
-          <Plus size={13} />
-          记想法
-        </button>
+        <span className="hall-head-icon todos" aria-hidden><ListChecks size={15} /></span>
+        <h2 id="hall-pool-title">待办与想法</h2>
+        <button type="button" className="hall-head-act" onClick={() => prefill('desk', '记一个想法：')}><Plus size={13} />记想法</button>
+        <button type="button" className="hall-head-act" onClick={() => prefill('desk', '记一条待办：')}><Plus size={13} />记待办</button>
       </header>
-      {awake.slice(0, 2).map((idea) => (
-        <div key={idea.id} className="hall-awake">
-          <div className="h-top">
-            <span className="h-flag">被唤醒</span>
-            <Link to={`/t/${idea.id}`}>{idea.title}</Link>
-          </div>
-          <p>{idea.wake?.reason ?? '它等的条件满足了。'}</p>
-          <div className="h-row">
-            <button type="button" className="hall-btn solid" onClick={() => dispatchUndoable({ type: 'ideaPromote', id: idea.id }, '转成待办了')}>
-              转成待办
-            </button>
-            <button type="button" className="hall-btn quiet" onClick={() => dispatchUndoable({ type: 'ideaSnooze', id: idea.id, days: 7 }, '好，再放一周')}>
-              再放放
-            </button>
-          </div>
-        </div>
-      ))}
-      {drifting.length === 0 && awake.length === 0 ? (
-        <p className="hall-empty">还没有想法。随口说一句「要不……」就会记到这里。</p>
-      ) : (
-        <div className={`hall-flow${flows ? ' moving' : ' static'}`}>
-          <ul className="h-track" style={style}>
-            {loop.map((idea, i) => (
-              <li key={`${idea.id}-${i}`} aria-hidden={i >= drifting.length || undefined}>
-                <Link to={`/t/${idea.id}`} tabIndex={i >= drifting.length ? -1 : undefined}>
-                  <span className="h-text">{idea.title}</span>
-                  <span className="h-note">
-                    {ideaNote(idea)} · {formatAgo(idea.updatedAt, state.settings.timezone ?? 'UTC')}
-                  </span>
-                </Link>
-              </li>
-            ))}
-          </ul>
+      <Seg items={items} value={selected} onChange={setFilter} label="筛选待办与想法" />
+      {review && dismissed !== review && (
+        <div className="pool-review">
+          <button className="link-btn" type="button" onClick={() => setFilter('stale')}>
+            有 {stale.length} 条至少 {STALE_DAYS} 天未动，要归档关闭吗？
+          </button>
+          <button className="btn btn-quiet btn-icon btn-sm" type="button" aria-label="暂时收起久置提醒" onClick={() => setDismissed(review)}><X size={14} /></button>
         </div>
       )}
+      {shown.length ? (
+        <ul className="pool-list">
+          {shown.map((row) => <WorkRow key={row.id} row={row} project={projects.get(row.item.projectId ?? '')} />)}
+        </ul>
+      ) : <p className="hall-empty">{selected === 'idea' ? '还没有想法。' : selected === 'task' ? '没有未定时间的待办。' : '还没有未定时间的待办或想法。'}</p>}
     </section>
   )
 }

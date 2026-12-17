@@ -13,7 +13,7 @@ import (
 )
 
 // HistoryTurns is the most secretary turns that one run is handed.
-const HistoryTurns = 6
+const HistoryTurns = workspace.DelegateHistoryTurns
 
 // HistoryBytes is the size, in bytes, of the retrieval query of a run and of
 // the history in its brief. It is the budget of a manual handoff. The recent
@@ -163,7 +163,8 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	}
 
 	run := workspace.Run{DocumentVersions: []workspace.RunDocumentVersion{}, DocumentID: c.DocumentID, BaseVersion: c.BaseVersion, TargetHash: targetHash, SmokeID: u.Smoke(ctx), ID: id, ThingID: item.ID, AgentID: agent.ID, Kind: c.Kind, Prompt: c.Prompt, Status: "running", ContextMemoryIDs: []string{}, ContextVersions: []memory.Ref{}, CreatedAt: now.UTC().Format(time.RFC3339Nano)}
-	var brief Brief
+	// Prepare the task separately to preserve the document budget.
+	var material Brief
 	projectID := item.ProjectID
 	var project *workspace.Item
 	if item.Kind == "project" {
@@ -175,7 +176,7 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		}
 		project = &found
 	}
-	brief.Item(item, project)
+	material.Item(item, project)
 	docs, docRefs, err := u.Documents(ctx, item, agent.ID)
 	if err != nil {
 		return err
@@ -199,13 +200,13 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		if err != nil {
 			return err
 		}
-		brief.ReviseBase(c.DocumentID, c.BaseVersion, base.Title, base.Body)
+		material.ReviseBase(c.DocumentID, c.BaseVersion, base.Title, base.Body)
 		reviseID = c.DocumentID
 	}
-	if err := u.Overflow(ctx, "document_char_budget", brief.CurrentDocuments(docs, reviseID)); err != nil {
+	if err := u.Overflow(ctx, "document_char_budget", material.CurrentDocuments(docs, reviseID)); err != nil {
 		return err
 	}
-	run.DocumentVersions = append(run.DocumentVersions, brief.Documents...)
+	run.DocumentVersions = append(run.DocumentVersions, material.Documents...)
 	artifactRefs = append(artifactRefs, docRefs...)
 	settings, err := u.Settings(ctx)
 	if err != nil {
@@ -221,9 +222,6 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		return err
 	}
 	use.Location = loc
-	if !use.Ready {
-		fmt.Fprintln(&brief, "相关记忆（引用 ID 与版本；长期约束继续适用）：")
-	}
 	// Rank through the same scoped retrieval used by recall instead of
 	// filling the prompt with globally recent memories. No nested model
 	// request is made while the owner's transaction is locked.
@@ -254,9 +252,6 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		if err := u.Overflow(ctx, overflow.reason, overflow.count); err != nil {
 			return err
 		}
-	}
-	if recall.TimeRelaxed {
-		fmt.Fprintln(&brief, contextbuilder.RecallTimeRelaxed)
 	}
 	excerpts := recall.Excerpts
 	var preparedRefs []memory.Ref
@@ -292,14 +287,32 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		run.ProjectHandoverWrittenAt = use.ProjectHandover.WrittenAt
 	}
 	run.MemoryGroups = use.Groups
-	// Static-First, Dynamic-Last: place the stable item/docs/memory prefix
-	// before per-turn conversation history and dynamic source excerpts.
+	var brief Brief
+	var anchor roles.ContextAnchor
+	if provider, ok := u.(interface {
+		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
+	}); ok {
+		if a, err := provider.ContextAnchor(ctx, projectID, agent, &item.ID); err == nil {
+			anchor = a
+		}
+	}
+	brief.WriteString(roles.FormatContextAnchorStatic(anchor))
+	brief.CachePrefixBytes = brief.Len()
 	memoryStart := brief.Len()
-	if err := u.Overflow(ctx, "memory_char_budget", brief.Memories(use, agent, loc)); err != nil {
+	if !hasCurrentMemory(use) {
+		fmt.Fprintln(&brief, memoryHeading)
+	}
+	run.TaskContextBytes = material.Len()
+	if err := u.Overflow(ctx, "memory_char_budget", brief.Memories(use, agent, loc, run.TaskContextBytes)); err != nil {
 		return err
 	}
-	if use.Ready {
-		run.MemoryContextRange = &[2]int{memoryStart, brief.Len()}
+	// Also record the fallback range so a newly available current state
+	// can replace it without moving the task into the cached prefix.
+	run.MemoryContextRange = &[2]int{memoryStart, brief.Len()}
+	brief.WriteString(material.String())
+	run.CachePrefixBytes = brief.CachePrefixBytes
+	if recall.TimeRelaxed {
+		fmt.Fprintln(&brief, contextbuilder.RecallTimeRelaxed)
 	}
 	brief.WriteString(contextbuilder.Tail(historyText, HistoryBytes))
 	contextbuilder.OrderExcerpts(excerpts, plan)
@@ -320,20 +333,8 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	// Derived copies carry input dependencies even when their source memories
 	// fall outside this run's text budget.
 	brief.Derived(artifactRefs)
-	anchorProjectID := item.ProjectID
-	if item.Kind == "project" {
-		anchorProjectID = item.ID
-	}
-	if anchorProvider, ok := u.(interface {
-		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
-	}); ok {
-		if anchor, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID, agent, &item.ID); aErr == nil {
-			if block := roles.FormatContextAnchor(anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.Rules); block != "" {
-				brief.Derived(anchor.Refs)
-				brief.WriteString(block)
-			}
-		}
-	}
+	brief.Derived(anchor.Refs)
+	brief.WriteString(roles.FormatContextAnchorDynamic(anchor))
 	brief.Request(c.Prompt, c.Kind, plan.Recall || recall.TimeRelaxed)
 	run.ContextMemoryIDs = append(run.ContextMemoryIDs, brief.MemoryIDs...)
 	run.ContextVersions = uniqueRefs(append(run.ContextVersions, brief.Versions...))

@@ -848,7 +848,7 @@ test('a task property bar opens direct controls with a secretary fallback and fo
   const m = await mock(page, state)
   await page.goto('/t/task')
   const info = page.locator('.info-line')
-  await expect(info.getByRole('button')).toHaveText(['待办', '＋ 设置'])
+  await expect(info.getByRole('button')).toHaveText(['待办', '＋ 设置', '退回想法', '归档关闭', '历史版本'])
 
   // Clicking status opens unified popover with direct pills AND "或者跟秘书说 ›" fallback.
   await info.getByRole('button', { name: '待办', exact: true }).click()

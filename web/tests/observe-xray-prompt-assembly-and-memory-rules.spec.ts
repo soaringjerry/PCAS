@@ -9,23 +9,28 @@ const CALL_CHECK = '77777777-7777-4777-8777-777777777703'
 const CALL_BG = '77777777-7777-4777-8777-777777777704'
 
 const REALISTIC_SECRETARY_PROMPT = [
+  '身份与角色锚点：',
+  '- 我是谁：示例用户',
   '对助手的要求（每轮都落实）：',
   '这些要求只约束你怎么回应「这句话」，本身不是这一轮要办的事。',
   '全局要求',
   '[M1 / trust=stated] 回答航司统计时直接给出准确次数与航班明细',
   '',
-  '交接说明（写于 2026-12-10T08:00:00Z，过期=false）：',
+  '交接说明（写于 2026-12-10T08:00:00Z）：',
   '用户经常往返悉尼、广州与东京，关注南航明珠会员里程。',
   '',
   '期限和固定安排（仅供参考）：',
-  '待办：deadline 2026-12-20 续签澳签（下周提交）',
+  'deadline 2026-12-20 续签澳签（下周提交）',
   '[M2 / trust=stated] 2026-12-20 前提交澳签续签材料',
   '',
   '分组目录（在本次输出 memoryPlan 判断点名分组）：',
-  'G1：航空出行与里程（entity，42条）',
-  'G2：家人与健康（entity，18条）',
-  'G3：CS101 课程项目（entity，11条）',
+  'G1：航空出行与里程（entity）',
+  'G2：家人与健康（entity）',
+  'G3：CS101 课程项目（entity）',
   '',
+  '本对话历史：',
+  '问：我的南航会员卡号是多少？',
+  '答：你的南航明珠俱乐部卡号是 CZ882910。',
   '用户所在城市：悉尼',
   '时区：Australia/Sydney',
   '',
@@ -38,12 +43,11 @@ const REALISTIC_SECRETARY_PROMPT = [
   '想法：',
   'I1：整理全年飞行记录热力图（open）',
   '',
-  '本对话历史：',
-  '问：我的南航会员卡号是多少？',
-  '答：你的南航明珠俱乐部卡号是 CZ882910。',
   '本对话的事项：',
   'R1：准备期末复习大纲（todo；截止 2026-12-15）',
   '',
+  '交接时效：项目交接已过期',
+  '期限状态：expired_unknown',
   '本轮候选细粒度分组（供 memoryPlan 按需选用）：',
   'G4：中国南方航空 CZ 历史订单（entity，28条）',
   '这几组没来得及看：G9 旧旅行归档',
@@ -143,7 +147,7 @@ test('Observe v3 Today timeline with hourly rhythm bands opens full-screen Trace
   const dayQueries: string[] = []
   page.on('pageerror', (e) => errors.push(e.message))
 
-  const cachePrefixEnd = REALISTIC_SECRETARY_PROMPT.indexOf('本对话历史：')
+  const cachePrefixEnd = REALISTIC_SECRETARY_PROMPT.indexOf('用户所在城市：')
   const cachePrefixBytes = new TextEncoder().encode(REALISTIC_SECRETARY_PROMPT.slice(0, cachePrefixEnd)).length
 
   await page.route('**/v1/**', async (route) => {
@@ -536,6 +540,12 @@ test('Observe v3 Today timeline with hourly rhythm bands opens full-screen Trace
   const accList = wb.getByRole('list', { name: 'Prompt 组装分层' })
   await expect(accList).toContainText('缓存前缀线 · 之上 31.5k 命中，省 $0.0820')
   await expect(accList).toContainText('≈')
+  await expect(accList.getByRole('button', { name: /L1.*身份与规则.*缓存/ })).toBeVisible()
+  await expect(accList.getByRole('button', { name: /L3.*对话历史.*缓存/ })).toBeVisible()
+  const workspace = accList.getByRole('button', { name: /L4.*工作区事项.*实时/ })
+  await workspace.click()
+  await expect(accList).toContainText('R1：准备期末复习大纲')
+  await expect(accList.getByRole('button', { name: /L4c.*本轮问题.*实时/ })).toBeVisible()
   await wb.getByRole('button', { name: '按花费' }).click()
   await wb.getByRole('button', { name: '按位置' }).click()
 

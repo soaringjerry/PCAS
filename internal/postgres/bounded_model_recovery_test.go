@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/app/stagelimits"
 	"github.com/soaringjerry/PCAS/internal/interpretation/extraction"
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
@@ -289,7 +290,20 @@ func TestLateInterruptedCallCannotDeleteReplacementPaidResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer peer.Close()
-	peer.SetModels(s.Models)
+	// Model a separate replacement worker process with its own process-local
+	// background gate rather than sharing the stalled worker's semaphore.
+	if reg, ok := s.Models.(*ai.Registry); ok {
+		peer.SetModels(&ai.Registry{
+			SettingsPath:     reg.SettingsPath,
+			Config:           reg.Config,
+			HTTP:             reg.HTTP,
+			Codex:            reg.Codex,
+			ChatGPT:          reg.ChatGPT,
+			BackgroundPacing: reg.BackgroundPacing,
+		})
+	} else {
+		peer.SetModels(s.Models)
+	}
 	if err := (organize.Service{Store: peer.OrganizeStore(), Generator: jobCalls(peer), Version: organize.RuleVersion}).Process(ctx, *replacement); err == nil {
 		t.Fatal("expected isolated business-write failure")
 	}

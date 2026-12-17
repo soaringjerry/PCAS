@@ -121,7 +121,7 @@ func gmailRespToParsedWithAccount(gm gmailMessageResp, accountEmail string) (Par
 	return parsed, rec, atts
 }
 
-func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail string, fullBackfill bool) (ParsedEmail, Record, []GmailAttachmentRef, bool) {
+func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail string, _ bool) (ParsedEmail, Record, []GmailAttachmentRef, bool) {
 	header := func(name string) string {
 		for _, h := range gm.Payload.Headers {
 			if strings.EqualFold(h.Name, name) {
@@ -258,15 +258,7 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 		EpisodeTitle:       cleanSubjectForEpisode(subject),
 		MissingAttachments: unsupportedAtts,
 	}
-	value := ClassifyEmailValue(parsed, EmailSignals{
-		Labels: gm.LabelIDs, ListUnsubscribe: header("List-Unsubscribe"), Precedence: header("Precedence"),
-		InReplyTo: header("In-Reply-To"), References: header("References"),
-	})
-	if fullBackfill {
-		return parsed, rec, attRefs, value == EmailBulkNoise
-	}
-	social := IsAutomatedSocialNoise(from, subject, header("Auto-Submitted"), header("Precedence"), header("List-Id"))
-	return parsed, rec, attRefs, social && value != EmailHighValue
+	return parsed, rec, attRefs, skipSyncedEmail(parsed, headers, gm.LabelIDs)
 }
 
 func decodeGmailBase64Bytes(data string) ([]byte, error) {

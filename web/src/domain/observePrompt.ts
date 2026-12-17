@@ -59,16 +59,16 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
   rules: {
     layer: 'rules',
     tierTag: 'L1',
-    label: 'L1 · 助手长期规则层',
-    shortLabel: '助手规则',
-    note: '对助手的长期硬性要求，每轮固定置顶以最大化 Prompt 缓存复用',
+    label: 'L1 · 身份与助手长期规则层',
+    shortLabel: '身份与规则',
+    note: '主人身份、角色便签、只读画像与全局要求',
   },
   handover: {
     layer: 'handover',
     tierTag: 'L2a',
     label: 'L2a · 交接摘要与期限层',
     shortLabel: '交接与期限',
-    note: '全局/项目交接说明与合并后的期限安排（稳定前缀，命中缓存）',
+    note: '全局与项目交接说明、合并后的期限安排',
   },
   structured: {
     layer: 'structured',
@@ -79,17 +79,17 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
   },
   workspace: {
     layer: 'workspace',
-    tierTag: 'L2c',
-    label: 'L2c · 工作区事项与文档层',
+    tierTag: 'L4',
+    label: 'L4 · 工作区事项与文档层',
     shortLabel: '工作区事项',
-    note: '所在城市、活跃项目（P*）、未完成待办（T*）、想法（I*）与文档目录（稳定前缀）',
+    note: '城市与时区、项目（P*）、任务（T*）、想法（I*）、文档（D*）与近期事项（R*）',
   },
   history: {
     layer: 'history',
     tierTag: 'L3',
     label: 'L3 · 对话历史上下文层',
     shortLabel: '对话历史',
-    note: '本会话按时间追加的历史问答与刚改动的事项（R*）',
+    note: '本会话按时间追加的历史问答与可见回执',
   },
   vector: {
     layer: 'vector',
@@ -110,7 +110,7 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
     tierTag: 'L4c',
     label: 'L4c · 现场锚点与本轮问题层',
     shortLabel: '本轮问题',
-    note: '实时地点/专注锚点、当前打开事项（THIS）、时间与用户这一句原话',
+    note: '实时地点、专注事项、侦探线索、当前打开事项（THIS）、时间与用户原话',
   },
   json: {
     layer: 'json',
@@ -169,11 +169,11 @@ export function promptLayerColor(layer: PromptLayerKey): string {
 // internal/workspace/secretary/{compose,input,memory_input}.go,
 // internal/workspace/deputy/brief.go, and internal/workspace/roles/situation.go.
 const SECTION_MATCHERS: Array<{ pattern: RegExp; layer: PromptLayerKey }> = [
-  { pattern: /^对助手的要求/, layer: 'rules' },
+  { pattern: /^(身份与角色锚点|对助手的要求)/, layer: 'rules' },
   { pattern: /^(项目交接说明|交接说明（|期限和固定安排)/, layer: 'handover' },
   { pattern: /^分组目录/, layer: 'structured' },
-  { pattern: /^(用户所在城市：|项目列表：|未完成任务：|想法：|当前范围里的文档|事项：|改写基准文档|当前文档：)/, layer: 'workspace' },
-  { pattern: /^(本对话历史：|本对话的事项：|最近对话)/, layer: 'history' },
+  { pattern: /^(用户所在城市：|项目列表：|未完成任务：|想法：|当前范围里的文档|本对话的事项：|事项：|改写基准文档|当前文档：|导办台之前的讨论：|交接时效：|期限状态：)/, layer: 'workspace' },
+  { pattern: /^(本对话历史：|最近对话)/, layer: 'history' },
   { pattern: /^(本轮候选细粒度分组|这几组没来得及看：|补充记忆：|召回的记忆|相关记忆（|已召回记忆)/, layer: 'vector' },
   { pattern: /^(相关原话|记忆的来源上下文：|交接说明依据|本轮工具查证到的补充资料)/, layer: 'sources' },
   { pattern: /^(此刻现场锚点|THIS：|现在：|上轮话题承接：|这句话：|本次请求：|本轮附件|用户请求：|用户说：)/, layer: 'request' },
@@ -329,7 +329,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
         for (const line of lines) {
           const trimmed = line.replace(/^[#【[\s]+/, '').trim()
           let matchedLayer: PromptLayerKey | null = null
-          if (trimmed.length > 0 && trimmed.length <= 120) {
+          if (trimmed.length > 0) {
             for (const m of SECTION_MATCHERS) {
               if (m.pattern.test(trimmed)) {
                 matchedLayer = m.layer
@@ -337,6 +337,11 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
                 break
               }
             }
+          }
+          // A Deputy brief can start with the versioned memory heading.
+          // In older task-first briefs it also introduces fallback recall.
+          if (trimmed.startsWith('相关记忆（') && runningBytes < cachePrefixBytes) {
+            matchedLayer = 'rules'
           }
           if (matchedLayer) {
             if (!current || current.layer !== matchedLayer) {
@@ -354,7 +359,7 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
           runningBytes += byteLen(line) + 1
         }
 
-        // If zero Secretary section headings matched, label as generic Input instead of mislabeling as L2c Workspace.
+        // Treat unrecognized input as a generic task.
         if (!anyMatchedHeading && buckets.length === 1) {
           buckets[0].layer = 'json'
         }
@@ -441,8 +446,13 @@ export function parsePromptSections(opts: ParsePromptOptions): PromptSection[] {
     .filter((s) => s.layer !== 'tools')
     .reduce((sum, s) => sum + s.bytes, 0)
 
-  return rawSections.map((s) => {
-    const meta = LAYER_META[s.layer]
+  // Older Secretary traces placed the workspace before conversation history.
+  // Keep that layout visible even when a self-check caches the entire input.
+  const historyIndex = rawSections.findIndex((section) => section.layer === 'history')
+  return rawSections.map((s, index) => {
+    const meta = s.layer === 'workspace' && index < historyIndex
+      ? { ...LAYER_META.workspace, tierTag: 'L2c', label: 'L2c · 工作区事项与文档层' }
+      : LAYER_META[s.layer]
     const pct = totalBytes > 0 ? Math.max(1, Math.round((s.bytes * 100) / totalBytes)) : 0
     const estTokens =
       s.layer === 'tools'

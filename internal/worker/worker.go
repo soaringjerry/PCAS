@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"strings"
 	"time"
 
@@ -26,6 +27,14 @@ type JobError struct {
 }
 
 func (e *JobError) Error() string { return e.Code }
+
+// RefreshJitter spreads periodic refreshes after their minimum interval.
+func RefreshJitter(override func() time.Duration) time.Duration {
+	if override != nil {
+		return override()
+	}
+	return time.Duration(30+rand.IntN(151)) * time.Second
+}
 
 type Job struct {
 	ID         memory.ID

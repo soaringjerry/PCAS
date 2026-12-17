@@ -142,11 +142,11 @@ func TestATurnShowsItemsByAliasAsTheAgentMaySeeThem(t *testing.T) {
 func TestWhatATurnLeavesOutIsCounted(t *testing.T) {
 	s := newContextStore()
 	s.open = map[string]int{"task": 45, "project": 50, "idea": 23}
-	s.recent, s.turns = 21, 9
+	s.recent, s.turns = 21, 11
 	if _, err := Gather(context.Background(), s, workspace.DeskTurnRequest{Text: "你好"}, "c"); err != nil {
 		t.Fatal(err)
 	}
-	want := map[string]int{"task_context_limit": 5, "idea_context_limit": 3, "recent_item_context_limit": 1, "history_context_limit": 3}
+	want := map[string]int{"task_context_limit": 5, "idea_context_limit": 3, "recent_item_context_limit": 1, "history_context_limit": 4}
 	if len(s.overflow) != len(want) {
 		t.Fatalf("%v", s.overflow)
 	}
@@ -155,7 +155,7 @@ func TestWhatATurnLeavesOutIsCounted(t *testing.T) {
 			t.Fatalf("%v", s.overflow)
 		}
 	}
-	if s.limits["task"] != 40 || s.limits["project"] != 50 || s.limits["idea"] != 20 || s.limits["recent"] != 20 || s.limits["turns"] != 6 {
+	if s.limits["task"] != 40 || s.limits["project"] != 50 || s.limits["idea"] != 20 || s.limits["recent"] != 20 || s.limits["turns"] != 7 {
 		t.Fatalf("the reads and the counts use other limits: %v", s.limits)
 	}
 }

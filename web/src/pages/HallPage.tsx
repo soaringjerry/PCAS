@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MapPin, Sparkles } from 'lucide-react'
 import { NowSheet } from '../components/NowPanel'
@@ -15,7 +15,7 @@ import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import { useInProgress, useSchedule } from '../store/schedule'
 import { DateSheet, TodayWall } from './HallToday'
-import { ProjectWall, ProgressWall, IdeaWall } from './HallWork'
+import { ProjectWall, WorkPoolWall } from './HallWork'
 
 function greetingOf(now: number, timezone: string): string {
   let hour: number
@@ -181,7 +181,7 @@ function Desk({
     return () => window.clearInterval(t)
   }, [])
 
-  useEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
+  useLayoutEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
 
   const lead = leadOf(full)
   const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])
@@ -337,7 +337,7 @@ export function HallPage() {
   const [nowOpen, setNowOpen] = useState(false)
   const full = todayColumn(state, schedule.value)
   const openInProgress = useMemo(
-    () => (inProgress.value?.items ?? []).filter((t) => isOpenTask(state.tasks.find((s) => s.id === t.id) ?? t)),
+    () => (inProgress.value?.items ?? []).filter((t) => state.tasks.some((s) => s.id === t.id && isOpenTask(s) && !s.due && !s.scheduled && !s.urgent)),
     [inProgress.value, state.tasks],
   )
 
@@ -346,15 +346,20 @@ export function HallPage() {
       <TimezoneHint />
       <HallGreeting onOpenNow={() => setNowOpen(true)} />
       <Desk compact={stacked} full={full} inProgressTasks={openInProgress} />
+      {inProgress.phase === 'failed' && (
+        <p className="hall-problem" role="alert">
+          待办推荐没读出来：{inProgress.problem}
+          <button type="button" className="link-btn" onClick={inProgress.retry}>重试</button>
+        </p>
+      )}
       <TeamActivity />
       <div className="hall-below">
         <div className="hall-left">
           <TodayWall compact={stacked} schedule={schedule} full={full} onOpenNow={() => setNowOpen(true)} />
-          <ProgressWall read={inProgress} />
         </div>
         <div className="hall-right">
+          <WorkPoolWall />
           <ProjectWall />
-          <IdeaWall />
         </div>
       </div>
       {nowOpen && (

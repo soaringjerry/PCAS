@@ -1,10 +1,11 @@
 import { test, expect, type Page } from '@playwright/test'
+import { staleDays, workPool } from '../src/domain/hall'
 import type { DeskTurn } from '../src/domain/desk'
 import type { InProgress, Schedule, ScheduleEntry } from '../src/domain/schedule'
 import type { Creation, Idea, Project, State, Task } from '../src/domain/types'
 
-// Phase 3.5, the hall: dates from the table of deadlines on 今天 and 这几天,
-// to-dos with no time under 待办, and what the background made on its own
+// Home shows dates from the table of deadlines on 今天 and 这几天,
+// to-dos with no time under 待办与想法, and what the background made on its own
 // under 你不在的时候. Everything here is made up: the person, the shop, what was said.
 test.use({ timezoneId: 'Asia/Shanghai', viewport: { width: 1440, height: 1000 } })
 const now = '2031-03-05T04:00:00Z' // Wednesday noon in Shanghai.
@@ -84,6 +85,8 @@ async function backend(page: Page, options: Options = {}) {
       state.tasks = state.tasks.map((t) => (t.id === command.id ? { ...t, status: 'done' } : t))
       mock.progress.items = mock.progress.items.filter((t) => t.id !== command.id)
     }
+    if (command.type === 'touchItem') state.tasks = state.tasks.map((t) => t.id === command.id ? { ...t, updatedAt: now } : t)
+    if (command.type === 'archiveItem') state.ideas = state.ideas.map((i) => i.id === command.id ? { ...i, status: 'dropped' } : i)
     if (command.type === 'undoAction') {
       // Undoing what made a thing takes the thing away; a project's to-dos go back to having none.
       const made = (c?: Creation) => c?.actionId === command.id
@@ -189,7 +192,7 @@ test('when the schedule cannot be read the to-dos still show, and the column say
   await expect(today(page).getByRole('alert')).toHaveCount(0)
 })
 
-test('to-dos with no time are under 待办: urgent ones first, the background\'s own last and marked', async ({ page }) => {
+test('untimed tasks share the pool and urgent work stays on Today', async ({ page }) => {
   const menu = task('menu', '重写春季菜单', { projectId: 'spring', updatedAt: '2031-03-05T01:00:00Z' })
   const sign = task('sign', '换门口的招牌', { updatedAt: '2031-03-02T04:00:00Z' })
   const flyer = task('flyer', '印新传单', { updatedAt: '2031-03-01T04:00:00Z', urgent: true })
@@ -200,28 +203,30 @@ test('to-dos with no time are under 待办: urgent ones first, the background\'s
     progress: { items: [filter, menu, sign, flyer], total: 11, remaining: 7 },
   })
   await page.goto('/')
-  const wall = page.getByRole('region', { name: '待办' })
-  await expect(wall.locator('.h-title')).toHaveText(['印新传单', '重写春季菜单', '换门口的招牌', '换净水器滤芯'])
-  await expect(wall.locator('.h-note')).toHaveText(['你说过要尽快 · 4 天前', '春季上新 · 3 小时前', '3 天前', '后台建的 · 2 小时前'])
-  await expect(wall).toContainText('还有 7 件没列出来，在各自的项目里，搜索也能找到。')
+  const wall = page.getByRole('region', { name: '待办与想法', exact: true })
+  await expect(wall.locator('.h-title')).toHaveText(['重写春季菜单', '换门口的招牌', '换净水器滤芯'])
+  await expect(wall.locator('.h-note')).toHaveText(['春季上新 · 3 小时前', '3 天前', '后台建的 · 2 小时前'])
+  await expect(today(page).getByText('印新传单', { exact: true })).toBeVisible()
   // They are not on the line of time.
   await expect(today(page).getByText('重写春季菜单')).toHaveCount(0)
   await wall.getByRole('button', { name: '做完了：换门口的招牌' }).click()
   await expect.poll(() => mock.commands.at(-1)).toMatchObject({ type: 'setTaskStatus', id: 'sign', status: 'done' })
-  await expect(wall.locator('.h-title')).toHaveText(['印新传单', '重写春季菜单', '换净水器滤芯'])
+  await expect(wall.locator('.h-title')).toHaveText(['重写春季菜单', '换净水器滤芯'])
   await expect(wall.getByRole('link', { name: /重写春季菜单/ })).toHaveAttribute('href', '/t/menu')
   expect(mock.errors).toEqual([])
 })
 
-test('待办 takes no room while there is nothing in it, and says why when it cannot be read', async ({ page }) => {
+test('the empty pool offers capture even if focus recommendations fail', async ({ page }) => {
   const mock = await backend(page)
   await page.goto('/')
   await expect(page.getByRole('region', { name: '项目' })).toBeVisible()
   await expect.poll(() => mock.asked).toContain('/v1/workspace/in-progress')
-  await expect(page.getByRole('region', { name: '待办' })).toHaveCount(0)
+  const pool = page.getByRole('region', { name: '待办与想法', exact: true })
+  await expect(pool.getByRole('button', { name: '记想法' })).toBeVisible()
+  await expect(pool.getByRole('button', { name: '记待办' })).toBeVisible()
   mock.failing.add('/v1/workspace/in-progress')
   await page.reload()
-  await expect(page.getByRole('region', { name: '待办' }).getByRole('alert')).toContainText('没读出来：服务器出错了（错误 503，storage_unavailable）')
+  await expect(page.getByRole('alert').filter({ hasText: '待办推荐' })).toContainText('没读出来：服务器出错了（错误 503，storage_unavailable）')
 })
 
 test('what the background made on its own is under 你不在的时候, one line each with who, on what, and 撤销', async ({ page }) => {
@@ -333,5 +338,59 @@ test('on a phone the short column keeps its five rows, dates and to-dos together
   await expect(today(page).getByRole('group', { name: '日期没说清的' })).toHaveCount(0)
   await expect(page.getByRole('region', { name: '今天', exact: true })).toBeVisible()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  expect(mock.errors).toEqual([])
+})
+
+const old = '2031-02-19T04:00:00Z'
+const idea = (id: string, more: Partial<Idea> = {}): Idea => ({
+  id, title: id, body: '', status: 'active', conditions: [], remindersOn: true,
+  evolution: [], sources: [], createdAt: old, updatedAt: old, ...more,
+})
+
+test('pool selector includes old items beyond the focus limit and respects future plans', () => {
+  const clock = Date.parse(now)
+  const future = '2031-03-06T04:00:00Z'
+  const tasks = Array.from({ length: 15 }, (_, i) => task(String(i), 'Draft', { updatedAt: old }))
+  const ideas = [
+    idea('postponed', { status: 'awakened', wake: { at: old, reason: 'ready', snoozedUntil: future } }),
+    idea('awake', { status: 'awakened', wake: { at: old, reason: 'ready' } }),
+    idea('later', { status: 'shelved', conditions: [{ id: 'date', kind: 'time', description: 'later', met: false, dueAt: future }] }),
+    idea('parked', { status: 'shelved' }), idea('closed', { status: 'dropped' }), idea('legacy', { status: 'promoted' }),
+  ]
+  const rows = workPool({ tasks, ideas } as State, clock)
+  expect(rows).toHaveLength(19)
+  expect(rows[0].id).toBe('awake')
+  expect(rows.filter((r) => r.awake)).toHaveLength(1)
+  expect(rows.filter((r) => r.stale === 14)).toHaveLength(16)
+  expect(staleDays(tasks[0], clock - 1)).toBe(0)
+  expect(staleDays({ ...tasks[0], due: future }, clock)).toBe(0)
+  expect(staleDays({ ...tasks[0], scheduled: future }, clock)).toBe(0)
+  expect(staleDays(idea('quiet', { wake: { at: old, reason: 'wait', snoozedUntil: future } }), clock)).toBe(0)
+  expect(workPool({ tasks, ideas } as State, Date.parse(future)).filter((r) => r.awake)).toHaveLength(2)
+})
+
+test('one pool supports keyboard filters, stale review and same-link actions', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const mock = await backend(page, {
+    tasks: [task('draft', '写初稿', { updatedAt: old })],
+    ideas: [idea('cover', { title: '改封面' }), idea('plan', { title: '备选方案', status: 'awakened', wake: { at: old, reason: '已到时间' } })],
+  })
+  await page.goto('/')
+  const pool = page.getByRole('region', { name: '待办与想法', exact: true })
+  await expect(pool.locator('.h-title').first()).toHaveText('备选方案')
+  await expect(pool.getByRole('link', { name: /改封面/ })).toHaveAttribute('href', '/t/cover')
+  await pool.getByRole('radio', { name: /全部/ }).press('ArrowRight')
+  await expect(pool.locator('.h-title')).toHaveText(['写初稿'])
+  await pool.getByRole('radio', { name: /待办/ }).press('End')
+  await expect(pool.locator('.pool-row')).toHaveCount(2)
+  await pool.getByRole('button', { name: '再留 14 天' }).first().click()
+  await expect(pool.locator('.h-title')).toHaveText(['改封面'])
+  await pool.getByRole('button', { name: '归档关闭', exact: true }).click()
+  await expect(pool.getByRole('radio', { name: /久置待理/ })).toHaveCount(0)
+  await expect(pool.getByRole('button', { name: '再放 7 天' })).toBeVisible()
+  await pool.getByRole('button', { name: '转成待办' }).click()
+  await expect.poll(() => mock.commands.at(-1)).toMatchObject({ type: 'ideaPromote', id: 'plan' })
+  await expect(page.getByRole('button', { name: '撤销', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(mock.errors).toEqual([])
 })

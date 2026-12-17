@@ -231,7 +231,8 @@ func TestLibraryReadsAndHandoverPreserveAllRequirementsAndDeadlines(t *testing.T
 		t.Fatalf("changed requirement not queued for hourly update: %d %v", n, err)
 	}
 	var delay float64
-	if err := s.Pool.QueryRow(ctx, `SELECT extract(epoch FROM available_at-now())::float8 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.handover:%' AND state='queued'`, f.Scope.OwnerID).Scan(&delay); err != nil || delay < 3590 || delay > 3610 {
+	// Handover minimum interval is 1h plus 30-180s RefreshJitter to avoid top-of-hour bursts.
+	if err := s.Pool.QueryRow(ctx, `SELECT extract(epoch FROM available_at-now())::float8 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.handover:%' AND state='queued'`, f.Scope.OwnerID).Scan(&delay); err != nil || delay < 3620 || delay > 3790 {
 		t.Fatalf("hourly debounce seconds=%f err=%v", delay, err)
 	}
 	stale, err := s.ReadHandover(ctx, f.Scope)

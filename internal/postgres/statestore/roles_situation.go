@@ -15,6 +15,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // RoleRosterData returns all persisted owner data needed to build the named
@@ -63,10 +65,10 @@ func (s *State) RoleRosterData(ctx context.Context, scope memory.Scope) (
  (SELECT count(*) FROM work_items t WHERE t.owner_id=p.owner_id AND t.kind='task' AND t.project_id=p.id AND t.status IN ('todo','doing','waiting')),
  coalesce((
    SELECT ev_area.name
-   FROM memory_records mr_proj
+   FROM owner_memory_records mr_proj
    JOIN entity_versions ev_proj ON (ev_proj.owner_id,ev_proj.entity_id,ev_proj.version)=(mr_proj.owner_id,mr_proj.id,mr_proj.version)
    JOIN entity_relations rel ON rel.owner_id=mr_proj.owner_id AND rel.from_entity_id=mr_proj.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of')
-   JOIN memory_records mr_area ON (mr_area.owner_id,mr_area.id)=(rel.owner_id,rel.to_entity_id) AND mr_area.state='active'
+   JOIN owner_memory_records mr_area ON (mr_area.owner_id,mr_area.id)=(rel.owner_id,rel.to_entity_id) AND mr_area.state='active'
    JOIN entity_versions ev_area ON (ev_area.owner_id,ev_area.entity_id,ev_area.version)=(mr_area.owner_id,mr_area.id,mr_area.version) AND ev_area.entity_type='area'
    WHERE mr_proj.owner_id=p.owner_id AND mr_proj.state='active' AND ev_proj.entity_type='project' AND lower(ev_proj.name)=lower(p.title)
    LIMIT 1
@@ -95,10 +97,10 @@ func (s *State) RoleRosterData(ctx context.Context, scope memory.Scope) (
 		// 3. Active area entities ("area managers").
 		areaRows, qErr := tx.Query(ctx, `SELECT r.id::text, ev.name,
  (SELECT count(*) FROM entity_relations rel
-  JOIN memory_records cr ON (cr.owner_id,cr.id)=(rel.owner_id,rel.from_entity_id) AND cr.state='active'
+  JOIN owner_memory_records cr ON (cr.owner_id,cr.id)=(rel.owner_id,rel.from_entity_id) AND cr.state='active'
   JOIN entity_versions cev ON (cev.owner_id,cev.entity_id,cev.version)=(cr.owner_id,cr.id,cr.version) AND cev.entity_type='project'
   WHERE rel.owner_id=r.owner_id AND rel.to_entity_id=r.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of'))
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.state='active' AND ev.entity_type='area'
    AND coalesce((ev.disambiguation->>'hidden')::boolean, false) = false
@@ -236,7 +238,7 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 
 		// 3. Identity & global rule claims (ordered stably).
 		claimRows, qErr := tx.Query(ctx, `SELECT c.category, coalesce(c.value->>'text', c.value::text)
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.state='active' AND cl.retired=''
@@ -272,7 +274,7 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 		var occurred time.Time
 		lErr := tx.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', ''), s.kind, s.occurred_at
  FROM memory_signals s
- LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
+ LEFT JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
  LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
  WHERE s.owner_id=$1 AND s.kind='location'
  ORDER BY s.occurred_at DESC, s.id DESC LIMIT 1`, owner).Scan(&placeName, &sigKind, &occurred)
@@ -320,7 +322,7 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 		// 7. Imminent deadlines (next 7 days).
 		nowUTC := time.Now().UTC()
 		dlRows, qErr := tx.Query(ctx, `SELECT d.title FROM deadlines d
- JOIN memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.claim_id) AND r.state='active' AND r.version=d.claim_version
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.claim_id) AND r.state='active' AND r.version=d.claim_version
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id) AND cl.retired=''
  WHERE d.owner_id=$1 AND d.at IS NOT NULL AND d.at >= $2 AND d.at <= $3
  ORDER BY d.at ASC LIMIT 4`, owner, nowUTC.Add(-12*time.Hour), nowUTC.AddDate(0, 0, 7))
@@ -450,6 +452,9 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 				return err
 			}
 		}
+		if err := a.worldlineAndSelfTailTx(ctx, sp, roleKey, projectID, &out); err != nil {
+			return err
+		}
 		if roleKey != "secretary" && roleKey != "deputy" {
 			return nil
 		}
@@ -495,7 +500,7 @@ func (a EvidenceAccess) latestPlaceTx(ctx context.Context, tx pgx.Tx, role strin
 	err := tx.QueryRow(ctx, `SELECT coalesce(ev.name,s.payload->>'placeName',s.payload->>'label',''),
  coalesce(s.source_id::text,''),coalesce(s.source_version,0),coalesce(s.place_id::text,'')
  FROM memory_signals s
- LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
+ LEFT JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
  LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
  WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at>=now()-interval '24 hours'
  AND (NOT $2 OR (s.source_id IS NOT NULL AND EXISTS(
@@ -559,6 +564,48 @@ func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphS
 	for _, ins := range list[:min(2, len(list))] {
 		out.DynamicCues = append(out.DynamicCues, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
 		out.Refs = append(out.Refs, ins.EvidenceRefs...)
+	}
+	return nil
+}
+
+func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string, out *roles.ContextAnchor) error {
+	if roleKey != "secretary" && roleKey != "deputy" {
+		return nil
+	}
+	owner := string(a.Scope.OwnerID)
+	var skinID string
+	var worldlines map[string]string
+	var moodTailEnabled bool
+	err := tx.QueryRow(ctx, `SELECT active_skin_id, worldline_skins, mood_tail_enabled FROM owner_self_settings WHERE owner_id=$1`, owner).Scan(&skinID, &worldlines, &moodTailEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pack := skins.Default()
+	if a.Skins != nil {
+		if found, ok := a.Skins.Get(skinID); ok {
+			pack = found
+		}
+	}
+	var projectName string
+	if memory.ID(projectID).Valid() {
+		_ = tx.QueryRow(ctx, `SELECT title FROM work_items WHERE owner_id=$1 AND id=$2::uuid AND kind='project'`, owner, projectID).Scan(&projectName)
+	}
+	w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
+	out.Worldline = &w
+	if moodTailEnabled && roleKey == "secretary" {
+		var bucketSummary string
+		if sErr := tx.QueryRow(ctx, `SELECT bucket_summary FROM self_state_cards WHERE owner_id=$1`, owner).Scan(&bucketSummary); sErr == nil {
+			out.SelfMoodTail = selfmemory.FormatSelfTailBox(selfmemory.StateCard{BucketSummary: bucketSummary})
+		} else if !errors.Is(sErr, pgx.ErrNoRows) {
+			return sErr
+		}
 	}
 	return nil
 }

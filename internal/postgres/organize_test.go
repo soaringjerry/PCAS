@@ -50,10 +50,12 @@ func TestOrganizeSkeletonUpgradePreservesData(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	finish := legacyMemoryFixture(t, s)
 	b1Model(t, s, `{}`)
 	scope := owner()
 	source := b1Source(t, s, scope, "虚构园艺记录", "云杉喜欢在周末照料盆栽。", "manual")
 	ref := b1Claim(t, s, scope, "云杉喜欢在周末照料盆栽。", "preference", "adopted", source)
+	finish()
 	before := b1DatabaseRows(t, s, false)
 	columns := b1DatabaseColumns(t, s, before)
 	if err := s.Migrate(ctx); err != nil {

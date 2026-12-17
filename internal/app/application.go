@@ -12,13 +12,17 @@ import (
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/modelcall/stagecall"
 	"github.com/soaringjerry/PCAS/internal/postgres"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/curiosity"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
+	"github.com/soaringjerry/PCAS/internal/workspace/dream"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
@@ -181,6 +185,7 @@ type Workspace struct {
 }
 
 var _ versioning.API = Workspace{}
+var _ selfmemory.API = Workspace{}
 
 // NewWorkspace gives the notifier's workspace the application's secretary.
 func NewWorkspace(notifier *postgres.Notifier, application *Application) Workspace {
@@ -225,4 +230,38 @@ func (w Workspace) GetPersona(ctx context.Context, scope memory.Scope) (persona.
 
 func (w Workspace) RefreshPersona(ctx context.Context, scope memory.Scope) (persona.PersonaView, error) {
 	return Persona(w.application.Store).RefreshNow(ctx, scope)
+}
+
+var _ dream.API = Workspace{}
+var _ curiosity.API = Workspace{}
+
+func Dream(db Store) dream.Service {
+	calls := JobCalls(db)
+	calls.Schema = prompts.MustSchema("dream-review")
+	return dream.Service{Store: db.Self, Generator: calls}
+}
+
+func Curiosity(db Store) curiosity.Service {
+	calls := JobCalls(db)
+	calls.Schema = prompts.MustSchema("curiosity-digest")
+	service := curiosity.Service{Store: db.Self, Generator: calls}
+	if db.Models != nil {
+		service.EstimateCost = func(input string) float64 { return db.Models.Estimate(db.Models.ExtractionID(), input) }
+		service.SearchPublicWeb = func(ctx context.Context, j worker.Job, query string) ([]string, error) {
+			hits, err := calls.Calls.CallWebSearch(ctx, j.OwnerID, j.ID, j.ID, curiosity.Purpose, query, 3)
+			if err != nil {
+				return nil, err
+			}
+			urls := make([]string, 0, len(hits))
+			for _, hit := range hits {
+				urls = append(urls, hit.URL)
+			}
+			return urls, nil
+		}
+	}
+	service.FetchPublicURL = func(ctx context.Context, link string) (curiosity.Source, error) {
+		page, err := connectors.FetchPublicWebpage(ctx, link, 3200)
+		return curiosity.Source{URL: page.FinalURL, Text: page.Text}, err
+	}
+	return service
 }

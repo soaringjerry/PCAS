@@ -127,7 +127,7 @@ test('role playbook puts people first, folds tier & prompts into advanced, and m
   })
 
   await page.goto('/settings?tab=team')
-  await expect(page.getByText('常驻核心成员（1）')).toBeVisible()
+  await expect(page.getByRole('heading', { name: '平行世界线（大厅与项目工作区）' })).toBeVisible()
   await expect(page.getByText('档位：深度推理')).toBeVisible()
 
   // Open 阿序 playbook

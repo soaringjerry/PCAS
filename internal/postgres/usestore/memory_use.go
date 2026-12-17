@@ -84,7 +84,7 @@ func (s *Use) RetiredMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 }
 
 func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string, retired bool) ([]workspace.Memory, error) {
-	allowed, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(c.claim_id::text) FROM claim_revisions c JOIN memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
+	allowed, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(c.claim_id::text) FROM claim_revisions c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
  WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) AND `+accessstore.TeamClaimVisibleSQL("c", "$4", "$3"), string(scope.OwnerID), ids, thing, agent.ID)
 	if err != nil {
 		return nil, err
@@ -216,7 +216,7 @@ func (u useUnit) ProjectHandover(ctx context.Context, project string) (workspace
 }
 
 func (u useUnit) ProjectGroups(ctx context.Context, project string) ([]string, error) {
-	return kernel.QueryDocuments[string](ctx, u.tx, `SELECT to_jsonb('entity:'||ev.entity_id::text) FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE ev.owner_id=$1 AND ev.disambiguation->>'work_item_id'=$2 ORDER BY ev.entity_id`, u.owner(), project)
+	return kernel.QueryDocuments[string](ctx, u.tx, `SELECT to_jsonb('entity:'||ev.entity_id::text) FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE ev.owner_id=$1 AND ev.disambiguation->>'work_item_id'=$2 ORDER BY ev.entity_id`, u.owner(), project)
 }
 
 func (u useUnit) Requirements(ctx context.Context) (workspace.AssistantRequirementList, error) {
@@ -234,7 +234,7 @@ func (u useUnit) Memories(ctx context.Context, agent workspace.Agent, thing *str
 // Repeated is evidence from distinct conversations or sources, not the number
 // of mentions.
 func (u useUnit) Repeated(ctx context.Context, ids []string) ([]string, error) {
-	return kernel.QueryDocuments[string](ctx, u.tx, `SELECT to_jsonb(e.target_id::text) FROM evidence e JOIN memory_records er ON(er.owner_id,er.id,er.version)=(e.owner_id,e.target_id,e.target_version) LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND e.stance='supports' GROUP BY e.target_id HAVING count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text))>=2`, u.owner(), ids)
+	return kernel.QueryDocuments[string](ctx, u.tx, `SELECT to_jsonb(e.target_id::text) FROM evidence e JOIN owner_memory_records er ON(er.owner_id,er.id,er.version)=(e.owner_id,e.target_id,e.target_version) LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND e.stance='supports' GROUP BY e.target_id HAVING count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text))>=2`, u.owner(), ids)
 }
 
 func (u useUnit) Overflow(ctx context.Context, reason string, count int) error {

@@ -45,7 +45,7 @@ func SeedOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (memo
 		}
 		if anchor.ID == "" {
 			anchor.ID, anchor.Kind = id, memory.EntityKind
-			if err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2", string(owner), string(id)).Scan(&anchor.Version); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2", string(owner), string(id)).Scan(&anchor.Version); err != nil {
 				return anchor, err
 			}
 		}
@@ -75,7 +75,7 @@ func SeedOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (memo
 			return anchor, err
 		}
 		if _, err := tx.Exec(ctx, `UPDATE entity_versions ev SET disambiguation=ev.disambiguation || jsonb_build_object('work_item_id',$3::text)
- FROM memory_records r WHERE (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r WHERE (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
  AND ev.owner_id=$1 AND ev.entity_id=$2 AND NOT(ev.disambiguation ? 'work_item_id')`, string(owner), string(id), p.id); err != nil {
 			return anchor, err
 		}
@@ -83,7 +83,7 @@ func SeedOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (memo
 	return anchor, nil
 }
 
-var OrganizeEligible = ` FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+var OrganizeEligible = ` FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE r.state='active' AND rv.state='active' AND cl.organized<` + kernel.OrganizeRequiredSQL("c.category", "$1") + ` AND cl.organize_after<=now()
@@ -369,7 +369,7 @@ func (u organizeUnit) RetireNoise(ctx context.Context, ref memory.Ref, reason st
 		OR EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=r.owner_id AND ue.record_id=r.id AND ue.kind IN ('user_mention','confirmation','adoption'))
 		OR EXISTS(SELECT 1 FROM background_markers bm WHERE bm.owner_id=r.owner_id AND bm.record_id=r.id AND bm.stage LIKE 'memory.organize:%:restored:%')
 		OR (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text)) FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=r.owner_id AND e.target_id=r.id AND e.target_version=r.version AND e.stance='supports')>=2
-	 FROM memory_records r
+	 FROM owner_memory_records r
 	 JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
 	 WHERE r.owner_id=$1 AND r.id=$2 AND r.version=$3`, u.owner(), string(ref.ID), ref.Version).Scan(&protected)
 	if err != nil || protected {
@@ -389,7 +389,7 @@ func (u organizeUnit) RetireNoise(ctx context.Context, ref memory.Ref, reason st
 	}
 	var before snapshot
 	if err := u.tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
-	 FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+	 FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
 	 WHERE cl.owner_id=$1 AND cl.id=$2`, u.owner(), string(ref.ID)).Scan(&before.Retired, &before.Reason, &before.By, &before.At, &before.Compared, &before.Version); err != nil {
 		return false, err
 	}
@@ -407,7 +407,7 @@ func (u organizeUnit) RetireNoise(ctx context.Context, ref memory.Ref, reason st
 	}
 	var after snapshot
 	if err := u.tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
-	 FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+	 FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
 	 WHERE cl.owner_id=$1 AND cl.id=$2`, u.owner(), string(ref.ID)).Scan(&after.Retired, &after.Reason, &after.By, &after.At, &after.Compared, &after.Version); err != nil {
 		return false, err
 	}
@@ -481,7 +481,7 @@ func (u organizeUnit) Finish(ctx context.Context) error {
 
 func FindOrganizeGroupTx(ctx context.Context, tx pgx.Tx, owner memory.ID, kind, name string) (memory.ID, error) {
 	var id memory.ID
-	err := tx.QueryRow(ctx, `SELECT ev.entity_id::text FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
+	err := tx.QueryRow(ctx, `SELECT ev.entity_id::text FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
  WHERE ev.owner_id=$1 AND ev.entity_type=$2 AND r.state='active' AND EXISTS(SELECT 1 FROM aliases a WHERE a.owner_id=ev.owner_id AND a.entity_id=ev.entity_id AND lower(btrim(a.alias,$4))=lower($3))
  ORDER BY r.created_at,r.id LIMIT 1`, string(owner), kind, strings.TrimSpace(name), claimstore.EntityWhitespace).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -604,7 +604,7 @@ SELECT r.id::text,
 	 OR EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=r.owner_id AND ue.record_id=r.id AND ue.kind IN ('user_mention','confirmation','adoption'))
 	 OR EXISTS(SELECT 1 FROM background_markers bm WHERE bm.owner_id=r.owner_id AND bm.record_id=r.id AND bm.stage LIKE 'memory.organize:%:restored:%')
 	 OR (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),e.source_id::text)) FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version) WHERE e.owner_id=r.owner_id AND e.target_id=r.id AND e.target_version=r.version AND e.stance='supports')>=2)
-FROM memory_records r
+FROM owner_memory_records r
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[])`, string(owner), claimIDs)
 	if err != nil {
@@ -635,7 +635,7 @@ SELECT sc.conversation_key, ev.name, count(DISTINCT e.target_id) AS cnt
 FROM source_contexts sc
 JOIN evidence e ON (e.owner_id, e.source_id, e.source_version) = (sc.owner_id, sc.source_id, sc.source_version)
 JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (e.owner_id, e.target_id, e.target_version)
-JOIN memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (cm.owner_id, cm.entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE sc.owner_id = $1 AND sc.conversation_key = ANY($2::text[])
   AND ev.entity_type IN ('project', 'area')
@@ -706,12 +706,12 @@ func GroupCandidatesTx(ctx context.Context, tx pgx.Tx, owner memory.ID) ([]Organ
 SELECT ev.entity_id::text,ev.entity_type,ev.name,coalesce(ev.disambiguation->>'description',''),
  (SELECT count(*) FROM claim_mentions cm
   JOIN claims cl ON (cl.owner_id,cl.id)=(cm.owner_id,cm.claim_id)
-  JOIN memory_records mr ON (mr.owner_id,mr.id,mr.version)=(cm.owner_id,cm.claim_id,cm.claim_version)
+  JOIN owner_memory_records mr ON (mr.owner_id,mr.id,mr.version)=(cm.owner_id,cm.claim_id,cm.claim_version)
   WHERE cm.owner_id=ev.owner_id AND cm.entity_id=ev.entity_id AND cl.retired='' AND mr.state='active'),
  ev.entity_type='project' AND (ev.disambiguation ? 'work_item_id' OR EXISTS (
   SELECT 1 FROM work_items w WHERE w.owner_id=ev.owner_id AND w.kind='project'
    AND w.status<>'done' AND lower(btrim(w.title))=lower(btrim(ev.name))))
-FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
+FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
 WHERE ev.owner_id=$1 AND r.state='active' AND ev.entity_type IN('project','topic','area')
  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=ev.owner_id AND m.merged_id=ev.entity_id AND m.undone_at IS NULL)
 ORDER BY ev.entity_type,ev.name,ev.entity_id`, string(owner))

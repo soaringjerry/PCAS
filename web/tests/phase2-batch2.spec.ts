@@ -115,6 +115,7 @@ test('U3 300条记忆从接口翻至末尾不重复，390px无横向溢出', asy
     const before = mock.returned.length
     await more(page)
     await expect.poll(() => mock.returned.length).toBeGreaterThan(before)
+    await expect(page.getByText(all[mock.returned.length - 1].text, { exact: true })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBeTruthy()
   }
   await expect(page.getByText(all.at(-1)!.text, { exact: true })).toBeVisible()

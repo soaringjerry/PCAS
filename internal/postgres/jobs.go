@@ -13,8 +13,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
-const persistentJobStageSQL = "j.stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective|persona|butler):'"
-const persistentStageSQL = "stage ~ '^memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective|persona|butler):'"
+const persistentJobStageSQL = "j.stage ~ '^(dream\\.review|curiosity\\.explore|memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective|persona|butler)):'"
+const persistentStageSQL = "stage ~ '^(dream\\.review|curiosity\\.explore|memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective|persona|butler)):'"
 
 func (s *Store) Claim(ctx context.Context, lease time.Duration) (*worker.Job, error) {
 	return s.claim(ctx, lease, false)
@@ -224,12 +224,12 @@ func (s *Store) ProcessChunks(ctx context.Context, job worker.Job) error {
 		if err != nil {
 			return err
 		}
-		var body string
-		err = tx.QueryRow(ctx, `SELECT v.body FROM source_versions v
-			JOIN memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id)
+		var body, origin string
+		err = tx.QueryRow(ctx, `SELECT v.body,r.memory_origin FROM source_versions v
+			JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id)
 			JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
 			WHERE v.owner_id=$1 AND v.source_id=$2 AND v.version=$3 AND r.state='active' AND rv.state='active' FOR SHARE OF r,rv`,
-			string(job.OwnerID), string(job.Record.ID), job.Record.Version).Scan(&body)
+			string(job.OwnerID), string(job.Record.ID), job.Record.Version).Scan(&body, &origin)
 		if err != nil {
 			return err
 		}
@@ -242,7 +242,7 @@ func (s *Store) ProcessChunks(ctx context.Context, job worker.Job) error {
 				continue
 			}
 			id := string(memory.NewID())
-			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'chunk',1)", string(job.OwnerID), id); err != nil {
+			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version,memory_origin) VALUES($1,$2,'chunk',1,$3)", string(job.OwnerID), id, origin); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO record_versions(owner_id,record_id,version) VALUES($1,$2,1)", string(job.OwnerID), id); err != nil {
@@ -282,7 +282,12 @@ func (s *Store) ProcessChunks(ctx context.Context, job worker.Job) error {
 const claimWhole = `WITH ready AS (SELECT id FROM memory_jobs), candidate AS (` + claimCandidate + claimFinish
 
 const claimCandidate = `SELECT j.id,r.kind,j.priority AS dispatch_priority
-        FROM memory_jobs j JOIN memory_records r ON (r.owner_id,r.id)=(j.owner_id,j.record_id)
+        FROM memory_jobs j JOIN LATERAL (
+          SELECT kind FROM owner_memory_records WHERE (owner_id,id)=(j.owner_id,j.record_id)
+          UNION ALL
+          SELECT kind FROM self_memory_records WHERE (owner_id,id)=(j.owner_id,j.record_id)
+            AND (j.stage IN ('memory.index','memory.embed') OR j.stage LIKE 'memory.embed:%')
+        ) r ON true
 		LEFT JOIN source_contexts own ON(own.owner_id,own.source_id,own.source_version)=(j.owner_id,j.record_id,j.record_version)
 		WHERE j.id IN (SELECT id FROM ready) AND ((j.state='queued' AND j.available_at<=now()) OR (j.state='leased' AND j.lease_until<now() AND (j.attempts<$3 OR ` + persistentJobStageSQL + `)))
         AND NOT EXISTS (SELECT 1 FROM archive_entries ae JOIN import_batches ib ON (ib.owner_id,ib.archive_id)=(ae.owner_id,ae.archive_id)
@@ -302,7 +307,7 @@ const claimCandidate = `SELECT j.id,r.kind,j.priority AS dispatch_priority
 		AND (j.stage NOT LIKE 'source.extract%' OR j.stage LIKE 'source.extract:conversation:%' OR coalesce(own.conversation_key,'')='' OR NOT EXISTS (
 		 SELECT 1 FROM source_contexts sibling
 		 JOIN memory_jobs family ON(family.owner_id,family.record_id,family.record_version)=(sibling.owner_id,sibling.source_id,sibling.source_version)
-		 JOIN memory_records live ON(live.owner_id,live.id,live.version)=(family.owner_id,family.record_id,family.record_version) AND live.state='active'
+		 JOIN owner_memory_records live ON(live.owner_id,live.id,live.version)=(family.owner_id,family.record_id,family.record_version) AND live.state='active'
 		 WHERE sibling.owner_id=own.owner_id AND sibling.conversation_key=own.conversation_key
 		 AND family.stage LIKE 'source.extract:conversation:%' AND family.state IN('queued','leased')))`
 const claimFinish = `

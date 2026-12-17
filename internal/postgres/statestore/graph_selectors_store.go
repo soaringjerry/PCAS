@@ -24,7 +24,7 @@ func (s *State) SyncSelectorsForOwner(ctx context.Context, owner memory.ID) (int
 		eRows, err := tx.Query(ctx, `
 SELECT er.id::text, ev.entity_type, ev.name,
   coalesce((SELECT jsonb_agg(a.alias) FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.entity_version = er.version), '[]'::jsonb)
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
   AND ev.entity_type IN ('area','project','organization','person','place','topic')
@@ -53,7 +53,7 @@ WITH recent_sources AS (
   SELECT s.id, s.connector, sv.version, coalesce(sv.title, '') AS title, left(sv.body, 4000) AS body,
     coalesce(sc.conversation_key, '') AS conv_key
   FROM sources s
-  JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
+  JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
   JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (r.owner_id, r.id, r.version)
   LEFT JOIN source_contexts sc ON (sc.owner_id, sc.source_id, sc.source_version) = (r.owner_id, r.id, r.version)
   WHERE s.owner_id = $1 AND r.state = 'active'
@@ -66,14 +66,14 @@ src_entities AS (
     SELECT e.source_id, cm.entity_id AS ent_id
     FROM evidence e
     JOIN recent_sources rs ON rs.id = e.source_id
-    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (e.owner_id, e.target_id, e.target_version)
+    JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (e.owner_id, e.target_id, e.target_version)
     JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (e.owner_id, cr.id, cr.version)
     WHERE e.owner_id = $1 AND cr.state = 'active'
     UNION
     SELECT e.source_id, c.subject_id AS ent_id
     FROM evidence e
     JOIN recent_sources rs ON rs.id = e.source_id
-    JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (e.owner_id, e.target_id, e.target_version)
+    JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (e.owner_id, e.target_id, e.target_version)
     JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (e.owner_id, cr.id, cr.version)
     WHERE e.owner_id = $1 AND cr.state = 'active' AND c.subject_id IS NOT NULL
   ) e

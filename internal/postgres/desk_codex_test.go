@@ -44,7 +44,7 @@ for line in sys.stdin:
   out={'thread':{'id':'thread'}}
  if method=='turn/start':
   prompt=p['input'][0]['text']
-  if '前台秘书' in system:
+  if '唯一前台声音' in system:
    assert web and prompt.endswith('只输出 JSON 对象。\n')
    schema=p['outputSchema']; props=schema['properties']
    assert set(props)=={'reply','bubbles','used','links','show','remember','missingKeyInfo','actions','ask','memoryPlan'}
@@ -55,7 +55,7 @@ for line in sys.stdin:
   elif '导办台' in system:
    assert web and 'outputSchema' not in p
    value={'answer':'没有相关记录。','used':[],'links':[]}
-  elif '能联网就上网查' in system:
+  elif '后台深度交付子线程' in system or '能联网就上网查' in system:
    # Work handed to an agent may search.
    assert web and 'outputSchema' not in p
    value={'draft':'邮件草稿'} if 'JSON' in prompt else '邮件草稿：您好。'

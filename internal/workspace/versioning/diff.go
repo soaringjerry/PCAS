@@ -46,7 +46,7 @@ func RenderSnapshot(kind ObjectKind, snap json.RawMessage) string {
 	keys := []string{}
 	for k, v := range fields {
 		switch k {
-		case "recordVersion", "updatedAt", "createdAt", "history", "evolution", "sources", "projectHandover", "hasRetainedWriting", "id", "kind", "itemKind", "creation":
+		case "bucketFrozenAt", "recordVersion", "updatedAt", "createdAt", "history", "evolution", "sources", "projectHandover", "hasRetainedWriting", "id", "kind", "itemKind", "creation":
 			continue
 		}
 		if string(v) != "null" && string(v) != `""` && string(v) != "[]" && string(v) != "{}" {

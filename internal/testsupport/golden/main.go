@@ -133,7 +133,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		kind := "assistant"
-		if strings.Contains(system, "前台秘书") {
+		if strings.Contains(system, "唯一前台声音") {
 			kind = "secretary"
 			if i := strings.LastIndex(prompt, "这句话："); i >= 0 {
 				prompt = strings.TrimSpace(prompt[i+len("这句话："):])
@@ -148,7 +148,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			kind = "graph_detective"
 		} else if strings.Contains(system, "You are the owner's Butler.") {
 			kind = "butler"
-		} else if strings.Contains(system, "副手") {
+		} else if strings.Contains(system, "后台深度交付子线程") || strings.Contains(system, "副手") {
 			kind = "assistant"
 		} else if strings.Contains(system, "摘要") {
 			kind = "summary"

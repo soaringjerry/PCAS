@@ -141,7 +141,7 @@ func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
  ON (adopted.owner_id,adopted.run_id)=(d.owner_id,d.run_id)
  WHERE adopted.owner_id=$1 AND adopted.thing_id=ANY($2::uuid[]))))
  SELECT a.thing_id::text,a.kind,a.artifact_id,a.run_id::text, NOT EXISTS(
-        SELECT 1 FROM run_dependencies d LEFT JOIN memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id)
+        SELECT 1 FROM run_dependencies d LEFT JOIN owner_memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id)
         WHERE (d.owner_id,d.run_id)=(a.owner_id,a.run_id) AND (r.state IS DISTINCT FROM 'active'
         OR EXISTS(SELECT 1 FROM context_exclusions x WHERE x.owner_id=d.owner_id AND x.thing_id=a.thing_id AND x.memory_id=d.memory_id)
         OR CASE WHEN r.kind='source' THEN d.memory_version IS DISTINCT FROM r.version
@@ -151,7 +151,7 @@ func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
         OR NOT EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=d.owner_id AND g.record_id=d.memory_id AND g.principal_id=$3)
         OR NOT EXISTS(SELECT 1 FROM workspace_agents ag JOIN claim_revisions c ON c.owner_id=ag.owner_id WHERE ag.owner_id=$1 AND ag.id=$3 AND c.claim_id=d.memory_id AND c.version=d.memory_version AND ag.document->'memoryKinds' ? c.nature AND (coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=target.project) AND (`+memoryread.HumanMemorySQL("c")+` OR (ag.document->>'includeInferred')::boolean))
         ) END
-        )),coalesce((SELECT jsonb_agg(jsonb_build_object('id',d.memory_id,'version',d.memory_version,'kind',r.kind)) FROM run_dependencies d JOIN memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id) WHERE (d.owner_id,d.run_id)=(a.owner_id,a.run_id)),'[]'::jsonb)
+        )),coalesce((SELECT jsonb_agg(jsonb_build_object('id',d.memory_id,'version',d.memory_version,'kind',r.kind)) FROM run_dependencies d JOIN owner_memory_records r ON (r.owner_id,r.id)=(d.owner_id,d.memory_id) WHERE (d.owner_id,d.run_id)=(a.owner_id,a.run_id)),'[]'::jsonb)
         FROM adopted_artifacts a JOIN unnest($2::uuid[],$4::text[]) target(thing,project) ON target.thing=a.thing_id
         WHERE a.owner_id=$1`, string(scope.OwnerID), ids, principal, projects)
 	if err != nil {
@@ -298,7 +298,7 @@ func (u accessUnit) Claims(ctx context.Context, agent string, ids []string) (map
 	rows, err := kernel.QueryDocuments[dependency](ctx, u.tx, `WITH applicable AS MATERIALIZED (
  SELECT claim_id,version FROM applicable_claim_versions($1,now(),now()) WHERE claim_id=ANY($2::uuid[])
 ) SELECT jsonb_build_object('id',r.id,'version',c.version,'nature',c.nature,'acquisition',c.acquisition,'scope',c.scope)
- FROM applicable a JOIN memory_records r ON r.owner_id=$1 AND r.id=a.claim_id
+ FROM applicable a JOIN owner_memory_records r ON r.owner_id=$1 AND r.id=a.claim_id
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,a.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version)
  WHERE r.state='active' AND EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$3)`, string(u.scope.OwnerID), ids, agent)
@@ -318,7 +318,7 @@ func (u accessUnit) Sources(ctx context.Context, agent string, item *string, ids
 		ID      string
 		Version int
 	}](ctx, u.tx, `SELECT jsonb_build_object('id',r.id,'version',r.version)
- FROM memory_records r JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.kind='source' AND r.state='active' AND v.state='active' AND `+TeamSourceVisibleSQL("$1", "r.id", "$3", "$4"), string(u.scope.OwnerID), ids, agent, item)
 	if err != nil {
 		return nil, err
@@ -342,7 +342,7 @@ func VerifyRunAccessTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, run w
 	rows, err := kernel.QueryDocuments[struct {
 		ID      string
 		Version int
-	}](ctx, tx, `SELECT jsonb_build_object('id',id,'version',version) FROM memory_records WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND state='active'`, string(scope.OwnerID), ids)
+	}](ctx, tx, `SELECT jsonb_build_object('id',id,'version',version) FROM owner_memory_records WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND state='active'`, string(scope.OwnerID), ids)
 	if err != nil {
 		return err
 	}
@@ -375,7 +375,7 @@ func TeamEvidenceSourceVisibleSQL(record, principal, thing string) string {
 		` AND EXISTS(SELECT 1 FROM source_versions file WHERE (file.owner_id,file.source_id,file.version)=(` + owner + "," + id + "," + record + `.version)
  AND ` + destinationVisibleSQL("file.owner_id", "file.source_id", "file.scope", thing) + `)
  AND NOT EXISTS(SELECT 1 FROM evidence ev
- JOIN memory_records cr ON (cr.owner_id,cr.id,cr.version)=(ev.owner_id,ev.target_id,ev.target_version) AND cr.state='active'
+ JOIN owner_memory_records cr ON (cr.owner_id,cr.id,cr.version)=(ev.owner_id,ev.target_id,ev.target_version) AND cr.state='active'
  JOIN claim_revisions rev ON (rev.owner_id,rev.claim_id,rev.version)=(cr.owner_id,cr.id,cr.version)
  WHERE (ev.owner_id,ev.source_id,ev.source_version)=(` + owner + "," + id + "," + record + `.version)
  AND (` + destinationVisibleSQL("rev.owner_id", "rev.claim_id", "rev.scope", thing) + `) IS NOT TRUE)`

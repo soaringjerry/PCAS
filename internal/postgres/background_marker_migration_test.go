@@ -44,13 +44,15 @@ func TestPhase26A4Migrates234FictitiousMarkersLosslessly(t *testing.T) {
 	err = pgx.BeginFunc(f.Context, conn, func(tx pgx.Tx) error {
 		for _, table := range []string{"workspace_owners", "memory_records", "record_versions", "entities", "entity_versions"} {
 			filter := "owner_id=$1"
+			columns := "*"
 			if table == "memory_records" {
 				filter += " AND kind='entity'"
+				columns = "owner_id,id,kind,version,state,created_at,updated_at"
 			}
 			if table == "record_versions" {
 				filter += " AND record_id IN(SELECT id FROM public.memory_records WHERE owner_id=$1 AND kind='entity')"
 			}
-			if _, err := tx.Exec(f.Context, fmt.Sprintf("INSERT INTO %s SELECT * FROM public.%s WHERE %s", table, table, filter), f.Scope.OwnerID); err != nil {
+			if _, err := tx.Exec(f.Context, fmt.Sprintf("INSERT INTO %s SELECT %s FROM public.%s WHERE %s", table, columns, table, filter), f.Scope.OwnerID); err != nil {
 				return err
 			}
 		}

@@ -3,6 +3,7 @@ package deputy
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,22 +16,23 @@ import (
 
 // requestStore is an in-memory RequestUnit.
 type requestStore struct {
-	items     map[string]workspace.Item
-	agent     workspace.Agent
-	docs      map[string]workspace.Doc
-	history   []Turn
-	recall    memory.RecallResult
-	tier      string
-	ready     bool
-	available bool
-	cost      float64
-	spent     float64
-	settings  workspace.Settings
-	overflow  map[string]int
-	inserted  *workspace.Run
-	status    string
-	target    int
-	since     time.Time
+	items           map[string]workspace.Item
+	agent           workspace.Agent
+	docs            map[string]workspace.Doc
+	history         []Turn
+	historyRequests []string
+	recall          memory.RecallResult
+	tier            string
+	ready           bool
+	available       bool
+	cost            float64
+	spent           float64
+	settings        workspace.Settings
+	overflow        map[string]int
+	inserted        *workspace.Run
+	status          string
+	target          int
+	since           time.Time
 }
 
 func newRequestStore() *requestStore {
@@ -84,7 +86,8 @@ func (s *requestStore) Tier(context.Context) string { return s.tier }
 func (s *requestStore) FinishUse(context.Context, workspace.Agent, string, string, []workspace.Memory, *contextbuilder.UseContext) error {
 	return nil
 }
-func (s *requestStore) Sources(_ context.Context, _, _ string, excerpts []memory.RecallExcerpt, _ []string, _, _ int) ([]memory.RecallExcerpt, error) {
+func (s *requestStore) Sources(_ context.Context, _, _ string, excerpts []memory.RecallExcerpt, requests []string, _, _ int) ([]memory.RecallExcerpt, error) {
+	s.historyRequests = requests
 	return nil, nil
 }
 func (s *requestStore) Evidence(context.Context, string, string, []contextbuilder.Claim, bool) ([]contextbuilder.EvidenceGroup, []string, error) {
@@ -197,7 +200,63 @@ func TestTheBriefEndsWithTheRequestAndCountsWhatDidNotFit(t *testing.T) {
 	if s.overflow["recall_budget"] != 2 || s.overflow["delegate_history_bytes"] == 0 || s.overflow["retrieval_query_bytes"] == 0 {
 		t.Fatalf("%v", s.overflow)
 	}
-	if !strings.Contains(brief, "答：已记下") || len(s.inserted.ContextVersions) != 1 {
+	if !strings.Contains(brief, "最近") || strings.Contains(brief, "已记下") || len(s.inserted.ContextVersions) != 1 {
 		t.Fatalf("the recent turn and its memory are missing: %v", s.inserted.ContextVersions)
+	}
+}
+
+func TestHistoryPointersRetainEveryRequestAndCurrentDependency(t *testing.T) {
+	s := newRequestStore()
+	for i := range HistoryTurns {
+		s.history = append(s.history, Turn{
+			Question:  "验收条件\n" + strings.Repeat("项目", 60),
+			Answer:    strings.Repeat("合成回答。", 600),
+			RequestID: string(memory.NewID()),
+			Refs:      []memory.Ref{{ID: memory.NewID(), Version: i + 1, Kind: memory.ClaimKind}, {ID: memory.NewID(), Version: 2, Kind: memory.SourceKind}},
+		})
+	}
+	text := HistoryText(s.history)
+	query := HistoryQuery("项目", s.history, "写初稿")
+	t.Logf("turns=%d history=%d bytes, budgeted history=%d bytes, query=%d bytes", len(s.history), len(text), len(contextbuilder.Tail(text, HistoryBytes)), len(query))
+
+	rawBytes := 0
+	for _, turn := range s.history {
+		rawBytes += len(turn.Question) + len(turn.Answer)
+	}
+	if 10*len(text) > rawBytes || 10*len(query) > rawBytes {
+		t.Fatal("handoff retained over a tenth of the raw transcript")
+	}
+	if len(text) > HistoryBytes || len(query) > HistoryBytes || strings.Contains(text+query, "合成回答") || !strings.HasSuffix(query, "写初稿") || strings.Count(text, "验收条件 ") != HistoryTurns {
+		t.Fatal("handoff lost a topic or copied a transcript")
+	}
+	if err := runRequest(s, workspace.Command{Kind: "draft", Prompt: "写初稿"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.historyRequests) != HistoryTurns {
+		t.Fatal("source retrieval lost history requests")
+	}
+	for i, turn := range s.history {
+		if !strings.Contains(s.inserted.Brief, turn.RequestID) || s.historyRequests[i] != turn.RequestID || strings.Contains(query, turn.RequestID) {
+			t.Errorf("wrong request pointer at turn %d", i)
+		}
+		for _, ref := range turn.Refs {
+			if !slices.Contains(s.inserted.ContextVersions, ref) || !slices.Contains(s.inserted.ContextMemoryIDs, string(ref.ID)) {
+				t.Errorf("missing dependency at turn %d", i)
+			}
+		}
+	}
+}
+
+func TestHistoryPointersFlagStaleTurnsWithoutReusingTheirEvidence(t *testing.T) {
+	if HistoryText(nil) != "" || HistoryQuery("base", nil, "prompt") != "base\n当前要求：prompt" {
+		t.Fatal("empty history changed the handoff")
+	}
+	s := newRequestStore()
+	s.history = []Turn{{Question: "主题", Answer: "不可用", RequestID: string(memory.NewID()), Outdated: true, Refs: []memory.Ref{{ID: memory.NewID(), Version: 1}}}}
+	if err := runRequest(s, workspace.Command{Kind: "draft", Prompt: "写初稿"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.inserted.ContextVersions) != 0 || len(s.inserted.ContextMemoryIDs) != 0 || !strings.Contains(s.inserted.Brief, "先前回答的依据已更新，请按现在的资料回答") || !strings.Contains(s.inserted.Brief, s.history[0].RequestID) || strings.Contains(s.inserted.Brief, "不可用") {
+		t.Fatal("stale turn leaked evidence or lost its warning")
 	}
 }

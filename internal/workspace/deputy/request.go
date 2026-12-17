@@ -51,19 +51,54 @@ type Prepared struct {
 	Excerpts []memory.RecallExcerpt
 }
 
-// HistoryText is the history of a run as its brief holds it.
+// historyTopic keeps each turn on one line and leaves room for all six
+// request IDs even when every character needs four UTF-8 bytes.
+func historyTopic(question string) (string, int) {
+	topic := []rune(strings.Join(strings.Fields(question), " "))
+	if len(topic) > 90 {
+		prefix := string(topic[:89])
+		return prefix + "…", len(question) - len(prefix)
+	}
+	return string(topic), 0
+}
+
+// HistoryText describes the turns without embedding their answers.
 func HistoryText(history []Turn) string {
+	if len(history) == 0 {
+		return ""
+	}
 	var text strings.Builder
-	for _, turn := range history {
-		fmt.Fprintf(&text, "\n导办台之前的讨论：\n问：%s\n答：%s\n", turn.Question, turn.Answer)
+	text.WriteString("\n关联对话指针（任务单仅附单行主题与资料编号指针，需查原话请按指针检索）：\n")
+	for i, turn := range history {
+		topic, _ := historyTopic(turn.Question)
+		fmt.Fprintf(&text, "- [Turn#%d / req=%s] 主题：%s | 引用依据：%d", i+1, turn.RequestID, topic, len(turn.Refs))
+		if turn.Outdated {
+			text.WriteString("（先前回答的依据已更新，请按现在的资料回答）")
+		}
+		text.WriteByte('\n')
 	}
 	return text.String()
 }
 
-// HistoryQuery is the retrieval query of a run before its budget: base, the
-// history, and the request last.
+// HistoryQuery keeps the current request last and excludes pointer metadata.
 func HistoryQuery(base string, history []Turn, prompt string) string {
-	return strings.TrimSpace(base + HistoryText(history) + "\n当前要求：" + prompt)
+	query, _ := historyQueryWithOverflow(base, history, prompt)
+	return query
+}
+
+func historyQueryWithOverflow(base string, history []Turn, prompt string) (string, int) {
+	var query strings.Builder
+	clipped := 0
+	query.WriteString(base)
+	for _, turn := range history {
+		query.WriteByte('\n')
+		topic, omitted := historyTopic(turn.Question)
+		query.WriteString(topic)
+		clipped += omitted
+	}
+	query.WriteString("\n当前要求：")
+	query.WriteString(prompt)
+	return strings.TrimSpace(query.String()), clipped
 }
 
 // PreparedQuery is the query of the retrieval before the lock: the request,
@@ -225,8 +260,8 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 	// Rank through the same scoped retrieval used by recall instead of
 	// filling the prompt with globally recent memories. No nested model
 	// request is made while the owner's transaction is locked.
-	query := HistoryQuery(item.Title, history, c.Prompt)
-	if err := u.Overflow(ctx, "retrieval_query_bytes", len(query)-len(contextbuilder.Tail(query, HistoryBytes))); err != nil {
+	query, clippedBytes := historyQueryWithOverflow(item.Title, history, c.Prompt)
+	if err := u.Overflow(ctx, "retrieval_query_bytes", clippedBytes+len(query)-len(contextbuilder.Tail(query, HistoryBytes))); err != nil {
 		return err
 	}
 	query = contextbuilder.Tail(query, HistoryBytes)
@@ -267,7 +302,7 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		}
 	}
 	historyText := HistoryText(history)
-	if err := u.Overflow(ctx, "delegate_history_bytes", len(historyText)-len(contextbuilder.Tail(historyText, HistoryBytes))); err != nil {
+	if err := u.Overflow(ctx, "delegate_history_bytes", clippedBytes+len(historyText)-len(contextbuilder.Tail(historyText, HistoryBytes))); err != nil {
 		return err
 	}
 	ranked := OrderMemories(memories, recall.Structured, preparedRefs, recall.Memories)

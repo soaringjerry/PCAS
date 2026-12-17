@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`080_object_version_history_and_conflicts.sql`](../internal/postgres/migrations/080_object_version_history_and_conflicts.sql).
+The latest migration is [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`080`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`081`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -150,13 +150,26 @@ Connector tokens can write only to their connector.
 | `DELETE /v1/desk/smoke/{id}` | Clean an identified check-only group. |
 | `GET /v1/workspace/schedule`, `/in-progress` | Read timed work or untimed task progress. |
 | `GET /v1/workspace/activity/day` | Read one local day (or one DST-safe elapsed hour `?hour=N`) of owner activity, per-hour `hourly` rollups, cost, reasons, and explicit gaps. |
+| `GET/POST /v1/workspace/self/memories` | Search or create [assistant memories](#assistant-memory). |
+| `GET/PUT /v1/workspace/self/state` | Read or replace the mood and concerns card. |
+| `GET/PUT /v1/workspace/self/settings` | Read or replace assistant memory settings. |
+| `GET /v1/workspace/self/dream/status` | Read the latest review and all open questions. |
+| `POST /v1/workspace/self/dream/run` | Queue a review for the current local date. |
+| `POST /v1/workspace/self/dream/clarifications/{id}` | Set `state` to `resolved` or `dismissed`. |
+| `GET /v1/workspace/self/curiosity/status` | Read the latest run status, daily usage and unanswered suggestions. |
+| `POST /v1/workspace/self/curiosity/run` | Queue public reading with an optional `topic`. |
+| `POST /v1/workspace/self/curiosity/nudges/{id}` | Set `state` to `shown`, `liked` or `dismissed`. |
+| `POST /v1/workspace/self/reset` | Withdraw assistant memories and reset the card. |
 | `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
 | `GET`, `PUT /v1/models/decision` | Read or replace the owner's [JEV settings](#openrouter-decisions). Responses omit credentials. |
 | `POST /v1/models/transcription/test` | Test the selected transcription provider with 0.5 seconds of synthetic silence. Only the owner can run this test. |
 | `POST /v1/models/decision/test` | Test the saved decision model with a synthetic invoice. Return latency, resolved model, choice and probabilities. Only the owner can run this test. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
 | `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `reason` notes and `errorDetail`), and error details (`068_model_call_payloads.sql`). |
-| `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | List core named roles, project shopkeepers, and area managers with embedded prompts and 7-day cache stats; update custom name, badge, tier, provider pin, and standing rules (`069`). |
+| `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | Read worldlines and silent background roles with embedded prompts and 7-day cache statistics. Update names, badges, provider settings and standing rules. |
+| `GET /v1/workspace/skins` | List [skin packs](#companion-skins) in `skins` and read the active `skinId` and `worldlineSkins`. |
+| `PUT /v1/workspace/skins/active` | Replace the owner's skin selection and project mapping. |
+| `GET /v1/workspace/skins/{id}/assets/{file}` | Read a validated PNG, JPEG or WebP image. The response permits public caching for one hour. |
 | `GET/PUT /v1/workspace/situation` | Read or pin the owner's Who/Where/What situational anchor and 3-layer (`L1`/`L2`/`L3`) prompt-cache layout (`069`). |
 | `GET /v1/workspace/orders`, `GET /v1/workspace/shops`, `GET /v1/workspace/items/{id}/dossier` | Read courier-style delivery orders with cache receipts and routing decisions, 0-LLM area/shop directory, and 6-element (`when`/`where`/`who`/`origin`/`journey`/`outcome`) task dossiers. |
 | `GET /v1/workspace/tidy-decisions` | Read paginated background date-review decisions across days with counts and undo eligibility. |
@@ -206,11 +219,77 @@ Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
 
+### Assistant memory
+
+Only the owner can use the `/v1/workspace/self` routes.
+Each record has an immutable `memory_origin`. Owner queries include `owner` and `external` records.
+The assistant stores its own notes as `system_self` claims. An entity dossier lists matching notes in
+`selfNotes`. These notes do not contribute to owner recall, handovers, persona analysis or graph paths.
+
+To create a note, send `text` and a `kind` of `shared_experience`, `feedback_taste`, `independent_view`,
+`dream_journal` or `curiosity_note`. Optional `entityIds` link active entities in this workspace.
+Use `worldlineProjectId` to associate a note with a project.
+Search returns `items` and accepts `q`, `kind`, `entityId`, `projectId`, an inclusive RFC 3339 `since`
+and `limit` (default 50, maximum 500). Storage also accepts a query embedding for similarity search.
+
+The state card contains `mood`, `concerns`, `activeOpinions` and `recentSpark`.
+Each concern or opinion has a `text` field. The first write in each six-hour period freezes
+`bucketSummary` until the next period. Periods start at 00, 06, 12 and 18 in the owner's local time.
+Settings default to a disabled mood tail, dreams enabled at 03 local time, curiosity disabled,
+a daily curiosity budget of $0.05, two runs per day and the `default-minimal` skin.
+
+Both run routes return the number of jobs `queued`. The queue admits one pending job per owner and stage.
+The daily review runs up to 45 minutes after the configured hour. A manual review uses the same local date.
+The first review covers the previous local day up to the start of the review.
+Later reviews cover activity since the previous completed or skipped review.
+To bound model input, the review uses the latest 60 turns, 12 edit pairs and 100 active entity hints.
+With no turns or edits, the worker records a skip without a model call.
+The worker saves an owner summary and up to three assistant notes in one transaction.
+A contradiction opens a question. Resolving it leaves existing statements unchanged.
+
+Curiosity requires explicit enablement, including for manual runs.
+The hourly check uses synced X posts and can use a public hashtag for search.
+Manual topics and hashtags pass through the same privacy filter.
+The search gateway permits public GET providers only. The page reader checks each redirect and destination.
+The worker removes instructions from external text and rejects unsafe digest fields.
+Each run requires at least $0.01 of remaining daily budget before discovery.
+The gateway checks the selected model estimate against usage and outstanding reservations before submission.
+Search providers have no configured per-query price. The gateway records these requests at zero estimated cost.
+At most one suggestion per local day can accompany a note with relevance of 0.75 or higher.
+A like or dismissal creates one private feedback note.
+
+Send `{"mode":"all"}` to withdraw every active assistant record and clear the card.
+With `{"mode":"since","since":"2026-01-01T00:00:00Z"}`, the service withdraws records created
+at or after that instant and restores the last card version saved strictly before it.
+The response gives the `withdrawn` count and `restoredVersion`. A zero version indicates a blank card.
+Both modes preserve owner and external records and retain the card history.
+
+### Companion skins
+
+The [loader](../internal/workspace/skins/loader.go) reads `PCAS_SKINS_DIR/<id>/skin.json` at startup.
+An empty setting selects only the built-in `default-minimal` pack.
+The directory name must match the pack ID.
+The loader skips invalid manifests and limits each manifest to 1 MiB to bound startup memory.
+Place public images in the pack's `assets` directory.
+The service rejects symbolic links, nested filenames, mismatched media types and files above 5 MiB.
+
+The owner sends a `skinId` and an optional `worldlineSkins` object that maps project UUIDs to keys in the selected pack.
+Omitting the object clears the mapping.
+Without a settings store, reads use the default skin and valid writes return HTTP 501.
+A missing pack also falls back to the default skin.
+
+The roster includes `activeSkin` and reports `executionMode` for each role.
+The hall and project roles use `worldline`. Background roles use `silent_subthread`.
+A direct project entry in `worldlines` takes precedence over a selected key.
+For a selected key, `worldlines` takes precedence over `worldlinePresets`.
+The service applies saved role overrides last.
+When provided, the worldline enters the static context prefix as quoted presentation data.
+
 ### Object history
 
 Only the owner can read, compare, restore or resolve a version.
 Use the item, entity or claim UUID for `work_item`, `entity` or `claim`.
-Use the project UUID for `project_handover` and the owner UUID or `self` for `global_handover`.
+Use the project UUID for `project_handover` and the owner UUID or `self` for `global_handover` or `self_state`.
 The owner can open `历史版本` from an item, the handover, a statement or a graph entity.
 Projects provide a separate handover history.
 
@@ -446,6 +525,14 @@ The tool registers statement and source aliases for citations. It makes no model
 For an empty query, [`scout_check_x`](../internal/workspace/teamtools/x_scout.go) selects `overview` unless the caller requests `search`.
 Overview filters the requested stream before selecting up to 1,000 recent visible sources to bound clustering time.
 Counts, authors, and trends describe that sample. The response reports excluded records in `omittedRows` and links representative sources with `S` aliases.
+
+The [deputy handoff](../internal/workspace/deputy/request.go) carries up to six request IDs with single-line topics, reference counts and stale evidence warnings.
+Each topic uses at most 90 characters to fit all six pointers in the 4,000-byte history budget.
+The recall query uses the topics without prior answers. The run retains current evidence dependencies.
+
+[`consult_specialist`](../internal/workspace/teamtools/consult.go) accepts optional `refs` for memory, source and project aliases in the current session.
+The tool shares 1,200 characters across the pointer digest to reserve space for the question. It counts omitted pointers.
+Project checks read the permitted handover and up to six open task titles. The digest counts additional visible tasks.
 
 [`archivist_deep_research`](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
 It checks up to 24 memories, 12 sources, and 40 inventory headers.

@@ -13,6 +13,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
+	"github.com/soaringjerry/PCAS/internal/workspace/curiosity"
+	"github.com/soaringjerry/PCAS/internal/workspace/dream"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
@@ -63,6 +65,8 @@ var Responses = []Response{
 	{graphintel.DetectiveStage, "Scheduled freshness check: periodic behavioral and link-analysis detective scan", "Workspace", "Knowledge graph detective specialist", jobKey + "; the stage names the scan batch", func(db Store) worker.Handler { return GraphDetective(db).Process }},
 	{persona.Stage, "Scheduled freshness check for the owner persona", "Workspace", "Persona synthesis specialist", jobKey + "; the stage names the synthesis batch", func(db Store) worker.Handler { return Persona(db).Process }},
 	{butler.Stage, "Scheduled or manual email and expiry patrol", "Workspace", "Butler", jobKey + "; the stage names the mail or deadline window", func(db Store) worker.Handler { return Butler(db).Process }},
+	{dream.Stage, "Scheduled or manual daily review", "Workspace", "Secretary", jobKey + "; the stage names the local review date", func(db Store) worker.Handler { return Dream(db).Process }},
+	{curiosity.Stage, "Scheduled or manual public reading", "Workspace", "Scout", jobKey + "; the stage names the run", func(db Store) worker.Handler { return Curiosity(db).Process }},
 }
 
 // Handlers gives the background worker one handler for each queue stage,

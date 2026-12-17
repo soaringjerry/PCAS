@@ -24,7 +24,7 @@ const EntityCandidatesStage = aliasscan.Stage
 func EntityCandidateNamesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, version int) ([]aliasscan.Name, error) {
 	rows, err := tx.Query(ctx, `WITH current_claims AS MATERIALIZED (
  SELECT r.id,r.version,c.subject_id FROM claims cl
- JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE cl.owner_id=$1 AND cl.retired='' AND r.state='active' AND rv.state='active'
@@ -35,7 +35,7 @@ func EntityCandidateNamesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ver
 ), counts AS (SELECT entity_id,count(*) AS n FROM memberships GROUP BY entity_id)
  SELECT r.id::text,r.version,ev.entity_type,ev.name,coalesce(c.n,0),coalesce((SELECT jsonb_object_agg(sm.scope,sm.position) FROM entity_scan_members sm WHERE(sm.owner_id,sm.entity_id)=(r.owner_id,r.id)),'{}'),
  EXISTS(SELECT 1 FROM entity_merges withdrawn WHERE withdrawn.owner_id=r.owner_id AND withdrawn.merged_id=r.id AND withdrawn.undone_at IS NOT NULL AND withdrawn.rule=$2)
- FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
+ FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN counts c ON c.entity_id=r.id
  WHERE ev.owner_id=$1 AND r.state='active' AND rv.state='active'
@@ -94,7 +94,7 @@ func NextEntityCandidateBatchTx(ctx context.Context, tx pgx.Tx, owner memory.ID,
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO entity_scan_members(owner_id,entity_id,scope,position)
  SELECT r.owner_id,r.id,sc.scope,coalesce((SELECT max(position)+1 FROM entity_scan_members WHERE owner_id=$1 AND scope=sc.scope),0)+row_number() OVER(PARTITION BY sc.scope ORDER BY ev.entity_type,ev.name,r.id)-1
- FROM memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
  CROSS JOIN (VALUES('person'),('place'),('organization'),('topic'),('project'),('place_topic'),('organization_topic')) sc(scope)
  WHERE r.owner_id=$1 AND r.state='active' AND (ev.entity_type=sc.scope OR (sc.scope='place_topic' AND ev.entity_type IN('place','topic')) OR (sc.scope='organization_topic' AND ev.entity_type IN('organization','topic')))
  AND NOT EXISTS(SELECT 1 FROM entity_scan_members m WHERE(m.owner_id,m.entity_id,m.scope)=(r.owner_id,r.id,sc.scope)) ON CONFLICT DO NOTHING`, string(owner)); err != nil {
@@ -196,7 +196,7 @@ func (s *Interp) ScheduleEntityCandidates(ctx context.Context, now time.Time) (i
 	if _, ok := s.TextModel(); !ok {
 		return 0, nil
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT r.owner_id::text FROM memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.state='active' AND ev.entity_type IN('person','place','organization','topic','project')`)
+	rows, err := s.Pool.Query(ctx, `SELECT DISTINCT r.owner_id::text FROM owner_memory_records r JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version) WHERE r.state='active' AND ev.entity_type IN('person','place','organization','topic','project')`)
 	if err != nil {
 		return 0, err
 	}
@@ -352,7 +352,7 @@ func (u aliasScanUnit) ProposePair(a, b int) error {
 	}
 	// Names changed during generation invalidate only these candidates.
 	var matches bool
-	if err := u.tx.QueryRow(u.ctx, `SELECT count(*)=2 FROM entity_versions ev JOIN memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE ev.owner_id=$1 AND ((ev.entity_id=$2 AND ev.name=$3 AND ev.entity_type=$4) OR (ev.entity_id=$5 AND ev.name=$6 AND ev.entity_type=$7))`, owner, string(x.Ref.ID), x.Name, x.Type, string(y.Ref.ID), y.Name, y.Type).Scan(&matches); err != nil || !matches {
+	if err := u.tx.QueryRow(u.ctx, `SELECT count(*)=2 FROM entity_versions ev JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(ev.owner_id,ev.entity_id,ev.version) WHERE ev.owner_id=$1 AND ((ev.entity_id=$2 AND ev.name=$3 AND ev.entity_type=$4) OR (ev.entity_id=$5 AND ev.name=$6 AND ev.entity_type=$7))`, owner, string(x.Ref.ID), x.Name, x.Type, string(y.Ref.ID), y.Name, y.Type).Scan(&matches); err != nil || !matches {
 		return err
 	}
 	_, err := u.tx.Exec(u.ctx, `INSERT INTO entity_alias_candidates(owner_id,left_id,right_id,name_hash,rule,source_marker) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING`, owner, string(x.Ref.ID), string(y.Ref.ID), *hash, comparison.EntityRuleVersion, u.batch.Marker)

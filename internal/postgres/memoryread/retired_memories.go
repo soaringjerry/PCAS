@@ -71,7 +71,7 @@ func (s *Reader) listRetiredMemories(ctx context.Context, scope memory.Scope, q 
 			items = items[:q.Limit]
 			last := items[len(items)-1]
 			var at time.Time
-			if err := tx.QueryRow(ctx, "SELECT updated_at FROM memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&at); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT updated_at FROM owner_memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&at); err != nil {
 				return err
 			}
 			data, err := json.Marshal(MemoryCursor{At: at, ID: last.ID, Snapshot: opts.Snapshot})

@@ -17,7 +17,7 @@ func check(scope memory.Scope, k v.ObjectKind, id string) error {
 	if err := kernel.RequireOwner(scope); err != nil {
 		return err
 	}
-	if !k.Valid() || !memory.ID(id).Valid() || k == v.GlobalHandover && id != string(scope.OwnerID) {
+	if !k.Valid() || !memory.ID(id).Valid() || (k == v.GlobalHandover || k == v.SelfState) && id != string(scope.OwnerID) {
 		return memory.ErrInvalid
 	}
 	return nil

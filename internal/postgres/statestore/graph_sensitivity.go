@@ -158,14 +158,14 @@ func ComputeBlockedEntitySetTx(ctx context.Context, tx pgx.Tx, ownerStr string, 
 WITH ent_claims AS (
   SELECT cm.entity_id, r.id AS claim_id, r.version AS claim_version, c.category
   FROM claim_mentions cm
-  JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+  JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   WHERE cm.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
   UNION
   SELECT c.subject_id AS entity_id, r.id AS claim_id, r.version AS claim_version, c.category
   FROM claim_revisions c
-  JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+  JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   WHERE c.owner_id = $1 AND c.subject_id IS NOT NULL AND r.state = 'active' AND cl.retired = ''
 ),
@@ -251,7 +251,7 @@ func BlockedEvidenceClaimsTx(ctx context.Context, tx pgx.Tx, ownerStr string, cl
 	}
 	rows, err := tx.Query(ctx, `
 SELECT DISTINCT r.id::text
-FROM memory_records r
+FROM owner_memory_records r
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 WHERE r.owner_id = $1 AND r.id = ANY($2::uuid[])
   AND (

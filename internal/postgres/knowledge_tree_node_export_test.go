@@ -12,7 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-func TestPhase45KnowledgeRepoTreeNodeAndExport(t *testing.T) {
+func TestKnowledgeRepoTreeNodeAndExport(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	scope := owner()
@@ -58,7 +58,7 @@ func TestPhase45KnowledgeRepoTreeNodeAndExport(t *testing.T) {
 		q    string
 		args []any
 	}{
-		{`INSERT INTO memory_records(owner_id, id, kind, version, state) VALUES ($1,$2,'source',1,'active')`, []any{string(scope.OwnerID), string(srcID)}},
+		{`INSERT INTO memory_records(memory_origin,owner_id, id, kind, version, state) VALUES ('owner',$1,$2,'source',1,'active')`, []any{string(scope.OwnerID), string(srcID)}},
 		{`INSERT INTO record_versions(owner_id, record_id, version, expressed_at, recorded_at, state, actor) VALUES ($1,$2,1,$3,$3,'active','user')`, []any{string(scope.OwnerID), string(srcID), now}},
 		{`INSERT INTO sources(owner_id, id, connector, external_id) VALUES ($1,$2,'desk','ext-p45-1')`, []any{string(scope.OwnerID), string(srcID)}},
 		{`INSERT INTO source_versions(owner_id, source_id, version, external_version, content_hash, title, body, media_type) VALUES ($1,$2,1,'v1',decode(repeat('ab',32),'hex'),'Desk Note','Discuss Studio Alpha with Lin Qi at Central Library','text/plain')`, []any{string(scope.OwnerID), string(srcID)}},
@@ -82,7 +82,7 @@ func TestPhase45KnowledgeRepoTreeNodeAndExport(t *testing.T) {
 			q    string
 			args []any
 		}{
-			{`INSERT INTO memory_records(owner_id, id, kind, version, state) VALUES ($1,$2,'claim',1,'active')`, []any{string(scope.OwnerID), string(cid)}},
+			{`INSERT INTO memory_records(memory_origin,owner_id, id, kind, version, state) VALUES ('owner',$1,$2,'claim',1,'active')`, []any{string(scope.OwnerID), string(cid)}},
 			{`INSERT INTO record_versions(owner_id, record_id, version, expressed_at, recorded_at, state, actor) VALUES ($1,$2,1,$3,$3,'active','user')`, []any{string(scope.OwnerID), string(cid), now}},
 			{`INSERT INTO claims(owner_id, id, organized) VALUES ($1,$2,1)`, []any{string(scope.OwnerID), string(cid)}},
 			{`INSERT INTO claim_revisions(owner_id, claim_id, version, subject_id, predicate, value, scope, nature, acquisition, confirmation, change_type, category, durable, memory_layer) VALUES ($1,$2,1,$3,'statement',to_jsonb($4::text),'{}'::jsonb,$5,'direct','adopted','initial',$6,true,$7)`, []any{string(scope.OwnerID), string(cid), string(personID), text, nature, category, layer}},

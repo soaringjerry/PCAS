@@ -1,7 +1,5 @@
-// Package teamtools implements PCAS's multi-turn agentic tools and real-time
-// named teammate collaboration (司卷 archivist, 驿使 scout, 度支 butler,
-// 项目掌门 shopkeeper, and gateway-backed specialist consultation) for both
-// the front-door Secretary and the Deputy.
+// Package teamtools implements shared read tools and gateway-backed silent
+// background checks for secretary turns and deputy runs.
 package teamtools
 
 import (
@@ -35,6 +33,8 @@ const (
 	DeepResearchPromptRunes = 18000
 	// SpecialistConsultTimeout caps a synchronous specialist sub-agent call.
 	SpecialistConsultTimeout = 45 * time.Second
+	// Limit the evidence digest so it cannot crowd out the current question.
+	maxConsultPointerRunes = 1200
 	// maxSpecialistConsults caps synchronous specialist model hops per turn.
 	maxSpecialistConsults = 3
 )

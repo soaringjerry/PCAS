@@ -15,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 var uuidRe = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
@@ -170,6 +171,8 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 		out, tr = s.execArchivistDeepResearch(ctx, call.Arguments)
 	case "archivist_investigate_graph":
 		out, tr = s.execArchivistInvestigateGraph(ctx, call.Arguments)
+	case "self_read_diary":
+		out, tr = s.execSelfReadDiary(ctx, call.Arguments)
 	case "scout_check_x":
 		out, tr = s.execScoutCheckX(ctx, call.Arguments)
 	case "scout_check_gmail":
@@ -456,20 +459,9 @@ func memorySourceLabel(m workspace.Memory) string {
 }
 
 func roleDisplayName(roleKey string) string {
-	switch {
-	case roleKey == "archivist":
-		return "司卷"
-	case roleKey == "scout":
-		return "驿使"
-	case roleKey == "butler":
-		return "度支"
-	case roleKey == "deputy":
-		return "执笔"
-	case roleKey == "auditor":
-		return "明察"
-	case roleKey == "shopkeeper" || strings.HasPrefix(roleKey, "shop:"):
-		return "项目掌门"
-	default:
-		return "团队专家"
+	if roleKey == "shopkeeper" || strings.HasPrefix(roleKey, "shop:") {
+		return "项目专职线"
 	}
+	name, _, _ := roles.ResolveBadge(roleKey, nil)
+	return name
 }

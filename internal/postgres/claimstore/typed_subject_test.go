@@ -28,7 +28,8 @@ func TestTypedSubjectMatchesOnlyCurrentUnmergedOwnerNamesAndAliases(t *testing.T
 	// Session-local fixtures work even if the test database has no migrated
 	// public schema. The transaction never writes to existing tables.
 	_, err = tx.Exec(ctx, `
-CREATE TEMP TABLE memory_records (owner_id uuid,id uuid,version int,state text);
+CREATE TEMP TABLE memory_records (owner_id uuid,id uuid,version int,state text,memory_origin text);
+CREATE TEMP VIEW owner_memory_records AS SELECT * FROM memory_records WHERE memory_origin <> 'system_self';
 CREATE TEMP TABLE record_versions (owner_id uuid,record_id uuid,version int,state text);
 CREATE TEMP TABLE entity_versions (owner_id uuid,entity_id uuid,version int,entity_type text,name text);
 CREATE TEMP TABLE aliases (owner_id uuid,entity_id uuid,entity_version int,alias text);
@@ -42,7 +43,7 @@ CREATE TEMP TABLE entity_merges (owner_id uuid,merged_id uuid,undone_at timestam
 		t.Helper()
 		id := memory.NewID()
 		_, err := tx.Exec(ctx, `WITH r AS (
- INSERT INTO memory_records VALUES ($1,$2,2,'active') RETURNING *
+ INSERT INTO memory_records VALUES ($1,$2,2,'active','owner') RETURNING *
 ), v AS (
  INSERT INTO record_versions SELECT owner_id,id,version,$3 FROM r RETURNING *
 ) INSERT INTO entity_versions SELECT owner_id,record_id,version,$4,$5 FROM v`, string(who), string(id), state, kind, name)
@@ -98,7 +99,8 @@ func TestSourceEntityFollowsActiveMergesToKeeper(t *testing.T) {
 	}
 	defer tx.Rollback(context.Background())
 	_, err = tx.Exec(ctx, `
-CREATE TEMP TABLE memory_records(owner_id uuid,id uuid,version int,state text,created_at timestamptz);
+CREATE TEMP TABLE memory_records(owner_id uuid,id uuid,version int,state text,created_at timestamptz,memory_origin text);
+CREATE TEMP VIEW owner_memory_records AS SELECT * FROM memory_records WHERE memory_origin <> 'system_self';
 CREATE TEMP TABLE entity_versions(owner_id uuid,entity_id uuid,version int,entity_type text,name text,disambiguation jsonb);
 CREATE TEMP TABLE entity_merges(owner_id uuid,merged_id uuid,kept_id uuid,undone_at timestamptz);`)
 	if err != nil {
@@ -106,7 +108,7 @@ CREATE TEMP TABLE entity_merges(owner_id uuid,merged_id uuid,kept_id uuid,undone
 	}
 	owner, source, old, mid, keeper := memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID()
 	u := rememberUnit{tx: tx, scope: memory.Scope{OwnerID: owner}}
-	if _, err = tx.Exec(ctx, `WITH original AS (INSERT INTO memory_records VALUES ($1,$2,1,'active',now()) RETURNING *)
+	if _, err = tx.Exec(ctx, `WITH original AS (INSERT INTO memory_records VALUES ($1,$2,1,'active',now(),'owner') RETURNING *)
 INSERT INTO entity_versions SELECT owner_id,id,version,'unknown','Acme',jsonb_build_object('source_id',$3::text) FROM original`, owner, old, string(source)); err != nil {
 		t.Fatal(err)
 	}

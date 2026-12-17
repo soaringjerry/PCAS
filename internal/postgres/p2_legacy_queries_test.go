@@ -607,7 +607,7 @@ func (s *Store) p2LegacyRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
 		}
 		out.Evidence = append(out.Evidence, evidence...)
 	}
-	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND EXISTS(SELECT 1 FROM memory_records r WHERE (r.owner_id,r.id)=(j.owner_id,j.record_id) AND r.kind='source')) OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
+	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND EXISTS(SELECT 1 FROM memory_records r WHERE (r.owner_id,r.id)=(j.owner_id,j.record_id) AND r.kind='source')) OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) ORDER BY 1 LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
 	if err != nil {
 		return err
 	}

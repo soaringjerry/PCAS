@@ -27,7 +27,7 @@ func (s *Intake) adjacentContext(ctx context.Context, scope memory.Scope, source
 	if source.Source.ExpressedAt != nil {
 		at = *source.Source.ExpressedAt
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT v.source_id::text,c.role,c.branch,left(v.body,1200),rv.expressed_at FROM source_contexts c JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(c.owner_id,c.source_id,c.source_version) JOIN sources src ON(src.owner_id,src.id)=(v.owner_id,v.source_id) JOIN memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version) JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) WHERE c.owner_id=$1 AND c.conversation_key=$2 AND c.source_id!=$3 AND r.state='active' AND rv.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$5)) ORDER BY (src.external_id LIKE '%/'||$6) DESC,abs(extract(epoch from(coalesce(rv.expressed_at,rv.recorded_at)-$7))) LIMIT 6`, string(scope.OwnerID), source.Context.Conversation, string(source.Source.ID), scope.IsOwner, scope.PrincipalID, source.Context.Parent, at)
+	rows, err := s.Pool.Query(ctx, `SELECT v.source_id::text,c.role,c.branch,left(v.body,1200),rv.expressed_at FROM source_contexts c JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(c.owner_id,c.source_id,c.source_version) JOIN sources src ON(src.owner_id,src.id)=(v.owner_id,v.source_id) JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(v.owner_id,v.source_id,v.version) JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version) WHERE c.owner_id=$1 AND c.conversation_key=$2 AND c.source_id!=$3 AND r.state='active' AND rv.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$5)) ORDER BY (src.external_id LIKE '%/'||$6) DESC,abs(extract(epoch from(coalesce(rv.expressed_at,rv.recorded_at)-$7))) LIMIT 6`, string(scope.OwnerID), source.Context.Conversation, string(source.Source.ID), scope.IsOwner, scope.PrincipalID, source.Context.Parent, at)
 	if err != nil {
 		return out, err
 	}
@@ -214,7 +214,7 @@ ORDER BY created_at DESC, id DESC LIMIT 3`, owner, from, to)
 	rows, err = tx.Query(ctx, `
 SELECT left(sv.body,400),coalesce(rv.expressed_at,rv.recorded_at) AS at
 FROM sources src
-JOIN memory_records r ON (r.owner_id,r.id)=(src.owner_id,src.id)
+JOIN owner_memory_records r ON (r.owner_id,r.id)=(src.owner_id,src.id)
 JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
 JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
 WHERE src.owner_id=$1 AND src.connector IN ('capture','memory-input') AND src.id<>$4
@@ -278,7 +278,7 @@ WITH ranked AS (
  SELECT r.id, cr.subject_id, cr.value->>'subject' AS subject, left(body.text,240) AS text,
         coalesce(rv.expressed_at,rv.recorded_at) AS at, matches.token_matches
  FROM claims c
- JOIN memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.id)
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.id)
  JOIN claim_revisions cr ON (cr.owner_id,cr.claim_id,cr.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN record_search rs ON (rs.owner_id,rs.record_id,rs.record_version)=(r.owner_id,r.id,r.version)
@@ -295,7 +295,7 @@ WITH ranked AS (
 )
 SELECT ranked.text,coalesce(ranked.subject,ev.name,''),ranked.at
 FROM ranked
-LEFT JOIN memory_records er ON er.owner_id=$1 AND er.id=ranked.subject_id AND er.state='active'
+LEFT JOIN owner_memory_records er ON er.owner_id=$1 AND er.id=ranked.subject_id AND er.state='active'
 LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
 ORDER BY ranked.token_matches DESC,ranked.at DESC,ranked.id`, owner, tokens, at)
 	if err != nil {
@@ -322,7 +322,7 @@ func EntityCandidatesTx(ctx context.Context, tx pgx.Tx, owner string) ([]extract
 WITH current_claims AS MATERIALIZED (
  SELECT mr.id, mr.version, cr.subject_id
  FROM claims cl
- JOIN memory_records mr ON (mr.owner_id,mr.id)=(cl.owner_id,cl.id)
+ JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions cr ON (cr.owner_id,cr.claim_id,cr.version)=(mr.owner_id,mr.id,mr.version)
  WHERE cl.owner_id=$1 AND cl.retired='' AND mr.state='active'
 ), memberships AS (
@@ -340,7 +340,7 @@ SELECT ev.name,ev.entity_type,
           AND w.status<>'done' AND lower(btrim(w.title))=lower(btrim(ev.name)))
   OR (ev.entity_type='project' AND ev.disambiguation ? 'work_item_id')) AS core_project,
  coalesce(counts.n,0) AS mentions,er.updated_at
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
 LEFT JOIN counts ON counts.entity_id=er.id
 WHERE er.owner_id=$1 AND er.kind='entity' AND er.state='active'

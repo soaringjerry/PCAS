@@ -346,7 +346,7 @@ func TestCompareWindowAndNoModel(t *testing.T) {
  SELECT entity_id INTO grp FROM claim_mentions WHERE role='topic' LIMIT 1;
  FOR i IN 1..204 LOOP
  identifier:=gen_random_uuid();
- INSERT INTO memory_records(owner_id,id,kind,version) VALUES(o,identifier,'claim',1);
+ INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',o,identifier,'claim',1);
  INSERT INTO record_versions(owner_id,record_id,version,actor,expressed_at) VALUES(o,identifier,1,'ai','2026-09-12 10:00:00+00'::timestamptz+i*interval '1 second');
  INSERT INTO claims(owner_id,id,organized) VALUES(o,identifier,2);
  INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,nature,acquisition,confirmation,change_type,category,durable) VALUES(o,identifier,1,subject,'合成批量',to_jsonb('合成记忆'||i),'fact','direct','candidate','initial','progress',true);

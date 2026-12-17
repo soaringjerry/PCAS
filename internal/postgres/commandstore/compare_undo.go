@@ -31,7 +31,7 @@ type retirementSnapshot struct {
 func retirementSnapshotTx(ctx context.Context, tx pgx.Tx, owner memory.ID, id string) (retirementSnapshot, error) {
 	var out retirementSnapshot
 	err := tx.QueryRow(ctx, `SELECT cl.retired,coalesce(to_jsonb(cl)->>'retired_reason',''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
- FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  WHERE cl.owner_id=$1 AND cl.id=$2 AND r.state='active' FOR UPDATE OF cl,r`, string(owner), id).Scan(&out.Retired, &out.Reason, &out.By, &out.At, &out.Compared, &out.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = memory.ErrNotFound
@@ -196,7 +196,7 @@ func undoComparisonActionTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, 
 			}
 			for _, ref := range []memory.Ref{snapshot.Merged, snapshot.Kept} {
 				var v int
-				if err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(ref.ID)).Scan(&v); err != nil || v != ref.Version {
+				if err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(ref.ID)).Scan(&v); err != nil || v != ref.Version {
 					return true, workspace.ErrChangedSince
 				}
 			}

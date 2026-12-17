@@ -459,7 +459,7 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 	rows, err := kernel.QueryDocuments[struct {
 		ID      string
 		Version int
-	}](persist, tx, `SELECT jsonb_build_object('id',id,'version',version) FROM memory_records WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND state='active' ORDER BY id FOR SHARE`, string(r.OwnerID), ids)
+	}](persist, tx, `SELECT jsonb_build_object('id',id,'version',version) FROM owner_memory_records WHERE owner_id=$1 AND id=ANY($2::uuid[]) AND state='active' ORDER BY id FOR SHARE`, string(r.OwnerID), ids)
 	if err != nil {
 		return err
 	}

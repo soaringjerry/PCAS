@@ -29,6 +29,11 @@ func (a DirectCalls) Begin(ctx context.Context, r modelcall.DirectRequest) (mode
 	}
 	var err error
 	call.Reservation, err = a.Store.ReserveInvocation(ctx, r.OwnerID, r.Estimate, r.Job, r.Operation == "web_search" || r.Function == "probe", func(ctx context.Context, tx pgx.Tx, reservation string) error {
+		if r.Function == "curiosity" {
+			if err := a.Store.CheckCuriosityTx(ctx, tx, r.OwnerID, r.Estimate); err != nil {
+				return err
+			}
+		}
 		_, err := tx.Exec(ctx, `WITH t AS (SELECT clock_timestamp() AS at)
  INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,causation_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,prompt_name,instruction_hash,input_manifest,required_capabilities,actual_mode,outcome,reservation_id,accounting_state,created_at,started_at,updated_at)
  SELECT $1,$2,$3,$4,$5,1,1,$6,$7,$8,$9,$12,$13,$10,jsonb_build_array($14::text),jsonb_build_object('operation',$14::text),'started',$11,'reserved',t.at,t.at,t.at FROM t`,
@@ -81,7 +86,7 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 			if recordAttempt || usage.InputTokens+usage.OutputTokens > 0 {
 				usageID = call.Reservation
 				record := usagelog.ModelUsage{OwnerID: r.OwnerID, ID: memory.ID(call.Reservation), Purpose: r.Function, AgentID: r.Provider.ID, Model: r.Provider.Model, DurationMS: usage.DurationMS, InputTokens: usage.InputTokens, CachedInputTokens: usage.CachedInputTokens, CacheWriteTokens: usage.CacheWriteTokens, CacheSavings: usage.CacheSavings, OutputTokens: usage.OutputTokens, InputEstimated: usage.InputEstimated, OutputEstimated: usage.OutputEstimated, Cost: usage.Cost, CostEstimated: usage.CostEstimated, MemoryRefs: r.Refs}
-				if r.Operation == "web_search" && r.Function != "probe" {
+				if r.Operation == "web_search" && r.Function != "probe" && r.Function != "curiosity" {
 					record.Purpose = "web_search"
 				}
 				record.JobID = string(r.UsageJob)

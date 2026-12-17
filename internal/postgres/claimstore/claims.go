@@ -13,12 +13,17 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 type Statement = claim.Statement
 
 func CreateRecord(ctx context.Context, tx pgx.Tx, owner memory.ID, id memory.ID, kind memory.Kind, actor string) error {
-	if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,$3,1)", string(owner), string(id), string(kind)); err != nil {
+	return CreateRecordWithOrigin(ctx, tx, owner, id, kind, actor, selfmemory.OriginOwner)
+}
+
+func CreateRecordWithOrigin(ctx context.Context, tx pgx.Tx, owner, id memory.ID, kind memory.Kind, actor, origin string) error {
+	if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version,memory_origin) VALUES($1,$2,$3,1,$4)", string(owner), string(id), string(kind), origin); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "INSERT INTO record_versions(owner_id,record_id,version,actor) VALUES($1,$2,1,$3)", string(owner), string(id), actor)
@@ -58,7 +63,7 @@ func (u rememberUnit) Blocked(ctx context.Context, key [32]byte) (bool, error) {
 func (u rememberUnit) Redirected(ctx context.Context, key [32]byte) (memory.Ref, bool, error) {
 	ref := memory.Ref{Kind: memory.ClaimKind}
 	var id string
-	err := u.tx.QueryRow(ctx, "SELECT k.claim_id::text,r.version FROM claim_key_redirects k JOIN memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.claim_id) WHERE k.owner_id=$1 AND k.key_hash=$2 AND r.state='active'", u.owner(), key[:]).Scan(&id, &ref.Version)
+	err := u.tx.QueryRow(ctx, "SELECT k.claim_id::text,r.version FROM claim_key_redirects k JOIN owner_memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.claim_id) WHERE k.owner_id=$1 AND k.key_hash=$2 AND r.state='active'", u.owner(), key[:]).Scan(&id, &ref.Version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return memory.Ref{}, false, nil
 	}
@@ -70,7 +75,7 @@ func (u rememberUnit) AtQuote(ctx context.Context, source memory.Ref, quote stri
 	q := claim.Quoted{Ref: memory.Ref{Kind: memory.ClaimKind}}
 	var id string
 	err := u.tx.QueryRow(ctx, `SELECT r.id::text,r.version,rv.actor='ai' AND c.confirmation!='confirmed' FROM evidence e
-			JOIN memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.target_id)
+			JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.target_id)
 			JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
 			JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
 			JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(e.owner_id,e.source_id,e.source_version)
@@ -98,7 +103,7 @@ func (u rememberUnit) Prior(ctx context.Context, source memory.ID, key [32]byte)
 		return memory.Ref{}, false, err
 	}
 	ref := memory.Ref{ID: memory.ID(prior), Kind: memory.ClaimKind}
-	if err := u.tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2", u.owner(), prior).Scan(&ref.Version); err != nil {
+	if err := u.tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2", u.owner(), prior).Scan(&ref.Version); err != nil {
 		return memory.Ref{}, false, err
 	}
 	return ref, true, nil
@@ -140,7 +145,7 @@ func (u rememberUnit) TypedEntities(ctx context.Context, name string) ([]memory.
 	}
 	return kernel.QueryDocuments[memory.ID](ctx, u.tx, `SELECT to_jsonb(e.entity_id::text)
 		FROM entity_versions e
-		JOIN memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
+		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
 		JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(e.owner_id,e.entity_id,e.version)
 		WHERE e.owner_id=$1 AND r.state='active' AND v.state='active'
 		AND e.entity_type IN ('person','place','organization','thing','project','topic','area')
@@ -151,7 +156,7 @@ func (u rememberUnit) TypedEntities(ctx context.Context, name string) ([]memory.
 
 func (u rememberUnit) SourceEntity(ctx context.Context, name string, source memory.ID) (memory.ID, bool, error) {
 	var id string
-	err := u.tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e JOIN memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
+	err := u.tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
 		WHERE e.owner_id=$1 AND e.entity_type<>'self' AND e.name=$2 AND e.disambiguation->>'source_id'=$3 AND r.state='active' ORDER BY r.created_at LIMIT 1`, u.owner(), name, string(source)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
@@ -181,7 +186,11 @@ func (u rememberUnit) NewSourceEntity(ctx context.Context, name string, source m
 func (u rememberUnit) Create(ctx context.Context, in Statement, subject memory.ID, start, end int, key [32]byte) (memory.Ref, error) {
 	id := memory.NewID()
 	ref := memory.Ref{ID: id, Version: 1, Kind: memory.ClaimKind}
-	if err := CreateRecord(ctx, u.tx, u.scope.OwnerID, id, memory.ClaimKind, in.Actor); err != nil {
+	var origin string
+	if err := u.tx.QueryRow(ctx, "SELECT memory_origin FROM owner_sources WHERE owner_id=$1 AND id=$2", u.owner(), string(in.Source.ID)).Scan(&origin); err != nil {
+		return ref, err
+	}
+	if err := CreateRecordWithOrigin(ctx, u.tx, u.scope.OwnerID, id, memory.ClaimKind, in.Actor, origin); err != nil {
 		return ref, err
 	}
 	if _, err := u.tx.Exec(ctx, "UPDATE record_versions SET expressed_at=$3 WHERE owner_id=$1 AND record_id=$2 AND version=1", u.owner(), string(id), in.ExpressedAt); err != nil {

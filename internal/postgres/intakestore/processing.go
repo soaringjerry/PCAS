@@ -46,7 +46,9 @@ func (s *Intake) ProcessIndex(ctx context.Context, j worker.Job) error {
 			return err
 		}
 		var text string
-		err := tx.QueryRow(ctx, "SELECT body FROM memory_text WHERE owner_id=$1 AND id=$2 AND version=$3", string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&text)
+		var self bool
+		err := tx.QueryRow(ctx, `SELECT t.body,r.memory_origin='system_self' FROM memory_text t JOIN memory_records r USING(owner_id,id)
+   WHERE t.owner_id=$1 AND t.id=$2 AND t.version=$3 AND (r.memory_origin<>'system_self' OR r.state='active')`, string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&text, &self)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return kernel.Acknowledge(ctx, tx, j)
 		}
@@ -85,6 +87,9 @@ func (s *Intake) ProcessIndex(ctx context.Context, j worker.Job) error {
 					return err
 				}
 			}
+		}
+		if self {
+			return kernel.Acknowledge(ctx, tx, j)
 		}
 		if err := kernel.Enqueue(ctx, tx, j.OwnerID, j.Record.ID, j.Record.Version, "memory.summary"); err != nil {
 			return err
@@ -226,7 +231,7 @@ type (
 
 func currentExtractionSource(ctx context.Context, tx pgx.Tx, j worker.Job) (bool, error) {
 	var version int
-	err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR SHARE", string(j.OwnerID), string(j.Record.ID)).Scan(&version)
+	err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR SHARE", string(j.OwnerID), string(j.Record.ID)).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -478,7 +483,7 @@ func (u sourceUnit) SaveRelations(ctx context.Context, source memory.Ref, rels [
 		var eid, etype string
 		err := u.tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
   AND ev.entity_type IN ('area','project','organization','person','place','topic')
@@ -618,7 +623,7 @@ func ExtractionStateTx(ctx context.Context, tx pgx.Tx, j worker.Job, state strin
 	if state != "empty" {
 		if err := tx.QueryRow(ctx, `SELECT count(DISTINCT e.target_id) FROM evidence e
 			JOIN claims c ON (c.owner_id,c.id)=(e.owner_id,e.target_id)
-			JOIN memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.id)
+			JOIN owner_memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.id)
 			WHERE e.owner_id=$1 AND e.source_id=$2 AND e.source_version=$3 AND e.stance='supports' AND r.state='active'`, string(j.OwnerID), string(j.Record.ID), j.Record.Version).Scan(&items); err != nil {
 			return err
 		}

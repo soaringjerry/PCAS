@@ -176,7 +176,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// returned. Choosing a passage for every match, and joins the planner ran
 	// as a scan per row, made this take a minute or more over tens of
 	// thousands of records.
-	querySQL := `WITH ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
+	querySQL := `WITH ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
  SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,
 		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
 		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
@@ -186,7 +186,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		 +CASE WHEN $6='continue' THEN coalesce(CASE WHEN a.pinned THEN 1 ELSE exp(-0.693147*greatest(0,extract(epoch from(now()-a.last_effective_use_at)))/(a.half_life_seconds*a.stability)) END,0)*0.2 ELSE 0 END) AS score,
          coalesce(src.connector,'') AS connector,coalesce(src.external_id,'') AS external_id,
          rv.expressed_at,rv.recorded_at,t.id=ANY($8::uuid[]) AS explicit
-		 FROM memory_text t JOIN memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
+		 FROM owner_memory_text t JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
 		 LEFT JOIN applicable av ON av.claim_id=t.id
 		 CROSS JOIN LATERAL (SELECT lower(t.body) AS body OFFSET 0) lb
 		 CROSS JOIN (SELECT coalesce((SELECT array_agg('%'||replace(replace(replace(lower(token),'\','\\'),'%','\%'),'_','\_')||'%') FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS patterns) words
@@ -208,11 +208,11 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
          coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count
  FROM picked p
- JOIN LATERAL (SELECT m.body FROM memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
+ JOIN LATERAL (SELECT m.body FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
           SELECT '[片段 ' || c.ordinal::text || '；字符 ' || c.start_rune::text || '-' || c.end_rune::text || '] ' || c.body AS body,c.body AS excerpt
           FROM chunks c JOIN record_versions cv ON (cv.owner_id,cv.record_id,cv.version)=(c.owner_id,c.id,c.version)
-          JOIN memory_records cr ON (cr.owner_id,cr.id)=(c.owner_id,c.id)
+          JOIN owner_memory_records cr ON (cr.owner_id,cr.id)=(c.owner_id,c.id)
           WHERE p.kind='source' AND c.owner_id=$1 AND c.source_id=p.uid AND c.source_version=p.version
             AND cv.state='active' AND cr.state='active'
           ORDER BY
@@ -388,7 +388,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			break
 		}
 		var body string
-		err := tx.QueryRow(ctx, "SELECT body FROM memory_text WHERE owner_id=$1 AND id=$2 AND version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&body)
+		err := tx.QueryRow(ctx, "SELECT body FROM owner_memory_text WHERE owner_id=$1 AND id=$2 AND version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&body)
 		if errors.Is(err, pgx.ErrNoRows) {
 			continue
 		}
@@ -409,7 +409,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		out.Evidence = append(out.Evidence, evidence...)
 	}
-	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND EXISTS(SELECT 1 FROM memory_records r WHERE (r.owner_id,r.id)=(j.owner_id,j.record_id) AND r.kind='source')) OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
+	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j JOIN owner_memory_records pending ON (pending.owner_id,pending.id)=(j.owner_id,j.record_id) WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND pending.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) ORDER BY 1 LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
 	if err != nil {
 		return err
 	}
@@ -433,7 +433,7 @@ func EmbeddingDimensions(vector []byte) int {
 }
 func EvidenceTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ref memory.Ref) ([]memory.Evidence, error) {
 	result := []memory.Evidence{}
-	rows, err := tx.Query(ctx, `SELECT e.id::text,e.source_id::text,e.source_version,e.locator,e.acquisition,e.stance FROM evidence e JOIN memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.source_id)
+	rows, err := tx.Query(ctx, `SELECT e.id::text,e.source_id::text,e.source_version,e.locator,e.acquisition,e.stance FROM evidence e JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.source_id)
 		WHERE e.owner_id=$1 AND e.target_id=$2 AND e.target_version=$3 AND r.state='active' AND ($4 OR ($6 AND r.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.source_id AND g.principal_id=$5)) ORDER BY e.id`, string(scope.OwnerID), string(ref.ID), ref.Version, scope.IsOwner, scope.PrincipalID, scope.Team)
 	if err != nil {
 		return nil, err
@@ -471,7 +471,7 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 			if !ref.ID.Valid() || ref.Version < 0 {
 				return memory.ErrInvalid
 			}
-			rows, err := tx.Query(ctx, `SELECT r.kind,rv.version FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND rv.state='active' AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$4)) AND ($5 OR rv.version=CASE WHEN $6=0 THEN r.version ELSE $6 END) ORDER BY rv.version`, string(scope.OwnerID), string(ref.ID), scope.IsOwner, scope.PrincipalID, in.History, ref.Version)
+			rows, err := tx.Query(ctx, `SELECT r.kind,rv.version FROM owner_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id)=(r.owner_id,r.id) WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND rv.state='active' AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$4)) AND ($5 OR rv.version=CASE WHEN $6=0 THEN r.version ELSE $6 END) ORDER BY rv.version`, string(scope.OwnerID), string(ref.ID), scope.IsOwner, scope.PrincipalID, in.History, ref.Version)
 			if err != nil {
 				return err
 			}
@@ -569,7 +569,7 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	if len(ids) == 0 {
 		return selected, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM memory_records r
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM owner_memory_records r
  JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.kind='source' AND r.state='active' AND v.state='active'
  AND `+accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4"), string(scope.OwnerID), ids, principal, thingID)
@@ -657,7 +657,7 @@ JOIN LATERAL (
  SELECT owner_id,entity_id,entity_version FROM aliases
  WHERE owner_id=$1 AND lower(alias)=names.name OFFSET 0
 ) a ON true
-JOIN memory_records r ON (r.owner_id,r.id,r.version)=(a.owner_id,a.entity_id,a.entity_version)
+JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(a.owner_id,a.entity_id,a.entity_version)
 JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
 WHERE r.kind='entity' AND r.state='active' AND v.state='active'
 ORDER BY a.entity_id::text`
@@ -674,7 +674,7 @@ var teamStructuredSQL = `WITH candidates AS (
  SELECT c.claim_id,c.version,c.subject_id,c.nature,v.expressed_at,c.event_from,c.event_to
  FROM candidates hit
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=($1,hit.claim_id,hit.version)
- JOIN memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.claim_id)
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(c.owner_id,c.claim_id)
  JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(c.owner_id,c.claim_id,c.version)
  JOIN applicable_claim_versions($1,now(),now()) current ON (current.claim_id,current.version)=(c.claim_id,c.version)
  JOIN workspace_agents agent ON agent.owner_id=$1 AND agent.id=$6
@@ -692,7 +692,7 @@ var teamStructuredSQL = `WITH candidates AS (
  WHERE fits OR (cardinality($2::uuid[])>0 AND $3::timestamptz IS NOT NULL AND NOT EXISTS(SELECT 1 FROM timed WHERE fits))
 )
 SELECT claim_id::text,version,relaxed FROM chosen
-ORDER BY EXISTS(SELECT 1 FROM entity_versions self JOIN memory_records sr ON (sr.owner_id,sr.id,sr.version)=(self.owner_id,self.entity_id,self.version)
+ORDER BY EXISTS(SELECT 1 FROM entity_versions self JOIN owner_memory_records sr ON (sr.owner_id,sr.id,sr.version)=(self.owner_id,self.entity_id,self.version)
  WHERE self.owner_id=$1 AND self.entity_id=chosen.subject_id AND self.entity_type='self' AND sr.state='active') DESC,
  nature=ANY($9::text[]) DESC,expressed_at DESC NULLS LAST,claim_id,version
 LIMIT $10`

@@ -13,6 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 // The workspace part of a turn shows at most these many items and turns.
@@ -416,7 +417,10 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			c.Dependencies = append(c.Dependencies, anchor.Refs...)
 		}
 	}
-	prompt.WriteString(shown.StableText)
+	if shown.StableText != "" {
+		prompt.WriteString("\n" + selfmemory.OwnerArchiveBoxHeading + "\n")
+		prompt.WriteString(shown.StableText)
+	}
 	prompt.WriteString(RenderWorkspaceTurns(view))
 	// UUID masking can shorten the prefix. Measure the actual bytes sent.
 	prefix := HideIdentifiers(prompt.String())

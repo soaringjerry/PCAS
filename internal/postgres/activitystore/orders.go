@@ -40,10 +40,10 @@ func loadRoleOverridesTx(ctx context.Context, tx pgx.Tx, owner string) (map[stri
 func loadShopAreasByTitleTx(ctx context.Context, tx pgx.Tx, owner string) (map[string][2]string, error) {
 	out := map[string][2]string{}
 	rows, err := tx.Query(ctx, `SELECT lower(ev_proj.name), mr_area.id::text, ev_area.name
- FROM memory_records mr_proj
+ FROM owner_memory_records mr_proj
  JOIN entity_versions ev_proj ON (ev_proj.owner_id,ev_proj.entity_id,ev_proj.version)=(mr_proj.owner_id,mr_proj.id,mr_proj.version)
  JOIN entity_relations rel ON rel.owner_id=mr_proj.owner_id AND rel.from_entity_id=mr_proj.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of')
- JOIN memory_records mr_area ON (mr_area.owner_id,mr_area.id)=(rel.owner_id,rel.to_entity_id) AND mr_area.state='active'
+ JOIN owner_memory_records mr_area ON (mr_area.owner_id,mr_area.id)=(rel.owner_id,rel.to_entity_id) AND mr_area.state='active'
  JOIN entity_versions ev_area ON (ev_area.owner_id,ev_area.entity_id,ev_area.version)=(mr_area.owner_id,mr_area.id,mr_area.version) AND ev_area.entity_type='area'
  WHERE mr_proj.owner_id=$1 AND mr_proj.state='active' AND ev_proj.entity_type='project'`, owner)
 	if err != nil {
@@ -449,7 +449,7 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
 		var place string
 		if tx.QueryRow(ctx, `SELECT coalesce(ev.name, s.payload->>'placeName', s.payload->>'label', '')
  FROM memory_signals s
- LEFT JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
+ LEFT JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.place_id) AND mr.state='active'
  LEFT JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(mr.owner_id,mr.id,mr.version)
  WHERE s.owner_id=$1 AND s.kind='location' AND s.occurred_at >= now() - interval '24 hours'
  ORDER BY s.occurred_at DESC, s.id DESC LIMIT 1`, owner).Scan(&place) == nil {
@@ -547,7 +547,7 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
 		var srcAt *time.Time
 		if err := tx.QueryRow(ctx, `SELECT s.id::text, coalesce(sv.title,''), coalesce(sv.body,''), coalesce(s.connector,''), rv.expressed_at
  FROM sources s
- JOIN memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.id) AND mr.state='active'
+ JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(s.owner_id,s.id) AND mr.state='active'
  JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(mr.owner_id,mr.id,mr.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(mr.owner_id,mr.id,mr.version)
  WHERE s.owner_id=$1 AND (
@@ -570,11 +570,11 @@ func (s *Activity) ItemDossierData(ctx context.Context, scope memory.Scope, item
 		scopeProjID := shopID
 		if scopeProjID != "" {
 			entRows, err := tx.Query(ctx, `SELECT DISTINCT ev.entity_type, ev.name
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id) AND cl.retired=''
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN claim_mentions cm ON (cm.owner_id,cm.claim_id,cm.claim_version)=(c.owner_id,c.claim_id,c.version)
- JOIN memory_records er ON (er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
+ JOIN owner_memory_records er ON (er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
  JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
  WHERE r.owner_id=$1 AND r.state='active' AND c.scope->>'project_id'=$2 AND ev.entity_type IN ('person','place')
  LIMIT 24`, owner, scopeProjID)

@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MapPin, Sparkles } from 'lucide-react'
 import { NowSheet } from '../components/NowPanel'
+import { SelfHomeStrip } from '../components/SelfHomeStrip'
 import { Secretary } from '../components/Secretary'
 import { TeamActivity } from '../components/TeamActivity'
 import { TimezoneHint } from '../components/TimezoneHint'
 import { dailyFocusItems, leadOf, todayColumn, type DateRow, type TodayColumn } from '../domain/hall'
-import type { RoleBadgeData } from '../domain/team'
+import { companionBadge } from '../domain/team'
 import { isOpenTask } from '../domain/things'
 import { clockTime } from '../domain/time'
 import type { Task } from '../domain/types'
@@ -185,14 +186,6 @@ function Desk({
 
   const lead = leadOf(full)
   const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])
-  const frontDoorSpeaker: RoleBadgeData | undefined = roster?.frontDoor
-    ? {
-        key: roster.frontDoor.key,
-        name: roster.frontDoor.name,
-        title: roster.frontDoor.title,
-        color: roster.frontDoor.badgeColor,
-      }
-    : undefined
 
   return (
     <section className="hall-hero" aria-label="今日开工台">
@@ -286,8 +279,9 @@ function Desk({
         </div>
 
         <ProactiveLine />
+        <SelfHomeStrip />
 
-        <Secretary variant={compact ? 'latest' : undefined} speaker={frontDoorSpeaker} />
+        <Secretary variant={compact ? 'latest' : undefined} speaker={companionBadge(roster)} />
 
         <div className="hall-starters" role="group" aria-label="快捷开场">
           <span className="hall-starters-hint">

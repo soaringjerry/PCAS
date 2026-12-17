@@ -66,7 +66,7 @@ func b3Entity(t *testing.T, s *Store, scope memory.Scope, kind, name string, ali
 		sql  string
 		args []any
 	}{
-		{`INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'entity',1)`, []any{scope.OwnerID, id}},
+		{`INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,'entity',1)`, []any{scope.OwnerID, id}},
 		{`INSERT INTO record_versions(owner_id,record_id,version) VALUES($1,$2,1)`, []any{scope.OwnerID, id}},
 		{`INSERT INTO entities(owner_id,id) VALUES($1,$2)`, []any{scope.OwnerID, id}},
 		{`INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES($1,$2,1,$3,$4)`, []any{scope.OwnerID, id, kind, name}},
@@ -132,7 +132,7 @@ func b3Claim(t *testing.T, s *Store, scope memory.Scope, spec b3ClaimSpec) memor
 			t.Fatal("insert b3 claim fixture:", err)
 		}
 	}
-	exec(`INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'claim',1)`, scope.OwnerID, id)
+	exec(`INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,'claim',1)`, scope.OwnerID, id)
 	exec(`INSERT INTO record_versions(owner_id,record_id,version,expressed_at) VALUES($1,$2,1,$3)`, scope.OwnerID, id, spec.Said)
 	exec(`INSERT INTO claims(owner_id,id) VALUES($1,$2)`, scope.OwnerID, id)
 	exec(`INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type,event_from,event_to,event_precision) VALUES($1,$2,1,$3,'验收事项',$4::jsonb,$5::jsonb,$6,$7,'adopted','initial',$8,$9,$10)`, scope.OwnerID, id, spec.Subject, string(kernel.JSON(spec.Text)), string(kernel.JSON(claimScope)), spec.Nature, spec.Acquisition, spec.EventFrom, spec.EventTo, precision)

@@ -49,7 +49,7 @@ type dateTidySame = datereview.Same
 // example, multiple renewal lines extracted from the same billing notice).
 const dateTidyOpen = `SELECT d.claim_id::text,d.claim_version,d.kind,d.at,coalesce(d.schedule_rule->>'clock',''),
  EXISTS(SELECT 1 FROM deadlines d2
-  JOIN memory_records r2 ON(r2.owner_id,r2.id,r2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
+  JOIN owner_memory_records r2 ON(r2.owner_id,r2.id,r2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
   JOIN claim_revisions c2 ON(c2.owner_id,c2.claim_id,c2.version)=(d2.owner_id,d2.claim_id,d2.claim_version)
   JOIN claims cl2 ON(cl2.owner_id,cl2.id)=(d2.owner_id,d2.claim_id)
   WHERE d2.owner_id=d.owner_id AND d2.claim_id<>d.claim_id AND r2.state='active' AND cl2.retired=''
@@ -81,7 +81,7 @@ const dateTidyOpen = `SELECT d.claim_id::text,d.claim_version,d.kind,d.at,coales
  d.title,coalesce(to_char(d.at AT TIME ZONE $2,'YYYY-MM-DD HH24:MI'),''),d.recurrence,d.time_note,d.original_text,
  c.value #>> '{}',coalesce(to_char(rv.expressed_at AT TIME ZONE $2,'YYYY-MM-DD'),''),coalesce(c.acquisition,'')
  FROM deadlines d
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(d.owner_id,d.claim_id)
  LEFT JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(d.owner_id,d.claim_id,d.claim_version)
@@ -178,7 +178,7 @@ func dateTidyInputTx(ctx context.Context, tx pgx.Tx, j worker.Job, class string,
  )
  SELECT jsonb_build_object('title',d.title,'at',coalesce(to_char(d.at AT TIME ZONE $4,'YYYY-MM-DD HH24:MI'),''),'saidOn',coalesce(to_char(rv.expressed_at AT TIME ZONE $4,'YYYY-MM-DD'),''),'originalText',left(d.original_text,$5))
  FROM deadlines d
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(d.owner_id,d.claim_id)
  LEFT JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(d.owner_id,d.claim_id,d.claim_version)

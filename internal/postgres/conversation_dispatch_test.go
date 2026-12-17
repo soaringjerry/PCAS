@@ -217,7 +217,7 @@ func TestConversationDispatchLargeQueueUsesBoundedIndexPage(t *testing.T) {
 	}
 	// Populate a realistic reference-only queue, without importing or exposing
 	// user content. The ready conversation must outrank 40,000 old index jobs.
-	b2Exec(t, s, `WITH inserted AS (INSERT INTO memory_records(owner_id,id,kind,version) SELECT $1,gen_random_uuid(),'source',1 FROM generate_series(1,40000) RETURNING id)
+	b2Exec(t, s, `WITH inserted AS (INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) SELECT 'owner',$1,gen_random_uuid(),'source',1 FROM generate_series(1,40000) RETURNING id)
  INSERT INTO record_versions(owner_id,record_id,version) SELECT $1,id,1 FROM inserted`, string(scope.OwnerID))
 	b2Exec(t, s, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage,priority,available_at,created_at)
  SELECT gen_random_uuid(),owner_id,id,1,'source.tokenize',20,now()-interval '2 hours',now()-interval '2 hours'

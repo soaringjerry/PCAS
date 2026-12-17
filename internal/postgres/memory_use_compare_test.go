@@ -75,7 +75,7 @@ func TestB4ComparedRetirementAcrossSecretaryAndDeputy(t *testing.T) {
 					return
 				}
 				if strings.Contains(sys, "这是自查") || strings.Contains(prompt, "这是自查") {
-					if strings.Contains(sys, "秘书") {
+					if strings.Contains(sys, "唯一前台声音") || strings.Contains(sys, "秘书") {
 						secretaryModelReply(w, `{"reply":"虚构当前回答","actions":[]}`)
 					} else {
 						secretaryModelReply(w, "虚构当前方案")
@@ -85,7 +85,7 @@ func TestB4ComparedRetirementAcrossSecretaryAndDeputy(t *testing.T) {
 				if !strings.Contains(prompt, "trust="+keeper.Trust) {
 					t.Error("answer lost batch-2 trust")
 				}
-				if strings.Contains(sys, "秘书") {
+				if strings.Contains(sys, "唯一前台声音") || strings.Contains(sys, "秘书") {
 					secretaryModelReply(w, `{"reply":"虚构当前回答","actions":[]}`)
 				} else {
 					secretaryModelReply(w, "虚构当前方案")

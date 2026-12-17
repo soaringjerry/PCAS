@@ -24,10 +24,10 @@ func (s *Server) versionRoutes(mux *http.ServeMux) {
 			if k == "" && id == "" {
 				k, id = v.ObjectKind(r.URL.Query().Get("kind")), r.URL.Query().Get("id")
 			}
-			if k == v.GlobalHandover && id == "self" {
+			if (k == v.GlobalHandover || k == v.SelfState) && id == "self" {
 				id = string(scope.OwnerID)
 			}
-			if k != "" && !k.Valid() || id != "" && !memory.ID(id).Valid() || k == v.GlobalHandover && id != "" && id != string(scope.OwnerID) {
+			if k != "" && !k.Valid() || id != "" && !memory.ID(id).Valid() || (k == v.GlobalHandover || k == v.SelfState) && id != "" && id != string(scope.OwnerID) {
 				s.fail(w, memory.ErrInvalid)
 				return
 			}

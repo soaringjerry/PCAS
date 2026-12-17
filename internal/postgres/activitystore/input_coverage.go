@@ -19,7 +19,7 @@ const inputCoverageSQL = `WITH active_sources AS (
    (sv.blob_key IS NOT NULL AND sv.blob_key <> '') AS has_attachment,
    sv.attachment_redacted
  FROM sources s
- JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) AND r.state = 'active'
+ JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) AND r.state = 'active'
  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version) AND rv.state = 'active'
  JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (r.owner_id, r.id, r.version)
  WHERE s.owner_id = $1

@@ -34,7 +34,7 @@ func main(){
  records:=[]struct{ID,Kind string}{{f.Place,"entity"},{f.Wang,"entity"},{f.Source,"source"},{f.Chunk,"chunk"},{f.Claim,"claim"}}
  if existing==""{records=append(records,struct{ID,Kind string}{f.Self,"entity"})}
  for _,r:=range records{
- x("INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,$3,1)",f.Owner,r.ID,r.Kind)
+ x("INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,$3,1)",f.Owner,r.ID,r.Kind)
  x("INSERT INTO record_versions(owner_id,record_id,version,expressed_at) VALUES($1,$2,1,$3::timestamptz)",f.Owner,r.ID,f.Said)
  }
  entities:=[]struct{ID,Kind,Name string}{{f.Place,"place","成都"},{f.Wang,"person","老王"}}

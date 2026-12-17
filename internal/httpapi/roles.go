@@ -20,6 +20,18 @@ type situationStore interface {
 	UpsertOwnerSituation(context.Context, memory.Scope, roles.SituationPin) error
 }
 
+func (s *Server) roleRoster(ctx context.Context, scope memory.Scope, store roleRosterStore) (roles.RosterResponse, error) {
+	overrides, shops, areas, stats, err := store.RoleRosterData(ctx, scope)
+	if err != nil {
+		return roles.RosterResponse{}, err
+	}
+	pack, keys, err := s.activeSkin(ctx, scope)
+	if err != nil {
+		return roles.RosterResponse{}, err
+	}
+	return roles.BuildRosterWithSkin(pack, keys, overrides, shops, areas, stats), nil
+}
+
 func (s *Server) roleAndSituationRoutes(mux *http.ServeMux) {
 	if store, ok := s.options.Workspace.(roleRosterStore); ok {
 		mux.HandleFunc("GET /v1/workspace/roles", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
@@ -27,12 +39,12 @@ func (s *Server) roleAndSituationRoutes(mux *http.ServeMux) {
 				s.fail(w, memory.ErrForbidden)
 				return
 			}
-			overrides, shops, areas, stats, err := store.RoleRosterData(r.Context(), scope)
+			roster, err := s.roleRoster(r.Context(), scope, store)
 			if err != nil {
 				s.fail(w, err)
 				return
 			}
-			writeJSON(w, http.StatusOK, roles.BuildRoster(overrides, shops, areas, stats))
+			writeJSON(w, http.StatusOK, roster)
 		}))
 
 		mux.HandleFunc("GET /v1/workspace/roles/{key}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
@@ -45,12 +57,12 @@ func (s *Server) roleAndSituationRoutes(mux *http.ServeMux) {
 				s.fail(w, memory.ErrInvalid)
 				return
 			}
-			overrides, shops, areas, stats, err := store.RoleRosterData(r.Context(), scope)
+			roster, err := s.roleRoster(r.Context(), scope, store)
 			if err != nil {
 				s.fail(w, err)
 				return
 			}
-			roster := roles.BuildRoster(overrides, shops, areas, stats)
+
 			for _, p := range roster.Core {
 				if p.Key == key {
 					writeJSON(w, http.StatusOK, p)
@@ -91,12 +103,12 @@ func (s *Server) roleAndSituationRoutes(mux *http.ServeMux) {
 				s.fail(w, err)
 				return
 			}
-			overrides, shops, areas, stats, err := store.RoleRosterData(r.Context(), scope)
+			roster, err := s.roleRoster(r.Context(), scope, store)
 			if err != nil {
 				s.fail(w, err)
 				return
 			}
-			roster := roles.BuildRoster(overrides, shops, areas, stats)
+
 			for _, p := range append(append(roster.Core, roster.Shopkeepers...), roster.Areas...) {
 				if p.Key == key {
 					writeJSON(w, http.StatusOK, p)

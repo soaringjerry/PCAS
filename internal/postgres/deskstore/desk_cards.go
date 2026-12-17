@@ -62,7 +62,7 @@ SELECT jsonb_build_object(
    'eventFrom',c.event_from,'eventTo',c.event_to,
    'eventPrecision',CASE WHEN c.event_from IS NULL AND c.event_to IS NULL THEN '' ELSE c.event_precision END,
    'mentions',coalesce((SELECT jsonb_agg(jsonb_build_object('entityId',m.entity_id,'name',v.name,'role',m.role) ORDER BY m.role,v.name,m.entity_id)
-     FROM claim_mentions m JOIN memory_records r ON r.owner_id=m.owner_id AND r.id=m.entity_id AND r.state='active'
+     FROM claim_mentions m JOIN owner_memory_records r ON r.owner_id=m.owner_id AND r.id=m.entity_id AND r.state='active'
      JOIN entity_versions v ON (v.owner_id,v.entity_id,v.version)=(r.owner_id,r.id,r.version)
      WHERE (m.owner_id,m.claim_id,m.claim_version)=(c.owner_id,c.claim_id,c.version)),'[]'::jsonb)),
  'source',coalesce((SELECT jsonb_build_object('sourceId',v.source_id,'version',v.version,'label',v.title,

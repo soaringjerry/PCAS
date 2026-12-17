@@ -4,6 +4,8 @@ import (
 	"container/heap"
 	"math"
 	"sort"
+
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 type pathPQItem struct {
@@ -29,7 +31,7 @@ func (p *pathPQ) Pop() any {
 // FindShortestPath runs weighted Dijkstra (bounded by maxHops) between fromKey and toKey,
 // using -log(confidence) edge weights plus hub-degree discounting so explicit semantic chains
 // beat noisy generic mega-hub shortcuts.
-func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int) (nodePath []string, edgePath []TopologyEdge, found bool) {
+func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int, nodes ...TopologyNode) (nodePath []string, edgePath []TopologyEdge, found bool) {
 	if fromKey == "" || toKey == "" || fromKey == toKey {
 		return nil, nil, false
 	}
@@ -38,7 +40,16 @@ func FindShortestPath(edges []TopologyEdge, fromKey, toKey string, maxHops int) 
 	}
 	adj := map[string][]TopologyEdge{}
 	deg := map[string]int{}
+	blocked := make(map[string]bool)
+	for _, n := range nodes {
+		if n.Origin == selfmemory.OriginSystemSelf {
+			blocked[n.Key] = true
+		}
+	}
 	for _, e := range edges {
+		if e.Origin == selfmemory.OriginSystemSelf || blocked[e.Source] || blocked[e.Target] {
+			continue
+		}
 		adj[e.Source] = append(adj[e.Source], e)
 		adj[e.Target] = append(adj[e.Target], e)
 		deg[e.Source]++
@@ -187,6 +198,10 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 	}
 
 	pickedKeys[centerKey] = true
+	if nodesByKey[centerKey].Origin == selfmemory.OriginSystemSelf {
+		return pickedKeys, nil
+	}
+	terminal := map[string]bool{}
 	frontier := []string{centerKey}
 	for h := 0; h < hops && len(pickedKeys) < maxNodes && len(frontier) > 0; h++ {
 		var nextFrontier []string
@@ -208,10 +223,20 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 				if _, exists := nodesByKey[nb]; !exists {
 					continue
 				}
+				leaf := e.Origin == selfmemory.OriginSystemSelf || nodesByKey[nb].Origin == selfmemory.OriginSystemSelf
+				if leaf && h > 0 {
+					continue
+				}
 				if !pickedKeys[nb] {
 					pickedKeys[nb] = true
-					nextFrontier = append(nextFrontier, nb)
+					terminal[nb] = leaf
 					added++
+				} else if leaf || !terminal[nb] || h > 0 {
+					continue
+				}
+				if !leaf {
+					delete(terminal, nb)
+					nextFrontier = append(nextFrontier, nb)
 				}
 			}
 		}
@@ -221,6 +246,9 @@ func ExtractSubgraph(nodesByKey map[string]TopologyNode, allEdges []TopologyEdge
 	// Collect induced edges among pickedKeys (preserving all explicit edges + balanced co-occurrence edges).
 	var explicit, co []TopologyEdge
 	for _, e := range allEdges {
+		if e.Source != centerKey && e.Target != centerKey && (terminal[e.Source] || terminal[e.Target] || e.Origin == selfmemory.OriginSystemSelf) {
+			continue
+		}
 		if !pickedKeys[e.Source] || !pickedKeys[e.Target] {
 			continue
 		}

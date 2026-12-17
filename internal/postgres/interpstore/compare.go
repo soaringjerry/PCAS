@@ -35,7 +35,7 @@ type CompareMemory struct {
 // can participate through its subject or a mention; self categories are only
 // about the owner, not an arbitrary third person's preference.
 var compareCurrent = ` FROM claims cl
- JOIN memory_records r ON (r.owner_id,r.id)=(cl.owner_id,cl.id)
+ JOIN owner_memory_records r ON (r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE r.state='active' AND rv.state='active' AND cl.retired='' AND cl.organized >= ` + kernel.OrganizeComparisonReadySQL("c.category", "$1") + `
@@ -358,11 +358,11 @@ func (s *Interp) WriteComparisonTx(ctx context.Context, tx pgx.Tx, owner memory.
 			var err error
 			if hasReasonCol {
 				err = tx.QueryRow(ctx, `SELECT cl.retired,coalesce(cl.retired_reason,''),cl.retired_by::text,cl.retired_at,cl.compared,r.version
- FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  WHERE cl.owner_id=$1 AND cl.id=$2`, string(owner), id).Scan(&snap.Retired, &snap.Reason, &snap.By, &snap.At, &snap.Compared, &snap.Version)
 			} else {
 				err = tx.QueryRow(ctx, `SELECT cl.retired,cl.retired_by::text,cl.retired_at,cl.compared,r.version
- FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  WHERE cl.owner_id=$1 AND cl.id=$2`, string(owner), id).Scan(&snap.Retired, &snap.By, &snap.At, &snap.Compared, &snap.Version)
 			}
 			return snap, err

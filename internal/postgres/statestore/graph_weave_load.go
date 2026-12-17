@@ -53,7 +53,7 @@ func (s *State) PrepareWeaveCluster(ctx context.Context, owner memory.ID, focusK
 		entities := map[string]*entRow{}
 		eRows, err := tx.Query(ctx, `
 SELECT er.id::text, ev.entity_type, ev.name,
-  coalesce((SELECT p.name FROM entity_relations rel JOIN memory_records pr ON (pr.owner_id, pr.id) = (rel.owner_id, rel.to_entity_id) AND pr.state = 'active' JOIN entity_versions p ON (p.owner_id, p.entity_id, p.version) = (pr.owner_id, pr.id, pr.version) WHERE rel.owner_id = er.owner_id AND rel.from_entity_id = er.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of') LIMIT 1), ''),
+  coalesce((SELECT p.name FROM entity_relations rel JOIN owner_memory_records pr ON (pr.owner_id, pr.id) = (rel.owner_id, rel.to_entity_id) AND pr.state = 'active' JOIN entity_versions p ON (p.owner_id, p.entity_id, p.version) = (pr.owner_id, pr.id, pr.version) WHERE rel.owner_id = er.owner_id AND rel.from_entity_id = er.id AND rel.undone_at IS NULL AND rel.relation_type IN ('belongs_to','part_of') LIMIT 1), ''),
   coalesce((SELECT jsonb_agg(a.alias) FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND a.entity_version = er.version), '[]'::jsonb),
   coalesce((
     SELECT jsonb_agg(es.selector_kind || ':' || es.selector_value)
@@ -65,7 +65,7 @@ SELECT er.id::text, ev.entity_type, ev.name,
   coalesce(ws.rule_version, 0),
   coalesce(ws.input_hash, ''),
   ws.woven_at
-FROM memory_records er
+FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 LEFT JOIN graph_weaver_state ws ON (ws.owner_id, ws.entity_id) = (er.owner_id, er.id)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
@@ -111,7 +111,7 @@ WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id,
     coalesce(c.value #>> '{}', '') AS text, coalesce(rv.expressed_at, r.updated_at) AS ts
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)

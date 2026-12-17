@@ -47,14 +47,14 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	}
 	parentVisible := `(coalesce(c.role,'')<>'assistant' OR coalesce(c.parent_key,'')='' OR EXISTS(
   SELECT 1 FROM source_contexts parent JOIN sources parent_s ON(parent_s.owner_id,parent_s.id)=(parent.owner_id,parent.source_id)
-  JOIN memory_records parent_r ON(parent_r.owner_id,parent_r.id,parent_r.version)=(parent.owner_id,parent.source_id,parent.source_version)
+  JOIN owner_memory_records parent_r ON(parent_r.owner_id,parent_r.id,parent_r.version)=(parent.owner_id,parent.source_id,parent.source_version)
   JOIN record_versions parent_v ON(parent_v.owner_id,parent_v.record_id,parent_v.version)=(parent_r.owner_id,parent_r.id,parent_r.version)
   WHERE parent.owner_id=$1 AND parent.conversation_key=c.conversation_key AND parent.branch=c.branch
   AND right(parent_s.external_id,length(c.parent_key)+1)='/'||c.parent_key AND parent_r.state='active' AND parent_v.state='active'
   AND ` + accessstore.TeamSourceVisibleSQL("$1", "parent_r.id", "$4", "$5") + `))`
 	permitted := "($4::text='' OR ((" + accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5") + ") AND " + parentVisible + "))"
 	columns := `r.id::text,rv.version,v.body,coalesce(c.role,''),rv.expressed_at,rv.recorded_at,v.title,coalesce(c.conversation_key,''),coalesce(c.branch,''),s.external_id,` + permitted + `,r.version`
-	from := ` FROM memory_records r JOIN sources s ON(s.owner_id,s.id)=(r.owner_id,r.id)
+	from := ` FROM owner_memory_records r JOIN sources s ON(s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON(v.owner_id,v.source_id)=(r.owner_id,r.id)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
  LEFT JOIN source_contexts c ON(c.owner_id,c.source_id,c.source_version)=(v.owner_id,v.source_id,v.version)
@@ -92,7 +92,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
  FROM source_contexts child JOIN source_contexts parent
  ON parent.owner_id=child.owner_id AND parent.conversation_key=child.conversation_key AND parent.branch=child.branch
  JOIN sources parent_s ON(parent_s.owner_id,parent_s.id)=(parent.owner_id,parent.source_id)
- JOIN memory_records parent_r ON(parent_r.owner_id,parent_r.id,parent_r.version)=(parent.owner_id,parent.source_id,parent.source_version)
+ JOIN owner_memory_records parent_r ON(parent_r.owner_id,parent_r.id,parent_r.version)=(parent.owner_id,parent.source_id,parent.source_version)
  WHERE child.owner_id=$1 AND child.source_id=ANY($2::uuid[]) AND child.role='assistant' AND child.parent_key<>''
  AND right(parent_s.external_id,length(child.parent_key)+1)='/'||child.parent_key
  AND parent_r.state='active' ORDER BY parent_r.id::text,parent_r.version`, string(scope.OwnerID), ids)
@@ -264,7 +264,7 @@ func (e evidenceSource) Anchor(ctx context.Context, ref memory.Ref) (contextbuil
 		}
 	} else {
 		err := e.tx.QueryRow(ctx, `SELECT e.source_id::text,e.source_version,coalesce((e.locator->>'start_rune')::int,0),coalesce((e.locator->>'end_rune')::int,0)
-   FROM evidence e JOIN memory_records r ON(r.owner_id,r.id,r.version)=(e.owner_id,e.source_id,e.source_version)
+   FROM evidence e JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(e.owner_id,e.source_id,e.source_version)
    JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
    JOIN source_contexts c ON(c.owner_id,c.source_id,c.source_version)=(r.owner_id,r.id,r.version)
    WHERE e.owner_id=$1 AND e.target_id=$2 AND e.target_version=$3 AND r.state='active' AND rv.state='active' AND c.conversation_key<>'' AND c.branch<>'historical'

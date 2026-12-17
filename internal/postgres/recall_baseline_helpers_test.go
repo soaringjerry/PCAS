@@ -28,7 +28,7 @@ func b3BaselineData(t *testing.T, s *Store, scope memory.Scope) {
 		}
 	}
 	for n, kind := range map[int]string{1: "entity", 2: "entity", 10: "source", 11: "chunk", 20: "claim", 21: "claim", 22: "claim"} {
-		exec(`INSERT INTO memory_records(owner_id,id,kind,version,created_at,updated_at) VALUES($1,$2,$3,1,'2025-08-01T00:00:00Z','2025-08-01T00:00:00Z')`, scope.OwnerID, b3FixedID(n), kind)
+		exec(`INSERT INTO memory_records(memory_origin,owner_id,id,kind,version,created_at,updated_at) VALUES('owner',$1,$2,$3,1,'2025-08-01T00:00:00Z','2025-08-01T00:00:00Z')`, scope.OwnerID, b3FixedID(n), kind)
 		exec(`INSERT INTO record_versions(owner_id,record_id,version,recorded_at) VALUES($1,$2,1,'2025-08-01T00:00:00Z')`, scope.OwnerID, b3FixedID(n))
 		for _, principal := range []string{"model", "manual", "baseline-external"} {
 			exec(`INSERT INTO record_grants(owner_id,record_id,principal_id) VALUES($1,$2,$3)`, scope.OwnerID, b3FixedID(n), principal)

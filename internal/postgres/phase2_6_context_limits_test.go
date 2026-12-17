@@ -37,7 +37,7 @@ func TestPhase26G1C6SecretaryContextAndActionOverflowRemainVisible(t *testing.T)
 	}
 	m.mu.Lock()
 	m.Reply = func(c phase26Call) string {
-		if !strings.Contains(c.System, "你是用户的前台秘书") {
+		if !strings.Contains(c.System, "唯一前台声音") {
 			return m.goldReply(c)
 		}
 		actions := []any{}
@@ -55,7 +55,7 @@ func TestPhase26G1C6SecretaryContextAndActionOverflowRemainVisible(t *testing.T)
 	}
 	var prompt string
 	for _, call := range m.calls("secretary") {
-		if strings.Contains(call.System, "你是用户的前台秘书") {
+		if strings.Contains(call.System, "唯一前台声音") {
 			prompt = call.Prompt
 		}
 	}

@@ -11,7 +11,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
+func storeBeforeMigration(t *testing.T, until string) *Store {
+	t.Helper()
 	s, ctx := b1EmptyStore(t), t.Context()
 	if _, err := s.Pool.Exec(ctx, "CREATE TABLE schema_migrations(name text PRIMARY KEY,checksum text NOT NULL,applied_at timestamptz NOT NULL DEFAULT now())"); err != nil {
 		t.Fatal(err)
@@ -21,7 +22,7 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, file := range files {
-		if file.Name() >= "080" {
+		if file.Name() >= until {
 			break
 		}
 		body, err := migrations.ReadFile("migrations/" + file.Name())
@@ -35,10 +36,16 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	return s
+}
+
+func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
+	s, ctx := storeBeforeMigration(t, "080"), t.Context()
+	finish := legacyMemoryFixture(t, s)
 	scope := memory.Scope{OwnerID: memory.NewID(), PrincipalID: "synthetic", IsOwner: true}
 	project := workspace.NewItem("project", "Example")
 	project.Version = 7
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		if err := s.EnsureOwner(ctx, tx, scope); err != nil {
 			return err
 		}
@@ -49,7 +56,7 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
 		for _, statement := range []string{
 			"INSERT INTO handovers(owner_id,body,rule) VALUES(@owner,'global',1)",
 			"INSERT INTO project_handovers(owner_id,project_id,body,written_at,input_events,input_hash) VALUES(@owner,@project,'{}',now(),0,'example')",
-			"INSERT INTO memory_records(owner_id,id,kind,version) VALUES(@owner,@entity,'entity',2),(@owner,@claim,'claim',2)",
+			"INSERT INTO memory_records(owner_id,id,kind,version,memory_origin) VALUES(@owner,@entity,'entity',2,'owner'),(@owner,@claim,'claim',2,'owner')",
 			"INSERT INTO record_versions(owner_id,record_id,version) VALUES(@owner,@entity,1),(@owner,@entity,2),(@owner,@claim,1),(@owner,@claim,2)",
 			"INSERT INTO entities(owner_id,id) VALUES(@owner,@entity)",
 			"INSERT INTO entity_versions(owner_id,entity_id,version,entity_type,name) VALUES(@owner,@entity,1,'topic','older'),(@owner,@entity,2,'topic','current')",
@@ -67,6 +74,7 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	finish()
 	for range 2 {
 		if err := s.Migrate(ctx); err != nil {
 			t.Fatal(err)
@@ -83,5 +91,30 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
  FROM object_versions WHERE owner_id=$1`, string(scope.OwnerID), project.ID).Scan(&count, &kinds)
 	if err != nil || count != 5 || kinds != 5 {
 		t.Fatal(count, kinds, err)
+	}
+}
+
+// Older upgrade tests populate isolated schemas with current writers. Expose
+// their write columns only during setup and remove them before taking the
+// pre-upgrade snapshot. No schema compatibility path runs in production.
+func legacyMemoryFixture(t *testing.T, s *Store) func() {
+	t.Helper()
+	if _, err := s.Pool.Exec(t.Context(), `
+ ALTER TABLE memory_records ADD COLUMN memory_origin text;
+ CREATE VIEW owner_memory_records AS SELECT * FROM memory_records;
+ CREATE VIEW self_memory_records AS SELECT * FROM memory_records WHERE false;
+ CREATE VIEW owner_memory_text AS SELECT * FROM memory_text;
+ CREATE VIEW owner_sources AS SELECT s.*,r.memory_origin,r.version,r.state FROM sources s JOIN memory_records r USING(owner_id,id);
+ CREATE VIEW owner_claim_revisions AS SELECT * FROM claim_revisions;
+ CREATE VIEW owner_claims AS SELECT * FROM claims;`); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		if _, err := s.Pool.Exec(t.Context(), `
+  DROP VIEW owner_sources,owner_memory_text,self_memory_records,owner_memory_records,owner_claims,owner_claim_revisions;
+  ALTER TABLE memory_records DROP COLUMN memory_origin;`); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

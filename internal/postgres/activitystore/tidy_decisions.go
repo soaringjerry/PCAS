@@ -38,7 +38,7 @@ const tidyDecisionsSQL = `WITH counts AS (
    coalesce(left(c.value #>> '{}', 180), '') AS claim_text
  FROM date_tidy_checks d
  LEFT JOIN action_log a ON (a.owner_id, a.id) = (d.owner_id, d.action_id)
- LEFT JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (d.owner_id, d.claim_id, d.claim_version)
+ LEFT JOIN owner_claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (d.owner_id, d.claim_id, d.claim_version)
  WHERE d.owner_id = $1
    AND ($2 = '' OR d.decision = $2)
  ORDER BY d.created_at DESC, d.claim_id DESC, d.claim_version DESC, d.class DESC

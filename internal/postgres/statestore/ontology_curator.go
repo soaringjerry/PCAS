@@ -248,7 +248,7 @@ SELECT er.id::text, er.version, ev.entity_type, ev.name,
   ARRAY(SELECT s.selector_value FROM entity_selectors s
         WHERE (s.owner_id,s.entity_id)=(er.owner_id,er.id) AND ev.entity_type='unknown'
           AND s.selector_kind IN ('email_address','email_domain','url_host'))
-FROM memory_records er
+FROM owner_memory_records er
 JOIN record_versions erver ON (erver.owner_id,erver.record_id,erver.version)=(er.owner_id,er.id,er.version) AND erver.state='active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
@@ -301,7 +301,7 @@ WHERE owner_id = $1 AND undone_at IS NULL AND relation_type IN ('belongs_to', 'p
 	cRows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id, coalesce(c.value #>> '{}', '') AS text
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -365,9 +365,9 @@ FROM (
  (SELECT * FROM entity_curation_proposals WHERE owner_id=$1 AND state='applied'
   ORDER BY applied_at DESC LIMIT 1024)
 ) p
-LEFT JOIN memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_entity_id)
+LEFT JOIN owner_memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_entity_id)
 LEFT JOIN entity_versions sev ON (sev.owner_id, sev.entity_id, sev.version) = (sr.owner_id, sr.id, sr.version)
-LEFT JOIN memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
+LEFT JOIN owner_memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
 LEFT JOIN entity_versions tev ON (tev.owner_id, tev.entity_id, tev.version) = (tr.owner_id, tr.id, tr.version)
 ORDER BY
   CASE p.state WHEN 'pending' THEN 0 ELSE 1 END,

@@ -20,6 +20,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
+	"github.com/soaringjerry/PCAS/internal/workspace/curiosity"
+	"github.com/soaringjerry/PCAS/internal/workspace/dream"
 	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
@@ -324,6 +326,8 @@ func TestEachLimitedStageKeepsItsContractCeiling(t *testing.T) {
 		graphintel.WeaveStage:                  graphintel.WeaveHourlyCalls,
 		graphintel.DetectiveStage:              graphintel.DetectiveHourlyCalls,
 		butler.Stage:                           10,
+		dream.Stage:                            2,
+		curiosity.Stage:                        4,
 		persona.Stage:                          persona.HourlyCalls,
 	}
 	if !reflect.DeepEqual(stagelimits.Hourly(), expected) {

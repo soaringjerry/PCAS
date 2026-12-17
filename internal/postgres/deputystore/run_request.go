@@ -139,6 +139,6 @@ func (u *requestUnit) Insert(ctx context.Context, run workspace.Run, status stri
 }
 
 func (u *requestUnit) ContextAnchor(ctx context.Context, projectID string, agent workspace.Agent, thing *string) (roles.ContextAnchor, error) {
-	access := statestore.EvidenceAccess{Scope: u.scope, Agent: agent, Thing: thing, Reader: u.store}
+	access := statestore.EvidenceAccess{Scope: u.scope, Agent: agent, Thing: thing, Skins: u.store.Skins, Reader: u.store}
 	return access.ReadContextAnchorTx(ctx, u.tx, "deputy", projectID)
 }

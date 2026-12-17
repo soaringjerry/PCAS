@@ -48,6 +48,15 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 	if err != nil {
 		return nil, err
 	}
+	if request.Function == "curiosity" {
+		var allowed []ai.SearchTarget
+		for _, target := range targets {
+			if target.PublicGET() {
+				allowed = append(allowed, target)
+			}
+		}
+		targets = allowed
+	}
 	if len(targets) == 0 {
 		return nil, memory.ErrUnavailable
 	}

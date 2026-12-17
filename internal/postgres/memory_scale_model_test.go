@@ -86,7 +86,7 @@ func phase26ModelStage(system string) string {
 	switch {
 	case strings.Contains(system, "每条记忆标类型"):
 		return organize.Stage
-	case strings.Contains(system, "写交接说明"):
+	case strings.Contains(system, "全局交接底本") || strings.Contains(system, "写交接说明"):
 		return handover.Stage
 	case strings.Contains(system, "只提出候选"):
 		return interpstore.EntityCandidatesStage

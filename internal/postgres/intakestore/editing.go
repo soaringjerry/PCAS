@@ -82,7 +82,7 @@ func readClaim(ctx context.Context, tx pgx.Tx, scope memory.Scope, id memory.ID,
 	var subject string
 	err := tx.QueryRow(ctx, `SELECT r.id::text,c.version,c.subject_id::text,c.predicate,c.value,c.scope,c.nature,c.acquisition,c.confirmation,
 		rv.valid_from,rv.valid_to,rv.time_precision,rv.expressed_at,rv.recorded_at,rv.state
-		FROM memory_records r JOIN claim_revisions c ON c.owner_id=r.owner_id AND c.claim_id=r.id AND c.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
+		FROM owner_memory_records r JOIN claim_revisions c ON c.owner_id=r.owner_id AND c.claim_id=r.id AND c.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(c.owner_id,c.claim_id,c.version)
 		WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$5))`, string(scope.OwnerID), string(id), version, scope.IsOwner, scope.PrincipalID).Scan(&c.ID, &c.Version, &subject, &c.Predicate, &c.Value, &c.Scope, &c.Nature, &c.Acquisition, &c.Confirmation, &c.ValidTime.From, &c.ValidTime.To, &c.ValidTime.Precision, &c.ExpressedAt, &c.RecordedAt, &c.State)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -121,7 +121,7 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		return out, memory.ErrInvalid
 	}
 	var version int
-	if err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(in.Target.ID)).Scan(&version); err != nil {
+	if err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(in.Target.ID)).Scan(&version); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return out, memory.ErrNotFound
 		}
@@ -216,7 +216,7 @@ func RecordUseTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.U
 		return memory.ErrInvalid
 	}
 	var version int
-	err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active'", string(scope.OwnerID), string(in.Ref.ID)).Scan(&version)
+	err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active'", string(scope.OwnerID), string(in.Ref.ID)).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return memory.ErrNotFound
 	}

@@ -37,7 +37,7 @@ func (s *State) LibraryDeadlinesTx(ctx context.Context, tx pgx.Tx, scope memory.
 	}
 	rows, err := tx.Query(ctx, `SELECT d.id::text,d.kind,d.at,d.recurrence,d.title,d.time_note,d.claim_id::text,
  coalesce(nullif(d.original_text,''),c.value #>> '{}'),d.at<coalesce($3::timestamptz,now())
- FROM deadlines d JOIN memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ FROM deadlines d JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(d.owner_id,d.claim_id,d.claim_version)
  WHERE d.owner_id=$1 AND r.state='active' AND cl.retired='' AND NOT(coalesce(c.scope->>'deadline_completed','false')='true' AND c.scope->>'deadline_completed_version'=c.version::text) AND claim_source_is_current(r.owner_id,r.id,r.version,now())
@@ -152,7 +152,7 @@ func (s *State) ListGroupMemories(ctx context.Context, scope memory.Scope, key s
 			}
 		}
 		ids := []string{}
-		rows, err := tx.Query(ctx, `SELECT m.claim_id::text FROM status_current_members m JOIN memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.claim_id)
+		rows, err := tx.Query(ctx, `SELECT m.claim_id::text FROM status_current_members m JOIN owner_memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.claim_id)
  WHERE m.owner_id=$1 AND m.key=$2 AND r.updated_at<=$3 ORDER BY r.updated_at DESC,r.id`, string(scope.OwnerID), key, cursor.Snapshot)
 		if err != nil {
 			return err
@@ -183,7 +183,7 @@ func (s *State) ListGroupMemories(ctx context.Context, scope memory.Scope, key s
 			items = items[:q.Limit]
 			last := items[len(items)-1]
 			cursor.ID = last.ID
-			if err := tx.QueryRow(ctx, "SELECT updated_at FROM memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&cursor.At); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT updated_at FROM owner_memory_records WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), last.ID).Scan(&cursor.At); err != nil {
 				return err
 			}
 			raw, err := json.Marshal(cursor)

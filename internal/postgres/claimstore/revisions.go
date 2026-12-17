@@ -14,11 +14,13 @@ func SetMentionRolesTx(ctx context.Context, tx pgx.Tx, owner, entityID, newType 
 INSERT INTO claim_mentions (owner_id, claim_id, claim_version, entity_id, role)
 SELECT owner_id, claim_id, claim_version, entity_id, $3
 FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid
+ AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1)
 ON CONFLICT DO NOTHING`, owner, entityID, newRole); err != nil {
 		return err
 	}
 	if _, err := tx.Exec(ctx, `
-DELETE FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid AND role <> $3`, owner, entityID, newRole); err != nil {
+DELETE FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid
+ AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1) AND role <> $3`, owner, entityID, newRole); err != nil {
 		return err
 	}
 	return nil

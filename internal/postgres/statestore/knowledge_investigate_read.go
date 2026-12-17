@@ -150,7 +150,7 @@ func (s *State) ReadKnowledgePath(ctx context.Context, scope memory.Scope, fromK
 			return memory.ErrNotFound
 		}
 
-		nodeKeys, edgePath, found := graphintel.FindShortestPath(snap.allEdges, fromKey, toKey, 6)
+		nodeKeys, edgePath, found := graphintel.FindShortestPath(snap.allEdges, fromKey, toKey, 6, snap.topoNodes...)
 		if found {
 			out.Found = true
 			out.Hops = len(edgePath)
@@ -185,15 +185,15 @@ func entityPairCentroidSimilarityTx(ctx context.Context, tx pgx.Tx, owner, entit
 	err := tx.QueryRow(ctx, `
 WITH active_model AS (
   SELECT model, dimensions
-  FROM embeddings
-  WHERE owner_id = $1
+  FROM embeddings e JOIN owner_memory_records r ON (r.owner_id,r.id)=(e.owner_id,e.record_id)
+  WHERE e.owner_id = $1
   GROUP BY model, dimensions
   ORDER BY count(*) DESC
   LIMIT 1
 ),
 claims_a AS (
   SELECT DISTINCT r.id, r.version
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   LEFT JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (r.owner_id, r.id, r.version)
@@ -202,7 +202,7 @@ claims_a AS (
 ),
 claims_b AS (
   SELECT DISTINCT r.id, r.version
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   LEFT JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (r.owner_id, r.id, r.version)
@@ -258,7 +258,7 @@ WITH matched AS (
       WHEN EXISTS (SELECT 1 FROM aliases a WHERE a.owner_id = er.owner_id AND a.entity_id = er.id AND lower(a.alias) = lower($2)) THEN 2
       ELSE 3
     END AS match_rank
-  FROM memory_records er
+  FROM owner_memory_records er
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
   WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
     AND ev.entity_type IN ('area','project','organization','person','place','topic')
@@ -276,13 +276,13 @@ scored AS (
       FROM (
         SELECT cm.claim_id
         FROM claim_mentions cm
-        JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+        JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
         JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
         WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND cl.retired = ''
         UNION
         SELECT c.claim_id
         FROM claim_revisions c
-        JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (c.owner_id, c.claim_id, c.version)
+        JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (c.owner_id, c.claim_id, c.version)
         JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
         WHERE c.owner_id = $1 AND c.subject_id = m.id AND cr.state = 'active' AND cl.retired = ''
       ) x
@@ -290,7 +290,7 @@ scored AS (
     (
       SELECT max(coalesce(rv.expressed_at, cr.updated_at))
       FROM claim_mentions cm
-      JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+      JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
       JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
       WHERE cm.owner_id = $1 AND cm.entity_id = m.id AND cr.state = 'active' AND rv.state = 'active'
     ) AS latest_at
@@ -355,7 +355,7 @@ func (s *State) ReadEdgeEvidence(ctx context.Context, scope memory.Scope, claimI
 			rows, err := tx.Query(ctx, `
 SELECT r.id::text, coalesce(c.value #>> '{}', ''), coalesce(rv.expressed_at, r.updated_at),
   coalesce(ev1.source_id, ''), coalesce(ev1.title, ''), coalesce(ev1.connector, '')
-FROM memory_records r
+FROM owner_memory_records r
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -395,7 +395,7 @@ ORDER BY coalesce(rv.expressed_at, r.updated_at) DESC`, owner, validClaims)
 		if len(validSources) > 0 && len(out) < 10 {
 			rows, err := tx.Query(ctx, `
 SELECT r.id::text, coalesce(sv.title, ''), coalesce(s.connector, ''), left(coalesce(sv.body, ''), 240), coalesce(rv.expressed_at, r.updated_at)
-FROM memory_records r
+FROM owner_memory_records r
 JOIN sources s ON (s.owner_id, s.id) = (r.owner_id, r.id)
 JOIN source_versions sv ON (sv.owner_id, sv.source_id, sv.version) = (r.owner_id, r.id, r.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)

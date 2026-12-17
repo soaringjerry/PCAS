@@ -34,7 +34,7 @@ func (u eraseUnit) strings(ctx context.Context, sql string, ids []string) ([]str
 
 func (u eraseUnit) Lock(ctx context.Context, id string) (int, error) {
 	var version int
-	err := u.tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 FOR UPDATE", u.owner(), id).Scan(&version)
+	err := u.tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 FOR UPDATE", u.owner(), id).Scan(&version)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, memory.ErrNotFound
 	}
@@ -82,7 +82,7 @@ func (u eraseUnit) LoneSubjects(ctx context.Context, ids []string) ([]string, er
 	return u.strings(ctx, `WITH candidates(entity_id) AS (
         SELECT subject_id FROM claim_revisions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[])
         UNION SELECT entity_id FROM claim_mentions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[]))
-        SELECT DISTINCT e.id::text FROM candidates x JOIN memory_records e ON e.owner_id=$1 AND e.id=x.entity_id
+        SELECT DISTINCT e.id::text FROM candidates x JOIN owner_memory_records e ON e.owner_id=$1 AND e.id=x.entity_id
         JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(e.owner_id,e.id,e.version)
         JOIN record_versions created ON(created.owner_id,created.record_id,created.version)=(e.owner_id,e.id,1)
         WHERE ev.entity_type<>'self' AND (created.actor='ai' OR EXISTS(

@@ -10,6 +10,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // Deputy works on the store's core.
@@ -22,4 +23,5 @@ type Deputy struct {
 	*usagelog.Usage
 	*usestore.Use
 	*workspacestore.Workspace
+	Skins *skins.Loader
 }

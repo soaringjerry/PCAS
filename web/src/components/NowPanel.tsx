@@ -1,3 +1,4 @@
+import { VersionHistoryButton } from './VersionHistorySheet'
 import { useState, type ReactNode } from 'react'
 import { CalendarClock, ChevronDown, ChevronRight, CircleAlert, CircleHelp, Repeat, RotateCw, Sparkles } from 'lucide-react'
 import { deadlineGroups, deadlineKindLabel, groupDeadlines, handoverSections, type DeadlineGroup } from '../domain/now'
@@ -14,7 +15,7 @@ const PARTS_SHOWN = 2
 /** Dates shown in each part before 「还有 N 条」. */
 const DATES_SHOWN = 5
 
-function HandoverNote({ handover }: { handover: Handover }) {
+function HandoverNote({ handover, retry }: { handover: Handover; retry: () => void }) {
   const timeZone = useStore().state.settings.timezone ?? 'UTC'
   const [all, setAll] = useState(false)
   const sections = handoverSections(handover.body)
@@ -23,6 +24,7 @@ function HandoverNote({ handover }: { handover: Handover }) {
     <section className="now-block" aria-labelledby="now-handover">
       <div className="now-block-head">
         <h3 id="now-handover">交接说明</h3>
+        <VersionHistoryButton kind="global_handover" id="self" onChanged={retry} />
         {sections.length > 0 && (
           <span className="now-written">
             {handover.stale ? '正在更新，下面是上一份' : ''}
@@ -160,7 +162,7 @@ function NowBody({ onOpen }: { onOpen: (memoryId: string) => void }) {
   const deadlines = useDeadlines()
   return (
     <div className="now-body">
-      <Part read={handover} what="交接说明">{(value) => <HandoverNote handover={value} />}</Part>
+      <Part read={handover} what="交接说明">{(value) => <HandoverNote handover={value} retry={handover.retry} />}</Part>
       <Part read={deadlines} what="期限和固定安排">{(items) => <Dates items={items} onOpen={onOpen} />}</Part>
     </div>
   )
@@ -201,6 +203,7 @@ export function HandoverSummaryCard({ onOpenSchedule, ...links }: PersonaLinks &
           )}
         </div>
         <div className="lib-handover-actions">
+          {active === 'handover' && <VersionHistoryButton kind="global_handover" id="self" onChanged={handover.retry} />}
           {active === 'handover' && written && (
             <span className="now-written">
               {handover.value?.stale ? '正在更新，下面是上一份，' : ''}

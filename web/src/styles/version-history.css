@@ -1,0 +1,54 @@
+.vh-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.vh-sheet { width: min(640px, 100vw); }
+.vh-sheet .row { flex-wrap: wrap; }
+.vh-sheet .ver-pick, .vh-conflict { overflow-wrap: anywhere; }
+.vh-sheet .diff { max-height: 42vh; overflow: auto; }
+.vh-sheet .diff-text, .vh-conflict p { white-space: pre-wrap; }
+.vh-sheet .diff-block.equal { color: var(--label-2); }
+.vh-range { width: 100%; accent-color: var(--blue); }
+.vh-sheet input[type=number] {
+  width: 5em;
+  border: 1px solid var(--sep);
+  border-radius: 6px;
+  background: var(--fill);
+  color: var(--label);
+  padding: 4px;
+}
+.vh-actor {
+  background: var(--fill);
+  color: var(--label);
+  border-radius: 6px;
+  padding: 2px 6px;
+  font-size: 12px;
+}
+.vh-quote {
+  flex-basis: 100%;
+  margin-top: 4px;
+  color: var(--label-2);
+  white-space: pre-wrap;
+}
+.vh-conflict {
+  padding: 12px;
+  border: 1px solid var(--orange);
+  border-radius: 12px;
+  font-size: 14px;
+}
+.vh-conflict summary { cursor: pointer; color: var(--label-2); }
+.vh-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+  gap: 8px;
+}
+.vh-candidate {
+  padding: 10px;
+  border-radius: 8px;
+  background: var(--fill);
+}
+.vh-candidate + .vh-candidate { background: var(--blue-soft); }
+.vh-candidate .row { margin: 6px 0; }
+.vh-candidate p { max-height: 28vh; overflow: auto; }

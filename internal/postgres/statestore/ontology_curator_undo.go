@@ -83,6 +83,9 @@ func (s *State) UndoOntologyProposal(ctx context.Context, scope memory.Scope, pr
 	}
 	owner := string(scope.OwnerID)
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := kernel.SetVersionMetaTx(ctx, tx, "user", "undo_curation", "", "", ""); err != nil {
+			return err
+		}
 		if err := kernel.OwnerLock(ctx, tx, scope.OwnerID); err != nil {
 			return err
 		}

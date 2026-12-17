@@ -10,6 +10,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/actionlog"
 	"github.com/soaringjerry/PCAS/internal/postgres/budgetstore"
@@ -18,12 +21,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
-	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
-
-	"github.com/jackc/pgx/v5"
-	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
 // Persist only the exchange. Workspace state is always read at response time.
@@ -498,6 +497,10 @@ func (t *secretaryTurn) Act(ctx context.Context, a SecretaryAction, aliases map[
 		return out, err
 	}
 	if err = actionlog.BeginActionLogTx(actionCtx, actionTx); err != nil {
+		_ = actionTx.Rollback(ctx)
+		return out, err
+	}
+	if err = kernel.SetVersionMetaTx(actionCtx, actionTx, "secretary", secretary.ActionSummary(a.Op), t.req.Text, t.original.SourceID, t.turnID); err != nil {
 		_ = actionTx.Rollback(ctx)
 		return out, err
 	}

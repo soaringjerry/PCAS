@@ -3,7 +3,7 @@
 Current documentation index. Updated 2026-12-16.
 
 The [Phase 6 release](status.md#phase-6-delivery) at `4b9349f6` includes Butler approvals, read-only X sync and the Owner Persona Mirror.
-The database migrations span `001`–`079`.
+The database migrations span `001`–`080`.
 
 Start with the current specification for your work.
 Use [Project Status](status.md) to distinguish delivered capabilities and recorded deployments from remaining Phase 6 and 7 targets.

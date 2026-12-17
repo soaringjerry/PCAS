@@ -5,17 +5,37 @@ import (
 	"errors"
 	"time"
 
-	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
-	"github.com/soaringjerry/PCAS/internal/workspace/command"
-
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/actionlog"
+	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
+	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/command"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 // CommandTx applies one workspace command in the transaction tx.
 func (s *Commands) CommandTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c workspace.Command) error {
-	return command.Apply(ctx, &commandUnit{store: s, tx: tx, scope: scope}, c, time.Now())
+	meta := versioning.VersionMeta{Actor: kernel.ActorFromContext(ctx), Reason: c.Summary}
+	if meta.Reason == "" {
+		meta.Reason = c.Reason
+	}
+	if meta.Reason == "" {
+		meta.Reason = c.Type
+	}
+	if meta.Actor == "assistant" {
+		meta.Actor = "deputy"
+	}
+	if original, ok := ctx.Value(kernel.SecretaryCreationKey{}).(workspace.SourceRef); ok {
+		meta.TriggerQuote, meta.TriggerSourceID = original.Excerpt, original.SourceID
+		log, _ := ctx.Value(actionlog.ActionLogKey{}).(actionlog.ActionLog)
+		meta.TriggerTurnID = log.TurnID
+	}
+	if err := kernel.SetVersionMetaTx(ctx, tx, meta.Actor, meta.Reason, meta.TriggerQuote, meta.TriggerSourceID, meta.TriggerTurnID); err != nil {
+		return err
+	}
+	return command.Apply(ctx, &commandUnit{store: s, tx: tx, scope: scope, meta: meta}, c, time.Now())
 }
 
 // The wire format is deliberately a small explicit command vocabulary. Client

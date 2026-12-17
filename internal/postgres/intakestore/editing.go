@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/interpretation/claim"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
@@ -144,19 +145,18 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 	if !entity {
 		return out, memory.ErrInvalid
 	}
+	if err := kernel.SetVersionMetaTx(ctx, tx, "user", in.Reason, "", "", ""); err != nil {
+		return out, err
+	}
 	version++
 	out = memory.Ref{ID: in.Target.ID, Version: version, Kind: memory.ClaimKind}
 	if _, err := tx.Exec(ctx, `INSERT INTO record_versions(owner_id,record_id,version,valid_from,valid_to,time_precision,expressed_at,actor) VALUES($1,$2,$3,$4,$5,$6,$7,'user')`, string(scope.OwnerID), string(out.ID), version, c.ValidTime.From, c.ValidTime.To, c.ValidTime.Precision, c.ExpressedAt); err != nil {
 		return out, err
 	}
-	if _, err := tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type,reason) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`, string(scope.OwnerID), string(out.ID), version, string(c.SubjectID), c.Predicate, c.Value, kernel.JSON(c.Scope), c.Nature, c.Acquisition, c.Confirmation, changeType, in.Reason); err != nil {
-		return out, err
-	}
-
-	if _, err := tx.Exec(ctx, `UPDATE claim_revisions newer SET event_from=old.event_from,event_to=old.event_to,event_precision=old.event_precision,
-        category=old.category,durable=old.durable
-        FROM claim_revisions old WHERE (newer.owner_id,newer.claim_id,newer.version)=($1,$2,$3)
-        AND (old.owner_id,old.claim_id,old.version)=($1,$2,$4)`, string(scope.OwnerID), string(out.ID), version, prior.Version); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type,reason,
+ event_from,event_to,event_precision,category,durable)
+ SELECT owner_id,claim_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,event_from,event_to,event_precision,category,durable
+ FROM claim_revisions WHERE owner_id=$1 AND claim_id=$2 AND version=$13`, string(scope.OwnerID), string(out.ID), version, string(c.SubjectID), c.Predicate, c.Value, kernel.JSON(c.Scope), c.Nature, c.Acquisition, c.Confirmation, changeType, in.Reason, prior.Version); err != nil {
 		return out, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role)
@@ -197,10 +197,7 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 			return out, memory.ErrNotFound
 		}
 	}
-	if _, err := tx.Exec(ctx, "UPDATE claim_source_keys SET corrected=true WHERE owner_id=$1 AND claim_id=$2", string(scope.OwnerID), string(out.ID)); err != nil {
-		return out, err
-	}
-	if _, err := tx.Exec(ctx, "INSERT INTO claim_key_redirects(owner_id,key_hash,claim_id) SELECT owner_id,decode(claim_key,'hex'),claim_id FROM claim_source_keys WHERE owner_id=$1 AND claim_id=$2 ON CONFLICT(owner_id,key_hash) DO NOTHING", string(scope.OwnerID), string(out.ID)); err != nil {
+	if err := claimstore.MarkCorrectedTx(ctx, tx, string(scope.OwnerID), string(out.ID)); err != nil {
 		return out, err
 	}
 	if err := sourcestore.InvalidateTx(ctx, tx, scope, string(out.ID)); err != nil {

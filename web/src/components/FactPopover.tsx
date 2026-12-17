@@ -85,6 +85,7 @@ export function FactPopover({
   const { state, dispatchUndoable } = useStore()
   const { prefill } = useShell()
   const narrow = useIsNarrow()
+  const [expectedItemVersion] = useState(thing.item.recordVersion)
   const [subKind, setSubKind] = useState<FactEditorKind>(editor.kind)
 
   const sayToSecretary = (sentence: string) => {
@@ -115,7 +116,7 @@ export function FactPopover({
                     aria-pressed={on}
                     onClick={() => {
                       if (!on) {
-                        void dispatchUndoable({ type: 'setTaskStatus', id: t.id, status: opt.value }, `已改为「${opt.label}」`)
+                        void dispatchUndoable({ type: 'setTaskStatus', expectedItemVersion, id: t.id, status: opt.value }, `已改为「${opt.label}」`)
                       }
                       onClose()
                     }}
@@ -148,7 +149,7 @@ export function FactPopover({
                     aria-pressed={on}
                     onClick={() => {
                       if (!on) {
-                        void dispatchUndoable({ type: 'updateProject', id: p.id, patch: { status: opt.value } }, `已改为「${opt.label}」`)
+                        void dispatchUndoable({ type: 'updateProject', expectedItemVersion, id: p.id, patch: { status: opt.value } }, `已改为「${opt.label}」`)
                       }
                       onClose()
                     }}
@@ -180,7 +181,7 @@ export function FactPopover({
             value={t.due}
             onChange={(due) => {
               void dispatchUndoable(
-                { type: 'updateTask', id: t.id, patch: { due: due ?? undefined }, summary: due ? '修改了截止时间' : '清除了截止时间' },
+                { type: 'updateTask', expectedItemVersion, id: t.id, patch: { due: due ?? undefined }, summary: due ? '修改了截止时间' : '清除了截止时间' },
                 due ? '已更新到期时间' : '已清除到期时间',
               )
               onClose()
@@ -202,7 +203,7 @@ export function FactPopover({
                   type="button"
                   className="rail-micro-btn"
                   onClick={() => {
-                    void dispatchUndoable({ type: 'deferTask', id: t.id, days: d.days }, `已顺延 ${d.days} 天`)
+                    void dispatchUndoable({ type: 'deferTask', expectedItemVersion, id: t.id, days: d.days }, `已顺延 ${d.days} 天`)
                     onClose()
                   }}
                 >
@@ -232,7 +233,7 @@ export function FactPopover({
             options={projectOptions}
             onChange={(projectId) => {
               void dispatchUndoable(
-                { type: 'moveThing', id: thing.id, projectId: projectId || undefined },
+                { type: 'moveThing', expectedItemVersion, id: thing.id, projectId: projectId || undefined },
                 projectId ? '已移入项目' : '已移出项目',
               )
               onClose()
@@ -258,7 +259,7 @@ export function FactPopover({
             onClick={() => {
               void dispatchUndoable(
                 {
-                  type: 'updateTask',
+                  type: 'updateTask', expectedItemVersion,
                   id: t.id,
                   patch: { urgent: !t.urgent },
                   summary: t.urgent ? '取消了尽快标记' : '标为尽快处理',
@@ -307,7 +308,7 @@ export function FactPopover({
                 className="fact-more-item"
                 onClick={() => {
                   void dispatchUndoable(
-                    { type: 'updateTask', id: t.id, patch: { urgent: true }, summary: '标为尽快处理' },
+                    { type: 'updateTask', expectedItemVersion, id: t.id, patch: { urgent: true }, summary: '标为尽快处理' },
                     '已标为尽快',
                   )
                   onClose()

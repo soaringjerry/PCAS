@@ -20,6 +20,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 // Store is the store with the configured models: what the application
@@ -178,6 +179,8 @@ type Workspace struct {
 	*postgres.Notifier
 	application *Application
 }
+
+var _ versioning.API = Workspace{}
 
 // NewWorkspace gives the notifier's workspace the application's secretary.
 func NewWorkspace(notifier *postgres.Notifier, application *Application) Workspace {

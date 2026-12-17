@@ -61,6 +61,7 @@ export interface Trigger {
 }
 
 export interface Task {
+  recordVersion?: number
   hasRetainedWriting?: boolean
   id: ID
   title: string
@@ -111,6 +112,7 @@ export interface Wake {
 }
 
 export interface Idea {
+  recordVersion?: number
   hasRetainedWriting?: boolean
   id: ID
   title: string
@@ -132,6 +134,7 @@ export interface Idea {
 export type ProjectStatus = 'active' | 'paused' | 'done'
 
 export interface Project {
+  recordVersion?: number
   hasRetainedWriting?: boolean
   id: ID
   name: string

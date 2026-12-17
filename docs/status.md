@@ -4,7 +4,7 @@ Current status snapshot. Updated 2026-12-16.
 
 Phase 6 PRs #431–#441 cover secretary recall and review, X and Gmail imports, Butler approvals and the Owner Persona Mirror.
 They also update graph curation, evaluation and call traces.
-The database schema includes migrations through [`077_panoramic_handover_members.sql`](../internal/postgres/migrations/077_panoramic_handover_members.sql).
+The database schema includes migrations through [`080_object_version_history_and_conflicts.sql`](../internal/postgres/migrations/080_object_version_history_and_conflicts.sql).
 
 The historical baseline covers `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
@@ -147,6 +147,7 @@ It checks dependencies and exclusions before export. Neither command trains or i
 | Memory groups, comparison, aliases, and current-state views | Implemented paths. | [Phase 2.6 rollout](evaluations/2026-10-07-phase2_6-rollout.md). Per-group status cards were removed. |
 | Secretary actions and deputy work | The [secretary](../internal/workspace/secretary/) and [deputy](../internal/workspace/deputy/) use bounded [tool calls](../internal/ai/tools.go). The default loop allows six rounds, 14 calls and 28,000 bytes of tool output. A stalled search can end earlier. | [Team tools](../internal/workspace/teamtools/) report progress, reasons and error details. [Evidence selection and review](#secretary-and-evidence) apply to secretary turns. Answer quality requires scenario checks. |
 | Undo, reminders, and Telegram Super-Bot | Implemented paths with live first-round tool progress updates, async non-blocking 0-Token commands, WeChat-style burst coalescing, multi-bubble replies, collapsible team collaboration footers, rich HTML/Markdown rendering, collapsible quotes, `reply_parameters` + `TextQuote`, and multimodal drop. | [Input reference](connectors.md#7-telegram-super-bot-0-token-commands-rich-htmlquotes-inline-workbench--multimodal-drop), [Service reference](memory-service.md), [tghtml](../internal/telegram/tghtml/tghtml.go). Physical-device notification acceptance stays incomplete in the recorded backlog. |
+| [Object history](memory-service.md#object-history) | Version comparison, restoration and conflict review for items, handovers, entities and statements. | PostgreSQL integration and release review pending. |
 | Project handovers, file area, document versions, effort, and start dates | Implemented paths with calendar conflict detection. | [Phase 3 rollout](evaluations/2026-10-08-phase3-rollout.md) and Phase 5 (`PR #419`, [calendar/schedule](../internal/postgres/schedulestore/schedule.go)). |
 | Automatic tasks, ideas, and projects | Implemented paths. | [Phase 3.5 rollout](evaluations/2026-10-08-phase3_5-rollout.md). School/project emails can also auto-propose Studios with materials and start dates ([studio_detect.go](../internal/connectors/studio_detect.go)). |
 | Date closure and background date review | Implemented paths. | [Phase 3.6 rollout](evaluations/2026-10-08-phase3_6-rollout.md). Continue to observe background judgment and undo quality. |

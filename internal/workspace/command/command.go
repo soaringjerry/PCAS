@@ -8,12 +8,16 @@ package command
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/itemcommand"
+	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/settings"
+	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
 
 // defaultRunKind is the kind of the run of a delegation that names none.
@@ -52,6 +56,8 @@ type Unit interface {
 	// Actor is who changes a document.
 	Actor(ctx context.Context) string
 	ItemExists(ctx context.Context, id string) (bool, error)
+	ItemBase(context.Context, string, int, int) (versioning.VersionEntry, error)
+	MergeOrRecordConflict(context.Context, versioning.VersionEntry, workspace.Item, workspace.Item, string) (workspace.Item, error)
 	// SaveAction saves the item as an action of the owner's log.
 	SaveAction(ctx context.Context, item workspace.Item, summary string) error
 	// ItemUse says whether the item has items under it and a running run.
@@ -260,11 +266,59 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 	if err != nil {
 		return err
 	}
+	if c.BaseVersion < 0 || c.ExpectedItemVersion < 0 || c.BaseVersion > 0 && c.ExpectedItemVersion > 0 {
+		return memory.ErrInvalid
+	}
+	if c.ExpectedItemVersion > item.Version {
+		return memory.ErrConflict
+	}
+	if c.BaseVersion > 0 || c.ExpectedItemVersion > 0 && c.ExpectedItemVersion != item.Version {
+		return editFromVersion(ctx, u, c, item, now)
+	}
 	summary, err := itemcommand.Apply(ctx, &item, c, u)
 	if err != nil {
 		return err
 	}
 	return u.SaveAction(ctx, item, summary)
+}
+
+// Apply the patch to what the editor saw. Never infer the incoming branch
+// from the live item, which can include unrelated intervening edits.
+func editFromVersion(ctx context.Context, u Unit, c workspace.Command, current workspace.Item, now time.Time) error {
+	switch c.Type {
+	case "updateTask", "updateProject", "renameThing", "setTaskStatus", "setNotes", "moveThing", "deferTask", "addCheck", "toggleCheck", "removeCheck", "ideaNote":
+	default:
+		return memory.ErrConflict
+	}
+	base, err := u.ItemBase(ctx, current.ID, c.BaseVersion, c.ExpectedItemVersion)
+	if err != nil {
+		return err
+	}
+	var incoming workspace.Item
+	if err = json.Unmarshal(base.Snapshot, &incoming); err != nil {
+		return err
+	}
+	summary, err := itemcommand.Apply(ctx, &incoming, c, u)
+	if err != nil {
+		return err
+	}
+	merged, err := u.MergeOrRecordConflict(ctx, base, current, incoming, summary)
+	if err != nil {
+		return err
+	}
+	if reflect.DeepEqual(merged, current) {
+		return nil
+	}
+	if merged.Due != current.Due {
+		loc, err := u.Location(ctx)
+		if err != nil {
+			return err
+		}
+		secretary.ApplyDueReminderAt(&merged, "", loc, now)
+	}
+	merged.Version++
+	merged.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
+	return u.SaveAction(ctx, merged, summary)
 }
 
 // delegate makes a task and queues its run in one command. The request

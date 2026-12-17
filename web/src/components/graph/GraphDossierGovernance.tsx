@@ -1,5 +1,6 @@
 import { EyeOff, Scissors } from 'lucide-react'
-import { api } from '../../store/api'
+import { useStore } from '../../store/context'
+import { api, APIError } from '../../store/api'
 import { Button } from '../ui'
 import { KIND_META } from './layout'
 import type { KnowledgeGraphNode, NodeDossier } from './types'
@@ -27,6 +28,7 @@ export function GraphDossierGovernance({
   onMergeTargetChange,
   onRunEntityAction,
 }: GraphDossierGovernanceProps) {
+  const { refresh } = useStore()
   const entityId = dossier.node.entityId
   if (!entityId) return null
 
@@ -117,9 +119,17 @@ export function GraphDossierGovernance({
               style={{ padding: '3px 8px', fontSize: 11.5 }}
               onClick={() =>
                 void onRunEntityAction(async () => {
-                  await api(`/v1/workspace/knowledge/entities/${entityId}/retype`, {
-                    entityType: k,
-                  })
+                  try {
+                    await api(`/v1/workspace/knowledge/entities/${entityId}/retype`, {
+                      entityType: k, expectedEntityType: dossier.node.kind,
+                    })
+                  } catch (error) {
+                    if (error instanceof APIError && error.status === 409) {
+                      await refresh()
+                      throw new Error('实体已更改，请在历史版本中检查并发修改', { cause: error })
+                    }
+                    throw error
+                  }
                 }, `已将类型修改为「${KIND_META[k].label}」`)
               }
             >

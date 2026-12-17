@@ -83,7 +83,8 @@ func (s *Commands) ExecuteWith(ctx context.Context, scope memory.Scope, in works
 		// Only toggles and bulk operations depend on the observed workspace
 		// state. Unrelated worker commits must not block other commands;
 		// their request IDs and command-specific guards still apply.
-		if (kernel.OneOf(in.Type, "toggleCheck", "toggleTrigger", "toggleContextMemory") || strings.HasPrefix(in.Type, "bulk")) && revision != in.ExpectedRevision {
+		versionedCheck := in.Type == "toggleCheck" && (in.BaseVersion > 0 || in.ExpectedItemVersion > 0)
+		if !versionedCheck && (kernel.OneOf(in.Type, "toggleCheck", "toggleTrigger", "toggleContextMemory") || strings.HasPrefix(in.Type, "bulk")) && revision != in.ExpectedRevision {
 			return memory.ErrConflict
 		}
 		recordAction := command.Undoable(in.Type)

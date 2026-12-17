@@ -16,13 +16,10 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
-// Effects are the two things outside the item that a command can need.
+// Effects supplies owner settings for an item command.
 type Effects interface {
 	// Location returns the owner's time zone.
 	Location(ctx context.Context) (*time.Location, error)
-	// PromoteIdea saves the task that an idea becomes and moves the idea's
-	// documents to the task.
-	PromoteIdea(ctx context.Context, ideaID string, task workspace.Item) error
 }
 
 // Target returns the identity of the item that a command changes.
@@ -89,16 +86,25 @@ func Patch(dst any, patch json.RawMessage, keys ...string) error {
 	return nil
 }
 
+func stopReminders(item *workspace.Item) {
+	item.RemindersOn = false
+	item.Wake = nil
+	for i := range item.Triggers {
+		item.Triggers[i].Active = false
+	}
+}
+
 // Apply changes the item by one command and returns the summary for the
 // item's history. A command of a task changes a task only, and a command of
 // an idea changes an idea only. The item gets its next version.
 func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Effects) (string, error) {
-	if oneOf(c.Type, "updateTask", "setTaskStatus", "toggleTrigger", "addCheck", "toggleCheck", "removeCheck", "deferTask") && item.Kind != "task" {
+	if oneOf(c.Type, "taskDemoteToIdea", "updateTask", "setTaskStatus", "toggleTrigger", "addCheck", "toggleCheck", "removeCheck", "deferTask") && item.Kind != "task" {
 		return "", memory.ErrInvalid
 	}
 	if (strings.HasPrefix(c.Type, "idea") || oneOf(c.Type, "addCondition", "removeCondition")) && item.Kind != "idea" {
 		return "", memory.ErrInvalid
 	}
+	now := time.Now()
 	summary := c.Summary
 	switch c.Type {
 	case "updateTask":
@@ -156,7 +162,7 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 		if c.Days < 1 || c.Days > 3650 {
 			return "", memory.ErrInvalid
 		}
-		item.Scheduled = time.Now().AddDate(0, 0, c.Days).UTC().Format(time.RFC3339)
+		item.Scheduled = now.AddDate(0, 0, c.Days).UTC().Format(time.RFC3339)
 		summary = "推迟处理"
 	case "toggleTrigger":
 		found := false
@@ -198,20 +204,42 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 		item.Wake = nil
 		summary = "继续考虑"
 	case "ideaPromote":
-		if item.Status == "promoted" {
+		if !item.OpenWork() {
 			return "", memory.ErrConflict
 		}
-		task := workspace.NewItem("task", item.Title)
-		task.Notes = item.Body
-		task.ProjectID = item.ProjectID
-		task.IdeaID = item.ID
-		task.Sources = item.Sources
-		if err := fx.PromoteIdea(ctx, item.ID, task); err != nil {
-			return "", err
+		if item.Notes == "" {
+			item.Notes = item.Body
 		}
-		item.Status = "promoted"
-		item.Wake = nil
+		item.Kind, item.Status, item.Wake = "task", "todo", nil
 		summary = "转为待办"
+	case "taskDemoteToIdea":
+		if !item.OpenWork() {
+			return "", memory.ErrConflict
+		}
+		if item.Body == "" {
+			item.Body = item.Notes
+		}
+		item.Kind, item.Status = "idea", "active"
+		item.DependsOn = []string{}
+		item.Due, item.Scheduled, item.Urgent = "", "", false
+		item.DueDateOnly, item.StartDate = nil, nil
+		item.WaitingFor, item.OwedTo = "", nil
+		stopReminders(item)
+		summary = "退回想法"
+	case "touchItem", "archiveItem":
+		if !item.IsStale(now) {
+			return "", memory.ErrConflict
+		}
+		summary = "留着继续看"
+		if c.Type == "archiveItem" {
+			if item.Kind == "task" {
+				item.Status = "cancelled"
+			} else {
+				item.Status = "dropped"
+			}
+			stopReminders(item)
+			summary = "归档关闭"
+		}
 	case "ideaSnooze":
 		if c.Days < 1 || c.Days > 3650 {
 			return "", memory.ErrInvalid
@@ -219,7 +247,7 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 		if item.Wake == nil {
 			return "", memory.ErrConflict
 		}
-		item.Wake.SnoozedUntil = time.Now().AddDate(0, 0, c.Days).UTC().Format(time.RFC3339)
+		item.Wake.SnoozedUntil = now.AddDate(0, 0, c.Days).UTC().Format(time.RFC3339)
 		summary = "暂缓提醒"
 	case "ideaStopReminders":
 		item.RemindersOn = false
@@ -273,7 +301,7 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 		return "", memory.ErrInvalid
 	}
 	item.Version++
-	item.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	item.UpdatedAt = now.UTC().Format(time.RFC3339Nano)
 	if summary == "" {
 		summary = "更新"
 	}

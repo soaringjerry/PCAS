@@ -253,3 +253,14 @@ func TestARememberedDateIsClosedOnlyWhenItIsClearWhichAndHow(t *testing.T) {
 		t.Fatal("a check-only turn closed a remembered date")
 	}
 }
+
+func TestIdeaStatusUsesIdeaCommands(t *testing.T) {
+	idea := workspace.NewItem("idea", "Draft")
+	for status, command := range map[string]string{"active": "ideaContinue", "shelved": "ideaShelve", "dropped": "ideaDrop", "todo": "ideaPromote"} {
+		d := newDesk(idea)
+		receipt := execute(d, Action{Op: "update", Ref: "I1", Set: map[string]json.RawMessage{"status": asJSON(status)}}, map[string]workspace.Item{"I1": idea})
+		if receipt.Status != "done" || commandTypes(d) != command {
+			t.Fatal(receipt, commandTypes(d))
+		}
+	}
+}

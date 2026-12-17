@@ -60,7 +60,16 @@ export interface Trigger {
   offset?: string
 }
 
-export interface Task {
+// Timing fields can survive a change of kind in older workspace records.
+interface WorkTiming {
+  due?: string
+  scheduled?: string
+  wake?: Wake
+  conditions?: RevisitCondition[]
+  triggers?: Trigger[]
+}
+
+export interface Task extends WorkTiming {
   hasRetainedWriting?: boolean
   id: ID
   title: string
@@ -68,8 +77,6 @@ export interface Task {
   status: TaskStatus
   projectId?: ID
   ideaId?: ID
-  due?: string
-  scheduled?: string
   waitingFor?: string
   /** Someone is waiting on you for this; counts as urgent. */
   owedTo?: { who: string; since: string }
@@ -110,7 +117,7 @@ export interface Wake {
   snoozedUntil?: string
 }
 
-export interface Idea {
+export interface Idea extends WorkTiming {
   hasRetainedWriting?: boolean
   id: ID
   title: string
@@ -119,7 +126,6 @@ export interface Idea {
   projectId?: ID
   shelvedReason?: string
   conditions: RevisitCondition[]
-  wake?: Wake
   /** Follow-up reminders stop when the user turns them off. */
   remindersOn: boolean
   evolution: Revision[]

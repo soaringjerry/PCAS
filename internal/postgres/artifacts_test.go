@@ -88,16 +88,28 @@ func TestPromotedIdeaRetainsArtifactProvenance(t *testing.T) {
 	undoAutoAdoption(t, s, scope, run.ID)
 	workspaceCommand(t, s, scope, workspace.Command{Type: "adoptRun", ID: run.ID, As: "progress", Text: "私密事实生成的说明。"})
 	workspaceCommand(t, s, scope, workspace.Command{Type: "setNotes", ID: idea.ID, Text: "私密事实生成的说明！"})
-	st = workspaceCommand(t, s, scope, workspace.Command{Type: "ideaPromote", ID: idea.ID})
+	promotion := string(memory.NewID())
+	st, err := s.Execute(ctx, scope, workspace.Command{Type: "ideaPromote", ID: idea.ID, RequestID: promotion})
+	if err != nil {
+		t.Fatal(err)
+	}
 	task := st.Tasks[0]
 	var copied int
 	if err := s.Pool.QueryRow(ctx, "SELECT count(*) FROM adopted_artifacts WHERE owner_id=$1 AND thing_id=$2 AND run_id=$3 AND kind='notes'", string(scope.OwnerID), task.ID, run.ID).Scan(&copied); err != nil || copied != 1 {
 		t.Fatalf("promotion did not copy field provenance: %d %v", copied, err)
 	}
-	// Simulate a task promoted before provenance was copied by this release.
-	if _, err := s.Pool.Exec(ctx, "DELETE FROM adopted_artifacts WHERE owner_id=$1 AND thing_id=$2", string(scope.OwnerID), task.ID); err != nil {
+	if task.ID != idea.ID || len(st.Ideas) != 0 {
+		t.Fatal("promotion changed identity")
+	}
+	// Keep the legacy two-row repair covered with a separate fixture. New
+	// promotions have no ideaId and retain both fields on the original item.
+	workspaceCommand(t, s, scope, workspace.Command{Type: "undoAction", ID: promotion})
+	legacy := workspace.NewItem("task", "Legacy fixture")
+	legacy.IdeaID, legacy.Notes = idea.ID, task.Notes
+	if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error { return itemstore.SaveItem(ctx, tx, scope, legacy) }); err != nil {
 		t.Fatal(err)
 	}
+	task = legacy
 	workspaceCommand(t, s, scope, workspace.Command{Type: "setMemoryVisibility", ID: mem.ID, AgentIDs: []string{}})
 	st = workspaceCommand(t, s, scope, workspace.Command{Type: "requestRun", ThingID: task.ID, AgentID: "manual", Kind: "ask", Prompt: "总结待办"})
 	if strings.Contains(st.Runs[0].Brief, "私密事实") {

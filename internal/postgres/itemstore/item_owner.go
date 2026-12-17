@@ -36,16 +36,10 @@ func GetItemsByIDsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ids []s
 // SaveItem is the one write of an item. It applies the plan rule of a task,
 // keeps the item's text blocks in step, checks the item, and writes its row.
 func SaveItem(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace.Item) error {
-	if err := MaintainTaskPlanTx(ctx, tx, scope, &item); err != nil {
-		return err
-	}
-	if err := syncArtifactEditsTx(ctx, tx, scope, item); err != nil {
-		return err
-	}
 	if !memory.ID(item.ID).Valid() || kernel.RequireText(item.Title) != nil || len(item.Title) > 2000 {
 		return memory.ErrInvalid
 	}
-	if !kernel.OneOf(item.Kind, "task", "idea", "project") {
+	if !kernel.OneOf(item.Kind, "task", "idea", "project") || (item.Kind != "task" && len(item.DependsOn) > 0) {
 		return memory.ErrInvalid
 	}
 	if item.Kind == "task" && !kernel.OneOf(item.Status, "todo", "doing", "waiting", "done", "cancelled") || item.Kind == "idea" && !kernel.OneOf(item.Status, "active", "shelved", "awakened", "promoted", "dropped") || item.Kind == "project" && !kernel.OneOf(item.Status, "active", "paused", "done") {
@@ -76,8 +70,21 @@ func SaveItem(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace
 			return memory.ErrInvalid
 		}
 	}
-	_, err := tx.Exec(ctx, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,due_at,scheduled_at,version,document,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-		ON CONFLICT(owner_id,id) DO UPDATE SET title=excluded.title,status=excluded.status,project_id=excluded.project_id,due_at=excluded.due_at,scheduled_at=excluded.scheduled_at,version=excluded.version,document=excluded.document,updated_at=excluded.updated_at`, string(scope.OwnerID), item.ID, item.Kind, item.Title, item.Status, kernel.NullString(item.ProjectID), kernel.NullString(item.Due), kernel.NullString(item.Scheduled), item.Version, kernel.JSON(item), item.CreatedAt, item.UpdatedAt)
+	if err := MaintainTaskPlanTx(ctx, tx, scope, &item); err != nil {
+		return err
+	}
+	if err := syncArtifactEditsTx(ctx, tx, scope, item); err != nil {
+		return err
+	}
+	// A later task can depend on a promoted idea. Reject an undo that
+	// would leave that reference pointing at a non-task.
+	tag, err := tx.Exec(ctx, `INSERT INTO work_items(owner_id,id,kind,title,status,project_id,due_at,scheduled_at,version,document,created_at,updated_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+		ON CONFLICT(owner_id,id) DO UPDATE SET kind=excluded.kind,title=excluded.title,status=excluded.status,project_id=excluded.project_id,due_at=excluded.due_at,scheduled_at=excluded.scheduled_at,version=excluded.version,document=excluded.document,updated_at=excluded.updated_at
+		WHERE work_items.kind <> 'task' OR excluded.kind='task' OR NOT EXISTS (
+			SELECT 1 FROM work_items d WHERE d.owner_id=$1 AND d.kind='task' AND d.document->'dependsOn' ? ($2::uuid)::text)`, string(scope.OwnerID), item.ID, item.Kind, item.Title, item.Status, kernel.NullString(item.ProjectID), kernel.NullString(item.Due), kernel.NullString(item.Scheduled), item.Version, kernel.JSON(item), item.CreatedAt, item.UpdatedAt)
+	if err == nil && tag.RowsAffected() == 0 {
+		return memory.ErrConflict
+	}
 	return err
 }
 

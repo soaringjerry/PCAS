@@ -80,19 +80,20 @@ func TestMixedWritingSurvivesArtifactRevocationAndDeletion(t *testing.T) {
 	task := st.Tasks[0]
 	workspaceCommand(t, s, scope, workspace.Command{Type: "setMemoryVisibility", ID: mem.ID, AgentIDs: []string{}})
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		for _, id := range []string{idea.ID, task.ID} {
-			item, err := itemstore.GetItem(ctx, tx, scope, id)
-			if err != nil {
-				return err
-			}
-			item, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, "manual", item)
-			if err != nil {
-				return err
-			}
-			text := item.Body + item.Notes
-			if !strings.Contains(text, "Independent authored introduction") || strings.Contains(text, "84739") {
-				t.Fatalf("mixed revocation lost writing or leaked: %s", text)
-			}
+		if task.ID != idea.ID || len(st.Ideas) != 0 {
+			t.Fatal("promotion changed identity")
+		}
+		item, err := itemstore.GetItem(ctx, tx, scope, task.ID)
+		if err != nil {
+			return err
+		}
+		item, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, "manual", item)
+		if err != nil {
+			return err
+		}
+		text := item.Body + item.Notes
+		if !strings.Contains(text, "Independent authored introduction") || strings.Contains(text, "84739") {
+			t.Fatalf("mixed revocation lost writing or leaked: %s", text)
 		}
 		return nil
 	})
@@ -100,7 +101,7 @@ func TestMixedWritingSurvivesArtifactRevocationAndDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	st = workspaceCommand(t, s, scope, workspace.Command{Type: "deleteMemory", ID: mem.ID, IncludeSources: true})
-	if !strings.Contains(st.Ideas[0].Body, "Independent authored introduction") || !strings.Contains(st.Tasks[0].Notes, "Independent authored introduction") || strings.Contains(st.Ideas[0].Body+st.Tasks[0].Notes, "84739") {
+	if !strings.Contains(st.Tasks[0].Body, "Independent authored introduction") || !strings.Contains(st.Tasks[0].Notes, "Independent authored introduction") || strings.Contains(st.Tasks[0].Body+st.Tasks[0].Notes, "84739") {
 		t.Fatal("mixed deletion erased manual writing or retained derived data")
 	}
 }

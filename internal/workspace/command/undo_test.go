@@ -42,6 +42,9 @@ func (s *undoStore) Children(context.Context, string) ([]workspace.Item, error) 
 }
 func (s *undoStore) SaveAction(_ context.Context, item workspace.Item, summary string) error {
 	s.saved = append(s.saved, item.ID+" "+summary)
+	if s.items != nil {
+		s.items[item.ID] = item
+	}
 	return nil
 }
 func (s *undoStore) RemoveItem(_ context.Context, id string) error {

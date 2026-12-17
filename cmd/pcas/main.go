@@ -29,6 +29,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/telegram"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
+	"github.com/soaringjerry/PCAS/internal/workspace/curiosity"
+	"github.com/soaringjerry/PCAS/internal/workspace/dream"
 	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
@@ -42,7 +44,7 @@ func main() {
 	}
 }
 
-// Separate the five periodic loops into non-overlapping startup windows.
+// Separate the periodic loops into non-overlapping startup windows.
 // Tests can pass a zero delay without sleeping.
 func schedulerDelay(slot int) time.Duration {
 	return time.Duration(15+slot*33+rand.IntN(29)) * time.Second
@@ -167,6 +169,24 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 			loops.Go(func() { runAfter(backfillCtx, schedulerDelay(slot), loop) })
 		}
 		if _, ok := db.TextModel(); ok {
+			schedule := func(slot int, stage string, interval time.Duration, enqueue func(context.Context, time.Time) (int, error)) {
+				start(slot, func() {
+					ticker := time.NewTicker(interval)
+					defer ticker.Stop()
+					for backfillCtx.Err() == nil {
+						if _, err := enqueue(backfillCtx, db.BusinessNow()); err != nil && backfillCtx.Err() == nil {
+							db.RecordScheduleFailure(backfillCtx, stage, err)
+						}
+						select {
+						case <-backfillCtx.Done():
+							return
+						case <-ticker.C:
+						}
+					}
+				})
+			}
+			schedule(5, dream.Stage, time.Minute, db.ScheduleDreamReviews)
+			schedule(6, curiosity.Stage, time.Hour, db.ScheduleCuriosity)
 			start(0, func() {
 				ticker := time.NewTicker(butler.Interval)
 				defer ticker.Stop()

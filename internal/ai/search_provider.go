@@ -479,6 +479,11 @@ func (r *Registry) DeleteSearchProvider(id string) (SearchConfigStatus, error) {
 // SearchTarget pins the configuration without exposing credentials to the gateway.
 type SearchTarget struct{ config SearchConfig }
 
+// PublicGET restricts background discovery to the public read-only adapters.
+func (t SearchTarget) PublicGET() bool {
+	return !t.config.Local && (t.config.Provider == "brave" || t.config.Provider == "jina" || t.config.Provider == "searxng")
+}
+
 func (t SearchTarget) Provider() Provider {
 	return Provider{ID: t.config.ID, Name: t.config.Name, Model: t.config.Provider, Protocol: "web_search"}
 }

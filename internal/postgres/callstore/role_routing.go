@@ -27,13 +27,13 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 		return "archivist"
 	}
 	switch fn {
-	case "secretary":
+	case "secretary", "dream_review":
 		return "secretary"
 	case "deputy":
 		return "deputy"
 	case "audit", "selfcheck", "verify":
 		return "auditor"
-	case "scout", "connector", "search":
+	case "scout", "connector", "search", "curiosity":
 		return "scout"
 	case "butler", "sensor", "habit":
 		return "butler"

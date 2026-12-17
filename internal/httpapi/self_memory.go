@@ -10,10 +10,6 @@ import (
 )
 
 func (s *Server) selfMemoryRoutes(mux *http.ServeMux) {
-	api, ok := s.options.Workspace.(sm.API)
-	if !ok {
-		return
-	}
 	register := func(pattern string, h endpoint) {
 		mux.HandleFunc(pattern, s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 			if !scope.IsOwner {
@@ -29,6 +25,12 @@ func (s *Server) selfMemoryRoutes(mux *http.ServeMux) {
 			return
 		}
 		writeJSON(w, http.StatusOK, out)
+	}
+	s.selfDreamRoutes(register, result)
+	s.selfCuriosityRoutes(register, result)
+	api, ok := s.options.Workspace.(sm.API)
+	if !ok {
+		return
 	}
 	const base = "/v1/workspace/self/"
 	register("GET "+base+"memories", func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {

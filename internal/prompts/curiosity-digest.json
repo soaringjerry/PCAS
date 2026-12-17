@@ -1,0 +1,36 @@
+{
+  "type": "object",
+  "properties": {
+    "title": {
+      "type": "string"
+    },
+    "topic": {
+      "type": "string"
+    },
+    "keyTakeaway": {
+      "type": "string"
+    },
+    "limitations": {
+      "type": "string"
+    },
+    "whyInteresting": {
+      "type": "string"
+    },
+    "relevanceScore": {
+      "type": "number"
+    },
+    "casualShareLine": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "title",
+    "topic",
+    "keyTakeaway",
+    "limitations",
+    "whyInteresting",
+    "relevanceScore",
+    "casualShareLine"
+  ],
+  "additionalProperties": false
+}

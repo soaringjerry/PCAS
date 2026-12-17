@@ -39,70 +39,74 @@ func (s *Self) write(ctx context.Context, scope memory.Scope, fn func(pgx.Tx) er
 
 func (s *Self) CreateSelfMemory(ctx context.Context, scope memory.Scope, in sm.SelfMemory) (sm.SelfMemory, error) {
 	err := s.write(ctx, scope, func(tx pgx.Tx) error {
-		if !in.Valid() {
-			return memory.ErrInvalid
-		}
-		owner := string(scope.OwnerID)
-		// claim_revisions requires a subject. Only explicit mentions are note links.
-		subject, err := claimstore.SelfEntityTx(ctx, tx, scope.OwnerID)
-		if err != nil {
-			return err
-		}
-		in.ID, in.Version = memory.NewID(), 1
-		if err = claimstore.CreateRecordWithOrigin(ctx, tx, scope.OwnerID, in.ID, memory.ClaimKind, "ai", sm.OriginSystemSelf); err != nil {
-			return err
-		}
-		id := string(in.ID)
-		if _, err = tx.Exec(ctx, "INSERT INTO claims(owner_id,id,organized) VALUES($1,$2,99)", owner, id); err != nil {
-			return err
-		}
-		meta := map[string]any{
-			"self_kind": in.Kind, "draft_excerpt": in.DraftExcerpt, "owner_revision": in.OwnerRevision, "lesson": in.Lesson,
-			"source_url": in.SourceURL, "source_title": in.SourceTitle, "sanitized": in.Sanitized, "worldline_project_id": in.WorldlineProjectID,
-		}
-		if _, err = tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,
-   nature,acquisition,confirmation,change_type,category,memory_layer)
-   VALUES($1,$2,1,$3,'self_memory',$4,$5,'fact','inferred','unknown','initial','event','episodic')`,
-			owner, id, string(subject), kernel.JSON(in.Text), kernel.JSON(meta)); err != nil {
-			return err
-		}
-		requested := in.EntityIDs
-		in.EntityIDs = nil
-		seen := map[memory.ID]bool{}
-		for _, entity := range requested {
-			if seen[entity] {
-				continue
-			}
-			seen[entity] = true
-			var kind string
-			err := tx.QueryRow(ctx, `SELECT e.entity_type FROM owner_memory_records r
-    JOIN entity_versions e ON (e.owner_id,e.entity_id,e.version)=(r.owner_id,r.id,r.version)
-    JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
-    WHERE r.owner_id=$1 AND r.id=$2 AND r.kind='entity' AND r.state='active' AND v.state='active'
-    AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
-    FOR SHARE OF r,v`, owner, string(entity)).Scan(&kind)
-			if err == pgx.ErrNoRows {
-				continue
-			}
-			if err != nil {
-				return err
-			}
-			if _, err = tx.Exec(ctx, `INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role) VALUES($1,$2,1,$3,$4)`, owner, id, string(entity), workspace.RoleForEntityType(kind)); err != nil {
-				return err
-			}
-			in.EntityIDs = append(in.EntityIDs, entity)
-		}
-		for _, stage := range []string{"memory.index", "memory.embed"} {
-			if err = kernel.Enqueue(ctx, tx, scope.OwnerID, in.ID, 1, stage); err != nil {
-				return err
-			}
-		}
-		return tx.QueryRow(ctx, "SELECT created_at,updated_at FROM self_memory_records WHERE owner_id=$1 AND id=$2", owner, id).Scan(&in.CreatedAt, &in.UpdatedAt)
+		return createSelfMemoryTx(ctx, tx, scope.OwnerID, &in)
 	})
 	if err != nil {
 		return sm.SelfMemory{}, err
 	}
 	return in, nil
+}
+
+func createSelfMemoryTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, in *sm.SelfMemory) error {
+	if !in.Valid() {
+		return memory.ErrInvalid
+	}
+	owner := string(ownerID)
+	// claim_revisions requires a subject. Only explicit mentions are note links.
+	subject, err := claimstore.SelfEntityTx(ctx, tx, ownerID)
+	if err != nil {
+		return err
+	}
+	in.ID, in.Version = memory.NewID(), 1
+	if err = claimstore.CreateRecordWithOrigin(ctx, tx, ownerID, in.ID, memory.ClaimKind, "ai", sm.OriginSystemSelf); err != nil {
+		return err
+	}
+	id := string(in.ID)
+	if _, err = tx.Exec(ctx, "INSERT INTO claims(owner_id,id,organized) VALUES($1,$2,99)", owner, id); err != nil {
+		return err
+	}
+	meta := map[string]any{
+		"self_kind": in.Kind, "draft_excerpt": in.DraftExcerpt, "owner_revision": in.OwnerRevision, "lesson": in.Lesson,
+		"source_url": in.SourceURL, "source_title": in.SourceTitle, "sanitized": in.Sanitized, "worldline_project_id": in.WorldlineProjectID,
+	}
+	if _, err = tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,
+   nature,acquisition,confirmation,change_type,category,memory_layer)
+   VALUES($1,$2,1,$3,'self_memory',$4,$5,'fact','inferred','unknown','initial','event','episodic')`,
+		owner, id, string(subject), kernel.JSON(in.Text), kernel.JSON(meta)); err != nil {
+		return err
+	}
+	requested := in.EntityIDs
+	in.EntityIDs = nil
+	seen := map[memory.ID]bool{}
+	for _, entity := range requested {
+		if seen[entity] {
+			continue
+		}
+		seen[entity] = true
+		var kind string
+		err := tx.QueryRow(ctx, `SELECT e.entity_type FROM owner_memory_records r
+    JOIN entity_versions e ON (e.owner_id,e.entity_id,e.version)=(r.owner_id,r.id,r.version)
+    JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
+    WHERE r.owner_id=$1 AND r.id=$2 AND r.kind='entity' AND r.state='active' AND v.state='active'
+    AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
+    FOR SHARE OF r,v`, owner, string(entity)).Scan(&kind)
+		if err == pgx.ErrNoRows {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if _, err = tx.Exec(ctx, `INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role) VALUES($1,$2,1,$3,$4)`, owner, id, string(entity), workspace.RoleForEntityType(kind)); err != nil {
+			return err
+		}
+		in.EntityIDs = append(in.EntityIDs, entity)
+	}
+	for _, stage := range []string{"memory.index", "memory.embed"} {
+		if err = kernel.Enqueue(ctx, tx, ownerID, in.ID, 1, stage); err != nil {
+			return err
+		}
+	}
+	return tx.QueryRow(ctx, "SELECT created_at,updated_at FROM self_memory_records WHERE owner_id=$1 AND id=$2", owner, id).Scan(&in.CreatedAt, &in.UpdatedAt)
 }
 
 func (s *Self) SearchSelfMemories(ctx context.Context, scope memory.Scope, q sm.Query) ([]sm.SelfMemory, error) {

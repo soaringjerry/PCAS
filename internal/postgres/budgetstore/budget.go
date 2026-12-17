@@ -14,6 +14,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/curiosity"
 )
 
 func (s *Budgets) reserveBackgroundCost(ctx context.Context, j worker.Job, cost float64) error {
@@ -47,6 +48,11 @@ func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost f
 		stage := ""
 		if j != nil {
 			stage = kernel.BaseStage(j.Stage)
+			if stage == curiosity.Stage {
+				if err := s.CheckCuriosityTx(ctx, tx, owner, cost); err != nil {
+					return err
+				}
+			}
 			if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(current_database()||':'||current_schema()||':budget:'||$1,0))", stage); err != nil {
 				return err
 			}

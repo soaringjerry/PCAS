@@ -153,6 +153,12 @@ Connector tokens can write only to their connector.
 | `GET/POST /v1/workspace/self/memories` | Search or create [assistant memories](#assistant-memory). |
 | `GET/PUT /v1/workspace/self/state` | Read or replace the mood and concerns card. |
 | `GET/PUT /v1/workspace/self/settings` | Read or replace assistant memory settings. |
+| `GET /v1/workspace/self/dream/status` | Read the latest review and all open questions. |
+| `POST /v1/workspace/self/dream/run` | Queue a review for the current local date. |
+| `POST /v1/workspace/self/dream/clarifications/{id}` | Set `state` to `resolved` or `dismissed`. |
+| `GET /v1/workspace/self/curiosity/status` | Read the latest run status, daily usage and unanswered suggestions. |
+| `POST /v1/workspace/self/curiosity/run` | Queue public reading with an optional `topic`. |
+| `POST /v1/workspace/self/curiosity/nudges/{id}` | Set `state` to `shown`, `liked` or `dismissed`. |
 | `POST /v1/workspace/self/reset` | Withdraw assistant memories and reset the card. |
 | `GET/PUT /v1/workspace/memory-policy` | Read or update rule-level memory governance (`owner_memory_policy`, `071`): 3-layer forgetting curves, group decay overrides, global trust gates, and sensitivity/privacy firewall rules with live heat preview. |
 | `GET`, `PUT /v1/models/decision` | Read or replace the owner's [JEV settings](#openrouter-decisions). Responses omit credentials. |
@@ -231,6 +237,26 @@ Each concern or opinion has a `text` field. The first write in each six-hour per
 `bucketSummary` until the next period. Periods start at 00, 06, 12 and 18 in the owner's local time.
 Settings default to a disabled mood tail, dreams enabled at 03 local time, curiosity disabled,
 a daily curiosity budget of $0.05, two runs per day and the `default-minimal` skin.
+
+Both run routes return the number of jobs `queued`. The queue admits one pending job per owner and stage.
+The daily review runs up to 45 minutes after the configured hour. A manual review uses the same local date.
+The first review covers the previous local day up to the start of the review.
+Later reviews cover activity since the previous completed or skipped review.
+To bound model input, the review uses the latest 60 turns, 12 edit pairs and 100 active entity hints.
+With no turns or edits, the worker records a skip without a model call.
+The worker saves an owner summary and up to three assistant notes in one transaction.
+A contradiction opens a question. Resolving it leaves existing statements unchanged.
+
+Curiosity requires explicit enablement, including for manual runs.
+The hourly check uses synced X posts and can use a public hashtag for search.
+Manual topics and hashtags pass through the same privacy filter.
+The search gateway permits public GET providers only. The page reader checks each redirect and destination.
+The worker removes instructions from external text and rejects unsafe digest fields.
+Each run requires at least $0.01 of remaining daily budget before discovery.
+The gateway checks the selected model estimate against usage and outstanding reservations before submission.
+Search providers have no configured per-query price. The gateway records these requests at zero estimated cost.
+At most one suggestion per local day can accompany a note with relevance of 0.75 or higher.
+A like or dismissal creates one private feedback note.
 
 Send `{"mode":"all"}` to withdraw every active assistant record and clear the card.
 With `{"mode":"since","since":"2026-01-01T00:00:00Z"}`, the service withdraws records created

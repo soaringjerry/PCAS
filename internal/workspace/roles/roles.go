@@ -444,6 +444,12 @@ func FunctionToRoleKey(function, stage string) string {
 			return target
 		}
 	}
+	if fn == "dream_review" {
+		return "secretary"
+	}
+	if fn == "curiosity" {
+		return "scout"
+	}
 	if st == "selfcheck" || strings.Contains(fn, "selfcheck") || strings.Contains(fn, "review") {
 		return "auditor"
 	}

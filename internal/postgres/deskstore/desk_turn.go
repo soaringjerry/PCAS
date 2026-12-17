@@ -102,7 +102,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 	text := strings.TrimSpace(req.Text)
 	// Finish accepted input durably even when the caller disconnects. Model
 	// generation still observes the caller cancellation below.
-	requestCtx := ctx
+	requestCtx := modelcall.WithPrivacyTracking(ctx)
 	turnStarted := time.Now()
 	requestCtx, timing := budgetstore.NewExecutionTimer(requestCtx, "secretary", turnStarted)
 	ctx = requestCtx

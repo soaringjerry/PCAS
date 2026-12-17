@@ -57,6 +57,9 @@ func New(ctx context.Context, c workspace.Command, origin Origin, fx Effects) (w
 		}
 		item.Notes = c.Text
 	}
+	if kind == "idea" && origin.Actor == "mcp" {
+		item.Body = c.Text
+	}
 	item.ProjectID = c.ProjectID
 	if kind == "task" && c.Due != "" {
 		if _, err := time.Parse(time.RFC3339, c.Due); err != nil {

@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -91,6 +92,20 @@ func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 	}
 	if allowed == nil {
 		allowed = []string{}
+	}
+	vault, err := memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, agent.ID, allowed)
+	if err != nil {
+		return nil, err
+	}
+	if len(vault) > 0 {
+		visible := allowed[:0]
+		for _, id := range allowed {
+			if !vault[memory.ID(id)] {
+				visible = append(visible, id)
+			}
+		}
+		modelcall.CountFiltered(ctx, len(allowed)-len(visible))
+		allowed = visible
 	}
 	ms, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, !retired, memoryread.MemoryReadOptions{UseCurrent: !retired, IDs: allowed, Query: workspace.MemoryQuery{Retired: retired}})
 	if err != nil {

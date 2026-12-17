@@ -61,7 +61,7 @@ type executionKey struct{}
 // request or a committed deputy lease supplies it. Child stages inherit it;
 // they cannot create an execution from a turn ID.
 func WithExecution(ctx context.Context, execution Request) context.Context {
-	return context.WithValue(ctx, executionKey{}, execution)
+	return context.WithValue(WithPrivacyTracking(ctx), executionKey{}, execution)
 }
 
 // Execution returns the admitted execution of ctx.

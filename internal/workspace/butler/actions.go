@@ -13,7 +13,10 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 )
+
+var ErrVaultOutboundBlocked = errors.New("vault_outbound_blocked")
 
 const (
 	Email     = "email_reply_draft"
@@ -197,6 +200,9 @@ func (r Review) Act(ctx context.Context, scope memory.Scope, k Key, op, body str
 		case "ok":
 			if !a.replyable() {
 				return nil, memory.ErrInvalid
+			}
+			if _, drawer, _ := memorypolicy.ScoreSensitivity(memorypolicy.SensitivityInput{Title: a.Subject, Text: a.Body}); drawer == memorypolicy.DrawerVault {
+				return nil, ErrVaultOutboundBlocked
 			}
 			if sender == "" {
 				return nil, connectors.ErrGoogleNotConnected

@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
@@ -196,6 +197,13 @@ func (s *Store) Commit(ctx context.Context, scope memory.Scope, in memory.Commit
 			if _, err := tx.Exec(ctx, "INSERT INTO evidence(owner_id,id,source_id,source_version,target_id,target_version,locator,acquisition,stance) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)", string(scope.OwnerID), string(id), string(e.Source.ID), e.Source.Version, string(e.Target.ID), e.Target.Version, kernel.JSON(e.Locator), e.Acquisition, e.Stance); err != nil {
 				return err
 			}
+		}
+		ids := make([]string, 0, len(refs))
+		for _, ref := range refs {
+			ids = append(ids, string(ref.ID))
+		}
+		if err := sourcestore.ScoreRecordsTx(ctx, tx, scope.OwnerID, ids); err != nil {
+			return err
 		}
 		for _, ref := range refs {
 			if ref.Kind != memory.RelationKind {

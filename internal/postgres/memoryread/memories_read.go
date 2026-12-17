@@ -16,6 +16,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 )
 
 type MemoryReadOptions struct {
@@ -72,6 +73,9 @@ func MemoryWhere(scope memory.Scope, currentOnly bool, opts MemoryReadOptions) (
 		clauses = append(clauses, fmt.Sprintf("(c.subject_id=$%d::uuid OR EXISTS(SELECT 1 FROM claim_mentions cm WHERE (cm.owner_id,cm.claim_id,cm.claim_version)=(c.owner_id,c.claim_id,c.version) AND cm.entity_id=$%d::uuid))", slot, slot))
 	}
 	q := opts.Query
+	if q.Drawer != "" {
+		add("r.privacy_drawer=$%d", q.Drawer)
+	}
 	if q.RetiredBy != "" {
 		add("EXISTS(SELECT 1 FROM claims retired WHERE retired.owner_id=r.owner_id AND retired.id=r.id AND retired.retired_by=$%d::uuid)", q.RetiredBy)
 	}
@@ -144,7 +148,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + MemoryEventColumns() + "," + mentionsAvailable + `,
  coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text,
- coalesce(to_jsonb(c)->>'memory_layer','semantic')` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if currentOnly && opts.UseCurrent && opts.IDs != nil {
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
@@ -180,7 +184,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var precision, layer string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -379,6 +383,9 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 }
 
 func validateMemoryQuery(q *workspace.MemoryQuery) error {
+	if q.Drawer != "" && memorypolicy.DrawerRank(q.Drawer) < 0 {
+		return memory.ErrInvalid
+	}
 	if q.Limit == 0 {
 		q.Limit = 50
 	}

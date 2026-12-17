@@ -125,6 +125,7 @@ type RoutingPolicy struct {
 
 // SelectionRequest describes a task needing a model provider.
 type SelectionRequest struct {
+	RequireLocal      bool
 	Role              string  `json:"role"` // secretary, deputy, background, private
 	RoleKey           string  `json:"role_key,omitempty"`
 	PreferredTier     string  `json:"preferred_tier,omitempty"` // fast, balanced, reasoning, local

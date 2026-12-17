@@ -35,6 +35,24 @@ func (s *State) MemoryPolicySnapshot(ctx context.Context, scope memory.Scope) (m
 			return err
 		}
 		out.Policy = pol
+		out.DrawerThresholds = pol.Sensitivity.DrawerThresholds
+		out.DrawerCounts = map[string]int{"public": 0, "work": 0, "private": 0, "vault": 0}
+		counts, err := tx.Query(ctx, "SELECT privacy_drawer,count(*) FROM owner_memory_records WHERE owner_id=$1 AND state='active' GROUP BY privacy_drawer", owner)
+		if err != nil {
+			return err
+		}
+		for counts.Next() {
+			var drawer string
+			var n int
+			if err := counts.Scan(&drawer, &n); err != nil {
+				counts.Close()
+				return err
+			}
+			out.DrawerCounts[drawer] = n
+		}
+		if err := counts.Err(); err != nil {
+			return err
+		}
 
 		// Check whether status_current_members and claim_revisions.memory_layer exist.
 		var hasLayer, hasMembers bool

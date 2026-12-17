@@ -80,6 +80,8 @@ type Policy interface{ CallPolicy() }
 
 // Request separates execution identity from an individual paid invocation.
 type Request struct {
+	RequireLocal          bool
+	PrivacyBlocks         []PrivacyBlockEvent
 	OwnerID               memory.ID
 	ExecutionID           memory.ID
 	RootExecutionID       memory.ID
@@ -230,6 +232,7 @@ type Journal interface {
 }
 
 type Gateway struct {
+	privacy       PrivacyGuard
 	providers     Providers
 	accounting    Accounting
 	results       Results
@@ -340,7 +343,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
 		shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
 		switch {
-		case providerID == "auto":
+		case providerID == "auto" || (request.RequireLocal && providerID == ""):
 			shouldRoute = true
 		case hasRoleOverride:
 			shouldRoute = true
@@ -375,6 +378,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 				PreferredTier:     hint.PreferredTier,
 				StickyProviderID:  hint.StickyProviderID,
 				RequireSearch:     request.Search,
+				RequireLocal:      request.RequireLocal,
 				BudgetUtilization: util,
 			}); dec.ProviderID != "" {
 				providerID = dec.ProviderID
@@ -432,10 +436,21 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				defer coordinator.BeginInteractiveCall(ctx)()
 			}
 		}
+		request.RequireLocal, err = g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
+		if err != nil {
+			return nil, err
+		}
+		if request.RequireLocal {
+			request.restrictLocal()
+		}
+		request.PrivacyBlocks = append(request.PrivacyBlocks, privacyEvents(ctx, request.Stage)...)
 		// Resolve after waiting so the route sees the preceding call's 429.
 		provider, err := g.resolveProvider(ctx, &request)
 		if err != nil {
 			return nil, err
+		}
+		if request.RequireLocal && !provider.IsLocalOrLAN() {
+			return nil, g.blocked(ctx, request.directIdentity(provider))
 		}
 		if isBackground {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {

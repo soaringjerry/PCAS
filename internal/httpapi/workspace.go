@@ -32,6 +32,7 @@ type VoiceTranscriber interface {
 
 type Options struct {
 	EmbeddingShadow retrieval.ShadowStore
+	MCP             MCPStore
 	GoogleSender    *connectors.GoogleSenderManager
 	Butler          butler.Review
 	Patrol          butler.Patrol
@@ -98,7 +99,7 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux) {
 				return
 			}
 			values := r.URL.Query()
-			q := workspace.MemoryQuery{Q: values.Get("q"), Entity: values.Get("entity"), Nature: values.Get("nature"), Group: values.Get("group"), Category: values.Get("category"), From: values.Get("from"), To: values.Get("to"), Project: values.Get("project"), Epistemic: values.Get("epistemic"), Agent: values.Get("agent"), Cursor: values.Get("cursor")}
+			q := workspace.MemoryQuery{Drawer: values.Get("drawer"), Q: values.Get("q"), Entity: values.Get("entity"), Nature: values.Get("nature"), Group: values.Get("group"), Category: values.Get("category"), From: values.Get("from"), To: values.Get("to"), Project: values.Get("project"), Epistemic: values.Get("epistemic"), Agent: values.Get("agent"), Cursor: values.Get("cursor")}
 			q.Retired = values.Get("retired") == "1"
 			q.Trust = values.Get("trust")
 			q.RetiredBy = values.Get("retiredBy")

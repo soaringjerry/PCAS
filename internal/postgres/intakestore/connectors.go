@@ -345,7 +345,7 @@ func (s *Intake) linkEpisodeTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	var id, prevTitle string
 	var version int
 	err := tx.QueryRow(ctx, `SELECT k.episode_id::text,r.version,e.title FROM episode_keys k
-		JOIN memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.episode_id)
+		JOIN owner_memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.episode_id)
 		JOIN episodes e ON (e.owner_id,e.id,e.version)=(r.owner_id,r.id,r.version)
 		WHERE k.owner_id=$1 AND k.external_key=$2 AND r.state='active'`, string(scope.OwnerID), key).Scan(&id, &version, &prevTitle)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -355,7 +355,7 @@ func (s *Intake) linkEpisodeTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 			sql  string
 			args []any
 		}{
-			{"INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'episode',1)", []any{string(scope.OwnerID), id}},
+			{"INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,'episode',1)", []any{string(scope.OwnerID), id}},
 			{"INSERT INTO record_versions(owner_id,record_id,version) VALUES($1,$2,1)", []any{string(scope.OwnerID), id}},
 			{"INSERT INTO episodes(owner_id,id,version,title) VALUES($1,$2,1,$3)", []any{string(scope.OwnerID), id, title}},
 			{"INSERT INTO episode_keys(owner_id,external_key,episode_id) VALUES($1,$2,$3)", []any{string(scope.OwnerID), key, id}},

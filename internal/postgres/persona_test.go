@@ -269,11 +269,11 @@ func TestPersonaSamplesSmallChannelsAndUsesChunkVectors(t *testing.T) {
 	insertGraphTestSource(t, s, scope, "desk", "old", "", "", "old notes", now.AddDate(0, 0, -15))
 	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		for _, q := range []string{
-			`INSERT INTO memory_records(owner_id,id,version,kind) SELECT $1,gen_random_uuid(),1,'source' FROM generate_series(1,3300)`,
+			`INSERT INTO memory_records(memory_origin,owner_id,id,version,kind) SELECT 'owner',$1,gen_random_uuid(),1,'source' FROM generate_series(1,3300)`,
 			`INSERT INTO record_versions(owner_id,record_id,version) SELECT owner_id,id,1 FROM memory_records WHERE owner_id=$1 ON CONFLICT DO NOTHING`,
 			`INSERT INTO sources(owner_id,id,connector,external_id) SELECT owner_id,id,'archive-records',id::text FROM memory_records WHERE owner_id=$1 ON CONFLICT DO NOTHING`,
 			`INSERT INTO source_versions(owner_id,source_id,version,external_version,content_hash,body,media_type) SELECT owner_id,id,1,'v1',decode(repeat('ab',32),'hex'),'old mail','text/plain' FROM sources WHERE owner_id=$1 AND connector='archive-records'`,
-			`INSERT INTO memory_records(owner_id,id,version,kind) VALUES($1,gen_random_uuid(),1,'chunk')`,
+			`INSERT INTO memory_records(memory_origin,owner_id,id,version,kind) VALUES('owner',$1,gen_random_uuid(),1,'chunk')`,
 			`INSERT INTO record_versions(owner_id,record_id,version) SELECT owner_id,id,1 FROM memory_records WHERE owner_id=$1 AND kind='chunk'`,
 			`INSERT INTO chunks(owner_id,id,version,source_id,source_version,ordinal,start_rune,end_rune,body) SELECT r.owner_id,r.id,1,s.id,1,0,0,11,'quiet topic' FROM memory_records r JOIN sources s ON r.owner_id=s.owner_id AND s.connector='x' WHERE r.owner_id=$1 AND r.kind='chunk'`,
 			`INSERT INTO embeddings SELECT owner_id,id,version,'small',3,'[0,1,2]' FROM chunks WHERE owner_id=$1`,

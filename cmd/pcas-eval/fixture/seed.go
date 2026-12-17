@@ -163,7 +163,7 @@ func index(ctx context.Context, tx pgx.Tx, owner, id, text string) error {
 	return err
 }
 func record(ctx context.Context, tx pgx.Tx, owner, id, kind string, expressed, recorded time.Time) error {
-	if _, err := tx.Exec(ctx, `INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,$3,1)`, owner, id, kind); err != nil {
+	if _, err := tx.Exec(ctx, `INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,$3,1)`, owner, id, kind); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO record_versions(owner_id,record_id,version,actor,expressed_at,recorded_at) VALUES($1,$2,1,'ai',$3,$4)`, owner, id, expressed, recorded)

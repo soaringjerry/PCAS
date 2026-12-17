@@ -43,7 +43,7 @@ func EnqueueGraphWeaveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor
 	}
 
 	var claimCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_records r
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM owner_memory_records r
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired = ''`, string(owner)).Scan(&claimCount); err != nil || claimCount < 6 {
 		return 0, err
@@ -55,7 +55,7 @@ WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired
 	if err := tx.QueryRow(ctx, `
 WITH active_ents AS MATERIALIZED (
   SELECT er.id
-  FROM memory_records er
+  FROM owner_memory_records er
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
   LEFT JOIN entity_merges m ON m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL
   WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
@@ -70,7 +70,7 @@ ent_claims AS (
     FROM claim_mentions WHERE owner_id = $1
   ) cm
   JOIN active_ents ae ON ae.id = cm.entity_id
-  JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+  JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
   JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
   WHERE cr.state = 'active' AND rv.state = 'active' AND cl.retired = ''
@@ -124,7 +124,7 @@ func EnqueueGraphDetectiveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, an
 	}
 
 	var claimCount int
-	if err := tx.QueryRow(ctx, `SELECT count(*) FROM memory_records r
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM owner_memory_records r
 JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
 WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired = ''`, string(owner)).Scan(&claimCount); err != nil || claimCount < 10 {
 		return 0, err

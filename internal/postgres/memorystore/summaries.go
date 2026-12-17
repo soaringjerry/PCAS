@@ -31,7 +31,7 @@ func (s *Memory) Summarize(ctx context.Context, scope memory.Scope, in memory.Su
 func (s *Memory) summarizeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.SummaryRequest) (memory.SummaryResult, error) {
 	out := memory.SummaryResult{Coverage: retrieval.NewCoverage(), Dependencies: []memory.Ref{}}
 	out.Root.ID = in.ID
-	err := tx.QueryRow(ctx, `SELECT version,kind FROM memory_records r WHERE owner_id=$1 AND id=$2 AND state='active' AND kind IN ('source','entity','episode','claim') AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$4)) FOR SHARE`, string(scope.OwnerID), string(in.ID), scope.IsOwner, scope.PrincipalID).Scan(&out.Root.Version, &out.Root.Kind)
+	err := tx.QueryRow(ctx, `SELECT version,kind FROM owner_memory_records r WHERE owner_id=$1 AND id=$2 AND state='active' AND kind IN ('source','entity','episode','claim') AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$4)) FOR SHARE`, string(scope.OwnerID), string(in.ID), scope.IsOwner, scope.PrincipalID).Scan(&out.Root.Version, &out.Root.Kind)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, memory.ErrNotFound
 	}
@@ -55,7 +55,7 @@ func (s *Memory) summarizeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope,
  UNION SELECT source_id FROM source_versions WHERE owner_id=$1 AND derived_from_id=$2 AND derived_from_version=$3
  UNION SELECT source_id FROM archive_entries WHERE owner_id=$1 AND archive_id=$2 AND archive_version=$3
  ) SELECT r.id::text,t.version,r.kind,left(t.body,1200),coalesce(c.nature,''),coalesce(c.confirmation,''),coalesce(sc.role,''),coalesce(sc.branch,''),coalesce(sc.gaps,'[]'),rv.valid_from,rv.valid_to
- FROM ids JOIN memory_records r ON r.id=ids.id AND r.owner_id=$1 JOIN memory_text t ON t.owner_id=r.owner_id AND t.id=r.id
+ FROM ids JOIN owner_memory_records r ON r.id=ids.id AND r.owner_id=$1 JOIN owner_memory_text t ON t.owner_id=r.owner_id AND t.id=r.id
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(t.owner_id,t.id,t.version)
  LEFT JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(t.owner_id,t.id,t.version)
  LEFT JOIN source_contexts sc ON (sc.owner_id,sc.source_id,sc.source_version)=(t.owner_id,t.id,t.version)
@@ -97,7 +97,7 @@ func (s *Memory) summarizeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope,
 	var stale bool
 	var summaryID string
 	var version int
-	err = tx.QueryRow(ctx, `SELECT k.summary_id::text,r.version,k.membership_hash,d.stale FROM summary_keys k JOIN memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.summary_id) JOIN derived_views d ON (d.owner_id,d.id,d.version)=(r.owner_id,r.id,r.version) WHERE k.owner_id=$1 AND k.root_id=$2 AND k.root_version=$3 AND k.principal_id=$4 AND k.budget=$5`, string(scope.OwnerID), string(in.ID), out.Root.Version, principal, in.Tokens).Scan(&summaryID, &version, &previous, &stale)
+	err = tx.QueryRow(ctx, `SELECT k.summary_id::text,r.version,k.membership_hash,d.stale FROM summary_keys k JOIN owner_memory_records r ON (r.owner_id,r.id)=(k.owner_id,k.summary_id) JOIN derived_views d ON (d.owner_id,d.id,d.version)=(r.owner_id,r.id,r.version) WHERE k.owner_id=$1 AND k.root_id=$2 AND k.root_version=$3 AND k.principal_id=$4 AND k.budget=$5`, string(scope.OwnerID), string(in.ID), out.Root.Version, principal, in.Tokens).Scan(&summaryID, &version, &previous, &stale)
 	if err == nil && !stale && bytes.Equal(previous, hash[:]) {
 		out.Ref = memory.Ref{ID: memory.ID(summaryID), Version: version, Kind: "summary"}
 		out.Cached = true
@@ -108,7 +108,7 @@ func (s *Memory) summarizeTx(ctx context.Context, tx pgx.Tx, scope memory.Scope,
 	}
 	if summaryID == "" {
 		summaryID = string(memory.NewID())
-		if _, err = tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,'summary',1)", string(scope.OwnerID), summaryID); err != nil {
+		if _, err = tx.Exec(ctx, "INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,'summary',1)", string(scope.OwnerID), summaryID); err != nil {
 			return out, err
 		}
 	}
@@ -156,7 +156,7 @@ func (s *Memory) ConfigureActivity(ctx context.Context, scope memory.Scope, in m
 	}
 	return pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		var version int
-		if err := tx.QueryRow(ctx, "SELECT version FROM memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(in.Ref.ID)).Scan(&version); err != nil {
+		if err := tx.QueryRow(ctx, "SELECT version FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND state='active' FOR UPDATE", string(scope.OwnerID), string(in.Ref.ID)).Scan(&version); err != nil {
 			return memory.ErrNotFound
 		}
 		if version != in.Ref.Version {
@@ -169,7 +169,7 @@ func (s *Memory) ConfigureActivity(ctx context.Context, scope memory.Scope, in m
 
 func RefreshSummaryJobsTx(ctx context.Context, tx pgx.Tx, owner, id memory.ID) error {
 	_, err := tx.Exec(ctx, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage)
- SELECT gen_random_uuid(),r.owner_id,r.id,r.version,'memory.summary' FROM memory_records r WHERE r.owner_id=$1 AND r.state='active' AND r.kind IN ('source','claim','entity','episode') AND (r.id=$2 OR r.id IN (SELECT k.root_id FROM summary_keys k JOIN derived_dependencies d ON(d.owner_id,d.view_id)=(k.owner_id,k.summary_id) WHERE k.owner_id=$1 AND d.dependency_id=$2))
+ SELECT gen_random_uuid(),r.owner_id,r.id,r.version,'memory.summary' FROM owner_memory_records r WHERE r.owner_id=$1 AND r.state='active' AND r.kind IN ('source','claim','entity','episode') AND (r.id=$2 OR r.id IN (SELECT k.root_id FROM summary_keys k JOIN derived_dependencies d ON(d.owner_id,d.view_id)=(k.owner_id,k.summary_id) WHERE k.owner_id=$1 AND d.dependency_id=$2))
  ON CONFLICT(owner_id,record_id,record_version,stage) DO UPDATE SET state='queued',attempts=0,available_at=now(),error_code='',lease_token=NULL,lease_until=NULL WHERE memory_jobs.state!='leased'`, string(owner), string(id))
 	return err
 }

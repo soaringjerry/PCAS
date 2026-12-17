@@ -26,8 +26,8 @@ func (s *Interp) QueueSupersededRejudge(ctx context.Context, scope memory.Scope)
 		tag, err := tx.Exec(ctx, `INSERT INTO memory_jobs(id,owner_id,record_id,record_version,stage,priority)
  SELECT gen_random_uuid(),r.owner_id,r.id,r.version,
  'memory.compare:'||$2::int::text||':rejudge:'||r.id::text||':'||r.version::text||':'||n.id::text||':'||n.version::text,$3
- FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
- JOIN memory_records n ON(n.owner_id,n.id)=(cl.owner_id,cl.retired_by)
+ FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ JOIN owner_memory_records n ON(n.owner_id,n.id)=(cl.owner_id,cl.retired_by)
  WHERE cl.owner_id=$1 AND cl.retired='superseded' AND r.state='active' AND n.state='active'
  AND NOT EXISTS(SELECT 1 FROM background_markers m WHERE (m.owner_id,m.record_id,m.record_version)=(r.owner_id,r.id,r.version)
  AND m.stage='memory.compare:'||$2::int::text||':rejudge:'||r.id::text||':'||r.version::text||':'||n.id::text||':'||n.version::text)
@@ -46,8 +46,8 @@ type rejudgeInput struct {
 
 func readRejudgePair(ctx context.Context, tx pgx.Tx, j worker.Job, refs []memory.Ref) (*rejudgeInput, error) {
 	var current bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
- JOIN memory_records n ON(n.owner_id,n.id)=(cl.owner_id,cl.retired_by)
+	err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ JOIN owner_memory_records n ON(n.owner_id,n.id)=(cl.owner_id,cl.retired_by)
  WHERE cl.owner_id=$1 AND cl.id=$2 AND cl.retired='superseded' AND cl.retired_by=$3
  AND r.version=$4 AND n.version=$5 AND r.state='active' AND n.state='active'
  AND claim_source_is_current($1,$2,$4,now()) AND claim_source_is_current($1,$3,$5,now()))`, string(j.OwnerID), string(refs[0].ID), string(refs[1].ID), refs[0].Version, refs[1].Version).Scan(&current)
@@ -59,7 +59,7 @@ func readRejudgePair(ctx context.Context, tx pgx.Tx, j worker.Job, refs []memory
 		m := CompareMemory{OrganizeMemory: OrganizeMemory{N: i + 1, Ref: ref}}
 		err = tx.QueryRow(ctx, `SELECT c.value #>> '{}',rv.expressed_at,
  (c.confirmation='confirmed' OR EXISTS(SELECT 1 FROM record_versions edited WHERE edited.owner_id=r.owner_id AND edited.record_id=r.id AND edited.version>1 AND edited.actor='user') OR `+restoredMemorySQL("1")+`)
- FROM claims cl JOIN memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
+ FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE cl.owner_id=$1 AND cl.id=$2`, string(j.OwnerID), string(ref.ID)).Scan(&m.Text, &m.ExpressedAt, &m.Protected)
@@ -126,7 +126,7 @@ func (a compareSession) ApplyRejudge(ctx context.Context, j worker.Job, refs []m
 			return err
 		}
 		// Fence the original retirement and both record versions against user edits.
-		rows, err := tx.Query(ctx, `SELECT r.id FROM memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
+		rows, err := tx.Query(ctx, `SELECT r.id FROM owner_memory_records r JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) ORDER BY r.id FOR UPDATE OF r,cl`, string(j.OwnerID), []string{string(refs[0].ID), string(refs[1].ID)})
 		if err != nil {
 			return err

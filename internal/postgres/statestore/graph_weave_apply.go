@@ -198,7 +198,7 @@ func (s *State) WeaveCoverage(ctx context.Context, owner memory.ID, ruleVersion 
 	err = s.Pool.QueryRow(ctx, `
 WITH active_ents AS (
   SELECT er.id
-  FROM memory_records er
+  FROM owner_memory_records er
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
   WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
     AND ev.entity_type IN ('project','area','organization','person','place','topic')
@@ -206,7 +206,7 @@ WITH active_ents AS (
     AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
     AND EXISTS (
       SELECT 1 FROM claim_mentions cm
-      JOIN memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+      JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
       JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
       WHERE cm.owner_id = er.owner_id AND cm.entity_id = er.id AND cr.state = 'active' AND cl.retired = ''
     )

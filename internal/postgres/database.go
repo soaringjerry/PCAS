@@ -28,6 +28,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
 	"github.com/soaringjerry/PCAS/internal/postgres/ownerstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/schedulestore"
+	"github.com/soaringjerry/PCAS/internal/postgres/selfstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/usagelog"
@@ -46,6 +47,7 @@ var migrations embed.FS
 type Store struct {
 	*kernel.DB
 	*versionstore.Versions
+	*selfstore.Self
 	*deskstore.Desk
 	*commandstore.Commands
 	*deputystore.Deputy
@@ -214,6 +216,7 @@ func newStore(db *kernel.DB) *Store {
 		Interp:    interpPart,
 		Workspace: workspacePart,
 		Versions:  &versionstore.Versions{DB: db},
+		Self:      &selfstore.Self{DB: db, Owners: ownersPart},
 		Intake:    intakePart,
 		Calls:     callsPart,
 		State:     statePart,

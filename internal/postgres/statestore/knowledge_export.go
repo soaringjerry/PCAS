@@ -69,7 +69,7 @@ func (s *State) ReadKnowledgeExport(ctx context.Context, scope memory.Scope) (wo
 		mRows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.category, c.memory_layer, c.subject_id, r.updated_at
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)

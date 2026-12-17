@@ -175,7 +175,7 @@ FOR UPDATE`, owner, proposalID).Scan(&action, &srcID, &tgtID, &rawPayload, &stat
 				continue
 			}
 			var current bool
-			err := tx.QueryRow(ctx, `SELECT true FROM memory_records r
+			err := tx.QueryRow(ctx, `SELECT true FROM owner_memory_records r
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.id=$2 AND r.state='active' AND rv.state='active'
@@ -258,9 +258,9 @@ SELECT p.id::text, p.action, p.source_entity_id::text, coalesce(p.target_entity_
   coalesce(sev.name, ''), coalesce(sev.entity_type, ''),
   coalesce(tev.name, ''), coalesce(tev.entity_type, '')
 FROM entity_curation_proposals p
-LEFT JOIN memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_entity_id)
+LEFT JOIN owner_memory_records sr ON (sr.owner_id, sr.id) = (p.owner_id, p.source_entity_id)
 LEFT JOIN entity_versions sev ON (sev.owner_id, sev.entity_id, sev.version) = (sr.owner_id, sr.id, sr.version)
-LEFT JOIN memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
+LEFT JOIN owner_memory_records tr ON (tr.owner_id, tr.id) = (p.owner_id, p.target_entity_id)
 LEFT JOIN entity_versions tev ON (tev.owner_id, tev.entity_id, tev.version) = (tr.owner_id, tr.id, tr.version)
 WHERE p.owner_id = $1 AND p.id = $2::uuid`, owner, proposalID).Scan(
 		&p.ID, &p.Action, &p.SourceEntityID, &p.TargetEntityID,

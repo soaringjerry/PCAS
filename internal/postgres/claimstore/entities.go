@@ -30,7 +30,7 @@ func EntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, kind, name string
 	}
 	var id string
 	err := tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e
-		JOIN memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
+		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
 		WHERE e.owner_id=$1 AND e.entity_type=$2 AND r.state='active'
 		AND ($2='self' OR EXISTS(SELECT 1 FROM aliases a WHERE a.owner_id=e.owner_id AND a.entity_id=e.entity_id
 		  AND lower(btrim(a.alias,$4))=lower($3))) ORDER BY r.created_at,r.id LIMIT 1`, string(owner), kind, name, EntityWhitespace).Scan(&id)

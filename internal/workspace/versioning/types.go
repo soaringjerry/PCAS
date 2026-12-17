@@ -18,11 +18,12 @@ const (
 	WorkItem        ObjectKind = "work_item"
 	Entity          ObjectKind = "entity"
 	Claim           ObjectKind = "claim"
+	SelfState       ObjectKind = "self_state"
 )
 
 func (k ObjectKind) Valid() bool {
 	switch k {
-	case GlobalHandover, ProjectHandover, WorkItem, Entity, Claim:
+	case GlobalHandover, ProjectHandover, WorkItem, Entity, Claim, SelfState:
 		return true
 	}
 	return false

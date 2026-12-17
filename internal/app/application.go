@@ -19,6 +19,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
 )
@@ -181,6 +182,7 @@ type Workspace struct {
 }
 
 var _ versioning.API = Workspace{}
+var _ selfmemory.API = Workspace{}
 
 // NewWorkspace gives the notifier's workspace the application's secretary.
 func NewWorkspace(notifier *postgres.Notifier, application *Application) Workspace {

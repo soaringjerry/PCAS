@@ -4,6 +4,7 @@ import "time"
 
 // TopologyNode is the domain representation of one entity participating in full-graph topology math.
 type TopologyNode struct {
+	Origin        string `json:"origin,omitempty"`
 	Key           string
 	EntityID      string
 	Kind          string
@@ -29,7 +30,7 @@ type TopologyEdge struct {
 	Kind             string // hierarchy, relation, selector, claim, conversation, hypothesis
 	RelationType     string
 	EpistemicTier    string // fact, inferred, selector, hypothesis
-	Origin           string
+	Origin           string `json:"origin,omitempty"`
 	Label            string
 	EvidenceQuote    string
 	Confidence       float64

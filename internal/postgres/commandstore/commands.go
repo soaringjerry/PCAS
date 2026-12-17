@@ -46,7 +46,7 @@ func (s *Commands) CommandTx(ctx context.Context, tx pgx.Tx, scope memory.Scope,
 // kept of its changes are deleted like any other material.
 func (s *Commands) deleteItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace.Item) error {
 	var receipt memory.Ref
-	err := tx.QueryRow(ctx, `SELECT s.id::text,r.version FROM sources s JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+	err := tx.QueryRow(ctx, `SELECT s.id::text,r.version FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 		WHERE s.owner_id=$1 AND s.connector='actions' AND s.external_id=$2 AND r.state='active'`, string(scope.OwnerID), item.ID).Scan(&receipt.ID, &receipt.Version)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return err

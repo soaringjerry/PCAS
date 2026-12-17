@@ -72,7 +72,7 @@ func (s *State) knowledgeTreeWithCachesTx(
 	if err := tx.QueryRow(ctx, `
 WITH active_claims AS (
   SELECT c.memory_layer
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -84,7 +84,7 @@ SELECT
   count(*) FILTER (WHERE memory_layer = 'semantic'),
   count(*) FILTER (WHERE memory_layer = 'episodic'),
   count(*) FILTER (WHERE memory_layer = 'reference'),
-  (SELECT count(*) FROM sources s JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active'),
+  (SELECT count(*) FROM sources s JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id) WHERE s.owner_id = $1 AND r.state = 'active'),
   (SELECT count(*) FROM memory_signals WHERE owner_id = $1),
   (SELECT count(*) FROM memory_patterns WHERE owner_id = $1 AND state <> 'dismissed')
 FROM active_claims`, owner).Scan(
@@ -159,7 +159,7 @@ WHERE w.owner_id = $1 AND w.kind = 'project'`, owner)
 	aRows, err := tx.Query(ctx, `
 SELECT a.entity_id::text, a.alias
 FROM aliases a
-JOIN memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
+JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (a.owner_id, a.entity_id, a.entity_version)
 WHERE a.owner_id = $1 AND r.state = 'active'
 ORDER BY a.alias`, owner)
 	if err != nil {
@@ -187,9 +187,9 @@ SELECT m.key, m.kind, m.name, coalesce(m.entity_id::text, ''), count(*),
   max(coalesce(rv.expressed_at, r.updated_at)),
   coalesce(ev.disambiguation->>'work_item_id', '')
 FROM status_current_members m
-JOIN memory_records r ON (r.owner_id, r.id) = (m.owner_id, m.claim_id)
+JOIN owner_memory_records r ON (r.owner_id, r.id) = (m.owner_id, m.claim_id)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (m.owner_id, m.claim_id, m.claim_version)
-LEFT JOIN memory_records er ON m.entity_id IS NOT NULL AND (er.owner_id, er.id) = (m.owner_id, m.entity_id)
+LEFT JOIN owner_memory_records er ON m.entity_id IS NOT NULL AND (er.owner_id, er.id) = (m.owner_id, m.entity_id)
 LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE m.owner_id = $1
 GROUP BY m.key, m.kind, m.name, m.entity_id, ev.disambiguation->>'work_item_id'
@@ -264,7 +264,7 @@ ORDER BY count(*) DESC, m.name`, owner)
 		tRows, err := tx.Query(ctx, `
 WITH current_claims AS MATERIALIZED (
   SELECT r.id AS claim_id, r.version AS claim_version, c.subject_id
-  FROM memory_records r
+  FROM owner_memory_records r
   JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
@@ -274,13 +274,13 @@ WITH current_claims AS MATERIALIZED (
 SELECT c.claim_id::text, 'entity:' || ev.entity_id::text, ev.entity_type
 FROM current_claims c
 JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = ($1, c.claim_id, c.claim_version)
-JOIN memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, cm.entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
 WHERE ev.entity_type IN ('topic', 'area')
 UNION
 SELECT c.claim_id::text, 'entity:' || ev.entity_id::text, ev.entity_type
 FROM current_claims c
-JOIN memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, c.subject_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
 WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('topic', 'area')`, owner)
 		if err != nil {

@@ -92,7 +92,7 @@ func (a EvidenceAccess) VisibleEvidenceTx(ctx context.Context, tx pgx.Tx, f Grap
 		}
 	} else if len(claims) > 0 {
 		refs, err := kernel.QueryDocuments[memory.Ref](ctx, tx, `SELECT jsonb_build_object('id',r.id,'version',r.version,'kind',r.kind)
- FROM memory_records r JOIN claims c ON (c.owner_id,c.id)=(r.owner_id,r.id)
+ FROM owner_memory_records r JOIN claims c ON (c.owner_id,c.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND c.retired=''`, owner, claims)
 		if err != nil {
 			return nil, err
@@ -113,7 +113,7 @@ func (a EvidenceAccess) VisibleEvidenceTx(ctx context.Context, tx pgx.Tx, f Grap
 		args = append(args, a.Agent.ID, a.Thing)
 	}
 	refs, err := kernel.QueryDocuments[memory.Ref](ctx, tx, `SELECT jsonb_build_object('id',r.id,'version',r.version,'kind',r.kind)
- FROM memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ FROM owner_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND rv.state='active'
  AND NOT s.connector=ANY($3::text[]) AND `+vis, args...)

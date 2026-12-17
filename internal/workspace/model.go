@@ -15,6 +15,14 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
+// SelfNoteRef is a terminal reference. It has no graph endpoints.
+type SelfNoteRef struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Text      string    `json:"text"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
 var ErrNewerAction = errors.New("newer action")
 var ErrChangedSince = errors.New("changed since action")
 var ErrWorkStarted = errors.New("work started")

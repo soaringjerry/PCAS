@@ -33,7 +33,7 @@ func EnqueueConversationTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anch
 
 func earlierConversationMemoriesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, run string) ([]extraction.EarlierMemory, error) {
 	rows, err := tx.Query(ctx, `SELECT (c.scope->>'conversation_ref')::int,c.value #>> '{}',r.id::text,r.version
- FROM claim_revisions c JOIN memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
+ FROM claim_revisions c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE c.owner_id=$1 AND c.scope->>'conversation_extraction'=$2 AND r.state='active'
  AND rv.actor='ai' AND c.confirmation<>'confirmed'
@@ -115,7 +115,7 @@ func (u *conversationUnit) Sources(ctx context.Context, conversation string) ([]
 func (u *conversationUnit) Extracted(ctx context.Context, conversation string) (bool, error) {
 	var complete bool
 	err := u.tx.QueryRow(ctx, `SELECT NOT EXISTS(SELECT 1 FROM source_contexts c
- JOIN memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
  WHERE c.owner_id=$1 AND c.conversation_key=$2 AND r.state='active'
  AND NOT EXISTS(SELECT 1 FROM source_extractions x WHERE(x.owner_id,x.source_id,x.source_version)=(c.owner_id,c.source_id,c.source_version) AND x.extractor>=$3 AND x.state IN('done','empty')))`, string(u.job.OwnerID), conversation, ConversationExtractorVersion).Scan(&complete)
 	return complete, err
@@ -198,7 +198,7 @@ func writeConversationStatesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
  SELECT $1,input.id,input.version,$6,CASE WHEN $4<>'' THEN $4 WHEN count(DISTINCT r.id)>0 THEN 'done' ELSE 'empty' END,count(DISTINCT r.id)
  FROM unnest($2::uuid[],$3::int[],$5::bool[]) input(id,version,eligible)
  LEFT JOIN evidence e ON input.eligible AND e.owner_id=$1 AND e.source_id=input.id AND e.source_version=input.version AND e.stance='supports'
- LEFT JOIN memory_records r ON(r.owner_id,r.id)=(e.owner_id,e.target_id) AND r.kind='claim' AND r.state='active'
+ LEFT JOIN owner_memory_records r ON(r.owner_id,r.id)=(e.owner_id,e.target_id) AND r.kind='claim' AND r.state='active'
  GROUP BY input.id,input.version
  ON CONFLICT(owner_id,source_id,source_version) DO UPDATE SET extractor=excluded.extractor,state=excluded.state,items=excluded.items,updated_at=now()`, string(owner), ids, versions, state, eligible, ConversationExtractorVersion)
 	return err
@@ -225,7 +225,7 @@ func conversationExtractionStateTx(ctx context.Context, tx pgx.Tx, j worker.Job,
 func ArchiveConversationSources(ctx context.Context, tx pgx.Tx, owner memory.ID, conversation string) ([]memory.SourceResult, error) {
 	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version,s.connector,s.external_id,v.external_version,v.title,v.body,v.media_type,
  rv.expressed_at,rv.recorded_at,c.parent_key,c.role,c.branch
- FROM source_contexts c JOIN memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
+ FROM source_contexts c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.source_id,c.source_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  JOIN sources s ON(s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
@@ -258,7 +258,7 @@ func (s *Intake) replaceConversationMemoriesTx(ctx context.Context, tx pgx.Tx, s
 		ids = append(ids, string(source.Source.ID))
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT r.id::text,r.version FROM evidence e
- JOIN memory_records r ON(r.owner_id,r.id)=(e.owner_id,e.target_id)
+ JOIN owner_memory_records r ON(r.owner_id,r.id)=(e.owner_id,e.target_id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  WHERE e.owner_id=$1 AND e.source_id=ANY($2::uuid[]) AND r.state='active' AND rv.actor='ai' AND c.confirmation<>'confirmed'

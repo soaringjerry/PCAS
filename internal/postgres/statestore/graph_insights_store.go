@@ -37,9 +37,9 @@ SELECT p.id::text, p.kind, p.title, p.trigger_json, p.action_text,
   p.resolved_at, coalesce(p.resolved_reason, ''), coalesce(p.action_item_id::text, ''),
   p.dedupe_key, p.metrics_json, p.evidence_refs, p.created_at, p.updated_at
 FROM memory_patterns p
-LEFT JOIN memory_records r1 ON p.entity_id IS NOT NULL AND (r1.owner_id, r1.id) = (p.owner_id, p.entity_id) AND r1.state = 'active'
+LEFT JOIN owner_memory_records r1 ON p.entity_id IS NOT NULL AND (r1.owner_id, r1.id) = (p.owner_id, p.entity_id) AND r1.state = 'active'
 LEFT JOIN entity_versions ev1 ON r1.id IS NOT NULL AND (ev1.owner_id, ev1.entity_id, ev1.version) = (r1.owner_id, r1.id, r1.version)
-LEFT JOIN memory_records r2 ON p.secondary_entity_id IS NOT NULL AND (r2.owner_id, r2.id) = (p.owner_id, p.secondary_entity_id) AND r2.state = 'active'
+LEFT JOIN owner_memory_records r2 ON p.secondary_entity_id IS NOT NULL AND (r2.owner_id, r2.id) = (p.owner_id, p.secondary_entity_id) AND r2.state = 'active'
 LEFT JOIN entity_versions ev2 ON r2.id IS NOT NULL AND (ev2.owner_id, ev2.entity_id, ev2.version) = (r2.owner_id, r2.id, r2.version)
 WHERE p.owner_id = $1
   AND ($3 = '' OR p.id = nullif($3, '')::uuid)
@@ -53,7 +53,7 @@ WHERE p.owner_id = $1
     AND (
       EXISTS (
         SELECT 1 FROM claim_mentions cm
-        JOIN memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
+        JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
         JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
         WHERE cm.owner_id = p.owner_id AND cm.entity_id = p.entity_id
           AND r.state = 'active' AND rv.state = 'active'
@@ -61,7 +61,7 @@ WHERE p.owner_id = $1
       )
       OR EXISTS (
         SELECT 1 FROM claim_revisions c
-        JOIN memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
+        JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (c.owner_id, c.claim_id, c.version)
         JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
         WHERE c.owner_id = p.owner_id AND c.subject_id = p.entity_id
           AND r.state = 'active' AND rv.state = 'active'
@@ -361,9 +361,9 @@ func (s *State) CorrectGraphRelation(ctx context.Context, scope memory.Scope, ed
 SELECT er.from_entity_id::text, er.to_entity_id::text, er.relation_type, er.label, er.undone_at,
   coalesce(ev1.entity_type, ''), coalesce(ev2.entity_type, '')
 FROM entity_relations er
-LEFT JOIN memory_records r1 ON (r1.owner_id, r1.id) = (er.owner_id, er.from_entity_id) AND r1.state = 'active'
+LEFT JOIN owner_memory_records r1 ON (r1.owner_id, r1.id) = (er.owner_id, er.from_entity_id) AND r1.state = 'active'
 LEFT JOIN entity_versions ev1 ON r1.id IS NOT NULL AND (ev1.owner_id, ev1.entity_id, ev1.version) = (r1.owner_id, r1.id, r1.version)
-LEFT JOIN memory_records r2 ON (r2.owner_id, r2.id) = (er.owner_id, er.to_entity_id) AND r2.state = 'active'
+LEFT JOIN owner_memory_records r2 ON (r2.owner_id, r2.id) = (er.owner_id, er.to_entity_id) AND r2.state = 'active'
 LEFT JOIN entity_versions ev2 ON r2.id IS NOT NULL AND (ev2.owner_id, ev2.entity_id, ev2.version) = (r2.owner_id, r2.id, r2.version)
 WHERE er.owner_id = $1 AND er.id = $2::uuid`, ownerStr, edgeID).Scan(&fromID, &toID, &curRel, &curLabel, &undoneAt, &fromKind, &toKind); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {

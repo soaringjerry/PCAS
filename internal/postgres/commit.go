@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 func (s *Store) Commit(ctx context.Context, scope memory.Scope, in memory.CommitRequest) ([]memory.Ref, error) {
@@ -42,16 +43,20 @@ func (s *Store) Commit(ctx context.Context, scope memory.Scope, in memory.Commit
 		}
 		newRefs := map[memory.ID]memory.Ref{}
 		evidenced := map[memory.ID]bool{}
+		supports := map[memory.ID][]string{}
 		for _, e := range in.Evidence {
 			if !e.Source.ID.Valid() || e.Source.Version < 1 || !e.Target.ID.Valid() || e.Target.Version != 1 || !kernel.OneOf(e.Acquisition, "direct", "reported", "inferred", "execution") || !kernel.OneOf(e.Stance, "supports", "refutes") {
 				return memory.ErrInvalid
 			}
-			var exists bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM source_versions v JOIN memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND v.source_id=$2 AND v.version=$3 AND r.state='active')", string(scope.OwnerID), string(e.Source.ID), e.Source.Version).Scan(&exists); err != nil {
+			var origin string
+			if err := tx.QueryRow(ctx, "SELECT r.memory_origin FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND v.source_id=$2 AND v.version=$3 AND r.state='active'", string(scope.OwnerID), string(e.Source.ID), e.Source.Version).Scan(&origin); err != nil {
+				if errors.Is(err, pgx.ErrNoRows) {
+					return memory.ErrNotFound
+				}
 				return err
 			}
-			if !exists {
-				return memory.ErrNotFound
+			if e.Stance == "supports" {
+				supports[e.Target.ID] = append(supports[e.Target.ID], origin)
 			}
 			evidenced[e.Target.ID] = true
 		}
@@ -71,13 +76,17 @@ func (s *Store) Commit(ctx context.Context, scope memory.Scope, in memory.Commit
 				return memory.ErrBlocked
 			}
 			var exists bool
-			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM memory_records WHERE owner_id=$1 AND id=$2)", string(scope.OwnerID), string(v.ID)).Scan(&exists); err != nil {
+			if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2)", string(scope.OwnerID), string(v.ID)).Scan(&exists); err != nil {
 				return err
 			}
 			if exists {
 				return memory.ErrConflict
 			}
-			if err := claimstore.CreateRecord(ctx, tx, scope.OwnerID, v.ID, kind, "user"); err != nil {
+			origin := selfmemory.OriginOwner
+			if kind == memory.ClaimKind {
+				origin = selfmemory.ClaimOrigin(supports[v.ID])
+			}
+			if err := claimstore.CreateRecordWithOrigin(ctx, tx, scope.OwnerID, v.ID, kind, "user", origin); err != nil {
 				return err
 			}
 			precision := v.ValidTime.Precision

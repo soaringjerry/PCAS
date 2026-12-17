@@ -23,13 +23,13 @@ const butlerSelect = `SELECT id::text,kind,state,revision,callback_token,dedup_k
 // A pending card becomes obsolete when the source changes, its deadline
 // closes, or the same account imports a newer message in that thread.
 const currentButlerInput = ` (b.source_id IS NULL OR EXISTS(
- SELECT 1 FROM memory_records r JOIN record_versions v
+ SELECT 1 FROM owner_memory_records r JOIN record_versions v
  ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN source_contexts sc ON (sc.owner_id,sc.source_id,sc.source_version)=(r.owner_id,r.id,r.version)
  WHERE (r.owner_id,r.id,r.version)=(b.owner_id,b.source_id,b.source_version)
  AND r.state='active' AND v.state='active'
  AND (b.deadline_id IS NOT NULL OR NOT EXISTS(
- SELECT 1 FROM source_contexts newer JOIN memory_records nr
+ SELECT 1 FROM source_contexts newer JOIN owner_memory_records nr
  ON (nr.owner_id,nr.id,nr.version)=(newer.owner_id,newer.source_id,newer.source_version)
  JOIN record_versions nv ON (nv.owner_id,nv.record_id,nv.version)=(nr.owner_id,nr.id,nr.version)
  WHERE sc.conversation_key<>'' AND (newer.owner_id,newer.conversation_key,newer.branch)=(sc.owner_id,sc.conversation_key,sc.branch)
@@ -37,7 +37,7 @@ const currentButlerInput = ` (b.source_id IS NULL OR EXISTS(
  AND (coalesce(nv.expressed_at,nv.recorded_at),nv.recorded_at,nr.id)>(coalesce(v.expressed_at,v.recorded_at),v.recorded_at,r.id)
  ))))
  AND (b.deadline_id IS NULL OR EXISTS(
- SELECT 1 FROM deadlines d JOIN memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
+ SELECT 1 FROM deadlines d JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  WHERE (d.owner_id,d.id,d.at)=(b.owner_id,b.deadline_id,b.expires_or_due_at)

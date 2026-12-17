@@ -156,7 +156,7 @@ SELECT s.id::text, s.kind, s.occurred_at, s.ended_at,
   coalesce(s.entity_id::text,''), coalesce(s.place_id::text,''), coalesce(ev.name,''),
   coalesce(s.project_id::text,''), s.payload, s.created_at
 FROM memory_signals s
-LEFT JOIN memory_records er ON s.place_id IS NOT NULL AND (er.owner_id, er.id) = (s.owner_id, s.place_id)
+LEFT JOIN owner_memory_records er ON s.place_id IS NOT NULL AND (er.owner_id, er.id) = (s.owner_id, s.place_id)
 LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE s.owner_id = $1 AND ($2 = '' OR s.kind = $2)
 ORDER BY s.occurred_at DESC, s.created_at DESC
@@ -193,7 +193,7 @@ func listGeofencesTx(ctx context.Context, tx pgx.Tx, owner string) ([]workspace.
 	rows, err := tx.Query(ctx, `
 SELECT ep.entity_id::text, ev.name, ep.geo_lat, ep.geo_lng, coalesce(ep.geo_radius_m, 150), coalesce(ep.address, '')
 FROM entity_places ep
-JOIN memory_records er ON (er.owner_id, er.id) = (ep.owner_id, ep.entity_id) AND er.state = 'active'
+JOIN owner_memory_records er ON (er.owner_id, er.id) = (ep.owner_id, ep.entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE ep.owner_id = $1 AND ep.geo_lat IS NOT NULL AND ep.geo_lng IS NOT NULL
 ORDER BY ev.name`, owner)
@@ -250,7 +250,7 @@ func (s *State) UpsertGeofence(ctx context.Context, scope memory.Scope, in works
 			var existingName string
 			var existingVer int
 			err := tx.QueryRow(ctx, `
-SELECT ev.name, er.version FROM memory_records er
+SELECT ev.name, er.version FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid).Scan(&existingName, &existingVer)
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -283,7 +283,7 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid AND er.state = 'active'`, owner, eid
 			}
 			// Reuse an existing active unmerged place entity with the exact same name if present.
 			err := tx.QueryRow(ctx, `
-SELECT er.id::text FROM memory_records er
+SELECT er.id::text FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE er.owner_id = $1 AND er.state = 'active' AND ev.entity_type = 'place'
   AND lower(trim(ev.name)) = lower(trim($2))
@@ -296,7 +296,7 @@ LIMIT 1`, owner, name).Scan(&eid)
 					sql  string
 					args []any
 				}{
-					{`INSERT INTO memory_records(owner_id, id, kind, version) VALUES($1, $2, 'entity', 1)`, []any{owner, eid}},
+					{`INSERT INTO memory_records(memory_origin,owner_id, id, kind, version) VALUES('owner',$1, $2, 'entity', 1)`, []any{owner, eid}},
 					{`INSERT INTO record_versions(owner_id, record_id, version, actor) VALUES($1, $2, 1, 'user')`, []any{owner, eid}},
 					{`INSERT INTO entities(owner_id, id) VALUES($1, $2)`, []any{owner, eid}},
 					{`INSERT INTO entity_versions(owner_id, entity_id, version, entity_type, name) VALUES($1, $2, 1, 'place', $3)`, []any{owner, eid, name}},

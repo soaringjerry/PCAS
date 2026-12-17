@@ -8,6 +8,7 @@ import (
 )
 
 // Graph traversal requires explicit grants on the relationship and both ends.
+// All three joins enforce the origin barrier, including for history and self seeds.
 // Similarity scores never become persistent semantic relationships.
 func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext) ([]memory.Relation, []memory.Ref, error) {
 	relations := []memory.Relation{}
@@ -21,9 +22,9 @@ func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.
 	}
 	for hop := 0; hop < b.Hops && len(frontier) > 0 && len(relations) < b.Edges; hop++ {
 		rows, err := tx.Query(ctx, `SELECT l.id::text,l.version,l.from_id::text,l.from_version,a.kind,l.to_id::text,l.to_version,z.kind,l.relation_type,rv.recorded_at
-		FROM relations l JOIN memory_records r ON (r.owner_id,r.id,r.version)=(l.owner_id,l.id,l.version)
+		FROM relations l JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(l.owner_id,l.id,l.version)
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(l.owner_id,l.id,l.version)
-		JOIN memory_records a ON (a.owner_id,a.id)=(l.owner_id,l.from_id) JOIN memory_records z ON (z.owner_id,z.id)=(l.owner_id,l.to_id)
+		JOIN owner_memory_records a ON (a.owner_id,a.id)=(l.owner_id,l.from_id) JOIN owner_memory_records z ON (z.owner_id,z.id)=(l.owner_id,l.to_id)
 		WHERE l.owner_id=$1 AND r.state='active' AND a.state='active' AND z.state='active'
 		AND rv.state='active' AND rv.recorded_at<=coalesce($8,now())
         AND (rv.valid_from IS NULL OR rv.valid_from<=coalesce($7,now())) AND (rv.valid_to IS NULL OR rv.valid_to>coalesce($7,now()))

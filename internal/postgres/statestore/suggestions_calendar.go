@@ -127,7 +127,7 @@ SELECT s.id::text, s.kind, s.title, s.reason, coalesce(s.place_id::text,''), coa
   coalesce(s.project_id::text,''), coalesce(s.task_id::text,''), coalesce(s.source_id::text,''),
   s.dedupe_key, s.status, s.meta, s.created_at, s.expires_at
 FROM proactive_suggestions s
-LEFT JOIN memory_records er ON s.place_id IS NOT NULL AND (er.owner_id, er.id) = (s.owner_id, s.place_id)
+LEFT JOIN owner_memory_records er ON s.place_id IS NOT NULL AND (er.owner_id, er.id) = (s.owner_id, s.place_id)
 LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE s.owner_id = $1
   AND ($2 = 'all' OR s.status = $2)

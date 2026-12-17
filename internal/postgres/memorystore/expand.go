@@ -48,7 +48,7 @@ func ReadEpisode(ctx context.Context, tx pgx.Tx, scope memory.Scope, ref memory.
 	if err != nil {
 		return e, err
 	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,m.member_version,r.kind FROM episode_members m JOIN memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.member_id) JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(m.owner_id,m.member_id,m.member_version) WHERE m.owner_id=$1 AND m.episode_id=$2 AND m.episode_version=$3 AND r.state='active' AND rv.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$5)) ORDER BY r.id,m.member_version`, string(scope.OwnerID), string(ref.ID), ref.Version, scope.IsOwner, scope.PrincipalID)
+	rows, err := tx.Query(ctx, `SELECT r.id::text,m.member_version,r.kind FROM episode_members m JOIN owner_memory_records r ON(r.owner_id,r.id)=(m.owner_id,m.member_id) JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(m.owner_id,m.member_id,m.member_version) WHERE m.owner_id=$1 AND m.episode_id=$2 AND m.episode_version=$3 AND r.state='active' AND rv.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=r.owner_id AND g.record_id=r.id AND g.principal_id=$5)) ORDER BY r.id,m.member_version`, string(scope.OwnerID), string(ref.ID), ref.Version, scope.IsOwner, scope.PrincipalID)
 	if err != nil {
 		return e, err
 	}

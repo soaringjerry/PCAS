@@ -306,7 +306,7 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 
 		vis := accessstore.TeamSourceVisibleSQL("$1", "f.source_id", "$3", "$2")
 		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(f.source_id::text)
- FROM project_files f JOIN memory_records r ON (r.owner_id,r.id)=(f.owner_id,f.source_id)
+ FROM project_files f JOIN owner_memory_records r ON (r.owner_id,r.id)=(f.owner_id,f.source_id)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
  WHERE f.owner_id=$1 AND f.project_id=$2 AND r.state='active'
  AND NOT (s.connector = ANY($4::text[])) AND `+vis+`

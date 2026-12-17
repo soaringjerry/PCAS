@@ -66,7 +66,7 @@ SELECT `+layerExpr+`,
  coalesce(a.half_life_seconds, 0),
  coalesce(a.pinned, false),
  `+groupExpr+`
-FROM memory_records r
+FROM owner_memory_records r
 JOIN applicable av ON av.claim_id = r.id
 JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, av.version)
 JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (c.owner_id, c.claim_id, c.version)
@@ -180,7 +180,7 @@ WHERE r.owner_id = $1 AND r.state = 'active' AND `+memoryread.CurrentMemorySQL("
 
 		// 3. Active source connectors for sensitive channel selection.
 		cRows, err := tx.Query(ctx, `SELECT s.connector, count(*)::int AS cnt
- FROM memory_records r
+ FROM owner_memory_records r
  JOIN sources s ON (s.owner_id, s.id) = (r.owner_id, r.id)
  WHERE r.owner_id = $1 AND r.kind = 'source' AND r.state = 'active'
    AND s.connector NOT IN ('actions', 'corrections')

@@ -27,7 +27,7 @@ func ProjectGoalEvidenceTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (map
 		return map[string]string{}, nil
 	}
 	rows, err := tx.Query(ctx, `WITH goals AS MATERIALIZED(
- SELECT r.owner_id,r.id,r.version,c.scope,c.subject_id,c.value #>> '{}' AS text FROM memory_records r
+ SELECT r.owner_id,r.id,r.version,c.scope,c.subject_id,c.value #>> '{}' AS text FROM owner_memory_records r
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
  WHERE r.owner_id=$1 AND r.state='active' AND cl.retired='' AND c.category='goal' AND claim_source_is_current(r.owner_id,r.id,r.version,now())),
@@ -38,7 +38,7 @@ func ProjectGoalEvidenceTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (map
  ON w.owner_id=g.owner_id AND w.kind='project' AND w.id::text=g.scope->>'project_id'
  UNION SELECT w.id::text,g.id,g.text FROM goals g
  JOIN entities m ON(m.owner_id,m.id,m.version)=(g.owner_id,g.id,g.version)
- JOIN memory_records er ON er.owner_id=m.owner_id AND er.id=m.entity_id AND er.state='active'
+ JOIN owner_memory_records er ON er.owner_id=m.owner_id AND er.id=m.entity_id AND er.state='active'
  JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
  JOIN work_items w ON w.owner_id=g.owner_id AND w.kind='project' AND w.id::text=ev.disambiguation->>'work_item_id'
  WHERE ev.entity_type IN('project','topic'))

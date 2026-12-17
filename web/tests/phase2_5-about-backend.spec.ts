@@ -31,7 +31,7 @@ func main(){
  tx,err:=db.Begin(ctx);if err!=nil{panic(err)};defer tx.Rollback(ctx)
  x:=func(q string,a ...any){if _,e:=tx.Exec(ctx,q,a...);e!=nil{panic(e)}}
  record:=func(id,kind string){
- x("INSERT INTO memory_records(owner_id,id,kind,version) VALUES($1,$2,$3,1)",f.Owner,id,kind)
+ x("INSERT INTO memory_records(memory_origin,owner_id,id,kind,version) VALUES('owner',$1,$2,$3,1)",f.Owner,id,kind)
  x("INSERT INTO record_versions(owner_id,record_id,version,expressed_at) VALUES($1,$2,1,$3::timestamptz)",f.Owner,id,f.Said)
  }
  entity:=func(id,kind,name string){

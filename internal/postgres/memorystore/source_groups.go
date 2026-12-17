@@ -26,7 +26,7 @@ func SourceGroupsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) ([]works
  imports AS (
   SELECT 'import:'||ae.archive_id::text AS key,'import' AS connector,count(*) AS items,max(r.updated_at) AS at,'' AS title,
    bool_or(ae.source_id IN (SELECT record_id FROM bad)) AS blocked,false AS pending,ae.archive_id
-  FROM archive_entries ae JOIN memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
+  FROM archive_entries ae JOIN owner_memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
   WHERE ae.owner_id=$1 AND r.state='active' AND r.version=ae.source_version GROUP BY ae.archive_id),
  rest AS (
   SELECT CASE
@@ -35,7 +35,7 @@ func SourceGroupsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) ([]works
     WHEN s.connector LIKE 'connection:%' THEN s.connector
     ELSE s.id::text END AS key,
    s.connector,s.id,r.updated_at,v.title
-  FROM sources s JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+  FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
   JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
   WHERE s.owner_id=$1 AND r.state='active' AND s.connector NOT IN ('actions','corrections','gmail-attachment')
    AND s.id NOT IN (SELECT source_id FROM member) AND s.id NOT IN (SELECT archive_id FROM root)),
@@ -46,7 +46,7 @@ func SourceGroupsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) ([]works
   FROM rest k GROUP BY k.key)
 SELECT g.key,g.connector,g.items,g.at,g.title,g.blocked,g.pending,
  CASE
-  WHEN g.archive_id IS NOT NULL THEN coalesce((SELECT v.title FROM memory_records r JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=g.archive_id),'')
+  WHEN g.archive_id IS NOT NULL THEN coalesce((SELECT v.title FROM owner_memory_records r JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=g.archive_id),'')
   WHEN g.key LIKE 'connection:%' THEN coalesce((SELECT c.name FROM connector_configs c WHERE c.owner_id=$1 AND 'connection:'||c.id::text=g.key),'')
   ELSE ''
  END
@@ -107,7 +107,7 @@ func (s *Memory) SourceGroupItems(ctx context.Context, scope memory.Scope, key, 
 	}
 	// The originals of one entry are found from where that entry lives: an
 	// archive's listing, or the connectors that are grouped.
-	from := `sources s JOIN memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+	from := `sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
  WHERE s.owner_id=$1 AND r.state='active' AND s.connector=ANY($2::text[])
   AND NOT EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=s.owner_id AND ae.source_id=s.id)`
 	var member any = []string{key}
@@ -115,7 +115,7 @@ func (s *Memory) SourceGroupItems(ctx context.Context, scope memory.Scope, key, 
 		member = []string{"desk", "desk-incomplete"}
 	}
 	if grouped {
-		from = `archive_entries ae JOIN memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
+		from = `archive_entries ae JOIN owner_memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
  WHERE ae.owner_id=$1 AND ae.archive_id=$2::uuid AND r.state='active' AND r.version=ae.source_version`
 		member = archive
 	}
@@ -197,7 +197,7 @@ func (s *Memory) ListChannelSources(ctx context.Context, scope memory.Scope, q w
 WITH base AS (
   SELECT s.id, r.version
   FROM sources s
-  JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
+  JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
   LEFT JOIN source_contexts c ON (c.owner_id, c.source_id, c.source_version) = (s.owner_id, s.id, r.version)
   WHERE s.owner_id = $1 AND s.connector = $2 AND r.state = 'active'
     AND ($3 = '' OR coalesce(c.branch, '') = $3)
@@ -206,7 +206,7 @@ SELECT
   count(*),
   count(*) FILTER (WHERE EXISTS (
     SELECT 1 FROM evidence e
-    JOIN memory_records cr ON (cr.owner_id, cr.id) = (e.owner_id, e.target_id)
+    JOIN owner_memory_records cr ON (cr.owner_id, cr.id) = (e.owner_id, e.target_id)
     WHERE e.owner_id = $1 AND e.source_id = base.id AND e.source_version = base.version AND cr.kind = 'claim' AND cr.state = 'active'
   )),
   count(*) FILTER (WHERE EXISTS (
@@ -252,16 +252,16 @@ WITH enriched AS (
     ), '') AS job_error,
     (
       SELECT count(DISTINCT e.target_id)::int FROM evidence e
-      JOIN memory_records cr ON (cr.owner_id, cr.id) = (e.owner_id, e.target_id)
+      JOIN owner_memory_records cr ON (cr.owner_id, cr.id) = (e.owner_id, e.target_id)
       WHERE e.owner_id = $1 AND e.source_id = s.id AND e.source_version = r.version AND cr.kind = 'claim' AND cr.state = 'active'
     ) AS memory_count,
     (
       SELECT count(*)::int FROM source_versions dv
-      JOIN memory_records dr ON (dr.owner_id, dr.id) = (dv.owner_id, dv.source_id)
+      JOIN owner_memory_records dr ON (dr.owner_id, dr.id) = (dv.owner_id, dv.source_id)
       WHERE dv.owner_id = $1 AND dv.derived_from_id = s.id AND dv.derived_from_version = r.version AND dr.state = 'active'
     ) AS derived_count
   FROM sources s
-  JOIN memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
+  JOIN owner_memory_records r ON (r.owner_id, r.id) = (s.owner_id, s.id)
   JOIN source_versions v ON (v.owner_id, v.source_id, v.version) = (s.owner_id, s.id, r.version)
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (s.owner_id, s.id, r.version)
   LEFT JOIN source_contexts c ON (c.owner_id, c.source_id, c.source_version) = (s.owner_id, s.id, r.version)

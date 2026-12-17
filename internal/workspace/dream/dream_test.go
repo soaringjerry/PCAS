@@ -86,9 +86,14 @@ func TestParseRejectsOtherKindsAndLimitsDiaryAndCard(t *testing.T) {
 	if err != nil || len(parsed.SelfLedger.DiaryEntries) != 3 || utf8.RuneCountInString(c.Mood) != 120 || len(c.Concerns) != 4 || len(c.ActiveOpinions) != 4 || utf8.RuneCountInString(c.BucketSummary) != 400 {
 		t.Fatal(parsed, err)
 	}
-	for _, bad := range []string{"{}", "null", string(data) + "{}", strings.Replace(string(data), "dream_journal", "curiosity_note", 1)} {
+	for _, bad := range []string{"{}", "null", string(data) + "{}", strings.Replace(string(data), "dream_journal", "curiosity_note", 1), "```json\n" + string(data), "```json\n" + string(data) + "\n``` extra"} {
 		if _, err = ParseOutput(bad, nil); err == nil {
 			t.Fatal("invalid output accepted")
+		}
+	}
+	for _, fenced := range []string{"```json\n" + string(data) + "\n```", "  ```\r\n" + string(data) + "\n```  "} {
+		if got, err := ParseOutput(fenced, nil); err != nil || len(got.SelfLedger.DiaryEntries) != 3 {
+			t.Fatalf("fenced valid JSON rejected: err=%v got=%+v", err, got)
 		}
 	}
 }

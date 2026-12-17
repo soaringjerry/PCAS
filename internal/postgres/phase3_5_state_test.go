@@ -9,6 +9,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/app/stagelimits"
 	"github.com/soaringjerry/PCAS/internal/interpretation/extraction"
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
@@ -119,12 +121,31 @@ func TestPhase35T2ConcurrentExtractionSchedulerAndUserHTTP(t *testing.T) {
 		case <-r.Context().Done():
 		}
 	})
+	// Model a second concurrent worker process with its own process-local
+	// background gate so both extractions overlap at the provider.
+	peer, err := Open(ctx, s.Pool.Config().ConnConfig.ConnString(), stagelimits.Hourly())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	if reg, ok := s.Models.(*ai.Registry); ok {
+		peer.SetModels(&ai.Registry{
+			SettingsPath:     reg.SettingsPath,
+			Config:           reg.Config,
+			HTTP:             reg.HTTP,
+			Codex:            reg.Codex,
+			ChatGPT:          reg.ChatGPT,
+			BackgroundPacing: reg.BackgroundPacing,
+		})
+	} else {
+		peer.SetModels(s.Models)
+	}
 	result := make(chan error, 2)
 	go func() {
 		result <- (extraction.Service{Store: s.ExtractionStore(), Generator: jobCalls(s), MaxAttempts: kernel.MaxJobAttempts}).Process(ctx, a)
 	}()
 	go func() {
-		result <- (extraction.Service{Store: s.ExtractionStore(), Generator: jobCalls(s), MaxAttempts: kernel.MaxJobAttempts}).Process(ctx, b)
+		result <- (extraction.Service{Store: peer.ExtractionStore(), Generator: jobCalls(peer), MaxAttempts: kernel.MaxJobAttempts}).Process(ctx, b)
 	}()
 	for i := 0; i < 2; i++ {
 		select {

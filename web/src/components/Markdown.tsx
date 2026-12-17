@@ -1,15 +1,10 @@
+import { safeHref } from '../domain/links'
 import type { ReactNode } from 'react'
 import { Check } from 'lucide-react'
 
 // A pure-React Markdown renderer for AI output, notes and docs: headings,
 // paragraphs, lists, checkboxes, tables, blockquotes, fenced code blocks,
 // links, bold, italic and inline code. No raw HTML is ever injected.
-
-function safeHref(url: string): string | null {
-  const trimmed = url.trim()
-  if (/^https?:\/\/[^\s]+$/i.test(trimmed)) return trimmed
-  return null
-}
 
 function inline(text: string): ReactNode[] {
   const parts: ReactNode[] = []

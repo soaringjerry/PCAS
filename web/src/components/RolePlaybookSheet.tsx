@@ -100,7 +100,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
             <span className="role-badge-dot" style={{ backgroundColor: active.badgeColor, width: 11, height: 11 }} />
             <span>{active.name}</span>
             <span className="muted" style={{ fontWeight: 500, fontSize: 14 }}>· {active.title}</span>
-            {active.isFrontDoor && <Tag tone="accent">前台总管</Tag>}
+            {active.isFrontDoor && <Tag tone="accent">大厅</Tag>}
             <Tag>{active.authorityLabel}</Tag>
           </div>
           <p className="playbook-hero-sub">{active.charter}</p>
@@ -233,7 +233,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
                 <option value="local">Local · 本地零费隐私</option>
               </select>
               <span className="small muted">
-                单独设定档位时，会优先于「模型与预算」里的场景指定；留空则按全局规则调度（项目掌门人未单独设定时沿用副手档位）。{' '}
+                单独设定档位时，会优先于「模型与预算」里的场景指定；留空则按全局规则调度（项目世界线未单独设定时沿用副手档位）。{' '}
                 <Link to="/settings?tab=models" onClick={onClose}>去模型与预算 ›</Link>
               </span>
               <div className="row" style={{ justifyContent: 'flex-end', marginTop: 6 }}>
@@ -314,7 +314,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
   )
 
   return (
-    <SideSheet title="团队名录与岗位说明书" className="playbook-sheet" onClose={onClose}>
+    <SideSheet title="世界线与岗位说明书" className="playbook-sheet" onClose={onClose}>
       {!roster || !active ? (
         <div className="row" style={{ padding: 24, justifyContent: 'center' }}>
           <Spinner />
@@ -322,8 +322,8 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
         </div>
       ) : (
         <>
-          <div className="playbook-nav" role="tablist" aria-label="选择团队角色">
-            <div className="playbook-nav-group">常驻核心成员</div>
+          <div className="playbook-nav" role="tablist" aria-label="选择世界线或后台线程">
+            <div className="playbook-nav-group">大厅与后台线程</div>
             {roster.core.map((r) => (
               <button
                 key={r.key}
@@ -341,7 +341,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
 
             {roster.shopkeepers.length > 0 && (
               <>
-                <div className="playbook-nav-group">项目掌门人</div>
+                <div className="playbook-nav-group">项目世界线</div>
                 {roster.shopkeepers.map((r) => (
                   <button
                     key={r.key}
@@ -352,7 +352,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
                     onClick={() => setSelectedKey(r.key)}
                   >
                     <span className="role-badge-dot" style={{ backgroundColor: r.badgeColor }} />
-                    <span>{r.name}</span>
+                    <span>{r.workspaceLabel} · {r.worldlineLabel || r.name}</span>
                   </button>
                 ))}
               </>
@@ -360,7 +360,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
 
             {roster.areas.length > 0 && (
               <>
-                <div className="playbook-nav-group">区域经理</div>
+                <div className="playbook-nav-group">区域汇总</div>
                 {roster.areas.map((r) => (
                   <button
                     key={r.key}

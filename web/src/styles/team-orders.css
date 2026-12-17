@@ -907,3 +907,18 @@
     grid-template-columns: 1fr;
   }
 }
+
+.role-avatar {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: cover;
+  border-radius: 50%;
+}
+
+.sec-speaker-row .role-badge {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}

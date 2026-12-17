@@ -26,19 +26,17 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
-// MailHeaders preserves transport identities separately from untrusted body text.
-type MailHeaders struct {
-	From       string `json:"from"`
-	MessageID  string `json:"messageId"`
-	References string `json:"references"`
-	Bulk       bool   `json:"bulk"`
-	Sent       bool   `json:"sent"`
-}
+type MailHeaders = memory.MailHeaders
 
 func mailHeaders(get func(string) string) *MailHeaders {
-	precedence := strings.ToLower(get("Precedence"))
-	return &MailHeaders{From: get("From"), MessageID: get("Message-ID"), References: get("References"),
-		Bulk: get("List-ID") != "" || get("List-Unsubscribe") != "" || precedence == "bulk" || precedence == "list" || precedence == "junk"}
+	h := &MailHeaders{
+		From: get("From"), MessageID: get("Message-ID"), References: get("References"),
+		ListID: get("List-ID"), ListUnsubscribe: get("List-Unsubscribe"), Precedence: get("Precedence"),
+		AutoSubmitted: get("Auto-Submitted"), InReplyTo: get("In-Reply-To"),
+	}
+	precedence := strings.ToLower(strings.TrimSpace(h.Precedence))
+	h.Bulk = h.ListID != "" || h.ListUnsubscribe != "" || precedence == "bulk" || precedence == "list" || precedence == "junk"
+	return h
 }
 
 // ParsedEmail is a structured representation of an RFC 5322 email message.
@@ -98,7 +96,7 @@ func ParseEmail(data []byte) (ParsedEmail, Record, error) {
 	}
 
 	bodyText, attachments := extractEmailBody(msg.Header, msg.Body, 0)
-	bodyText = strings.TrimSpace(bodyText)
+	bodyText = CleanEmailBodyURLs(strings.TrimSpace(bodyText))
 	if bodyText == "" {
 		bodyText = "[邮件正文为空]"
 	}
@@ -419,35 +417,9 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 		hasMore = true
 	}
 
-	batch := Batch{Records: []Record{}, Gaps: []string{}, HasMore: hasMore}
-	var parsedEmails []ParsedEmail
-	maxUID := lastUID
-	advanceCursor := true
-	for _, uid := range uids {
-		rawMsg, err := fetchIMAPMessage(conn, reader, &tagNum, uid)
-		if err != nil {
-			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 拉取失败", uid))
-			advanceCursor = false
-			continue
-		}
-		parsed, rec, err := ParseEmail(rawMsg)
-		if err != nil {
-			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 格式解析失败", uid))
-			if advanceCursor && uid > maxUID {
-				maxUID = uid
-			}
-			continue
-		}
-		rec.Branch = username
-		batch.Records = append(batch.Records, rec)
-		parsedEmails = append(parsedEmails, parsed)
-		if advanceCursor && uid > maxUID {
-			maxUID = uid
-		}
-	}
-	if maxUID > 0 {
-		batch.NextCursor = strconv.FormatInt(maxUID, 10)
-	}
+	batch, parsedEmails := imapBatch(username, mailbox, lastUID, uids, hasMore, func(uid int64) ([]byte, error) {
+		return fetchIMAPMessage(conn, reader, &tagNum, uid)
+	})
 	if len(batch.Records) > 0 {
 		batch, err = Normalize(batch)
 		if err != nil {
@@ -467,6 +439,45 @@ func syncIMAP(ctx context.Context, store SyncStore, l Lease) error {
 		}
 	}
 	return nil
+}
+
+func imapBatch(username, mailbox string, lastUID int64, uids []int64, hasMore bool, fetch func(int64) ([]byte, error)) (Batch, []ParsedEmail) {
+	batch := Batch{Records: []Record{}, Gaps: []string{}, HasMore: hasMore}
+	var parsedEmails []ParsedEmail
+	maxUID := lastUID
+	advanceCursor := true
+	for _, uid := range uids {
+		rawMsg, err := fetch(uid)
+		if err != nil {
+			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 拉取失败", uid))
+			advanceCursor = false
+			continue
+		}
+		// Even discarded noise must advance the cursor. Never cross a fetch gap.
+		if advanceCursor && uid > maxUID {
+			maxUID = uid
+		}
+		parsed, rec, err := ParseEmail(rawMsg)
+		if err != nil {
+			batch.Gaps = append(batch.Gaps, fmt.Sprintf("IMAP UID %d 格式解析失败", uid))
+			continue
+		}
+		switch strings.ToLower(mailbox) {
+		case "sent", "sent items", "sent mail", "[gmail]/sent mail":
+			rec.Mail.Sent = true
+		}
+		if skipSyncedEmail(parsed, rec.Mail, nil) {
+			continue
+		}
+		rec.Branch = username
+		batch.Records = append(batch.Records, rec)
+		parsedEmails = append(parsedEmails, parsed)
+	}
+	if maxUID > 0 {
+		batch.NextCursor = strconv.FormatInt(maxUID, 10)
+	}
+	parsedEmails, batch.Records, _ = FoldCIMachineEmails(parsedEmails, batch.Records)
+	return batch, parsedEmails
 }
 
 // EmailProposalStore is an optional SyncStore extension allowing IMAP connectors

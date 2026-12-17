@@ -227,15 +227,19 @@ func (r *Registry) SaveConnection(role string, c Connection) error {
 
 // writeSettings replaces the file atomically; callers hold settingsMu.
 func (r *Registry) writeSettings(settings connectionFile) error {
-	if err := os.MkdirAll(filepath.Dir(r.SettingsPath), 0700); err != nil {
+	return writePrivateJSON(r.SettingsPath, settings)
+}
+
+func writePrivateJSON(path string, value any) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(filepath.Dir(r.SettingsPath), ".model-settings-*")
+	f, err := os.CreateTemp(filepath.Dir(path), ".model-settings-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name())
-	if err = json.NewEncoder(f).Encode(settings); err == nil {
+	if err = json.NewEncoder(f).Encode(value); err == nil {
 		err = f.Sync()
 	}
 	closeErr := f.Close()
@@ -245,5 +249,5 @@ func (r *Registry) writeSettings(settings connectionFile) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	return os.Rename(f.Name(), r.SettingsPath)
+	return os.Rename(f.Name(), path)
 }

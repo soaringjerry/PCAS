@@ -3,6 +3,8 @@ package handover
 import (
 	"context"
 	"time"
+
+	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
 // Written is the owner's handover as the scheduler sees it.
@@ -30,6 +32,10 @@ type ScheduleUnit interface {
 // being written, the first only when some memory belongs in it, and an hour
 // after the last at the earliest. It is true when one was queued.
 func Schedule(ctx context.Context, u ScheduleUnit, now time.Time) (bool, error) {
+	return schedule(ctx, u, now, nil)
+}
+
+func schedule(ctx context.Context, u ScheduleUnit, now time.Time, jitter func() time.Duration) (bool, error) {
 	w, err := u.Written(ctx)
 	if err != nil || w.Pending || w.InputHash != nil && *w.InputHash == w.Hash {
 		return false, err
@@ -41,8 +47,10 @@ func Schedule(ctx context.Context, u ScheduleUnit, now time.Time) (bool, error) 
 		}
 	}
 	due := now
-	if w.BuiltAt != nil && w.BuiltAt.Add(MinimumInterval).After(due) {
-		due = w.BuiltAt.Add(MinimumInterval)
+	if w.BuiltAt != nil {
+		if next := w.BuiltAt.Add(MinimumInterval + worker.RefreshJitter(jitter)); next.After(due) {
+			due = next
+		}
 	}
 	return true, u.Queue(ctx, due)
 }

@@ -197,14 +197,29 @@ Daily budget read models (`budgetstore.BreakdownSinceTx`, `activitystore/activit
 
 ### Rate-Limit Protection, Zero-Usage 429 Handling & Provider Probes
 
-Rate-limit handling sits at the provider, gateway, and worker boundary ([ratelimit.go](../internal/ai/ratelimit.go)):
+Each worker admits one background generation at a time in queue order.
+Interactive calls bypass this queue. They do not interrupt a running generation.
+The worker waits up to five seconds for active interactive calls before it defers the job for ten seconds without spending an attempt.
+
+With `PCAS_MODEL_SETTINGS_FILE` set, the API and worker share [provider cooldowns and interactive leases](../internal/ai/shared_limits.go) in the same directory.
+Writers lock and atomically replace `rate-limit-state.json`. Each lease lasts 30 seconds and renews every ten seconds.
+Without shared storage, each process uses its own state.
+The router prefers eligible providers outside cooldown, including when the previous provider has a warm cache.
+The secretary can retry a rejected HTTP 429 once within the original deadline if no tokens were used.
+It waits at least 500 milliseconds and skips the retry if the upstream delay exceeds three seconds.
+
+Worker startup staggers the five periodic schedulers over 15–175 seconds.
+Hourly handover refreshes add 30–180 seconds after the minimum interval.
+Provider and stage limits keep the triggering job's exact deadline and spread affected queued jobs over the next two minutes.
+
+[Rate-limit handling](../internal/ai/ratelimit.go) also applies the following controls.
 - **Proactive Codex quota headroom guard**: tracks reported 5-hour and 7-day subscription windows and pauses background worker LLM jobs when utilization reaches 85% (5h) or 92% (7d), reserving remaining headroom for interactive secretary and deputy turns.
 - **Per-provider cooldown & adaptive pacing**: records exponential HTTP 429 cooldowns honoring upstream `Retry-After` headers and paces background worker concurrency adaptively.
 - For ordinary generation, a zero-token HTTP 429 response releases the reservation without a usage record. The worker can defer the job without consuming an attempt.
 - The owner can run [connectivity probes](../internal/modelcall/probes.go) for text, embeddings, decisions, transcription and search. The gateway records each attempt and its latency, including failures with zero tokens.
 - The [search gateway](../internal/modelcall/search.go) checks the daily budget before each external request. It queries two providers in parallel for up to eight seconds. After the first hit, the other provider has at most 3.5 seconds to respond. The gateway removes duplicate URLs and tries fallback providers in sequence if both initial providers return no hits.
 - The [tool loop](../internal/ai/tools.go) and team tools use the same search gateway. The [provider adapter](../internal/ai/search_provider.go) applies network restrictions and normalizes results.
-- **Secretary turn budget & safe failure diagnostics**: interactive secretary answer generation ([asker.go](../internal/workspace/secretary/asker.go)) allows up to `90s` (`ModelTimeout`, staying inside `/v1/desk/turn`'s `110s` handler budget) so thinking models running multi-round web search finish cleanly, while optional `selfcheck` remains capped at `30s` ([ask.go](../internal/workspace/secretary/ask.go)). When a turn falls back to keeping the owner's words, `CaptureDiagnostic` ([rules.go](../internal/workspace/secretary/rules.go)) emits a bounded machine-readable `errorCode` (e.g. `timeout`, `http_4xx`/`http_5xx`, `rate_limited`, `codex_*`, `provider_outcome_unknown`, `budget_exceeded`) and a safe Chinese explanation on `DeskReceipt` without leaking raw provider bodies, URLs, or credentials, rendered in the secretary thread alongside a direct `/observe?tab=usage` link.
+- **Secretary turn budget & safe failure diagnostics**: interactive secretary answer generation ([asker.go](../internal/workspace/secretary/asker.go)) allows up to `150s` (`ModelTimeout`) so thinking models running multi-round web search finish cleanly, while optional `selfcheck` remains capped at `30s` ([ask.go](../internal/workspace/secretary/ask.go)). When a turn falls back to keeping the owner's words, `CaptureDiagnostic` ([rules.go](../internal/workspace/secretary/rules.go)) emits a bounded machine-readable `errorCode` (e.g. `timeout`, `http_4xx`/`http_5xx`, `rate_limited`, `codex_*`, `provider_outcome_unknown`, `budget_exceeded`) and a safe Chinese explanation on `DeskReceipt` without leaking raw provider bodies, URLs, or credentials, rendered in the secretary thread alongside a direct `/observe?tab=usage` link.
 
 The gateway owns provider invocation, call records, and the mechanics of reservation and settlement.
 Business services supply their applicable budgets, deadlines, retry policy, and dependency checks.

@@ -5,10 +5,12 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
@@ -36,6 +38,27 @@ func main() {
 	if err := run(ctx, os.Args[1:], logger); err != nil {
 		logger.Error("pcas stopped", "error", err)
 		os.Exit(1)
+	}
+}
+
+// Separate the five periodic loops into non-overlapping startup windows.
+// Tests can pass a zero delay without sleeping.
+func schedulerDelay(slot int) time.Duration {
+	return time.Duration(15+slot*33+rand.IntN(29)) * time.Second
+}
+
+func runAfter(ctx context.Context, delay time.Duration, run func()) {
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+	}
+	if ctx.Err() == nil {
+		run()
 	}
 }
 
@@ -135,12 +158,13 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if command == "worker" {
 		logger.Info("memory worker started")
 		backfillCtx, stopBackfill := context.WithCancel(ctx)
-		defer stopBackfill()
+		var loops sync.WaitGroup
+		defer func() { stopBackfill(); loops.Wait() }()
+		start := func(slot int, loop func()) {
+			loops.Go(func() { runAfter(backfillCtx, schedulerDelay(slot), loop) })
+		}
 		if _, ok := db.TextModel(); ok {
-			patrolDone := make(chan struct{})
-			defer func() { stopBackfill(); <-patrolDone }()
-			go func() {
-				defer close(patrolDone)
+			start(0, func() {
 				ticker := time.NewTicker(butler.Interval)
 				defer ticker.Stop()
 				patrol := app.Butler(composed)
@@ -160,24 +184,12 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 					case <-ticker.C:
 					}
 				}
-			}()
+			})
 		}
-		statusDone := make(chan struct{})
-		defer func() { stopBackfill(); <-statusDone }()
-		go func() { defer close(statusDone); db.RunStatus(backfillCtx, logger) }()
-		organizeDone := make(chan struct{})
-		defer func() { stopBackfill(); <-organizeDone }()
-		go func() {
-			defer close(organizeDone)
-			db.RunOrganize(backfillCtx, logger)
-		}()
-		compareDone := make(chan struct{})
-		defer func() { stopBackfill(); <-compareDone }()
-		go func() { defer close(compareDone); db.RunCompare(backfillCtx, logger) }()
-		backfillDone := make(chan struct{})
-		defer func() { stopBackfill(); <-backfillDone }()
-		go func() {
-			defer close(backfillDone)
+		start(1, func() { db.RunStatus(backfillCtx, logger) })
+		start(2, func() { db.RunOrganize(backfillCtx, logger) })
+		start(3, func() { db.RunCompare(backfillCtx, logger) })
+		start(4, func() {
 			timer := time.NewTicker(memorystore.ExtractionBackfillInterval)
 			defer timer.Stop()
 			for {
@@ -193,7 +205,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 				case <-timer.C:
 				}
 			}
-		}()
+		})
 		return worker.New(db, app.Handlers(composed), logger).Run(ctx)
 	}
 	webDir := os.Getenv("PCAS_WEB_DIR")

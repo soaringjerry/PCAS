@@ -43,10 +43,16 @@ func TestStageLimitDeferralMovesWaitingJobsOfThatStageWithOneEvent(t *testing.T)
 		}
 		return v
 	}
-	for _, id := range append(waiting, first) {
-		if !at(id).Equal(window) {
-			t.Fatal("a waiting job of the limited stage can still be taken before the window", at(id), window)
+	if !at(first).Equal(window) {
+		t.Fatal("trigger moved", at(first))
+	}
+	for _, id := range waiting {
+		if due := at(id); due.Before(window) || due.After(window.Add(2*time.Minute)) {
+			t.Fatal("sibling outside the jitter window", due, window)
 		}
+	}
+	if at(waiting[0]).Equal(at(waiting[1])) {
+		t.Fatal("siblings woke together")
 	}
 	if !at(scheduledLater).Equal(later) || !at(otherStage).Before(time.Now()) {
 		t.Fatal("a later job or another stage was moved", at(scheduledLater), at(otherStage))

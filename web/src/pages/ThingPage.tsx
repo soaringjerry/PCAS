@@ -5,7 +5,7 @@ import { PlanTimeline } from '../components/PlanTimeline'
 import { Secretary } from '../components/Secretary'
 import { StatusBlock } from '../components/StatusBlock'
 import { StudioFiles } from '../components/StudioFiles'
-import type { RoleBadgeData } from '../domain/team'
+import { companionBadge } from '../domain/team'
 import { findThing, type Thing } from '../domain/things'
 import { useStore } from '../store/context'
 import { useItemDossier } from '../store/dossier'
@@ -49,7 +49,7 @@ function ThingRail({ thing }: { thing: Thing }) {
         <div className="rail-card-head">
           <span className="rail-card-title">
             <Sparkles size={13} aria-hidden />
-            {thing.kind === 'project' ? '让掌门人帮忙' : '让秘书帮忙'}
+            快捷协助
           </span>
           <span className="thing-kbd-tip">
             按 <kbd>/</kbd> 对话
@@ -109,17 +109,9 @@ export function ThingPage() {
     )
   }
 
-  const speaker: RoleBadgeData | undefined =
-    thing.kind === 'project' && dossier?.shopkeeper
-      ? dossier.shopkeeper
-      : roster?.frontDoor
-        ? {
-            key: roster.frontDoor.key,
-            name: roster.frontDoor.name,
-            title: roster.frontDoor.title,
-            color: roster.frontDoor.badgeColor,
-          }
-        : undefined
+  const speaker = thing.kind === 'project'
+    ? companionBadge(roster, thing.id, dossier?.itemId === thing.id ? dossier.shopkeeper : null)
+    : companionBadge(roster)
 
   return (
     <div className="doc-page thing-page" key={thing.id}>

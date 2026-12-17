@@ -1,6 +1,6 @@
 # PCAS Web
 
-Frontend implementation reference. Updated 2026-12-09 (React 19 + TypeScript + Vite 7 + React Router 7).
+Frontend implementation reference. Updated 2026-12-17 (React 19 + TypeScript + Vite 7 + React Router 7).
 
 React and TypeScript provide the interface. The Go API stores business data in PostgreSQL.
 Login uses an HttpOnly session cookie.
@@ -45,6 +45,18 @@ See [Service Reference](../docs/memory-service.md) for server behavior.
 The workspace time zone controls home grouping and timelines, including daylight-saving changes.
 On first login, a new workspace uses the browser's IANA time zone when supplied.
 A client without a time zone uses UTC. Browser login does not replace an existing workspace setting.
+
+## Companion settings
+
+Open `/settings?tab=team` to select a [skin and project presets](src/components/settings/TeamSettings.tsx).
+The hall and project conversations share the hall name. Each project can use its own avatar and label.
+Open a playbook to edit standing rules or change the routing tier. Background roles appear in a collapsed group.
+
+Open `/settings?tab=self` to edit the [state card and assistant memories](src/components/settings/SelfMemorySettings.tsx).
+Card history supports comparison and restoration. Both reset options require confirmation and preserve owner records.
+The [review controls](src/components/settings/SelfReviewPanels.tsx) set the review hour, exploration budget and daily run limit.
+[Home](src/components/SelfHomeStrip.tsx) shows at most one open question and one pending suggestion.
+See the [service reference](../docs/memory-service.md#assistant-memory) for memory isolation and summary timing.
 
 ## Verification
 

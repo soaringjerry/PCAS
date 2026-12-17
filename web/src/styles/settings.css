@@ -591,3 +591,126 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* Companion presentation, memory and review settings */
+.companion-settings {
+  overflow-wrap: anywhere;
+}
+
+.companion-row {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.companion-settings .tag {
+  white-space: normal;
+}
+
+.companion-settings .team-dir-charter {
+  display: block;
+}
+
+.companion-note {
+  padding: 10px 14px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--blue) 6%, var(--elevated));
+  color: var(--label-2);
+  font-size: 13px;
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.skin-grid {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr));
+}
+
+.skin-card {
+  display: grid;
+  grid-template-rows: auto auto 1fr auto;
+  gap: 6px;
+  padding: 16px;
+  background: var(--elevated);
+  border-radius: var(--r-lg);
+  border: 1px solid var(--sep);
+}
+
+.skin-card[data-active="true"] {
+  border-color: color-mix(in srgb, var(--blue) 55%, var(--sep));
+}
+
+.skin-card .role-badge-dot,
+.skin-card .role-avatar {
+  width: 30px;
+  height: 30px;
+}
+
+.skin-card .btn {
+  justify-self: end;
+}
+
+.companion-settings .companion-select {
+  width: auto;
+  max-width: 100%;
+}
+
+.companion-settings .input {
+  min-width: 0;
+}
+
+.self-pairs {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  margin: 0;
+  font-size: 14px;
+}
+
+.self-pairs dt {
+  color: var(--label-2);
+}
+
+.self-pairs dd,
+.self-entry p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.self-entry {
+  padding: 14px 18px;
+  border-top: 1px solid var(--sep);
+  font-size: 14px;
+}
+
+.self-entries {
+  max-height: 420px;
+  overflow-y: auto;
+}
+
+.companion-settings .btn[aria-pressed] {
+  border-radius: var(--r-pill);
+}
+
+.companion-settings .btn[aria-pressed="true"] {
+  background: var(--blue-soft);
+  color: var(--blue);
+  border-color: var(--blue);
+}
+
+.self-budget {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 6px;
+}
+
+.self-budget .field {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+
+.companion-note meter {
+  width: 100%;
+}

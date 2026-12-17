@@ -1,3 +1,5 @@
+import type { SkinPack } from './self'
+
 export interface PromptRef {
   name: string
   hash: string
@@ -15,6 +17,11 @@ export interface RoleUsageMetrics {
 }
 
 export interface RoleProfile {
+  executionMode?: 'worldline' | 'silent_subthread'
+  worldlineLabel?: string
+  avatarUrl?: string
+  personaNote?: string
+  skinPackId?: string
   key: string
   category: 'core' | 'shopkeeper' | 'area_manager'
   isFrontDoor?: boolean
@@ -43,6 +50,7 @@ export interface RoleProfile {
 }
 
 export interface RosterResponse {
+  activeSkin?: SkinPack
   frontDoor: RoleProfile
   core: RoleProfile[]
   shopkeepers: RoleProfile[]
@@ -89,10 +97,27 @@ export interface Situation {
 }
 
 export interface RoleBadgeData {
+  worldlineLabel?: string
+  avatarUrl?: string
   key: string
   name: string
   title: string
   color: string
+}
+
+/** Keep the hall name even if a project has a local playbook alias. */
+export function companionBadge(roster: RosterResponse | null, projectId?: string, fallback?: RoleBadgeData | null): RoleBadgeData | undefined {
+  const hall = roster?.frontDoor
+  const project = projectId && roster?.shopkeepers?.find((r) => r.targetId === projectId || r.key === `shop:${projectId}`)
+  if (!project && fallback) {
+    return { ...fallback, name: hall?.name || fallback.name, avatarUrl: fallback.avatarUrl || hall?.avatarUrl }
+  }
+  const role = project || hall
+  if (!role) return
+  return {
+    key: role.key, name: hall?.name || role.name, title: role.title, color: role.badgeColor,
+    avatarUrl: role.avatarUrl || hall?.avatarUrl, worldlineLabel: role.worldlineLabel,
+  }
 }
 
 export interface OrderStageStep {

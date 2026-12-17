@@ -1,11 +1,11 @@
 import type { ReactNode } from 'react'
 import { Link } from 'react-router'
-import { Cpu, Database, Radio, SlidersHorizontal, Users } from 'lucide-react'
+import { Cpu, Database, Radio, SlidersHorizontal, Palette, NotebookPen } from 'lucide-react'
 import { spentToday } from '../../domain/lines'
 import { useStore } from '../../store/context'
 import '../../styles/settings.css'
 
-export type SettingsGroupKey = 'general' | 'team' | 'models' | 'inputs' | 'data'
+export type SettingsGroupKey = 'general' | 'team' | 'self' | 'models' | 'inputs' | 'data'
 
 interface NavItem {
   key: SettingsGroupKey
@@ -43,7 +43,8 @@ export function SettingsShell({
 
   const items: NavItem[] = [
     { key: 'general', label: '通用', to: '/settings', icon: <SlidersHorizontal size={15} />, warn: warnGeneral },
-    { key: 'team', label: '团队与岗位', to: '/settings?tab=team', icon: <Users size={15} /> },
+    { key: 'team', label: '皮肤与世界线', to: '/settings?tab=team', icon: <Palette size={15} /> },
+    { key: 'self', label: '自我意识', to: '/settings?tab=self', icon: <NotebookPen size={15} /> },
     { key: 'models', label: '模型与预算', to: '/settings?tab=models', icon: <Cpu size={15} />, warn: warnModels },
     { key: 'inputs', label: '接入', to: '/inputs', icon: <Radio size={15} /> },
     { key: 'data', label: '数据', to: '/settings?tab=data', icon: <Database size={15} /> },

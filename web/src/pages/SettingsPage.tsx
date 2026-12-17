@@ -5,6 +5,7 @@ import { NotifySettings, type NotifySummary } from '../components/NotifySettings
 import { TimezoneSettings } from '../components/TimezoneSettings'
 import { ModelsRoutingHub } from '../components/settings/ModelsRoutingHub'
 import { SettingsShell } from '../components/settings/SettingsShell'
+import { SelfMemorySettings } from '../components/settings/SelfMemorySettings'
 import { TeamSettings } from '../components/settings/TeamSettings'
 import { TrainingData } from '../components/settings/TrainingData'
 import { Select } from '../components/controls'
@@ -15,11 +16,12 @@ import { useStore } from '../store/context'
 import { useToast } from '../store/toast'
 import '../styles/settings.css'
 
-type SettingsTab = 'general' | 'team' | 'models' | 'data'
+type SettingsTab = 'general' | 'team' | 'self' | 'models' | 'data'
 
 const VALID_TABS: Record<string, SettingsTab> = {
   general: 'general',
   team: 'team',
+  self: 'self',
   models: 'models',
   data: 'data',
 }
@@ -187,6 +189,7 @@ export function SettingsPage() {
         )}
 
         {activeTab === 'team' && <TeamSettings />}
+        {activeTab === 'self' && <SelfMemorySettings />}
 
         {activeTab === 'models' && (
           <Group

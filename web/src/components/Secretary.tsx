@@ -182,6 +182,7 @@ function WaitingStatus({ requestId }: { requestId: string }) {
 }
 
 function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolean; onSend: (text: string) => void; onEdit: (title: string) => void }) {
+  const worldline = useShell().roster?.frontDoor.executionMode === 'worldline'
   const bubbles = (turn.bubbles ?? []).map((b) => b.trim()).filter(Boolean)
   const hasBubbles = bubbles.length >= 2
   // The model may come back with nothing to say or do; the turn must not look blank.
@@ -216,7 +217,8 @@ function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolea
       )}
       {turn.teamSummary && (
         <details className="sec-team-trace">
-          <summary className="sec-team-summary">{turn.teamSummary}</summary>
+          <summary className="sec-team-summary">{worldline ? '查看后台处理经过' : turn.teamSummary}</summary>
+          {worldline && <p>{turn.teamSummary}</p>}
           {turn.teamSteps && turn.teamSteps.length > 0 && (
             <ul className="sec-team-steps">
               {turn.teamSteps.map((step, idx) => (
@@ -505,7 +507,7 @@ export function Secretary({
           <div className="sec-speaker-row">
             <RoleBadge role={speaker} compact showTitle />
             <span className="sec-speaker-hint">
-              {thingId ? '直接交代下一步、改文档或查资料' : '今天怎么干，说一句当场安排'}
+              {thingId ? '说说下一步，或一起改文档、查资料' : '可以聊聊今天的安排'}
             </span>
           </div>
         )}

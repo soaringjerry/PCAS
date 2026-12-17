@@ -110,10 +110,10 @@ test('top bar stays at four items, settings uses grouped nav with inputs inside,
   await expect(topNav.getByRole('button', { name: '团队与说明书' })).toHaveCount(0)
   await expect(topNav.getByRole('link', { name: '接入' })).toHaveCount(0)
 
-  // Settings removes duplicate overview tiles and uses 5 grouped links
+  // Settings removes duplicate overview tiles and uses 6 grouped links
   await expect(page.locator('.set-overview')).toHaveCount(0)
   const sidebar = page.getByRole('navigation', { name: '设置分组' })
-  await expect(sidebar.locator('a')).toHaveCount(5)
+  await expect(sidebar.locator('a')).toHaveCount(6)
   await expect(sidebar.getByRole('link', { name: '通用' })).toHaveAttribute('aria-current', 'page')
   await expect(page.getByRole('heading', { name: '时间和地点' })).toBeVisible()
 

@@ -131,8 +131,8 @@ func TestSecurityAnchorAndGraphEvidenceFollowGrantsAndExclusions(t *testing.T) {
 				if err != nil {
 					return err
 				}
-				text := strings.Join(anchor.Rules, " ")
-				if strings.Contains(text, "Mirror headline") != allowed || strings.Contains(text, "Detective cue") != (role == "secretary" && allowed) || (anchor.LatestPlace != "") != (role == "secretary" && allowed) {
+				cues := strings.Join(anchor.DynamicCues, " ")
+				if strings.Contains(anchor.PersonaBrief, "Mirror headline") != allowed || strings.Contains(cues, "Detective cue") != (role == "secretary" && allowed) || (anchor.LatestPlace != "") != (role == "secretary" && allowed) {
 					t.Errorf("%s: %+v", role, anchor)
 				}
 				if !allowed && len(anchor.Refs) != 0 {

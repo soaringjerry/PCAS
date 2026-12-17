@@ -49,15 +49,12 @@ func TestComposeExtendsCacheThroughMaskedTurnsBeforeRecentItems(t *testing.T) {
 			if input != HideIdentifiers(full+middle+end) || strings.Contains(input, id) {
 				t.Fatalf("turns %d, status %s: rendered input changed", n, status)
 			}
-			boundary := "本对话的事项："
-			if n == 0 {
-				boundary = "\n本对话历史："
-			}
+			boundary := "用户所在城市："
 			if want := strings.Index(input, boundary); want != c.CachePrefixBytes {
 				t.Fatalf("turns %d: cache ends at %d, want %d", n, c.CachePrefixBytes, want)
 			}
 			got := input[:c.CachePrefixBytes]
-			if !strings.HasPrefix(got, previous) || len(got) <= len(previous) {
+			if !strings.HasPrefix(got, previous) || n > 0 && len(got) <= len(previous) {
 				t.Fatalf("turns %d: cache prefix did not grow by appending turns", n)
 			}
 			if prefix != "" && got != prefix {

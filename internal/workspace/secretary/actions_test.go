@@ -16,6 +16,7 @@ import (
 type desk struct {
 	items    map[string]workspace.Item
 	commands []workspace.Command
+	turns    []string
 	changed  []Change
 	docs     map[string]workspace.Doc
 	projects map[string]bool
@@ -131,7 +132,7 @@ func (d *desk) CloseRememberedDate(_ context.Context, id string, version int, as
 	return nil
 }
 func (d *desk) Document(alias string) (workspace.Doc, bool) { doc, ok := d.docs[alias]; return doc, ok }
-func (d *desk) DelegateTurns() []string                     { return nil }
+func (d *desk) DelegateTurns() []string                     { return d.turns }
 
 func text(v string) *string { return &v }
 
@@ -223,7 +224,11 @@ func TestUpdateNamesWhatChangedForTheOwner(t *testing.T) {
 	}
 	// A delegation gives the run to the agent of the turn.
 	d = newDesk(task)
+	d.turns = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10"}
 	receipt = execute(d, Action{Op: "delegate", Ref: "T1", Kind: "plan", Prompt: "虚构的计划"}, aliases)
+	if len(d.commands) != 1 || strings.Join(d.commands[0].DeskTurnIDs, ",") != "5,6,7,8,9,10" {
+		t.Fatal("automatic handoff must carry the latest six turns")
+	}
 	if receipt.Text != "交给 虚构副手：虚构的计划" || d.commands[0].Type != "requestRun" || d.commands[0].ThingID != "t1" || d.commands[0].AgentID != "a1" {
 		t.Fatalf("%+v %+v", receipt, d.commands)
 	}

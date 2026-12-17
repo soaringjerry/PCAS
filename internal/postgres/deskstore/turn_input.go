@@ -267,7 +267,7 @@ func (u *inputUnit) RecentItemCount(ctx context.Context, conversation string) (i
 
 func (u *inputUnit) TurnCount(ctx context.Context, conversation string) (int, error) {
 	var turns int
-	err := u.tx.QueryRow(ctx, "SELECT count(*) FROM desk_turns WHERE owner_id=$1 AND conversation_id=$2", u.owner(), conversation).Scan(&turns)
+	err := u.tx.QueryRow(ctx, "SELECT count(*) FROM desk_turns WHERE owner_id=$1 AND conversation_id=$2 AND response IS NOT NULL", u.owner(), conversation).Scan(&turns)
 	return turns, err
 }
 

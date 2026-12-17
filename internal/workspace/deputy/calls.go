@@ -55,6 +55,7 @@ func AnswerRequest(owner memory.ID, token string, snapshot Snapshot) modelcall.R
 		OwnerID: owner, ExecutionID: memory.ID(run.ID), RootExecutionID: memory.ID(run.ID), Function: "deputy", Stage: "answer",
 		ProviderID: run.AgentID, Instructions: instruction, Schema: schema, Search: true, ModeFallback: true, ContextBuilderVersion: "deputy-answer-v1",
 		Prompt: asJSON(snapshot), ModelInput: snapshot.RawPrompt, Refs: run.ContextVersions,
+		CachePrefixBytes: run.CachePrefixBytes,
 		Policy: modelcall.InteractivePolicy{Kind: "deputy", Token: token, Origin: run.CreatedAt, AgentID: run.AgentID, ThingID: run.ThingID, BudgetOwner: "deputy_run",
 			Usage: modelcall.Usage{Purpose: "deputy", RunID: run.ID, Tier: run.MemoryTier, Plan: asJSON(groups{run.MemoryGroups})}},
 	}

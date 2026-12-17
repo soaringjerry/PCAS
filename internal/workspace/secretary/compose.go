@@ -22,7 +22,8 @@ const (
 	contextProjects = 50
 	contextIdeas    = 20
 	contextRecent   = 20
-	contextTurns    = 6
+	maxHistoryTurns = 10
+	historyBatch    = 4
 )
 
 // Source excerpts of a turn: at most this many segments and characters.
@@ -61,8 +62,7 @@ type Context struct {
 	Plan              memory.QueryPlan
 	Use               contextbuilder.UseContext
 	Tier              string
-	// CachePrefixBytes covers the stable workspace and any prior turns
-	// after identifier masking. Recent item statuses can change each turn.
+	// CachePrefixBytes covers the masked static anchor, stable memory and history.
 	CachePrefixBytes int
 }
 
@@ -182,19 +182,34 @@ func Gather(ctx context.Context, u ContextUnit, req workspace.DeskTurnRequest, c
 	if out.Counts, err = u.OpenTasksByProject(ctx); err != nil {
 		return out, err
 	}
-	history, err := u.Turns(ctx, conversation, contextTurns, out.Agent.ID, req.ThingID, &out.Dependencies)
+	// Fetch only the retained turns so excluded dependencies stay out too.
+	total, err := u.TurnCount(ctx, conversation)
 	if err != nil {
 		return out, err
 	}
-	if err := countOverflow(ctx, u, conversation); err != nil {
+	limit := historyLimit(total)
+	history, err := u.Turns(ctx, conversation, limit, out.Agent.ID, req.ThingID, &out.Dependencies)
+	if err != nil {
+		return out, err
+	}
+	if err := countOverflow(ctx, u, conversation, total-limit); err != nil {
 		return out, err
 	}
 	out.History = history
 	return out, nil
 }
 
+// Grow to ten, then evict four at once. A conversation with 11..14
+// completed turns therefore retains turns 5..11 through 5..14.
+func historyLimit(total int) int {
+	if total <= maxHistoryTurns {
+		return maxHistoryTurns
+	}
+	return maxHistoryTurns - historyBatch + 1 + (total-maxHistoryTurns-1)%historyBatch
+}
+
 // countOverflow records the items and turns that the context leaves out.
-func countOverflow(ctx context.Context, u ContextUnit, conversation string) error {
+func countOverflow(ctx context.Context, u ContextUnit, conversation string, omittedTurns int) error {
 	open, err := u.Open(ctx)
 	if err != nil {
 		return err
@@ -211,11 +226,7 @@ func countOverflow(ctx context.Context, u ContextUnit, conversation string) erro
 	if err := u.Overflow(ctx, "recent_item_context_limit", recent-contextRecent); err != nil {
 		return err
 	}
-	turns, err := u.TurnCount(ctx, conversation)
-	if err != nil {
-		return err
-	}
-	return u.Overflow(ctx, "history_context_limit", turns-contextTurns)
+	return u.Overflow(ctx, "history_context_limit", max(0, omittedTurns))
 }
 
 // InputUnit is the storage of the model input of one turn, in its
@@ -294,7 +305,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		view.History = append(view.History, turn)
 	}
-	workspaceStable, clipped := RenderWorkspaceStable(view)
+	snapshot, clipped := RenderWorkspaceSnapshot(view)
 	for _, characters := range clipped {
 		if err := u.Overflow(ctx, "project_evidence_characters", characters); err != nil {
 			return "", nil, err
@@ -394,28 +405,28 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	sent := shown.Sent
 
-	// Assemble in strict Static-First, Dynamic-Last order for Prefix Caching:
-	// L1+L2 (Stable Prefix): Rules, Handovers, Merged Deadlines, Resident
-	// Directory, Workspace (City/TZ, P*, T*, I*), and Document Catalog.
-	var stableBuf strings.Builder
-	stableBuf.WriteString(shown.StableText)
-	stableBuf.WriteString(workspaceStable)
-	stableBuf.WriteString(catalog)
-	stableRendered := HideIdentifiers(stableBuf.String())
-	prompt.WriteString(stableRendered)
-	c.CachePrefixBytes = len(stableRendered)
-
-	// L3 grows with each prior turn. Leave the empty heading outside the prefix.
-	turnsRendered := HideIdentifiers(RenderWorkspaceTurns(view))
-	prompt.WriteString(turnsRendered)
-	if len(view.History) > 0 {
-		c.CachePrefixBytes = prompt.Len()
+	// Resolve both layers with one access check and the same evidence.
+	var live string
+	if provider, ok := u.(interface {
+		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
+	}); ok {
+		if anchor, err := provider.ContextAnchor(ctx, pointerValue(projectID), c.Agent, req.ThingID); err == nil {
+			prompt.WriteString(roles.FormatContextAnchorStatic(anchor))
+			live = roles.FormatContextAnchorDynamic(anchor)
+			c.Dependencies = append(c.Dependencies, anchor.Refs...)
+		}
 	}
+	prompt.WriteString(shown.StableText)
+	prompt.WriteString(RenderWorkspaceTurns(view))
+	// UUID masking can shorten the prefix. Measure the actual bytes sent.
+	prefix := HideIdentifiers(prompt.String())
+	c.CachePrefixBytes = len(prefix)
+	prompt.Reset()
 
-	// L4 (Per-Turn Dynamic Tail): Recent items (R*), candidate G*, supplemental
-	// memories, Source excerpts, Source evidence + single-line gap notice,
-	// Handover evidence, Context anchor, and THIS.
-	prompt.WriteString(HideIdentifiers(RenderWorkspaceRecentItems(view)))
+	// L4 starts with the live snapshot in the same order as its aliases.
+	prompt.WriteString(snapshot)
+	prompt.WriteString(catalog)
+	prompt.WriteString(RenderWorkspaceRecentItems(view))
 	prompt.WriteString(shown.DynamicText)
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	var claims []contextbuilder.Claim
@@ -465,27 +476,12 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	c.Dependencies = uniqueRefs(c.Dependencies)
 	request := Request{Now: business, Location: loc, Text: req.Text, Attachments: c.AttachmentContext, RecentTopic: buildRecentTopicCue(c.History, business)}
-	anchorProjectID := ""
 	if t, ok := c.Aliases["THIS"]; ok {
 		request.This = &t
-		if t.Kind == "project" {
-			anchorProjectID = t.ID
-		} else {
-			anchorProjectID = t.ProjectID
-		}
 	}
-	if anchorProvider, ok := u.(interface {
-		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
-	}); ok {
-		if anchor, aErr := anchorProvider.ContextAnchor(ctx, anchorProjectID, c.Agent, req.ThingID); aErr == nil {
-			if block := roles.FormatContextAnchor(anchor.Pin, anchor.LatestPlace, anchor.CustomName, anchor.Rules); block != "" {
-				c.Dependencies = uniqueRefs(append(c.Dependencies, anchor.Refs...))
-				prompt.WriteString(block)
-			}
-		}
-	}
+	prompt.WriteString(live)
 	prompt.WriteString(RenderRequest(request))
-	return HideIdentifiers(prompt.String()), sent, nil
+	return prefix + HideIdentifiers(prompt.String()), sent, nil
 }
 
 func needsEvidenceReview(claims []contextbuilder.Claim, excerpts []memory.RecallExcerpt) bool {

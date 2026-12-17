@@ -254,12 +254,18 @@ type Adoption struct {
 	At       string `json:"at"`
 	Edited   bool   `json:"edited"`
 }
+
+// DelegateHistoryTurns bounds both automatic and manual handoffs.
+const DelegateHistoryTurns = 6
+
 type Run struct {
 	DocumentID               string               `json:"documentId,omitempty"`
 	BaseVersion              int                  `json:"baseVersion,omitempty"`
 	DocumentVersions         []RunDocumentVersion `json:"documentVersions"`
 	ProjectHandoverWrittenAt *string              `json:"projectHandoverWrittenAt"`
 	TargetHash               string               `json:"targetHash,omitempty"`
+	CachePrefixBytes         int                  `json:"cachePrefixBytes,omitempty"`
+	TaskContextBytes         int                  `json:"taskContextBytes,omitempty"`
 	MemoryContextRange       *[2]int              `json:"memoryContextRange,omitempty"`
 	MemoryTier               string               `json:"memoryTier,omitempty"`
 	MemoryGroups             []string             `json:"memoryGroups,omitempty"`

@@ -68,9 +68,9 @@ func TestUseContextIsWrittenInOneOrderWithEachMemoryGivenToTheCaller(t *testing.
 	for _, part := range []string{
 		"\n对助手的要求（每轮都落实）：\n",
 		"适用范围：所有回答\n[r1] 回答要短\n",
-		"\n交接说明（写于 2026-03-01T00:00:00Z，过期=false；重写期间照常参考上一份；若与下方带时间戳的结构化记录冲突，以最新 M*/P*/T* 为准）：\n虚构的交接\n",
-		"未到：deadline 2026-03-05  交虚构的报告（下午）\n[m1] 三月五日交报告\n",
-		"G1：虚构项目（project，3条）\n",
+		"\n交接说明（写于 2026-03-01T00:00:00Z；重写期间照常参考上一份；若与下方带时间戳的结构化记录冲突，以最新 M*/P*/T* 为准）：\n虚构的交接\n",
+		"deadline 2026-03-05  交虚构的报告（下午）\n[m1] 三月五日交报告\n",
+		"G1：虚构项目（project）\n",
 		"\n这几组没来得及看：虚构组\n",
 		"\n补充记忆：\n[s1] 喜欢茶\n",
 	} {
@@ -193,5 +193,54 @@ func TestFoldLongURLsShortensOAuthAndPreservesShortLinks(t *testing.T) {
 	short := "详见 https://example.com/docs/guide 页面"
 	if FoldLongURLs(short) != short {
 		t.Fatalf("short URL was unexpectedly modified: %q", FoldLongURLs(short))
+	}
+}
+
+func TestStableDirectoryAndMergedEvidenceIgnoreInputOrder(t *testing.T) {
+	at := "2026-04-01"
+	u := UseContext{
+		Ready: true, Installed: true, ResidentIndexCount: 2,
+		Index: []workspace.StatusCardRef{
+			{Kind: "project", Key: "p", Name: "Project"},
+			{Kind: "area", Key: "a", Name: "Area"},
+			{Kind: "topic", Key: "t", Name: "Topic", Count: 7},
+		},
+		Deadlines: []workspace.Deadline{
+			{ID: "b", At: &at, Title: "Draft", Kind: "deadline", MemoryID: "second"},
+			{ID: "a", At: &at, Title: "Draft", Kind: "deadline", MemoryID: "first"},
+		},
+		DeadlineMemories: map[string]workspace.Memory{"first": {ID: "first"}, "second": {ID: "second"}},
+		DeadlineStates:   map[string]string{"a": "expired_unknown", "b": "expired_unknown"},
+	}
+	render := func() string {
+		var b strings.Builder
+		WriteUseStable(&b, u, zone, func(m workspace.Memory) { b.WriteString(m.ID + "\n") })
+		return b.String()
+	}
+	first := render()
+	u.Index[0], u.Index[1] = u.Index[1], u.Index[0]
+	u.Deadlines[0], u.Deadlines[1] = u.Deadlines[1], u.Deadlines[0]
+	if first != render() || !strings.Contains(first, "first\nsecond\n") || !strings.Contains(first, "G1：Area") || strings.Contains(first, "Topic") {
+		t.Fatal("unstable resident order or evidence labels")
+	}
+	var tail strings.Builder
+	WriteUseDynamic(&tail, u, zone, func(workspace.Memory) {})
+	if strings.Count(tail.String(), "expired_unknown") != 1 || !strings.Contains(tail.String(), "G3：Topic（topic，7条）") {
+		t.Fatal(tail.String())
+	}
+}
+
+func TestDirectoryWithOnlyRecallCandidatesStaysOutsidePrefix(t *testing.T) {
+	index := make([]workspace.StatusCardRef, flatDirectoryThreshold+1)
+	for i := range index {
+		index[i] = workspace.StatusCardRef{Kind: "topic", Name: "Topic", Key: string(rune('A' + i)), Count: 5}
+	}
+	u := UseContext{Ready: true, Installed: true}
+	u.Index, u.ResidentIndexCount = PartitionDirectory(index, []string{index[0].Key}, "")
+	var stable, dynamic strings.Builder
+	WriteUseStable(&stable, u, zone, nil)
+	WriteUseDynamic(&dynamic, u, zone, nil)
+	if strings.Contains(stable.String(), "Topic") || !strings.Contains(dynamic.String(), "G1：Topic（topic，5条）") {
+		t.Fatal("candidate was made resident or lost its alias")
 	}
 }

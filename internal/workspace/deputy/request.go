@@ -73,7 +73,7 @@ func HistoryText(history []Turn) string {
 		topic, _ := historyTopic(turn.Question)
 		fmt.Fprintf(&text, "- [Turn#%d / req=%s] 主题：%s | 引用依据：%d", i+1, turn.RequestID, topic, len(turn.Refs))
 		if turn.Outdated {
-			text.WriteString("（部分依据已变更）")
+			text.WriteString("（先前回答的依据已更新，请按现在的资料回答）")
 		}
 		text.WriteByte('\n')
 	}

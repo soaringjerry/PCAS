@@ -64,7 +64,7 @@ func phase3NewModel(t *testing.T, f *phase3LoadedFixture) *phase3Model {
 			logical = "deputy"
 		case strings.Contains(sys, "工作量"):
 			logical = "effort"
-		case strings.Contains(sys, "项目") && strings.Contains(sys, "交接"):
+		case strings.Contains(sys, "项目掌门交接") || (strings.Contains(sys, "项目") && strings.Contains(sys, "交接") && !strings.Contains(sys, "全局交接底本")):
 			logical = "project_handover"
 		}
 		m.mu.Lock()

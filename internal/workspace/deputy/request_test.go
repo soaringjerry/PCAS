@@ -256,7 +256,7 @@ func TestHistoryPointersFlagStaleTurnsWithoutReusingTheirEvidence(t *testing.T) 
 	if err := runRequest(s, workspace.Command{Kind: "draft", Prompt: "写初稿"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(s.inserted.ContextVersions) != 0 || len(s.inserted.ContextMemoryIDs) != 0 || !strings.Contains(s.inserted.Brief, "部分依据已变更") || !strings.Contains(s.inserted.Brief, s.history[0].RequestID) || strings.Contains(s.inserted.Brief, "不可用") {
+	if len(s.inserted.ContextVersions) != 0 || len(s.inserted.ContextMemoryIDs) != 0 || !strings.Contains(s.inserted.Brief, "先前回答的依据已更新，请按现在的资料回答") || !strings.Contains(s.inserted.Brief, s.history[0].RequestID) || strings.Contains(s.inserted.Brief, "不可用") {
 		t.Fatal("stale turn leaked evidence or lost its warning")
 	}
 }

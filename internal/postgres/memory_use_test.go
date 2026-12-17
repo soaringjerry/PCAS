@@ -290,8 +290,8 @@ func TestHeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
 		if !strings.Contains(prompt, "虚构正文必须保留") {
 			t.Error("heavy answer mistook task headings for memory boundaries")
 		}
-		if !strings.Contains(prompt, "虚构交接讨论必须保留") {
-			t.Error("heavy answer lost earlier handoff discussion")
+		if !strings.Contains(prompt, "虚构前次讨论") || strings.Contains(prompt, "虚构交接讨论必须保留") {
+			t.Error("heavy answer lost slim handoff pointer or copied raw desk answer")
 		}
 		for _, id := range ids[:4] {
 			if !strings.Contains(prompt, id) {
@@ -337,7 +337,7 @@ func TestHeavyReadersAreConcurrentAndFailuresAreSkipped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if state.Runs[0].Status != "done" || !strings.HasPrefix(state.Runs[0].Output, "虚构最终方案") || !strings.Contains(state.Runs[0].Output, "这几组没来得及看：虚构分组4") || peak.Load() < 2 || !strings.Contains(state.Runs[0].Brief, "虚构正文必须保留") || !strings.Contains(state.Runs[0].Brief, "虚构交接讨论必须保留") {
+	if state.Runs[0].Status != "done" || !strings.HasPrefix(state.Runs[0].Output, "虚构最终方案") || !strings.Contains(state.Runs[0].Output, "这几组没来得及看：虚构分组4") || peak.Load() < 2 || !strings.Contains(state.Runs[0].Brief, "虚构正文必须保留") || !strings.Contains(state.Runs[0].Brief, "虚构前次讨论") || strings.Contains(state.Runs[0].Brief, "虚构交接讨论必须保留") {
 		t.Fatal(state.Runs[0], peak.Load())
 	}
 	var calls int

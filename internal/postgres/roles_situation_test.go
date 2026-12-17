@@ -121,7 +121,7 @@ func TestRolesAndSituationPersistenceIsolationHTTPAndSecretaryAnchor(t *testing.
 	if err := json.Unmarshal(rec.Body.Bytes(), &rosterB); err != nil {
 		t.Fatal(err)
 	}
-	if rosterB.FrontDoor.Name != "阿序" || len(rosterB.Shopkeepers) != 0 {
+	if rosterB.FrontDoor.Name != "小澄" || rosterB.FrontDoor.Name == "知微" || len(rosterB.Shopkeepers) != 0 {
 		t.Fatalf("cross-owner leakage detected: %+v", rosterB)
 	}
 

@@ -148,7 +148,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			kind = "graph_detective"
 		} else if strings.Contains(system, "You are the owner's Butler.") {
 			kind = "butler"
-		} else if strings.Contains(system, "副手") {
+		} else if strings.Contains(system, "后台深度交付子线程") || strings.Contains(system, "副手") {
 			kind = "assistant"
 		} else if strings.Contains(system, "摘要") {
 			kind = "summary"

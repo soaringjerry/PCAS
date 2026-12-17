@@ -133,7 +133,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		kind := "assistant"
-		if strings.Contains(system, "前台秘书") {
+		if strings.Contains(system, "唯一前台声音") {
 			kind = "secretary"
 			if i := strings.LastIndex(prompt, "这句话："); i >= 0 {
 				prompt = strings.TrimSpace(prompt[i+len("这句话："):])

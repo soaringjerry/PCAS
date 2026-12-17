@@ -4,6 +4,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 func TestContextAnchorSeparatesStandingRulesAndPersonaFromLiveSignals(t *testing.T) {
@@ -34,5 +36,22 @@ func TestContextAnchorSeparatesStandingRulesAndPersonaFromLiveSignals(t *testing
 	}
 	if FormatContextAnchorDynamic(ContextAnchor{Rules: a.Rules}) != "" || FormatContextAnchorStatic(ContextAnchor{LatestPlace: a.LatestPlace}) != "" {
 		t.Error("an empty layer added a heading")
+	}
+}
+
+func TestWorldlineChangesOnlyTheStaticAnchor(t *testing.T) {
+	w := skins.ResolveWorldline(skins.Default(), "project", "demo", "research")
+	a := ContextAnchor{Worldline: &w}
+	first := FormatContextAnchorStatic(a)
+	if !strings.Contains(first, w.WorldlineLabel) || !strings.Contains(first, w.CompanionName) || FormatContextAnchorDynamic(a) != "" {
+		t.Fatal("worldline not isolated in static layer")
+	}
+	a.LatestPlace = "live-place"
+	if FormatContextAnchorStatic(a) != first {
+		t.Fatal("live signal changed worldline prefix")
+	}
+	a.Worldline = nil
+	if FormatContextAnchorStatic(a) != "" {
+		t.Fatal("absent worldline left an empty block")
 	}
 }

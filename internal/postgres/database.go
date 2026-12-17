@@ -37,6 +37,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workstore"
 	"github.com/soaringjerry/PCAS/internal/workspace/settings"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 //go:embed migrations/*.sql
@@ -77,6 +78,15 @@ type Store struct {
 func (s *Store) SetModels(models kernel.Models) { s.Models = models }
 
 func (s *Store) SetBlobs(blobs memory.BlobStore) { s.Blobs = blobs }
+
+func (s *Store) SetSkins(loader *skins.Loader) {
+	if s.Desk != nil {
+		s.Desk.Skins = loader
+	}
+	if s.Deputy != nil {
+		s.Deputy.Skins = loader
+	}
+}
 
 // Open connects to the database. hourly gives the number of calls that each
 // limited background stage can reserve in one hour.

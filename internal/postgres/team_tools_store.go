@@ -15,6 +15,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
@@ -457,4 +458,12 @@ func (t teamToolsStore) ReadRoleConsultContext(ctx context.Context, scope memory
 	out.Name = name
 	out.StandingRules = rules
 	return out, nil
+}
+
+func (t teamToolsStore) SearchSelfMemories(ctx context.Context, scope memory.Scope, q selfmemory.Query) ([]selfmemory.SelfMemory, error) {
+	return t.store.SearchSelfMemories(ctx, scope, q)
+}
+
+func (t teamToolsStore) GetStateCard(ctx context.Context, scope memory.Scope) (selfmemory.StateCard, error) {
+	return t.store.GetStateCard(ctx, scope)
 }

@@ -409,7 +409,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		out.Evidence = append(out.Evidence, evidence...)
 	}
-	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j JOIN owner_memory_records pending ON (pending.owner_id,pending.id)=(j.owner_id,j.record_id) WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND pending.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
+	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j JOIN owner_memory_records pending ON (pending.owner_id,pending.id)=(j.owner_id,j.record_id) WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND pending.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) ORDER BY 1 LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
 	if err != nil {
 		return err
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/sourcestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // Desk works on the store's core.
@@ -24,4 +25,5 @@ type Desk struct {
 	*sourcestore.Sources
 	*usestore.Use
 	*workspacestore.Workspace
+	Skins *skins.Loader
 }

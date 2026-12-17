@@ -78,6 +78,8 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 			add("让驿使核对 X 动态")
 		case "archivist_investigate_graph":
 			add("让司卷在关系图谱上排查多跳暗线与洞察")
+		case "self_read_diary":
+			add("翻看自己的第一人称日记")
 		case "scout_check_gmail":
 			add("让驿使去查 Gmail 邮箱")
 		case "scout_web_search", "web_search":
@@ -91,7 +93,7 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 		case "shopkeeper_inspect":
 			add("向项目掌门调取进展与文档")
 		case "consult_specialist":
-			add("请" + roleDisplayName(c.Role) + "会诊研判")
+			add("在后台做专项核查")
 		default:
 			add("正在查证相关资料")
 		}
@@ -118,6 +120,7 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	steps := make([]workspace.TeamStep, 0, len(traces))
 
 	archRead, archMem, archGrp, archSrc, archScan, archDeep, archGraph := 0, 0, 0, 0, 0, 0, 0
+	selfDiaryReads := 0
 	scoutGmailLive, scoutGmailLocal, scoutGmailNew, scoutWeb, scoutFetch := 0, 0, 0, 0, 0
 	butlerCount, shopCount := 0, 0
 	var readPersona, checkedX bool
@@ -179,6 +182,8 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 			scoutFetch++
 		case "butler_check_schedule", "butler_check_context":
 			butlerCount++
+		case "self_read_diary":
+			selfDiaryReads++
 		case "shopkeeper_inspect":
 			shopCount++
 		case "consult_specialist":
@@ -251,8 +256,11 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 	if shopCount > 0 {
 		parts = append(parts, fmt.Sprintf("调取了 %d 个项目掌门资料", shopCount))
 	}
+	if selfDiaryReads > 0 {
+		parts = append(parts, "翻看了个人日记")
+	}
 	if len(consultRoles) > 0 {
-		parts = append(parts, strings.Join(consultRoles, "/")+"参与了会诊")
+		parts = append(parts, strings.Join(consultRoles, "/")+"已完成后台专项核查")
 	}
 	if len(parts) == 0 {
 		return "", steps

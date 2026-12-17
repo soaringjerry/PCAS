@@ -1,10 +1,8 @@
-// Package roles owns PCAS's internalized named subagent roster, readable
-// playbooks ("岗位说明书"), situational awareness synthesis ("我是谁/我在哪/我在干什么"),
-// and deterministic 3-layer prompt-cache layout.
+// Package roles owns companion worldlines, silent background work, role
+// playbooks and the deterministic situational context layout.
 package roles
 
 import (
-	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -12,6 +10,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // Authority classifies what a subagent role may do without extra confirmation.
@@ -53,6 +52,11 @@ type UsageMetrics struct {
 
 // Profile is the complete public view of one internalized role and its playbook.
 type Profile struct {
+	ExecutionMode     string       `json:"executionMode"`
+	WorldlineLabel    string       `json:"worldlineLabel,omitempty"`
+	AvatarURL         string       `json:"avatarUrl,omitempty"`
+	PersonaNote       string       `json:"personaNote,omitempty"`
+	SkinPackID        string       `json:"skinPackId,omitempty"`
 	Key               string       `json:"key"`
 	Category          RoleCategory `json:"category"`
 	IsFrontDoor       bool         `json:"isFrontDoor,omitempty"`
@@ -132,10 +136,11 @@ type PurposeStats struct {
 
 // RosterResponse bundles all core roles, project shopkeepers, and area managers.
 type RosterResponse struct {
-	FrontDoor   Profile   `json:"frontDoor"`
-	Core        []Profile `json:"core"`
-	Shopkeepers []Profile `json:"shopkeepers"`
-	Areas       []Profile `json:"areas"`
+	ActiveSkin  *skins.SkinPack `json:"activeSkin,omitempty"`
+	FrontDoor   Profile         `json:"frontDoor"`
+	Core        []Profile       `json:"core"`
+	Shopkeepers []Profile       `json:"shopkeepers"`
+	Areas       []Profile       `json:"areas"`
 }
 
 type coreSpec struct {
@@ -156,22 +161,26 @@ type coreSpec struct {
 	promptNames      []string
 }
 
+const (
+	modeWorldline = "worldline"
+	modeSilent    = "silent_subthread"
+	threadTitle   = "静默后台子线程"
+	areaTitle     = "零算力后台聚合"
+)
+
 var coreSpecs = []coreSpec{
 	{
 		key:            "secretary",
 		isFrontDoor:    true,
-		defaultName:    "阿序",
-		defaultTitle:   "前台总管",
 		icon:           "concierge",
-		badgeColor:     "#2563eb",
 		workspaceRoute: "/",
 		workspaceLabel: "大厅总入口",
 		authority:      AuthorityReversibleWrite,
 		routingRole:    "secretary",
-		charter:        "唯一面向主人的总入口。听懂整句话，当场办掉明确的内部动作，把复杂调研、方案起草或跨店检索派给合适的专家子角色，并全程跟踪结果与撤销凭证。",
+		charter:        "日常对话的唯一入口。大厅与项目世界线共享同一枚意识芯片，延续同一段关系。需要时协调静默后台子线程，汇总结果与撤销凭证。",
 		responsibilities: []string{
 			"一轮理解多项意图，直接执行可撤销的内部动作（建待办、改时间、设提醒、建项目、了结日期）",
-			"将耗时或专业产出（方案、草稿、修订、调研）派单给对应门店掌门人或文书副手",
+			"在后台完成方案、草稿、修订和调研，保留项目边界",
 			"汇总所有回答与回执，给出简短直接的结论与溯源依据",
 		},
 		guardrails: []string{
@@ -189,15 +198,15 @@ var coreSpecs = []coreSpec{
 	},
 	{
 		key:            "deputy",
-		defaultName:    "执笔",
-		defaultTitle:   "方案与文档",
+		defaultName:    "起草与拆解线程",
+		defaultTitle:   threadTitle,
 		icon:           "pen",
 		badgeColor:     "#7c3aed",
 		workspaceRoute: "/",
 		workspaceLabel: "项目工作室",
 		authority:      AuthorityReversibleWrite,
 		routingRole:    "deputy",
-		charter:        "负责重度脑力交付：拆解项目计划、起草文档、按指定基准版修订正文、估算工时并生成项目交接说明。",
+		charter:        "在后台拆解项目计划、起草文档、按指定基准版修订正文、估算工时并生成项目交接说明。",
 		responsibilities: []string{
 			"在项目工作区内产出结构化方案、任务清单与可对比的文档新版本",
 			"基于选定基准版做精确修订，保留未改动内容并展示版本 Diff",
@@ -211,21 +220,21 @@ var coreSpecs = []coreSpec{
 		contextRecipe: []string{
 			"L1 稳定前缀：副手协议 + 主人全局要求 + 我是谁画像",
 			"L2 冻结快照：目标项目交接单 + 所属区域态势 + 当前文档目录",
-			"L3 动态尾部：此刻焦点 + 本次委托单要求 + 相关原话窗口",
+			"L3 动态尾部：此刻焦点 + 本次请求 + 对话指针",
 		},
 		promptNames: []string{"deputy", "document-revise", "project-handover", "effort"},
 	},
 	{
 		key:            "archivist",
-		defaultName:    "司卷",
-		defaultTitle:   "档案与本体",
+		defaultName:    "档案与图谱线程",
+		defaultTitle:   threadTitle,
 		icon:           "book",
 		badgeColor:     "#0d9488",
 		workspaceRoute: "/library?tab=graph",
 		workspaceLabel: "知识库与星图",
 		authority:      AuthorityProposeOnly,
 		routingRole:    "background",
-		charter:        "掌管长期记忆与全局知识图谱：深挖历史对话原话、区分新旧版本与冲突陈述，并持续维护实体层级与本体健康。",
+		charter:        "检索长期记忆与知识图谱，追溯对话原文、区分新旧版本与冲突陈述，并持续维护实体层级与本体健康。",
 		responsibilities: []string{
 			"按时间、人物、地点与意向类型做跨对话历史回溯，保留原始出处",
 			"识别同义别名、冲突更新与过期设想，避免旧计划污染当前视图",
@@ -245,15 +254,15 @@ var coreSpecs = []coreSpec{
 	},
 	{
 		key:            "scout",
-		defaultName:    "驿使",
-		defaultTitle:   "情报与外联",
+		defaultName:    "外部情报线程",
+		defaultTitle:   threadTitle,
 		icon:           "radar",
 		badgeColor:     "#d97706",
 		workspaceRoute: "/inputs",
 		workspaceLabel: "接入中心",
 		authority:      AuthorityProposeOnly,
 		routingRole:    "background",
-		charter:        "负责外部世界的信息采集与标准化入库：同步 Gmail、日历、IM 归档与附件，发现课程/项目邮件自动筹备工作室，并监测 14 天日程冲突。",
+		charter:        "同步 Gmail、日历、IM 归档与附件，发现课程/项目邮件自动筹备工作室，并监测 14 天日程冲突。",
 		responsibilities: []string{
 			"从邮件、聊天记录、音频和图片中抽取带三时间轴的结构化事实与人物地点",
 			"识别作业/项目类邮件并提出工作室筹备与建议开工日",
@@ -273,15 +282,15 @@ var coreSpecs = []coreSpec{
 	},
 	{
 		key:            "butler",
-		defaultName:    "度支",
-		defaultTitle:   "习惯与账房",
+		defaultName:    "日程与巡检线程",
+		defaultTitle:   threadTitle,
 		icon:           "compass",
 		badgeColor:     "#059669",
 		workspaceRoute: "/inputs?tab=sensors",
 		workspaceLabel: "日程与感知",
 		authority:      AuthorityProposeOnly,
 		routingRole:    "private",
-		charter:        "贴身日常管家：结合位置围栏、日程节奏、过期安排与长期习惯给出有依据的主动建议，并在后台保持全局交接单新鲜。",
+		charter:        "结合位置围栏、日程节奏、过期安排与长期习惯给出有依据的主动建议，并在后台保持全局交接单新鲜。",
 		responsibilities: []string{
 			"结合 0-LLM 地理围栏信号在到馆/到店时给出贴合当下场景的建议卡片",
 			"定期复核过期或模糊日期，提出可撤销的清理决策并保持历史不丢",
@@ -301,15 +310,15 @@ var coreSpecs = []coreSpec{
 	},
 	{
 		key:            "auditor",
-		defaultName:    "明察",
-		defaultTitle:   "质检与审计",
+		defaultName:    "质检与账本线程",
+		defaultTitle:   threadTitle,
 		icon:           "shield",
 		badgeColor:     "#475569",
 		workspaceRoute: "/observe?tab=orders",
 		workspaceLabel: "观察与物流中心",
 		authority:      AuthorityReadOnly,
 		routingRole:    "background",
-		charter:        "全系统质量守门人与透明账本官：对重要输出执行自查复核，追踪每笔订单的完整物流轨迹、Prompt 缓存省钱明细与异常重试。",
+		charter:        "核对重要输出的依据，记录模型调用、缓存节省与异常重试。",
 		responsibilities: []string{
 			"在重要回复和长文交付前核对依据一致性与约束落实情况",
 			"串联每笔订单的所有模型调用、缓存命中率、花费小票与原始包裹 Payload",
@@ -336,8 +345,6 @@ var coreSpecByKey = func() map[string]coreSpec {
 	}
 	return m
 }()
-
-var hexColorRe = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
 // AuthorityLabel returns the concise human-readable badge text for a write authority level.
 func AuthorityLabel(a Authority) string {
@@ -383,7 +390,7 @@ func ValidateUpdate(roleKey string, in UpdateInput) (StoredOverride, error) {
 	if utf8.RuneCountInString(name) > 48 || utf8.RuneCountInString(title) > 64 || len(provider) > 80 {
 		return StoredOverride{}, memory.ErrInvalid
 	}
-	if color != "" && !hexColorRe.MatchString(color) {
+	if color != "" && !skins.ValidAccentColor(color) {
 		return StoredOverride{}, memory.ErrInvalid
 	}
 	switch tier {
@@ -510,9 +517,20 @@ func applyOverride(p Profile, ov *StoredOverride) Profile {
 	return p
 }
 
-// BuildRoster constructs the full named team roster with live embedded prompts,
-// persisted customizations, project shopkeepers, area managers, and 7-day metrics.
+func (p *Profile) applyWorldline(w skins.ResolvedWorldline) {
+	p.ExecutionMode = modeWorldline
+	p.SkinPackID, p.WorldlineLabel = w.SkinPackID, w.WorldlineLabel
+	p.Name, p.DefaultName = w.CompanionName, w.CompanionName
+	p.Title, p.DefaultTitle = w.Title, w.Title
+	p.BadgeColor, p.AvatarURL, p.PersonaNote = w.AccentColor, w.AvatarURL, w.PersonaNote
+}
+
 func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []AreaRef, stats []PurposeStats) RosterResponse {
+	return BuildRosterWithSkin(skins.Default(), nil, overrides, shops, areas, stats)
+}
+
+// BuildRosterWithSkin resolves the active skin before applying owner preferences.
+func BuildRosterWithSkin(pack skins.SkinPack, worldlineSkins map[string]string, overrides map[string]StoredOverride, shops []ShopRef, areas []AreaRef, stats []PurposeStats) RosterResponse {
 	roleStats := map[string]UsageMetrics{}
 	for _, st := range stats {
 		key := FunctionToRoleKey(st.Purpose, "")
@@ -531,6 +549,7 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 	for _, spec := range coreSpecs {
 		p := Profile{
 			Key:              spec.key,
+			ExecutionMode:    modeSilent,
 			Category:         CategoryCore,
 			IsFrontDoor:      spec.isFrontDoor,
 			DefaultName:      spec.defaultName,
@@ -551,6 +570,9 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 			StandingRules:    []string{},
 			Prompts:          resolvePrompts(spec.promptNames),
 			Stats7d:          finalizeMetrics(roleStats[spec.key]),
+		}
+		if p.IsFrontDoor {
+			p.applyWorldline(skins.ResolveWorldline(pack, "", "", ""))
 		}
 		if ov, ok := overrides[spec.key]; ok {
 			p = applyOverride(p, &ov)
@@ -580,20 +602,14 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 		if name == "" {
 			name = "未命名项目"
 		}
-		defName := name + " 掌门"
-		charter := "专职打理「" + name + "」门店：维护本项目交接单、文档版本、文件资料与拆解步骤，在门店缓存快照中保持高度聚焦与低成本复用。"
+		charter := "在「" + name + "」的平行世界线中延续全局自我（system_self）和共同的关系记忆。项目工作台、交接单与文档各自隔离。"
 		if sh.AreaName != "" {
 			charter += "（归属「" + sh.AreaName + "」区域）"
 		}
 		p := Profile{
 			Key:            key,
 			Category:       CategoryShopkeeper,
-			DefaultName:    defName,
-			DefaultTitle:   "项目门店掌门人",
-			Name:           defName,
-			Title:          "项目门店掌门人",
 			Icon:           "store",
-			BadgeColor:     "#0284c7",
 			WorkspaceRoute: "/t/" + sh.ID,
 			WorkspaceLabel: name,
 			TargetID:       sh.ID,
@@ -603,21 +619,22 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 			Charter:        charter,
 			Responsibilities: []string{
 				"守护本项目结论、卡点与下一步交接，避免被其他项目的记忆干扰",
-				"冻结本店稳定上下文作为 L2 缓存前缀，连续协作时高命中率省费",
+				"复用本项目的稳定上下文，减少重复处理",
 				"产出可对比的文档修订与任务排期，所有改动均可一键撤销",
 			},
 			Guardrails: []string{
-				"门店只聚焦本项目及所属区域背景，不擅自修改其他门店事项",
-				"按需唤醒，无订单时零算力消耗",
+				"只使用本项目及所属区域背景，不擅自修改其他项目事项",
+				"只在有请求时运行",
 			},
 			ContextRecipe: []string{
 				"L1 稳定前缀：全局协议 + 主人长期要求 + 我是谁画像",
-				"L2 门店冻结快照：「" + name + "」交接单 + 所属区域简报 + 本店便签",
+				"L2 项目快照：「" + name + "」交接单 + 所属区域简报 + 项目便签",
 				"L3 动态尾部：此刻现场锚点 + 本轮委托单",
 			},
 			StandingRules: []string{},
 			Prompts:       shopPrompts,
 		}
+		p.applyWorldline(skins.ResolveWorldline(pack, sh.ID, sh.Name, worldlineSkins[sh.ID]))
 		if ov, ok := overrides[key]; ok {
 			p = applyOverride(p, &ov)
 		}
@@ -643,14 +660,15 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 		if name == "" {
 			continue
 		}
-		defName := name + " 经理"
+		defName := name + " 态势聚合"
 		p := Profile{
 			Key:            key,
 			Category:       CategoryArea,
+			ExecutionMode:  modeSilent,
 			DefaultName:    defName,
-			DefaultTitle:   "区域态势经理",
+			DefaultTitle:   areaTitle,
 			Name:           defName,
-			Title:          "区域态势经理",
+			Title:          areaTitle,
 			Icon:           "layers",
 			BadgeColor:     "#9333ea",
 			WorkspaceRoute: "/library?tab=graph",
@@ -659,13 +677,13 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 			Authority:      AuthorityReadOnly,
 			AuthorityLabel: AuthorityLabel(AuthorityReadOnly),
 			RoutingRole:    "background",
-			Charter:        "统筹「" + name + "」区域下的全部门店：以零额外串联延迟的离线聚合方式监测跨店死线撞车、总工时负荷与健康度，不拦截前台在线派单。",
+			Charter:        "汇总「" + name + "」区域各项目的期限冲突、工时负荷与进展，无需调用模型。",
 			Responsibilities: []string{
 				"汇总本区域下所有项目的活跃任务、近期死线与工时压力",
-				"向大厅门店街与旗下门店掌门人提供简明区域态势简报",
+				"向大厅和项目世界线提供简明的区域概况",
 			},
 			Guardrails: []string{
-				"绝不作为在线传话筒拦截用户请求，保证响应速度与语义不失真",
+				"后台汇总不阻塞当前请求",
 				"区域统计采用确定性 0-LLM 聚合，零额外 Token 浪费",
 			},
 			ContextRecipe: []string{
@@ -681,6 +699,7 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 	}
 
 	return RosterResponse{
+		ActiveSkin:  &pack,
 		FrontDoor:   frontDoor,
 		Core:        core,
 		Shopkeepers: shopkeepers,
@@ -690,14 +709,15 @@ func BuildRoster(overrides map[string]StoredOverride, shops []ShopRef, areas []A
 
 // ResolveBadge returns the display name, title, and color for a role key using owner overrides.
 func ResolveBadge(roleKey string, overrides map[string]StoredOverride) (name, title, color string) {
-	if spec, ok := coreSpecByKey[roleKey]; ok {
+	if roleKey == "secretary" || strings.HasPrefix(roleKey, "shop:") {
+		pack := skins.Default()
+		name, title, color = pack.CompanionName, pack.CompanionTitle, pack.AccentColor
+	} else if spec, ok := coreSpecByKey[roleKey]; ok {
 		name, title, color = spec.defaultName, spec.defaultTitle, spec.badgeColor
-	} else if strings.HasPrefix(roleKey, "shop:") {
-		name, title, color = "项目掌门", "门店掌门人", "#0284c7"
 	} else if strings.HasPrefix(roleKey, "area:") {
-		name, title, color = "区域经理", "区域态势经理", "#9333ea"
+		name, title, color = "区域态势聚合", areaTitle, "#9333ea"
 	} else {
-		name, title, color = "团队成员", "内部角色", "#475569"
+		name, title, color = "后台线程", threadTitle, "#475569"
 	}
 	if ov, ok := overrides[roleKey]; ok {
 		if ov.CustomName != "" {

@@ -69,7 +69,7 @@ func TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
 	ids := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	m.mu.Lock()
 	m.Reply = func(c phase26Call) string {
-		if strings.Contains(c.System, "你是用户的前台秘书") {
+		if strings.Contains(c.System, "唯一前台声音") {
 			alias := strings.TrimSuffix(strings.TrimSuffix(line.FindString(c.Prompt), "（"), "："+target)
 			b, _ := json.Marshal(map[string]any{"reply": "Fictitious semantic answer.", "actions": []any{}, "used": []string{}, "memoryPlan": map[string]any{"depth": "heavy", "groups": []string{alias}}})
 			return string(b)
@@ -91,7 +91,7 @@ func TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
 	primary, reader, selector := 0, 0, 0
 	key := "entity:" + string(f.Entities[295])
 	for _, c := range m.calls("secretary") {
-		if strings.Contains(c.System, "你是用户的前台秘书") {
+		if strings.Contains(c.System, "唯一前台声音") {
 			primary++
 		}
 		if strings.Contains(c.Prompt, "\n分组："+key) {

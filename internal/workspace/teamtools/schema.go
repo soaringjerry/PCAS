@@ -26,7 +26,7 @@ func loadTeamTools() []ai.ToolDef {
 	order := []string{
 		"archivist_read_persona", "archivist_read_evidence", "archivist_search_memories",
 		"archivist_browse_group", "archivist_search_sources", "archivist_scan_sources",
-		"archivist_investigate_graph", "scout_check_gmail", "butler_check_schedule",
+		"archivist_investigate_graph", "self_read_diary", "scout_check_gmail", "butler_check_schedule",
 		"butler_check_context", "shopkeeper_inspect", "scout_web_search", "scout_fetch_webpage",
 		"archivist_deep_research", "consult_specialist", "scout_check_x",
 	}
@@ -38,6 +38,13 @@ func loadTeamTools() []ai.ToolDef {
 		tool := catalog.Tools[name]
 		if tool.Description == "" || tool.ReasonExample == "" {
 			panic("missing team-tools definition: " + name)
+		}
+		if name == "consult_specialist" {
+			// Keep the optional parameter discoverable with older embedded catalogs.
+			props := tool.Parameters["properties"].(map[string]any)
+			if _, ok := props["refs"]; !ok {
+				props["refs"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+			}
 		}
 		reason := strings.ReplaceAll(catalog.ReasonTemplate, "{{EXAMPLE}}", tool.ReasonExample)
 		defs = append(defs, ai.ToolDef{Name: name, Description: tool.Description, Parameters: withReasonParam(tool.Parameters, reason)})
@@ -93,11 +100,16 @@ func (s *Session) Tools() []ai.ToolDef {
 	}
 	deps := s.cfg.Deps
 	_, graph := deps.Store.(GraphInvestigator)
+	_, selfDiary := deps.Store.(SelfDiaryReader)
 	defs := make([]ai.ToolDef, 0, len(teamTools))
 	for _, def := range teamTools {
 		switch def.Name {
 		case "archivist_investigate_graph":
 			if !graph {
+				continue
+			}
+		case "self_read_diary":
+			if !selfDiary || !s.cfg.Scope.IsOwner {
 				continue
 			}
 		case "scout_web_search":

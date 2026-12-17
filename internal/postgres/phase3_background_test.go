@@ -58,7 +58,7 @@ func phase3NewModel(t *testing.T, f *phase3LoadedFixture) *phase3Model {
 		}
 		logical := phase26ModelStage(sys)
 		switch {
-		case strings.Contains(sys, "前台秘书"):
+		case strings.Contains(sys, "唯一前台声音"):
 			logical = "secretary"
 		case strings.Contains(sys, "个人工作副手"):
 			logical = "deputy"

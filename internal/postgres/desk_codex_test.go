@@ -44,7 +44,7 @@ for line in sys.stdin:
   out={'thread':{'id':'thread'}}
  if method=='turn/start':
   prompt=p['input'][0]['text']
-  if '前台秘书' in system:
+  if '唯一前台声音' in system:
    assert web and prompt.endswith('只输出 JSON 对象。\n')
    schema=p['outputSchema']; props=schema['properties']
    assert set(props)=={'reply','bubbles','used','links','show','remember','missingKeyInfo','actions','ask','memoryPlan'}

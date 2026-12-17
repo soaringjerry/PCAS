@@ -15,6 +15,8 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // RoleRosterData returns all persisted owner data needed to build the named
@@ -450,6 +452,9 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 				return err
 			}
 		}
+		if err := a.worldlineAndSelfTailTx(ctx, sp, roleKey, projectID, &out); err != nil {
+			return err
+		}
 		if roleKey != "secretary" && roleKey != "deputy" {
 			return nil
 		}
@@ -559,6 +564,48 @@ func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphS
 	for _, ins := range list[:min(2, len(list))] {
 		out.DynamicCues = append(out.DynamicCues, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
 		out.Refs = append(out.Refs, ins.EvidenceRefs...)
+	}
+	return nil
+}
+
+func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string, out *roles.ContextAnchor) error {
+	if roleKey != "secretary" && roleKey != "deputy" {
+		return nil
+	}
+	owner := string(a.Scope.OwnerID)
+	var skinID string
+	var worldlines map[string]string
+	var moodTailEnabled bool
+	err := tx.QueryRow(ctx, `SELECT active_skin_id, worldline_skins, mood_tail_enabled FROM owner_self_settings WHERE owner_id=$1`, owner).Scan(&skinID, &worldlines, &moodTailEnabled)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	pack := skins.Default()
+	if a.Skins != nil {
+		if found, ok := a.Skins.Get(skinID); ok {
+			pack = found
+		}
+	}
+	var projectName string
+	if memory.ID(projectID).Valid() {
+		_ = tx.QueryRow(ctx, `SELECT title FROM work_items WHERE owner_id=$1 AND id=$2::uuid AND kind='project'`, owner, projectID).Scan(&projectName)
+	}
+	w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
+	out.Worldline = &w
+	if moodTailEnabled && roleKey == "secretary" {
+		var bucketSummary string
+		if sErr := tx.QueryRow(ctx, `SELECT bucket_summary FROM self_state_cards WHERE owner_id=$1`, owner).Scan(&bucketSummary); sErr == nil {
+			out.SelfMoodTail = selfmemory.FormatSelfTailBox(selfmemory.StateCard{BucketSummary: bucketSummary})
+		} else if !errors.Is(sErr, pgx.ErrNoRows) {
+			return sErr
+		}
 	}
 	return nil
 }

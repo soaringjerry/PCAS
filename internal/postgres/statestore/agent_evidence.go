@@ -9,6 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // EvidenceAccess binds an agent to the destination of a turn or run.
@@ -17,6 +18,7 @@ type EvidenceAccess struct {
 	Scope  memory.Scope
 	Agent  workspace.Agent
 	Thing  *string
+	Skins  *skins.Loader
 	Reader interface {
 		UseMemoriesTx(context.Context, pgx.Tx, memory.Scope, workspace.Agent, *string, []string) ([]workspace.Memory, error)
 	}

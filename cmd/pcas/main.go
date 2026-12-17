@@ -29,6 +29,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/telegram"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 func main() {
@@ -133,6 +134,8 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	skinsDir := os.Getenv("PCAS_SKINS_DIR")
+	db.SetSkins(skins.NewLoader(skinsDir))
 	if command == "worker" {
 		models.ReloadSubscriptionOnChange = true
 		models.BackgroundPacing = true
@@ -221,7 +224,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	memSvc := memory.NewService(db)
 	sender := connectors.NewGoogleSenderManager("")
 	review := butler.Review{Store: db, Sender: sender}
-	apiOpts := httpapi.Options{GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

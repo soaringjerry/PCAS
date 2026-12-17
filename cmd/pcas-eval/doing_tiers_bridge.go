@@ -147,7 +147,7 @@ func (b *tierBridge) serve(w http.ResponseWriter, r *http.Request) {
 			if strings.Contains(prompt, "分组目录（只选这些 key") || strings.Contains(prompt, "分组目录（只选这些编号") {
 				purpose = "selector"
 			}
-		case strings.Contains(system, "用户的前台秘书"):
+		case strings.Contains(system, "唯一前台声音"):
 			purpose, main = "secretary", true
 		default:
 			http.Error(w, "unrecognized product call", http.StatusBadRequest)

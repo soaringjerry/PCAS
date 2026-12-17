@@ -162,3 +162,37 @@ func (s *Self) UpsertSelfSettings(ctx context.Context, scope memory.Scope, in sm
 	})
 	return out, err
 }
+
+func (s *Self) ActiveSkinSelection(ctx context.Context, scope memory.Scope) (string, map[string]string, error) {
+	cfg, err := s.GetSelfSettings(ctx, scope)
+	if err != nil {
+		return "", nil, err
+	}
+	if cfg.WorldlineSkins == nil {
+		cfg.WorldlineSkins = map[string]string{}
+	}
+	return cfg.ActiveSkinID, cfg.WorldlineSkins, nil
+}
+
+func (s *Self) SaveSkinSelection(ctx context.Context, scope memory.Scope, skinID string, worldlines map[string]string) error {
+	return s.write(ctx, scope, func(tx pgx.Tx) error {
+		cfg, err := scanSettings(tx.QueryRow(ctx, "SELECT "+settingsColumns+" FROM owner_self_settings WHERE owner_id=$1", string(scope.OwnerID)))
+		if err != nil {
+			return err
+		}
+		cfg.ActiveSkinID = skinID
+		if worldlines == nil {
+			worldlines = map[string]string{}
+		}
+		cfg.WorldlineSkins = worldlines
+		if !cfg.Valid() {
+			return memory.ErrInvalid
+		}
+		_, err = tx.Exec(ctx, `INSERT INTO owner_self_settings(owner_id,`+settingsColumns+`)
+   VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)
+   ON CONFLICT(owner_id) DO UPDATE SET active_skin_id=excluded.active_skin_id,
+   worldline_skins=excluded.worldline_skins,updated_at=clock_timestamp()`,
+			string(scope.OwnerID), cfg.MoodTailEnabled, cfg.DreamEnabled, cfg.DreamHour, cfg.CuriosityEnabled, cfg.CuriosityDailyBudget, cfg.CuriosityMaxRuns, cfg.ActiveSkinID, kernel.JSON(cfg.WorldlineSkins))
+		return err
+	})
+}

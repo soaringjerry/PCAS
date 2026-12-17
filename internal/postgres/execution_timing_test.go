@@ -32,7 +32,7 @@ func TestExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 						http.Error(w, "fictitious failure", 503)
 						return
 					}
-					if strings.Contains(system, "前台秘书") {
+					if strings.Contains(system, "唯一前台声音") {
 						secretaryModelReply(w, `{"reply":"修订稿","actions":[{"op":"skip"}]}`)
 					} else {
 						secretaryModelReply(w, "副手修订稿")
@@ -40,7 +40,7 @@ func TestExecutionTimingRecordsSecretaryAndDeputy(t *testing.T) {
 					return
 				}
 				time.Sleep(45 * time.Millisecond)
-				if strings.Contains(system, "前台秘书") {
+				if strings.Contains(system, "唯一前台声音") {
 					secretaryModelReply(w, `{"reply":"已保留的好草稿","missingKeyInfo":true,"memoryPlan":{"depth":"medium","groups":[],"mentioned":[],"adopted":[]},"actions":[{"op":"create_task","title":"虚构待核任务"}]}`)
 				} else {
 					secretaryModelReply(w, "副手已保留的好草稿")
@@ -243,7 +243,7 @@ func TestLiveExecutionTiming(t *testing.T) {
 		var result ai.Result
 		var err error
 		isSelfcheck := strings.Contains(system, "这是自查") || strings.Contains(prompt, "这是自查")
-		if isSelfcheck && strings.Contains(system, "前台秘书") {
+		if isSelfcheck && strings.Contains(system, "唯一前台声音") {
 			result, err = real.GenerateSchema(r.Context(), "chatgpt", system, prompt, prompts.MustSchema("secretary-check").Bytes())
 		} else if isSelfcheck {
 			result, err = real.Generate(r.Context(), "chatgpt", system, prompt)

@@ -12,10 +12,13 @@ const (
 )
 
 type Concern struct {
-	Text string `json:"text"`
+	Text      string `json:"text"`
+	ProjectID string `json:"projectId,omitempty"`
 }
 type Opinion struct {
-	Text string `json:"text"`
+	Topic  string `json:"topic,omitempty"`
+	Stance string `json:"stance,omitempty"`
+	Text   string `json:"text,omitempty"`
 }
 type StateCard struct {
 	Mood           string     `json:"mood"`
@@ -43,9 +46,16 @@ func ShouldRefreshBucket(frozenAt *time.Time, now time.Time, loc *time.Location)
 
 // Freeze preserves the previous summary until the next local six-hour boundary.
 func (c StateCard) Freeze(previous StateCard, now time.Time, loc *time.Location) StateCard {
+	requested := strings.TrimSpace(c.BucketSummary)
+	prevSummary := strings.TrimSpace(previous.BucketSummary)
 	c.BucketSummary, c.BucketFrozenAt = previous.BucketSummary, previous.BucketFrozenAt
 	if ShouldRefreshBucket(previous.BucketFrozenAt, now, loc) {
-		c.BucketSummary = RenderBucketSummary(c)
+		if requested != "" && requested != prevSummary {
+			r := []rune(requested)
+			c.BucketSummary = string(r[:min(len(r), 1000)])
+		} else {
+			c.BucketSummary = RenderBucketSummary(c)
+		}
 		c.BucketFrozenAt = &now
 	}
 	return c
@@ -63,7 +73,18 @@ func RenderBucketSummary(card StateCard) string {
 		add("挂念", c.Text)
 	}
 	for _, o := range card.ActiveOpinions {
-		add("看法", o.Text)
+		text := strings.TrimSpace(o.Text)
+		if text == "" {
+			topic, stance := strings.TrimSpace(o.Topic), strings.TrimSpace(o.Stance)
+			if topic != "" && stance != "" {
+				text = topic + "：" + stance
+			} else if stance != "" {
+				text = stance
+			} else {
+				text = topic
+			}
+		}
+		add("看法", text)
 	}
 	add("最近的灵感", card.RecentSpark)
 	r := []rune(strings.Join(lines, "\n"))

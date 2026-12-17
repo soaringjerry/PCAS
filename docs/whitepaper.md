@@ -45,7 +45,12 @@ flowchart LR
 ```
 
 All roles use the same memory core and action system.
-A role has a responsibility. All roles use the user's shared memory.
+The user interacts with one companion in the hall and in each project.
+Each context is a worldline with its own presentation and focus.
+The companion retains the same identity and relationship with the user across worldlines.
+Each project keeps its own desk, handover, and documents.
+Background roles perform their work silently with the applicable access controls.
+A skin changes presentation only. It cannot change permissions, evidence requirements, or safety rules.
 
 ## 3 Memory Core
 

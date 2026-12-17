@@ -37,7 +37,8 @@ Make the home page a daily launchpad so the user immediately sees what matters t
 2. Launchpad desk: today's focus (`最要紧` / `接下来准备做` with direct completion and step breakdown), up to three simultaneous proactive suggestions above the secretary input (each individually dismissible), and the unified secretary input with voice memo and two quick launch prompts.
 3. Unified team activity strip below the input: pending decisions first, active in-flight deputy runs (never repeating ordinary secretary replies, with zero cost/cache/token figures), and automatic background work summary (`你不在的时候`) with undo.
 4. Schedule timeline (`今天和接下来`): put only applicable timed entries on the timeline, insert calendar conflict rows directly at their overlap time, show overdue work without making each previous entry an urgent warning, surface an unclear-date count pill (`N 条日期未定`) at the footer when ambiguous dates exist (without cluttering timeline rows), and keep the full schedule and current handover accessible via the `NowSheet` drawer (`全部日程与交接`).
-5. Single unified project list (`进行中的项目`) merging project status, health signal, and shopkeeper badge (grouped by area only when at least two areas exist), followed by quiet collapsible ideas.
+5. Show untimed tasks and live ideas together in `待办与想法`. Filter by kind or by inactivity. Put awakened ideas first until postponed.
+6. Show one project list with status, health and the shopkeeper badge. Group projects by area only when at least two areas exist.
 
 Remove empty sections from the daily view. Never show duplicate project lists or cost/cache receipts on the home page.
 

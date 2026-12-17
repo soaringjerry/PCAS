@@ -249,3 +249,49 @@ func TestBookkeepingAndDeletionLeaveItemHistoryIntact(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestRestoreRevertsInPlaceIdeaToTaskConversion(t *testing.T) {
+	s, scope := historyStore(t)
+	ctx := t.Context()
+	item := workspace.NewItem("idea", "Explore idea")
+	item.Body = "initial note"
+	follower := workspace.NewItem("task", "Follow-up task")
+	if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		if err := itemstore.SaveItem(ctx, tx, scope, item); err != nil {
+			return err
+		}
+		item.Kind = "task"
+		item.Status = "todo"
+		item.Notes = item.Body
+		item.Version++
+		if err := itemstore.SaveItem(ctx, tx, scope, item); err != nil {
+			return err
+		}
+		follower.DependsOn = []string{item.ID}
+		return itemstore.SaveItem(ctx, tx, scope, follower)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := s.RestoreVersion(ctx, scope, v.WorkItem, item.ID, 1, "back_to_idea")
+	if err != nil || restored.Version != 3 {
+		t.Fatal(restored, err)
+	}
+	var live, dep workspace.Item
+	if err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
+		var err error
+		live, err = itemstore.GetItem(ctx, tx, scope, item.ID)
+		if err != nil {
+			return err
+		}
+		dep, err = itemstore.GetItem(ctx, tx, scope, follower.ID)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if live.Kind != "idea" || live.Status != "active" || live.Body != "initial note" {
+		t.Fatalf("expected restored idea, got kind=%s status=%s body=%q", live.Kind, live.Status, live.Body)
+	}
+	if len(dep.DependsOn) != 0 {
+		t.Fatalf("expected dependent task link removed on restore to idea, got %v", dep.DependsOn)
+	}
+}

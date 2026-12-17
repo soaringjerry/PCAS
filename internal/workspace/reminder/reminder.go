@@ -234,11 +234,11 @@ func ApplySignals(ctx context.Context, u SignalUnit, source memory.Source, signa
 	return nil
 }
 
-// Suppressed are the triggers of a done task that an undo reopens and whose
+// Suppressed are the triggers of a restored task whose
 // time passed more than an hour ago. Their occurrence is not sent again.
 func Suppressed(current, restored workspace.Item, now time.Time) []workspace.Trigger {
 	out := []workspace.Trigger{}
-	if current.Kind != "task" || current.Status != "done" || restored.Status != "todo" && restored.Status != "doing" && restored.Status != "waiting" {
+	if restored.Kind != "task" || !restored.OpenWork() || (current.Kind == "task" && current.OpenWork()) {
 		return out
 	}
 	for _, trigger := range restored.Triggers {

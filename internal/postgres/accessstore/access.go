@@ -19,26 +19,31 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/access"
 )
 
-// Promoting an idea copies its body into the task's notes. Keep the same run
-// dependencies on that new field, even if the owner already edited the body.
+// PromoteArtifactsTx repairs a legacy promotion that used two item IDs.
 func PromoteArtifactsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ideaID, taskID string) error {
-	return promoteArtifactsTx(ctx, tx, scope, []string{ideaID}, []string{taskID})
+	return CopyArtifactFieldsTx(ctx, tx, scope, []string{ideaID}, []string{taskID}, "body", "notes")
 }
 
-func promoteArtifactsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, ideas, tasks []string) error {
-	if len(tasks) == 0 {
+// CopyArtifactFieldsTx preserves run dependencies on copied text. A conversion
+// fills an empty field, which may still have empty blocks after an undo.
+// Legacy cross-item repairs must leave edited destination blocks intact.
+func CopyArtifactFieldsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, sources, targets []string, from, to string) error {
+	if len(targets) == 0 {
 		return nil
 	}
+	args := []any{string(scope.OwnerID), sources, targets, from, to}
 	if _, err := tx.Exec(ctx, `INSERT INTO artifact_fields(owner_id,thing_id,field,blocks)
- SELECT f.owner_id,p.task,'notes',f.blocks FROM artifact_fields f
- JOIN unnest($2::uuid[],$3::uuid[]) p(idea,task) ON p.idea=f.thing_id
- WHERE f.owner_id=$1 AND f.field='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideas, tasks); err != nil {
+ SELECT f.owner_id,p.target,$5,f.blocks FROM artifact_fields f
+ JOIN unnest($2::uuid[],$3::uuid[]) p(source,target) ON p.source=f.thing_id
+ WHERE f.owner_id=$1 AND f.field=$4
+ ON CONFLICT(owner_id,thing_id,field) DO UPDATE SET blocks=excluded.blocks
+ WHERE $2::uuid[]=$3::uuid[]`, args...); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO adopted_artifacts(owner_id,run_id,thing_id,kind,artifact_id,body)
- SELECT a.owner_id,a.run_id,p.task,'notes',a.artifact_id,a.body FROM adopted_artifacts a
- JOIN unnest($2::uuid[],$3::uuid[]) p(idea,task) ON p.idea=a.thing_id
- WHERE a.owner_id=$1 AND a.kind='body' ON CONFLICT DO NOTHING`, string(scope.OwnerID), ideas, tasks)
+ SELECT a.owner_id,a.run_id,p.target,$5,a.artifact_id,a.body FROM adopted_artifacts a
+ JOIN unnest($2::uuid[],$3::uuid[]) p(source,target) ON p.source=a.thing_id
+ WHERE a.owner_id=$1 AND a.kind=$4 ON CONFLICT DO NOTHING`, args...)
 	return err
 }
 
@@ -106,7 +111,7 @@ func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	}
 	// Older promotions retained ideaId but not artifact links. Both repairs
 	// must be visible to the following reads in this transaction.
-	if err := promoteArtifactsTx(ctx, tx, scope, ideas, tasks); err != nil {
+	if err := CopyArtifactFieldsTx(ctx, tx, scope, ideas, tasks, "body", "notes"); err != nil {
 		return nil, err
 	}
 	type fieldBlocks struct {

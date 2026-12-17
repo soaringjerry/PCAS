@@ -303,6 +303,15 @@ func Execute(ctx context.Context, w Workspace, a Action, env Env) (workspace.Des
 					return receipt, err
 				}
 			}
+			if item.Kind == "idea" {
+				kind := map[string]string{"active": "ideaContinue", "shelved": "ideaShelve", "dropped": "ideaDrop", "cancelled": "ideaDrop", "promoted": "ideaPromote", "todo": "ideaPromote"}[status]
+				if kind == "" {
+					return Skipped(a.Op, "想法状态无效"), nil
+				}
+				if err = call(workspace.Command{Type: kind, ID: id, Reason: item.ShelvedReason}); err != nil {
+					return receipt, err
+				}
+			}
 			if item.Kind == "project" && oneOf(status, "active", "paused", "done") {
 				if err = call(workspace.Command{Type: "updateProject", ID: id, Patch: asJSON(map[string]string{"status": status})}); err != nil {
 					return receipt, err

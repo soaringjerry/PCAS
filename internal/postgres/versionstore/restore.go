@@ -64,8 +64,17 @@ func applyTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, entry v.Version
 			if err = json.Unmarshal(entry.Snapshot, edited); err != nil {
 				return out, err
 			}
-			edited.ID, edited.Kind, edited.CreatedAt = live.ID, live.Kind, live.CreatedAt
+			kind := live.Kind
+			if (live.Kind == "task" || live.Kind == "idea") && (edited.Kind == "task" || edited.Kind == "idea") {
+				kind = edited.Kind
+			}
+			edited.ID, edited.Kind, edited.CreatedAt = live.ID, kind, live.CreatedAt
 			edited.History, edited.Sources, edited.Evolution = live.History, live.Sources, live.Evolution
+			if live.Kind == "task" && edited.Kind == "idea" {
+				if err = itemstore.RemoveItemDependency(ctx, tx, scope.OwnerID, live.ID); err != nil {
+					return out, err
+				}
+			}
 		}
 		edited.Version = live.Version + 1
 		edited.UpdatedAt = kernel.Stamp()

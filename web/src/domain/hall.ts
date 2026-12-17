@@ -1,6 +1,6 @@
 import { entryKindLabel, type CalendarConflict, type Schedule, type ScheduleEntry } from './schedule'
 import type { DeliveryOrder, OrderAction, RoleBadgeData, ShopCardData, ShopsResponse } from './team'
-import { isOpenTask } from './things'
+import { isLiveIdea, isOpenTask, type Thing } from './things'
 import { civilOffset, clockTime, dayOffset, formatCivil, formatWhen } from './time'
 import type { ActivityItem, Creation, Idea, Notice, Project, Run, State, Task } from './types'
 
@@ -126,7 +126,7 @@ function ringing(state: State): NoticeRow[] {
     const task = state.tasks.find((t) => t.id === notice.thingId)
     if (task && !isOpenTask(task)) continue
     const idea = state.ideas.find((i) => i.id === notice.thingId)
-    if (idea && (idea.status === 'promoted' || idea.status === 'dropped')) continue
+    if (idea && !isLiveIdea(idea)) continue
     if (!task && !idea && !state.projects.some((p) => p.id === notice.thingId)) continue
     rows.push({ notice, task })
   }
@@ -313,7 +313,7 @@ export function decisionQueue(state: State): { items: QueueItem[]; working: numb
     const task = state.tasks.find((t) => t.id === id)
     if (task) return isOpenTask(task)
     const idea = state.ideas.find((i) => i.id === id)
-    if (idea) return idea.status !== 'promoted' && idea.status !== 'dropped'
+    if (idea) return isLiveIdea(idea)
     const project = state.projects.find((p) => p.id === id)
     return !!project && project.status !== 'done'
   }
@@ -420,20 +420,54 @@ export function projectCards(state: State): ProjectCard[] {
     .sort((a, b) => Number(b.fresh) - Number(a.fresh) || Number(a.project.status === 'paused') - Number(b.project.status === 'paused') || b.project.updatedAt.localeCompare(a.project.updatedAt))
 }
 
-export interface IdeaWall {
-  awake: Idea[]
-  /** What drifts past: the most recent ideas, plus a few old ones for chance encounters. */
-  drifting: Idea[]
+export const STALE_DAYS = 14
+
+export function staleDays(item: Task | Idea, now = Date.now()): number {
+  const age = Math.floor((now - Date.parse(item.updatedAt)) / DAY)
+  if (!Number.isFinite(age) || age < STALE_DAYS) return 0
+  switch (item.status) {
+    case 'todo':
+    case 'doing':
+    case 'waiting':
+      if (item.due || item.scheduled || item.urgent) return 0
+      break
+    case 'active':
+    case 'shelved':
+      if (Date.parse(item.due ?? '') > now || Date.parse(item.scheduled ?? '') > now) return 0
+      break
+    default:
+      return 0
+  }
+  if (Date.parse(item.wake?.snoozedUntil ?? '') > now) return 0
+  if (item.conditions?.some((c) => !c.met && c.kind === 'time' && Date.parse(c.dueAt ?? '') > now)) return 0
+  if (item.triggers?.some((t) => t.active && Date.parse(t.nextAt ?? '') > now)) return 0
+  return age
 }
 
-export function ideaWall(state: State, recent = 8, old = 4): IdeaWall {
-  const awake = state.ideas.filter((i) => i.status === 'awakened')
-  const rest = state.ideas.filter((i) => i.status === 'active' || i.status === 'shelved').sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-  const drifting = rest.length <= recent + old ? rest : [...rest.slice(0, recent), ...rest.slice(-old)]
-  return { awake, drifting }
+export function isAwake(idea: Idea, now = Date.now()): boolean {
+  return idea.status === 'awakened' && (!idea.wake?.snoozedUntil || Date.parse(idea.wake.snoozedUntil) <= now)
+}
+
+export type PoolRow = Exclude<Thing, { kind: 'project' }> & { stale: number; awake: boolean }
+
+/** Use the complete snapshot so older items beyond the in-progress limit stay reachable. */
+export function workPool(state: State, now = Date.now()): PoolRow[] {
+  const rows: PoolRow[] = []
+  for (const item of state.tasks) {
+    if (!isOpenTask(item) || item.due || item.scheduled || item.urgent) continue
+    rows.push({ kind: 'task', item, id: item.id, stale: staleDays(item, now), awake: false })
+  }
+  for (const item of state.ideas) {
+    if (!isLiveIdea(item)) continue
+    const awake = isAwake(item, now)
+    rows.push({ kind: 'idea', item, id: item.id, stale: staleDays(item, now), awake })
+  }
+  const rank = ({ awake, item }: PoolRow) => awake ? 0 : item.creation && item.creation.by !== 'secretary' ? 2 : 1
+  return rows.sort((a, b) => rank(a) - rank(b) || b.item.updatedAt.localeCompare(a.item.updatedAt))
 }
 
 export function ideaNote(idea: Idea): string {
+  if (idea.status === 'awakened') return isAwake(idea) ? (idea.wake?.reason ?? '唤醒条件已满足') : '已暂缓提醒'
   if (idea.status === 'shelved') {
     const waiting = idea.conditions.find((c) => !c.met)
     return waiting ? `等：${waiting.description}` : '放着'

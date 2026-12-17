@@ -23,6 +23,9 @@ export type Action =
   | { type: 'toggleTrigger'; taskId: string; triggerId: string }
   | { type: 'ideaContinue'; id: string }
   | { type: 'ideaPromote'; id: string }
+  | { type: 'taskDemoteToIdea'; id: string }
+  | { type: 'touchItem'; id: string }
+  | { type: 'archiveItem'; id: string }
   | { type: 'ideaSnooze'; id: string; days: number }
   | { type: 'ideaStopReminders'; id: string }
   | { type: 'ideaShelve'; id: string; reason: string; condition: string }

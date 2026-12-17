@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { CalendarClock, Check, Flame, Lightbulb, Plus, Sparkles, X } from 'lucide-react'
+import { isAwake } from '../domain/hall'
 import { ongoingLine, urgentLine, type LineItem } from '../domain/lines'
-import { thingProjectId, thingTitle, type Thing } from '../domain/things'
+import { isLiveIdea, thingProjectId, thingTitle, type Thing } from '../domain/things'
 import { formatShortWhen } from '../domain/time'
 import type { Task } from '../domain/types'
 import { useStore } from '../store/context'
@@ -12,9 +13,9 @@ import { useStore } from '../store/context'
 export function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> }) {
   const { state, dispatchUndoable } = useStore()
   const i = thing.item
-  const canAct = i.status === 'active' || i.status === 'awakened' || i.status === 'shelved'
+  const canAct = isLiveIdea(i)
 
-  if (i.status === 'awakened') {
+  if (isAwake(i) && i.wake) {
     return (
       <div className="banner">
         <Sparkles size={16} />
@@ -22,10 +23,10 @@ export function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> 
           <p>{i.wake?.reason ?? '它等的条件满足了。'}</p>
           <div className="quick-replies">
             <button type="button" onClick={() => dispatchUndoable({ type: 'ideaPromote', id: i.id }, '转成待办了')}>
-              转成待办
+              转为待办
             </button>
             <button type="button" onClick={() => dispatchUndoable({ type: 'ideaSnooze', id: i.id, days: 7 }, '好，再放一周')}>
-              再放放
+              再放 7 天
             </button>
             <button type="button" onClick={() => dispatchUndoable({ type: 'ideaDrop', id: i.id }, '已标为不做')}>
               不再推进
@@ -54,9 +55,6 @@ export function IdeaBanner({ thing }: { thing: Extract<Thing, { kind: 'idea' }> 
         <div className="idea-action-bar" role="group" aria-label="想法推进">
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaPromote', id: i.id }, '已转为待办')}>
             转为待办
-          </button>
-          <button type="button" className="btn btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaSnooze', id: i.id, days: 7 }, '好，延后一周')}>
-            延后 7 天
           </button>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => void dispatchUndoable({ type: 'ideaDrop', id: i.id }, '已标为不做')}>
             不再推进

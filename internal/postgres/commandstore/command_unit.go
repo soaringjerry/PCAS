@@ -272,9 +272,10 @@ func (e *commandUnit) Location(ctx context.Context) (*time.Location, error) {
 	return loc, nil
 }
 
-func (e *commandUnit) PromoteIdea(ctx context.Context, ideaID string, task workspace.Item) error {
-	if err := itemstore.SaveItem(ctx, e.tx, e.scope, task); err != nil {
-		return err
-	}
-	return accessstore.PromoteArtifactsTx(ctx, e.tx, e.scope, ideaID, task.ID)
+func (u *commandUnit) CopyFieldSources(ctx context.Context, id, from, to string) error {
+	return accessstore.CopyArtifactFieldsTx(ctx, u.tx, u.scope, []string{id}, []string{id}, from, to)
+}
+
+func (u *commandUnit) DependentTasks(ctx context.Context, id string) ([]workspace.Item, error) {
+	return kernel.QueryDocuments[workspace.Item](ctx, u.tx, `SELECT document FROM work_items WHERE owner_id=$1 AND kind='task' AND document->'dependsOn' ? $2 ORDER BY id`, u.owner(), id)
 }

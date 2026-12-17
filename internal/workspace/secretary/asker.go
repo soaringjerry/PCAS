@@ -227,6 +227,10 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	}{state.Input, m.jev})
 	request.Prompt, request.ModelInput = record, state.Input
 	request.CachePrefixBytes = state.CachePrefixBytes
+	request.StaticPrefixBytes = state.StaticPrefixBytes
+	request.HistoryPrefixBytes = state.HistoryPrefixBytes
+	request.HistoryTurnOffsets = state.HistoryTurnOffsets
+	request.PromptSections = state.PromptSections
 	request.Refs = uniqueRefs(state.Dependencies)
 	var toolSession *teamtools.Session
 	if m.Tools != nil && m.Tools.Store != nil {

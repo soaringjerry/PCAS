@@ -52,7 +52,7 @@ func (s *Use) StartSecretaryUseTx(ctx context.Context, tx pgx.Tx, scope memory.S
 	if err != nil || !u.Installed {
 		return u, err
 	}
-	u.Handover, err = s.HandoverTx(ctx, tx, scope)
+	u.Handover, err = s.ContextHandoverTx(ctx, tx, scope)
 	u.Ready = strings.TrimSpace(u.Handover.Body) != ""
 	return u, err
 }

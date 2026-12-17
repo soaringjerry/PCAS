@@ -8,6 +8,15 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
+// PromptSectionSpan uses half-open UTF-8 byte ranges in the masked user input.
+type PromptSectionSpan struct {
+	Key   string `json:"key"`
+	Label string `json:"label"`
+	Role  string `json:"role"`
+	Start int    `json:"start"`
+	End   int    `json:"end"`
+}
+
 // GenerationMode specifies required capabilities and provider cache hints.
 // Empty mode preserves the existing ordinary generation request.
 type GenerationMode struct {
@@ -19,7 +28,11 @@ type GenerationMode struct {
 	// CachePrefixBytes marks the byte boundary separating the stable prefix
 	// from the dynamic tail. Anthropic and eligible OpenRouter models
 	// receive an explicit cache breakpoint at this split.
-	CachePrefixBytes int
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+	PromptSections     []PromptSectionSpan
 	// Tools, Execute, OnProgress, and MaxRounds enable a bounded multi-turn
 	// function-calling loop on HTTP protocols (openai, responses, anthropic).
 	ToolDirectives ToolDirectives

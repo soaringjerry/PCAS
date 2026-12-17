@@ -56,9 +56,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		total.InputTokens += resp.Usage.Input
-		total.OutputTokens += resp.Usage.Output
-		total.CachedInputTokens += resp.Usage.InputTokensDetails.CachedTokens
+		total.recordRound(p, round, Result{InputTokens: resp.Usage.Input, OutputTokens: resp.Usage.Output, CachedInputTokens: resp.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens}, body, false)
 
 		var textParts []string
 		var batch []ToolCall

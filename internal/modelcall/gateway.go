@@ -95,10 +95,15 @@ type Request struct {
 	Prompt json.RawMessage
 	// ModelInput is the text that the provider receives. When it is empty the
 	// provider receives Prompt.
-	ModelInput string
+	ModelInput    string
+	CacheMetadata map[string]any
 	// CachePrefixBytes is the optional byte offset in ModelInput separating
 	// the stable prefix from the dynamic tail for explicit block caching.
-	CachePrefixBytes int
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+	PromptSections     []ai.PromptSectionSpan
 	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
 	// calling for interactive agent turns (Secretary & Deputy).
 	Tools       []ai.ToolDef
@@ -168,6 +173,7 @@ type PaidResult struct {
 	NotApplicable     bool            `json:"notApplicable,omitempty"`
 	ReservedCost      float64         `json:"reservedCost,omitempty"`
 	Searches          []string        `json:"searches,omitempty"`
+	RoundUsages       []ai.RoundUsage `json:"roundUsages,omitempty"`
 	ToolTraces        []ai.ToolTrace  `json:"toolTraces,omitempty"`
 	DurationMS        *int64
 	Prompt            json.RawMessage
@@ -453,14 +459,18 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 		}
 		mode := ai.GenerationMode{
-			Search:           request.Search,
-			Schema:           request.Schema.Bytes(),
-			CachePrefixBytes: request.CachePrefixBytes,
-			Tools:            request.Tools,
-			Execute:          request.Execute,
-			OnProgress:       progressFn,
-			OnTextDelta:      request.OnTextDelta,
-			MaxRounds:        request.MaxRounds,
+			Search:             request.Search,
+			Schema:             request.Schema.Bytes(),
+			CachePrefixBytes:   request.CachePrefixBytes,
+			StaticPrefixBytes:  request.StaticPrefixBytes,
+			HistoryPrefixBytes: request.HistoryPrefixBytes,
+			HistoryTurnOffsets: request.HistoryTurnOffsets,
+			PromptSections:     request.PromptSections,
+			Tools:              request.Tools,
+			Execute:            request.Execute,
+			OnProgress:         progressFn,
+			OnTextDelta:        request.OnTextDelta,
+			MaxRounds:          request.MaxRounds,
 		}
 		request.Unsupported = nil
 		if request.ModeFallback {
@@ -483,6 +493,14 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			if mode.Search {
 				mode.ToolDirectives.WebSearchTool = ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription)
 			}
+		}
+		mode.CacheKey = ai.PromptCacheKey(string(request.OwnerID), request.Instructions.Text())
+		if registry, ok := g.providers.(*ai.Registry); ok {
+			input := request.ModelInput
+			if input == "" {
+				input = string(request.Prompt)
+			}
+			request.CacheMetadata = registry.CacheMetadata(ctx, provider, request.Instructions.Text(), input, mode)
 		}
 		invocation, err := g.journal.Prepare(ctx, request, provider)
 		if err != nil {
@@ -533,6 +551,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
+		saved.RoundUsages = result.RoundUsages
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated

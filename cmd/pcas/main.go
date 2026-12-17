@@ -26,6 +26,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/postgres"
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
+	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/telegram"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
@@ -209,6 +210,9 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 				}
 			})
 		}
+		start(7, func() {
+			retrieval.ShadowService{Store: db, Models: models, Gateway: app.Gateway(composed)}.Run(backfillCtx, logger)
+		})
 		start(1, func() { db.RunStatus(backfillCtx, logger) })
 		start(2, func() { db.RunOrganize(backfillCtx, logger) })
 		start(3, func() { db.RunCompare(backfillCtx, logger) })
@@ -244,7 +248,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	memSvc := memory.NewService(db)
 	sender := connectors.NewGoogleSenderManager("")
 	review := butler.Review{Store: db, Sender: sender}
-	apiOpts := httpapi.Options{SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{EmbeddingShadow: db, SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

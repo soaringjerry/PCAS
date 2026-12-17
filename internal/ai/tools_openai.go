@@ -34,8 +34,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	cacheable := isOR && isOpenRouterCacheableModel(p.Model)
 	var breakpoint toolCacheBreakpoint
 	if cacheable {
-		sysMsg = cacheableSystemContent(system, rt.defs)
-		userMsg = openRouterUserContent(prompt, cache.CachePrefixBytes, nil)
+		sysMsg, userMsg, cacheable = p.cacheContents(system, prompt, rt.defs, cache, nil)
 	}
 	messages := []any{
 		map[string]any{"role": "system", "content": sysMsg},
@@ -75,13 +74,12 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		total.InputTokens += max(resp.Usage.Input, resp.Usage.Prompt)
-		total.OutputTokens += max(resp.Usage.Output, resp.Usage.Completion)
-		total.CachedInputTokens += max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens)
-		total.CacheWriteTokens += max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)
+		usage := Result{InputTokens: max(resp.Usage.Input, resp.Usage.Prompt), OutputTokens: max(resp.Usage.Output, resp.Usage.Completion), CachedInputTokens: max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens), CacheWriteTokens: max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)}
 		if isOR && resp.Usage.Cost > 0 {
-			openRouterCostUSD += resp.Usage.Cost
+			usage.Cost = resp.Usage.Cost
+			openRouterCostUSD += usage.Cost
 		}
+		total.recordRound(p, round, usage, body, breakpoint.previous != nil)
 
 		if len(resp.Choices) == 0 {
 			total.Searches = rt.searches

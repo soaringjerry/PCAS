@@ -45,6 +45,7 @@ type RenderedMemories struct {
 	// StableText holds the L1/L2 prefix-cache-friendly portion (rules,
 	// handovers, merged deadlines, resident directory).
 	StableText string
+	stableEnds contextbuilder.StableEnds
 	// DynamicText holds the L4 per-turn dynamic portion (candidate fine-grained
 	// groups, supplemental recalled memories, coverage notes).
 	DynamicText string
@@ -90,7 +91,7 @@ func RenderMemories(in Memories) RenderedMemories {
 				fmt.Fprintf(dst, "[%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
 			}
 		}
-		contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
+		r.stableEnds = contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
 		stableCount := len(r.Claims)
 		contextbuilder.WriteUseDynamic(&dynamic, u, loc, writeTo(&dynamic))
 		r.DynamicClaims = r.Claims[stableCount:]

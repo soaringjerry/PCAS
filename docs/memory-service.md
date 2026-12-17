@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
+The latest migration is [`082_multimodal_halfvec_embeddings.sql`](../internal/postgres/migrations/082_multimodal_halfvec_embeddings.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`081`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`082`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -80,6 +80,22 @@ The trace uses the recorded byte offset to mark the cache boundary. Provider usa
 The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
+
+### Embedding backfill
+
+Migration 082 requires pgvector 0.7 or later. Schedule time for the initial HNSW index build.
+Keep the existing embedding provider as the default during a shadow backfill.
+Configure a separate provider with `protocol` set to `gemini`, `embedding` set to `true`, a model, a key environment variable and pricing.
+Starting a backfill sends current indexed text to this provider through the worker.
+The worker submits at most 96 revisions per batch to bound inline response size.
+The gateway estimates batch costs at half the configured input rate.
+Use a provider that accepts `taskType` on text requests.
+Google documents that the stable [Gemini Embedding 2 model](https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2) does not support this field.
+
+The owner can start another pass for new or failed revisions after pending jobs finish.
+Check unresolved submissions with the provider before starting another pass.
+Cutover requires complete coverage of current legacy revisions for the selected model.
+Rollback retains both stores. Use the rebuild route for revisions created while the other store was active.
 
 ### Background Call Evidence
 
@@ -209,6 +225,9 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/knowledge/insights`, `POST .../insights/{id}/feedback`, `POST .../insights/{id}/act`, `POST .../weave`, `POST .../detective/run` | Inspect criminological/behavioral detective insights (`active`/`confirmed`/`resolved`/`dismissed`), confirm/dismiss/resolve/reopen insights, promote an insight directly into a workspace task, and trigger guarded on-demand AI graph weaving or detective scans through `modelcall.Gateway` (returning `409` if in-flight, `429` if rate-limited, `503` if model unconfigured). |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
 | `POST /v1/workspace/knowledge/audit/unknowns` | Preview or apply [unknown entity cleanup](#unknown-entity-cleanup). Only the owner can run this operation. |
+| `GET /v1/models/embeddings/shadow` | Read the active store, model, vector counts, current coverage and batch status. Only the owner can use these three routes. |
+| `POST /v1/models/embeddings/shadow/start` | Queue missing current revisions for asynchronous embedding. Supply `{"providerId":"shadow"}` to select a configured Gemini embedding provider. |
+| `POST /v1/models/embeddings/shadow/cutover` | Send `{"target":"halfvec3072"}` after coverage is complete. Send `{"target":"legacy"}` to restore the default provider and legacy vectors. |
 | `GET /v1/models`, `GET/POST /v1/models/openai`, `POST /v1/models/embeddings/rebuild`, `GET/POST /v1/models/pool`, `DELETE /v1/models/pool/{id}`, `POST /v1/models/pool/{id}/test`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview`, `GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test` | Inspect models, configure built-in/custom pool providers (cleaning up `workspace_agents` via `CleanupDeletedAgent` on delete), run live model connectivity probes, configure/preview budget-aware automatic routing, rebuild embeddings, and manage/test multiple concurrent external web search providers wired into live `web_search` tool calling. |
 | `/v1/chatgpt/account`, `/login`, `/logout`, `/limits`, `/models` | Manage the Codex channel. |
 | `/v1/chatgpt/direct/account`, `/login`, `/callback`, `/select`, `/logout` | Manage the optional direct channel. |

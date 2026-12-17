@@ -109,11 +109,13 @@ func GraphDetective(db Store) graphintel.DetectiveService {
 func Persona(db Store) persona.Service {
 	calls := JobCalls(db)
 	calls.Schema = prompts.MustSchema("persona-mirror")
+	calls.ModeFallback = true
 	return persona.Service{Store: db.Store.State, Generator: calls, Gateway: calls.Calls, Now: db.BusinessNow, Results: calls.Store}
 }
 
 func Butler(db Store) butler.Patrol {
 	calls := JobCalls(db)
 	calls.Schema = prompts.MustSchema("butler-draft")
+	calls.ModeFallback = true
 	return butler.Patrol{Store: db.Store, Generator: calls, Now: db.BusinessNow}
 }

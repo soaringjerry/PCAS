@@ -88,11 +88,30 @@ func clip(raw string, n int) string {
 	return string(r[:min(n, len(r))])
 }
 
+func stripJSONFence(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if body, ok := strings.CutPrefix(raw, "```"); ok {
+		body, ok = strings.CutSuffix(body, "```")
+		if !ok {
+			return "", false
+		}
+		raw = strings.TrimSpace(body)
+		if len(raw) >= 4 && strings.EqualFold(raw[:4], "json") && (len(raw) == 4 || raw[4] == '\n' || raw[4] == '\r' || raw[4] == ' ' || raw[4] == '\t') {
+			raw = strings.TrimSpace(raw[4:])
+		}
+	}
+	return raw, true
+}
+
 func ParseOutput(raw string, knownEntities map[string]string) (Output, error) {
+	cleaned, ok := stripJSONFence(raw)
+	if !ok {
+		return Output{}, memory.ErrInvalid
+	}
 	var out Output
-	dec := json.NewDecoder(strings.NewReader(raw))
+	dec := json.NewDecoder(strings.NewReader(cleaned))
 	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(raw)) || dec.Decode(&out) != nil || out.OwnerLedger.Contradictions == nil || out.SelfLedger.DiaryEntries == nil {
+	if !json.Valid([]byte(cleaned)) || dec.Decode(&out) != nil || out.OwnerLedger.Contradictions == nil || out.SelfLedger.DiaryEntries == nil {
 		return Output{}, memory.ErrInvalid
 	}
 	out.OwnerLedger.DailySummary = strings.TrimSpace(out.OwnerLedger.DailySummary)

@@ -238,12 +238,14 @@ var _ curiosity.API = Workspace{}
 func Dream(db Store) dream.Service {
 	calls := JobCalls(db)
 	calls.Schema = prompts.MustSchema("dream-review")
+	calls.ModeFallback = true
 	return dream.Service{Store: db.Self, Generator: calls}
 }
 
 func Curiosity(db Store) curiosity.Service {
 	calls := JobCalls(db)
 	calls.Schema = prompts.MustSchema("curiosity-digest")
+	calls.ModeFallback = true
 	service := curiosity.Service{Store: db.Self, Generator: calls}
 	if db.Models != nil {
 		service.EstimateCost = func(input string) float64 { return db.Models.Estimate(db.Models.ExtractionID(), input) }

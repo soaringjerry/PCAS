@@ -13,4 +13,5 @@
 - relevanceScore：0 到 1 之间的小数，克制评估这条见闻与主人近期关注方向的契合度（大多数泛泛见闻应在 0.2–0.6；只有确实精准撞上主人眼下在琢磨的事才给 >= 0.75）。
 - casualShareLine：仅当 relevanceScore >= 0.75 时写一句像老朋友顺手递消息的开场白（不超过 120 字，自然轻松、不推销、不端架子）；否则留空字符串 ""。
 
-只输出符合 Schema 的 JSON 对象。
+只输出纯 JSON 对象（不要用 Markdown 代码块包裹，也不要附加任何前后解释），字段严格如下：
+{"title":"","topic":"","keyTakeaway":"","limitations":"","whyInteresting":"","relevanceScore":0.4,"casualShareLine":""}

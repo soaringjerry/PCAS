@@ -18,6 +18,7 @@ type sandbox struct {
 	record string
 	saved  bool
 	digest DigestOutput
+	raw    string
 }
 
 func (s *sandbox) CuriosityInput(context.Context, worker.Job) (Input, error) { return s.in, nil }
@@ -38,6 +39,9 @@ func (s *sandbox) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ pr
 	} else {
 		s.calls++
 		s.record = string(record)
+	}
+	if s.raw != "" {
+		return record, s.raw, nil
 	}
 	raw, _ := json.Marshal(s.digest)
 	return record, string(raw), nil
@@ -141,5 +145,18 @@ func TestPublicReadingScrubsBeforeSearchAndReplaysWithoutDiscovery(t *testing.T)
 	f.result = Result{}
 	if err := s.Process(t.Context(), worker.Job{}); err != nil || f.result.SourceURL != link || f.calls != 1 || fetches != 1 || searches != 1 {
 		t.Fatal(f, err)
+	}
+}
+
+func TestCuriosityAcceptsFencedJSONAndRejectsMalformedFence(t *testing.T) {
+	payload, _ := json.Marshal(DigestOutput{Title: "Reading", Topic: "Go", KeyTakeaway: "Useful"})
+	f := &sandbox{in: Input{Budget: Budget{Enabled: true, DailyBudget: .05, MaxRuns: 2}}, raw: "```json\n" + string(payload) + "\n```"}
+	if err := (Service{Store: f, Generator: f}).Process(t.Context(), worker.Job{}); err != nil || f.result.Status != "done" || f.result.Digest.Title != "Reading" {
+		t.Fatalf("fenced JSON rejected: err=%v result=%+v", err, f.result)
+	}
+	f.raw = "```json\n" + string(payload)
+	f.result = Result{}
+	if err := (Service{Store: f, Generator: f}).Process(t.Context(), worker.Job{}); err != nil || f.result.Status != "failed" || f.result.ErrorCode != ErrUnsafeOutput.Error() {
+		t.Fatalf("malformed fence accepted: err=%v result=%+v", err, f.result)
 	}
 }

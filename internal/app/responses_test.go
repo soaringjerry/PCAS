@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/app/stagelimits"
+	"github.com/soaringjerry/PCAS/internal/modelcall/jobcall"
+	"github.com/soaringjerry/PCAS/internal/postgres"
 )
 
 func TestResponseTableNamesEachStageOnceAndCoversEveryLimitedStage(t *testing.T) {
@@ -32,5 +34,25 @@ func TestArchitecturePageShowsTheRegisteredResponseTable(t *testing.T) {
 	}
 	if !strings.Contains(string(page), ResponseTable()) {
 		t.Fatal("docs/architecture.md does not contain the registered table:\n" + ResponseTable())
+	}
+}
+
+func TestBackgroundSchemaServicesEnableModeFallback(t *testing.T) {
+	db := Store{Store: &postgres.Store{}}
+	checks := map[string]any{
+		"graph_weave": GraphWeave(db).Generator,
+		"persona":     Persona(db).Generator,
+		"butler":      Butler(db).Generator,
+		"dream":       Dream(db).Generator,
+		"curiosity":   Curiosity(db).Generator,
+	}
+	for name, gen := range checks {
+		g, ok := gen.(jobcall.Generator)
+		if !ok {
+			t.Fatalf("%s generator is %T, want jobcall.Generator", name, gen)
+		}
+		if len(g.Schema.Bytes()) > 0 && !g.ModeFallback {
+			t.Errorf("%s sets Schema %q without ModeFallback=true (breaks non-codex HTTP providers)", name, g.Schema.Name())
+		}
 	}
 }

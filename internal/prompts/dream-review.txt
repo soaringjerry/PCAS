@@ -20,4 +20,5 @@
   - recentSpark：可选的一句近期灵感或触动（没有则留空）。
   - bucketSummary：将最近 24–48 小时的心境、挂念和待想通的问题凝练成 2–4 句第一人称小摘要（不超过 220 字），供需要时挂在动态尾部参考。
 
-只输出符合 Schema 的 JSON 对象。
+只输出纯 JSON 对象（不要用 Markdown 代码块包裹，也不要附加任何前后解释），字段严格如下（空列表填 []，空字符串填 ""）：
+{"ownerLedger":{"dailySummary":"","contradictions":[{"topic":"","earlierFact":"","todayStatement":"","question":""}]},"selfLedger":{"diaryEntries":[{"kind":"shared_experience|feedback_taste|independent_view|dream_journal","text":"","draftExcerpt":"","ownerRevision":"","lesson":"","mentionedEntities":[]}],"stateCard":{"mood":"","concerns":[{"text":"","projectId":""}],"activeOpinions":[{"topic":"","stance":""}],"recentSpark":"","bucketSummary":""}}}

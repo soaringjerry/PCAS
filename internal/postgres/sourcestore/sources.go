@@ -88,14 +88,21 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 			return err
 		}
 		version++
-		if _, err := tx.Exec(ctx, "INSERT INTO record_versions(owner_id,record_id,version,expressed_at) VALUES($1,$2,$3,$4)", string(scope.OwnerID), id, version, in.ExpressedAt); err != nil {
+		actor := "user"
+		if kernel.ActorFromContext(ctx) == "mcp" {
+			actor = "mcp"
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO record_versions(owner_id,record_id,version,expressed_at,actor) VALUES($1,$2,$3,$4,$5)", string(scope.OwnerID), id, version, in.ExpressedAt, actor); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO source_versions(owner_id,source_id,version,external_version,content_hash,title,body,media_type)
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, string(scope.OwnerID), id, version, in.ExternalVersion, hash[:], in.Title, in.Text, in.MediaType); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id, version); err != nil {
+		if _, err := tx.Exec(ctx, "UPDATE owner_memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id, version); err != nil {
+			return err
+		}
+		if err := ScoreRecordsTx(ctx, tx, scope.OwnerID, []string{id}); err != nil {
 			return err
 		}
 		if version > 1 {
@@ -132,8 +139,11 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 				}
 			}
 		}
-		if err := kernel.Enqueue(ctx, tx, scope.OwnerID, memory.ID(id), version, "source.chunk"); err != nil {
-			return err
+		// MCP saves its statement in this transaction and needs no extraction.
+		if in.Connector != "mcp" || actor != "mcp" {
+			if err := kernel.Enqueue(ctx, tx, scope.OwnerID, memory.ID(id), version, "source.chunk"); err != nil {
+				return err
+			}
 		}
 		result = memory.IngestResult{Ref: memory.Ref{ID: memory.ID(id), Version: version, Kind: memory.SourceKind}}
 		return nil
@@ -146,16 +156,19 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 	if !scope.Valid() {
 		return result, memory.ErrForbidden
 	}
+	provider, known := s.Model(scope.PrincipalID)
+	canReadVault := scope.IsOwner && !scope.Team || known && provider.LocalOrLAN
 	var sourceID string
 	var blobKey *string
 	err := s.Pool.QueryRow(ctx, `SELECT s.id::text,v.version,s.connector,s.external_id,v.external_version,v.title,v.body,v.media_type,
 		rv.valid_from,rv.valid_to,rv.time_precision,rv.expressed_at,rv.recorded_at,rv.state,v.representation,(v.blob_key IS NOT NULL OR v.attachment_redacted),v.blob_key,coalesce(to_jsonb(v)->'scope','{}'::jsonb)
-		FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+		FROM owner_sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 		JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) AND v.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
 		WHERE s.owner_id=$1 AND s.id=$2 AND r.state='active' AND rv.state='active'
-		AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=s.owner_id AND g.record_id=s.id AND g.principal_id=$5))`,
-		string(scope.OwnerID), string(id), version, scope.IsOwner, scope.PrincipalID).Scan(&sourceID, &result.Source.Version,
+		AND ($6 OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id))
+ AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=s.owner_id AND g.record_id=s.id AND g.principal_id=$5))`,
+		string(scope.OwnerID), string(id), version, scope.IsOwner, scope.PrincipalID, canReadVault).Scan(&sourceID, &result.Source.Version,
 		&result.Source.Connector, &result.Source.ExternalID, &result.Source.ExternalVersion, &result.Source.Title, &result.Source.Text, &result.Source.MediaType,
 		&result.Source.ValidTime.From, &result.Source.ValidTime.To, &result.Source.ValidTime.Precision, &result.Source.ExpressedAt, &result.Source.RecordedAt, &result.Source.State, &result.Source.Representation, &result.Source.HasAttachment, &blobKey, &result.Source.Scope)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -205,7 +218,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 	if err != nil {
 		return result, err
 	}
-	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID)
+	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($6 OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id)) AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID, canReadVault)
 	if err != nil {
 		return result, err
 	}

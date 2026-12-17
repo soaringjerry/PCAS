@@ -104,6 +104,9 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	// Collect all available text-generation candidates.
 	var candidates []Provider
 	for _, p := range providers {
+		if req.RequireLocal && !p.IsLocalOrLAN() {
+			continue
+		}
 		if p.ID == r.Config.JEVShadowProvider || p.Protocol == DecisionProtocol || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
 			continue
 		}

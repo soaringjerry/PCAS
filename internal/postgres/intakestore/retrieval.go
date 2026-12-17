@@ -155,6 +155,14 @@ func (s *Intake) RecallWith(ctx context.Context, scope memory.Scope, in memory.R
 // already holding the owner transaction must not open another transaction or
 // reserve model cost; they use lexical/graph retrieval when no vector is supplied.
 func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.RecallRequest, b memory.Budget, query, fts string, vector []byte, model string, offset int, fingerprint string, tokens []string, out *memory.RecallResult) error {
+	var vault map[memory.ID]bool
+	if scope.Team || !scope.IsOwner {
+		var err error
+		vault, err = memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, scope.PrincipalID, nil)
+		if err != nil {
+			return err
+		}
+	}
 	structured := []memory.Ref{}
 	if scope.Team && in.Team != nil {
 		var err error
@@ -162,6 +170,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		if err != nil {
 			return err
 		}
+		structured = memoryread.FilterVaultRefs(ctx, structured, vault)
 		out.Structured = structured
 		if len(structured) > 0 && in.Team.Candidates > b.Candidates {
 			b.Candidates = in.Team.Candidates
@@ -320,6 +329,10 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			rows.Close()
 			return err
 		}
+		if vault[ref.ID] {
+			modelcall.CountFiltered(ctx, 1)
+			continue
+		}
 		if scope.Team && ref.Kind == memory.SourceKind {
 			totalSources = total
 		} else {
@@ -376,13 +389,16 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		return err
 	}
 	for _, relation := range relations {
+		if vault[relation.ID] {
+			continue
+		}
 		ev, err := EvidenceTx(ctx, tx, scope, relation.Ref)
 		if err != nil {
 			return err
 		}
 		out.Evidence = append(out.Evidence, ev...)
 	}
-	for _, ref := range related {
+	for _, ref := range memoryread.FilterVaultRefs(ctx, related, vault) {
 		if len(out.Memories) >= b.Candidates {
 			out.Coverage.Gaps = append(out.Coverage.Gaps, retrieval.GapRelationBudget)
 			break
@@ -419,7 +435,9 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			pending.Close()
 			return err
 		}
-		out.Coverage.PendingSources = append(out.Coverage.PendingSources, id)
+		if !vault[id] {
+			out.Coverage.PendingSources = append(out.Coverage.PendingSources, id)
+		}
 	}
 	err = pending.Err()
 	pending.Close()
@@ -467,7 +485,26 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 	}
 	returnOutErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		refs := []memory.Ref{}
+		var vault map[memory.ID]bool
+		if scope.Team || !scope.IsOwner {
+			ids := make([]string, 0, len(in.Refs))
+			for _, ref := range in.Refs {
+				if !ref.ID.Valid() {
+					return memory.ErrInvalid
+				}
+				ids = append(ids, string(ref.ID))
+			}
+			var err error
+			vault, err = memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, scope.PrincipalID, ids)
+			if err != nil {
+				return err
+			}
+		}
 		for _, ref := range in.Refs {
+			if vault[ref.ID] {
+				modelcall.CountFiltered(ctx, 1)
+				continue
+			}
 			if !ref.ID.Valid() || ref.Version < 0 {
 				return memory.ErrInvalid
 			}

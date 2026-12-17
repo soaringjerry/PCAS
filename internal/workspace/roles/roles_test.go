@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 func TestBuildRosterIncludesLiveEmbeddedPromptsAndAppliesOverrides(t *testing.T) {
@@ -17,8 +18,8 @@ func TestBuildRosterIncludesLiveEmbeddedPromptsAndAppliesOverrides(t *testing.T)
 	overrides := map[string]StoredOverride{
 		"secretary": {
 			RoleKey:       "secretary",
-			CustomName:    "知微",
-			CustomTitle:   "首席总管",
+			CustomName:    "自定义伴侣",
+			CustomTitle:   "自定义称呼",
 			BadgeColor:    "#0f172a",
 			StandingRules: []string{"回复先给结论再给细节", "时间全部用24小时制"},
 			PreferredTier: "balanced",
@@ -26,7 +27,7 @@ func TestBuildRosterIncludesLiveEmbeddedPromptsAndAppliesOverrides(t *testing.T)
 		},
 		"shop:" + shopID: {
 			RoleKey:       "shop:" + shopID,
-			CustomName:    "CS101 老掌柜",
+			CustomName:    "CS101 自定义",
 			StandingRules: []string{"作业优先拆成可验收小步"},
 			UpdatedAt:     now,
 		},
@@ -45,7 +46,7 @@ func TestBuildRosterIncludesLiveEmbeddedPromptsAndAppliesOverrides(t *testing.T)
 	if roster.FrontDoor.Key != "secretary" || !roster.FrontDoor.IsFrontDoor {
 		t.Fatalf("front door must be secretary, got %+v", roster.FrontDoor)
 	}
-	if roster.FrontDoor.Name != "知微" || roster.FrontDoor.Title != "首席总管" || roster.FrontDoor.BadgeColor != "#0f172a" {
+	if roster.FrontDoor.Name != "自定义伴侣" || roster.FrontDoor.Title != "自定义称呼" || roster.FrontDoor.BadgeColor != "#0f172a" {
 		t.Fatalf("override not applied: %+v", roster.FrontDoor)
 	}
 	if len(roster.FrontDoor.Prompts) == 0 || roster.FrontDoor.Prompts[0].Hash == "" || len(roster.FrontDoor.Prompts[0].Text) < 100 {
@@ -65,10 +66,10 @@ func TestBuildRosterIncludesLiveEmbeddedPromptsAndAppliesOverrides(t *testing.T)
 			t.Errorf("auditor cache hit rate expected 90%%, got %.2f%%", r.Stats7d.CacheHitRatePct)
 		}
 	}
-	if len(roster.Shopkeepers) != 1 || roster.Shopkeepers[0].Name != "CS101 老掌柜" {
+	if len(roster.Shopkeepers) != 1 || roster.Shopkeepers[0].Name != "CS101 自定义" {
 		t.Fatalf("unexpected shopkeepers: %+v", roster.Shopkeepers)
 	}
-	if len(roster.Areas) != 1 || roster.Areas[0].Name != "学业 经理" {
+	if len(roster.Areas) != 1 || roster.Areas[0].Name != "学业 态势聚合" {
 		t.Fatalf("unexpected areas: %+v", roster.Areas)
 	}
 }
@@ -160,10 +161,10 @@ func TestCachePrefixLayersStayByteStableAcrossShufflesAndTime(t *testing.T) {
 }
 
 func TestFormatContextAnchorStaysEmptyWhenNoOverridesExist(t *testing.T) {
-	if got := FormatContextAnchor(SituationPin{}, "", "阿序", nil); got != "" {
+	if got := FormatContextAnchor(SituationPin{}, "", "自定义伴侣", nil); got != "" {
 		t.Fatalf("expected empty anchor when no pins or rules exist, got %q", got)
 	}
-	got := FormatContextAnchor(SituationPin{LocationPin: "悉尼图书馆", FocusPin: "写 CS101 报告"}, "", "阿序", []string{"回复控制在3行内"})
+	got := FormatContextAnchor(SituationPin{LocationPin: "悉尼图书馆", FocusPin: "写 CS101 报告"}, "", "自定义伴侣", []string{"回复控制在3行内"})
 	if !strings.Contains(got, "悉尼图书馆") || !strings.Contains(got, "CS101 报告") || !strings.Contains(got, "回复控制在3行内") {
 		t.Fatalf("missing expected anchor details: %q", got)
 	}
@@ -198,6 +199,32 @@ func TestStageIdentifiesTheRoleThatPerformedTheWork(t *testing.T) {
 	} {
 		if got := FunctionToRoleKey(tc.function, tc.stage); got != tc.want {
 			t.Errorf("%s/%s belongs to %s, got %s", tc.function, tc.stage, tc.want, got)
+		}
+	}
+}
+
+func TestRosterSharesCompanionAcrossWorldlinesAndKeepsThreadsSilent(t *testing.T) {
+	pack := skins.Default()
+	pack.ID = "synth-worldline-pack"
+	pack.CompanionName = "测试伴侣"
+	pack.Avatar = "hall.png"
+	id := string(memory.NewID())
+	r := BuildRosterWithSkin(pack, map[string]string{id: "engineering"}, map[string]StoredOverride{"shop:" + id: {CustomTitle: "自定义标题"}}, []ShopRef{{ID: id, Name: "测试项目"}}, []AreaRef{{ID: string(memory.NewID()), Name: "测试区域"}}, nil)
+	if r.ActiveSkin == nil || r.ActiveSkin.ID != pack.ID || r.FrontDoor.WorldlineLabel != pack.Worldview.HallWorldlineLabel || r.FrontDoor.Title != pack.CompanionTitle {
+		t.Fatal("missing hall defaults")
+	}
+	for _, p := range []Profile{r.FrontDoor, r.Shopkeepers[0]} {
+		if p.ExecutionMode != "worldline" || p.Name != pack.CompanionName || p.SkinPackID != pack.ID || !strings.HasSuffix(p.AvatarURL, "/assets/hall.png") {
+			t.Errorf("worldline %s lost skin identity", p.Key)
+		}
+	}
+	project := r.Shopkeepers[0]
+	if project.Key != "shop:"+id || project.Title != "自定义标题" || project.WorldlineLabel != "研发架构线" || project.BadgeColor != pack.WorldlinePresets[0].AccentColor || project.PersonaNote != pack.WorldlinePresets[0].PersonaNote {
+		t.Fatal("project preset or owner override lost")
+	}
+	for _, p := range append(r.Core[1:], r.Areas...) {
+		if p.ExecutionMode != "silent_subthread" || p.WorldlineLabel != "" || p.IsFrontDoor {
+			t.Errorf("unexpected visible role %s", p.Key)
 		}
 	}
 }

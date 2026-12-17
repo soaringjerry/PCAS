@@ -39,6 +39,13 @@ func loadTeamTools() []ai.ToolDef {
 		if tool.Description == "" || tool.ReasonExample == "" {
 			panic("missing team-tools definition: " + name)
 		}
+		if name == "consult_specialist" {
+			// Keep the optional parameter discoverable with older embedded catalogs.
+			props := tool.Parameters["properties"].(map[string]any)
+			if _, ok := props["refs"]; !ok {
+				props["refs"] = map[string]any{"type": "array", "items": map[string]any{"type": "string"}}
+			}
+		}
 		reason := strings.ReplaceAll(catalog.ReasonTemplate, "{{EXAMPLE}}", tool.ReasonExample)
 		defs = append(defs, ai.ToolDef{Name: name, Description: tool.Description, Parameters: withReasonParam(tool.Parameters, reason)})
 	}

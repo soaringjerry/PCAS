@@ -11,10 +11,12 @@ import (
 	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 // ContextAnchor carries the versioned evidence separately from display cards.
 type ContextAnchor struct {
+	Worldline               *skins.ResolvedWorldline
 	Pin                     SituationPin
 	LatestPlace, CustomName string
 	Rules                   []string // Standing rules for the role and active project.
@@ -359,11 +361,14 @@ func (a ContextAnchor) CombinedRules() []string {
 func FormatContextAnchorStatic(a ContextAnchor) string {
 	name := strings.TrimSpace(a.CustomName)
 	rules := cleanUniqueSorted(a.Rules, 20)
-	if name == "" && a.Pin.IdentitySummary == "" && len(rules) == 0 && a.PersonaBrief == "" {
+	if name == "" && a.Pin.IdentitySummary == "" && len(rules) == 0 && a.PersonaBrief == "" && a.Worldline == nil {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("\n身份与角色锚点：\n")
+	if a.Worldline != nil {
+		b.WriteString(skins.FormatWorldlineAnchor(*a.Worldline))
+	}
 	if a.Pin.IdentitySummary != "" {
 		b.WriteString("- 我是谁：" + a.Pin.IdentitySummary + "\n")
 	}

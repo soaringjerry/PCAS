@@ -156,7 +156,10 @@ Connector tokens can write only to their connector.
 | `POST /v1/models/decision/test` | Test the saved decision model with a synthetic invoice. Return latency, resolved model, choice and probabilities. Only the owner can run this test. |
 | `GET /v1/workspace/usage`, `/usage/calls`, `/usage/calls/{id}` | Read usage trends, paginated calls (with optional `runId` filter), or one call by ID (including prompt-cache tokens and savings). |
 | `GET /v1/workspace/model-calls/{id}/payload` | Inspect full captured system prompt, user context/input, output schema, raw response, `toolTraces` (including sanitized `reason` notes and `errorDetail`), and error details (`068_model_call_payloads.sql`). |
-| `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | List core named roles, project shopkeepers, and area managers with embedded prompts and 7-day cache stats; update custom name, badge, tier, provider pin, and standing rules (`069`). |
+| `GET /v1/workspace/roles`, `GET/PUT /v1/workspace/roles/{key}` | Read worldlines and silent background roles with embedded prompts and 7-day cache statistics. Update names, badges, provider settings and standing rules. |
+| `GET /v1/workspace/skins` | List [skin packs](#companion-skins) in `skins` and read the active `skinId` and `worldlineSkins`. |
+| `PUT /v1/workspace/skins/active` | Replace the owner's skin selection and project mapping. |
+| `GET /v1/workspace/skins/{id}/assets/{file}` | Read a validated PNG, JPEG or WebP image. The response permits public caching for one hour. |
 | `GET/PUT /v1/workspace/situation` | Read or pin the owner's Who/Where/What situational anchor and 3-layer (`L1`/`L2`/`L3`) prompt-cache layout (`069`). |
 | `GET /v1/workspace/orders`, `GET /v1/workspace/shops`, `GET /v1/workspace/items/{id}/dossier` | Read courier-style delivery orders with cache receipts and routing decisions, 0-LLM area/shop directory, and 6-element (`when`/`where`/`who`/`origin`/`journey`/`outcome`) task dossiers. |
 | `GET /v1/workspace/tidy-decisions` | Read paginated background date-review decisions across days with counts and undo eligibility. |
@@ -205,6 +208,27 @@ Full route methods and optional interfaces are in the [HTTP package](../internal
 Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
+
+### Companion skins
+
+The [loader](../internal/workspace/skins/loader.go) reads `PCAS_SKINS_DIR/<id>/skin.json` at startup.
+An empty setting selects only the built-in `default-minimal` pack.
+The directory name must match the pack ID.
+The loader skips invalid manifests and limits each manifest to 1 MiB to bound startup memory.
+Place public images in the pack's `assets` directory.
+The service rejects symbolic links, nested filenames, mismatched media types and files above 5 MiB.
+
+The owner sends a `skinId` and an optional `worldlineSkins` object that maps project UUIDs to keys in the selected pack.
+Omitting the object clears the mapping.
+Without a settings store, reads use the default skin and valid writes return HTTP 501.
+A missing pack also falls back to the default skin.
+
+The roster includes `activeSkin` and reports `executionMode` for each role.
+The hall and project roles use `worldline`. Background roles use `silent_subthread`.
+A direct project entry in `worldlines` takes precedence over a selected key.
+For a selected key, `worldlines` takes precedence over `worldlinePresets`.
+The service applies saved role overrides last.
+When provided, the worldline enters the static context prefix as quoted presentation data.
 
 ### Object history
 
@@ -446,6 +470,14 @@ The tool registers statement and source aliases for citations. It makes no model
 For an empty query, [`scout_check_x`](../internal/workspace/teamtools/x_scout.go) selects `overview` unless the caller requests `search`.
 Overview filters the requested stream before selecting up to 1,000 recent visible sources to bound clustering time.
 Counts, authors, and trends describe that sample. The response reports excluded records in `omittedRows` and links representative sources with `S` aliases.
+
+The [deputy handoff](../internal/workspace/deputy/request.go) carries up to six request IDs with single-line topics, reference counts and stale evidence warnings.
+Each topic uses at most 90 characters to fit all six pointers in the 4,000-byte history budget.
+The recall query uses the topics without prior answers. The run retains current evidence dependencies.
+
+[`consult_specialist`](../internal/workspace/teamtools/consult.go) accepts optional `refs` for memory, source and project aliases in the current session.
+The tool shares 1,200 characters across the pointer digest to reserve space for the question. It counts omitted pointers.
+Project checks read the permitted handover and up to six open task titles. The digest counts additional visible tasks.
 
 [`archivist_deep_research`](../internal/workspace/teamtools/deep_research.go) returns a dossier without a specialist call by default.
 It checks up to 24 memories, 12 sources, and 40 inventory headers.

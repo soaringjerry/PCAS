@@ -91,7 +91,7 @@ func FormatProgressStatus(p ai.ToolProgress) string {
 		case "shopkeeper_inspect":
 			add("向项目掌门调取进展与文档")
 		case "consult_specialist":
-			add("请" + roleDisplayName(c.Role) + "会诊研判")
+			add("在后台做专项核查")
 		default:
 			add("正在查证相关资料")
 		}
@@ -252,7 +252,7 @@ func BuildTeamSummary(traces []ai.ToolTrace) (string, []workspace.TeamStep) {
 		parts = append(parts, fmt.Sprintf("调取了 %d 个项目掌门资料", shopCount))
 	}
 	if len(consultRoles) > 0 {
-		parts = append(parts, strings.Join(consultRoles, "/")+"参与了会诊")
+		parts = append(parts, strings.Join(consultRoles, "/")+"已完成后台专项核查")
 	}
 	if len(parts) == 0 {
 		return "", steps

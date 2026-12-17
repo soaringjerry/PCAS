@@ -44,6 +44,7 @@ type Options struct {
 	Activity     memory.Activity
 	Models       *ai.Registry
 	Gateway      *modelcall.Gateway
+	SkinsDir     string
 	WebDir       string
 	PublicURL    string
 }

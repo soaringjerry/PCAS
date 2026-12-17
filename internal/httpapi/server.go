@@ -18,6 +18,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
 type Server struct {
@@ -29,6 +30,7 @@ type Server struct {
 	options   Options
 	x         *connectors.XManager
 	progress  *deskProgressHub
+	skins     *skins.Loader
 }
 
 func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator, ready func(context.Context) error, logger *slog.Logger, options ...Options) http.Handler {
@@ -78,10 +80,12 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 		s.x = connectors.NewXManager("")
 	}
 	s.xOAuthRoutes(mux)
+	s.skins = skins.NewLoader(s.options.SkinsDir)
+	s.skinRoutes(mux)
 	s.roleAndSituationRoutes(mux)
 	s.ordersAndDossierRoutes(mux)
 	s.memoryPolicyRoutes(mux)
-	return mux
+	return guardSkinPaths(mux)
 }
 
 type standaloneJournal struct{}

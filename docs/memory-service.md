@@ -74,6 +74,9 @@ The web observation panel at `/observe` (3 plain-language views: `今天`, `花�
 `GET /v1/workspace/usage/calls/{id}/trace` adds the execution chain and related actions.
 Both views show current previews for active claims, sources, chunks, episodes, summaries, and entities. They keep the logged reference versions.
 Chunks link to their parent source version. Episodes link to one member source version and use its title if the episode title is blank.
+The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.
+The workspace section includes recent items. The history section shows previous questions, answers and receipts.
+The trace uses the recorded byte offset to mark the cache boundary. Provider usage reports actual cache hits.
 The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
@@ -427,6 +430,12 @@ The selector cycles through identity, goals, progress, opinions, tastes and othe
 Within each category, it favors repeated statements, direct acquisition, durable facts, more distinct sources, more mentions and newer statements.
 The nine sections can use 2,800 characters including headings. Longer results fail validation and the previous handover stays available.
 Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
+
+The Secretary and Deputy place identity, standing rules, persona, handovers, deadlines and the resident directory before live information.
+The Secretary includes completed conversation turns in the prefix. It retains up to ten turns and drops four together when the next turn exceeds ten.
+This keeps recent history available and limits how often earlier turns shift. The service records omitted turns under `history_context_limit`.
+Automatic delegation sends up to six recent turns. The Deputy stores the byte boundary with its brief and recalculates it after memory refresh.
+Live workspace information, handover staleness, overdue notices, recall and location follow the boundary.
 
 When `CachePrefixBytes > 0`, the [gateway](../internal/modelcall/gateway.go) reuses the available answer provider from the same execution for `selfcheck`.
 An explicit auditor provider takes precedence. The journal retains the auditor role.

@@ -434,7 +434,8 @@ func Execute(ctx context.Context, w Workspace, a Action, env Env) (workspace.Des
 				return Skipped(a.Op, "改写不能新建事项"), nil
 			}
 		}
-		c.DeskTurnIDs = w.DelegateTurns()
+		turns := w.DelegateTurns()
+		c.DeskTurnIDs = turns[max(0, len(turns)-workspace.DelegateHistoryTurns):]
 		if a.Ref == "new" {
 			if !workspace.ValidTitle(a.Title) {
 				return Skipped(a.Op, "标题为空或太长"), nil

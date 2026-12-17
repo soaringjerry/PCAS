@@ -32,17 +32,17 @@ func TestWorkspaceInputNamesEachItemByItsAliasAndCutsLongProjectEvidence(t *test
 		},
 	}
 	text, clipped := RenderWorkspace(view)
-	want := "用户所在城市：虚构城\n时区：Fictitious/Zone\n\n项目列表：\n" +
+	want := "\n本对话历史：\n" +
+		"问：建个任务\n答：已建\n已建：虚构的任务\n（已撤销）已建：撤销的任务\n（先前事项内容按当前权限隐藏）\n" +
+		"问：旧问题\n答：" + OutdatedAnswer + "\n" +
+		"问：\n答：没有原话的一轮\n" +
+		"用户所在城市：虚构城\n时区：Fictitious/Zone\n\n项目列表：\n" +
 		"P1：虚构的项目（未完成 3；状态 active；目标与依据：虚构的目标\n虚构的依据）\n" +
 		"P2：长依据项目（未完成 0；状态 paused；目标与依据：" + strings.Repeat("云", 400) + "（项目依据还有内容））\n" +
 		"\n未完成任务：\n" +
 		"T1：虚构的任务（todo；截止 2026-03-05T07:00:00Z；项目 虚构的项目）\n" +
 		"T2：有工作量的任务（doing；截止 ；项目 ；估计工作量 2.5小时；开工日 2026-03-01）\n" +
 		"\n想法：\nI1：虚构的想法（open）\n" +
-		"\n本对话历史：\n" +
-		"问：建个任务\n答：已建\n已建：虚构的任务\n（已撤销）已建：撤销的任务\n（先前事项内容按当前权限隐藏）\n" +
-		"问：旧问题\n答：" + OutdatedAnswer + "\n" +
-		"问：\n答：没有原话的一轮\n" +
 		"本对话的事项：\nR1：虚构的任务（todo；截止 2026-03-05T07:00:00Z）\n"
 	if text != want {
 		t.Fatalf("got:\n%s\nwant:\n%s", text, want)

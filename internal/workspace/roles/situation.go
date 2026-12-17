@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -16,7 +17,9 @@ import (
 type ContextAnchor struct {
 	Pin                     SituationPin
 	LatestPlace, CustomName string
-	Rules                   []string
+	Rules                   []string // Standing rules for the role and active project.
+	PersonaBrief            string
+	DynamicCues             []string
 	Refs                    []memory.Ref
 }
 
@@ -342,9 +345,55 @@ func firstNonEmptyLine(s string) string {
 	return ""
 }
 
-// FormatContextAnchor builds a compact, cache-safe dynamic awareness suffix
-// injected into Secretary/Deputy calls ONLY when the owner has configured
-// situational pins, live location signals, or role standing rules.
+// CombinedRules preserves the owner preview and single-block caller contract.
+func (a ContextAnchor) CombinedRules() []string {
+	rules := slices.Concat(a.Rules, a.DynamicCues)
+	if a.PersonaBrief != "" {
+		rules = append(rules, a.PersonaBrief)
+	}
+	return rules
+}
+
+// FormatContextAnchorStatic keeps the versioned persona separate from the
+// standing rule limit so a full set of role notes cannot displace it.
+func FormatContextAnchorStatic(a ContextAnchor) string {
+	name := strings.TrimSpace(a.CustomName)
+	rules := cleanUniqueSorted(a.Rules, 20)
+	if name == "" && a.Pin.IdentitySummary == "" && len(rules) == 0 && a.PersonaBrief == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n身份与角色锚点：\n")
+	if a.Pin.IdentitySummary != "" {
+		b.WriteString("- 我是谁：" + a.Pin.IdentitySummary + "\n")
+	}
+	if name != "" {
+		b.WriteString("- 角色名称：" + name + "\n")
+	}
+	writeRoleRules(&b, "", rules)
+	if a.PersonaBrief != "" {
+		b.WriteString(a.PersonaBrief + "\n")
+	}
+	return b.String()
+}
+
+// FormatContextAnchorDynamic includes only the current location, focus and
+// evidence-backed cues. An explicit location takes priority over a signal.
+func FormatContextAnchorDynamic(a ContextAnchor) string {
+	var body strings.Builder
+	writeLivePins(&body, a.Pin, a.LatestPlace)
+	for _, cue := range cleanUniqueSorted(a.DynamicCues, 0) {
+		body.WriteString("- " + cue + "\n")
+	}
+	if body.Len() == 0 {
+		return ""
+	}
+	return liveHeading + body.String()
+}
+
+const liveHeading = "\n此刻现场锚点（主人主动设定与实时信号）：\n"
+
+// FormatContextAnchor renders the original combined view for older callers.
 func FormatContextAnchor(pin SituationPin, latestPlace string, roleName string, roleRules []string) string {
 	hasPin := pin.IdentitySummary != "" || pin.LocationPin != "" || pin.FocusPin != ""
 	hasPlace := strings.TrimSpace(latestPlace) != ""
@@ -353,18 +402,27 @@ func FormatContextAnchor(pin SituationPin, latestPlace string, roleName string, 
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString("\n此刻现场锚点（主人主动设定与实时信号）：\n")
+	b.WriteString(liveHeading)
 	if pin.IdentitySummary != "" {
 		b.WriteString("- 我是谁：" + pin.IdentitySummary + "\n")
 	}
+	writeLivePins(&b, pin, latestPlace)
+	writeRoleRules(&b, roleName, cleanRules)
+	return b.String()
+}
+
+func writeLivePins(b *strings.Builder, pin SituationPin, latestPlace string) {
 	if pin.LocationPin != "" {
 		b.WriteString("- 我在哪：" + pin.LocationPin + "\n")
-	} else if hasPlace {
+	} else if strings.TrimSpace(latestPlace) != "" {
 		b.WriteString("- 我在哪（最近围栏）：" + strings.TrimSpace(latestPlace) + "\n")
 	}
 	if pin.FocusPin != "" {
 		b.WriteString("- 我在干什么：" + pin.FocusPin + "\n")
 	}
+}
+
+func writeRoleRules(b *strings.Builder, roleName string, cleanRules []string) {
 	if len(cleanRules) > 0 {
 		label := "本角色补充便签"
 		if strings.TrimSpace(roleName) != "" {
@@ -375,5 +433,4 @@ func FormatContextAnchor(pin SituationPin, latestPlace string, roleName string, 
 			b.WriteString("- " + r + "\n")
 		}
 	}
-	return b.String()
 }

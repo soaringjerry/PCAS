@@ -63,8 +63,8 @@ func supplemental(id, text string) workspace.Memory {
 func TestBriefNamesEachMemoryByItsIdentityAndCountsWhatDoesNotFit(t *testing.T) {
 	agent := workspace.Agent{MemoryKinds: []string{"fact"}}
 	var b Brief
-	u := contextbuilder.UseContext{Supplemental: []workspace.Memory{supplemental("a", "喜欢茶"), {ID: "x", Kind: "decision", Text: "另一类"}, supplemental("b", strings.Repeat("云", 12000))}}
-	if omitted := b.Memories(u, agent, time.UTC); omitted != 1 {
+	u := contextbuilder.UseContext{Supplemental: []workspace.Memory{supplemental("a", "喜欢茶"), {ID: "x", Kind: "decision", Text: "另一类"}, supplemental("b", strings.Repeat("云", 1000))}}
+	if omitted := b.Memories(u, agent, time.UTC, briefLimit-2000); omitted != 1 {
 		t.Fatal(omitted)
 	}
 	if b.String() != "[a@2 / fact / trust=confirmed / confirmation=adopted / acquisition=direct] 喜欢茶\n" || len(b.MemoryIDs) != 1 || len(b.Claims) != 1 || b.Claims[0].Label != "a" || b.Versions[0].Kind != memory.ClaimKind {
@@ -73,7 +73,7 @@ func TestBriefNamesEachMemoryByItsIdentityAndCountsWhatDoesNotFit(t *testing.T) 
 	// With current state, each memory of the state is named and the state's own versions are kept.
 	var use Brief
 	state := contextbuilder.UseContext{Rules: []workspace.Memory{supplemental("r", "回答要短")}, RequirementScopes: map[string]string{"r": "适用范围：所有回答"}, Dependencies: []memory.Ref{{ID: "h", Version: 1}}}
-	if omitted := use.Memories(state, agent, time.UTC); omitted != 0 || !strings.HasPrefix(use.String(), "相关记忆（引用 ID 与版本；长期约束继续适用）：\n") || !strings.Contains(use.String(), "适用范围：所有回答\n[r@2 / trust=confirmed] 回答要短\n") {
+	if omitted := use.Memories(state, agent, time.UTC, 0); omitted != 0 || !strings.HasPrefix(use.String(), "相关记忆（引用 ID 与版本；长期约束继续适用）：\n") || !strings.Contains(use.String(), "适用范围：所有回答\n[r@2 / trust=confirmed] 回答要短\n") {
 		t.Fatalf("%q", use.String())
 	}
 	if len(use.MemoryIDs) != 1 || len(use.Versions) != 1 || use.Versions[0].ID != "h" {

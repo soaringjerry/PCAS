@@ -454,7 +454,7 @@ export type PoolRow = Exclude<Thing, { kind: 'project' }> & { stale: number; awa
 export function workPool(state: State, now = Date.now()): PoolRow[] {
   const rows: PoolRow[] = []
   for (const item of state.tasks) {
-    if (!isOpenTask(item) || item.due || item.scheduled || item.urgent) continue
+    if (!isOpenTask(item) || item.due || item.scheduled || item.urgent || (item.status === 'waiting' && followUpAt(item))) continue
     rows.push({ kind: 'task', item, id: item.id, stale: staleDays(item, now), awake: false })
   }
   for (const item of state.ideas) {

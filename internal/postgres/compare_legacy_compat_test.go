@@ -31,5 +31,16 @@ func compareBaselineExpectation(t *testing.T, old string, deputy bool) string {
 	if strings.Count(expected, boundary) != 1 {
 		t.Fatal("unexpected frozen original-source boundary")
 	}
-	return strings.Replace(expected, boundary, row+boundary, 1)
+	expected = strings.Replace(expected, boundary, row+boundary, 1)
+	if deputy {
+		// 1.4 places the stable memory block before the mutable task/document material
+		// for prompt-cache prefix reuse without altering any content or byte budget.
+		memStart := strings.Index(expected, "相关记忆（引用 ID 与版本；长期约束继续适用）：\n")
+		srcStart := strings.Index(expected, boundary)
+		if memStart < 0 || srcStart < memStart {
+			t.Fatal("unexpected frozen deputy memory block")
+		}
+		expected = expected[memStart:srcStart] + expected[:memStart] + expected[srcStart:]
+	}
+	return expected
 }

@@ -254,12 +254,30 @@ func TestSecretaryStablePrefixAndVisibility(t *testing.T) {
 	req := turnRequest("那今天有什么事")
 	req.ConversationID = &out.ConversationID
 	mustTurn(t, s, scope, req)
-	if len(systems) != 2 || systems[0] != systems[1] || systems[0] != prompts.Must("secretary").Text() {
+	req3 := turnRequest("再看一下清单")
+	req3.ConversationID = &out.ConversationID
+	mustTurn(t, s, scope, req3)
+	if len(systems) != 3 || systems[0] != systems[1] || systems[1] != systems[2] || systems[0] != prompts.Must("secretary").Text() {
 		t.Fatal("system changed")
 	}
-	prefix := func(p string) string { return strings.Split(p, "本对话历史：")[0] }
-	if len(inputs) != 2 || prefix(inputs[0]) != prefix(inputs[1]) {
+	if len(inputs) != 3 {
+		t.Fatalf("expected 3 inputs, got %d", len(inputs))
+	}
+	// L3 bucketed conversation history precedes the mutable L4 workspace snapshot
+	// ("用户所在城市："), so later turns extend the earlier turn's cached prefix.
+	cachePrefix := func(p string) string { return strings.Split(p, "用户所在城市：")[0] }
+	if cachePrefix(inputs[1]) == "" || !strings.HasPrefix(cachePrefix(inputs[2]), cachePrefix(inputs[1])) {
 		t.Fatal("unstable cache prefix", inputs)
+	}
+	workspaceSection := func(p string) string {
+		parts := strings.SplitN(p, "用户所在城市：", 2)
+		if len(parts) != 2 {
+			return ""
+		}
+		return strings.SplitN(parts[1], "\n现在：", 2)[0]
+	}
+	if workspaceSection(inputs[0]) == "" || workspaceSection(inputs[0]) != workspaceSection(inputs[1]) || workspaceSection(inputs[1]) != workspaceSection(inputs[2]) {
+		t.Fatal("unexpected workspace snapshot drift", inputs)
 	}
 	for _, p := range inputs {
 		if !strings.HasSuffix(p, "\n只输出 JSON 对象。\n") {

@@ -144,9 +144,12 @@ func TestASignWakesAnIdeaOnlyWithItsQuotationAndOnce(t *testing.T) {
 
 func TestAnUndoneTaskDoesNotRemindAgainOfAnOldTime(t *testing.T) {
 	restored := workspace.Item{Kind: "task", Status: "todo", Triggers: []workspace.Trigger{trigger("old", "2026-03-01T00:00:00Z", ""), trigger("recent", now.Add(-30*time.Minute).Format(time.RFC3339), "")}}
-	for _, current := range []workspace.Item{{Kind: "task", Status: "done"}, {Kind: "task", Status: "cancelled"}, {Kind: "idea", Status: "active"}} {
+	for _, current := range []workspace.Item{{Kind: "task", Status: "done"}, {Kind: "task", Status: "archived"}, {Kind: "idea", Status: "active"}} {
 		if got := Suppressed(current, restored, now); len(got) != 1 || got[0].ID != "old" {
 			t.Fatalf("%+v", got)
 		}
+	}
+	if got := Suppressed(workspace.Item{Kind: "task", Status: "cancelled"}, restored, now); len(got) != 0 {
+		t.Fatalf("cancelled restore should not suppress old trigger: %+v", got)
 	}
 }

@@ -941,6 +941,41 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 		}
 		projectID = &project
 	}
+	earlier := ""
+	if len(c.History) > 0 {
+		fmt.Fprintln(&prompt, "\n本对话历史：")
+		for _, t := range c.History {
+			reply := t.Reply
+			if t.Outdated {
+				reply = intakestore.OutdatedDeskAnswer
+			}
+			fmt.Fprintf(&prompt, "问：%s\n答：%s\n", t.Text, reply)
+			earlier += t.Text + " "
+			if t.Text != "" {
+				for _, receipt := range t.Receipts {
+					if receipt.ThingID != nil {
+						item, err := itemstore.GetItem(ctx, tx, scope, *receipt.ThingID)
+						if err != nil {
+							continue
+						}
+						permitted, _, err := p2LegacySanitizeItemTx(ctx, tx, scope, c.Agent.ID, item)
+						if err != nil {
+							return "", nil, err
+						}
+						if permitted.Title != item.Title {
+							fmt.Fprintln(&prompt, "（先前事项内容按当前权限隐藏）")
+							continue
+						}
+					}
+					if receipt.Undone {
+						fmt.Fprintln(&prompt, "（已撤销）"+receipt.Text)
+					} else {
+						fmt.Fprintln(&prompt, receipt.Text)
+					}
+				}
+			}
+		}
+	}
 	fmt.Fprintf(&prompt, "用户所在城市：%s\n时区：%s\n\n项目列表：\n", c.Settings.City, loc)
 	projectNames := map[string]string{}
 	for _, p := range c.Projects {
@@ -956,39 +991,6 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 	fmt.Fprintln(&prompt, "\n想法：")
 	for i, t := range c.Ideas {
 		fmt.Fprintf(&prompt, "I%d：%s（%s）\n", i+1, t.Title, t.Status)
-	}
-	fmt.Fprintln(&prompt, "\n本对话历史：")
-	earlier := ""
-	for _, t := range c.History {
-		reply := t.Reply
-		if t.Outdated {
-			reply = intakestore.OutdatedDeskAnswer
-		}
-		fmt.Fprintf(&prompt, "问：%s\n答：%s\n", t.Text, reply)
-		earlier += t.Text + " "
-		if t.Text != "" {
-			for _, receipt := range t.Receipts {
-				if receipt.ThingID != nil {
-					item, err := itemstore.GetItem(ctx, tx, scope, *receipt.ThingID)
-					if err != nil {
-						continue
-					}
-					permitted, _, err := p2LegacySanitizeItemTx(ctx, tx, scope, c.Agent.ID, item)
-					if err != nil {
-						return "", nil, err
-					}
-					if permitted.Title != item.Title {
-						fmt.Fprintln(&prompt, "（先前事项内容按当前权限隐藏）")
-						continue
-					}
-				}
-				if receipt.Undone {
-					fmt.Fprintln(&prompt, "（已撤销）"+receipt.Text)
-				} else {
-					fmt.Fprintln(&prompt, receipt.Text)
-				}
-			}
-		}
 	}
 	fmt.Fprintln(&prompt, "本对话的事项：")
 	for i, t := range c.Recent {

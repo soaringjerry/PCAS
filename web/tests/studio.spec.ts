@@ -117,6 +117,7 @@ async function mockBackend(page: Page, start: Partial<Pick<Backend, 'handover' |
   await page.route((url) => url.pathname === '/v1/workspace/situation', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route((url) => url.pathname === '/v1/workspace/shops', (route) => route.fulfill({ json: { areas: [], totalShops: 0 } }))
   await page.route((url) => url.pathname === '/v1/workspace/orders', (route) => route.fulfill({ json: { orders: [], summary: { totalOrders: 0, activeOrders: 0, deliveredOrders: 0, failedOrders: 0, undoneOrders: 0, totalNetCost: 0, totalCacheSavings: 0, overallCacheHitRatePct: 0 } } }))
+  await page.route((url) => url.pathname === '/v1/workspace/conflicts', (route) => route.fulfill({ json: { conflicts: [] } }))
   await page.route((url) => /^\/v1\/workspace\/items\/[^/]+\/dossier$/.test(url.pathname), (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route((url) => /^\/v1\/workspace\/projects\/[^/]+\/handover$/.test(url.pathname), (route) => {
     const id = new URL(route.request().url()).pathname.split('/')[4]

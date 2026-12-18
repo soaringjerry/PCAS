@@ -47,8 +47,13 @@ func ClassifyAuditTier(st *Asking, answer Output, addedMemory bool) AuditTier {
 	if ShouldSelfcheck(answer, addedMemory) {
 		return AuditTierSync
 	}
+	if st == nil || replySummary(answer) == "" {
+		return AuditTierNone
+	}
 	// The secretary-output schema calls the cited aliases "used".
-	if st != nil && replySummary(answer) != "" && (len(st.ToolTraces) > 0 || strings.TrimSpace(st.ToolFindings) != "" || st.Tier == "heavy" || len(answer.Used) > 0 || len(st.Sources) > 0) {
+	// Light-mode simple capture actions stay 0-LLM; deep recall, tool checks,
+	// source reads, and read-only grounded Q&A run async post-reply audit.
+	if len(st.ToolTraces) > 0 || strings.TrimSpace(st.ToolFindings) != "" || st.Tier == "heavy" || len(st.Sources) > 0 || (len(answer.Actions) == 0 && len(answer.Used) > 0) {
 		return AuditTierAsync
 	}
 	return AuditTierNone

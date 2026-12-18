@@ -218,3 +218,115 @@ func TestReplayBlockedAliasCannotDisclosePreviewOrReachAssembly(t *testing.T) {
 		}
 	}
 }
+
+func TestReplaySingleRoundKeepsOriginalChapters(t *testing.T) {
+	base := BuildReplayBundle(ReplayInput{})
+	for _, meta := range []string{
+		`{"roundUsages":[{"round":1}]}`,
+		`{"roundTranscripts":[{"round":1,"assistantText":"secret"}]}`,
+		`{"roundTranscripts":[{"round":1,"toolCalls":[{"tool":"self_read_diary"}]}]}`,
+	} {
+		b := BuildReplayBundle(ReplayInput{RequestMeta: []byte(meta)})
+		if len(b.Stages) != 5 || !reflect.DeepEqual(b.Stages, base.Stages) || len(b.Rounds) != 0 {
+			t.Fatal(b.Stages, b.Rounds)
+		}
+	}
+}
+
+func TestReplayRoundsFollowToolResultsWithoutExportingText(t *testing.T) {
+	for name, meta := range map[string]string{
+		"transcript": `{"roundTranscripts":[
+			{"round":1,"toolsOffered":true,"assistantText":"secret private","toolCalls":[
+				{"tool":"archivist_search_memories","role":"archivist","arguments":"secret query","output":"secret vault","outputBytes":72},
+				{"tool":"self_read_diary","output":"secret diary"}]},
+			{"round":2,"inputTokens":123,"cachedInputTokens":100,"cacheWriteTokens":10,"outputTokens":7,"durationMs":100,"costUsd":0.003,
+			 "appendedBytes":72,"movingBreakpoint":true,"toolCalls":[{"tool":"secret","role":"secret","error":"secret","errorDetail":"secret"}]},
+			{"round":3,"toolsDisabledWhy":"secret","assistantText":"secret final"}],
+			"toolTraces":[{"round":1,"tool":"archivist_search_memories","count":3,"summary":"secret"}]}`,
+		"legacy": `{"roundUsages":[{"round":1},{"round":2,"inputTokens":123,"movingBreakpoint":true},{"round":3}],
+			"toolTraces":[{"round":1,"tool":"archivist_search_memories","count":3,"summary":"secret","query":"secret"},
+			{"round":1,"tool":"self_read_diary","count":2},{"round":2,"tool":"scout_check_gmail","error":"secret","durationMs":20}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := BuildReplayBundle(ReplayInput{RequestMeta: []byte(meta), ExecutionTiming: []byte(`{"totalMs":900,"prepareMs":300}`)})
+			if len(b.Stages) != 6 || b.Stages[5].ID != "rounds" || b.Stages[4].EndMS != b.Stages[5].StartMS ||
+				b.Stages[4].DurationMS <= 0 || b.Stages[5].DurationMS <= 0 || b.Stages[5].EndMS != 900 {
+				t.Fatal(b.Stages)
+			}
+			if len(b.Rounds) != 3 || len(b.SelfNotes) != 1 || b.Rounds[0].ToolCount != 1 || b.Rounds[0].Tools[0].Count != 3 ||
+				b.Rounds[1].InputTokens != 123 || !b.Rounds[1].MovingBreakpoint || !b.Rounds[1].Tools[0].Error {
+				t.Fatal(b.Rounds, b.SelfNotes)
+			}
+			if name == "transcript" && (b.Rounds[0].Tools[0].OutputBytes != 72 || b.Rounds[1].AppendedBytes != 72 || b.Rounds[1].CostUSD != .003) {
+				t.Fatal(b.Rounds)
+			}
+			raw, err := json.Marshal(b)
+			if err != nil || bytes.Contains(raw, []byte("secret")) || bytes.Contains(raw, []byte("self_read_diary")) {
+				t.Fatal("unsafe metadata", err)
+			}
+			nodes := map[string]ReplayNode{}
+			for _, n := range b.Nodes {
+				nodes[n.ID] = n
+			}
+			if nodes["round-2"].Attrs["movingBreakpoint"] != 1 || nodes["tool-2-1"].Attrs["error"] != 1 || nodes["self-1"].Lane != "self" {
+				t.Fatal(nodes)
+			}
+			var path []string
+			edges := map[string]ReplayEdge{}
+			for _, e := range b.Edges {
+				edges[e.ID] = e
+				if e.From == "self-1" || e.To == "self-1" && (e.Blocked == nil || e.Blocked.Reason != "self_terminal") {
+					t.Fatal(e)
+				}
+			}
+			var last int64
+			for _, e := range b.Events {
+				if e.T < last {
+					t.Fatal(e)
+				}
+				last = e.T
+				if e.T < b.Stages[5].StartMS {
+					continue
+				}
+				if e.Kind == "node_on" {
+					path = append(path, e.NodeID)
+				} else if edge := edges[e.EdgeID]; e.Kind == "edge_run" {
+					path = append(path, edge.From+"/"+edge.Via+"/"+edge.To)
+				}
+			}
+			want := []string{"tail/round/round-1", "round-1", "round-1/tool/tool-1-1", "tool-1-1",
+				"tool-1-1/append/round-2", "round-2", "round-2/tool/tool-2-1", "tool-2-1", "tool-2-1/append/round-3", "round-3"}
+			if !reflect.DeepEqual(path, want) {
+				t.Fatal(path)
+			}
+		})
+	}
+}
+
+func TestReplayReservesRoundHubsAndCountsOmittedTools(t *testing.T) {
+	tools := strings.Repeat(`{"tool":"web_search"},`, 59) + `{"tool":"web_search"}`
+	meta := `{"roundTranscripts":[{"round":1,"toolCalls":[` + tools + `]},{"round":2},{"round":3}]}`
+	b := BuildReplayBundle(ReplayInput{RequestMeta: []byte(meta)})
+	if len(b.Nodes) != 50 || b.Coverage.Omitted["nodes"] != 20 || b.Nodes[49].ID != "round-3" {
+		t.Fatal(len(b.Nodes), b.Coverage)
+	}
+	if edge := b.Edges[len(b.Edges)-1]; edge.From != "round-2" || edge.To != "round-3" || edge.Via != "round" {
+		t.Fatal(edge)
+	}
+}
+
+func TestReplayToolOnlyTraceAndPairedDiaryStayInTheirLanes(t *testing.T) {
+	for _, meta := range []string{
+		`{"toolTraces":[{"round":1,"tool":"self_read_diary","count":4},{"round":1,"tool":"web_search","count":2}]}`,
+		`{"toolTraces":[{"round":1,"tool":"self_read_diary","count":4},{"round":1,"tool":"web_search","count":2}],
+		 "roundTranscripts":[{"round":1,"toolCalls":[{"tool":"self_read_diary"},{"tool":"web_search"}]}]}`,
+	} {
+		b := BuildReplayBundle(ReplayInput{RequestMeta: []byte(meta)})
+		if len(b.Stages) != 6 || len(b.Rounds) != 1 || len(b.SelfNotes) != 1 || b.SelfNotes[0].Hits != 4 {
+			t.Fatal(b.Stages, b.Rounds, b.SelfNotes)
+		}
+		if tools := b.Rounds[0].Tools; len(tools) != 1 || tools[0].Tool != "web_search" || tools[0].Count != 2 {
+			t.Fatal(tools)
+		}
+	}
+}

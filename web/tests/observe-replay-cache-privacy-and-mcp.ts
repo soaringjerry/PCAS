@@ -1,24 +1,8 @@
 import { readFileSync } from 'node:fs'
-import { expect, test, type Page, type Route } from '@playwright/test'
-import type { State } from '../src/domain/types'
+import { expect, test } from '@playwright/test'
+import { replayBundle, roundReplay, roundPayload, SECRET_LABEL } from './support/observe-replay'
+import { NOW, USAGE_ID, CALL_ID, OLD_CALL, usageCall, payload, baseState, mockApi, mockTrace, cacheReport } from './support/observe-trace'
 import { noSidewaysScroll } from './support/layout'
-
-// Synthetic fixtures only: no real names, handles or records.
-const NOW = '2031-03-04T09:00:00.000Z'
-const USAGE_ID = 'usage-replay-1'
-const CALL_ID = '44444444-4444-4444-8444-444444444441'
-const PREV_CALL = '44444444-4444-4444-8444-444444444440'
-const OLD_CALL = '44444444-4444-4444-8444-44444444443f'
-const SECRET_LABEL = '保险箱条目原文-synthetic'
-
-function baseState(): State {
-  return {
-    version: 1, revision: 3, budgetUsage: 0, memoryTotal: 3, notices: [],
-    settings: { timezone: 'UTC', dailyBudget: 20, autoAccept: false, wakeIdeas: true, followUps: true, dailyReviewAt: '21:00' },
-    projects: [], tasks: [], ideas: [], docs: [], runs: [], candidates: [], memories: [], sources: [],
-    jobs: [], activity: [], excludedMemories: {}, agents: [], samples: [],
-  }
-}
 
 function memory(id: string, text: string, drawer: 'public' | 'work' | 'private' | 'vault', score: number, manual = false) {
   return {
@@ -26,174 +10,6 @@ function memory(id: string, text: string, drawer: 'public' | 'work' | 'private' 
     versions: [{ at: NOW, by: 'user', text }], visibleTo: [], exposure: 1, lastUsedAt: NOW,
     privacyDrawer: drawer, sensitivityScore: score, privacyManual: manual,
   }
-}
-
-/** Returns the fulfil promise when it answered the call, undefined to fall through. */
-type Handler = (path: string, route: Route, url: URL) => Promise<void> | undefined
-
-/** One mock for every `/v1` call; `extra` answers first, unknown paths get an empty object. */
-async function mockApi(page: Page, extra: Handler) {
-  const state = baseState()
-  await page.route('**/v1/**', async (route) => {
-    const url = new URL(route.request().url())
-    const p = url.pathname
-    const handled = extra(p, route, url)
-    if (handled !== undefined) return handled
-    if (p === '/v1/workspace') return route.fulfill({ json: state })
-    if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: { error: 'not_found' } })
-    if (p === '/v1/workspace/commands') return route.fulfill({ json: { ...state, revision: state.revision + 1 } })
-    return route.fulfill({ json: {} })
-  })
-}
-
-// ---------- Observe v4 fixtures ----------
-
-const usageCall = {
-  id: USAGE_ID, callId: CALL_ID, hasPayload: true, at: NOW, purpose: 'secretary.answer', agentId: null, model: 'synthetic-model',
-  inputTokens: 10000, cachedInputTokens: 7000, outputTokens: 200, cost: 0.02, turnId: null, runId: null, jobId: null, refs: [],
-  tier: 'balanced', inputEstimated: false, outputEstimated: false, costEstimated: false, durationMs: 3800,
-}
-
-const payload = {
-  callId: CALL_ID, executionId: 'exec-1', rootExecutionId: 'exec-1', usageId: USAGE_ID, function: 'secretary.answer', stage: 'answer',
-  provider: 'synthetic', model: 'synthetic-model', promptName: 'secretary', instructionHash: 'h', schemaName: '', outcome: 'returned',
-  errorCode: '', accountingState: 'settled', attempt: 1, attemptLimit: 1, createdAt: NOW, startedAt: NOW, finishedAt: NOW,
-  durationMs: 3800, inputTokens: 10000, cachedInputTokens: 7000, outputTokens: 200, cost: 0.02, hasPayload: true, truncated: false,
-  instructions: '示例系统说明', modelInput: '{"q":"下周的安排"}', rawOutput: '{"answer":"好的"}', errorDetail: '',
-}
-
-function replayBundle(title = '回放：下周安排') {
-  return {
-    schema: 'coyume.replay/v1', id: 'replay-1', createdAt: NOW, query: { text: '下周的安排？' },
-    summary: { title, durationMs: 3800, model: 'synthetic-model' },
-    stages: [
-      { key: 'origin', label: '起点', startMs: 0, endMs: 600, summary: '收到问题' },
-      { key: 'expand', label: '扩散', startMs: 600, endMs: 1400, summary: '沿图扩散' },
-      { key: 'guard', label: '守门', startMs: 1400, endMs: 2200, summary: '隐私守门' },
-      { key: 'sieve', label: '筛选', startMs: 2200, endMs: 3000, summary: 'JEV 筛选' },
-      { key: 'assemble', label: '装配', startMs: 3000, endMs: 3800, summary: '装配提示词' },
-    ],
-    nodes: [
-      { id: 'q', kind: 'query', label: '下周的安排', stage: 'origin', atMs: 100 },
-      { id: 'e1', kind: 'entity', label: '组会', stage: 'expand', atMs: 700 },
-      { id: 'e2', kind: 'memory', label: '周五交报告', stage: 'expand', atMs: 800, drawer: 'work', score: 0.35 },
-      { id: 'v1', kind: 'memory', label: SECRET_LABEL, stage: 'expand', atMs: 900, drawer: 'vault', score: 0.95, attrs: { origin: 'synthetic' } },
-      { id: 'd1', kind: 'memory', label: '旧的噪声', stage: 'expand', atMs: 1000 },
-      { id: 'g1', kind: 'guard', label: '隐私守门', stage: 'guard', atMs: 1500 },
-      { id: 's1', kind: 'self', label: '自我笔记', stage: 'guard', lane: 'self', atMs: 1600 },
-      { id: 'a1', kind: 'prompt', label: '提示词', stage: 'assemble', atMs: 3200 },
-    ],
-    edges: [
-      { id: 'x1', from: 'q', to: 'e1', stage: 'expand', atMs: 700 },
-      { id: 'x2', from: 'q', to: 'e2', stage: 'expand', atMs: 800 },
-      { id: 'x3', from: 'q', to: 'v1', stage: 'expand', atMs: 900, blocked: { reason: 'vault', label: '保险箱' } },
-      { id: 'x4', from: 'q', to: 'd1', stage: 'expand', atMs: 1000 },
-      { id: 'x5', from: 'e1', to: 'g1', stage: 'guard', atMs: 1500 },
-      { id: 'x6', from: 's1', to: 'a1', stage: 'assemble', atMs: 3100, blocked: { reason: 'self_terminal', label: '自我笔记不进回答' } },
-      { id: 'x7', from: 'e1', to: 'a1', stage: 'assemble', atMs: 3200 },
-      { id: 'x8', from: 'e2', to: 'a1', stage: 'assemble', atMs: 3250 },
-    ],
-    events: [
-      { atMs: 100, stage: 'origin', type: 'node', label: '收到问题', nodeId: 'q' },
-      { atMs: 700, stage: 'expand', type: 'edge', label: '扩散到「组会」', edgeId: 'x1' },
-      { atMs: 900, stage: 'expand', type: 'block', label: '保险箱拦截', edgeId: 'x3' },
-      { atMs: 1600, stage: 'guard', type: 'node', label: '自我泳道记下一条笔记', nodeId: 's1' },
-      { atMs: 2400, stage: 'sieve', type: 'jev', label: 'JEV 筛选：留 1，待定 1，弃 1' },
-      { atMs: 3200, stage: 'assemble', type: 'assemble', label: '装配提示词' },
-    ],
-    assembly: {
-      segments: [
-        { id: 'b1', label: 'BP1 (System+Tools)', bp: 'bp1', bytes: 4000 },
-        { id: 'b2', label: 'BP2 (Static)', bp: 'bp2', bytes: 3000 },
-        { id: 'b3', label: 'BP3 (History)', bp: 'bp3', bytes: 2000 },
-        { id: 't', label: 'Tail', bp: 'tail', bytes: 1000 },
-      ],
-      commonPrefixBytes: 7000,
-    },
-    privacyBlocks: [{ edgeId: 'x3', nodeId: 'v1', reason: 'vault', label: '保险箱' }],
-    selfNotes: [{ id: 'n1', atMs: 1600, text: '自我泳道笔记不进入回答', terminal: true }],
-    jevDecisions: [
-      { nodeId: 'e1', verdict: 'keep', reason: '和问题直接相关' },
-      { nodeId: 'e2', verdict: 'open', reason: '时间待确认' },
-      { nodeId: 'd1', verdict: 'dropped', reason: '已过时' },
-    ],
-    cacheXRay: null,
-    coverage: { complete: true },
-  }
-}
-
-const head = Array.from({ length: 8 }, (_, i) => `历史第 ${i + 1} 行：相同的上下文`)
-const tail = Array.from({ length: 6 }, (_, i) => `之后第 ${i + 1} 行：相同的结尾`)
-
-function cacheReport(compareTo: string | null) {
-  const manual = compareTo === OLD_CALL
-  return {
-    schema: 'pcas.cache-xray/v1', status: 'ok', baselineMode: manual ? 'manual' : 'previous_turn',
-    current: { callId: CALL_ID, at: NOW, model: 'synthetic-model', inputTokens: 10000 },
-    baseline: manual
-      ? { callId: OLD_CALL, at: '2031-03-04T08:00:00Z', model: 'synthetic-model', label: '更早一次', inputTokens: 9000 }
-      : { callId: PREV_CALL, at: '2031-03-04T08:58:00Z', model: 'synthetic-model', label: '上一轮', inputTokens: 9800 },
-    candidates: [
-      { callId: PREV_CALL, at: '2031-03-04T08:58:00Z', label: '上一轮', inputTokens: 9800 },
-      { callId: OLD_CALL, at: '2031-03-04T08:00:00Z', label: '更早一次', inputTokens: 9000 },
-    ],
-    segments: {
-      current: [
-        { id: 'c1', bp: 'bp1', startByte: 0, endByte: 4000 },
-        { id: 'c2', bp: 'bp2', startByte: 4000, endByte: 7000 },
-        { id: 'c3', bp: 'bp3', startByte: 7000, endByte: 9500 },
-        { id: 'c4', bp: 'tail', startByte: 9500, endByte: 10000 },
-      ],
-      baseline: [
-        { id: 'p1', bp: 'bp1', startByte: 0, endByte: 4000 },
-        { id: 'p2', bp: 'bp2', startByte: 4000, endByte: 7000 },
-        { id: 'p3', bp: 'bp3', startByte: 7000, endByte: 9300 },
-        { id: 'p4', bp: 'tail', startByte: 9300, endByte: 9800 },
-      ],
-    },
-    commonPrefixBytes: 7342, rawMismatchByte: 7342, toolsEqual: true, instructionsEqual: true,
-    breakpoints: [
-      { id: 'bp1', label: 'BP1', byte: 4000, hit: true },
-      { id: 'bp3', label: 'BP3', byte: 9500, hit: false },
-    ],
-    divergence: {
-      byteOffset: 7342, charOffset: 6120, target: 'input', segmentId: 'c3', segmentLabel: 'BP3 (History)',
-      line: 212, column: 17, sectionLine: 9,
-      window: {
-        prev: [...head, '当前时间：2031-03-04 08:58', ...tail].join('\n'),
-        curr: [...head, '当前时间：2031-03-04 09:00', ...tail].join('\n'),
-      },
-    },
-    causes: [{ code: 'volatile_timestamp', confidence: 0.9, label: '时间戳漂移', detail: '每轮都把当前时间写进历史段。', fixHint: '把时间戳挪到 Tail 段' }],
-    verdict: {
-      tone: 'warn', hitRatio: 0.73, savedUsd: 0.0123, wastedUsd: 0.0042, deltaUsd: -0.0042,
-      text: manual ? '和更早一次相比，系统段之后全部重算' : '历史段第 9 行的时间戳变了，之后 2,658 B 全部重算',
-    },
-    rounds: [
-      { round: 1, cachedReadTokens: 7000, cacheWriteTokens: 2000, uncachedTokens: 1000, costUsd: 0.012 },
-      { round: 2, cachedReadTokens: 9000, cacheWriteTokens: 0, uncachedTokens: 500, costUsd: 0.004 },
-    ],
-  }
-}
-
-async function mockTrace(page: Page, log: { replay: number; xray: string[]; all: string[] }) {
-  await mockApi(page, (p, route, url) => {
-    log.all.push(p + url.search)
-    if (p === `/v1/workspace/usage/calls/${USAGE_ID}`) return route.fulfill({ json: usageCall })
-    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/trace`) {
-      return route.fulfill({ json: { call: usageCall, invocation: null, chain: [], planGroups: [], turn: null, run: null, actions: [] } })
-    }
-    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/replay`) {
-      log.replay++
-      return route.fulfill({ json: replayBundle() })
-    }
-    if (p === `/v1/workspace/model-calls/${CALL_ID}/payload`) return route.fulfill({ json: payload })
-    if (p === `/v1/workspace/model-calls/${CALL_ID}/cache-xray`) {
-      log.xray.push(url.search)
-      return route.fulfill({ json: cacheReport(url.searchParams.get('compareTo')) })
-    }
-    return undefined
-  })
 }
 
 // ---------- Privacy blur ----------
@@ -424,7 +240,7 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
 
   const tabs = page.getByRole('tablist', { name: '解剖详情页签' })
-  for (const name of ['组装', '依据', '输入输出', '完整 JSON', '回放', '缓存 X 光']) await expect(tabs.getByRole('tab', { name: new RegExp(name) })).toBeVisible()
+  await expect(tabs.getByRole('tab')).toHaveText([/^组装\s*\d*$/, /^依据\s*\d*$/, '输入输出', '完整 JSON', '回放'])
   await expect(tabs.getByRole('tab', { name: /回放/ })).toHaveAttribute('aria-selected', 'true')
 
   const stage = page.getByRole('region', { name: /慢动作回放/ })
@@ -432,23 +248,36 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   await expect(page.getByText('回放：下周安排')).toBeVisible()
   await expect(scrub).toHaveAttribute('aria-valuetext', /装配 · 第 5\/5 段/)
   await expect(page.locator('.rp-canvas')).toHaveAttribute('data-orientation', 'horizontal')
+  await expect(page.locator('.rp-chapter')).toHaveCount(5)
 
   const canvasBox = (await page.locator('.rp-svg').boundingBox())!
   expect(canvasBox.height).toBeGreaterThanOrEqual(360)
   expect(canvasBox.height).toBeLessThanOrEqual(520)
-  await expect(page.locator('[data-node-id="q"] .rp-card')).toHaveAttribute('rx', '10')
+  await expect(page.locator('[data-node-id="q"] circle.rp-star')).toBeVisible()
+  await expect(page.locator('.rp-orbits circle').first()).toBeVisible()
+  await expect(page.locator('[data-edge-id="x1"] .rp-edge-line')).toHaveAttribute('d', / Q /)
+  await expect(page.getByRole('button', { name: '节点：BP1 系统与工具' })).toBeVisible()
 
   // Privacy shield burst: the vault edge stops early in red, and the raw vault label never renders.
   const vaultEdge = page.getByRole('img', { name: /保险箱拦截/ })
   await expect(vaultEdge).toHaveAttribute('data-blocked', 'vault')
   await expect(vaultEdge.locator('.rp-shield')).toHaveCount(1)
   await expect(page.locator('.rp-svg')).not.toContainText(SECRET_LABEL)
-  // system_self lane: violet band and an amber perpendicular stop barrier.
+  // system_self lane: violet orbit and a perpendicular stop barrier.
   await expect(page.locator('.rp-self-band')).toContainText('system_self')
   const selfEdge = page.getByRole('img', { name: /自我泳道终止/ })
   await expect(selfEdge).toHaveAttribute('data-blocked', 'self_terminal')
   await expect(selfEdge.locator('.rp-barrier line')).toHaveCount(2)
+  await page.getByRole('button', { name: /self_notes/ }).click()
   await expect(page.getByRole('list', { name: '自我泳道笔记' })).toContainText('自我泳道笔记不进入回答')
+
+  const vault = page.getByRole('button', { name: '节点：保险箱条目' })
+  await expect(vault.locator('title')).toHaveText('保险箱条目')
+  expect(await page.locator('.rp-svg').evaluate((svg) => svg.outerHTML)).not.toContain(SECRET_LABEL)
+  await vault.click()
+  await expect(page.locator('.rp-inspector-title')).toHaveText(SECRET_LABEL)
+  await expect(page.locator('.rp-svg')).not.toContainText(SECRET_LABEL)
+  await page.keyboard.press('Escape')
 
   // Step back and forward through events.
   await page.getByRole('button', { name: '上一步' }).click()
@@ -469,9 +298,13 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   await expect(page.getByRole('button', { name: '播放' })).toBeVisible()
 
   // Chapters and keyboard.
-  await page.getByRole('list', { name: '回放章节' }).getByRole('button', { name: /守门/ }).click()
+  await page.getByRole('list', { name: '回放章节' }).getByRole('button', { name: /隐私检查/ }).click()
   await expect(scrub).toHaveAttribute('aria-valuetext', /守门 · 第 3\/5 段/)
   await stage.focus()
+  await page.keyboard.press('3')
+  await expect(page.getByRole('button', { name: '2x' })).toHaveAttribute('aria-pressed', 'true')
+  await page.keyboard.press('2')
+  await expect(page.getByRole('button', { name: '1x' })).toHaveAttribute('aria-pressed', 'true')
   await page.keyboard.press('1')
   await expect(page.getByRole('button', { name: '0.5x' })).toHaveAttribute('aria-pressed', 'true')
   await page.keyboard.press('ArrowRight')
@@ -482,7 +315,7 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   await expect(page.getByRole('button', { name: '暂停' })).toBeVisible()
   await page.keyboard.press('Space')
   await expect(page.getByRole('button', { name: '播放' })).toBeVisible()
-  await page.getByRole('list', { name: '回放章节' }).getByRole('button', { name: /装配/ }).click()
+  await page.getByRole('list', { name: '回放章节' }).getByRole('button', { name: /提示词组装/ }).click()
 
   // Inspector drawer; Esc closes it without leaving the workbench.
   await page.getByRole('button', { name: '节点：组会' }).click()
@@ -494,6 +327,8 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   await expect(page).toHaveURL(new RegExp(`/observe/trace/${USAGE_ID}`))
 
   // JEV sieve: verdict badges, dropped tray.
+  await page.mouse.move(0, 0)
+  await expect(page.locator('[data-node-id="d1"]')).toHaveCSS('opacity', '0.22')
   await expect(page.locator('[data-node-id="e2"] .rp-badge')).toHaveText('翻原文')
   await expect(page.locator('[data-node-id="e1"] .rp-badge')).toHaveText('保留')
   await page.getByRole('button', { name: '已筛掉 1 条' }).click()
@@ -537,17 +372,112 @@ test('replay tab plays, steps, changes speed, shows privacy and self-lane stops,
   expect(errors).toEqual([])
 })
 
+test('replay star map zooms, pans, resets, spotlights neighbors and exits fullscreen one layer at a time', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  const camera = page.locator('.rp-camera')
+  const tools = page.getByRole('group', { name: '星图缩放与全屏控制' })
+  await expect(tools).toContainText('100%')
+  const initial = await camera.getAttribute('transform')
+  await tools.getByRole('button', { name: '放大' }).click()
+  await expect(tools).toContainText('120%')
+  await tools.getByRole('button', { name: '缩小' }).click()
+  await expect(tools).toContainText('100%')
+  const svg = page.locator('.rp-svg')
+  await svg.scrollIntoViewIfNeeded()
+  const box = (await svg.boundingBox())!
+  await page.mouse.move(box.x + 12, box.y + 12)
+  await page.mouse.wheel(0, -90)
+  await expect(tools).toContainText('113%')
+  const zoomed = await camera.getAttribute('transform')
+  await page.mouse.down()
+  await page.mouse.move(box.x + 60, box.y + 46, { steps: 5 })
+  await page.mouse.up()
+  await expect(camera).not.toHaveAttribute('transform', zoomed!)
+  await tools.getByRole('button', { name: '适应画布' }).click()
+  await expect(camera).toHaveAttribute('transform', initial!)
+  await tools.getByRole('button', { name: '全屏' }).click()
+  await expect(page.locator('.rp-stage')).toHaveCSS('position', 'fixed')
+  const entity = page.getByRole('button', { name: '节点：组会' })
+  await entity.hover()
+  await expect(page.locator('[data-node-id="e2"]')).toHaveCSS('opacity', '0.16')
+  await expect(page.locator('[data-node-id="q"]')).toHaveCSS('opacity', '1')
+  await entity.click()
+  await page.locator('.rp-links').getByRole('button', { name: /隐私守门/ }).click()
+  await expect(page.locator('.rp-inspector-title')).toHaveText('隐私守门')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('.rp-inspector')).toHaveCount(0)
+  await expect(tools.getByRole('button', { name: '退出全屏' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(tools.getByRole('button', { name: '全屏' })).toBeVisible()
+  await expect(page).toHaveURL(new RegExp(`/observe/trace/${USAGE_ID}`))
+})
+
+test('dense replay opens overflow stars without exposing a vault label in the tray', async ({ page }) => {
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  const bundle = replayBundle()
+  const extras = Array.from({ length: 36 }, (_, i) => ({
+    id: 'extra' + i, stage: 'expand', atMs: 1100, label: i ? '条目' + i : SECRET_LABEL, drawer: i ? 'public' : 'vault',
+  }))
+  await page.route('**/usage/calls/*/replay', (route) => route.fulfill({ json: {
+    ...bundle, nodes: [...bundle.nodes, ...extras, { ...extras[0], id: 'hidden', label: SECRET_LABEL }],
+  } }))
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  await page.getByRole('button', { name: /记忆展开 .*31 更多/ }).click()
+  const tray = page.locator('.rp-overflow')
+  await expect(tray).not.toContainText(SECRET_LABEL)
+  await tray.getByRole('button', { name: '保险箱条目' }).click()
+  await expect(page.locator('.rp-inspector-title')).toHaveText(SECRET_LABEL)
+})
+
 // ---------- Observe v4: Cache X-ray ----------
 
-test('cache X-ray tab shows verdict, dual-track ruler fracture, exact diff, waterfall and switches baseline', async ({ page, context }) => {
+test('legacy cache links open prompt assembly and focus its cache report', async ({ page }) => {
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=cache`)
+  const section = page.getByRole('region', { name: '缓存 X 光' })
+  await expect(page.getByRole('tab', { name: /组装/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(section).toBeFocused()
+  await expect(page.locator('.obs-rounds')).toHaveCount(0)
+  await expect(section.getByRole('meter')).toBeInViewport()
+  await expect(page.getByRole('list', { name: 'Prompt 组装分层' })).toBeVisible()
+  await page.setViewportSize({ width: 390, height: 844 })
+  await expect(page.getByRole('tab', { name: /组装/ })).toHaveAttribute('aria-selected', 'true')
+})
+
+test('the replay fracture opens the cache section of prompt assembly on mobile', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const log = { replay: 0, xray: [] as string[], all: [] as string[] }
+  await mockTrace(page, log)
+  await page.route('**/usage/calls/*/replay', (route) => route.fulfill({
+    json: { ...replayBundle(), cacheXRay: cacheReport(null) },
+  }))
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  const ruler = page.getByRole('region', { name: '回放装配标尺' })
+  const fracture = ruler.getByRole('button', { name: /缓存断点：第 7342 字节/ })
+  await expect(fracture).toBeVisible()
+  expect(log.xray).toHaveLength(0)
+  await fracture.click()
+  await expect(page.getByRole('tab', { name: /组装/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: '缓存 X 光' })).toBeFocused()
+  await expect(page.getByRole('region', { name: '缓存诊断结论' })).toBeInViewport()
+  await expect(page.getByRole('region', { name: '首个分叉位置差异' })).toBeVisible()
+  await noSidewaysScroll(page, 'replay fracture jump')
+})
+
+test('prompt assembly shows verdict, dual-track ruler fracture, exact diff, waterfall and switches baseline', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const log = { replay: 0, xray: [] as string[], all: [] as string[] }
   await mockTrace(page, log)
-  await page.goto(`/observe/trace/${USAGE_ID}?tab=cache`)
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  await page.getByRole('tab', { name: /组装/ }).click()
 
   const banner = page.getByRole('region', { name: '缓存诊断结论' })
   await expect(banner).toContainText('历史段第 9 行的时间戳变了')
   await expect(banner).toContainText('73%')
+  await expect(banner.getByRole('meter')).toHaveAttribute('aria-valuenow', '73')
+  await expect(banner.locator('.cx-gauge-value')).toHaveAttribute('stroke-dasharray', '73 100')
   await expect(banner).toContainText('$0.0123')
   await expect(banner).toContainText('$0.0042')
   await banner.getByRole('button', { name: /时间戳漂移/ }).click()
@@ -566,6 +496,11 @@ test('cache X-ray tab shows verdict, dual-track ruler fracture, exact diff, wate
   const bar = (await track.boundingBox())!
   const marker = (await ruler.locator('.cx-fracture-line').boundingBox())!
   expect(Math.abs(marker.x + marker.width / 2 - (bar.x + bar.width * 0.7342))).toBeLessThan(1)
+  const oldBar = (await ruler.getByRole('img', { name: /^上一次/ }).boundingBox())!
+  expect(marker.y).toBeLessThanOrEqual(oldBar.y)
+  expect(marker.y + marker.height).toBeGreaterThanOrEqual(bar.y + bar.height)
+  await expect(ruler.locator('.cx-axis')).toContainText('10,000 B')
+  await expect(ruler.locator('.cx-legend-seg').first()).toContainText('40.0%')
   await fracture.click()
   const diff = page.getByRole('region', { name: '首个分叉位置差异' })
   await expect(diff).toBeFocused()
@@ -592,11 +527,26 @@ test('cache X-ray tab shows verdict, dual-track ruler fracture, exact diff, wate
   const waterfall = page.getByRole('region', { name: '逐轮缓存瀑布' })
   await expect(waterfall.locator('tbody tr')).toHaveCount(2)
   await expect(waterfall).toContainText('$0.0120')
+  await expect(waterfall.locator('tbody tr').first()).toContainText('70%')
+  const widths = await waterfall.locator('.cx-wf-bar').first().evaluate((el) =>
+    [...el.children].map((part) => Math.round(part.getBoundingClientRect().width * 100 / el.getBoundingClientRect().width)))
+  expect(widths).toEqual([70, 20, 10])
+
+  const layers = page.getByRole('list', { name: 'Prompt 组装分层' })
+  const search = page.getByRole('searchbox', { name: '在 Prompt 组装层中搜索' })
+  await expect(layers).toBeVisible()
+  const waterfallBox = (await waterfall.boundingBox())!
+  expect((await search.boundingBox())!.y).toBeGreaterThan(waterfallBox.y + waterfallBox.height)
+  await search.fill('下周')
+  await expect(layers).toContainText('命中 1')
+  await page.getByRole('button', { name: '按花费' }).click()
+  await expect(page.getByRole('button', { name: '按花费' })).toHaveAttribute('aria-pressed', 'true')
 
   const picker = page.getByRole('group', { name: '对比基线' })
   await expect(picker.getByRole('button', { name: '自动：上一轮' })).toHaveAttribute('aria-pressed', 'true')
   await picker.getByLabel('选择对比基线调用').selectOption(OLD_CALL)
   await expect(banner).toContainText('和更早一次相比')
+  await expect(search).toHaveValue('下周')
   expect(log.xray).toContain(`?compareTo=${encodeURIComponent(OLD_CALL)}`)
   await expect(picker.getByRole('button', { name: /自动/ })).toHaveAttribute('aria-pressed', 'false')
   await picker.getByRole('button', { name: /自动/ }).click()
@@ -615,8 +565,12 @@ test('Observe v4 tabs degrade quietly when the server has no replay or cache X-r
   await expect(page.getByText('这次调用还没有回放数据')).toBeVisible()
   await expect(page.getByRole('button', { name: '加载离线 JSON' })).toBeEnabled()
   await expect(page.getByRole('alert')).toHaveCount(0)
-  await page.getByRole('tablist', { name: '解剖详情页签' }).getByRole('tab', { name: /缓存 X 光/ }).click()
+  await page.getByRole('tablist', { name: '解剖详情页签' }).getByRole('tab', { name: /组装/ }).click()
   await expect(page.getByText('这次调用暂时没有缓存 X 光数据')).toBeVisible()
+  const section = page.getByRole('region', { name: '缓存 X 光' })
+  expect((await section.boundingBox())!.height).toBeLessThan(40)
+  await expect(page.getByRole('searchbox', { name: '在 Prompt 组装层中搜索' })).toBeInViewport()
+  await expect(page.getByRole('list', { name: 'Prompt 组装分层' })).toBeVisible()
   await expect(page.getByRole('alert')).toHaveCount(0)
 })
 
@@ -646,6 +600,7 @@ test('390x844 mobile has no sideways scroll across replay, cache X-ray, privacy 
 
   await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
   const mobileTabs = page.getByRole('tablist', { name: '解剖视图切换' })
+  await expect(mobileTabs.getByRole('tab')).toHaveText(['经过', /^组装(?: \(\d+\))?$/, '依据', '原文', '回放'])
   await expect(mobileTabs.getByRole('tab', { name: '回放' })).toHaveAttribute('aria-selected', 'true')
   await expect(page.locator('.rp-canvas')).toHaveAttribute('data-orientation', 'vertical')
   await expect(page.getByRole('img', { name: /保险箱拦截/ })).toBeVisible()
@@ -654,11 +609,12 @@ test('390x844 mobile has no sideways scroll across replay, cache X-ray, privacy 
   await expect(page.getByRole('complementary', { name: '节点详情' })).toBeVisible()
   await noSidewaysScroll(page, 'replay inspector')
 
-  await mobileTabs.getByRole('tab', { name: '缓存 X 光' }).click()
+  await mobileTabs.getByRole('tab', { name: /组装/ }).click()
   await expect(page.getByRole('region', { name: '缓存诊断结论' })).toBeVisible()
   await expect(page.getByRole('region', { name: '首个分叉位置差异' })).toBeVisible()
   await expect(page.getByRole('region', { name: '逐轮缓存瀑布' }).locator('thead')).toBeHidden()
-  await noSidewaysScroll(page, 'cache X-ray tab')
+  await expect(page.getByRole('list', { name: 'Prompt 组装分层' })).toBeVisible()
+  await noSidewaysScroll(page, 'prompt assembly with cache X-ray')
 
   await page.goto('/library')
   await expect(page.getByRole('group', { name: '隐私抽屉' })).toBeVisible()
@@ -812,7 +768,7 @@ test('Go wire payloads for Observe v4 replay/cache-xray and 3072 embedding shado
 
   await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
   await expect(page.getByRole('img', { name: /保险箱拦截/ })).toBeVisible()
-  await page.getByRole('tablist', { name: '解剖详情页签' }).getByRole('tab', { name: /缓存 X 光/ }).click()
+  await page.getByRole('tablist', { name: '解剖详情页签' }).getByRole('tab', { name: /组装/ }).click()
   await expect(page.getByRole('region', { name: '缓存诊断结论' })).toContainText('静态段前 5,800 B 命中')
   await expect(page.getByRole('region', { name: '首个分叉位置差异' })).toContainText('时间：09:00')
 
@@ -824,4 +780,78 @@ test('Go wire payloads for Observe v4 replay/cache-xray and 3072 embedding shado
   await card.getByRole('button', { name: '回退旧向量' }).click()
   await expect(card).toContainText('legacy 1536')
   expect(cutovers).toEqual(['halfvec3072', 'legacy'])
+})
+
+test('round stars link to the exact appended messages in searchable prompt assembly', async ({ page, context }) => {
+  const errors: string[] = []
+  page.on('pageerror', (e) => errors.push(e.message))
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  const trace = roundPayload()
+  await page.route('**/usage/calls/*/replay', (route) => route.fulfill({ json: roundReplay() }))
+  await page.route('**/model-calls/*/payload', (route) => route.fulfill({ json: { ...payload, ...trace } }))
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  await expect(page.locator('.rp-chapter')).toHaveCount(6)
+  const boxes = await page.locator('.rp-node, .rp-more').evaluateAll((stars) => stars.map((n) => n.getBoundingClientRect().toJSON()))
+  for (const [i, a] of boxes.entries()) {
+    expect(boxes.slice(i + 1).some((b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top)).toBe(false)
+  }
+  await expect(page.locator('.rp-chapter').last()).toContainText('多轮查证')
+  await expect(page.locator('.rp-core')).toHaveText(['R1', 'R2', 'R3'])
+  await expect(page.locator('.rp-satellite')).toHaveCount(2)
+  await expect(page.locator('[data-via="append"]')).toHaveCount(2)
+  await expect(page.locator('.rp-svg')).not.toContainText('唯一回传标记')
+  await expect(page.locator('[data-node-id="round-2"]')).toContainText('BP+')
+  const inspector = page.locator('.rp-inspector')
+  await page.locator('[data-node-id="tool-2-1"]').click()
+  await expect(inspector).toContainText('执行失败')
+  await expect(inspector).toContainText('480 B')
+  await expect(inspector).toContainText('42 ms')
+  await inspector.getByRole('button', { name: '关闭节点详情' }).click()
+  await page.locator('[data-node-id="round-2"]').click()
+  await expect(inspector).toContainText('2000 tok')
+  await expect(inspector).toContainText('80%')
+  await expect(inspector).toContainText('1600 / 100 tok')
+  await inspector.getByRole('button', { name: /在「组装」中查看第 2 轮/ }).click()
+
+  await expect(page.getByRole('tab', { name: /组装/ })).toHaveAttribute('aria-selected', 'true')
+  await expect(page.getByRole('region', { name: '缓存诊断结论' })).toBeVisible()
+  const timeline = page.getByRole('region', { name: '多轮过程与每轮组装' })
+  await expect(timeline.locator('.obs-round-card > summary strong')).toHaveText(['第 1 轮', '第 2 轮', '第 3 轮'])
+  const second = timeline.locator('#obs-round-2')
+  await expect(second.locator(':scope > summary')).toBeInViewport()
+  await expect(second).toHaveJSProperty('open', true)
+  await expect(second).toContainText('移动缓存断点 ✓')
+  const appendix = second.locator('.obs-round-append')
+  await expect(appendix).toContainText('本轮末尾追加（来自第 1 轮）')
+  await expect(appendix).toContainText('先查已有记录')
+  const call = trace.requestMeta.roundTranscripts![0].toolCalls[0]
+  await expect(appendix.locator('pre')).toHaveText(['先查已有记录', call.arguments, call.output])
+  await expect(appendix).toContainText('已截断')
+  await appendix.getByRole('button', { name: /role: tool/ }).click()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(call.output)
+  await expect(second).toContainText('示例读取错误')
+  await expect(page.getByRole('list', { name: 'Prompt 组装分层' })).toBeVisible()
+  await page.getByRole('searchbox', { name: '在 Prompt 组装层中搜索' }).fill('唯一回传标记')
+  await expect(page.locator('.obs-prompt-toolbar .obs-search-hits')).toHaveText('1 处')
+  await expect(second.locator('mark')).toHaveText('唯一回传标记')
+  await page.setViewportSize({ width: 390, height: 844 })
+  await noSidewaysScroll(page, 'round messages and tool output')
+  expect(await second.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true)
+  await page.getByRole('button', { name: '清空搜索' }).click()
+  await timeline.getByRole('button', { name: /对话历史/ }).click()
+  await expect(page.locator('.obs-acc-card.open').filter({ hasText: '约定时间' })).toBeInViewport()
+  expect(errors).toEqual([])
+})
+
+test('legacy rounds show recorded usage and summaries without invented tool messages', async ({ page }) => {
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  await page.route('**/model-calls/*/payload', (route) => route.fulfill({ json: { ...payload, ...roundPayload(true) } }))
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=prompt`)
+  await expect(page.locator('.obs-round-card')).toHaveCount(3)
+  await expect(page.locator('#obs-round-1')).toContainText('找到两条记录')
+  await page.locator('#obs-round-2 > summary').click()
+  await expect(page.locator('#obs-round-2')).toContainText('未保存上一轮的追加原文')
+  await expect(page.locator('#obs-round-2')).toContainText('命中率 80%')
+  await expect(page.locator('.obs-round-append')).toHaveCount(0)
 })

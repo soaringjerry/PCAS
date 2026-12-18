@@ -125,6 +125,12 @@ An unavailable estimate is null.
 
 The offline bundle uses `coyume.replay/v1`. It includes the comparison when a call record exists.
 Playback orders the request, retrieval, privacy checks, evidence selection and prompt assembly on a logical timeline.
+Calls with multiple model rounds or a tool call outside the diary add a sixth chapter.
+Each tool result links to the next round when available.
+The optional `rounds` array contains usage, timing, cache flags and tool statistics.
+It excludes messages, arguments, results, error details and diary reads.
+The owner's assembly view reads captured messages from the separate call payload.
+Older payloads can provide round usage and tool summaries without message text.
 Chapter times use recorded execution and review durations where available. Missing durations use a five-second playback scale.
 The graph shows up to 50 nodes. Retrieval shows up to ten references, prioritizing named entities and reviewed evidence.
 Coverage reports omitted nodes and missing evidence. The review stage shows a direct path when the call skipped evidence selection.

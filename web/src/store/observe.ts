@@ -564,6 +564,7 @@ export function useModelCallCacheXRay(callId: string | null, compareTo?: string 
     : null
   const raw = useOptionalRead<unknown>(path)
   const data = useMemo(() => (raw.data === null ? null : normalizeCacheXRay(raw.data)), [raw.data])
+  if (raw.phase === 'ready' && raw.data === null) return { ...raw, data: null, notFound: true }
   const malformed = raw.phase === 'ready' && data === null
   return {
     ...raw,

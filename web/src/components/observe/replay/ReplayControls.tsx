@@ -1,10 +1,11 @@
+import type { ReactNode } from 'react'
 import { ChevronLeft, ChevronRight, Pause, Play } from 'lucide-react'
 import { formatReplayMs, type ReplayFrame } from './replayFrame'
 import { REPLAY_SPEEDS, type ReplayClock } from './useReplayClock'
-import type { ReplayStage } from './types'
+import { STAGE_LABEL, type ReplayStage } from './types'
 
 /** Play/Pause, step, 0.5x/1x/2x and a chaptered range scrubber with spoken position. */
-export function ReplayControls({ clock, frame, stages }: { clock: ReplayClock; frame: ReplayFrame; stages: ReplayStage[] }) {
+export function ReplayControls({ clock, frame, stages, children }: { children: ReactNode; clock: ReplayClock; frame: ReplayFrame; stages: ReplayStage[] }) {
   const stage = stages[frame.stageIndex]
   const valueText = `${stage?.label ?? ''} · 第 ${frame.stageIndex + 1}/${stages.length} 段 · ${formatReplayMs(frame.cursorMs)} / ${formatReplayMs(frame.durationMs)}`
   const dur = frame.durationMs
@@ -27,9 +28,6 @@ export function ReplayControls({ clock, frame, stages }: { clock: ReplayClock; f
             </button>
           ))}
         </div>
-        <span className="rp-time obs-mono" aria-hidden="true">
-          {formatReplayMs(frame.cursorMs)} / {formatReplayMs(dur)}
-        </span>
       </div>
       <div className="rp-scrub">
         <input
@@ -59,11 +57,17 @@ export function ReplayControls({ clock, frame, stages }: { clock: ReplayClock; f
               onClick={() => clock.jumpStage(s.key)}
             >
               <span className="rp-chapter-no">{i + 1}</span>
-              {s.label}
+              {STAGE_LABEL[s.key]}
             </button>
           </li>
         ))}
       </ol>
+      <div className="rp-meta">
+        <span className="rp-time obs-mono" aria-hidden="true">
+          {formatReplayMs(frame.cursorMs)} / {formatReplayMs(dur)}
+        </span>
+        {children}
+      </div>
     </div>
   )
 }

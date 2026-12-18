@@ -1,3 +1,4 @@
+import { cacheBands, segmentsFromSizes } from '../cache/types'
 import { REPLAY_STAGES, type JevVerdict, type ObserveReplayBundle, type ReplayEdge, type ReplayEvent, type ReplaySelfNote, type ReplayStage, type ReplayStageKey } from './types'
 
 /** Time-sorted indexes of one bundle, computed once and reused for every frame. */
@@ -132,4 +133,29 @@ export function deriveFrame(bundle: ObserveReplayBundle, cursorMs: number): Repl
 
 export function formatReplayMs(ms: number): string {
   return `${(ms / 1000).toFixed(ms < 10000 ? 2 : 1)}s`
+}
+
+/** Older recordings represent the assembled prompt with a single node.
+ * Expose its measured parts for inspection without changing the exported graph. */
+export function withAssemblyBands(bundle: ObserveReplayBundle): ObserveReplayBundle {
+  const assembly = bundle.nodes.filter((n) => n.stage === 'assemble')
+  const prompt = assembly[0]
+  if (assembly.length !== 1 || prompt.kind !== 'prompt' || prompt.lane !== 'main' || prompt.drawer === 'vault') return bundle
+  const segments = bundle.assembly?.segments.length
+    ? segmentsFromSizes(bundle.assembly.segments)
+    : bundle.cacheXRay?.segments.current ?? []
+  const bands = cacheBands(segments)
+  if (!bands.length) return bundle
+  const nodes = [...bundle.nodes]
+  const edges = [...bundle.edges]
+  for (const band of bands) {
+    const id = `${prompt.id}/${band.bp}/${band.startByte}`
+    if (nodes.some((n) => n.id === id) || edges.some((e) => e.id === id)) continue
+    nodes.push({
+      id, kind: 'segment', label: band.label, stage: 'assemble', lane: 'main',
+      atMs: prompt.atMs, attrs: { bytes: band.endByte - band.startByte },
+    })
+    edges.push({ id, from: prompt.id, to: id, kind: 'assemble', stage: 'assemble', atMs: prompt.atMs })
+  }
+  return { ...bundle, nodes, edges }
 }

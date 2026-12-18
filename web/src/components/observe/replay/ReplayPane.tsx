@@ -1,4 +1,4 @@
-import { useMemo, useState, type KeyboardEvent } from 'react'
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Download, FileJson, Film, RotateCw, Undo2 } from 'lucide-react'
 import { useUsageCallReplay } from '../../../store/observe'
 import { useToast } from '../../../store/toast'
@@ -10,8 +10,8 @@ import { downloadReplayJSON } from './exportReplay'
 import { ReplayCanvas } from './ReplayCanvas'
 import { ReplayControls } from './ReplayControls'
 import { ReplayInspector } from './ReplayInspector'
-import { deriveFrame, prepareReplay } from './replayFrame'
-import { parseReplayBundle, type ObserveReplayBundle, type ReplayStage } from './types'
+import { deriveFrame, prepareReplay, withAssemblyBands } from './replayFrame'
+import { canvasLabel, parseReplayBundle, STAGE_LABEL, type ObserveReplayBundle, type ReplayStage } from './types'
 import { useReplayClock } from './useReplayClock'
 
 const NO_STAGES: ReplayStage[] = []
@@ -83,26 +83,38 @@ function ImportModal({ onClose, onLoad }: { onClose: () => void; onLoad: (bundle
 
 /** Slow-motion local graph replay. Works online from the usage record or fully offline
  *  from any `coyume.replay/v1` file. */
-export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | null; onOpenCacheXRay?: () => void }) {
+export function ReplayPane({ usageId, onOpenCacheXRay, onOpenRoundInAssembly }: {
+  usageId: string | null
+  onOpenCacheXRay?: () => void
+  onOpenRoundInAssembly?: (round: number) => void
+}) {
   const toast = useToast()
   const [offline, setOffline] = useState<{ bundle: ObserveReplayBundle; name: string } | null>(null)
   const [importing, setImporting] = useState(false)
   const [picked, setPicked] = useState<{ bundleId: string; nodeId: string } | null>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [notesOpen, setNotesOpen] = useState(false)
   const [trayOpen, setTrayOpen] = useState(false)
   const remote = useUsageCallReplay(offline ? null : usageId)
   const parsed = useMemo(() => (remote.phase === 'ready' ? parseReplayBundle(remote.data) : null), [remote.data, remote.phase])
-  const bundle = offline?.bundle ?? (parsed?.ok ? parsed.bundle : null)
+  const source = offline?.bundle ?? (parsed?.ok ? parsed.bundle : null)
+  const bundle = useMemo(() => source && withAssemblyBands(source), [source])
   const prepared = bundle ? prepareReplay(bundle) : null
   const clock = useReplayClock(prepared?.durationMs ?? 0, prepared?.stops ?? NO_STOPS, bundle?.stages ?? NO_STAGES, bundle ? `${offline ? 'offline:' : ''}${bundle.id}` : 'none')
   const frame = bundle ? deriveFrame(bundle, clock.cursorMs) : null
   const selectedId = bundle && picked?.bundleId === bundle.id ? picked.nodeId : null
-  const selected = bundle && selectedId ? bundle.nodes.find((n) => n.id === selectedId) ?? null : null
+  const selected = bundle && selectedId && frame?.visibleNodes.has(selectedId) ? bundle.nodes.find((n) => n.id === selectedId) ?? null : null
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       if (selected) setPicked(null)
+      else if (fullscreen) setFullscreen(false)
+      else if (notesOpen) setNotesOpen(false)
+      else if (trayOpen) setTrayOpen(false)
       else if (clock.playing) clock.pause()
       else return
+      stageRef.current?.focus({ preventScroll: true })
       e.preventDefault()
       e.stopPropagation()
       return
@@ -118,6 +130,7 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
       <div className="rp-title">
         <Film size={16} aria-hidden="true" />
         <strong>{bundle?.summary.title || '慢动作回放'}</strong>
+        {bundle?.query.text && <span className="rp-query">{bundle.query.text}</span>}
         {bundle && !bundle.coverage.complete && <Tag tone="warning">数据不全</Tag>}
         {offline && <Tag tone="info">离线</Tag>}
       </div>
@@ -131,8 +144,8 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
           icon={<Download size={13} />}
           disabled={!bundle}
           onClick={() => {
-            if (!bundle) return
-            downloadReplayJSON(bundle)
+            if (!source) return
+            downloadReplayJSON(source)
             toast.show('已导出脱敏回放 JSON')
           }}
         >
@@ -146,6 +159,8 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
     <ImportModal
       onClose={() => setImporting(false)}
       onLoad={(b, name) => {
+        setNotesOpen(false)
+        setTrayOpen(false)
         setOffline({ bundle: b, name })
         setPicked(null)
         setImporting(false)
@@ -177,8 +192,14 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
 
   const assembleStart = bundle.stages.find((s) => s.key === 'assemble')?.startMs ?? Infinity
   const dropped = bundle.nodes.filter((n) => frame.jev.get(n.id) === 'dropped')
+  const select = (id: string) => {
+    clock.pause()
+    const target = bundle.nodes.find((n) => n.id === id)
+    if (target && target.atMs > frame.cursorMs) clock.seek(target.atMs)
+    setPicked({ bundleId: bundle.id, nodeId: id })
+  }
   const xr = bundle.cacheXRay
-  const current = bundle.assembly ? segmentsFromSizes(bundle.assembly.segments) : xr?.segments.current ?? []
+  const current = bundle.assembly?.segments.length ? segmentsFromSizes(bundle.assembly.segments) : xr?.segments.current ?? []
   const baseline = xr?.segments.baseline ?? []
   const prefix = xr?.commonPrefixBytes ?? bundle.assembly?.commonPrefixBytes ?? 0
   const fracture = baseline.length > 0 ? (xr?.divergence?.byteOffset ?? xr?.rawMismatchByte ?? null) : null
@@ -196,50 +217,62 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
           )}
         </div>
       )}
-      {bundle.query.text && <p className="rp-query">「{bundle.query.text}」</p>}
       <div
-        className="rp-stage"
+        ref={stageRef}
+        className={`rp-stage${fullscreen ? ' fullscreen' : ''}`}
         role="region"
         tabIndex={0}
         aria-label="慢动作回放（空格播放/暂停，←/→ 单步，1/2/3 切换速度，Esc 关闭详情）"
         onKeyDown={onKeyDown}
       >
-        <ReplayCanvas key={bundle.id} bundle={bundle} frame={frame} playing={clock.playing} speed={clock.speed} selectedId={selectedId} onSelect={(id) => setPicked({ bundleId: bundle.id, nodeId: id })} />
-        <ReplayControls clock={clock} frame={frame} stages={bundle.stages} />
-        <p className="rp-caption" aria-live="polite">
-          {frame.event ? frame.event.label : bundle.stages[frame.stageIndex]?.summary || ' '}
-        </p>
-        {selected && <ReplayInspector bundle={bundle} node={selected} verdict={frame.jev.get(selected.id)} onSelect={(id) => setPicked({ bundleId: bundle.id, nodeId: id })} onClose={() => setPicked(null)} />}
-      </div>
-      {frame.selfNotes.length > 0 && (
-        <ul className="rp-self-notes" aria-label="自我泳道笔记">
-          {frame.selfNotes.map((n) => (
-            <li key={n.id} className={n.terminal ? 'terminal' : undefined}>
-              {n.terminal && <span className="rp-stop-glyph" aria-label="终止于自我泳道">⊣</span>}
-              {n.text}
-            </li>
-          ))}
-        </ul>
-      )}
-      {dropped.length > 0 && (
-        <div className="rp-tray">
-          <button type="button" className="link-btn" aria-expanded={trayOpen} onClick={() => setTrayOpen((v) => !v)}>
-            {trayOpen ? '收起已筛掉的' : `已筛掉 ${dropped.length} 条`}
-          </button>
-          {trayOpen && (
-            <ul className="rp-tray-list">
-              {dropped.map((n) => (
-                <li key={n.id}>
-                  <button type="button" className="link-btn" onClick={() => setPicked({ bundleId: bundle.id, nodeId: n.id })}>{n.drawer === 'vault' ? '保险箱条目' : n.label}</button>
-                </li>
-              ))}
-            </ul>
+        <ReplayCanvas key={bundle.id} bundle={bundle} frame={frame} playing={clock.playing} speed={clock.speed}
+          selectedId={selected?.id ?? null} onSelect={select} fullscreen={fullscreen}
+          onFullscreen={() => {
+            setFullscreen(!fullscreen)
+            stageRef.current?.focus({ preventScroll: true })
+          }}>
+          {selected && <ReplayInspector key={selected.id} bundle={bundle} node={selected} verdict={frame.jev.get(selected.id)}
+            onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
+            onSelect={select} onClose={() => {
+              setPicked(null)
+              stageRef.current?.focus({ preventScroll: true })
+            }} />}
+        </ReplayCanvas>
+        <ReplayControls clock={clock} frame={frame} stages={bundle.stages}>
+          {dropped.length > 0 && (
+            <button type="button" className="rp-tray" aria-expanded={trayOpen} onClick={() => setTrayOpen(!trayOpen)}>
+              {trayOpen ? '收起已筛掉的' : `已筛掉 ${dropped.length} 条`}
+            </button>
           )}
-        </div>
-      )}
+          {frame.selfNotes.length > 0 && (
+            <button type="button" className="rp-notes-toggle" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>
+              ⊣ self_notes · {frame.selfNotes.length}
+            </button>
+          )}
+        </ReplayControls>
+        <p className="rp-caption" aria-live="polite">
+          {frame.event?.label || bundle.stages[frame.stageIndex]?.summary || STAGE_LABEL[frame.stage]}
+        </p>
+        {notesOpen && frame.selfNotes.length > 0 && (
+          <ul className="rp-self-notes" aria-label="自我泳道笔记">
+            {frame.selfNotes.map((n) => (
+              <li key={n.id}>{n.terminal && <span aria-label="终止于自我泳道">⊣ </span>}{n.text}</li>
+            ))}
+          </ul>
+        )}
+        {trayOpen && dropped.length > 0 && (
+          <ul className="rp-tray-list">
+            {dropped.map((n) => (
+              <li key={n.id}>
+                <button type="button" className="link-btn" onClick={() => select(n.id)}>{canvasLabel(n)}</button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
       {frame.cursorMs >= assembleStart && current.length > 0 && (
         <div className="rp-assembly">
-          <h4 className="cx-sub">第 5 段 · 提示词装配</h4>
+          <h4 className="cx-sub">第 5 段 · 提示词组装</h4>
           <PromptSegmentRuler current={current} baseline={baseline} commonPrefixBytes={prefix} fractureByte={fracture} onFracture={onOpenCacheXRay} label="回放装配标尺" />
         </div>
       )}

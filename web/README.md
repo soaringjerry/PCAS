@@ -63,9 +63,25 @@ The four privacy drawers show eligible models and scoped MCP keys. A model has o
 The vault allows only local or intranet models. The three retention presets preserve existing group exceptions.
 In the library, pinning prevents decay. 翻篇别再提 clears the memory's AI readers. Undo restores the previous list.
 
-Replay shows up to eight cards per stage. Open the overflow list to inspect additional nodes.
-Cache X-ray groups prompt segments into four bands and places the first difference on a shared byte scale.
-Older reports can restart input offsets after the system segment.
+Replay groups extra retrieval stars after the first ten and keeps assistant notes on a separate arc.
+The sixth chapter links model rounds and tool calls when the call has multiple rounds or uses tools outside the diary.
+Select a round or tool star in an online replay to open that round in 组装.
+Select a star to inspect its details. Open the overflow list for additional records.
+Drag to pan, use the wheel to zoom, or select 适应画布 to reset the view.
+Press Escape to close the inspector or exit full screen.
+The map hides vault labels. The redacted export omits private and vault labels and the cache report.
+The file can still contain the query. Keep it private.
+
+The 组装 tab shows Cache X-ray above the searchable prompt layers.
+For multi-round calls, the timeline shows what the model received and which tools it called.
+Search includes saved messages, arguments and tool results. Truncation indicators identify incomplete text.
+The replay breakpoint and older `?tab=cache` links focus this section.
+If the report is unavailable, a short note leaves the prompt layers accessible.
+
+Cache X-ray shows the reported hit rate, costs and token counts by round.
+The two prompt tracks use one byte scale, including for older reports that restart offsets after the system segment.
+Select the first difference to focus the character comparison.
+The common prefix shows matching bytes. Provider usage confirms cache hits.
 
 ## Companion settings
 

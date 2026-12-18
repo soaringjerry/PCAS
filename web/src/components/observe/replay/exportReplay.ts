@@ -1,13 +1,15 @@
-import type { ObserveReplayBundle, ReplayNode } from './types'
+import { replayRounds, roundAttrs, type ObserveReplayBundle, type ReplayNode } from './types'
 
 export const REDACTED = '〔已脱敏〕'
 
 const hidden = (n: ReplayNode) => n.drawer === 'private' || n.drawer === 'vault'
 
-/** Whitelist-only redacted copy: every field is copied by name, optional `attrs` are
- *  dropped, and labels of private / vault nodes are replaced. Nothing unknown passes. */
+/** Whitelist-only redacted copy: every field is copied by name, only numeric round metrics
+ *  survive, and labels of private / vault nodes are replaced. Nothing unknown passes. */
 export function redactReplay(b: ObserveReplayBundle): ObserveReplayBundle {
   const secret = new Set(b.nodes.filter(hidden).map((n) => n.id))
+  const protectedEdges = new Set(b.edges.filter((e) => e.blocked?.reason === 'vault' ||
+    e.blocked?.reason === 'private' || secret.has(e.from) || secret.has(e.to)).map((e) => e.id))
   return {
     schema: b.schema,
     id: b.id,
@@ -15,6 +17,7 @@ export function redactReplay(b: ObserveReplayBundle): ObserveReplayBundle {
     query: { text: b.query.text },
     summary: { title: b.summary.title, durationMs: b.summary.durationMs, model: b.summary.model, ...(b.summary.costUsd !== undefined ? { costUsd: b.summary.costUsd } : {}) },
     stages: b.stages.map((s) => ({ key: s.key, label: s.label, startMs: s.startMs, endMs: s.endMs, summary: s.summary })),
+    ...(b.rounds ? { rounds: replayRounds(b.rounds) } : {}),
     nodes: b.nodes.map((n) => ({
       id: n.id,
       kind: n.kind,
@@ -22,6 +25,7 @@ export function redactReplay(b: ObserveReplayBundle): ObserveReplayBundle {
       stage: n.stage,
       lane: n.lane,
       atMs: n.atMs,
+      ...(n.stage === 'rounds' && !hidden(n) ? { attrs: roundAttrs(n.attrs) } : {}),
       ...(n.drawer ? { drawer: n.drawer } : {}),
       ...(n.score !== undefined ? { score: n.score } : {}),
       ...(n.jev ? { jev: n.jev } : {}),
@@ -33,13 +37,14 @@ export function redactReplay(b: ObserveReplayBundle): ObserveReplayBundle {
       stage: e.stage,
       atMs: e.atMs,
       kind: e.kind,
-      ...(e.blocked ? { blocked: { reason: e.blocked.reason, label: e.blocked.label } } : {}),
+      ...(e.via ? { via: e.via } : {}),
+      ...(e.blocked ? { blocked: { reason: e.blocked.reason, label: protectedEdges.has(e.id) ? REDACTED : e.blocked.label } } : {}),
     })),
     events: b.events.map((e) => ({
       atMs: e.atMs,
       stage: e.stage,
       type: e.type,
-      label: (e.nodeId && secret.has(e.nodeId)) ? REDACTED : e.label,
+      label: (e.nodeId && secret.has(e.nodeId)) || (e.edgeId && protectedEdges.has(e.edgeId)) ? REDACTED : e.label,
       ...(e.nodeId ? { nodeId: e.nodeId } : {}),
       ...(e.edgeId ? { edgeId: e.edgeId } : {}),
     })),
@@ -50,7 +55,7 @@ export function redactReplay(b: ObserveReplayBundle): ObserveReplayBundle {
           commonPrefixBytes: b.assembly.commonPrefixBytes,
         }
       : null,
-    privacyBlocks: b.privacyBlocks.map((p) => ({ edgeId: p.edgeId, nodeId: p.nodeId, reason: p.reason, label: p.label })),
+    privacyBlocks: b.privacyBlocks.map((p) => ({ edgeId: p.edgeId, nodeId: p.nodeId, reason: p.reason, label: p.reason === 'self_terminal' ? p.label : REDACTED })),
     selfNotes: b.selfNotes.map((n) => ({ id: n.id, atMs: n.atMs, text: n.text, terminal: n.terminal })),
     jevDecisions: b.jevDecisions.map((d) => ({
       nodeId: d.nodeId,

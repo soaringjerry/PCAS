@@ -1,6 +1,6 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect, useRef } from 'react'
 import { Link } from 'react-router'
-import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Download, Film, Layers, RotateCcw, ScanLine } from 'lucide-react'
+import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Download, Film, Layers, RotateCcw } from 'lucide-react'
 import { SourceSheet } from '../SourceSheet'
 import { Button, Spinner, Tag } from '../ui'
 import { useTraceWorkbench, type WorkbenchTab, type MobilePane, type TraceWorkbenchProps } from './useTraceWorkbench'
@@ -17,9 +17,9 @@ const CacheXRayPane = lazy(() => import('./cache/CacheXRayPane'))
 
 /** Full-Screen Observation Trace Workbench (P4):
  *  - Left 272px Unified Call Tree = Timing Waterfall (click any hop/specialist/selfcheck to swap Prompt)
- *  - Right wide pane: 组装 (Minimap + 48px Accordion + honest ≈ + Cache Boundary + truncated alert + 200-line windowing)
+ *  - Right wide pane: 组装 (Cache X-ray + Minimap + 48px Accordion + honest ≈ + Cache Boundary + truncated alert + 200-line windowing)
  *    | 依据 (plain-language memory lead + refs + writeback undo + error guide)
- *    | 输入输出 | 完整 JSON */
+ *    | 输入输出 | 完整 JSON | 回放 */
 export function TraceWorkbench(props: TraceWorkbenchProps) {
   const {
     active, patchUI, story, siblings, siblingIndex, onStepSibling, onBack,
@@ -27,6 +27,14 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
     activeDiagnostic, headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
     tree, prompt, evidence, raw, json,
   } = useTraceWorkbench(props)
+
+  const cacheSection = useRef<HTMLElement>(null)
+  useEffect(() => {
+    const section = cacheSection.current
+    if (!active.focusCache || !section) return
+    section.focus({ preventScroll: true })
+    section.scrollIntoView({ block: 'start' })
+  }, [active.focusCache, active.key, tree.resolvedCallId])
 
   return (
     <section className="obs-trace-wb" aria-label="全屏执行与 Prompt 组装解剖台">
@@ -118,7 +126,6 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
         </section>
       )}
 
-      {/* Mobile 4-segment switcher: 经过 · 组装 · 依据 · 原文 */}
       <div className="obs-mobile-wb-tabs" role="tablist" aria-label="解剖视图切换">
         {(
           [
@@ -127,7 +134,6 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
             { key: 'evidence', label: '依据' },
             { key: 'raw', label: '原文' },
             { key: 'replay', label: '回放' },
-            { key: 'cache', label: '缓存 X 光' },
           ] as Array<{ key: MobilePane; label: string }>
         ).map((item) => (
           <button
@@ -153,7 +159,6 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
         <div className="obs-wb-left"><TraceCallTree {...tree} /></div>
 
         <div className="obs-wb-right">
-          {/* Desktop 4-Tab Underline Bar */}
           <div className="obs-wb-tabs obs-desktop-only" role="tablist" aria-label="解剖详情页签">
             {(
               [
@@ -162,7 +167,6 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
                 { key: 'raw', label: '输入输出' },
                 { key: 'json', label: '完整 JSON' },
                 { key: 'replay', label: '回放' },
-                { key: 'cache', label: '缓存 X 光' },
               ] as Array<{ key: WorkbenchTab; label: string; count?: number }>
             ).map((t) => (
               <button
@@ -175,7 +179,6 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
               >
                 {t.key === 'prompt' && <Layers size={14} />}
                 {t.key === 'replay' && <Film size={14} />}
-                {t.key === 'cache' && <ScanLine size={14} />}
                 <span>{t.label}</span>
                 {t.count !== undefined && <span className="obs-sub-count">{t.count}</span>}
               </button>
@@ -183,19 +186,28 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
           </div>
 
           <div className="obs-wb-content">
-            {effectiveTab === 'prompt' && <TracePromptPane {...prompt} />}
+            {effectiveTab === 'prompt' && (
+              <div className="obs-wb-pane stack">
+                {tree.resolvedCallId && (
+                  <section className="cx-section" ref={cacheSection} tabIndex={-1} aria-label="缓存 X 光">
+                    <Suspense fallback={<div className="row obs-meta-text" role="status"><Spinner /> 正在载入缓存诊断…</div>}>
+                      <CacheXRayPane callId={tree.resolvedCallId} embedded />
+                    </Suspense>
+                  </section>
+                )}
+                <TracePromptPane {...prompt} />
+              </div>
+            )}
             {effectiveTab === 'evidence' && <TraceEvidencePane {...evidence} />}
             {effectiveTab === 'raw' && <TraceRawPane {...raw} />}
             {effectiveTab === 'json' && <TraceJsonPane {...json} />}
-            {(effectiveTab === 'replay' || effectiveTab === 'cache') && (
+            {effectiveTab === 'replay' && (
               <Suspense fallback={<div className="obs-empty-callout" role="status"><Spinner /> 正在载入…</div>}>
-                {effectiveTab === 'replay' && (
-                  <ReplayPane
-                    usageId={tree.activeUsageId}
-                    onOpenCacheXRay={() => patchUI({ tab: 'cache', mobilePane: 'cache' })}
-                  />
-                )}
-                {effectiveTab === 'cache' && <CacheXRayPane callId={tree.resolvedCallId} />}
+                <ReplayPane
+                  usageId={tree.activeUsageId}
+                  onOpenRoundInAssembly={(round) => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusRound: round, query: '' })}
+                  onOpenCacheXRay={() => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusCache: true })}
+                />
               </Suspense>
             )}
           </div>

@@ -33,6 +33,12 @@ export interface CacheBreakpoint {
   hit: boolean
 }
 
+export interface CacheDiffLine {
+  no?: number
+  text: string
+  mark?: [number, number]
+}
+
 export interface CacheDivergence {
   byteOffset: number
   charOffset: number
@@ -42,7 +48,7 @@ export interface CacheDivergence {
   line: number
   column: number
   sectionLine: number
-  window: { prev: string; curr: string }
+  window: { prev: CacheDiffLine[]; curr: CacheDiffLine[] }
 }
 
 export interface CacheCause {
@@ -83,8 +89,8 @@ export interface CacheXRayReport {
   segments: { current: CacheSegment[]; baseline: CacheSegment[] }
   commonPrefixBytes: number
   rawMismatchByte: number | null
-  toolsEqual: boolean
-  instructionsEqual: boolean
+  toolsEqual: boolean | null
+  instructionsEqual: boolean | null
   breakpoints: CacheBreakpoint[]
   divergence: CacheDivergence | null
   causes: CacheCause[]
@@ -175,12 +181,19 @@ function tone(v: unknown): CacheVerdictTone {
   return s === 'warn' || s === 'bad' ? s : 'neutral'
 }
 
-function windowText(v: unknown): string {
-  if (typeof v === 'string') return v
-  if (Array.isArray(v)) {
-    return v.map((line) => str(obj(line).text)).join('\n')
-  }
-  return ''
+function windowLines(v: unknown): CacheDiffLine[] {
+  if (typeof v === 'string') return v.split('\n').map((text) => ({ text }))
+  return list(v).map((line) => {
+    const { n, text, mark } = obj(line)
+    const row: CacheDiffLine = { no: num(n) || undefined, text: str(text) }
+    if (Array.isArray(mark) && mark.length === 2) {
+      // The service marks Unicode code points. JS string slices use UTF-16.
+      const chars = Array.from(row.text)
+      const index = (pos: unknown) => chars.slice(0, Math.max(0, num(pos))).join('').length
+      row.mark = [index(mark[0]), index(mark[1])]
+    }
+    return row
+  })
 }
 
 function confidenceNum(v: unknown): number {
@@ -192,7 +205,7 @@ function confidenceNum(v: unknown): number {
   return 0
 }
 
-function normalizeBreakpoints(v: unknown): CacheBreakpoint[] {
+function normalizeBreakpoints(v: unknown, commonPrefix: number): CacheBreakpoint[] {
   if (Array.isArray(v)) {
     return v.map((b, i) => {
       const x = obj(b)
@@ -212,6 +225,7 @@ function normalizeBreakpoints(v: unknown): CacheBreakpoint[] {
     return emitted.map((b, i) => {
       const x = obj(b)
       const role = str(x.role || x.key || x.id).toLowerCase()
+      const byte = num(x.byte, num(x.offset, num(x.end)))
       const hit =
         typeof x.hit === 'boolean'
           ? x.hit
@@ -219,20 +233,20 @@ function normalizeBreakpoints(v: unknown): CacheBreakpoint[] {
             ? staticReusable
             : role === 'bp3' || role === 'history'
               ? historyReusable
-              : true
+              : byte > 0 && byte <= commonPrefix
       return {
         id: str(x.id) || str(x.key) || `bp-${i}`,
-        label: str(x.label) || str(x.key) || role.toUpperCase(),
-        byte: num(x.byte, num(x.offset, num(x.end))),
+        label: /^bp[123]$/.test(role) ? role.toUpperCase() : str(x.label) || str(x.key) || role.toUpperCase(),
+        byte,
         hit,
       }
     })
   }
   const out: CacheBreakpoint[] = []
   const staticOff = num(bpObj.staticOffset)
-  if (staticOff > 0) out.push({ id: 'bp2', label: 'BP2 (Static)', byte: staticOff, hit: staticReusable })
+  if (staticOff > 0) out.push({ id: 'bp2', label: 'BP2', byte: staticOff, hit: staticReusable })
   const historyOff = num(bpObj.historyOffset)
-  if (historyOff > 0) out.push({ id: 'bp3', label: 'BP3 (History)', byte: historyOff, hit: historyReusable })
+  if (historyOff > 0) out.push({ id: 'bp3', label: 'BP3', byte: historyOff, hit: historyReusable })
   return out
 }
 
@@ -251,6 +265,8 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
   const legacy = inputStart > 0 && current[inputStart].startByte < systemEnd
   const offset = legacy && (div.target === 'model_input' || div.target === 'input' || !r.divergence)
     ? systemEnd - current[inputStart].startByte : 0
+  const commonPrefixBytes = legacy && (div.target === 'instructions' || div.target === 'tools')
+      ? num(div.byteOffset) : Math.max(0, num(r.commonPrefixBytes)) + (r.baseline ? offset : 0)
   const mismatch = r.rawMismatchByte
   return {
     schema: 'pcas.cache-xray/v1',
@@ -260,12 +276,11 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
     baseline: callRef(r.baseline),
     candidates: list(r.candidates).map(callRef).filter((c): c is CacheCallRef => c !== null),
     segments: { current, baseline: segments(seg.baseline) },
-    commonPrefixBytes: legacy && (div.target === 'instructions' || div.target === 'tools')
-      ? num(div.byteOffset) : Math.max(0, num(r.commonPrefixBytes)) + (r.baseline ? offset : 0),
+    commonPrefixBytes,
     rawMismatchByte: typeof mismatch === 'number' && Number.isFinite(mismatch) ? mismatch + offset : null,
-    toolsEqual: r.toolsEqual !== false,
-    instructionsEqual: r.instructionsEqual !== false,
-    breakpoints: normalizeBreakpoints(r.breakpoints),
+    toolsEqual: typeof r.toolsEqual === 'boolean' ? r.toolsEqual : null,
+    instructionsEqual: typeof r.instructionsEqual === 'boolean' ? r.instructionsEqual : null,
+    breakpoints: normalizeBreakpoints(r.breakpoints, commonPrefixBytes),
     divergence:
       r.divergence && typeof r.divergence === 'object'
         ? {
@@ -277,7 +292,7 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
             line: num(div.line, 1),
             column: num(div.column, 1),
             sectionLine: num(div.sectionLine, 1),
-            window: { prev: windowText(win.prev), curr: windowText(win.curr) },
+            window: { prev: windowLines(win.prev), curr: windowLines(win.curr) },
           }
         : null,
     causes: list(r.causes).map((c) => {

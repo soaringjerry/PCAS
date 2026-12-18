@@ -104,6 +104,7 @@ type ObserveReplayBundle struct {
 		Redacted bool   `json:"redacted"`
 	} `json:"query"`
 	Summary  ReplaySummary     `json:"summary"`
+	Rounds   []ReplayRoundInfo `json:"rounds,omitempty"`
 	Stages   []ReplayStageInfo `json:"stages"`
 	Nodes    []ReplayNode      `json:"nodes"`
 	Edges    []ReplayEdge      `json:"edges"`
@@ -176,11 +177,10 @@ type replayPrivacyBlockInput struct {
 }
 
 type replayMetadata struct {
-	PrivacyBlocks []replayPrivacyBlockInput
-	ToolTraces    []struct {
-		Tool, Kind, Origin, MemoryOrigin string
-		Count, Round                     int
-	}
+	PrivacyBlocks    []replayPrivacyBlockInput
+	ToolTraces       []replayToolTrace
+	RoundUsages      []replayRoundInput
+	RoundTranscripts []replayRoundInput
 }
 
 var replayAlias = regexp.MustCompile(`^[MS][0-9]+$`)
@@ -224,6 +224,7 @@ func BuildReplayBundle(in ReplayInput) ObserveReplayBundle {
 	if invalidMeta {
 		b.gap("invalid_metadata")
 	}
+	b.Rounds, meta.ToolTraces = meta.replayRounds()
 	b.collectBarriers(meta, in.References)
 	b.Query.Text = in.Query
 	if b.Query.Text == "" && prompt.JEV != nil {
@@ -260,7 +261,7 @@ func BuildReplayBundle(in ReplayInput) ObserveReplayBundle {
 	in.References = slices.Clone(in.References)
 	b.review(prompt.JEV, in.References)
 	b.chapters(in.ExecutionTiming, prompt.JEV)
-	b.graph(in, len(meta.ToolTraces))
+	b.graph(in)
 	return b
 }
 
@@ -291,7 +292,7 @@ func (b *ObserveReplayBundle) collectBarriers(meta replayMetadata, refs []Replay
 		b.SelfNotes = append(b.SelfNotes, ReplaySelfNote{fmt.Sprintf("self-%d", len(b.SelfNotes)+1), "guard", round, kind, max(0, hits)})
 	}
 	for _, tr := range meta.ToolTraces {
-		if tr.Tool == "self_read_diary" || tr.Origin == selfmemory.OriginSystemSelf || tr.MemoryOrigin == selfmemory.OriginSystemSelf || tr.Kind == selfmemory.OriginSystemSelf {
+		if tr.self() {
 			note(tr.Kind, tr.Round, tr.Count)
 		}
 	}
@@ -395,8 +396,16 @@ func (b *ObserveReplayBundle) chapters(raw json.RawMessage, j *contextbuilder.JE
 	}
 	before := prepare - sieve
 	ends := []int64{before / 4, before * 3 / 4, before, prepare, total}
+	type chapter struct{ id, label string }
+	steps := []chapter{{"origin", "问题来源"}, {"expand", "记忆展开"}, {"guard", "隐私检查"}, {"sieve", "证据筛选"}, {"assemble", "提示词组装"}}
+	if len(b.Rounds) > 0 {
+		// One logical slot for assembly and one per model turn.
+		ends[4] = prepare + (total-prepare)/int64(1+len(b.Rounds))
+		ends = append(ends, total)
+		steps = append(steps, chapter{"rounds", "多轮查证"})
+	}
 	start := int64(0)
-	for i, s := range []struct{ id, label string }{{"origin", "问题来源"}, {"expand", "记忆展开"}, {"guard", "隐私检查"}, {"sieve", "证据筛选"}, {"assemble", "提示词组装"}} {
+	for i, s := range steps {
 		status := "complete"
 		if i == 3 && (j == nil || j.Fallback == "skipped") {
 			status = "skipped"
@@ -455,7 +464,7 @@ func (b *ObserveReplayBundle) expansion(refs []ReplayReference) []ReplayReferenc
 	return shown
 }
 
-func (b *ObserveReplayBundle) graph(in ReplayInput, toolCount int) {
+func (b *ObserveReplayBundle) graph(in ReplayInput) {
 	events := make([][]ReplayEvent, len(b.Stages))
 	add := func(stage int, n ReplayNode) {
 		n.Stage = b.Stages[stage].ID
@@ -477,8 +486,10 @@ func (b *ObserveReplayBundle) graph(in ReplayInput, toolCount int) {
 		return e.ID
 	}
 	attrs := map[string]int{}
-	if toolCount > 0 {
-		attrs["toolCalls"] = toolCount
+	roundNodes := len(b.Rounds)
+	for _, r := range b.Rounds {
+		attrs["toolCalls"] += r.ToolCount
+		roundNodes += r.ToolCount
 	}
 	if in.Actions > 0 {
 		attrs["actions"] = in.Actions
@@ -530,7 +541,8 @@ func (b *ObserveReplayBundle) graph(in ReplayInput, toolCount int) {
 		link(2, "origin", p.ID, "hop", p.Reason)
 	}
 	// Reserve space for the four cache layers and at least one sieve node.
-	const beforeAssembly = 50 - 4
+	reserve := min(roundNodes, replayNodeLimit-len(b.Nodes)-5-min(len(b.SelfNotes), 1))
+	beforeAssembly := replayNodeLimit - 4 - reserve
 	needsPass := len(b.JEVDecisions) == 0 || b.JEVDecisions[0].Decision == "dropped" // kept decisions come first
 	decisionBudget := beforeAssembly
 	if needsPass {
@@ -610,6 +622,7 @@ func (b *ObserveReplayBundle) graph(in ReplayInput, toolCount int) {
 		}
 		events[4] = append(events[4], packet)
 	}
+	b.roundGraph(add, link)
 	if count := b.Coverage.Omitted["nodes"]; count > 0 {
 		b.gap("node_limit")
 		attrs["overflow"] = count

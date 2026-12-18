@@ -3,13 +3,15 @@ import { AlertTriangle, Check, ChevronDown, ChevronsDownUp, ChevronsUpDown, Copy
 import { formatBytes, formatCost, formatTokens } from '../../domain/observe'
 import { promptLayerColor } from '../../domain/observeStory'
 import { Button, Spinner } from '../ui'
+import { TraceRoundsTimeline } from './TraceRoundsTimeline'
+import { roundHits } from './assemblyRounds'
 import { countHits } from './traceWorkbenchHelpers'
 import { WindowedHighlightedPre } from './WindowedHighlightedPre'
 import type { TraceWorkbenchModel } from './useTraceWorkbench'
 
 export function TracePromptPane({
   active, patchUI, copiedKey, copyText, resolvedCallId, payload, promptSections, schemaJSONStr,
-  cachePrefixBytes, activeCachedTokens, activeCacheSavings, activeCacheHitPct,
+  assemblyRounds, cachePrefixBytes, activeCachedTokens, activeCacheSavings, activeCacheHitPct,
 }: TraceWorkbenchModel['prompt']) {
   const displayedSections = useMemo(() => {
     if (active.promptSort === 'cost') {
@@ -98,8 +100,9 @@ export function TracePromptPane({
   const warningSections = useMemo(() => promptSections.filter((s) => Boolean(s.warning)), [promptSections])
   const totalSearchHits = useMemo(() => {
     if (!q) return 0
-    return promptSections.reduce((sum, s) => sum + countHits(s.text, q), 0) + (schemaJSONStr ? countHits(schemaJSONStr, q) : 0)
-  }, [promptSections, q, schemaJSONStr])
+    return promptSections.reduce((sum, s) => sum + countHits(s.text, q), 0) + countHits(schemaJSONStr, q)
+      + assemblyRounds.reduce((sum, turn) => sum + roundHits(turn, q), 0)
+  }, [assemblyRounds, promptSections, q, schemaJSONStr])
 
   const minimapTotalTok = Math.max(
     displayedSections.reduce((sum, s) => sum + Math.max(s.estTokens, 1), 0),
@@ -109,7 +112,7 @@ export function TracePromptPane({
   const showMinimap = displayedSections.length > 1
   const multiSection = displayedSections.length + (schemaJSONStr ? 1 : 0) > 1
   return (
-    <div className="obs-wb-pane stack">
+    <>
       {payload.phase === 'loading' && !payload.data ? (
         <div className="row obs-meta-text" style={{ padding: '20px 0' }}>
           <Spinner /> 正在加载 Prompt 各层组装内容…
@@ -188,6 +191,11 @@ export function TracePromptPane({
               </Button>
             )}
           </div>
+
+          {assemblyRounds.length > 0 && (
+            <TraceRoundsTimeline key={resolvedCallId} assemblyRounds={assemblyRounds} promptSections={promptSections}
+              query={q} focusRound={active.focusRound} jumpToLayer={jumpToLayer} copyText={copyText} copiedKey={copiedKey} />
+          )}
 
           {/* Honest Truncation / Budget Warning Strip (ONLY when real issues exist!) */}
           {(payload.data?.truncated || warningSections.length > 0) && (
@@ -418,6 +426,6 @@ export function TracePromptPane({
           </div>
         </>
       )}
-    </div>
+    </>
   )
 }

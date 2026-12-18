@@ -18,7 +18,7 @@ function describe(c: CacheCallRef): string {
 
 /** Automatic baseline (上一轮 / 同角色上一次) or any candidate call. */
 export function BaselinePicker({ baselineMode, baseline, candidates, compareTo, onSelectBaseline }: Props) {
-  const autoLabel = BASELINE_MODE_LABEL[baselineMode] ?? '上一轮'
+  const autoLabel = compareTo ? '自动' : `自动：${BASELINE_MODE_LABEL[baselineMode] ?? '上一轮'}`
   const others = candidates.filter((c) => c.callId !== compareTo)
   const chosen = candidates.find((c) => c.callId === compareTo) ?? (compareTo && baseline?.callId === compareTo ? baseline : null)
   return (
@@ -26,11 +26,11 @@ export function BaselinePicker({ baselineMode, baseline, candidates, compareTo, 
       <span className="cx-baseline-lbl">对比基线</span>
       <button
         type="button"
-        className={`chip chip-toggle${compareTo === null ? ' on' : ''}`}
+        className="cx-auto"
         aria-pressed={compareTo === null}
         onClick={() => onSelectBaseline(null)}
       >
-        自动：{autoLabel}
+        {autoLabel}
       </button>
       {candidates.length > 0 && (
         <select
@@ -48,7 +48,7 @@ export function BaselinePicker({ baselineMode, baseline, candidates, compareTo, 
           ))}
         </select>
       )}
-      {baseline && <span className="cx-baseline-now obs-meta-text">当前基线：{describe(baseline)}</span>}
+      {baseline && <span className="cx-baseline-now obs-meta-text">{describe(baseline)}</span>}
     </div>
   )
 }

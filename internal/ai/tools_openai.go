@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 )
 
 func openAIChatToolDefs(defs []ToolDef) []any {
@@ -55,6 +56,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	synthesisRetry := false
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
+		roundStart := time.Now()
 		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":                 p.Model,
@@ -84,6 +86,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 		total.recordRound(p, round, usage, body, breakpoint.previous != nil)
 
 		if len(resp.Choices) == 0 {
+			rt.captureRound(&total, roundStart, synthesisRetry, "", "")
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
@@ -101,6 +104,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			} `json:"tool_calls"`
 		}
 		_ = json.Unmarshal(resp.Choices[0].Message, &msg)
+		entry := rt.captureRound(&total, roundStart, synthesisRetry, finishReason, msg.Content)
 		if strings.TrimSpace(msg.Content) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
 			synthesisRetry = true
 			lastRound = round + 1
@@ -142,7 +146,8 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 				verbatim["tool_calls"] = rawToolCalls[:limit]
 			}
 
-			outputs := rt.executeBatch(ctx, round, msg.Content, batch)
+			outputs, traces := rt.executeBatch(ctx, round, msg.Content, batch)
+			rt.captureBatch(entry, batch, outputs, traces)
 			messages = append(messages, verbatim)
 			var toolMessage map[string]any
 			for idx, call := range batch {

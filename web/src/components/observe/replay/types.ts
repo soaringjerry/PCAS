@@ -256,6 +256,15 @@ export function parseReplayBundle(raw: unknown): ParseResult {
       }
       return edge
     })
+    const nodeById = new Map(nodes.map((n) => [n.id, n]))
+    const eventKindLabel: Record<string, string> = {
+      node_on: '点亮节点',
+      edge_run: '沿路径推进',
+      edge_block: '规则拦截',
+      sieve: '证据筛选',
+      assemble: '提示词装配',
+    }
+    const verdictLabel: Record<string, string> = { keep: '保留', open: '翻原文', dropped: '筛掉' }
     const events = optArr(r.events, 'events').map((ev, i) => {
       const x = reqObj(ev, `events[${i}]`)
       const atMs = reqNum(x.atMs ?? x.t, `events[${i}].atMs`)
@@ -266,11 +275,20 @@ export function parseReplayBundle(raw: unknown): ParseResult {
           ? stageKey(x.stage, `events[${i}]`)
           : (nodeId ? nodeStage.get(nodeId) : undefined) ?? (edgeId ? edgeStage.get(edgeId) : undefined) ?? stageForTime(atMs)
       const type = optStr(x.type) || optStr(x.kind) || 'note'
+      const rawLabel = optStr(x.label)
+      const rawVerdict = optStr(x.verdict)
+      const node = nodeId ? nodeById.get(nodeId) : undefined
+      const nodeText = node ? (node.drawer === 'vault' ? '保险箱条目' : node.label) : ''
+      const fallback = [
+        eventKindLabel[type] || type,
+        rawVerdict ? (verdictLabel[rawVerdict] || rawVerdict) : '',
+        nodeText,
+      ].filter(Boolean).join(' · ')
       const out: ReplayEvent = {
         atMs,
         stage,
         type,
-        label: optStr(x.label) || optStr(x.verdict) || type,
+        label: rawLabel || fallback,
       }
       if (nodeId) out.nodeId = nodeId
       if (edgeId) out.edgeId = edgeId

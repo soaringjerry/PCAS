@@ -39,7 +39,9 @@ export function CacheXRayPane({ callId, embedded = false }: { callId: string | n
     return (
       <div className={statusClass} role="status">
         <ScanLine size={14} aria-hidden="true" />
-        <span>这次调用暂时没有缓存 X 光数据</span>
+        <span>{report?.status === 'payload_unavailable'
+          ? '这次调用未发送或未保存 Prompt，无缓存 X 光数据'
+          : '这次调用暂时没有缓存 X 光数据'}</span>
       </div>
     )
   }

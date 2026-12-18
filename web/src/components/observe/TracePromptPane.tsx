@@ -109,21 +109,37 @@ export function TracePromptPane({
     1,
   )
 
+  if (payload.phase === 'failed') {
+    return (
+      <div className="obs-empty-callout" role="alert">
+        <p className="obs-empty-title">无法加载此次调用的 Prompt</p>
+        <p className="obs-meta-text">{payload.problem}</p>
+        <Button size="sm" onClick={payload.reload}>重试</Button>
+      </div>
+    )
+  }
+
+  const emptyPrompt = promptSections.length === 0 && !schemaJSONStr && assemblyRounds.length === 0
+  const blocked = payload.data?.errorCode === 'vault_cloud_blocked'
   const showMinimap = displayedSections.length > 1
   const multiSection = displayedSections.length + (schemaJSONStr ? 1 : 0) > 1
   return (
     <>
-      {payload.phase === 'loading' && !payload.data ? (
+      {resolvedCallId && payload.phase === 'loading' && !payload.data ? (
         <div className="row obs-meta-text" style={{ padding: '20px 0' }}>
           <Spinner /> 正在加载 Prompt 各层组装内容…
         </div>
-      ) : !resolvedCallId || (payload.data && !payload.data.hasPayload) ? (
-        <div className="obs-empty-callout">
-          <p className="obs-empty-title">未保存此次调用的完整 Prompt 文本</p>
+      ) : !resolvedCallId || !payload.data?.hasPayload || emptyPrompt ? (
+        <div className="obs-empty-callout" role="status">
+          <p className="obs-empty-title">
+            {blocked ? '本次调用在发往云端前已被隐私闸门拦截' : '未保存此次调用的完整 Prompt 文本'}
+          </p>
           <p className="obs-meta-text">
-            {resolvedCallId
-              ? '该调用可能早于请求体记录开启时间、已超过保留期，或属于无文本请求。'
-              : '这条记录不含模型调用，可在「依据」页签查看关联上下文与执行改动。'}
+            {blocked
+              ? '为保护保险库内容，系统未向云端发送请求，也未保存本次 Prompt 文本。可在下方「依据」或左侧其他步骤查看上下文。'
+              : resolvedCallId
+                ? '该调用可能早于请求体记录开启时间、已超过保留期，或属于无文本请求。'
+                : '这条记录不含模型调用，可在「依据」页签查看关联上下文与执行改动。'}
           </p>
           <Button size="sm" variant="quiet" onClick={() => patchUI({ tab: 'evidence', mobilePane: 'evidence' })}>
             查看依据与结果 ›

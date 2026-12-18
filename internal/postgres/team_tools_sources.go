@@ -10,9 +10,20 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
+
+// Check before counting, ranking and limiting so hidden messages cannot
+// displace visible results. Live Gmail imports use this same search path.
+func (t teamToolsStore) sourceVisibleSQL(agent, principal, thing string) string {
+	vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", principal, thing)
+	if !memoryread.CanReadVault(agent, t.store.DB) {
+		vis += " AND " + memoryread.OutsideVaultSQL("r.owner_id", "r.id")
+	}
+	return vis
+}
 
 func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, claimID string, claimVersion int) ([]teamtools.SourceDetail, error) {
 	if !memory.ID(claimID).Valid() {
@@ -20,7 +31,10 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
 	}
 	var out []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5")
+		vis := t.sourceVisibleSQL(agent.ID, "$4", "$5")
+		if !memoryread.CanReadVault(agent.ID, t.store.DB) {
+			vis += " AND " + memoryread.OutsideVaultSQL("e.owner_id", "e.target_id")
+		}
 		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		if err != nil {
 			return err
@@ -64,7 +78,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 	var primary teamtools.SourceDetail
 	var siblings []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5")
+		vis := t.sourceVisibleSQL(agent.ID, "$4", "$5")
 		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		if err != nil {
 			return err
@@ -142,7 +156,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 
 	var out []teamtools.SourceDetail
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
-		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		vis := t.sourceVisibleSQL(agent.ID, "$3", "$4")
 		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		if err != nil {
 			return err
@@ -254,7 +268,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 		return out, nil
 	}
 	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
-		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		vis := t.sourceVisibleSQL(agent.ID, "$3", "$4")
 		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
 		if err != nil {
 			return err

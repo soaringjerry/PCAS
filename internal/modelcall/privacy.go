@@ -9,7 +9,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
-var ErrVaultCloudBlocked = errors.New("vault_cloud_blocked")
+var ErrVaultCloudBlocked = memory.ErrVaultCloudBlocked
 
 type PrivacyBlockEvent struct {
 	Stage  string `json:"stage"`

@@ -198,6 +198,11 @@ func (p cachePrompt) rounds() []CacheRound {
 	return rounds
 }
 
+// Privacy blocks can have a metadata row without any prompt text.
+func (c CacheCall) hasPrompt() bool {
+	return c.HasPayload && (c.Instructions != "" || c.ModelInput != "")
+}
+
 func BuildCacheXRay(in CacheXRayInput) CacheXRayReport {
 	c := parseCachePrompt(in.Current)
 	r := CacheXRayReport{Schema: "pcas.cache-xray/v1", Status: "complete", BaselineMode: in.BaselineMode,
@@ -220,7 +225,7 @@ func BuildCacheXRay(in CacheXRayInput) CacheXRayReport {
 		r.Verdict.DeltaUSD = c.Cost - b.Cost
 	}
 	switch {
-	case !c.HasPayload || r.Baseline != nil && !b.HasPayload:
+	case !c.hasPrompt() || r.Baseline != nil && !b.hasPrompt():
 		r.Status = "payload_unavailable"
 	case r.Baseline == nil:
 		r.Status = "no_baseline"

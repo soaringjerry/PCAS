@@ -64,13 +64,13 @@ func TestReadOnlyKeyFiltersMemoryAndCannotCallHiddenWrites(t *testing.T) {
 	}
 	f.invoke("create_task", map[string]any{"title": "test"})
 	f.key.AllowWrite = true
-	f.invoke("save_memory", map[string]any{"text": "password", "drawer": "work"})
+	f.invoke("save_memory", map[string]any{"text": "password: hunter2-secret", "drawer": "work"})
 	f.invoke("save_memory", map[string]any{"text": "test", "kind": "system_self"})
 	if len(f.writes) != 0 {
 		t.Fatal(f.writes)
 	}
 	f.key.AllowedDrawers = append(f.key.AllowedDrawers, "vault")
-	f.invoke("save_memory", map[string]any{"text": "password", "drawer": "work"})
+	f.invoke("save_memory", map[string]any{"text": "password: hunter2-secret", "drawer": "work"})
 	if len(f.writes) != 1 || f.writes[0].Drawer != "vault" {
 		t.Fatal(f.writes)
 	}

@@ -202,3 +202,25 @@ func TestCacheRulerSpansAndFractureShareOneByteSpace(t *testing.T) {
 		}
 	}
 }
+
+func TestCacheComparisonRequiresPromptTextOnBothSides(t *testing.T) {
+	blocked := CacheCall{
+		HasPayload:  true,
+		RequestMeta: json.RawMessage(`{"privacyBlocks":[{"stage":"answer","drawer":"vault","reason":"vault_cloud_blocked","count":1}]}`),
+	}
+	saved := cacheSample("question")
+	for _, in := range []CacheXRayInput{
+		{Current: blocked, Baseline: &saved},
+		{Current: saved, Baseline: &blocked},
+		{Current: blocked},
+		{Current: CacheCall{HasPayload: true}, Baseline: &saved},
+	} {
+		r := BuildCacheXRay(in)
+		if r.Status != "payload_unavailable" || r.Divergence != nil || r.InstructionsEqual != nil || r.Causes[0].Code != "unknown" {
+			t.Fatalf("comparison without prompt text: %+v", r)
+		}
+		if in.Current.ModelInput == "" && len(r.Segments.Current) != 0 {
+			t.Fatalf("unexpected segments: %+v", r.Segments.Current)
+		}
+	}
+}

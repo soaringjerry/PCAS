@@ -26,8 +26,15 @@ func (s *Intake) MemoryCommandTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
 		}
 		tag, err := tx.Exec(ctx, `UPDATE owner_memory_records SET privacy_manual=true,privacy_drawer=$3,updated_at=now()
 WHERE owner_id=$1 AND id=$2 AND state='active'`, string(scope.OwnerID), c.ID, c.Drawer)
-		if err == nil && tag.RowsAffected() != 1 {
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
 			return memory.ErrNotFound
+		}
+		if c.Drawer != "vault" {
+			_, err = tx.Exec(ctx, `UPDATE memory_jobs SET state='queued',error_code='',attempts=0,available_at=now(),updated_at=now()
+ WHERE owner_id=$1 AND record_id=$2 AND state='blocked' AND error_code=$3`, string(scope.OwnerID), c.ID, memory.ErrVaultCloudBlocked.Error())
 		}
 		return err
 	}

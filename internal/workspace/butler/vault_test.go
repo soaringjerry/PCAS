@@ -11,9 +11,9 @@ func TestVaultSubjectOrBodyPreventsApproval(t *testing.T) {
 		scope, f, r := reviewSetup()
 		f.connected = true
 		if subject {
-			f.action.Subject = "passport number"
+			f.action.Subject = "passport: E1234567"
 		} else {
-			f.action.Body = "vault"
+			f.action.Body = "[vault] secret"
 		}
 		if _, err := r.Act(context.Background(), scope, f.action.Key(), "ok", ""); !errors.Is(err, ErrVaultOutboundBlocked) || f.count.Load() != 0 || f.action.State != Awaiting {
 			t.Fatal(err, f.action.State)

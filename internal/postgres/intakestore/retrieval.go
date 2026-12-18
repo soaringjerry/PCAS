@@ -615,7 +615,7 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 
 // Pick one current, readable excerpt per source, preserving retrieval rank.
 // Recheck only record metadata here: the matched text is already in Recall.
-func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, excerpts []memory.RecallExcerpt, historyRequests []string, maxSegments, maxCharacters int) ([]memory.RecallExcerpt, error) {
+func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, excerpts []memory.RecallExcerpt, historyRequests []string, maxSegments, maxCharacters int, db ...*kernel.DB) ([]memory.RecallExcerpt, error) {
 	ids := []memory.ID{}
 	for _, excerpt := range excerpts {
 		if excerpt.Kind == memory.SourceKind {
@@ -626,7 +626,11 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	if len(ids) == 0 {
 		return selected, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM owner_memory_records r
+	visible := "true"
+	if principal != "" && !memoryread.CanReadVault(principal, db...) {
+		visible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
+	}
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version,`+visible+` FROM owner_memory_records r
  JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.kind='source' AND r.state='active' AND v.state='active'
  AND `+accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4"), string(scope.OwnerID), ids, principal, thingID)
@@ -636,9 +640,14 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	current := map[memory.Ref]bool{}
 	for rows.Next() {
 		ref := memory.Ref{Kind: memory.SourceKind}
-		if err := rows.Scan(&ref.ID, &ref.Version); err != nil {
+		var allowed bool
+		if err := rows.Scan(&ref.ID, &ref.Version, &allowed); err != nil {
 			rows.Close()
 			return nil, err
+		}
+		if !allowed {
+			modelcall.CountFiltered(ctx, 1)
+			continue
 		}
 		current[ref] = true
 	}

@@ -43,7 +43,7 @@ export interface TraceNavState {
   story?: ObserveStoryItem
   siblings?: TraceSiblingRef[]
   backTo?: string
-  initialTab?: 'prompt' | 'evidence' | 'raw' | 'json'
+  initialTab?: 'prompt' | 'evidence' | 'raw' | 'json' | 'replay' | 'cache'
 }
 
 function traceUrlFor(usageId?: string | null, callId?: string | null, from?: string): string {

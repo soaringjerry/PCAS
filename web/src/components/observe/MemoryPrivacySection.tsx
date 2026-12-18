@@ -15,6 +15,7 @@ import { useStore } from '../../store/context'
 import { useMemoryCount } from '../../store/memories'
 import { Chip } from '../controls'
 import { MemoryActivitySettings } from '../MemoryActivitySettings'
+import { PrivacyDrawerOverview } from './PrivacyDrawerOverview'
 import { Empty, Fold, SaveMark, Sheet, Switch, Tag, type SaveState } from '../ui'
 
 function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void>] {
@@ -217,6 +218,7 @@ export function MemoryPrivacySection({
       }
       pad
     >
+      <PrivacyDrawerOverview policy={draft} snapshot={snapshot} />
       <div className="obs-firewall-grid">
         {/* Left: Sensitive Groups Short-List + Search Picker + Sensitive Channels + 2 Switches */}
         <div className="stack">

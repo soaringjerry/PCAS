@@ -27,6 +27,7 @@ func TestClassifyAuditTier(t *testing.T) {
 	}{
 		{Asking{Tier: "light"}, reply, false, AuditTierNone},
 		{Asking{}, Output{Reply: "OK", Actions: action}, false, AuditTierNone},
+		{Asking{Tier: "light"}, Output{Reply: "OK", Used: []string{"M1"}, Actions: action}, false, AuditTierNone},
 		{Asking{Tier: "heavy"}, Output{Reply: "  "}, false, AuditTierNone},
 		{Asking{Tier: "heavy"}, reply, false, AuditTierAsync},
 		{Asking{ToolTraces: []ai.ToolTrace{{Tool: "read"}}}, reply, false, AuditTierAsync},

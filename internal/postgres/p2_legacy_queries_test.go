@@ -113,7 +113,7 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 	query := `SELECT r.id::text,c.version,c.nature,c.value #>> '{}',c.confirmation,c.acquisition,coalesce(c.scope->>'project_id',''),
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + memoryread.MemoryEventColumns() + "," + mentionsAvailable + `,
- coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce((to_jsonb(r)->>'sensitivity_score')::double precision,0),coalesce(to_jsonb(r)->>'privacy_drawer',''),coalesce((to_jsonb(r)->>'privacy_manual')::boolean,false)` + p2LegacyMemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(to_jsonb(r)->>'memory_origin','owner'),coalesce((to_jsonb(r)->>'sensitivity_score')::double precision,0),coalesce(to_jsonb(r)->>'privacy_drawer',''),coalesce((to_jsonb(r)->>'privacy_manual')::boolean,false)` + p2LegacyMemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if opts.Limit > 0 {
 		args = append(args, opts.Limit)
 		query += fmt.Sprintf(" LIMIT $%d", len(args))
@@ -131,7 +131,7 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 		var precision string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.MemoryOrigin, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
 			rows.Close()
 			return nil, err
 		}

@@ -6,7 +6,7 @@ import type { CacheDivergence } from './types'
 
 const CONTEXT = 3
 
-type DiffLine = { kind: 'ctx' | 'del' | 'add'; text: string; no: number | null; mark?: [number, number] }
+type DiffLine = { kind: 'ctx' | 'del' | 'add'; text: string; no: number; mark?: [number, number] }
 
 /** Exact changed character span between two lines: [start, end) in `b`, and the same in `a`. */
 function changedSpan(a: string, b: string): { a: [number, number]; b: [number, number] } {
@@ -23,22 +23,28 @@ function changedSpan(a: string, b: string): { a: [number, number]; b: [number, n
 }
 
 function buildDiff(d: CacheDivergence): { before: DiffLine[]; changed: DiffLine[]; after: DiffLine[] } {
-  const prev = d.window.prev.split('\n')
-  const curr = d.window.curr.split('\n')
+  const { prev, curr } = d.window
+  const same = (i: number, j: number) =>
+    prev[i].text === curr[j].text && !prev[i].mark && !curr[j].mark
   let p = 0
-  while (p < prev.length && p < curr.length && prev[p] === curr[p]) p++
+  while (p < prev.length && p < curr.length && same(p, p)) p++
   let s = 0
-  while (s < prev.length - p && s < curr.length - p && prev[prev.length - 1 - s] === curr[curr.length - 1 - s]) s++
-  // The window's first line number, so the divergence line keeps its real number.
+  while (s < prev.length - p && s < curr.length - p && same(prev.length - 1 - s, curr.length - 1 - s)) s++
   const first = Math.max(1, d.line - p)
-  const before = curr.slice(0, p).map((text, i) => ({ kind: 'ctx' as const, text, no: first + i }))
+  const before = curr.slice(0, p).map((l, i) => ({ kind: 'ctx' as const, text: l.text, no: l.no ?? first + i }))
   const del = prev.slice(p, prev.length - s)
   const add = curr.slice(p, curr.length - s)
   const changed: DiffLine[] = []
-  const span = del.length > 0 && add.length > 0 ? changedSpan(del[0], add[0]) : null
-  del.forEach((text, i) => changed.push({ kind: 'del', text, no: null, mark: i === 0 && span ? span.a : undefined }))
-  add.forEach((text, i) => changed.push({ kind: 'add', text, no: first + p + i, mark: i === 0 && span ? span.b : undefined }))
-  const after = curr.slice(curr.length - s).map((text, i) => ({ kind: 'ctx' as const, text, no: first + p + add.length + i }))
+  const spans = del.map((line, i) => add[i] ? changedSpan(line.text, add[i].text) : null)
+  del.forEach((l, i) => changed.push({
+    kind: 'del', text: l.text, no: l.no ?? first + p + i, mark: l.mark ?? spans[i]?.a ?? [0, l.text.length],
+  }))
+  add.forEach((l, i) => changed.push({
+    kind: 'add', text: l.text, no: l.no ?? first + p + i, mark: l.mark ?? spans[i]?.b ?? [0, l.text.length],
+  }))
+  const after = curr.slice(curr.length - s).map((l, i) => ({
+    kind: 'ctx' as const, text: l.text, no: l.no ?? first + p + add.length + i,
+  }))
   return { before, changed, after }
 }
 
@@ -99,24 +105,25 @@ export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDiverge
           <div><dt>字符</dt><dd className="obs-mono">{d.charOffset.toLocaleString('en-US')}</dd></div>
           <div><dt>分段</dt><dd>{d.segmentLabel || d.target || '—'}</dd></div>
           <div><dt>段内行</dt><dd className="obs-mono">{d.sectionLine}</dd></div>
-          <div><dt>行:列</dt><dd className="obs-mono">{d.line}:{d.column}</dd></div>
+          <div><dt>行列</dt><dd className="obs-mono">{d.line}:{d.column}</dd></div>
         </dl>
-        <Button size="sm" variant="quiet" icon={<Copy size={13} />} onClick={() => void copy()}>
+        {(diff.before.length > CONTEXT || diff.after.length > CONTEXT) && (
+          <button type="button" className="link-btn cx-diff-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+            {expanded ? '收起' : '展开更多'}
+          </button>
+        )}
+        <Button disabled={!d.window.prev.length && !d.window.curr.length} size="sm" variant="quiet" icon={<Copy size={13} />} onClick={() => void copy()}>
           复制 diff
         </Button>
       </div>
       <div className="cx-diff-body obs-mono" role="group" aria-label="上一次与本次的差异">
+        {!d.window.prev.length && !d.window.curr.length && <div className="cx-diff-gap">没有可显示的差异文本</div>}
         {hiddenBefore > 0 && <div className="cx-diff-gap">… 前面还有 {hiddenBefore} 行相同</div>}
         {shownBefore.map((l, i) => <Line key={`b${i}`} line={l} />)}
         {diff.changed.map((l, i) => <Line key={`c${i}`} line={l} />)}
         {shownAfter.map((l, i) => <Line key={`a${i}`} line={l} />)}
         {hiddenAfter > 0 && <div className="cx-diff-gap">… 后面还有 {hiddenAfter} 行相同</div>}
       </div>
-      {(diff.before.length > CONTEXT || diff.after.length > CONTEXT) && (
-        <button type="button" className="link-btn cx-diff-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
-          {expanded ? '收起' : '展开更多'}
-        </button>
-      )}
     </section>
   )
 })

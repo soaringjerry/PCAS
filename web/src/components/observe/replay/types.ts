@@ -6,14 +6,15 @@ import { normalizeCacheXRay, type CacheBreakpointKey, type CacheXRayReport } fro
 
 export const REPLAY_SCHEMA = 'coyume.replay/v1'
 
-export type ReplayStageKey = 'origin' | 'expand' | 'guard' | 'sieve' | 'assemble'
-export const REPLAY_STAGES: ReplayStageKey[] = ['origin', 'expand', 'guard', 'sieve', 'assemble']
+export type ReplayStageKey = 'origin' | 'expand' | 'guard' | 'sieve' | 'assemble' | 'rounds'
+export const REPLAY_STAGES: ReplayStageKey[] = ['origin', 'expand', 'guard', 'sieve', 'assemble', 'rounds']
 export const STAGE_LABEL: Record<ReplayStageKey, string> = {
-  origin: '起点',
-  expand: '扩散',
-  guard: '守门',
-  sieve: '筛选',
-  assemble: '装配',
+  origin: '问题来源',
+  expand: '记忆展开',
+  guard: '隐私检查',
+  sieve: '证据筛选',
+  assemble: '提示词组装',
+  rounds: '多轮查证',
 }
 
 export type ReplayLane = 'main' | 'self'
@@ -33,7 +34,7 @@ export interface ReplayStage {
 
 export interface ReplayNode {
   id: string
-  kind: string
+  kind: 'round' | 'tool' | 'segment' | 'entity' | 'memory' | 'origin' | 'note' | (string & Record<never, never>)
   label: string
   stage: ReplayStageKey
   lane: ReplayLane
@@ -44,6 +45,10 @@ export interface ReplayNode {
   attrs?: Record<string, AttrValue>
 }
 
+export function canvasLabel(node: ReplayNode): string {
+  return node.drawer === 'vault' ? '保险箱条目' : node.label
+}
+
 export interface ReplayEdge {
   id: string
   from: string
@@ -51,6 +56,7 @@ export interface ReplayEdge {
   stage: ReplayStageKey
   atMs: number
   kind: string
+  via?: 'round' | 'tool' | 'append' | 'assemble' | 'hop' | 'vector'
   blocked?: { reason: BlockReason; label: string }
 }
 
@@ -111,6 +117,31 @@ export interface ReplaySummary {
   costUsd?: number
 }
 
+export interface ReplayRoundToolInfo {
+  tool: string
+  role: string
+  count: number
+  outputBytes: number
+  durationMs: number
+  error: boolean
+}
+
+export interface ReplayRoundInfo {
+  round: number
+  toolsOffered: boolean
+  toolsDisabledWhy: string
+  movingBreakpoint: boolean
+  appendedBytes: number
+  inputTokens: number
+  cachedInputTokens: number
+  cacheWriteTokens: number
+  outputTokens: number
+  costUsd: number
+  durationMs: number
+  toolCount: number
+  tools: ReplayRoundToolInfo[]
+}
+
 export interface ObserveReplayBundle {
   schema: typeof REPLAY_SCHEMA
   id: string
@@ -118,6 +149,7 @@ export interface ObserveReplayBundle {
   query: { text: string }
   summary: ReplaySummary
   stages: ReplayStage[]
+  rounds?: ReplayRoundInfo[]
   nodes: ReplayNode[]
   edges: ReplayEdge[]
   events: ReplayEvent[]
@@ -184,6 +216,47 @@ function bp(v: unknown): CacheBreakpointKey {
   return v === 'bp1' || v === 'bp2' || v === 'bp3' ? v : 'tail'
 }
 
+const roundFields = ['round', 'inputTokens', 'cachedInputTokens', 'cacheWriteTokens', 'outputTokens',
+  'appendedBytes', 'movingBreakpoint', 'durationMs', 'toolCount', 'count', 'outputBytes', 'error']
+
+export function roundAttrs(value: unknown) {
+  if (!isObj(value)) return undefined
+  return Object.fromEntries(roundFields.flatMap((key) => typeof value[key] === 'number' ? [[key, value[key]]] : []))
+}
+
+const toolNames = new Set([
+  'archivist_read_persona', 'archivist_read_evidence', 'archivist_search_memories', 'archivist_browse_group',
+  'archivist_search_sources', 'archivist_scan_sources', 'archivist_investigate_graph', 'archivist_deep_research',
+  'scout_check_gmail', 'scout_check_x', 'scout_web_search', 'web_search', 'scout_fetch_webpage',
+  'butler_check_schedule', 'butler_check_context', 'shopkeeper_inspect', 'consult_specialist',
+])
+const roleNames = new Set(['secretary', 'archivist', 'scout', 'butler', 'deputy', 'auditor', 'shopkeeper', 'specialist'])
+
+export function replayRounds(value: unknown): ReplayRoundInfo[] {
+  return optArr(value, 'rounds').map((item, i) => {
+    const r = reqObj(item, `rounds[${i}]`)
+    const tools = optArr(r.tools, 'tools').map((item) => {
+      const t = reqObj(item, 'tool')
+      const tool = optStr(t.tool)
+      const role = optStr(t.role)
+      return {
+        tool: toolNames.has(tool) ? tool : 'unknown', role: roleNames.has(role) ? role : '',
+        count: optNum(t.count) ?? 0, outputBytes: optNum(t.outputBytes) ?? 0,
+        durationMs: optNum(t.durationMs) ?? 0, error: t.error === true || t.error === 1,
+      }
+    })
+    return {
+      round: reqNum(r.round, 'round'), toolsOffered: r.toolsOffered === true,
+      toolsDisabledWhy: r.toolsDisabledWhy === 'synthesis_retry' || r.toolsDisabledWhy === 'budget_or_limit' ? r.toolsDisabledWhy : '',
+      movingBreakpoint: r.movingBreakpoint === true, appendedBytes: optNum(r.appendedBytes) ?? 0,
+      inputTokens: optNum(r.inputTokens) ?? 0, cachedInputTokens: optNum(r.cachedInputTokens) ?? 0,
+      cacheWriteTokens: optNum(r.cacheWriteTokens) ?? 0, outputTokens: optNum(r.outputTokens) ?? 0,
+      costUsd: optNum(r.costUsd) ?? 0, durationMs: optNum(r.durationMs) ?? 0,
+      toolCount: optNum(r.toolCount) ?? tools.length, tools,
+    }
+  })
+}
+
 /** Strict runtime validator for `coyume.replay/v1`. Unknown fields are dropped, so the
  *  parsed bundle only ever carries whitelisted data into the UI and export path. */
 export function parseReplayBundle(raw: unknown): ParseResult {
@@ -222,13 +295,13 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         lane: x.lane === 'self' || x.lane === 'system_self' || x.kind === 'system_self' ? 'self' : 'main',
         atMs: reqNum(x.atMs ?? stageStart.get(stage) ?? 0, `nodes[${i}].atMs`),
       }
-      const d = drawer(x.drawer ?? x.privacy)
+      const d = [x.drawer, x.privacy, x.kind].includes('vault') ? 'vault' : drawer(x.drawer ?? x.privacy)
       if (d) node.drawer = d
       const score = optNum(x.score)
       if (score !== undefined) node.score = Math.min(1, Math.max(0, score))
       const sieve = x.jev ?? x.sieve
       if (sieve !== undefined && sieve !== '') node.jev = jevVerdict(sieve, `nodes[${i}]`)
-      const a = attrs(x.attrs)
+      const a = stage === 'rounds' ? roundAttrs(x.attrs) : attrs(x.attrs)
       if (a) node.attrs = a
       return node
     })
@@ -250,6 +323,8 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         atMs: reqNum(x.atMs ?? stageStart.get(stage) ?? 0, `edges[${i}].atMs`),
         kind: optStr(x.kind) || optStr(x.via) || 'link',
       }
+      const via = x.via ?? x.kind
+      if (via === 'round' || via === 'tool' || via === 'append' || via === 'hop' || via === 'vector' || via === 'assemble') edge.via = via
       if (isObj(x.blocked)) {
         const reason = blockReason(x.blocked.reason, `edges[${i}].blocked`)
         edge.blocked = { reason, label: optStr(x.blocked.label) || optStr(x.blocked.rule) || reason }
@@ -278,7 +353,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
       const rawLabel = optStr(x.label)
       const rawVerdict = optStr(x.verdict)
       const node = nodeId ? nodeById.get(nodeId) : undefined
-      const nodeText = node ? (node.drawer === 'vault' ? '保险箱条目' : node.label) : ''
+      const nodeText = node ? canvasLabel(node) : ''
       const fallback = [
         eventKindLabel[type] || type,
         rawVerdict ? (verdictLabel[rawVerdict] || rawVerdict) : '',
@@ -288,7 +363,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         atMs,
         stage,
         type,
-        label: rawLabel || fallback,
+        label: node?.drawer === 'vault' ? fallback : rawLabel || fallback,
       }
       if (nodeId) out.nodeId = nodeId
       if (edgeId) out.edgeId = edgeId
@@ -361,6 +436,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
           ...(optNum(summaryRaw.costUsd) !== undefined ? { costUsd: optNum(summaryRaw.costUsd) } : {}),
         },
         stages: [...stages].sort((a, b) => REPLAY_STAGES.indexOf(a.key) - REPLAY_STAGES.indexOf(b.key)),
+        ...(r.rounds ? { rounds: replayRounds(r.rounds) } : {}),
         nodes,
         edges,
         events,

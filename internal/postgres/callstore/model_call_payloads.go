@@ -115,7 +115,7 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 	return err
 }
 
-func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string, rounds []ai.RoundUsage, toolTraces ...ai.ToolTrace) error {
+func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string, rounds []ai.RoundUsage, roundTranscripts []ai.RoundTranscript, toolTraces []ai.ToolTrace) error {
 	if callID == "" {
 		return nil
 	}
@@ -124,6 +124,9 @@ func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory
 	patch := map[string]any{}
 	if len(rounds) > 0 {
 		patch["roundUsages"] = rounds
+	}
+	if len(roundTranscripts) > 0 {
+		patch["roundTranscripts"] = roundTranscripts
 	}
 	if len(searches) > 0 {
 		patch["searches"] = searches

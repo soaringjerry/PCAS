@@ -1,21 +1,46 @@
-import { useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react'
-import { edgeCurve, layoutReplay, orientationFor, pathOf } from './layoutReplay'
+import { useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { LockKeyhole, Maximize2, Minimize2, Minus, Plus, RotateCcw, Sparkles, X } from 'lucide-react'
+import '../../../styles/graph/canvas.css'
+import { COMMUNITY_PALETTE, estimateTextWidth } from '../../graph/layout'
+import { edgeCurve, layoutReplay, orientationFor, type Orbit, type Star } from './layoutReplay'
 import type { ReplayFrame } from './replayFrame'
+import { canvasLabel, STAGE_LABEL, type ObserveReplayBundle, type ReplayNode, type JevVerdict } from './types'
+import { useReplayCamera } from './useReplayCamera'
 import type { ReplaySpeed } from './useReplayClock'
-import { REPLAY_STAGES, type ObserveReplayBundle, type ReplayEdge, type ReplayNode, type JevVerdict } from './types'
 
-const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人抽屉拦截', self_terminal: '自我泳道终止' } as const
-
+const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人抽屉拦截', self_terminal: '自我泳道终止' }
 const verdictLabels = { keep: '保留', open: '翻原文', dropped: '筛掉' }
+const [royal, violet, teal, amber, crimson, sky] = COMMUNITY_PALETTE
 
-function short(text: string, width: number) {
-  const chars = Array.from(text)
-  let used = 0
-  for (let i = 0; i < chars.length; i++) {
-    used += /[a-z0-9 ._-]/.test(chars[i]) ? 9 : 14
-    if (used > width || i === 13) return chars.slice(0, Math.max(1, i - 1)).join('') + '…'
+function color(n: ReplayNode) {
+  if (n.drawer === 'vault') return crimson
+  if (n.drawer === 'private') return amber
+  if (n.lane === 'self') return violet
+  if (n.kind === 'round') return '#4f46e5'
+  if (n.kind === 'tool') return n.attrs?.error === 1 ? '#e11d48' : n.attrs?.count ? '#0d9488' : '#d97706'
+  if (n.stage === 'origin') return '#4338ca'
+  if (n.stage === 'guard') return '#0891b2'
+  if (n.stage === 'assemble') return teal
+  if (n.kind === 'entity') return '#6366f1'
+  if (n.kind === 'source') return teal
+  return n.drawer === 'work' ? sky : royal
+}
+
+function short(text: string, width: number, fontSize: number) {
+  if (estimateTextWidth(text, fontSize) <= width) return text
+  let label = ''
+  for (const char of text) {
+    if (estimateTextWidth(label + char + '…', fontSize) > width) break
+    label += char
   }
-  return text
+  return label + '…'
+}
+
+function activate(e: KeyboardEvent, action: () => void) {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  e.stopPropagation()
+  action()
 }
 
 interface Props {
@@ -25,195 +50,199 @@ interface Props {
   speed: ReplaySpeed
   selectedId: string | null
   onSelect: (id: string) => void
+  fullscreen: boolean
+  onFullscreen: () => void
+  children: ReactNode
 }
 
-function useCanvasWidth(): [RefObject<HTMLDivElement | null>, number] {
-  const ref = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(1000)
-  useLayoutEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const apply = (w: number) => w > 0 && setWidth(Math.floor(w))
-    apply(el.getBoundingClientRect().width)
-    if (typeof ResizeObserver === 'undefined') return
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) apply(entry.contentRect.width)
-    })
-    ro.observe(el)
-    return () => ro.disconnect()
-  }, [])
-  return [ref, width]
-}
-
-function BlockedEdge({ edge, d, point, tangent, fresh }: { edge: ReplayEdge; d: string; point: { x: number; y: number }; tangent: { x: number; y: number }; fresh: boolean }) {
-  const reason = edge.blocked!.reason
-  const self = reason === 'self_terminal'
-  const label = `${BLOCK_LABEL[reason]}${edge.blocked!.label ? `：${edge.blocked!.label}` : ''}`
-  const nx = -tangent.y
-  const ny = tangent.x
-  return (
-    <g className={`rp-edge rp-blocked rp-blocked-${reason}${fresh ? ' fresh' : ''}`} data-edge-id={edge.id} data-blocked={reason} role="img" aria-label={label}>
-      <path d={d} className="rp-edge-line" />
-      {fresh && <path d={d} className="rp-pulse" pathLength={100} />}
-      {self ? (
-        <g className="rp-barrier">
-          <line x1={point.x + nx * 12} y1={point.y + ny * 12} x2={point.x - nx * 12} y2={point.y - ny * 12} />
-          <line x1={point.x + nx * 12 - tangent.x * 4} y1={point.y + ny * 12 - tangent.y * 4} x2={point.x - nx * 12 - tangent.x * 4} y2={point.y - ny * 12 - tangent.y * 4} />
-        </g>
-      ) : (
-        <g className="rp-shield" transform={`translate(${point.x} ${point.y})`}>
-          {fresh && <circle className="rp-burst" r={16} />}
-          <circle className="rp-shield-bg" r={10} />
-          <path d="M0 -6 L5 -4 L5 0 C5 3.5 2.6 5.6 0 6.6 C-2.6 5.6 -5 3.5 -5 0 L-5 -4 Z" className="rp-shield-glyph" />
-        </g>
-      )}
-      <title>{label}</title>
-    </g>
-  )
-}
-
-function NodeGlyph({ node, x, y, width, verdict, selected, onSelect }: { node: ReplayNode; x: number; y: number; width: number; verdict?: JevVerdict; selected: boolean; onSelect: (id: string) => void }) {
+function NodeGlyph({ node, point, pitch, verdict, dim, selected, onSelect, onHover }: {
+  node: ReplayNode; point: Star; pitch: number; verdict?: JevVerdict; dim: boolean; selected: boolean
+  onSelect: () => void; onHover: (id: string) => void
+}) {
+  const { x, y, r } = point
   const locked = node.drawer === 'vault' || node.drawer === 'private'
-  // Vault text never reaches the canvas, its tooltip or its accessible name; the inspector shows it on request.
-  const shown = node.drawer === 'vault' ? '保险箱条目' : node.label
+  const shown = canvasLabel(node)
   const bytes = node.attrs?.bytes
   const size = typeof bytes === 'number' ? (bytes >= 1024 ? Math.round(bytes / 1024) + ' KB' : bytes + ' B') : ''
-  const badge = verdict ? verdictLabels[verdict] : size
-  const badgeWidth = badge ? (verdict ? badge.length * 12 : badge.length * 7) + 10 : 0
-  const showBadge = badgeWidth > 0 && badgeWidth <= width - 22
-  const stacked = showBadge && width - badgeWidth < 78
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault()
-      e.stopPropagation()
-      onSelect(node.id)
-    }
-  }
+  const badge = verdict && verdictLabels[verdict]
+  const width = badge ? badge.length * 11 + 10 : 0
+  const fontSize = pitch < 100 && node.kind === 'segment' ? 11 : 13
+  const hub = node.kind === 'round'
+  const satellite = node.kind === 'tool'
+  const origin = node.stage === 'origin'
   const cls = [
-    'rp-node',
-    `rp-kind-${node.kind.replace(/[^a-z0-9_-]/gi, '')}`,
-    node.lane === 'self' ? 'rp-node-self' : '',
-    verdict ? `rp-jev-${verdict}` : '',
-    locked ? `rp-node-${node.drawer}` : '',
-    selected ? 'selected' : '',
+    'rp-node', hub && 'rp-hub', satellite && 'rp-satellite', satellite && node.attrs?.error === 1 && 'failed', selected && 'selected', dim && 'dim', locked && 'locked',
+    verdict && `rp-jev-${verdict}`, node.lane === 'self' && 'rp-node-self',
   ].filter(Boolean).join(' ')
   return (
-    <g className={cls} transform={`translate(${x} ${y})`} role="button" tabIndex={0} aria-label={`节点：${shown}`} aria-pressed={selected} data-node-id={node.id} onClick={() => onSelect(node.id)} onKeyDown={onKey}>
-      <rect className="rp-card" x={-width / 2} y={-18} width={width} height={36} rx={10} />
-      <rect className="rp-stripe" x={7 - width / 2} y={-9} width={4} height={18} rx={2} />
-      <text className="rp-node-label" x={17 - width / 2} y={stacked ? -3 : 5}>
-        {short(shown, width - 25 - (showBadge && !stacked ? badgeWidth : 0))}
+    <g className={cls} transform={`translate(${x} ${y})`} style={{ '--star': color(node) } as CSSProperties}
+      role="button" tabIndex={0} aria-label={`节点：${shown}`} aria-pressed={selected} data-node-id={node.id}
+      onMouseEnter={() => onHover(node.id)} onMouseLeave={() => onHover('')}
+      onClick={onSelect} onKeyDown={(e) => activate(e, onSelect)}>
+      <title>{shown}</title>
+      <circle r={r + 7} className="rp-halo" />
+      <circle r={r + 3} className="rp-ring" />
+      {satellite ? (
+        <>
+          <path className="rp-star" d="M0 -16 L14 0 L0 16 L-14 0 Z" />
+          <path fill="white" opacity=".5" d="M0 -13 L0 0 L-11 0 Z M0 0 L11 0 L0 13 Z" />
+        </>
+      ) : <circle r={r} className="rp-star" />}
+      {hub ? (
+        <>
+          <circle r={r + 6} className="rp-orbital-ring" />
+          <text textAnchor="middle" y={4} className="rp-core">R{node.attrs?.round}</text>
+          {node.attrs?.movingBreakpoint === 1 && (
+            <g transform="translate(23 -18)" className="rp-badge rp-bp">
+              <rect x={-13} y={-8} width={26} height={16} rx={8} />
+              <text textAnchor="middle" y={4}>BP+</text>
+            </g>
+          )}
+        </>
+      ) : locked ? <LockKeyhole x={-7} y={-7} size={14} color="white" /> :
+        origin ? <Sparkles x={-10} y={-10} size={20} color="white" /> :
+          <circle r={3.3} fill="white" opacity=".92" />}
+      <text className="gkg-node-label rp-node-label" textAnchor="middle" fontSize={fontSize} y={r + 19}>
+        {short(shown, pitch - 6, fontSize)}
       </text>
-      {showBadge && (
-        <g className="rp-badge" transform={`translate(${stacked ? 16 - width / 2 : width / 2 - badgeWidth - 6} ${stacked ? 8 : 0})`}>
-          <rect width={badgeWidth} y={stacked ? -7 : -11} height={stacked ? 15 : 22} rx={6} />
-          <text x={badgeWidth / 2} y={4} textAnchor="middle">{badge}</text>
+      {size && !locked && <text className="gkg-node-label rp-size" textAnchor="middle" y={r + 34}>{size}</text>}
+      {badge && (
+        <g className="rp-badge" transform={`translate(${pitch / 2 - width / 2 - 3} -17)`}>
+          <rect x={-width / 2} width={width} y={-9} height={18} rx={9} />
+          <text textAnchor="middle" y={4}>{badge}</text>
         </g>
       )}
-      <title>{shown}</title>
     </g>
   )
 }
 
-/** Crisp pure-SVG local graph replay with CSS-animated pulse packets. */
-export function ReplayCanvas({ bundle, frame, speed, playing, selectedId, onSelect }: Props) {
-  const [ref, width] = useCanvasWidth()
-  const [more, setMore] = useState<string>()
+export function ReplayCanvas({ bundle, frame, speed, playing, selectedId, onSelect, fullscreen, onFullscreen, children }: Props) {
+  const { width, camera, zoom, reset, bindings } = useReplayCamera()
+  const [hover, setHover] = useState('')
+  const [more, setMore] = useState<Orbit>()
   const orientation = orientationFor(width)
   const layout = useMemo(() => layoutReplay(bundle, orientation, width), [bundle, orientation, width])
-  const nodesById = useMemo(() => new Map(bundle.nodes.map((n) => [n.id, n])), [bundle])
-  const bands = layout.selfBand ? [...layout.bands, layout.selfBand] : layout.bands
-  const extras = bands.map((band) => ({
-    band, nodes: layout.overflow[band.key]?.filter((n) => frame.visibleNodes.has(n.id)) ?? [],
+  const edges = useMemo(() => {
+    const byId = new Map(bundle.nodes.map((n) => [n.id, n]))
+    return bundle.edges.flatMap((e) => {
+      const from = byId.get(e.from)!
+      const to = byId.get(e.to)!
+      const curve = edgeCurve(layout, e)
+      if (!curve || (from.lane === 'self' && !e.blocked)) return []
+      return [{ e, curve, ink: to.stage === 'assemble' ? teal : color(to) }]
+    })
+  }, [bundle, layout])
+  const focus = hover && frame.visibleNodes.has(hover) ? hover : selectedId
+  const neighbors = new Set([focus])
+  for (const e of bundle.edges) {
+    if (!frame.visibleEdges.has(e.id) || (e.from !== focus && e.to !== focus)) continue
+    neighbors.add(e.from)
+    neighbors.add(e.to)
+  }
+  const extras = (Object.keys(layout.clusters) as Orbit[]).map((key) => ({
+    key, point: layout.clusters[key]!, label: key === 'self' ? '自我泳道' : STAGE_LABEL[key],
+    nodes: layout.overflow[key]!.filter((n) => frame.visibleNodes.has(n.id)),
   })).filter((entry) => entry.nodes.length)
-  const expanded = extras.find(({ band }) => more === band.key)
-  const verdicts = [...frame.jev.values()]
-  const style = { '--speed': speed } as CSSProperties
+  const expanded = extras.find(({ key }) => key === more)
+  const select = (id: string) => {
+    setMore(undefined)
+    setHover('')
+    onSelect(id)
+  }
+  const { origin, selfBand } = layout
+  const fullLabel = fullscreen ? '退出全屏' : '全屏'
   return (
-    <div ref={ref} className={`rp-canvas rp-${orientation}`} data-orientation={orientation} style={style}>
-      <svg className="rp-svg" viewBox={`0 0 ${layout.width} ${layout.height}`} role="group" aria-label="局部图慢动作回放画布" preserveAspectRatio="xMidYMin meet">
-        {layout.bands.map((b, i) => (
-          <g key={b.key} className={`rp-band${frame.stageIndex === i ? ' active' : ''}${frame.stageIndex > i ? ' done' : ''}`}>
-            <rect x={b.x + 2} y={b.y + 2} width={b.w - 4} height={b.h - 4} rx={10} />
-            <text x={orientation === 'horizontal' ? b.x + b.w / 2 : b.x + 12} y={b.y + 21} textAnchor={orientation === 'horizontal' ? 'middle' : 'start'}>
-              {i + 1} · {short(b.label, b.w - 58)}
-            </text>
+    <div className="rp-canvas gkg-stage" data-orientation={orientation} data-rounds={bundle.stages.some((s) => s.key === 'rounds')} style={{ '--speed': speed } as CSSProperties}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' && expanded && !selectedId) {
+          e.stopPropagation()
+          setMore(undefined)
+        }
+      }}>
+      <svg {...bindings} className="rp-svg gkg-svg" viewBox={`0 0 ${layout.width} ${layout.height}`}
+        tabIndex={-1} role="group" aria-label="局部图慢动作回放画布" preserveAspectRatio="xMidYMid meet">
+        <g className="rp-camera" transform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}>
+          <g className="rp-orbits" aria-hidden="true">
+            {[0.45, 1, 1.75, 2.6, 3.55].map((k) => (
+              <circle key={k} cx={origin.x} cy={origin.y} r={k * (orientation === 'vertical' ? 102 : 166)} />
+            ))}
           </g>
-        ))}
-        {layout.selfBand && (
-          <g className="rp-self-band">
-            <rect x={layout.selfBand.x + 2} y={layout.selfBand.y} width={layout.selfBand.w - 4} height={layout.selfBand.h} rx={10} />
-            <text x={layout.selfBand.x + 14} y={layout.selfBand.y + 20}>{layout.selfBand.label}</text>
+          {selfBand && (
+            <g className="rp-self-band">
+              <path d={selfBand.path} className="rp-crescent" />
+              <path d={selfBand.path} strokeDasharray="5 5" />
+              <text className="gkg-node-label" x={15} y={layout.height - 19}>system_self 自我泳道</text>
+            </g>
+          )}
+          <g className="rp-edges">
+            {edges.map(({ e, curve: { d, p1, angle }, ink }) => {
+              if (!frame.visibleEdges.has(e.id)) return null
+              const fresh = playing && frame.liveEdges.has(e.id)
+              const lit = focus && (e.from === focus || e.to === focus)
+              const dropped = frame.jev.get(e.to) === 'dropped' || frame.jev.get(e.from) === 'dropped'
+              const reason = e.blocked?.reason
+              const cls = ['rp-edge', focus ? (lit ? 'lit' : 'dim') : dropped && 'faded', fresh && 'fresh'].filter(Boolean).join(' ')
+              return (
+                <g key={e.id} className={cls} data-edge-id={e.id} data-via={e.via} data-blocked={reason}
+                  style={{ color: reason ? (reason === 'self_terminal' ? violet : crimson) : ink }}
+                  role={reason ? 'img' : undefined} aria-label={reason && BLOCK_LABEL[reason]}>
+                  <path d={d} className="rp-edge-line" />
+                  {fresh && <path d={d} className="rp-pulse" pathLength={100} />}
+                  {reason === 'self_terminal' ? (
+                    <g className="rp-barrier" transform={`translate(${p1.x} ${p1.y}) rotate(${angle})`}>
+                      <line x1={-4} x2={-4} y1={-11} y2={11} />
+                      <line y1={-11} y2={11} />
+                    </g>
+                  ) : reason && (
+                    <g className="rp-shield" transform={`translate(${p1.x} ${p1.y})`}>
+                      <circle className="rp-burst" r={16} />
+                      <circle r={11} />
+                      <path d="M0 -6 L5 -4 L5 0 C5 3.5 2.6 5.6 0 6.6 C-2.6 5.6 -5 3.5 -5 0 L-5 -4 Z" />
+                    </g>
+                  )}
+                </g>
+              )
+            })}
           </g>
-        )}
-        {orientation === 'horizontal' && layout.bands.slice(1).map((b, i) => (
-          <g key={b.key} className="rp-flow">
-            <path className="rp-edge-line" d={`M${b.x - 16} 19 c12 -6 20 6 32 0`} />
-            {playing && frame.stageIndex === i + 1 && <path className="rp-pulse" d={`M${b.x - 16} 19 c12 -6 20 6 32 0`} pathLength={100} />}
-          </g>
-        ))}
-        <g className="rp-edges">
-          {bundle.edges.map((e) => {
-            if (!frame.visibleEdges.has(e.id)) return null
-            const curve = edgeCurve(layout, e)
-            if (!curve) return null
-            const fresh = playing && frame.liveEdges.has(e.id)
-            if (e.blocked) {
-              const tangent = { x: Math.sign(curve.p1.x - curve.c2.x), y: Math.sign(curve.p1.y - curve.c2.y) }
-              return <BlockedEdge key={e.id} edge={e} d={pathOf(curve)} point={curve.p1} tangent={tangent} fresh={fresh} />
-            }
-            const to = nodesById.get(e.to)
-            const dropped = to && frame.jev.get(to.id) === 'dropped'
-            const d = pathOf(curve)
+          {bundle.nodes.map((n) => {
+            const point = layout.nodes[n.id]
+            if (!point || !frame.visibleNodes.has(n.id)) return null
+            return <NodeGlyph key={n.id} node={n} point={point} pitch={layout.pitch} verdict={frame.jev.get(n.id)}
+              dim={Boolean(focus && !neighbors.has(n.id))} selected={selectedId === n.id}
+              onSelect={() => select(n.id)} onHover={setHover} />
+          })}
+          {extras.map(({ key, point, label, nodes }) => {
+            const toggle = () => setMore(more === key ? undefined : key)
             return (
-              <g key={e.id} className={`rp-edge${dropped ? ' rp-edge-dropped' : ''}`} data-edge-id={e.id}>
-                <path d={d} className="rp-edge-line" />
-                {fresh && frame.visibleNodes.has(e.to) && <path d={d} className="rp-pulse" pathLength={100} />}
+              <g key={key} className="rp-more" role="button" tabIndex={0} aria-expanded={more === key}
+                aria-label={`${label} +${nodes.length} 更多`} transform={`translate(${point.x} ${point.y})`}
+                onClick={toggle} onKeyDown={(e) => activate(e, toggle)}>
+                <rect x={-42} y={-14} width={84} height={28} rx={14} />
+                <text textAnchor="middle" y={4}>{more === key ? '收起' : `+${nodes.length} 更多`}</text>
               </g>
             )
           })}
         </g>
-        {layout.bands.filter((b) => b.key === 'sieve' && !bundle.nodes.some((n) => n.stage === b.key)).map((b) => (
-          <g key={b.key} className="rp-summary" transform={`translate(${b.x + b.w / 2} ${b.y + 46})`}>
-            {(Object.keys(verdictLabels) as JevVerdict[]).map((v, i) => (
-              <text key={v} textAnchor="middle" x={orientation === 'vertical' ? (i - 1) * 96 : 0}
-                y={orientation === 'vertical' ? 18 : i * 25 + 10}>
-                {verdictLabels[v]} · {verdicts.filter((x) => x === v).length}
-              </text>
-            ))}
-          </g>
-        ))}
-        <g className="rp-nodes">
-          {REPLAY_STAGES.flatMap((k) => bundle.nodes.filter((n) => n.stage === k)).map((n) => {
-            if (!frame.visibleNodes.has(n.id)) return null
-            const p = layout.nodes[n.id]
-            if (!p) return null
-            return <NodeGlyph key={n.id} node={n} x={p.x} y={p.y} width={layout.cardWidth} verdict={frame.jev.get(n.id)} selected={selectedId === n.id} onSelect={onSelect} />
-          })}
-        </g>
-        {extras.map(({ band, nodes }) => (
-          <g key={band.key} className="rp-more" role="button" tabIndex={0} aria-expanded={more === band.key}
-            aria-label={`${band.label} +${nodes.length} 更多`}
-            transform={`translate(${band.x + band.w / 2} ${band.y + band.h - 19})`}
-            onClick={() => setMore(more === band.key ? undefined : band.key)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' && e.key !== ' ') return
-              e.preventDefault()
-              e.stopPropagation()
-              setMore(more === band.key ? undefined : band.key)
-            }}>
-            <rect x={-42} y={-12} width={84} height={24} rx={12} />
-            <text textAnchor="middle" y={4}>{more === band.key ? '收起' : `+${nodes.length} 更多`}</text>
-          </g>
-        ))}
       </svg>
-      {expanded && <div className="rp-overflow" role="group" aria-label={expanded.band.label}>
+      <div className="rp-camera-tools gkg-hud-controls" role="group" aria-label="星图缩放与全屏控制">
+        <button type="button" className="gkg-ctrl-btn" aria-label="缩小" onClick={() => zoom(1 / 1.2)}><Minus size={15} /></button>
+        <span className="gkg-zoom-pct">{Math.round(camera.zoom * 100)}%</span>
+        <button type="button" className="gkg-ctrl-btn" aria-label="放大" onClick={() => zoom(1.2)}><Plus size={15} /></button>
+        <button type="button" className="gkg-ctrl-btn" aria-label="适应画布" title="适应画布" onClick={reset}><RotateCcw size={15} /></button>
+        <button type="button" className="gkg-ctrl-btn" aria-label={fullLabel} title={fullLabel} onClick={onFullscreen}>
+          {fullscreen ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </button>
+      </div>
+      {expanded && !selectedId && <div className="rp-overflow" role="group" aria-label={expanded.label}>
+        <div className="rp-inspector-head">
+          <strong>{expanded.label} · {expanded.nodes.length}</strong>
+          <button type="button" className="obs-clear-btn" aria-label="关闭列表" onClick={() => setMore(undefined)}><X size={15} /></button>
+        </div>
         {expanded.nodes.map((n) => (
-          <button type="button" key={n.id} className="link-btn" onClick={() => onSelect(n.id)}>
-            {n.drawer === 'vault' ? '保险箱条目' : n.label}
-          </button>
+          <button type="button" key={n.id} className="link-btn" onClick={() => select(n.id)}>{canvasLabel(n)}</button>
         ))}
       </div>}
+      {children}
     </div>
   )
 }

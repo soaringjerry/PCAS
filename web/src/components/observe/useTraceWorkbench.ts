@@ -17,11 +17,12 @@ import { parsePromptSections, type ObserveStoryItem, type PromptSection } from '
 import { useStore } from '../../store/context'
 import { useModelCallPayload, useUsageCallTrace } from '../../store/observe'
 import { useToast } from '../../store/toast'
-import type { TraceSiblingRef } from './ObserveTodayView'
+import type { TraceNavState, TraceSiblingRef } from './ObserveTodayView'
+import { buildAssemblyRounds } from './assemblyRounds'
 import { tryPrettyJSON, groupToolRounds } from './traceWorkbenchHelpers'
 
-export type WorkbenchTab = 'prompt' | 'evidence' | 'raw' | 'json' | 'replay' | 'cache'
-export type MobilePane = 'tree' | 'prompt' | 'evidence' | 'raw' | 'replay' | 'cache'
+export type WorkbenchTab = Exclude<TraceNavState['initialTab'], 'cache' | undefined>
+export type MobilePane = 'tree' | Exclude<WorkbenchTab, 'json'>
 type PromptSort = 'pos' | 'cost'
 type RawPane = 'input' | 'system' | 'output' | 'schema'
 type RefFilter = 'all' | 'direct' | 'claim' | 'source'
@@ -33,7 +34,7 @@ export interface TraceWorkbenchProps {
   standaloneCall?: UsageCall | null
   runCalls?: UsageCall[]
   runId?: string | null
-  initialTab?: WorkbenchTab
+  initialTab?: TraceNavState['initialTab']
   siblings?: TraceSiblingRef[]
   siblingIndex?: number
   onStepSibling?: (delta: -1 | 1) => void
@@ -63,12 +64,12 @@ export function useTraceWorkbench({
     story?.id ??
     (usageId ? `usage:${usageId}` : callId ? `call:${callId}` : standaloneCall ? `sc:${standaloneCall.id}` : runId ? `run:${runId}` : 'empty')
 
-  // Observe v4 tabs opened by link also light up their mobile segment.
-  const initialMobilePane: MobilePane = initialTab === 'replay' || initialTab === 'cache' ? initialTab : 'prompt'
-  const [ui, setUi] = useState<{
+  const initialUI: {
     key: string
     tab: WorkbenchTab | null
     mobilePane: MobilePane
+    focusCache: boolean
+    focusRound: number | null
     selectedCallId: string | null
     selectedUsageId: string | null
     promptSort: PromptSort
@@ -81,10 +82,12 @@ export function useTraceWorkbench({
     showAllActiveRefs: boolean
     showDeletedRefs: boolean
     showAllPlanGroups: boolean
-  }>({
+  } = {
     key: entityKey,
-    tab: initialTab ?? null,
-    mobilePane: initialMobilePane,
+    tab: initialTab === 'cache' ? 'prompt' : initialTab ?? null,
+    mobilePane: initialTab === 'replay' ? 'replay' : 'prompt',
+    focusRound: null,
+    focusCache: initialTab === 'cache',
     selectedCallId: null,
     selectedUsageId: null,
     promptSort: 'pos',
@@ -97,33 +100,15 @@ export function useTraceWorkbench({
     showAllActiveRefs: false,
     showDeletedRefs: false,
     showAllPlanGroups: false,
-  })
-
-  const active =
-    ui.key === entityKey
-      ? ui
-      : {
-          key: entityKey,
-          tab: initialTab ?? null,
-          mobilePane: initialMobilePane,
-          selectedCallId: null,
-          selectedUsageId: null,
-          promptSort: 'pos' as PromptSort,
-          query: '',
-          expandedLayers: null,
-          expandedFullCode: {},
-          rawPane: 'input' as RawPane,
-          prettyJSON: true,
-          refFilter: 'all' as RefFilter,
-          showAllActiveRefs: false,
-          showDeletedRefs: false,
-          showAllPlanGroups: false,
-        }
+  }
+  const [ui, setUi] = useState(initialUI)
+  const active = ui.key === entityKey ? ui : initialUI
 
   const patchUI = (patch: Partial<typeof ui>) => {
     setUi((prev) => {
       const base = prev.key === entityKey ? prev : active
-      return { ...base, ...patch, key: entityKey }
+      // A cache jump applies only to the navigation that requested it.
+      return { ...base, focusCache: false, focusRound: null, ...patch, key: entityKey }
     })
   }
 
@@ -180,17 +165,18 @@ export function useTraceWorkbench({
 
   const toolTraces = useMemo<ToolTraceItem[]>(() => {
     const metaTraces = Array.isArray(payload.data?.requestMeta?.toolTraces)
-      ? (payload.data!.requestMeta!.toolTraces as ToolTraceItem[])
+      ? payload.data.requestMeta.toolTraces
       : []
     if (metaTraces.length > 0) return metaTraces
-    if (inv?.toolTraces && inv.toolTraces.length > 0) return inv.toolTraces
+    if (inv?.toolTraces?.length && inv.id === resolvedCallId) return inv.toolTraces
     const cur = chain.find((c) => c.id === resolvedCallId && c.toolTraces?.length)
     if (cur?.toolTraces) return cur.toolTraces
-    const any = chain.find((c) => c.toolTraces && c.toolTraces.length > 0)
-    return any?.toolTraces ?? []
+    return []
   }, [chain, inv, payload.data, resolvedCallId])
 
   const toolRounds = useMemo(() => groupToolRounds(toolTraces), [toolTraces])
+
+  const assemblyRounds = useMemo(() => buildAssemblyRounds(payload.data, toolRounds), [payload.data, toolRounds])
 
   const cachePrefixBytes =
     typeof payload.data?.requestMeta?.cachePrefixBytes === 'number'
@@ -444,7 +430,7 @@ export function useTraceWorkbench({
       chain, timing, inv, payload, toolTraces,
     },
     prompt: {
-      ...code, resolvedCallId, payload, promptSections, schemaJSONStr,
+      ...code, resolvedCallId, payload, promptSections, schemaJSONStr, assemblyRounds,
       cachePrefixBytes, activeCachedTokens, activeCacheSavings, activeCacheHitPct,
     },
     evidence: {

@@ -10,8 +10,12 @@ import (
 )
 
 // VaultIDsTx resolves evidence in the same snapshot as the subsequent read.
-// An unknown or auto-selected destination has no local guarantee.
+// An unknown or auto-selected destination has no local guarantee; the built-in
+// offline "manual" copy/paste agent never calls any remote API.
 func VaultIDsTx(ctx context.Context, tx pgx.Tx, db *kernel.DB, owner memory.ID, agent string, ids []string) (map[memory.ID]bool, error) {
+	if agent == "manual" {
+		return nil, nil
+	}
 	if info, ok := db.Model(agent); ok && info.LocalOrLAN {
 		return nil, nil
 	}

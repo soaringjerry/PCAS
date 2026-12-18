@@ -13,7 +13,9 @@ export function SideSheet({ title, top, className, onClose, children }: {
 }) {
   useEscape(onClose)
   const panel = useRef<HTMLDivElement>(null)
-  useEffect(() => panel.current?.focus(), [])
+  useEffect(() => {
+    panel.current?.focus()
+  }, [])
   return createPortal(
     <>
       <div className="scrim" onClick={onClose} />

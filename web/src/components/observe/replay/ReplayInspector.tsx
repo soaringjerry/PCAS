@@ -8,7 +8,9 @@ const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人抽屉拦截', s
 /** Drawer with everything the bundle says about one node. */
 export function ReplayInspector({ bundle, node, verdict, onSelect, onClose }: { bundle: ObserveReplayBundle; node: ReplayNode; verdict?: 'keep' | 'open' | 'dropped'; onSelect: (id: string) => void; onClose: () => void }) {
   const panel = useRef<HTMLElement>(null)
-  useEffect(() => panel.current?.scrollIntoView({ block: 'nearest' }), [node.id])
+  useEffect(() => {
+    panel.current?.scrollIntoView({ block: 'nearest' })
+  }, [node.id])
   const decision = bundle.jevDecisions.find((d) => d.nodeId === node.id)
   // Neighbours in the vault stay unnamed; only the node opened on purpose shows its own text.
   const label = (id: string) => {

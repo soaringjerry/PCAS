@@ -112,6 +112,7 @@ async function mockBackend(page: Page, start: Partial<Pick<Backend, 'handover' |
   // The hall's own reads (phase 3.5 / phase 5): no dates, nothing under 在推进, and no active proactive suggestions.
   await page.route((url) => url.pathname === '/v1/workspace/schedule', (route) => route.fulfill({ json: { days: [], unclear: [], overdue: [] } }))
   await page.route((url) => url.pathname === '/v1/workspace/in-progress', (route) => route.fulfill({ json: { items: [], total: 0, remaining: 0 } }))
+  await page.route('**/v1/workspace/self/state', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route('**/v1/workspace/self/dream/status', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route('**/v1/workspace/self/curiosity/status', (route) => route.fulfill({ status: 404, json: { error: 'not_found' } }))
   await page.route((url) => url.pathname === '/v1/workspace/suggestions', (route) => route.fulfill({ json: { items: [] } }))

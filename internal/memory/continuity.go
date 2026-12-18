@@ -41,6 +41,8 @@ type ConversationReader interface {
 // MailHeaders preserves transport identities separately from untrusted body text.
 type MailHeaders struct {
 	From            string `json:"from"`
+	To              string `json:"to,omitempty"`
+	Cc              string `json:"cc,omitempty"`
 	MessageID       string `json:"messageId"`
 	ListID          string `json:"listId,omitempty"`
 	ListUnsubscribe string `json:"listUnsubscribe,omitempty"`

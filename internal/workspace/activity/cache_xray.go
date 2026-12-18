@@ -53,6 +53,8 @@ type DiffLine struct {
 	Mark *[2]int `json:"mark,omitempty"`
 }
 
+// ByteOffset equals CommonPrefixBytes on the instructions + model input
+// ruler. CharOffset, Line and Column are relative to Target for the diff.
 type CacheDivergence struct {
 	ByteOffset   int    `json:"byteOffset"`
 	CharOffset   int    `json:"charOffset"`
@@ -203,7 +205,7 @@ func BuildCacheXRay(in CacheXRayInput) CacheXRayReport {
 	if r.BaselineMode == "" {
 		r.BaselineMode = "same_role"
 	}
-	r.Segments.Current = c.segments
+	r.Segments.Current = c.rulerSegments()
 	r.Segments.Baseline = []PromptSegment{}
 	r.Breakpoints = c.breakpoints()
 	r.Verdict.SavedUSD = c.CacheSavings
@@ -214,7 +216,7 @@ func BuildCacheXRay(in CacheXRayInput) CacheXRayReport {
 	if in.Baseline != nil {
 		b = parseCachePrompt(*in.Baseline)
 		r.Baseline = &b.Ref
-		r.Segments.Baseline = b.segments
+		r.Segments.Baseline = b.rulerSegments()
 		r.Verdict.DeltaUSD = c.Cost - b.Cost
 	}
 	switch {
@@ -273,12 +275,20 @@ func (r *CacheXRayReport) compare(c, b cachePrompt) {
 		r.cause("request_framing_changed", "certain")
 	}
 	raw, n := prefixBytes(c.ModelInput, b.ModelInput)
-	r.RawMismatchByte, r.CommonPrefixBytes = raw, n
+	switch {
+	case r.ToolsEqual != nil && !*r.ToolsEqual:
+		// Tools precede the captured text. Their hash has no byte span.
+	case instUnknown || !same:
+		r.RawMismatchByte, r.CommonPrefixBytes = instRaw, instSafe
+	default:
+		r.RawMismatchByte, r.CommonPrefixBytes = len(c.Instructions)+raw, len(c.Instructions)+n
+	}
 	beyond := c.meta.InputTruncated && raw == len(c.ModelInput) || b.meta.InputTruncated && raw == len(b.ModelInput)
 	differs := !beyond && c.ModelInput != b.ModelInput
 	seg := c.segmentAt(n)
-	if differs && r.Divergence == nil {
+	if differs && !instUnknown && r.Divergence == nil {
 		r.Divergence = divergence("model_input", c.ModelInput, b.ModelInput, n, seg)
+		r.Divergence.ByteOffset = r.CommonPrefixBytes
 	}
 	framed := len(r.Causes) == 0 && !instUnknown
 	r.Breakpoints.StaticReusable = framed && c.static > 0 && c.static == b.static && n >= c.static

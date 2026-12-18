@@ -30,7 +30,8 @@ type MailHeaders = memory.MailHeaders
 
 func mailHeaders(get func(string) string) *MailHeaders {
 	h := &MailHeaders{
-		From: get("From"), MessageID: get("Message-ID"), References: get("References"),
+		From: get("From"), To: get("To"), Cc: get("Cc"),
+		MessageID: get("Message-ID"), References: get("References"),
 		ListID: get("List-ID"), ListUnsubscribe: get("List-Unsubscribe"), Precedence: get("Precedence"),
 		AutoSubmitted: get("Auto-Submitted"), InReplyTo: get("In-Reply-To"),
 	}

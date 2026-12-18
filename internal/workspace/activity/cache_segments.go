@@ -200,8 +200,27 @@ func parseCachePrompt(c CacheCall) cachePrompt {
 	return p
 }
 
+// Keep field-relative spans for slicing captured text. Only the wire report
+// uses a single ruler, with instructions immediately before the model input.
+func (p cachePrompt) rulerSegments() []PromptSegment {
+	spans := append([]PromptSegment{}, p.segments...)
+	for i := range spans {
+		if spans[i].ID != "system" {
+			spans[i].StartByte += len(p.Instructions)
+			spans[i].EndByte += len(p.Instructions)
+		}
+	}
+	return spans
+}
+
 func (p cachePrompt) breakpoints() CacheBreakpoints {
 	bp := CacheBreakpoints{Strategy: p.meta.CacheStrategy, StaticOffset: p.static, HistoryOffset: p.history}
+	if bp.StaticOffset > 0 {
+		bp.StaticOffset += len(p.Instructions)
+	}
+	if bp.HistoryOffset > 0 {
+		bp.HistoryOffset += len(p.Instructions)
+	}
 	raw := p.meta.Breakpoints
 	if len(raw) > 0 {
 		if raw[0] == '[' {
@@ -228,6 +247,9 @@ func (p cachePrompt) breakpoints() CacheBreakpoints {
 			point.Role, point.Label, point.Target = "bp2", "固定前缀", "model_input"
 		case "history":
 			point.Role, point.Label, point.Target = "bp3", "对话历史", "model_input"
+		}
+		if point.Target == "model_input" || point.Target == "" && (point.Role == "bp2" || point.Role == "bp3") {
+			point.Offset += len(p.Instructions)
 		}
 	}
 	if bp.Strategy == "" {

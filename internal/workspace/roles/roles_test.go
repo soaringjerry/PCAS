@@ -228,3 +228,25 @@ func TestRosterSharesCompanionAcrossWorldlinesAndKeepsThreadsSilent(t *testing.T
 		}
 	}
 }
+
+func TestSituationIdentityComesOnlyFromManualPin(t *testing.T) {
+	raw := RawSituation{GlobalRules: []string{"Use short answers"}, ActiveFocusItems: []string{"old item"}}
+	before := SynthesizeSituation(raw, time.Time{})
+	raw.IdentityClaims = []string{"portal notification", "unrelated mail"}
+	after := SynthesizeSituation(raw, time.Time{})
+	if after.Who.Pinned || after.Who.Summary != "" || after.Cache.L1 != before.Cache.L1 || len(after.Who.Details) != 1 || after.Who.Details[0] != raw.GlobalRules[0] {
+		t.Fatal(after.Who, after.Cache.L1)
+	}
+	a := ContextAnchor{Pin: after.Pin, Rules: after.Who.Details}
+	if got := FormatContextAnchorStatic(a); !strings.Contains(got, raw.GlobalRules[0]) || strings.Contains(got, "portal") || strings.Contains(got, "unrelated") || strings.Contains(got, "old item") {
+		t.Fatal(got)
+	}
+	if got := FormatContextAnchorDynamic(a); got != "" {
+		t.Fatal(got)
+	}
+	raw.Pin.IdentitySummary = "owner introduction"
+	pinned := SynthesizeSituation(raw, time.Time{})
+	if !pinned.Who.Pinned || pinned.Who.Summary != raw.Pin.IdentitySummary || pinned.Cache.L1.Hash == before.Cache.L1.Hash {
+		t.Fatal(pinned.Who, pinned.Cache.L1)
+	}
+}

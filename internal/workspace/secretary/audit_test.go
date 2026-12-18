@@ -19,6 +19,7 @@ import (
 func TestClassifyAuditTier(t *testing.T) {
 	reply := Output{Reply: "OK"}
 	action := []Action{{Op: "create_task"}}
+	recalled := Asking{Tier: "light", Sources: map[string]workspace.DeskSourceItem{"S1": {Text: "fact"}}}
 	for _, tc := range []struct {
 		state  Asking
 		answer Output
@@ -32,7 +33,9 @@ func TestClassifyAuditTier(t *testing.T) {
 		{Asking{Tier: "heavy"}, reply, false, AuditTierAsync},
 		{Asking{ToolTraces: []ai.ToolTrace{{Tool: "read"}}}, reply, false, AuditTierAsync},
 		{Asking{ToolFindings: "fact"}, Output{Bubbles: []string{"OK"}}, false, AuditTierAsync},
-		{Asking{Sources: map[string]workspace.DeskSourceItem{"S1": {Text: "fact"}}}, reply, false, AuditTierAsync},
+		{recalled, reply, false, AuditTierNone},
+		{recalled, Output{Reply: "OK", Used: []string{"S1"}}, false, AuditTierAsync},
+		{recalled, Output{Reply: "OK", Actions: action, Used: []string{"M1", "S1"}}, false, AuditTierAsync},
 		{Asking{}, Output{Reply: "OK", Used: []string{"M1"}}, false, AuditTierAsync},
 		{Asking{}, reply, true, AuditTierSync},
 		{Asking{}, Output{MissingKeyInfo: true, Actions: action}, false, AuditTierSync},
@@ -205,6 +208,29 @@ func (f *auditFixture) SaveTurnCorrection(ctx context.Context, scope memory.Scop
 	}
 	f.saved = append(f.saved, correction)
 	return nil
+}
+
+func TestDeskTurnSkipsAsyncAuditForSmokeAndSingleProvider(t *testing.T) {
+	for _, smoke := range []bool{true, false} {
+		synctest.Test(t, func(t *testing.T) {
+			f := &auditFixture{}
+			req := workspace.DeskTurnRequest{}
+			var providers modelcall.Providers
+			if smoke {
+				req.SmokeID = string(memory.NewID())
+			} else {
+				providers = &ai.Registry{Config: ai.Configuration{Providers: []ai.Provider{
+					{ID: "secretary", Protocol: "openai", BaseURL: "http://model.lan/v1"},
+				}}}
+			}
+			svc := Service{Store: f, Calls: modelcall.New(providers, f, f, f)}
+			out, err := svc.DeskTurn(t.Context(), memory.Scope{OwnerID: memory.NewID()}, req)
+			synctest.Wait()
+			if err != nil || out.Turn.Reply != "Wednesday" || out.Turn.AuditPending || len(f.requests) != 1 {
+				t.Fatalf("smoke=%t: turn=%+v err=%v calls=%d", smoke, out.Turn, err, len(f.requests))
+			}
+		})
+	}
 }
 
 func TestAuditRunsOnceAfterCommitAndClearsPendingEvenAfterTimeout(t *testing.T) {

@@ -125,7 +125,7 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 	if failure == nil {
 		auditTier = ClassifyAuditTier(state, asked.Answer, asked.AddedMemory)
 		if auditor, ok := m.(auditChecker); ok && auditTier == AuditTierSync && NeedsCheck(asked.Answer) {
-			auditRiskyActions(ctx, auditor, state, &asked.Answer)
+			auditRiskyActions(ctx, auditor, state, &asked)
 		}
 	}
 	if err := s.BeginWrite(ctx); err != nil {

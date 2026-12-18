@@ -4,6 +4,7 @@ import { evidence } from './support/real'
 test('generic connector persists, scoped webhook cannot read memory, archive upload queues parsing', async ({ page }, info) => {
   const errors: string[] = []
   page.on('pageerror', e => errors.push(e.message))
+  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.goto('/inputs')
   await page.getByLabel('访问令牌').fill(process.env.PCAS_TEST_API_TOKEN ?? 'pcas-browser-check-secret-123456789012')
   await page.getByRole('button', { name: '登录', exact: true }).click()

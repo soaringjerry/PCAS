@@ -219,7 +219,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         kind: optStr(x.kind) || 'node',
         label: optStr(x.label) || id,
         stage,
-        lane: x.lane === 'self' ? 'self' : 'main',
+        lane: x.lane === 'self' || x.lane === 'system_self' || x.kind === 'system_self' ? 'self' : 'main',
         atMs: reqNum(x.atMs ?? stageStart.get(stage) ?? 0, `nodes[${i}].atMs`),
       }
       const d = drawer(x.drawer ?? x.privacy)
@@ -276,6 +276,16 @@ export function parseReplayBundle(raw: unknown): ParseResult {
       if (edgeId) out.edgeId = edgeId
       return out
     }).sort((a, b) => a.atMs - b.atMs)
+    // Production bundles place timing on node_on / edge_run events. Respect explicit
+    // times on older and offline nodes, including a time of zero.
+    const nodeOn = new Map(events.filter((e) => e.type === 'node_on').map((e) => [e.nodeId, e.atMs]))
+    const edgeOn = new Map(events.filter((e) => e.type === 'edge_run' || e.type === 'edge_block').map((e) => [e.edgeId, e.atMs]))
+    nodes.forEach((n, i) => {
+      if ((r.nodes as Raw[])[i].atMs == null) n.atMs = nodeOn.get(n.id) ?? n.atMs
+    })
+    edges.forEach((e, i) => {
+      if ((r.edges as Raw[])[i].atMs == null) e.atMs = edgeOn.get(e.id) ?? e.atMs
+    })
     const cacheXRay = r.cacheXRay ? normalizeCacheXRay(r.cacheXRay) : null
     let assembly: ReplayAssembly | null = null
     if (isObj(r.assembly)) {

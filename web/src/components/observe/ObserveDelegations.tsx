@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { ChevronRight, Search, X } from 'lucide-react'
+import { workspaceLabel } from '../../domain/team'
 import { formatShortWhen } from '../../domain/time'
 import { formatCost } from '../../domain/observe'
 import type { ObserveStoryItem } from '../../domain/observeStory'
@@ -57,14 +58,14 @@ export function ObserveDelegations({
   }, [allOrderStories, orderRole, orderSearch, orderStatus])
 
   return (
-    <div className="obs-orders-root stack" role="region" aria-label="全部交办记录">
+    <div className="obs-orders-root stack" role="region" aria-label="后台任务记录">
       <div className="obs-orders-filterbar">
         <label className="search grow">
           <Search size={15} />
           <input
             type="search"
-            placeholder="搜索交办标题、编号或回答摘要…"
-            aria-label="筛选交办记录"
+            placeholder="搜索任务标题、编号或回答摘要…"
+            aria-label="筛选后台任务记录"
             value={orderSearch}
             onChange={(e) => setOrderSearch(e.target.value)}
           />
@@ -80,7 +81,7 @@ export function ObserveDelegations({
           )}
         </label>
         <select
-          aria-label="按交办状态筛选"
+          aria-label="按任务状态筛选"
           className="input obs-compact-select"
           value={orderStatus}
           onChange={(e) => setOrderStatus(e.target.value)}
@@ -101,12 +102,12 @@ export function ObserveDelegations({
             <option value="">全部团队成员</option>
             {roster.core.map((r) => (
               <option key={r.key} value={r.key}>
-                {r.name} · {r.title}
+                {r.name} · {workspaceLabel(r.title)}
               </option>
             ))}
             {roster.shopkeepers.map((r) => (
               <option key={r.key} value={r.key}>
-                {r.name}
+                {workspaceLabel(r.name)}
               </option>
             ))}
           </select>
@@ -123,15 +124,15 @@ export function ObserveDelegations({
       {loading && visibleOrders.length === 0 ? (
         <Sheet pad>
           <p className="row obs-meta-text">
-            <Spinner /> 正在加载近期交办记录…
+            <Spinner /> 正在加载近期后台任务记录…
           </p>
         </Sheet>
       ) : visibleOrders.length === 0 ? (
         <Sheet pad>
           <Empty>
             {allOrderStories.length === 0
-              ? '暂无交办记录。在首页向阿序交代一句话，每笔交办与 Prompt 组装都会出现在这里。'
-              : '当前筛选条件下没有匹配的交办记录。'}
+              ? '暂无后台任务记录。在大厅开始对话后，可在这里查看处理过程。'
+              : '当前筛选条件下没有匹配的后台任务记录。'}
           </Empty>
         </Sheet>
       ) : (

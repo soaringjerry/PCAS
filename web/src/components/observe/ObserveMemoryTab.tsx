@@ -40,12 +40,6 @@ const CLEANUP_NOTE: Record<NoiseCleanupLevel, string> = {
   aggressive: '更积极精简长期不活跃条目，保持工作区与 Prompt 极简。',
 }
 
-/** Memory Rules Lab v3 (P5):
- *  - Smooth log(1+d) forgetting curve + 3 presets + sliders + group overrides
- *  - 3 fill-in-the-blank Chinese sentences replacing dense radio-card walls
- *  - Sensitive groups short removable list + searchable picker (zero 60-chip wall!)
- *  - Unified 3-tier Model Trust List (long names middle-truncated, disabled collapsed)
- *  - Conditional dirty Save Bar with concrete live diff sentence */
 export function ObserveMemoryTab() {
   const { state } = useStore()
   const toast = useToast()
@@ -129,8 +123,6 @@ export function ObserveMemoryTab() {
     reference: snapshot?.layers?.reference ?? 0,
   }
 
-  const groupOptions = useMemo(() => (Array.isArray(snapshot?.groups) ? snapshot.groups : []), [snapshot])
-
   const handleSave = async () => {
     const ok = await polState.save({
       decay: draft.decay,
@@ -142,11 +134,6 @@ export function ObserveMemoryTab() {
       toast.show('全局记忆规则已保存，并立即生效')
     }
   }
-
-  const sensitiveRuleCount =
-    draft.sensitivity.sensitiveGroups.length + draft.sensitivity.sensitiveConnectors.length
-  const baseRuleCount =
-    serverPolicy.sensitivity.sensitiveGroups.length + serverPolicy.sensitivity.sensitiveConnectors.length
 
   // Concrete human-readable diff sentence for the sticky Save Bar.
   const impactSummaryParts = useMemo(() => {
@@ -160,9 +147,7 @@ export function ObserveMemoryTab() {
     if (liveHeat.pinned !== baseHeat.pinned) {
       parts.push(`置顶 ${baseHeat.pinned} → ${liveHeat.pinned} (${formatSignedDelta(liveHeat.pinned, baseHeat.pinned)})`)
     }
-    if (sensitiveRuleCount !== baseRuleCount) {
-      parts.push(`隐私红线 ${baseRuleCount} → ${sensitiveRuleCount} 项`)
-    }
+    if (draft.sensitivity !== serverPolicy.sensitivity) parts.push('隐私抽屉的读取规则已调整')
     if (
       draft.trust.chatMode !== serverPolicy.trust.chatMode ||
       draft.trust.autoActionMode !== serverPolicy.trust.autoActionMode ||
@@ -171,7 +156,7 @@ export function ObserveMemoryTab() {
       parts.push('采信门槛已调整')
     }
     return parts
-  }, [baseHeat, baseRuleCount, draft.trust, liveHeat, sensitiveRuleCount, serverPolicy.trust])
+  }, [baseHeat, draft, liveHeat, serverPolicy])
 
   const showSaveBar = dirty || polState.saving || Boolean(polState.saveError)
 
@@ -182,8 +167,7 @@ export function ObserveMemoryTab() {
         <p className="obs-hero-sentence">
           记忆库共 <strong>{totalMemories.toLocaleString('zh-CN')}</strong> 条（热门{' '}
           <strong>{liveHeat.hot}</strong> · 变淡 {liveHeat.fading} · 沉睡 {liveHeat.dormant}
-          {liveHeat.pinned > 0 ? ` · 置顶 ${liveHeat.pinned}` : ''}），隐私红线{' '}
-          <strong>{sensitiveRuleCount}</strong> 项。
+          {liveHeat.pinned > 0 ? ` · 置顶 ${liveHeat.pinned}` : ''}）。
         </p>
         <div className="obs-hero-status-row">
           <span className="obs-meta-text">
@@ -250,17 +234,11 @@ export function ObserveMemoryTab() {
         </div>
       )}
 
-      <MemoryDecaySection
-        draft={draft}
-        setDraft={setDraft}
-        dirty={dirty}
-        baseHeat={baseHeat}
-        liveHeat={liveHeat}
-        groupOptions={groupOptions}
-      />
+      <MemoryPrivacySection draft={draft} setDraft={setDraft} snapshot={snapshot} />
+      <MemoryDecaySection draft={draft} setDraft={setDraft} />
 
       {/* SECTION 2: 3 Fill-in-the-Blank Chinese Sentences for Memory Trust */}
-      <Sheet title={<h3>2. 记忆置信度水闸</h3>} pad>
+      <Sheet title={<h3>何时采信记忆</h3>} pad>
         <div className="stack">
           <div className="stack-sm">
             <div className="obs-trust-bar" aria-label="当前记忆库置信度分布">
@@ -368,13 +346,6 @@ export function ObserveMemoryTab() {
           </div>
         </div>
       </Sheet>
-
-      <MemoryPrivacySection
-        draft={draft}
-        setDraft={setDraft}
-        snapshot={snapshot}
-        groupOptions={groupOptions}
-      />
 
       <MemoryAccessSettings agents={state.agents} totalMemories={totalMemories} />
     </div>

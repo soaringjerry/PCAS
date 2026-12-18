@@ -1,3 +1,4 @@
+import { MemoryRecallActions } from '../components/MemoryRecallActions'
 import { VersionHistoryButton } from '../components/VersionHistorySheet'
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, Trash2 } from 'lucide-react'
@@ -100,9 +101,9 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
               </Button>
             )}
           </div>
+          <MemoryRecallActions memory={memory} />
           <div className="row small muted">
             <Fade value={memory.exposure} />
-            <Button size="sm" variant="quiet" onClick={() => dispatch({ type: 'pinMemory', id: memory.id })}>{memory.pinned ? '取消固定保留' : '固定保留'}</Button>
             <span>{memory.exposure < 0.4 ? '很久没用到，已经变淡，但还在' : `最近用到：${formatAgo(memory.lastUsedAt, state.settings.timezone ?? 'UTC')}`}</span>
           </div>
         </div>

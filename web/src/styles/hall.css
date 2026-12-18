@@ -2,3 +2,72 @@
 @import './hall-projects-ideas.css';
 @import './hall-schedule-suggestions.css';
 @import './hall-launchpad-team.css';
+
+.hall-worldline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--sep);
+}
+.hall-worldline .role-badge { font-size: 16px; max-width: 100%; }
+.hall-mood {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  max-height: 3.2em;
+  overflow-y: auto;
+  gap: 6px;
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--label-2);
+  overflow-wrap: anywhere;
+}
+.hall-mood svg { flex: none; color: var(--purple); }
+.hall-hero, .hall-right { overflow-wrap: anywhere; }
+.hall-hero .sec-thread { border: 0; background: transparent; box-shadow: none; }
+.hall-hero .sec-thread > ol { padding-inline: 0; }
+.hall-hero .sec-thread .sec-said { padding-right: 42px; }
+.hall-hero .sec-input { border-width: 1px; box-shadow: var(--shadow-card); }
+.hall-hero:has(.sec-thread) :is(.hall-launchpad-top, .hall-starters) { display: none; }
+.hall-launchpad-top { grid-template-columns: minmax(0, 1fr); margin: auto 0; }
+.hall-lead { min-width: 0; }
+.hall-desk { gap: 18px; }
+.hall-head { flex-wrap: wrap; }
+.hall-fold {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  background: none;
+  cursor: pointer;
+}
+.hall-fold::after {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid var(--label-2);
+  border-bottom: 1.5px solid var(--label-2);
+  transform: rotate(-45deg);
+}
+.hall-fold[aria-expanded=true]::after { transform: translateY(-2px) rotate(45deg); }
+.hall-panel:has(.hall-fold[aria-expanded=false]) .hall-head { margin: 0; padding: 0; border: none; }
+.hall-right .hall-inflight-row { grid-template-columns: minmax(0, 1fr); }
+.hall-right .hall-inflight-meta { flex-wrap: wrap; }
+.hall-right .hall-inflight-meta .tiny { margin-right: auto; }
+.hall-right .hall-inflight-progress { grid-row: 2; grid-column: 1 / -1; }
+.hall-pool .seg { display: flex; flex-wrap: wrap; width: fit-content; }
+.hall-pool .seg button { padding-inline: 7px; }
+.hall-card .h-arrow { opacity: 1; }
+.hall-card .h-name { white-space: normal; }
+@media (min-width: 960px) {
+  .hall-desk { min-height: clamp(400px, 60vh, 680px); }
+  .hall-hero .sec-hall { flex: 1; justify-content: flex-end; }
+  .hall-hero .sec-thread > ol { max-height: min(54vh, 650px); }
+  .hall-hero .sec-input { padding: 14px; }
+  .hall-scroll { max-height: min(34vh, 320px); overflow-y: auto; scrollbar-width: thin; }
+}

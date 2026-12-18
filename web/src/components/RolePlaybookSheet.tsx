@@ -11,7 +11,7 @@ import {
   Sparkles,
   Trash2,
 } from 'lucide-react'
-import { formatHitPct, type RoleProfile } from '../domain/team'
+import { formatHitPct, workspaceLabel, type RoleProfile } from '../domain/team'
 import { api } from '../store/api'
 import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
@@ -98,12 +98,12 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
         <div className="grow">
           <div className="playbook-hero-title">
             <span className="role-badge-dot" style={{ backgroundColor: active.badgeColor, width: 11, height: 11 }} />
-            <span>{active.name}</span>
-            <span className="muted" style={{ fontWeight: 500, fontSize: 14 }}>· {active.title}</span>
+            <span>{workspaceLabel(active.name)}</span>
+            <span className="muted" style={{ fontWeight: 500, fontSize: 14 }}>· {workspaceLabel(active.title)}</span>
             {active.isFrontDoor && <Tag tone="accent">大厅</Tag>}
             <Tag>{active.authorityLabel}</Tag>
           </div>
-          <p className="playbook-hero-sub">{active.charter}</p>
+          <p className="playbook-hero-sub">{workspaceLabel(active.charter)}</p>
         </div>
         <Link
           to={active.workspaceRoute}
@@ -111,7 +111,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
           onClick={onClose}
           style={{ textDecoration: 'none' }}
         >
-          <span>打开「{active.workspaceLabel}」</span>
+          <span>打开「{workspaceLabel(active.workspaceLabel)}」</span>
           <ArrowUpRight size={13} />
         </Link>
       </div>
@@ -119,14 +119,14 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
       <div className="playbook-section">
         <h3><BookOpen size={14} /> 岗位职责</h3>
         <ul className="playbook-list">
-          {active.responsibilities.map((item, i) => <li key={i}>{item}</li>)}
+          {active.responsibilities.map((item, i) => <li key={i}>{workspaceLabel(item)}</li>)}
         </ul>
       </div>
 
       <div className="playbook-section">
         <h3><ShieldAlert size={14} /> 行为边界</h3>
         <ul className="playbook-list guardrails">
-          {active.guardrails.map((item, i) => <li key={i}>{item}</li>)}
+          {active.guardrails.map((item, i) => <li key={i}>{workspaceLabel(item)}</li>)}
         </ul>
       </div>
 
@@ -187,7 +187,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
               </div>
             ))}
             {rules.length === 0 && (
-              <div className="small muted">还没有给「{active.name}」贴专属便签。可以写一句工作习惯，比如“方案先给结论表格”。</div>
+              <div className="small muted">还没有给「{workspaceLabel(active.name)}」贴专属便签。可以写一句工作习惯，比如“方案先给结论表格”。</div>
             )}
           </div>
           <div className="standing-rule-add">
@@ -247,7 +247,7 @@ function RoleDetailPanel({ active, onClose }: { active: RoleProfile; onClose: ()
               <div>
                 <div className="small muted" style={{ fontWeight: 600, marginBottom: 4 }}>上下文装配说明</div>
                 <ul className="playbook-list">
-                  {active.contextRecipe.map((item, i) => <li key={i}>{item}</li>)}
+                  {active.contextRecipe.map((item, i) => <li key={i}>{workspaceLabel(item)}</li>)}
                 </ul>
               </div>
             )}
@@ -334,8 +334,8 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
                 onClick={() => setSelectedKey(r.key)}
               >
                 <span className="role-badge-dot" style={{ backgroundColor: r.badgeColor }} />
-                <span>{r.name}</span>
-                <span className="muted" style={{ fontSize: 11 }}>{r.title}</span>
+                <span>{workspaceLabel(r.name)}</span>
+                <span className="muted" style={{ fontSize: 11 }}>{workspaceLabel(r.title)}</span>
               </button>
             ))}
 
@@ -352,7 +352,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
                     onClick={() => setSelectedKey(r.key)}
                   >
                     <span className="role-badge-dot" style={{ backgroundColor: r.badgeColor }} />
-                    <span>{r.workspaceLabel} · {r.worldlineLabel || r.name}</span>
+                    <span>{workspaceLabel(r.workspaceLabel)} · {workspaceLabel(r.worldlineLabel || r.name)}</span>
                   </button>
                 ))}
               </>
@@ -371,7 +371,7 @@ export function RolePlaybookSheet({ initialRoleKey, onClose }: { initialRoleKey?
                     onClick={() => setSelectedKey(r.key)}
                   >
                     <span className="role-badge-dot" style={{ backgroundColor: r.badgeColor }} />
-                    <span>{r.name}</span>
+                    <span>{workspaceLabel(r.name)}</span>
                   </button>
                 ))}
               </>

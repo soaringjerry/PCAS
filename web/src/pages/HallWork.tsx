@@ -13,7 +13,7 @@ import {
   type ProjectViewCard,
 } from '../domain/hall'
 import { projectStatusLabel } from '../domain/labels'
-import type { ShopsResponse } from '../domain/team'
+import { workspaceLabel, type ShopsResponse } from '../domain/team'
 import { Seg, type SegItem } from '../components/ui'
 import { formatAgo } from '../domain/time'
 import { api } from '../store/api'
@@ -86,14 +86,14 @@ export function ProjectWall() {
   const { grouped, sections } = useMemo(() => groupProjectsByArea(shownCards), [shownCards])
 
   return (
-    <section className="hall-panel hall-projects" aria-labelledby="hall-projects-title">
+    <section className="hall-panel hall-projects" aria-label="项目">
       <header className="hall-head small">
         <span className="hall-head-icon projects" aria-hidden="true">
           <FolderKanban size={15} />
         </span>
-        <h2 id="hall-projects-title">项目</h2>
+        <h2>活跃工作区</h2>
         {merged.length > 0 && <span className="hall-count">{merged.length}</span>}
-        <span className="hall-head-meta">{merged.length > 1 ? '紧急和有新进展的在前' : ''}</span>
+        <span className="hall-head-meta" />
         <button
           type="button"
           className="hall-head-act"
@@ -112,7 +112,7 @@ export function ProjectWall() {
               <div className="hall-area-head">
                 <span className="hall-area-name">{sec.name}</span>
                 {sec.manager && <RoleBadge role={sec.manager} compact />}
-                {sec.briefing && <span className="hall-area-brief">{sec.briefing}</span>}
+                {sec.briefing && <span className="hall-area-brief">{workspaceLabel(sec.briefing)}</span>}
               </div>
               <div className="hall-cards" role="list">
                 {sec.cards.map((c) => (
@@ -143,7 +143,7 @@ export function ProjectWall() {
   )
 }
 
-type Filter = 'all' | 'task' | 'idea' | 'stale'
+type Filter = 'all' | 'task' | 'idea' | 'doing' | 'stale'
 
 function WorkRow({ row, project }: { row: PoolRow; project?: string }) {
   const { state, dispatchUndoable, dispatch } = useStore()
@@ -204,44 +204,50 @@ function WorkRow({ row, project }: { row: PoolRow; project?: string }) {
 export function WorkPoolWall() {
   const { state } = useStore()
   const { prefill } = useShell()
+  const [folded, setFolded] = useState(false)
   const [filter, setFilter] = useState<Filter>('all')
   const [dismissed, setDismissed] = useState('')
   const rows = workPool(state)
   const tasks = rows.filter((r) => r.kind === 'task')
+  const doing = tasks.filter((r) => r.item.status === 'doing')
+  const todo = tasks.filter((r) => r.item.status !== 'doing')
   const stale = rows.filter((r) => r.stale > 0)
   const review = stale.map((r) => r.id).join(',')
   const selected = filter === 'stale' && !stale.length ? 'all' : filter
   const items: SegItem<Filter>[] = [
     { value: 'all', label: '全部', count: rows.length },
-    { value: 'task', label: '待办', count: tasks.length },
+    { value: 'task', label: '待办', count: todo.length },
     { value: 'idea', label: '想法', count: rows.length - tasks.length },
+    { value: 'doing', label: '进行中', count: doing.length },
   ]
   if (stale.length) items.push({ value: 'stale', label: '久置待理', count: stale.length })
-  const shown = selected === 'stale' ? stale : selected === 'task' ? tasks : selected === 'all' ? rows : rows.filter((r) => r.kind === 'idea')
+  const shown = selected === 'stale' ? stale : selected === 'doing' ? doing : selected === 'task' ? todo : selected === 'all' ? rows : rows.filter((r) => r.kind === 'idea')
   const projects = new Map(state.projects.map((p) => [p.id, p.name]))
 
   return (
-    <section className="hall-panel hall-pool" aria-labelledby="hall-pool-title">
+    <section className="hall-panel hall-pool" aria-label="待办与想法">
       <header className="hall-head small">
         <span className="hall-head-icon todos" aria-hidden><ListChecks size={15} /></span>
-        <h2 id="hall-pool-title">待办与想法</h2>
+        <h2><button type="button" className="hall-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>工作与想法池</button></h2>
         <button type="button" className="hall-head-act" onClick={() => prefill('desk', '记一个想法：')}><Plus size={13} />记想法</button>
         <button type="button" className="hall-head-act" onClick={() => prefill('desk', '记一条待办：')}><Plus size={13} />记待办</button>
       </header>
-      <Seg items={items} value={selected} onChange={setFilter} label="筛选待办与想法" />
-      {review && dismissed !== review && (
-        <div className="pool-review">
-          <button className="link-btn" type="button" onClick={() => setFilter('stale')}>
-            有 {stale.length} 条至少 {STALE_DAYS} 天未动，要归档关闭吗？
-          </button>
-          <button className="btn btn-quiet btn-icon btn-sm" type="button" aria-label="暂时收起久置提醒" onClick={() => setDismissed(review)}><X size={14} /></button>
-        </div>
-      )}
-      {shown.length ? (
-        <ul className="pool-list">
-          {shown.map((row) => <WorkRow key={row.id} row={row} project={projects.get(row.item.projectId ?? '')} />)}
-        </ul>
-      ) : <p className="hall-empty">{selected === 'idea' ? '还没有想法。' : selected === 'task' ? '没有未定时间的待办。' : '还没有未定时间的待办或想法。'}</p>}
+      <div hidden={folded}>
+        <Seg items={items} value={selected} onChange={setFilter} label="筛选待办与想法" />
+        {review && dismissed !== review && (
+          <div className="pool-review">
+            <button className="link-btn" type="button" onClick={() => setFilter('stale')}>
+              有 {stale.length} 条至少 {STALE_DAYS} 天未动，要归档关闭吗？
+            </button>
+            <button className="btn btn-quiet btn-icon btn-sm" type="button" aria-label="暂时收起久置提醒" onClick={() => setDismissed(review)}><X size={14} /></button>
+          </div>
+        )}
+        {shown.length ? (
+          <ul className="pool-list">
+            {shown.map((row) => <WorkRow key={row.id} row={row} project={projects.get(row.item.projectId ?? '')} />)}
+          </ul>
+        ) : <p className="hall-empty">{selected === 'doing' ? '暂无进行中的任务。' : selected === 'idea' ? '还没有想法。' : selected === 'task' ? '没有未定时间的待办。' : '还没有未定时间的待办或想法。'}</p>}
+      </div>
     </section>
   )
 }

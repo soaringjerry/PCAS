@@ -1,15 +1,12 @@
 import { createContext, useContext } from 'react'
-import type { RosterResponse, Situation } from '../domain/team'
+import type { RosterResponse } from '../domain/team'
 
 export interface ShellApi {
   openPalette: () => void
   openPlaybook: (roleKey?: string) => void
-  openSituation: () => void
   openImport: () => void
   roster: RosterResponse | null
-  situation: Situation | null
   refreshRoster: () => Promise<void>
-  refreshSituation: () => Promise<void>
   /** Unsent instruction per thing, so leaving and coming back keeps it. */
   draft: (thingId: string) => string
   setDraft: (thingId: string, text: string) => void

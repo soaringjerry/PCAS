@@ -572,3 +572,18 @@
   opacity: 1;
   color: var(--red, #d70015);
 }
+
+.workspace-exports { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.workspace-traces { margin-bottom: 12px; font-size: 14px; overflow-wrap: anywhere; }
+.workspace-traces summary { cursor: pointer; color: var(--label-2); }
+.workspace-traces a { display: block; margin-top: 8px; }
+.doc-head > .act-btn { flex: none; align-self: center; }
+
+@media (max-width: 640px) {
+  .doc-open {
+    display: grid;
+    grid-template-columns: 15px minmax(0, 1fr);
+    gap: 4px 8px;
+  }
+  .doc-meta { grid-column: 2; overflow-wrap: anywhere; }
+}

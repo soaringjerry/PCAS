@@ -1,5 +1,5 @@
 import type { Job } from './types'
-import type { DeliveryOrder } from './team'
+import { workspaceLabel, type DeliveryOrder } from './team'
 import {
   canOfferUndo,
   failedCall,
@@ -78,7 +78,15 @@ function eventDateKey(iso: string, tz: string): string {
   }
 }
 
-export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): ObserveStoryItem {
+export function orderToStory(order: DeliveryOrder, linked: ActivityEvent[] = []): ObserveStoryItem {
+  const ord = {
+    ...order,
+    hops: order.hops.map((hop) => ({
+      ...hop,
+      label: workspaceLabel(hop.label || ''),
+      role: hop.role && { ...hop.role, name: workspaceLabel(hop.role.name) },
+    })),
+  }
   const failedHop = ord.hops.find((h) => h.stage === 'answer' && failedCall(h)) ?? ord.hops.find(failedCall)
   const failedEvent = linked.find(isEventProblem)
   const superseded = !failedHop && ord.hops.some((h) => replacementLabel(h) === '已让行')
@@ -130,7 +138,7 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     kind: ord.kind === 'deputy_run' ? 'deputy' : 'turn',
     title: ord.title || ord.orderCode,
     subtitle: subtitleParts.join(' · ') || '点击查看完整思考过程与依据',
-    verdictLabel: superseded ? '已让行合并' : ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
+    verdictLabel: superseded ? '已让行合并' : workspaceLabel(ord.statusLabel || '') || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
     verdictTone: superseded ? 'info' : isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
     badges,
     cost: ord.receipt.netCost,

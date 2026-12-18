@@ -1,5 +1,5 @@
 import { entryKindLabel, type CalendarConflict, type Schedule, type ScheduleEntry } from './schedule'
-import type { DeliveryOrder, OrderAction, RoleBadgeData, ShopCardData, ShopsResponse } from './team'
+import { workspaceLabel, type DeliveryOrder, type OrderAction, type RoleBadgeData, type ShopCardData, type ShopsResponse } from './team'
 import { isLiveIdea, isOpenTask, type Thing } from './things'
 import { civilOffset, clockTime, dayOffset, formatCivil, formatWhen } from './time'
 import type { ActivityItem, Creation, Idea, Notice, Project, Run, State, Task } from './types'
@@ -604,7 +604,7 @@ export function withShopHealth(cards: ProjectCard[], shops: ShopsResponse | null
       return {
         ...card,
         next: card.next || hit.shop.nextAction || undefined,
-        goal: card.goal || hit.shop.headline || '',
+        goal: card.goal || workspaceLabel(hit.shop.headline || ''),
         open: Math.max(card.open, hit.shop.openTasks),
         health: hit.shop.health,
         healthLabel: hit.shop.healthLabel,

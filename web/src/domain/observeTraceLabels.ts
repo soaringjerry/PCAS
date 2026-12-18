@@ -32,14 +32,14 @@ const traceRoleLabels: Record<string, string> = {
   butler: '度支·管家',
   deputy: '执笔·副手',
   auditor: '明察·审校',
-  shopkeeper: '项目掌门',
+  shopkeeper: '工作区助手',
   specialist: '团队专家',
 }
 
 export function traceRoleLabel(role: string | undefined): string {
   if (!role) return ''
   const key = role.trim().toLowerCase()
-  if (key.startsWith('shop:')) return '项目掌门'
+  if (key.startsWith('shop:')) return '工作区助手'
   return traceRoleLabels[key] ?? role
 }
 

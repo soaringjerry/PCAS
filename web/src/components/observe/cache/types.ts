@@ -59,7 +59,7 @@ export interface CacheVerdict {
   tone: CacheVerdictTone
   hitRatio: number
   savedUsd: number
-  wastedUsd: number
+  wastedUsd: number | null
   deltaUsd: number
   text: string
 }
@@ -93,10 +93,10 @@ export interface CacheXRayReport {
 }
 
 export const BREAKPOINT_LABEL: Record<CacheBreakpointKey, string> = {
-  bp1: 'BP1 (System+Tools)',
-  bp2: 'BP2 (Static)',
-  bp3: 'BP3 (History)',
-  tail: 'Tail',
+  bp1: 'BP1 系统与工具',
+  bp2: 'BP2 静态底本',
+  bp3: 'BP3 对话历史',
+  tail: 'Tail 本轮动态',
 }
 
 export const BASELINE_MODE_LABEL: Record<string, string> = {
@@ -149,6 +149,24 @@ function segments(v: unknown): CacheSegment[] {
     const bp = bpKey(r.bp ?? r.breakpoint ?? r.role)
     return { id: str(r.id) || `seg-${i}`, label: str(r.label) || BREAKPOINT_LABEL[bp], bp, startByte: start, endByte: Math.max(end, start) }
   })
+}
+
+// Older reports restart input offsets after the system segment. Keep the
+// measured lengths and any gaps within each coordinate space.
+export function cacheBands(segments: CacheSegment[]): CacheSegment[] {
+  const bands: CacheSegment[] = []
+  let shift = 0
+  let cursor = 0
+  for (const s of segments) {
+    if (s.endByte <= s.startByte) continue
+    if (s.startByte + shift < cursor) shift = cursor - s.startByte
+    const startByte = s.startByte + shift
+    cursor = s.endByte + shift
+    const previous = bands.at(-1)
+    if (previous?.bp === s.bp) previous.endByte = cursor
+    else bands.push({ id: s.id, bp: s.bp, label: BREAKPOINT_LABEL[s.bp], startByte, endByte: cursor })
+  }
+  return bands
 }
 
 function tone(v: unknown): CacheVerdictTone {
@@ -226,6 +244,13 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
   const div = obj(r.divergence)
   const win = obj(div.window)
   const verdict = obj(r.verdict)
+  const current = segments(seg.current)
+  const inputStart = current.findIndex((s) => s.bp !== 'bp1')
+  const systemEnd = current[inputStart - 1]?.endByte ?? 0
+  // Legacy Go model_input coordinates (including the common prefix) exclude BP1.
+  const legacy = inputStart > 0 && current[inputStart].startByte < systemEnd
+  const offset = legacy && (div.target === 'model_input' || div.target === 'input' || !r.divergence)
+    ? systemEnd - current[inputStart].startByte : 0
   const mismatch = r.rawMismatchByte
   return {
     schema: 'pcas.cache-xray/v1',
@@ -234,16 +259,17 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
     current: callRef(r.current),
     baseline: callRef(r.baseline),
     candidates: list(r.candidates).map(callRef).filter((c): c is CacheCallRef => c !== null),
-    segments: { current: segments(seg.current), baseline: segments(seg.baseline) },
-    commonPrefixBytes: Math.max(0, num(r.commonPrefixBytes)),
-    rawMismatchByte: typeof mismatch === 'number' && Number.isFinite(mismatch) ? mismatch : null,
+    segments: { current, baseline: segments(seg.baseline) },
+    commonPrefixBytes: legacy && (div.target === 'instructions' || div.target === 'tools')
+      ? num(div.byteOffset) : Math.max(0, num(r.commonPrefixBytes)) + (r.baseline ? offset : 0),
+    rawMismatchByte: typeof mismatch === 'number' && Number.isFinite(mismatch) ? mismatch + offset : null,
     toolsEqual: r.toolsEqual !== false,
     instructionsEqual: r.instructionsEqual !== false,
     breakpoints: normalizeBreakpoints(r.breakpoints),
     divergence:
       r.divergence && typeof r.divergence === 'object'
         ? {
-            byteOffset: num(div.byteOffset),
+            byteOffset: num(div.byteOffset) + offset,
             charOffset: num(div.charOffset),
             target: str(div.target),
             segmentId: str(div.segmentId),
@@ -262,7 +288,7 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
       tone: tone(verdict.tone),
       hitRatio: num(verdict.hitRatio),
       savedUsd: num(verdict.savedUsd),
-      wastedUsd: num(verdict.wastedUsd),
+      wastedUsd: verdict.wastedUsd == null ? null : num(verdict.wastedUsd),
       deltaUsd: num(verdict.deltaUsd),
       text: str(verdict.text),
     },

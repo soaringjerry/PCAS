@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
 import { Activity, BookOpen, Eye, EyeOff, Search, Settings } from 'lucide-react'
-import type { RosterResponse, Situation } from '../domain/team'
+import type { RosterResponse } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
 import { canonicalize } from '../routes/canonical'
 import { api as fetchApi } from '../store/api'
@@ -12,7 +12,6 @@ import { CommandPalette } from './CommandPalette'
 import { ImportCenterTab } from './inputs/ImportCenterTab'
 import { SideSheet } from './Overlay'
 import { RolePlaybookSheet } from './RolePlaybookSheet'
-import { SituationSheet } from './SituationSheet'
 
 const KEY = 'pcas.shell'
 
@@ -44,10 +43,8 @@ export function Shell() {
   const agentsRef = useRef<Record<string, string>>(initial.agents)
   const [palette, setPalette] = useState(false)
   const [playbookRole, setPlaybookRole] = useState<string | null>(null)
-  const [situationOpen, setSituationOpen] = useState(false)
   const [importOpen, setImportOpen] = useState(false)
   const [roster, setRoster] = useState<RosterResponse | null>(null)
-  const [situation, setSituation] = useState<Situation | null>(null)
   const [privacyBlur, setPrivacyBlur] = useState(readPrivacyBlur)
   const togglePrivacyBlur = useCallback(() => setPrivacyBlur((on) => !on), [])
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
@@ -62,25 +59,11 @@ export function Shell() {
     }
   }, [])
 
-  const refreshSituation = useCallback(async () => {
-    try {
-      const next = await fetchApi<Situation>('/v1/workspace/situation')
-      if (next?.who && next?.where && next?.what && next?.cache) setSituation(next)
-    } catch {
-      // Optional enrichment.
-    }
-  }, [])
-
   useEffect(() => {
     let alive = true
     fetchApi<RosterResponse>('/v1/workspace/roles')
       .then((next) => {
         if (alive && next?.frontDoor?.key && Array.isArray(next.core)) setRoster(next)
-      })
-      .catch(() => {})
-    fetchApi<Situation>('/v1/workspace/situation')
-      .then((next) => {
-        if (alive && next?.who && next?.where && next?.what && next?.cache) setSituation(next)
       })
       .catch(() => {})
     return () => {
@@ -165,15 +148,9 @@ export function Shell() {
         setPlaybookRole(roleKey || 'secretary')
         void refreshRoster()
       },
-      openSituation: () => {
-        setSituationOpen(true)
-        void refreshSituation()
-      },
       openImport: () => setImportOpen(true),
       roster,
-      situation,
       refreshRoster,
-      refreshSituation,
       draft,
       setDraft,
       prefill,
@@ -189,7 +166,7 @@ export function Shell() {
       privacyBlur,
       togglePrivacyBlur,
     }),
-    [agentsMap, draft, onPrefill, persistNow, prefill, privacyBlur, refreshRoster, refreshSituation, registerSlash, roster, setDraft, situation, state.agents, togglePrivacyBlur],
+    [agentsMap, draft, onPrefill, persistNow, prefill, privacyBlur, refreshRoster, registerSlash, roster, setDraft, state.agents, togglePrivacyBlur],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 
@@ -260,7 +237,6 @@ export function Shell() {
       </div>
       {palette && <CommandPalette onClose={closePalette} />}
       {playbookRole !== null && <RolePlaybookSheet key={playbookRole} initialRoleKey={playbookRole} onClose={() => setPlaybookRole(null)} />}
-      {situationOpen && <SituationSheet onClose={() => setSituationOpen(false)} />}
       {importOpen && (
         <SideSheet
           title="导入文件与归档"

@@ -57,45 +57,6 @@ export interface RosterResponse {
   areas: RoleProfile[]
 }
 
-export interface SituationPin {
-  identitySummary: string
-  locationPin: string
-  focusPin: string
-  updatedAt?: string
-}
-
-export interface SituationPillar {
-  summary: string
-  details: string[]
-  pinned: boolean
-  source: string
-}
-
-export interface CacheLayer {
-  tier: 'L1' | 'L2' | 'L3'
-  label: string
-  stability: string
-  hash: string
-  bytes: number
-  approxTokens: number
-  preview: string
-}
-
-export interface Situation {
-  timezone: string
-  localTime: string
-  who: SituationPillar
-  where: SituationPillar
-  what: SituationPillar
-  pin: SituationPin
-  cache: {
-    l1: CacheLayer
-    l2: CacheLayer
-    l3: CacheLayer
-    stablePrefixRatio: number
-  }
-}
-
 export interface RoleBadgeData {
   worldlineLabel?: string
   avatarUrl?: string
@@ -110,12 +71,12 @@ export function companionBadge(roster: RosterResponse | null, projectId?: string
   const hall = roster?.frontDoor
   const project = projectId && roster?.shopkeepers?.find((r) => r.targetId === projectId || r.key === `shop:${projectId}`)
   if (!project && fallback) {
-    return { ...fallback, name: hall?.name || fallback.name, avatarUrl: fallback.avatarUrl || hall?.avatarUrl }
+    return { ...fallback, name: hall?.name || workspaceLabel(fallback.name), avatarUrl: fallback.avatarUrl || hall?.avatarUrl }
   }
   const role = project || hall
   if (!role) return
   return {
-    key: role.key, name: hall?.name || role.name, title: role.title, color: role.badgeColor,
+    key: role.key, name: hall?.name || workspaceLabel(role.name), title: role.title, color: role.badgeColor,
     avatarUrl: role.avatarUrl || hall?.avatarUrl, worldlineLabel: role.worldlineLabel,
   }
 }
@@ -339,4 +300,20 @@ export function formatUSD(v: number): string {
 export function formatHitPct(pct: number): string {
   if (!Number.isFinite(pct) || pct <= 0) return '0%'
   return `${Math.round(pct)}%`
+}
+
+// Translate server-generated labels only. Document contents, user requests,
+// project names and recorded model payloads stay verbatim.
+export function workspaceLabel(label = '') {
+  return label
+    .replaceAll('排队接单中', '排队中').replaceAll('总台派单中', '正在分配')
+    .replaceAll('门店制作中', '进行中').replaceAll('品控核验中', '核对中')
+    .replaceAll('已送达签收', '已完成').replaceAll('已退单撤销', '已撤销')
+    .replaceAll('门店委托单', '后台任务').replaceAll('前台总管接单与拆解', '分析任务')
+    .replaceAll('门店/文书副手深度产出', '生成工作区成果').replaceAll('落库签收', '已保存')
+    .replaceAll('更新门店交接单', '更新工作区进展').replaceAll('家门店', '个工作区')
+    .replaceAll('暂无阻塞，可随时向掌门人下单推进', '进展顺利，可以继续安排下一步')
+    .replaceAll('观察与物流中心', '观察与后台任务').replace(/掌门人?|掌柜/g, '助手')
+    .replaceAll('门店', '工作区').replaceAll('派单', '分配任务')
+    .replace(/快递委托单|委托单/g, '任务').replaceAll('此刻现场锚点', '当前上下文')
 }

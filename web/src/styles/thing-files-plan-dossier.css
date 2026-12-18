@@ -315,7 +315,7 @@
 }
 
 
-/* ---------- PR 2: Unified Property Popover, Origin Line & On-Demand Dossier Sheet ---------- */
+/* ---------- Property popover and source link ---------- */
 
 .fact.open {
   border-color: var(--blue);
@@ -459,32 +459,11 @@
 }
 
 .origin-line-end {
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 8px;
   flex: none;
-}
-
-.origin-dossier-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--sep);
-  border-radius: var(--r-pill);
-  background: var(--elevated);
-  color: var(--label);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 550;
-  cursor: pointer;
-}
-
-.origin-dossier-btn:hover {
-  border-color: var(--blue);
-  color: var(--blue);
-  background: var(--blue-soft);
 }
 
 .idea-action-bar {
@@ -493,18 +472,4 @@
   gap: 8px;
   flex-wrap: wrap;
   margin-bottom: 12px;
-}
-
-.dossier-sheet-grid {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.dossier-sheet-cell,
-.dossier-sheet-block {
-  padding: 12px 14px;
-  border: 1px solid var(--sep);
-  border-radius: var(--r);
-  background: var(--elevated-2);
 }

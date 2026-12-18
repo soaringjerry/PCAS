@@ -577,7 +577,7 @@ test('Observe v3 Today timeline with hourly rhythm bands opens full-screen Trace
   expect(errors).toEqual([])
 })
 
-test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable redline picker, conditional diff save bar, and persists via PUT /v1/workspace/memory-policy', async ({ page }) => {
+test('memory presets and drawer model trust save together without changing existing exceptions', async ({ page }) => {
   const st = makeState()
   const errors: string[] = []
   let savedPayload: Record<string, unknown> | null = null
@@ -591,7 +591,7 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
         referenceHalfLifeDays: 7,
         reinforcementCap: 8,
         reinforcementStep: 1.1,
-        groupOverrides: [],
+        groupOverrides: [{ groupKey: 'entity:other', pinned: true, halfLifeDays: 0 }],
       },
       trust: {
         chatMode: 'balanced',
@@ -599,8 +599,8 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
         noiseCleanupLevel: 'standard',
       },
       sensitivity: {
-        sensitiveGroups: [],
-        sensitiveConnectors: [],
+        sensitiveGroups: ['entity:family'],
+        sensitiveConnectors: ['telegram'],
         allowTrustedCloudSensitive: false,
         blockSensitiveWebSearch: true,
         modelTrustTiers: {
@@ -639,6 +639,9 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
     if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') {
       return route.fulfill({ status: 404, json: { error: 'not_found' } })
     }
+    if (p === '/v1/workspace/mcp-keys') {
+      return route.fulfill({ json: { keys: [{ id: 'key-1', name: '测试阅读器', allowedDrawers: ['private'] }] } })
+    }
     if (p === '/v1/workspace/memory-policy') {
       if (route.request().method() === 'PUT') {
         savedPayload = route.request().postDataJSON() as Record<string, unknown>
@@ -661,40 +664,32 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
 
   await page.goto('/observe?tab=memory')
 
-  // 1. Log-scale curve SVG renders with 7天/30天/90天/180天/365天 ticks; Save Bar is hidden while clean!
-  const svg = page.getByRole('img', { name: /三层记忆遗忘曲线图/ })
-  await expect(svg).toBeVisible()
-  await expect(svg).toContainText('7天')
-  await expect(svg).toContainText('30天')
+  await expect(page.getByRole('button', { name: /强记长期事/ })).not.toBeVisible()
+  await page.getByRole('button', { name: /记忆保留偏好/ }).click()
+  await expect(page.locator('.obs-preset-card')).toHaveCount(3)
+  await expect(page.getByRole('slider')).toHaveCount(0)
   await expect(page.getByRole('region', { name: '全局记忆规则保存栏' })).toHaveCount(0)
-
-  // 2. Clicking preset "强记长期事" updates simulated heat AND reveals the conditional Save Bar with live diff!
   await page.getByRole('button', { name: /强记长期事/ }).click()
-  const heatPanel = page.getByLabel('实时记忆库活跃度影响预览')
-  await expect(heatPanel).toContainText('模拟预览')
-  await expect(heatPanel).toContainText('+20')
   const saveBar = page.getByRole('region', { name: '全局记忆规则保存栏' })
   await expect(saveBar).toBeVisible()
   await expect(saveBar).toContainText('热门 10 → 30 (+20)')
 
-  // 3. Add a group-level decay override: pin "家人与健康".
-  await page.getByLabel('选择要设例外的记忆分组').selectOption('entity:family')
-  await page.getByLabel('永久置顶').check()
-  await page.getByRole('button', { name: '添加例外' }).click()
-  await expect(page.locator('.obs-override-pill')).toContainText('永久置顶（永不衰减）')
-
-  // 4. Switch Chat Trust Gate via fill-in-the-blank Chinese sentence dropdown.
   await page.getByLabel('日常聊天采信门槛').selectOption('strict')
-
-  // 5. Privacy Firewall: add "家人与健康" via searchable picker (no chip wall!), toggle Telegram, and set Gemini 主力 to 受限.
-  await page.getByLabel('搜索并添加敏感记忆分组').click()
-  await page.getByRole('listbox', { name: '候选敏感记忆分组' }).getByRole('option', { name: /家人与健康/ }).click()
-  await expect(page.getByRole('list', { name: '已选敏感分组' })).toContainText('家人与健康（10）')
-  await page.getByRole('button', { name: /Telegram 消息（15）/ }).click()
-  const tierGroup = page.getByRole('group', { name: 'Gemini 主力 信任圈分级' })
+  const card = page.getByRole('group', { name: '私人抽屉' })
+  const vault = page.getByRole('group', { name: '保险箱抽屉' })
+  await expect(card.locator('.obs-readers')).toContainText('测试阅读器')
+  await expect(vault.locator('.obs-readers')).not.toContainText('测试阅读器')
+  await card.getByRole('switch', { name: '允许可信云读取私人记忆' }).click()
+  await expect(card.locator('.obs-readers')).toContainText('Gemini 主力')
+  await expect(vault.locator('.obs-readers')).not.toContainText('Gemini 主力')
+  await card.getByRole('combobox').selectOption('cloud-main')
+  const tierGroup = card.getByRole('group', { name: 'Gemini 主力 信任圈分级' })
   await tierGroup.getByRole('button', { name: '受限' }).click()
 
-  // 6. Save policy and verify exact PUT payload!
+  await expect(card.locator('.obs-readers')).not.toContainText('Gemini 主力')
+  await expect(vault.getByRole('button', { name: '受限' })).toHaveAttribute('aria-pressed', 'true')
+
+  // Saving a preset keeps pre-existing group exceptions.
   await page.getByRole('button', { name: '保存全库规则并生效' }).click()
   await expect.poll(() => savedPayload).not.toBeNull()
   expect(savedPayload).toMatchObject({
@@ -704,7 +699,7 @@ test('Memory Rules v3 renders log-scale curve, 3 Chinese sentences, searchable r
       episodicHalfLifeDays: 90,
       referenceHalfLifeDays: 21,
       reinforcementCap: 12,
-      groupOverrides: [{ groupKey: 'entity:family', pinned: true }],
+      groupOverrides: [{ groupKey: 'entity:other', pinned: true }],
     },
     trust: {
       chatMode: 'strict',

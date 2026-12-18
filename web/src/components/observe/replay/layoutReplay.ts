@@ -25,7 +25,8 @@ export interface ReplayLayout {
   orientation: ReplayOrientation
   width: number
   height: number
-  nodeR: number
+  cardWidth: number
+  overflow: Partial<Record<Band['key'], ReplayNode[]>>
   nodes: Record<string, Point>
   bands: Band[]
   selfBand: Band | null
@@ -46,71 +47,57 @@ function groupByStage(nodes: ReplayNode[]): Record<ReplayStageKey, ReplayNode[]>
   return out
 }
 
-export function layoutReplay(bundle: ObserveReplayBundle, orientation: ReplayOrientation): ReplayLayout {
+export function layoutReplay(bundle: ObserveReplayBundle, orientation: ReplayOrientation, available = 1000): ReplayLayout {
+  const horizontal = orientation === 'horizontal'
+  const width = horizontal ? Math.max(600, available) : 360
+  const colW = width / REPLAY_STAGES.length
+  const cardWidth = horizontal ? Math.min(164, colW - 32) : 156
   const main = groupByStage(bundle.nodes.filter((n) => n.lane !== 'self'))
-  const self = groupByStage(bundle.nodes.filter((n) => n.lane === 'self'))
-  const hasSelf = REPLAY_STAGES.some((k) => self[k].length > 0)
-  const stageLabel = (k: ReplayStageKey) => bundle.stages.find((s) => s.key === k)?.label || STAGE_LABEL[k]
-  const nodes: Record<string, Point> = {}
+  const self = bundle.nodes.filter((n) => n.lane === 'self').sort(byTime)
+  const nodes: Record<string, Point> = Object.create(null)
+  const overflow: ReplayLayout['overflow'] = {}
   const bands: Band[] = []
-
-  if (orientation === 'horizontal') {
-    const width = 1000
-    const colW = width / REPLAY_STAGES.length
-    const rowH = 66
-    const headH = 34
-    const maxCount = Math.max(1, ...REPLAY_STAGES.map((k) => main[k].length))
-    const mainH = Math.max(240, maxCount * rowH + headH + 16)
-    const selfH = hasSelf ? 104 : 0
-    REPLAY_STAGES.forEach((k, i) => {
-      const x = i * colW
-      bands.push({ key: k, label: stageLabel(k), x, y: 0, w: colW, h: mainH })
-      const list = main[k]
-      const span = mainH - headH - 8
-      list.forEach((n, j) => {
-        nodes[n.id] = { x: x + colW / 2, y: headH + ((j + 0.5) * span) / list.length }
-      })
-      const lane = self[k]
-      lane.forEach((n, j) => {
-        nodes[n.id] = { x: x + ((j + 1) * colW) / (lane.length + 1), y: mainH + 22 + selfH / 2 }
-      })
-    })
-    const selfBand = hasSelf ? { key: 'self' as const, label: 'system_self 自我泳道', x: 0, y: mainH + 12, w: width, h: selfH } : null
-    return { orientation, width, height: mainH + (hasSelf ? selfH + 20 : 0), nodeR: 15, nodes, bands, selfBand }
-  }
-
-  const width = 360
-  const perRow = 3
-  const lineH = 64
-  const headH = 30
+  const rows = Math.min(8, Math.max(...REPLAY_STAGES.map((k) => main[k].length)))
+  const mainH = Math.max(self.length ? 280 : 360, 70 + rows * 41)
   let y = 0
-  REPLAY_STAGES.forEach((k) => {
-    const list = main[k]
-    const lines = Math.max(1, Math.ceil(list.length / perRow))
-    const h = headH + lines * lineH + 6
-    bands.push({ key: k, label: stageLabel(k), x: 0, y, w: width, h })
-    list.forEach((n, j) => {
-      const line = Math.floor(j / perRow)
-      const inLine = Math.min(perRow, list.length - line * perRow)
-      const col = j % perRow
-      nodes[n.id] = { x: ((col + 1) * width) / (inLine + 1), y: y + headH + line * lineH + lineH / 2 }
+
+  function place(band: Band, list: ReplayNode[], columns: number, limit: number) {
+    const shown = list.slice(0, limit)
+    if (list.length > limit) overflow[band.key] = list.slice(limit)
+    if (!shown.length) return
+    const lines = Math.ceil(shown.length / columns)
+    const step = Math.min(68, (band.h - 38 - (overflow[band.key] ? 32 : 4)) / lines)
+    const top = 34 + (band.h - 38 - (overflow[band.key] ? 32 : 4) - step * lines) / 2
+    shown.forEach((n, i) => {
+      const line = Math.floor(i / columns)
+      const count = Math.min(columns, shown.length - line * columns)
+      nodes[n.id] = {
+        x: band.x + ((i % columns + 0.5) * band.w) / count,
+        y: band.y + top + step * (line + 0.5),
+      }
     })
-    y += h
-  })
-  let selfBand: Band | null = null
-  if (hasSelf) {
-    const all = REPLAY_STAGES.flatMap((k) => self[k])
-    const lines = Math.max(1, Math.ceil(all.length / perRow))
-    const h = 34 + lines * lineH
-    selfBand = { key: 'self', label: 'system_self 自我泳道', x: 0, y: y + 10, w: width, h }
-    all.forEach((n, j) => {
-      const line = Math.floor(j / perRow)
-      const inLine = Math.min(perRow, all.length - line * perRow)
-      nodes[n.id] = { x: (((j % perRow) + 1) * width) / (inLine + 1), y: y + 10 + 34 + line * lineH + lineH / 2 - 8 }
-    })
-    y += h + 10
   }
-  return { orientation, width, height: y, nodeR: 14, nodes, bands, selfBand }
+
+  REPLAY_STAGES.forEach((key, i) => {
+    const list = main[key]
+    const label = bundle.stages.find((s) => s.key === key)?.label || STAGE_LABEL[key]
+    const h = horizontal ? mainH : 44 + Math.max(1, Math.ceil(Math.min(8, list.length) / 2)) * 48 + (list.length > 8 ? 32 : 0)
+    const band = { key, label, x: horizontal ? i * colW : 0, y, w: horizontal ? colW : width, h }
+    bands.push(band)
+    place(band, list, horizontal ? 1 : 2, 8)
+    if (!horizontal) y += h + 8
+  })
+
+  if (horizontal) y = mainH
+  let selfBand: Band | null = null
+  if (self.length) {
+    const columns = horizontal ? 5 : 2
+    const h = 84 + (self.length > columns ? 32 : 0)
+    selfBand = { key: 'self', label: 'system_self 自我泳道', x: 0, y: y + 6, w: width, h }
+    place(selfBand, self, columns, columns)
+    y += h + 6
+  }
+  return { orientation, width, height: y, cardWidth, nodes, bands, selfBand, overflow }
 }
 
 export interface Bezier {
@@ -120,39 +107,33 @@ export interface Bezier {
   p1: Point
 }
 
-/** Curved edge between two node centres; bulges sideways when both share a column/row. */
+// Anchor curves on the edges of the cards, keeping pulses and stop markers visible.
 export function edgeCurve(layout: ReplayLayout, edge: ReplayEdge): Bezier | null {
   const a = layout.nodes[edge.from]
   const b = layout.nodes[edge.to]
   if (!a || !b) return null
-  const horizontal = layout.orientation === 'horizontal'
-  const main = horizontal ? b.x - a.x : b.y - a.y
-  if (Math.abs(main) < 1) {
-    const bulge = 46
-    return horizontal
-      ? { p0: a, c1: { x: a.x + bulge, y: a.y }, c2: { x: b.x + bulge, y: b.y }, p1: b }
-      : { p0: a, c1: { x: a.x, y: a.y + bulge }, c2: { x: b.x, y: b.y + bulge }, p1: b }
+  // Stop in the gutter next to the destination. A midpoint marker can be
+  // covered by an intermediate card when a connection skips a stage.
+  const self = layout.selfBand
+  const acrossLanes = self && (a.y >= self.y) !== (b.y >= self.y)
+  const horizontal = !acrossLanes && (layout.orientation === 'horizontal' ? a.x !== b.x : a.y === b.y)
+  const gap = edge.blocked ? 13 : 0
+  if (horizontal) {
+    const sign = Math.sign(b.x - a.x)
+    const p0 = { x: a.x + sign * layout.cardWidth / 2, y: a.y }
+    const p1 = { x: b.x - sign * (layout.cardWidth / 2 + gap), y: b.y }
+    const x = (p0.x + p1.x) / 2
+    return { p0, c1: { x, y: a.y }, c2: { x, y: b.y }, p1 }
   }
-  const k = main / 2
-  return horizontal
-    ? { p0: a, c1: { x: a.x + k, y: a.y }, c2: { x: b.x - k, y: b.y }, p1: b }
-    : { p0: a, c1: { x: a.x, y: a.y + k }, c2: { x: b.x, y: b.y - k }, p1: b }
-}
-
-const lerp = (a: Point, b: Point, t: number): Point => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
-
-/** De Casteljau split: the part of the curve from 0 to t, its end point and tangent there. */
-export function splitAt(c: Bezier, t: number): { head: Bezier; point: Point; tangent: Point } {
-  const p01 = lerp(c.p0, c.c1, t)
-  const p12 = lerp(c.c1, c.c2, t)
-  const p23 = lerp(c.c2, c.p1, t)
-  const p012 = lerp(p01, p12, t)
-  const p123 = lerp(p12, p23, t)
-  const point = lerp(p012, p123, t)
-  const dx = p123.x - p012.x
-  const dy = p123.y - p012.y
-  const len = Math.hypot(dx, dy) || 1
-  return { head: { p0: c.p0, c1: p01, c2: p012, p1: point }, point, tangent: { x: dx / len, y: dy / len } }
+  const sign = Math.sign(b.y - a.y)
+  const p0 = { x: a.x, y: a.y + sign * 18 }
+  const p1 = { x: b.x, y: b.y - sign * (18 + gap) }
+  if (acrossLanes && edge.blocked?.reason === 'self_terminal') {
+    p1.x = sign > 0 ? b.x : a.x
+    p1.y = self.y + 30
+  }
+  const y = (p0.y + p1.y) / 2
+  return { p0, c1: { x: p0.x, y }, c2: { x: p1.x, y }, p1 }
 }
 
 const f = (n: number) => Math.round(n * 10) / 10
@@ -160,6 +141,3 @@ const f = (n: number) => Math.round(n * 10) / 10
 export function pathOf(c: Bezier): string {
   return `M${f(c.p0.x)} ${f(c.p0.y)} C${f(c.c1.x)} ${f(c.c1.y)} ${f(c.c2.x)} ${f(c.c2.y)} ${f(c.p1.x)} ${f(c.p1.y)}`
 }
-
-/** Fraction of an edge drawn before a privacy or self-terminal block stops it. */
-export const BLOCK_STOP = 0.55

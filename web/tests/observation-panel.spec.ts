@@ -891,35 +891,12 @@ test('background health separates deferrals from failures, keeps normal overflow
   expect(m.errors).toEqual([])
 })
 
-test('memory and access tab debounces server-side memory search, paginates, and saves activity and agent access settings', async ({ page }) => {
+test('memory rules retain model access controls without numeric activity inputs', async ({ page }) => {
   const m = await setupObserveMock(page)
   await page.goto('/observe?tab=memory')
-
-  // Legacy per-model and single-memory controls live calmly inside the collapsed advanced geek fold.
   await page.getByRole('button', { name: /高级：单模型细粒度覆写/ }).click()
-
-  // Pagination loads beyond the initial slice.
-  await expect(page.getByRole('option', { name: /喜欢无糖乌龙茶/ })).toBeVisible()
-  await page.getByRole('button', { name: '再看 50 条' }).click()
-  await expect(page.getByRole('option', { name: /分页第二页的记忆/ })).toBeVisible()
-
-  // Rapid typing is debounced rather than firing on every keystroke.
-  const beforeSearchCount = m.memoryQueries.length
-  const box = page.getByRole('searchbox', { name: '搜索要调节权重的记忆' })
-  await box.pressSequentially('成都', { delay: 30 })
-  const hit = page.getByRole('option', { name: /去年说过想去成都吃火锅/ })
-  await expect(hit).toBeVisible()
-  expect(m.memoryQueries.length - beforeSearchCount).toBe(1)
-
-  await hit.click()
-  await page.getByRole('button', { name: '保存权重设置' }).click()
-  await expect.poll(() => m.activityPosts.length).toBe(1)
-  expect(m.activityPosts[0]).toMatchObject({
-    ref: { id: 'mem-old-chengdu', version: 2, kind: 'claim' },
-    half_life_days: 60,
-    reinforcement_limit: 12,
-  })
-  await expect(page.getByRole('status')).toContainText('已保存')
+  await expect(page.getByRole('slider')).toHaveCount(0)
+  await expect(page.getByRole('spinbutton')).toHaveCount(0)
 
   // Agent memory-access toggle dispatches updateAgent.
   await page.getByRole('switch', { name: 'gpt-fake 包含推测' }).click()
@@ -1110,10 +1087,10 @@ test('visualizations and appearance theme: hourly rhythm bands, metric toggle, t
   await page.getByRole('button', { name: /移出日程/ }).click()
   await expect(page.getByRole('button', { name: /移出日程/ })).toHaveAttribute('aria-pressed', 'true')
 
-  // 3. Memory tab renders organization progress in hero summary and log-scale forgetting curve.
+  // 3. Memory tab renders organization progress in hero summary and collapsed retention preferences.
   await page.goto('/observe?tab=memory')
   await expect(page.getByRole('region', { name: '记忆与规则概览' })).toContainText('整理进度 42/50')
-  await expect(page.getByRole('img', { name: /三层记忆遗忘曲线图/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /记忆保留偏好/ })).toBeVisible()
 
   // 5. Settings page switches appearance theme and persists to data-theme.
   await page.goto('/settings')

@@ -1,7 +1,7 @@
 import { formatTokens } from '../../../domain/observe'
 import { formatUsd, type CacheRound } from './types'
 
-/** Per-round stacked bars: Cached Read / Cache Write / Uncached, with cost; cards below 600px. */
+/** Per-round stacked bars: 缓存读取 / 缓存写入 / 未缓存, with cost; cards below 600px. */
 export function CacheWaterfall({ rounds }: { rounds: CacheRound[] }) {
   if (rounds.length === 0) return null
   const max = Math.max(1, ...rounds.map((r) => r.cachedReadTokens + r.cacheWriteTokens + r.uncachedTokens))
@@ -10,9 +10,9 @@ export function CacheWaterfall({ rounds }: { rounds: CacheRound[] }) {
     <section className="cx-waterfall" aria-label="逐轮缓存瀑布">
       <h4 className="cx-sub">逐轮缓存瀑布</h4>
       <ul className="cx-wf-legend" aria-hidden="true">
-        <li className="cx-wf-read"><i />Cached Read</li>
-        <li className="cx-wf-write"><i />Cache Write</li>
-        <li className="cx-wf-uncached"><i />Uncached</li>
+        <li className="cx-wf-read"><i />缓存读取</li>
+        <li className="cx-wf-write"><i />缓存写入</li>
+        <li className="cx-wf-uncached"><i />未缓存</li>
       </ul>
       <table className="cx-wf-table">
         <thead>

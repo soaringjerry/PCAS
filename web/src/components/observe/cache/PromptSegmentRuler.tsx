@@ -1,4 +1,4 @@
-import { formatByteCount, type CacheSegment } from './types'
+import { cacheBands, formatByteCount, type CacheSegment } from './types'
 
 interface Props {
   current: CacheSegment[]
@@ -27,7 +27,9 @@ function Track({ name, segments, total, hitBytes }: { name: string; segments: Ca
             style={{ left: `${pct(s.startByte, total)}%`, width: `${pct(s.endByte - s.startByte, total)}%` }}
             title={`${s.label} · ${formatByteCount(s.endByte - s.startByte)}`}
           >
-            <span className="cx-seg-label">{s.label}</span>
+            {pct(s.endByte - s.startByte, total) >= 12 && (
+              <span className="cx-seg-label">{s.label.split(' ')[0]}<span> {s.label.split(' ')[1]}</span></span>
+            )}
           </span>
         ))}
         {hit > 0 && <span className="cx-overlay cx-overlay-hit" style={{ width: `${pct(hit, total)}%` }} />}
@@ -41,9 +43,12 @@ function Track({ name, segments, total, hitBytes }: { name: string; segments: Ca
 
 /** Dual-track prompt ruler: 上一次 vs 本次, BP1 | BP2 | BP3 | Tail, green 命中缓存 up to the
  *  common prefix, warm 重算/写入 after it, and a red ✂ fracture marker that jumps to the diff. */
-export function PromptSegmentRuler({ current, baseline, commonPrefixBytes, fractureByte, onFracture, label = '提示词分段标尺' }: Props) {
+export function PromptSegmentRuler({ current: rawCurrent, baseline: rawBaseline, commonPrefixBytes, fractureByte, onFracture, label = '提示词分段标尺' }: Props) {
+  const current = cacheBands(rawCurrent)
+  const baseline = cacheBands(rawBaseline)
   const total = Math.max(trackEnd(current), trackEnd(baseline), 1)
-  const at = fractureByte ?? null
+  const at = fractureByte
+  const position = pct(at ?? 0, total)
   const legend = current.length > 0 ? current : baseline
   return (
     <section className="cx-ruler" aria-label={label}>
@@ -52,11 +57,11 @@ export function PromptSegmentRuler({ current, baseline, commonPrefixBytes, fract
         <Track name="本次" segments={current} total={total} hitBytes={commonPrefixBytes} />
         {at !== null && (
           <div className="cx-fracture-lane">
-            <span className="cx-fracture-line" style={{ left: `${pct(at, total)}%` }} />
+            <span className="cx-fracture-line" style={{ left: `${position}%` }} />
             <button
               type="button"
               className="cx-fracture"
-              style={{ left: `${pct(at, total)}%`, transform: `translateX(-${pct(at, total)}%)` }}
+              style={{ left: `clamp(0px, calc(${position}% - 4.75em), 100% - 9.5em)` }}
               aria-label={`缓存断点：第 ${at} 字节，跳到差异`}
               onClick={onFracture}
             >
@@ -74,6 +79,8 @@ export function PromptSegmentRuler({ current, baseline, commonPrefixBytes, fract
           <i aria-hidden="true" />
           重算/写入 {formatByteCount(Math.max(0, trackEnd(current) - commonPrefixBytes))}
         </li>
+      </ul>
+      <ul className="cx-ruler-legend">
         {legend.map((s) => (
           <li key={s.id} className={`cx-legend-seg cx-seg-${s.bp}`}>
             <i aria-hidden="true" />

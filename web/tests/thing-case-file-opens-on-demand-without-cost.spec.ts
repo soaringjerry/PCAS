@@ -1,4 +1,6 @@
 import { expect, test } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { unzipSync, strFromU8 } from 'fflate'
 import type { TaskDossier } from '../src/domain/team'
 import type { State } from '../src/domain/types'
 import { noSidewaysScroll, singleMainLandmark } from './support/layout'
@@ -6,7 +8,7 @@ import { noSidewaysScroll, singleMainLandmark } from './support/layout'
 const PROJ_ID = '11111111-1111-4111-8111-111111111111'
 const TASK_ID = '22222222-2222-4222-8222-222222222222'
 
-test('thing page puts project handover on top, opens case file on demand with zero cost clutter, and fits 390px mobile', async ({ page }) => {
+test('thing page exports workspace documents and links to traces with zero cost clutter, and fits 390px mobile', async ({ page }) => {
   const now = '2026-12-09T02:00:00Z'
   const state: State = {
     version: 1,
@@ -43,7 +45,7 @@ test('thing page puts project handover on top, opens case file on demand with ze
       },
     ],
     ideas: [],
-    docs: [],
+    docs: [{ id: 'doc', thingId: TASK_ID, title: '报告', body: '# 报告', by: 'user', createdAt: now, updatedAt: now }],
     runs: [],
     candidates: [],
     memories: [],
@@ -118,23 +120,17 @@ test('thing page puts project handover on top, opens case file on demand with ze
   await expect(page.locator('.thing-page')).not.toContainText('¥')
   await expect(page.locator('.thing-page')).not.toContainText('$')
 
-  // Opening the case file drawer via "案卷 ›" displays 6 elements with zero cost/cache clutter and links to /observe
-  await page.getByRole('button', { name: '案卷 ›' }).click()
-  const dialog = page.getByRole('dialog')
-  await expect(dialog).toBeVisible()
-  await expect(dialog).toContainText('王教授')
-  await expect(dialog).toContainText('整理大纲')
-  await expect(dialog).not.toContainText('缓存')
-  await expect(dialog).not.toContainText('¥')
-  await expect(dialog).not.toContainText('$')
-  await expect(dialog.getByRole('link', { name: /看调用内容/ })).toHaveAttribute('href', '/observe?tab=usage&call=usage-1')
-  const undoBtn = dialog.getByRole('button', { name: /撤销最近改动/ })
-  await expect(undoBtn).toBeVisible()
+  const archive = page.getByRole('region', { name: '工作区成果 / 归档' })
+  await expect(archive.getByRole('link', { name: /调用追踪/ })).toHaveAttribute('href', '/observe/trace/usage-1?from=%2Ft%2F' + TASK_ID + '&call=call-1')
+  for (const name of [/Markdown/, /导出 ZIP/]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), archive.getByRole('button', { name }).click()])
+    const data = await readFile(await download.path())
+    expect(download.suggestedFilename().endsWith('.zip') ? strFromU8(unzipSync(data)['1-报告.md']) : data.toString()).toBe('# 报告')
+  }
+  const undoBtn = archive.getByRole('button', { name: /撤销最近改动/ })
   await undoBtn.click()
   await expect.poll(() => undoneId).toBe('act-undo-1')
-  await expect(dialog.getByRole('button', { name: /撤销最近改动/ })).toHaveCount(0)
-  await page.keyboard.press('Escape')
-  await expect(dialog).toHaveCount(0)
+  await expect(undoBtn).toHaveCount(0)
 
   // Mobile 390px: property pill opens bottom drawer with zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 })

@@ -53,18 +53,20 @@ type TeamStep struct {
 	ErrorDetail string `json:"errorDetail,omitempty"`
 }
 type SecretaryTurn struct {
-	Outdated    bool          `json:"outdated,omitempty"`
-	ID          string        `json:"id"`
-	Text        string        `json:"text"`
-	Reply       string        `json:"reply"`
-	Bubbles     []string      `json:"bubbles,omitempty"`
-	TeamSummary string        `json:"teamSummary,omitempty"`
-	TeamSteps   []TeamStep    `json:"teamSteps,omitempty"`
-	Cards       []DeskCard    `json:"cards"`
-	Receipts    []DeskReceipt `json:"receipts"`
-	Ask         *DeskAsk      `json:"ask"`
-	Agent       string        `json:"agent"`
-	CreatedAt   string        `json:"createdAt"`
+	Correction   string        `json:"correction,omitempty"`
+	AuditPending bool          `json:"auditPending,omitempty"`
+	Outdated     bool          `json:"outdated,omitempty"`
+	ID           string        `json:"id"`
+	Text         string        `json:"text"`
+	Reply        string        `json:"reply"`
+	Bubbles      []string      `json:"bubbles,omitempty"`
+	TeamSummary  string        `json:"teamSummary,omitempty"`
+	TeamSteps    []TeamStep    `json:"teamSteps,omitempty"`
+	Cards        []DeskCard    `json:"cards"`
+	Receipts     []DeskReceipt `json:"receipts"`
+	Ask          *DeskAsk      `json:"ask"`
+	Agent        string        `json:"agent"`
+	CreatedAt    string        `json:"createdAt"`
 }
 type DeskTurnResponse struct {
 	ConversationID string        `json:"conversationId"`

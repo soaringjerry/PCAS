@@ -59,7 +59,9 @@ type Service struct {
 
 // DeskTurn conducts one turn of the owner with the secretary.
 func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request workspace.DeskTurnRequest) (workspace.DeskTurnResponse, error) {
-	return s.Store.Turn(ctx, scope, request, Steps{ReadAttachment: s.ReadAttachment, Conduct: func(ctx context.Context, unit Unit) (Conducted, error) {
+	var snap *AuditSnapshot
+	var auditCtx context.Context
+	response, err := s.Store.Turn(ctx, scope, request, Steps{ReadAttachment: s.ReadAttachment, Conduct: func(ctx context.Context, unit Unit) (Conducted, error) {
 		asker := Asker{Store: unit.Ask, Calls: s.Calls, Stages: s.Stages, Reader: s.Reader, Tools: s.Tools, Request: unit.Request, Scope: scope, Thing: unit.Thing, TurnID: unit.TurnID}
 		in := unit.Conducting
 		in.Limits, in.Recall = Limits{Model: ModelTimeout, HeavyReader: reader.Budget, Total: TurnTimeout}, s.Recall
@@ -68,6 +70,28 @@ func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request works
 			in.Judge = asker.judgeEvidence
 			in.CanJudge = asker.canUseTools
 		}
-		return Conduct(ctx, unit.Session, &asker, in)
+		out, err := Conduct(ctx, unit.Session, &asker, in)
+		if err == nil && out.Audit != nil {
+			// Reserve capacity before storing pending=true. Under load, skip the
+			// optional check without queuing work or leaving a pending turn.
+			select {
+			case auditSlots <- struct{}{}:
+				snap = out.Audit
+				snap.AgentID = unit.Ask.Agent().ID
+				auditCtx = unit.Request
+			default:
+				out.AuditPending = false
+				out.Audit = nil
+			}
+		}
+		return out, err
 	}})
+	if snap != nil {
+		if err != nil {
+			<-auditSlots
+		} else {
+			go s.runAudit(auditCtx, scope, response.ConversationID, response.Turn.ID, *snap)
+		}
+	}
+	return response, err
 }

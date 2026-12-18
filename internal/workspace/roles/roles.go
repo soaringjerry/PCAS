@@ -334,7 +334,7 @@ var coreSpecs = []coreSpec{
 			"L2 冻结快照：复用被检任务的稳定上下文前缀（共享缓存）",
 			"L3 动态尾部：待检草稿与引用的记忆依据",
 		},
-		promptNames: []string{"deputy-selfcheck", "secretary-selfcheck"},
+		promptNames: []string{"deputy-selfcheck", "secretary-selfcheck", "auditor-check"},
 	},
 }
 
@@ -443,6 +443,9 @@ func FunctionToRoleKey(function, stage string) string {
 		if ValidRoleKey(target) {
 			return target
 		}
+	}
+	if st == "auditor_check" || strings.Contains(fn, "auditor_check") {
+		return "auditor"
 	}
 	if fn == "dream_review" {
 		return "secretary"

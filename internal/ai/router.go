@@ -125,6 +125,8 @@ type RoutingPolicy struct {
 
 // SelectionRequest describes a task needing a model provider.
 type SelectionRequest struct {
+	ExcludeVendor     string `json:"exclude_vendor,omitempty"`
+	ExcludeProviderID string `json:"exclude_provider_id,omitempty"`
 	RequireLocal      bool
 	Role              string  `json:"role"` // secretary, deputy, background, private
 	RoleKey           string  `json:"role_key,omitempty"`

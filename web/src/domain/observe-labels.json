@@ -16,6 +16,7 @@
     "selector": "记忆筛选",
     "reader": "重度记忆阅读",
     "selfcheck": "结果自查",
+    "auditor_check": "事实核对",
     "alias_scan": "别名扫描",
     "alias_confirm": "别名确认",
     "query_embedding": "检索向量化",

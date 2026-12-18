@@ -201,6 +201,7 @@ function TurnView({ turn, last, onSend, onEdit }: { turn: DeskTurn; last: boolea
       ) : (
         turn.reply && <p className="sec-reply">{turn.reply}</p>
       )}
+      {turn.correction && <p className="sec-reply sec-correction">{turn.correction}</p>}
       {turn.outdated && !CLEARED.includes(turn.reply) && (
         // A quiet note: the answer, its cards and its receipts stay exactly as they were.
         <p className="sec-outdated" title={OUTDATED_WHY}>
@@ -458,6 +459,37 @@ export function Secretary({
   const folded = variant === 'latest' && !expanded
   // Folded, only the latest line shows, plus any line without an answer yet: still thinking, or unsent and needing the user.
   const shown = folded ? lines.filter((l, i) => i === lines.length - 1 || l.kind !== 'turn') : lines
+
+  const hasPending = shown.some((l) => l.kind === 'turn' && l.turn.auditPending)
+  useEffect(() => {
+    if (!hasPending) return
+    const { conversationId } = loadConversation(key)
+    if (!conversationId) return
+    const controller = new AbortController()
+    let attempts = 0
+    const poll = async () => {
+      attempts++
+      try {
+        const result = await api<DeskTurnsResponse>(
+          `/v1/desk/turns?conversationId=${encodeURIComponent(conversationId)}`, undefined, 'GET', { signal: controller.signal },
+        )
+        if (controller.signal.aborted || loadConversation(key).conversationId !== conversationId) return
+        const completed = new Map(result.turns.filter((t) => !t.auditPending).map((t) => [t.id, t]))
+        setLines((current) => current.map((line) => {
+          const turn = completed.get(line.key)
+          return line.kind === 'turn' && line.turn.auditPending && turn ? turnLine(turn) : line
+        }))
+      } catch {
+        // A transient history error must leave the original reply intact.
+      }
+      if (!controller.signal.aborted && attempts < 4) timer = window.setTimeout(poll, 2000)
+    }
+    let timer = window.setTimeout(poll, 2000)
+    return () => {
+      controller.abort()
+      window.clearTimeout(timer)
+    }
+  }, [key, hasPending, lastTurn])
 
   return (
     <section className={`sec ${thingId ? 'sec-thing' : 'sec-hall'}`} aria-label="秘书">

@@ -512,6 +512,22 @@ It keeps up to six summaries and opens up to two originals. Stable rules and dea
 The secretary shares 1,400 characters across original excerpts and conversation windows to bound the initial answer context.
 If `reader:plan` selects a memory shortened by the 90-character summary limit, the secretary supplies its full text under the same alias.
 The secretary requests `selfcheck` for new evidence after drafting, risky actions, or actions with missing key information.
+For risky actions, it also runs [`auditor_check`](../internal/workspace/secretary/audit_call.go) before the write lock.
+A hard defect blocks the risky actions and preserves the positions of other actions.
+An unavailable auditor leaves the existing self-check decision in effect.
+
+For other replies, tool use, heavy recall, citations or source excerpts can trigger an audit after commit.
+The auditor needs objective evidence or a proposed action. Casual replies incur no audit call.
+The auditor receives a bounded question, reply, action summaries and evidence. It receives no persona, diary or conversation prefix.
+Vault evidence requires a local or LAN endpoint. Within that constraint, an explicit healthy auditor provider takes precedence.
+Automatic selection prefers another vendor and a fast model. It permits the same vendor if necessary.
+The call journal retains `auditor_check`. The usage table groups review costs under `selfcheck`.
+
+Up to eight asynchronous audits can run concurrently. The service skips excess audits to avoid delaying replies.
+Each audit has a ten-second deadline. Completion clears `turn.auditPending`, including on timeout or failure.
+Only a hard defect with an accepted correction sets `turn.correction`.
+Telegram sends the correction after the original reply. The web client checks pending turns every two seconds, up to four times.
+A later history read includes corrections that arrive after polling stops. Replaying a request does not start another audit.
 
 Before a global identity lookup, PCAS checks the subject name against the original source.
 Only a unique active typed match can replace a source-local identity. Local lookups follow active merges.

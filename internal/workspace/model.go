@@ -197,6 +197,7 @@ type MemoryGroup struct {
 	Type     string `json:"type"`
 }
 type Memory struct {
+	MemoryOrigin       string          `json:"memoryOrigin,omitempty"`
 	SensitivityScore   float64         `json:"sensitivityScore"`
 	PrivacyDrawer      string          `json:"privacyDrawer"`
 	PrivacyManual      bool            `json:"privacyManual"`

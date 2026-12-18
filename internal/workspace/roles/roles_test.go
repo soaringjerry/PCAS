@@ -196,6 +196,8 @@ func TestStageIdentifiesTheRoleThatPerformedTheWork(t *testing.T) {
 		{"secretary", "reader:plan:catalog", "archivist"},
 		{"deputy", "reader:prepare:group:mail:0", "archivist"},
 		{"secretary", "selfcheck", "auditor"},
+		{"secretary", "auditor_check", "auditor"},
+		{"secretary_auditor_check", "", "auditor"},
 	} {
 		if got := FunctionToRoleKey(tc.function, tc.stage); got != tc.want {
 			t.Errorf("%s/%s belongs to %s, got %s", tc.function, tc.stage, tc.want, got)

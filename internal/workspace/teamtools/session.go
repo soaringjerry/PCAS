@@ -35,6 +35,7 @@ type Session struct {
 	srcByKey          map[string]string
 	consultCount      int
 	findings          []string
+	objective         []string
 	archiveGeneration uint64
 	emptyArchives     []map[string]bool
 	emptyMemories     map[string]int
@@ -251,7 +252,18 @@ func (s *Session) recordFinding(tr ai.ToolTrace, out string) {
 	defer s.mu.Unlock()
 	if len(s.findings) < 16 {
 		s.findings = append(s.findings, entry)
+		if tr.Tool != "self_read_diary" && tr.Tool != "archivist_read_persona" {
+			s.objective = append(s.objective, entry)
+		}
 	}
+}
+
+// ObjectiveFindings filters by tool identity before concatenation. Private
+// diary and persona text cannot be separated reliably after clipping.
+func (s *Session) ObjectiveFindings() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return clipRunes(strings.Join(s.objective, "\n\n"), 2400)
 }
 
 // FindingsContext returns a bounded read-only digest of all tool outputs

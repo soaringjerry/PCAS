@@ -148,7 +148,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + MemoryEventColumns() + "," + mentionsAvailable + `,
  coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text,
- coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual,r.memory_origin` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if currentOnly && opts.UseCurrent && opts.IDs != nil {
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
@@ -184,7 +184,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var precision, layer string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual, &m.MemoryOrigin); err != nil {
 			rows.Close()
 			return nil, err
 		}

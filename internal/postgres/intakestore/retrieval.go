@@ -229,13 +229,13 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
  OR vs.similarity>0.50)
  )`
-	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
+	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,hit.ordinal,hit.start_rune,hit.end_rune,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
          coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count
  FROM picked p
  JOIN LATERAL (SELECT m.body FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
-          SELECT '[片段 ' || c.ordinal::text || '；字符 ' || c.start_rune::text || '-' || c.end_rune::text || '] ' || c.body AS body,c.body AS excerpt
+          SELECT c.ordinal,c.start_rune,c.end_rune,c.body,c.body AS excerpt
           FROM chunks c JOIN record_versions cv ON (cv.owner_id,cv.record_id,cv.version)=(c.owner_id,c.id,c.version)
           JOIN owner_memory_records cr ON (cr.owner_id,cr.id)=(c.owner_id,c.id)
           LEFT JOIN nearest n ON (n.owner_id,n.record_id,n.record_version)=(c.owner_id,c.id,c.version)
@@ -292,7 +292,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count"
+	const hitColumns = "id,version,kind,body,ordinal,start_rune,end_rune,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
 	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, dimensions, b.Candidates + 1, offset, tokens, scope.Team}
 	// A diagnostic clock fixes decay only. Production retains the transaction's
@@ -336,12 +336,13 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	for rows.Next() {
 		var ref memory.Ref
 		var text string
+		var ordinal, startRune, endRune *int
 		var score float64
 		var role, branch string
 		var gaps []string
 		var excerpt memory.RecallExcerpt
 		var total int
-		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total); err != nil {
+		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &ordinal, &startRune, &endRune, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total); err != nil {
 			rows.Close()
 			return err
 		}
@@ -368,6 +369,9 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		if claimBudgetFull {
 			continue
+		}
+		if ordinal != nil {
+			text = retrieval.ChunkLabel(*ordinal, *startRune, *endRune, text)
 		}
 		text = retrieval.ContextLabel(role, branch, text)
 		out.Coverage.Gaps = append(out.Coverage.Gaps, gaps...)

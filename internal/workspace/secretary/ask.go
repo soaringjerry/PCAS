@@ -43,7 +43,8 @@ type Asking struct {
 	ToolTraces []ai.ToolTrace
 	// ToolFindings stores a bounded read-only digest of tool outputs so
 	// self-check sees facts discovered during multi-turn investigation.
-	ToolFindings string
+	ToolFindings      string
+	objectiveFindings *string
 	// Input is the model input.
 	Input string
 	// CachePrefixBytes is the byte length of the stable prefix in Input.
@@ -91,6 +92,7 @@ type Asked struct {
 	// self-check was tried. CheckFailure is the failure of the self-check.
 	Generated, Checked bool
 	CheckFailure       error
+	AddedMemory        bool
 }
 
 // TierFor is the tier that a turn can read at: heavy reading needs the
@@ -165,6 +167,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 			addedMemory = supplement != ""
 		}
 	}
+	out.AddedMemory = addedMemory
 	check := ShouldSelfcheck(answer, addedMemory)
 	if st.Tier == "light" && (answer.MissingKeyInfo || check) {
 		st.Tier = "medium"

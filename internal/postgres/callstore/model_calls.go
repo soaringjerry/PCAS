@@ -499,6 +499,11 @@ func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *m
 		usage.Purpose = request.Function
 		usage.JobID = string(request.ExecutionID)
 	}
+	// Migration 081 groups review costs under selfcheck. Preserve the
+	// distinct auditor_check stage and original usage in model_calls.
+	if request.IsAuditorCheck() && usage.Purpose == "auditor_check" {
+		usage.Purpose = "selfcheck"
+	}
 	usage.OwnerID = request.OwnerID
 	if usage.ID == "" {
 		usage.ID = memory.ID(saved.Reservation)

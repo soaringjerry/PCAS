@@ -29,35 +29,43 @@ func ShouldSelfcheck(answer Output, addedMemory bool) bool {
 func NeedsCheck(out Output) bool {
 	removals := 0
 	for _, a := range out.Actions {
-		op := strings.ToLower(strings.TrimSpace(a.Op))
-		if strings.Contains(op, "delete") || strings.Contains(op, "send") {
+		risky, removal := actionRisk(a)
+		if risky {
 			return true
 		}
-		for part := range strings.SplitSeq(op, "_") {
-			switch part {
-			case "remove", "erase", "purge", "wipe", "clear", "destroy", "overwrite", "drop", "revoke",
-				"external", "publish", "share", "forward", "submit", "post", "broadcast", "export",
-				"pay", "payment", "transfer", "purchase", "refund", "bulk", "batch":
-				return true
-			}
-		}
-		// A single cancellation or date dismissal is reversible. Review
-		// batches that would remove several commitments from view.
-		switch op {
-		case "close_date":
-			if a.As == "dropped" {
-				removals++
-			}
-		case "update":
-			if status, _ := TextField(a.Set, "status"); status == "cancelled" {
-				removals++
-			}
+		if removal {
+			removals++
 		}
 		if removals > 1 {
 			return true
 		}
 	}
 	return false
+}
+
+// A single reversible cancellation needs review only as part of a batch.
+func actionRisk(a Action) (risky, removal bool) {
+	op := strings.ToLower(strings.TrimSpace(a.Op))
+	if strings.Contains(op, "delete") || strings.Contains(op, "send") {
+		return true, false
+	}
+	for part := range strings.SplitSeq(op, "_") {
+		switch part {
+		case "remove", "erase", "purge", "wipe", "clear", "destroy", "overwrite", "drop", "revoke",
+			"external", "publish", "share", "forward", "submit", "post", "broadcast", "export",
+			"pay", "payment", "transfer", "purchase", "refund", "bulk", "batch":
+			return true, false
+		}
+	}
+
+	switch op {
+	case "close_date":
+		return false, a.As == "dropped"
+	case "update":
+		status, _ := TextField(a.Set, "status")
+		return false, status == "cancelled"
+	}
+	return false, false
 }
 
 // HasEditorialLeak detects review commentary introduced by a self-check.

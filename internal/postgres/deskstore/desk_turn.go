@@ -87,6 +87,25 @@ func (s *Desk) DeskStore() secretary.TurnStore { return deskStore{s} }
 
 type deskStore struct{ store *Desk }
 
+// SaveTurnCorrection completes a pending audit once. Erasure and duplicate
+// completions cannot restore a private reply or trigger another delivery.
+func (a deskStore) SaveTurnCorrection(ctx context.Context, scope memory.Scope, turnID, correction string) error {
+	if err := kernel.RequireOwner(scope); err != nil {
+		return err
+	}
+	tag, err := a.store.Pool.Exec(ctx, `UPDATE desk_turns SET response=jsonb_set(response,'{turn}',
+ (response->'turn') || jsonb_build_object('auditPending',false) ||
+ CASE WHEN $3::text='' THEN '{}'::jsonb ELSE jsonb_build_object('correction',$3::text) END)
+ WHERE owner_id=$1 AND id=$2 AND response #>> '{turn,auditPending}'='true'`, scope.OwnerID, turnID, correction)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() != 1 {
+		return memory.ErrNotFound
+	}
+	return nil
+}
+
 func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.DeskTurnRequest, steps secretary.Steps) (out workspace.DeskTurnResponse, err error) {
 	s := a.store
 	if err := kernel.RequireOwner(scope); err != nil {
@@ -214,6 +233,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 		}
 		c := *session.c
 		out.Turn.Agent, out.Turn.Reply, out.Turn.Ask = conducted.Agent, conducted.Reply, conducted.Ask
+		out.Turn.AuditPending = conducted.AuditPending
 		out.Turn.Bubbles, out.Turn.TeamSummary, out.Turn.TeamSteps = conducted.Bubbles, conducted.TeamSummary, conducted.TeamSteps
 		out.Turn.Receipts = append(out.Turn.Receipts, conducted.Receipts...)
 		dependencies := []memory.Ref{}

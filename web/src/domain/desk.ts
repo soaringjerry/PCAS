@@ -81,6 +81,8 @@ export interface DeskTurn {
   id: string
   text: string
   reply: string
+  correction?: string
+  auditPending?: boolean
   bubbles?: string[]
   teamSummary?: string
   teamSteps?: TeamStep[]

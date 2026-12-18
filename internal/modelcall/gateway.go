@@ -141,6 +141,9 @@ func (r Request) IsSelfcheck() bool {
 	return r.Stage == "selfcheck" || strings.HasPrefix(r.Stage, "selfcheck:")
 }
 
+// IsAuditorCheck identifies the independent, evidence-only review.
+func (r Request) IsAuditorCheck() bool { return r.Stage == "auditor_check" }
+
 // RoutingDecision records why the gateway selected the provider for a call.
 type RoutingDecision struct {
 	RoleKey      string `json:"roleKey,omitempty"`
@@ -343,6 +346,9 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
 		shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
 		switch {
+		case request.IsAuditorCheck():
+			shouldRoute = true
+			hint.RoleKey = "auditor"
 		case providerID == "auto" || (request.RequireLocal && providerID == ""):
 			shouldRoute = true
 		case hasRoleOverride:
@@ -371,7 +377,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 			}); ok {
 				util = bu.BudgetUtilization(ctx, request.OwnerID)
 			}
-			if dec := router.SelectProvider(ai.SelectionRequest{
+			selection := ai.SelectionRequest{
 				Role:              role,
 				RoleKey:           hint.RoleKey,
 				ManualProviderID:  hint.PreferredProvider,
@@ -380,7 +386,21 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 				RequireSearch:     request.Search,
 				RequireLocal:      request.RequireLocal,
 				BudgetUtilization: util,
-			}); dec.ProviderID != "" {
+			}
+			if request.IsAuditorCheck() {
+				draftID := hint.SameExecutionProviderID
+				if draftID == "" {
+					draftID = providerID
+				}
+				selection.ExcludeProviderID = draftID
+				if draft, found := g.providers.Get(draftID); found {
+					selection.ExcludeVendor = ai.VendorFamily(draft)
+				}
+				if selection.PreferredTier == "" {
+					selection.PreferredTier = "fast"
+				}
+			}
+			if dec := router.SelectProvider(selection); dec.ProviderID != "" {
 				providerID = dec.ProviderID
 				request.Routing = &RoutingDecision{
 					RoleKey:      hint.RoleKey,

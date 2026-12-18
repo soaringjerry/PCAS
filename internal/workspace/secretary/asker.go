@@ -321,6 +321,8 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	})
 	if toolSession != nil {
 		state.ToolFindings = toolSession.FindingsContext()
+		objective := toolSession.ObjectiveFindings()
+		state.objectiveFindings = &objective
 	}
 	// An accounting failure ends the request, as it did before retries.
 	if accountingErr != nil {

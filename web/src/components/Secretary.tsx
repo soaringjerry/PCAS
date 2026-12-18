@@ -503,11 +503,11 @@ export function Secretary({
         onDrop={(e) => { if (e.dataTransfer.files.length) { e.preventDefault(); chooseAttachments(Array.from(e.dataTransfer.files)) } }}
         onPaste={(e) => { if (e.clipboardData.files.length) { e.preventDefault(); chooseAttachments(Array.from(e.clipboardData.files)) } }}
       >
-        {speaker && (
+        {speaker && thingId && (
           <div className="sec-speaker-row">
             <RoleBadge role={speaker} compact showTitle />
             <span className="sec-speaker-hint">
-              {thingId ? '说说下一步，或一起改文档、查资料' : '可以聊聊今天的安排'}
+              说说下一步，或一起改文档、查资料
             </span>
           </div>
         )}

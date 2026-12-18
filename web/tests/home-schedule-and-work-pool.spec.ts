@@ -394,3 +394,28 @@ test('one pool supports keyboard filters, stale review and same-link actions', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(mock.errors).toEqual([])
 })
+
+test('conversation leads a desktop rail and stacks above collapsible schedule and work on mobile', async ({ page }) => {
+  await backend(page, { tasks: [task('active', '写初稿', { status: 'doing' })] })
+  await page.goto('/')
+  const main = page.getByRole('region', { name: '今日开工台' })
+  const pool = page.getByRole('region', { name: '待办与想法' })
+  await pool.getByRole('radio', { name: /进行中/ }).click()
+  await expect(pool.locator('.h-title')).toHaveText(['写初稿'])
+  for (const width of [1440, 960, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    const stage = (await main.boundingBox())!
+    const rail = (await today(page).boundingBox())!
+    if (width >= 960) {
+      expect(stage.x + stage.width).toBeLessThan(rail.x)
+      expect(stage.width).toBeGreaterThan(rail.width)
+    } else {
+      expect(stage.y + stage.height).toBeLessThan(rail.y)
+    }
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+  }
+  await today(page).getByRole('button', { name: '今日日程' }).click()
+  await expect(today(page).locator('.hall-scroll')).toBeHidden()
+  await pool.getByRole('button', { name: '工作与想法池' }).click()
+  await expect(pool.getByRole('radio', { name: /进行中/ })).toBeHidden()
+})

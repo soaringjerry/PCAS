@@ -1,4 +1,4 @@
-/* ---------- Projects (spacious 2-column portfolio grid) ---------- */
+/* ---------- Workspace cards ---------- */
 
 .hall-projects {
   flex: none;
@@ -6,7 +6,7 @@
 
 .hall-cards {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 8px 0 4px;
 }
@@ -22,9 +22,8 @@
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  min-height: 112px;
   box-sizing: border-box;
-  padding: 15px 16px;
+  padding: 12px 14px;
   border: 1px solid var(--sep);
   border-radius: 14px;
   background: var(--elevated-2);
@@ -121,7 +120,7 @@
   white-space: nowrap;
 }
 
-.hall-pool .seg button:nth-child(4) .n,
+.hall-pool .seg button:nth-child(5) .n,
 .pool-badge.stale {
   color: var(--orange);
 }
@@ -147,7 +146,7 @@
   list-style: none;
   padding: 0;
   margin: 8px -6px 0;
-  max-height: min(60vh, 520px);
+  max-height: min(36vh, 320px);
   overflow-y: auto;
 }
 
@@ -231,7 +230,7 @@
 }
 
 /* Stacked layout on tablets & medium screens */
-@media (max-width: 1040px) {
+@media (max-width: 959px) {
   .hall {
     max-width: 760px;
   }
@@ -269,22 +268,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .hall-starters {
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-  }
-
-  .hall-starters::-webkit-scrollbar {
-    display: none;
-  }
-
-  .hall-starter,
-  .hall-starters-hint {
-    flex: none;
-    white-space: nowrap;
-  }
+  .hall-starters-hint { display: none; }
+  .hall-starter { min-height: 32px; }
 
   .hall-head-meta {
     display: none;

@@ -180,7 +180,7 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
   const xr = bundle.cacheXRay
   const current = bundle.assembly ? segmentsFromSizes(bundle.assembly.segments) : xr?.segments.current ?? []
   const baseline = xr?.segments.baseline ?? []
-  const prefix = bundle.assembly?.commonPrefixBytes || xr?.commonPrefixBytes || 0
+  const prefix = xr?.commonPrefixBytes ?? bundle.assembly?.commonPrefixBytes ?? 0
   const fracture = baseline.length > 0 ? (xr?.divergence?.byteOffset ?? xr?.rawMismatchByte ?? null) : null
 
   return (
@@ -204,12 +204,12 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
         aria-label="慢动作回放（空格播放/暂停，←/→ 单步，1/2/3 切换速度，Esc 关闭详情）"
         onKeyDown={onKeyDown}
       >
-        <ReplayCanvas bundle={bundle} frame={frame} speed={clock.speed} selectedId={selectedId} onSelect={(id) => setPicked({ bundleId: bundle.id, nodeId: id })} />
+        <ReplayCanvas key={bundle.id} bundle={bundle} frame={frame} playing={clock.playing} speed={clock.speed} selectedId={selectedId} onSelect={(id) => setPicked({ bundleId: bundle.id, nodeId: id })} />
         <ReplayControls clock={clock} frame={frame} stages={bundle.stages} />
         <p className="rp-caption" aria-live="polite">
           {frame.event ? frame.event.label : bundle.stages[frame.stageIndex]?.summary || ' '}
         </p>
-        {selected && <ReplayInspector bundle={bundle} node={selected} verdict={frame.jev.get(selected.id)} onClose={() => setPicked(null)} />}
+        {selected && <ReplayInspector bundle={bundle} node={selected} verdict={frame.jev.get(selected.id)} onSelect={(id) => setPicked({ bundleId: bundle.id, nodeId: id })} onClose={() => setPicked(null)} />}
       </div>
       {frame.selfNotes.length > 0 && (
         <ul className="rp-self-notes" aria-label="自我泳道笔记">
@@ -230,7 +230,7 @@ export function ReplayPane({ usageId, onOpenCacheXRay }: { usageId: string | nul
             <ul className="rp-tray-list">
               {dropped.map((n) => (
                 <li key={n.id}>
-                  <button type="button" className="link-btn" onClick={() => setPicked({ bundleId: bundle.id, nodeId: n.id })}>{n.label}</button>
+                  <button type="button" className="link-btn" onClick={() => setPicked({ bundleId: bundle.id, nodeId: n.id })}>{n.drawer === 'vault' ? '保险箱条目' : n.label}</button>
                 </li>
               ))}
             </ul>

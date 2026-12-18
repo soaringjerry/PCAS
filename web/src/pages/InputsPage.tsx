@@ -1,20 +1,16 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import {
-  ArrowUpRight,
   CalendarDays,
   Compass,
   Eye,
   FlaskConical,
   Mail,
-  MessageCircle,
   Pencil,
   Plus,
   Radio,
   RefreshCw,
-  Send,
   Settings2,
-  Sliders,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -38,6 +34,14 @@ import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import { useToast } from '../store/toast'
 import '../styles/inputs.css'
+
+function isDevMode() {
+  try {
+    return import.meta.env.DEV || localStorage.getItem('pcas_dev_mode') === '1'
+  } catch {
+    return import.meta.env.DEV
+  }
+}
 
 const KIND_LABELS: Record<string, string> = {
   email_imap: '邮箱 IMAP',
@@ -66,6 +70,7 @@ type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbo
  * deeper forms & lists open in dedicated single-purpose drawers.
  */
 export function InputsPage() {
+  const dev = isDevMode()
   const { state } = useStore()
   const { openImport } = useShell()
   const toast = useToast()
@@ -85,25 +90,23 @@ export function InputsPage() {
   const [testingConnId, setTestingConnId] = useState('')
   const [connTestResults, setConnTestResults] = useState<Record<string, ConnectorTestResult>>({})
 
-  const refreshOverview = useCallback(async () => {
-    const [connRes, calRes, geoRes, sigRes] = await Promise.allSettled([
-      api<ConnectionItem[]>('/v1/connectors'),
+  const refreshOverview = useCallback((active: () => boolean = () => true) => {
+    return Promise.allSettled([
       api<CalendarView>('/v1/workspace/calendar?days=14'),
-      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
-      api<SignalTimeline>('/v1/signals?limit=1'),
-    ])
-    if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
-    if (calRes.status === 'fulfilled' && calRes.value) {
-      setCalendarCount(calRes.value.events?.length ?? 0)
-      setConflictCount(calRes.value.conflicts?.length ?? 0)
-    }
-    if (geoRes.status === 'fulfilled' && Array.isArray(geoRes.value?.items)) {
-      setGeofenceCount(geoRes.value.items.length)
-    }
-    if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
-      setLatestSignalAt(sigRes.value.items[0].occurredAt)
-    }
-  }, [])
+      dev ? api<ConnectionItem[]>('/v1/connectors') : null,
+      dev ? api<{ items: GeofenceEntry[] }>('/v1/places/geofences') : null,
+      dev ? api<SignalTimeline>('/v1/signals?limit=1') : null,
+    ]).then(([cal, conn, geo, signals]) => {
+      if (!active()) return
+      if (cal.status === 'fulfilled') {
+        setCalendarCount(cal.value?.events?.length ?? 0)
+        setConflictCount(cal.value?.conflicts?.length ?? 0)
+      }
+      if (conn.status === 'fulfilled' && Array.isArray(conn.value)) setConnections(conn.value)
+      if (geo.status === 'fulfilled') setGeofenceCount(geo.value?.items?.length ?? 0)
+      if (signals.status === 'fulfilled') setLatestSignalAt(signals.value?.items?.[0]?.occurredAt ?? '')
+    })
+  }, [dev])
 
   const x = useXConnection()
   const butler = useButler()
@@ -111,29 +114,11 @@ export function InputsPage() {
 
   useEffect(() => {
     let alive = true
-    Promise.allSettled([
-      api<ConnectionItem[]>('/v1/connectors'),
-      api<CalendarView>('/v1/workspace/calendar?days=14'),
-      api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
-      api<SignalTimeline>('/v1/signals?limit=1'),
-    ]).then(([connRes, calRes, geoRes, sigRes]) => {
-      if (!alive) return
-      if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
-      if (calRes.status === 'fulfilled' && calRes.value) {
-        setCalendarCount(calRes.value.events?.length ?? 0)
-        setConflictCount(calRes.value.conflicts?.length ?? 0)
-      }
-      if (geoRes.status === 'fulfilled' && Array.isArray(geoRes.value?.items)) {
-        setGeofenceCount(geoRes.value.items.length)
-      }
-      if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
-        setLatestSignalAt(sigRes.value.items[0].occurredAt)
-      }
-    })
+    void refreshOverview(() => alive)
     return () => {
       alive = false
     }
-  }, [])
+  }, [refreshOverview])
 
   // Auto-poll connectors while any enabled connector is actively syncing.
   const hasActiveSync = connections.some((c) => c.enabled && (c.status === 'queued' || c.status === 'syncing'))
@@ -165,7 +150,7 @@ export function InputsPage() {
   }, [rawPanel, openImport, setParams])
 
   const activePanel: InputsPanel =
-    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'butler' || rawPanel === 'calendar' || rawPanel === 'sensors'
+    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'butler' || rawPanel === 'calendar' || (dev && rawPanel === 'sensors')
       ? rawPanel
       : ''
 
@@ -271,17 +256,14 @@ export function InputsPage() {
     <SettingsShell
       active="inputs"
       title="外部接入"
-      subtitle="管理邮箱、日历、常用地点与持续同步通道；随时导入聊天、邮件或日历文件。"
-      headerAside={
-        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-          <Button variant="primary" size="sm" icon={<Upload size={14} />} onClick={openImport}>
-            导入文件
-          </Button>
+      subtitle="连接 Gmail、X 和日历，或手动导入文件与聊天记录。"
+      headerAside={dev && (
+        <div>
           <Button size="sm" icon={<Plus size={14} />} onClick={() => setModalConn({ open: true, editing: null })}>
             添加连接器
           </Button>
         </div>
-      }
+      )}
     >
       <div className="in-embedded">
 
@@ -369,26 +351,10 @@ export function InputsPage() {
               <Settings2 size={12} /> 同步设置
             </Button>
           </div>
-        </article>
-
-        <article className="in-channel-card">
-          <div className="in-channel-top">
-            <span className="in-icon-badge"><Send size={16} /></span>
-            <div className="grow" style={{ minWidth: 0 }}>
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-                <h2 className="in-channel-name">Butler 邮件巡检与发信审批</h2>
-                <Tag tone={butler.sender?.connected ? 'success' : 'neutral'}>
-                  gmail.send {butler.sender ? (butler.sender.connected ? '已连接' : '未连接') : (butler.error ? '状态未知' : '读取中')}
-                </Tag>
-              </div>
-              <p className="tiny muted in-channel-meta">
-                {butler.loaded && <strong>{butler.pendingCount} 项待审批 · </strong>}
-                巡检来信与账单到期日，逐封批准后发信
-              </p>
-            </div>
-          </div>
           <div className="in-channel-actions">
-            <Button size="sm" variant="primary" onClick={() => openPanel('butler')}>审批与发信设置</Button>
+            <Button size="sm" variant="quiet" onClick={() => openPanel('butler')}>
+              审批与发信设置{butler.pendingCount > 0 && ' · ' + butler.pendingCount + ' 项待审批'}
+            </Button>
             <Button size="sm" variant="quiet" disabled={butler.busy} onClick={() => void butler.patrol()}>
               <RefreshCw size={12} />立即巡检
             </Button>
@@ -440,7 +406,7 @@ export function InputsPage() {
                 )}
               </div>
               <p className="tiny muted in-channel-meta">
-                {gm.gSyncCal ? '已开启 Google 日历同步' : '支持 Google 多日历勾选与 ICS 课表订阅'}
+                {gm.gSyncCal ? '已开启 Google 日历同步' : '选择要同步的 Google 日历，查看近期安排'}
               </p>
             </div>
           </div>
@@ -451,7 +417,20 @@ export function InputsPage() {
           </div>
         </article>
 
-        {/* 3. Sensors & Geofences Card */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><Upload size={16} /></span>
+            <div>
+              <h2 className="in-channel-name">文件与聊天导入</h2>
+              <p className="tiny muted in-channel-meta">手动导入聊天记录、文档、邮件或日历文件。</p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Button size="sm" variant="primary" onClick={openImport}>导入文件</Button>
+          </div>
+        </article>
+
+        {dev && (
         <article className="in-channel-card">
           <div className="in-channel-top">
             <span className="in-icon-badge"><Compass size={16} /></span>
@@ -472,28 +451,10 @@ export function InputsPage() {
           </div>
         </article>
 
-        {/* 4. Companion & Models Shortcuts */}
-        <article className="in-channel-card">
-          <div className="in-channel-top">
-            <span className="in-icon-badge"><MessageCircle size={16} /></span>
-            <div className="grow" style={{ minWidth: 0 }}>
-              <h2 className="in-channel-name">Telegram 与模型通道</h2>
-              <p className="tiny muted in-channel-meta">
-                Telegram 0-Token 助手（定位打卡、丢 .ics/.eml、提醒）与模型订阅统一在设置中管理。
-              </p>
-            </div>
-          </div>
-          <div className="in-channel-actions">
-            <Link className="btn btn-sm btn-quiet" to="/settings">
-              Telegram 与提醒 <ArrowUpRight size={12} />
-            </Link>
-            <Link className="btn btn-sm btn-quiet" to="/settings?tab=models">
-              <Sliders size={12} /> 模型与预算 <ArrowUpRight size={12} />
-            </Link>
-          </div>
-        </article>
+        )}
       </section>
 
+      {dev && <>
       {webhookCred && (
         <div className="callout stack-sm" style={{ marginBottom: 14 }}>
           <strong>Webhook 密钥仅显示这一次，请立即保存到发送端：</strong>
@@ -617,6 +578,8 @@ export function InputsPage() {
           </div>
         )}
       </section>
+
+      </>}
 
       {/* Single-Purpose Drawers */}
       {activePanel === 'butler' && <ButlerDrawer butler={butler} onClose={() => openPanel('')} />}

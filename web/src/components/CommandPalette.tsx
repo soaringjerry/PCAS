@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useMatch, useNavigate } from 'react-router'
-import { Activity, BookOpen, Compass, FolderPlus, House, Lightbulb, ListPlus, PenLine, Radio, Settings, Upload, Users } from 'lucide-react'
+import { Activity, BookOpen, FolderPlus, House, Lightbulb, ListPlus, PenLine, Radio, Settings, Upload, Users } from 'lucide-react'
 import { newId } from '../domain/ids'
 import { allThings, findThing, isOpenTask, thingProjectId, thingTitle } from '../domain/things'
 import { useStore } from '../store/context'
@@ -22,7 +22,7 @@ interface Entry {
 /** One box, Spotlight-style: find, create, or go. */
 export function CommandPalette({ onClose }: { onClose: () => void }) {
   const { state, dispatch } = useStore()
-  const { openImport, openPlaybook, openSituation } = useShell()
+  const { openImport, openPlaybook } = useShell()
   const navigate = useNavigate()
   const toast = useToast()
   const match = useMatch('/t/:id')
@@ -49,15 +49,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { key: 'obs', group: '前往', icon: <Activity size={16} />, label: '观察面板', text: '观察 观察面板 动态 交办 花费 调用 后台 恢复 访问策略 observe', run: go('/observe') },
       { key: 'set', group: '前往', icon: <Settings size={16} />, label: '设置', text: '设置 额度 模型 多模型池 路由 提醒 团队 训练数据 settings models', run: go('/settings') },
       { key: 'act-import', group: '快捷动作', icon: <Upload size={16} />, label: '导入文件与归档', text: '导入 文件 chatgpt claude eml ics zip import', run: done(() => openImport()) },
-      { key: 'act-team', group: '快捷动作', icon: <Users size={16} />, label: '团队与岗位说明书', text: '团队 角色 岗位 说明书 掌门人 阿序 team playbook', run: done(() => openPlaybook('secretary')) },
-      { key: 'act-sit', group: '快捷动作', icon: <Compass size={16} />, label: '调整此刻现场', text: '此刻 现场 位置 我在哪 专注 situation', run: done(() => openSituation()) },
+      { key: 'act-team', group: '快捷动作', icon: <Users size={16} />, label: '团队与岗位说明书', text: '团队 角色 岗位 说明书 工作区 阿序 team playbook', run: done(() => openPlaybook('secretary')) },
     ]
 
     const observeSubNav: Entry[] = [
-      { key: 'obs-orders', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 全部交办', text: '交办 委托 执行 记录 orders', run: go('/observe?view=orders') },
+      { key: 'obs-orders', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 后台任务记录', text: '后台任务记录 交办 委托 执行 记录 orders', run: go('/observe?view=orders') },
       { key: 'obs-health', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 花费与健康', text: '花费 费用 趋势 调用 用量 token usage cost 后台 恢复 队列 失败 延后 限额 输入覆盖 background health', run: go('/observe?tab=health') },
       { key: 'obs-tidy', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 自动收拾', text: '收拾 日期复查 自动建项 放回 tidy cleanup', run: go('/observe?view=tidy') },
-      { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 记忆规则', text: '记忆权重 遗忘曲线 活跃度 权限 模型可见 访问 策略 隐私 防火墙 memory access', run: go('/observe?tab=memory') },
+      { key: 'obs-mem', group: '前往', icon: <Activity size={16} />, label: '观察面板 · 记忆规则', text: '记忆预设 隐私抽屉 活跃度 权限 模型可见 访问 策略 隐私 防火墙 memory access', run: go('/observe?tab=memory') },
     ]
 
     if (!q) {
@@ -134,7 +133,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       .map((m) => ({ key: m.id, group: '记忆', label: m.text, text: '', run: go(`/library?m=${m.id}`) }))
     const commands = [...nav, ...observeSubNav].filter((c) => c.text.toLowerCase().includes(qLower))
     return [...things, ...commands, ...create, ...memories]
-  }, [q, qLower, state, found, current, dispatch, navigate, onClose, openImport, openPlaybook, openSituation, toast])
+  }, [q, qLower, state, found, current, dispatch, navigate, onClose, openImport, openPlaybook, toast])
 
   const selected = Math.min(active, entries.length - 1)
 

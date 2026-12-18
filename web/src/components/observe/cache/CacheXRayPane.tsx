@@ -51,7 +51,7 @@ export function CacheXRayPane({ callId }: { callId: string | null }) {
     )
   }
 
-  const fracture = report.divergence ? report.divergence.byteOffset : report.rawMismatchByte
+  const fracture = report.divergence?.byteOffset ?? null
   const jumpToDiff = () => {
     const el = diffRef.current
     if (!el) return
@@ -61,7 +61,7 @@ export function CacheXRayPane({ callId }: { callId: string | null }) {
 
   return (
     <div className="obs-wb-pane cx-pane" aria-label="缓存 X 光">
-      <CacheVerdictBanner verdict={report.verdict} causes={report.causes} />
+      <CacheVerdictBanner key={report.baseline?.callId} divergence={report.divergence} verdict={report.verdict} causes={report.causes} />
       <BaselinePicker
         baselineMode={report.baselineMode}
         baseline={report.baseline}

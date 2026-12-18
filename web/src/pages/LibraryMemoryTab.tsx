@@ -1,3 +1,4 @@
+import { MemoryRecallActions } from '../components/MemoryRecallActions'
 import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { HandoverSummaryCard } from '../components/NowPanel'
@@ -385,7 +386,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
         ) : (
           <div className="list">
             {shown.map((m) => (
-              <div key={m.id} className="mem-entry" data-privacy-drawer={m.privacyDrawer} style={{ opacity: 0.5 + m.exposure * 0.5 }} onClick={() => change({ m: m.id })}>
+              <div key={m.id} className="mem-entry" data-privacy-drawer={m.privacyDrawer} onClick={() => change({ m: m.id })}>
                 <div className="grow">
                   {/* The click is handled by the row; the button gives the keyboard the same way in. */}
                   <button type="button" className={`mem-text${trustOf(m) === 'inferred' ? ' guess' : ''}`}>{m.text}</button>
@@ -416,6 +417,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
                     <span>{m.visibleTo.length ? `${m.visibleTo.length} 个 AI 能看` : '只有你能看'}</span>
                     <ProjectLink id={m.projectId} />
                   </div>
+                  {!m.retired && <MemoryRecallActions memory={m} />}
                 </div>
                 {m.retired ? <RestoreButton id={m.id} onRestored={list.remove} /> : <Fade value={m.exposure} />}
               </div>

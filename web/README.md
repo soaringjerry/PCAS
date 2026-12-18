@@ -26,11 +26,11 @@ See [Deployment](../docs/deployment.md) for credentials and model settings.
 | Area | Reference |
 |---|---|
 | Canonical route normalizer | [Canonical routes](src/routes/canonical.ts) (normalizes legacy `/inputs?tab=*`, `/library?tab=graph\|training`, `/observe?tab=orders\|tidy`). |
-| Home daily launchpad & time calculations | [HallPage](src/pages/HallPage.tsx), [Hall model](src/domain/hall.ts), [TeamActivity](src/components/TeamActivity.tsx), and [NowSheet / HandoverSummaryCard](src/components/NowPanel.tsx). |
-| Workspace, inline properties & 6-element dossier | [ThingPage](src/pages/ThingPage.tsx), [FactPopover](src/components/FactPopover.tsx), [DossierSheet](src/components/DossierSheet.tsx), and [Workspace store](src/store/studio.ts). |
+| Home conversation, schedule and work pool | [HallPage](src/pages/HallPage.tsx), [Hall model](src/domain/hall.ts), [TeamActivity](src/components/TeamActivity.tsx), and [NowSheet / HandoverSummaryCard](src/components/NowPanel.tsx). |
+| Workspace, inline properties and exports | [ThingPage](src/pages/ThingPage.tsx), [FactPopover](src/components/FactPopover.tsx), [ThingDocuments](src/pages/ThingDocuments.tsx), and [Workspace store](src/store/studio.ts). |
 | Knowledge Library, profile summary, graph & ontology | [LibraryPage](src/pages/LibraryPage.tsx), [KnowledgeRepoView](src/components/KnowledgeRepoView.tsx), [GlobalKnowledgeGraph](src/components/GlobalKnowledgeGraph.tsx), and [OntologyCuratorModal](src/components/OntologyCuratorModal.tsx). |
-| Observation panel & full call payloads | [ObservePage](src/pages/ObservePage.tsx), [ObserveOrdersTab](src/components/observe/ObserveOrdersTab.tsx), and [CallPayloadSheet](src/components/observe/CallPayloadSheet.tsx). |
-| Settings, Team Playbooks, Model & Multi-Search Hub | [SettingsPage](src/pages/SettingsPage.tsx), [ModelsRoutingHub](src/components/settings/ModelsRoutingHub.tsx), [ModelProviderSheet](src/components/settings/ModelProviderSheet.tsx), [SearchProviderCard](src/components/settings/SearchProviderCard.tsx), [RolePlaybookSheet](src/components/RolePlaybookSheet.tsx), and [SituationSheet](src/components/SituationSheet.tsx). |
+| Observation panel & full call payloads | [ObservePage](src/pages/ObservePage.tsx), [ReplayPane](src/components/observe/replay/ReplayPane.tsx), and [CacheXRayPane](src/components/observe/cache/CacheXRayPane.tsx). |
+| Settings, Team Playbooks, Model & Multi-Search Hub | [SettingsPage](src/pages/SettingsPage.tsx), [ModelsRoutingHub](src/components/settings/ModelsRoutingHub.tsx), [ModelProviderSheet](src/components/settings/ModelProviderSheet.tsx), [SearchProviderCard](src/components/settings/SearchProviderCard.tsx), and [RolePlaybookSheet](src/components/RolePlaybookSheet.tsx). |
 | External Inputs & single-purpose drawers | [InputsPage](src/pages/InputsPage.tsx), [GmailDrawers](src/components/inputs/GmailDrawers.tsx), [CalendarDrawer](src/components/inputs/CalendarDrawer.tsx), [SensorsDrawer](src/components/inputs/SensorsDrawer.tsx), [ConnectorModal](src/components/inputs/ConnectorModal.tsx), and global [ImportCenterTab](src/components/inputs/ImportCenterTab.tsx). |
 | Commands and persisted state | [Store code](src/store/). |
 | Interface preview data | [Agent preview](src/domain/agent.ts). Server context and access checks apply to executed work. |
@@ -45,6 +45,27 @@ See [Service Reference](../docs/memory-service.md) for server behavior.
 The workspace time zone controls home grouping and timelines, including daylight-saving changes.
 On first login, a new workspace uses the browser's IANA time zone when supplied.
 A client without a time zone uses UTC. Browser login does not replace an existing workspace setting.
+
+## Home and workspaces
+
+Home places the conversation beside the schedule, work pool and active workspaces at widths of 960 pixels and above.
+On narrower screens the conversation comes first. The schedule and work pool collapse independently.
+A workspace lists saved documents under 工作区成果 / 归档. Download one as Markdown or all as a ZIP archive.
+Open the call trace from the same section when a task has recorded calls.
+
+Production Inputs shows Gmail, X, calendar and manual file or chat imports. Gmail includes mail approvals.
+Development builds also show sensors, geofences and other connectors. Set `pcas_dev_mode` to `1` in local storage
+and reload to show those controls in a production build.
+
+## Memory and observation
+
+The four privacy drawers show eligible models and scoped MCP keys. A model has one trust tier across all drawers.
+The vault allows only local or intranet models. The three retention presets preserve existing group exceptions.
+In the library, pinning prevents decay. 翻篇别再提 clears the memory's AI readers. Undo restores the previous list.
+
+Replay shows up to eight cards per stage. Open the overflow list to inspect additional nodes.
+Cache X-ray groups prompt segments into four bands and places the first difference on a shared byte scale.
+Older reports can restart input offsets after the system segment.
 
 ## Companion settings
 

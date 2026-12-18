@@ -41,7 +41,7 @@ export const PRIVACY_DRAWERS: PrivacyDrawer[] = ['public', 'work', 'private', 'v
 export const PRIVACY_DRAWER_LABEL: Record<PrivacyDrawer, string> = { public: '公开', work: '工作', private: '私人', vault: '保险箱' }
 export const PRIVACY_DRAWER_NOTE: Record<PrivacyDrawer, string> = {
   public: '可以出现在任何回答和外发内容里',
-  work: '工作相关，可发给受信任的云端模型',
+  work: '工作相关，仍受模型和单条记忆权限限制',
   private: '个人生活细节，默认不外发',
   vault: '严禁发往公网云端 API 或外发邮件，仅限本地/内网模型',
 }
@@ -197,7 +197,7 @@ export const DECAY_PRESETS: DecayPreset[] = [
   {
     id: 'balanced',
     label: '均衡日常（推荐）',
-    note: '长期事实记半年，近期经历记 1 个月，外部参考 1 周自然淡出',
+    note: '保留重要事实，让日常细节和外部资料逐渐淡出',
     semanticHalfLifeDays: 180,
     episodicHalfLifeDays: 30,
     referenceHalfLifeDays: 7,
@@ -206,7 +206,7 @@ export const DECAY_PRESETS: DecayPreset[] = [
   {
     id: 'long_term',
     label: '强记长期事',
-    note: '长期事实几乎不淡忘（1 年），近期经历记 3 个月，适合长期项目',
+    note: '让长期项目和过去的经历更容易被想起',
     semanticHalfLifeDays: 365,
     episodicHalfLifeDays: 90,
     referenceHalfLifeDays: 21,
@@ -306,7 +306,7 @@ export function resolveModelTrustTier(
   const custom = policy.sensitivity.modelTrustTiers[agentId]
   if (custom === 'local' || custom === 'trusted_cloud' || custom === 'restricted') return custom
   if (channel === 'local') return 'local'
-  if (channel === 'manual') return 'restricted'
+  if (channel === 'manual' || channel === 'external') return 'restricted'
   return 'trusted_cloud'
 }
 

@@ -446,7 +446,7 @@ export function ObserveTodayView({
               className={`obs-sub-tab${subView === 'orders' ? ' active' : ''}`}
               onClick={() => onSubViewChange('orders')}
             >
-              全部交办
+              后台任务记录
               {allOrderStories.length > 0 && <span className="obs-sub-count">{allOrderStories.length}</span>}
             </button>
             <button

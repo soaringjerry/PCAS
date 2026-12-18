@@ -1,11 +1,14 @@
+import { useEffect, useRef } from 'react'
 import { X } from 'lucide-react'
 import { DRAWER_LABEL, STAGE_LABEL, type ObserveReplayBundle, type ReplayNode } from './types'
 
-const JEV_LABEL = { keep: '留用（实线）', open: '待定（虚线环）', dropped: '已筛掉' } as const
+const JEV_LABEL = { keep: '保留', open: '翻原文', dropped: '已筛掉' } as const
 const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人抽屉拦截', self_terminal: '自我泳道终止' } as const
 
 /** Drawer with everything the bundle says about one node. */
-export function ReplayInspector({ bundle, node, verdict, onClose }: { bundle: ObserveReplayBundle; node: ReplayNode; verdict?: 'keep' | 'open' | 'dropped'; onClose: () => void }) {
+export function ReplayInspector({ bundle, node, verdict, onSelect, onClose }: { bundle: ObserveReplayBundle; node: ReplayNode; verdict?: 'keep' | 'open' | 'dropped'; onSelect: (id: string) => void; onClose: () => void }) {
+  const panel = useRef<HTMLElement>(null)
+  useEffect(() => panel.current?.scrollIntoView({ block: 'nearest' }), [node.id])
   const decision = bundle.jevDecisions.find((d) => d.nodeId === node.id)
   // Neighbours in the vault stay unnamed; only the node opened on purpose shows its own text.
   const label = (id: string) => {
@@ -15,7 +18,7 @@ export function ReplayInspector({ bundle, node, verdict, onClose }: { bundle: Ob
   const links = bundle.edges.filter((e) => e.from === node.id || e.to === node.id)
   const score = decision?.score ?? node.score
   return (
-    <aside className="rp-inspector" aria-label="节点详情">
+    <aside ref={panel} className="rp-inspector" aria-label="节点详情">
       <div className="rp-inspector-head">
         <strong className="rp-inspector-title" data-privacy-drawer={node.drawer}>{node.label}</strong>
         <button type="button" className="obs-clear-btn" aria-label="关闭节点详情" onClick={onClose}>
@@ -40,7 +43,9 @@ export function ReplayInspector({ bundle, node, verdict, onClose }: { bundle: Ob
         <ul className="rp-links">
           {links.map((e) => (
             <li key={e.id} className={e.blocked ? `rp-link-blocked rp-link-${e.blocked.reason}` : undefined}>
-              {e.from === node.id ? `→ ${label(e.to)}` : `← ${label(e.from)}`}
+              <button type="button" className="link-btn" onClick={() => onSelect(e.from === node.id ? e.to : e.from)}>
+                {e.from === node.id ? `→ ${label(e.to)}` : `← ${label(e.from)}`}
+              </button>
               {e.blocked && <span className="rp-link-flag">{BLOCK_LABEL[e.blocked.reason]}{e.blocked.label ? `：${e.blocked.label}` : ''}</span>}
             </li>
           ))}

@@ -10,11 +10,16 @@ type DiffLine = { kind: 'ctx' | 'del' | 'add'; text: string; no: number | null; 
 
 /** Exact changed character span between two lines: [start, end) in `b`, and the same in `a`. */
 function changedSpan(a: string, b: string): { a: [number, number]; b: [number, number] } {
+  // Slice at code-point boundaries even when the two characters share a surrogate.
+  const left = Array.from(a)
+  const right = Array.from(b)
   let p = 0
-  while (p < a.length && p < b.length && a[p] === b[p]) p++
+  while (p < left.length && p < right.length && left[p] === right[p]) p++
   let s = 0
-  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
-  return { a: [p, a.length - s], b: [p, b.length - s] }
+  while (s < left.length - p && s < right.length - p && left.at(-1 - s) === right.at(-1 - s)) s++
+  const start = left.slice(0, p).join('').length
+  const suffix = left.slice(left.length - s).join('').length
+  return { a: [start, a.length - suffix], b: [start, b.length - suffix] }
 }
 
 function buildDiff(d: CacheDivergence): { before: DiffLine[]; changed: DiffLine[]; after: DiffLine[] } {

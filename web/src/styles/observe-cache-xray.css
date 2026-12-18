@@ -30,8 +30,8 @@
 .cx-verdict {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
-  padding: var(--sp-3) var(--sp-4);
+  gap: var(--sp-3);
+  padding: var(--sp-4);
   border: 1px solid var(--sep);
   border-left-width: 4px;
   border-radius: var(--r);
@@ -89,7 +89,7 @@
 }
 
 .cx-verdict-nums dt {
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 .cx-verdict-nums dd {
@@ -133,7 +133,7 @@
 }
 
 .cx-cause-conf {
-  color: var(--label-3);
+  color: var(--label-2);
   font-variant-numeric: tabular-nums;
 }
 
@@ -225,7 +225,7 @@
 
 .cx-track {
   position: relative;
-  height: 30px;
+  height: 40px;
   border-radius: var(--r-sm);
   background: var(--fill);
   overflow: hidden;
@@ -233,63 +233,46 @@
 
 .cx-seg {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  padding: 0 6px;
-  border-right: 1px solid var(--bg);
+  inset-block: 0;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
   overflow: hidden;
+  container-type: inline-size;
+  box-shadow: inset -1px 0 var(--bg);
 }
-
 .cx-seg-label {
-  overflow: hidden;
-  font-size: 11px;
-  color: var(--label);
+  max-width: 100%;
+  font: 600 13px var(--sans);
+  color: var(--on-blue);
   white-space: nowrap;
+  overflow: hidden;
   text-overflow: ellipsis;
-  position: relative;
-  z-index: 2;
+  padding-bottom: 5px;
 }
-
-.cx-seg-bp1 {
-  background: color-mix(in srgb, var(--chart-1) 22%, transparent);
-}
-
-.cx-seg-bp2 {
-  background: color-mix(in srgb, var(--chart-2) 22%, transparent);
-}
-
-.cx-seg-bp3 {
-  background: color-mix(in srgb, var(--chart-5) 22%, transparent);
-}
-
-.cx-seg-tail {
-  background: color-mix(in srgb, var(--chart-6) 18%, transparent);
-}
-
+@container (max-width: 116px) { .cx-seg-label span { display: none; } }
+@container (max-width: 38px) { .cx-seg-label { display: none; } }
+.cx-seg-bp1 { --band: var(--chart-1); }
+.cx-seg-bp2 { --band: var(--chart-2); }
+.cx-seg-bp3 { --band: var(--chart-5); }
+.cx-seg-tail { --band: var(--chart-6); }
+.cx-seg, .cx-ruler-legend .cx-legend-seg i { background: color-mix(in srgb, var(--band) 76%, black); }
 .cx-overlay {
   position: absolute;
-  top: 0;
   bottom: 0;
   left: 0;
+  height: 6px;
   z-index: 1;
   pointer-events: none;
 }
-
-.cx-overlay-hit {
-  background: color-mix(in srgb, var(--green) 26%, transparent);
-  border-bottom: 3px solid var(--green);
-}
-
-.cx-overlay-miss {
-  background: repeating-linear-gradient(135deg, color-mix(in srgb, var(--orange) 18%, transparent) 0 6px, transparent 6px 12px);
-  border-bottom: 3px solid var(--orange);
-}
+.cx-overlay-hit { background: var(--green); }
+.cx-overlay-miss { background: var(--chart-4); }
 
 .cx-fracture-lane {
-  position: relative;
-  height: 28px;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
   margin-left: calc(44px + var(--sp-2));
 }
 
@@ -297,16 +280,23 @@
   position: absolute;
   bottom: 22px;
   width: 2px;
-  height: 80px;
+  top: 0;
+  box-shadow: 0 0 0 1px var(--bg);
+  /* Leave the label baseline clear on each 40px track, including the 6px gap. */
+  mask-image: repeating-linear-gradient(to bottom, black 0 8px, transparent 8px 27px, black 27px 46px);
   margin-left: -1px;
   background: var(--red);
   pointer-events: none;
 }
 
+.cx-ruler-tracks:has(.cx-fracture-lane) { padding-bottom: 34px; }
 .cx-fracture {
+  width: 9.5em;
+  height: 26px;
+  pointer-events: auto;
   position: absolute;
   bottom: 0;
-  padding: 2px 8px;
+  padding: 2px;
   border: 1px solid var(--red);
   border-radius: var(--r-pill);
   background: var(--red);
@@ -349,23 +339,7 @@
 }
 
 .cx-legend-miss i {
-  background: var(--orange);
-}
-
-.cx-legend-seg.cx-seg-bp1 i {
-  background: var(--chart-1);
-}
-
-.cx-legend-seg.cx-seg-bp2 i {
-  background: var(--chart-2);
-}
-
-.cx-legend-seg.cx-seg-bp3 i {
-  background: var(--chart-5);
-}
-
-.cx-legend-seg.cx-seg-tail i {
-  background: var(--chart-6);
+  background: var(--chart-4);
 }
 
 /* Divergence diff */
@@ -407,7 +381,7 @@
 }
 
 .cx-diff-pos dt {
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 .cx-diff-pos dd {
@@ -420,19 +394,19 @@
   flex-direction: column;
   border-radius: var(--r-sm);
   background: var(--elevated-2);
-  font-size: var(--text-xs);
-  line-height: 1.6;
+  font-size: 14px;
+  line-height: 1.75;
   min-width: 0;
 }
 
 .cx-diff-line {
   display: grid;
-  grid-template-columns: 3.2em 1.2em minmax(0, 1fr);
+  grid-template-columns: 4em 1.2em minmax(0, 1fr);
   padding: 0 var(--sp-2);
 }
 
 .cx-diff-no {
-  color: var(--label-3);
+  color: var(--label-2);
   text-align: right;
   padding-right: 6px;
   font-variant-numeric: tabular-nums;
@@ -466,7 +440,7 @@
 
 .cx-diff-gap {
   padding: 2px var(--sp-2);
-  color: var(--label-3);
+  color: var(--label-2);
 }
 
 .cx-diff-more {
@@ -518,7 +492,7 @@
 
 .cx-wf-legend .cx-wf-uncached i,
 .cx-wf-bar .cx-wf-uncached {
-  background: var(--label-3);
+  background: var(--label-2);
 }
 
 .cx-wf-table {
@@ -529,19 +503,19 @@
 
 .cx-wf-table th,
 .cx-wf-table td {
-  padding: 6px var(--sp-2);
+  padding: 10px var(--sp-2);
   border-bottom: 1px solid var(--sep);
   text-align: left;
   font-weight: 400;
 }
 
 .cx-wf-table thead th {
-  color: var(--label-3);
+  color: var(--label-2);
   font-size: var(--text-xs);
 }
 
 .cx-wf-barcell {
-  width: 38%;
+  width: 30%;
 }
 
 .cx-wf-bar {
@@ -597,7 +571,7 @@
 
   .cx-wf-table td::before {
     content: attr(data-label);
-    color: var(--label-3);
+    color: var(--label-2);
     font-family: var(--sans);
   }
 
@@ -613,4 +587,19 @@
   .cx-fracture-lane {
     margin-left: calc(36px + var(--sp-2));
   }
+}
+
+.cx-verdict-line svg { flex: none; margin-top: 2px; }
+.cx-verdict-text { font-size: 16px; line-height: 1.55; }
+.cx-verdict-nums { gap: 8px 20px; }
+.cx-verdict-nums dd, .cx-diff-line mark { font-weight: 650; }
+.cx-verdict-nums > div { flex-wrap: wrap; }
+.cx-diff-pos, .cx-wf-table th { overflow-wrap: anywhere; }
+.cx-diff-pos dt { flex: none; }
+.cx-diff-line { padding-block: 2px; }
+.cx-diff-del mark { color: var(--label); background: color-mix(in srgb, var(--red) 28%, var(--bg)); }
+.cx-diff-add mark { color: var(--label); background: color-mix(in srgb, var(--green) 32%, var(--bg)); }
+.cx-waterfall { gap: var(--sp-3); padding-block: 8px; }
+@media (min-width: 601px) {
+  .cx-wf-table .cx-num, .cx-wf-table thead th:nth-child(n+3) { text-align: right; }
 }

@@ -202,6 +202,7 @@ test('Home shows library arrival suggestion; /inputs opens Gmail, Import, Calend
   await page.setViewportSize({ width: 1440, height: 900 })
 
   // 1. Home page shows proactive Library arrival suggestion (max 1 quiet line).
+  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.goto('/')
   await expect(page.getByText('已到达「图书馆」')).toBeVisible()
 

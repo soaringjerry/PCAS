@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react'
-import { useSearchParams } from 'react-router'
+import { strToU8, zipSync } from 'fflate'
+import { Link, useSearchParams } from 'react-router'
 import { Ellipsis, FileText, Plus } from 'lucide-react'
 import { Popover } from '../components/controls'
 import { DocVersions } from '../components/DocVersions'
@@ -8,10 +9,22 @@ import { newId } from '../domain/ids'
 import type { Thing } from '../domain/things'
 import { formatAgo } from '../domain/time'
 import type { Doc } from '../domain/types'
+import { workspaceLabel, type TaskDossier } from '../domain/team'
+import { triggerBlobDownload } from '../store/api'
+import { useToast } from '../store/toast'
 import { useStore } from '../store/context'
 import { useArrive } from './useArrive'
 
-/* ---------- Documents ---------- */
+function markdownName(doc: Doc) {
+  const name = doc.title.replace(/[\\/:*?"<>|]/g, '_').trim()
+  return (Array.from(name).slice(0, 72).join('') || '文档') + '.md'
+}
+
+function exportArchive(docs: Doc[]) {
+  const entries = docs.map((doc, i) => [String(i + 1) + '-' + markdownName(doc), strToU8(doc.body)])
+  const zip = zipSync(Object.fromEntries(entries))
+  triggerBlobDownload(new Blob([new Uint8Array(zip)], { type: 'application/zip' }), '工作区成果.zip')
+}
 
 /** The row already shows the title; drop a leading heading that repeats it. */
 function withoutTitle(doc: Doc): string {
@@ -59,6 +72,10 @@ function DocRow({ doc, fresh, asked }: { doc: Doc; fresh: boolean; asked?: numbe
             {doc.by === 'ai' || doc.by === 'deputy' ? '副手写的' : doc.by === 'secretary' ? '秘书写的' : '你写的'}
             {doc.version ? ` · 第 ${doc.version} 版` : ''} · {formatAgo(doc.updatedAt, state.settings.timezone ?? 'UTC')}
           </span>
+        </button>
+        <button type="button" className="act-btn" title="导出已保存的版本" aria-label={`导出「${doc.title}」Markdown`}
+          onClick={() => triggerBlobDownload(new Blob([doc.body], { type: 'text/markdown;charset=utf-8' }), markdownName(doc))}>
+          Markdown
         </button>
         <button ref={more} type="button" className="doc-more" aria-label={`文档「${doc.title}」的更多操作`} aria-expanded={menu} onClick={() => setMenu((v) => !v)}>
           <Ellipsis size={16} />
@@ -117,8 +134,22 @@ function DocRow({ doc, fresh, asked }: { doc: Doc; fresh: boolean; asked?: numbe
 }
 
 /** The documents a thing produced, each one line until opened. */
-export function Docs({ thing }: { thing: Thing }) {
-  const { state, dispatch } = useStore()
+export function Docs({ thing, dossier, onUndone }: {
+  thing: Thing
+  dossier: TaskDossier | null
+  onUndone: () => Promise<void>
+}) {
+  const { state, dispatch, undo } = useStore()
+  const toast = useToast()
+  const [busy, setBusy] = useState(false)
+  const actionId = dossier?.outcome.undoableActionId
+  const calls = dossier?.journey?.filter((step) => step.callId || step.usageId).reverse() ?? []
+  const trace = (step: TaskDossier['journey'][number]) => {
+    const path = step.usageId ? '/' + encodeURIComponent(step.usageId) : ''
+    const qs = new URLSearchParams({ from: '/t/' + thing.id })
+    if (step.callId) qs.set('call', step.callId)
+    return '/observe/trace' + path + '?' + qs.toString()
+  }
   const [params] = useSearchParams()
   const askedDoc = params.get('doc')
   const askedVersion = Number(params.get('v')) || undefined
@@ -139,14 +170,30 @@ export function Docs({ thing }: { thing: Thing }) {
       新建文档
     </button>
   )
-  // With no documents yet, the block is just the line that starts one.
-  if (docs.length === 0) return <div className="docs-empty">{write}</div>
-
   return (
-    <section className="section">
-      <div className="section-label">
-        文档<span className="faint"> · {docs.length} 份</span>
+    <section className="section" aria-label="工作区成果 / 归档">
+      <div className="section-label workspace-exports">
+        工作区成果 / 归档
+        {docs.length > 0 && <button type="button" className="act-btn" title="打包所有已保存的文档" onClick={() => exportArchive(docs)}>导出 ZIP · {docs.length} 份</button>}
+        {calls.length > 0 && <Link to={trace(calls[0])}>查看调用追踪 ↗</Link>}
+        {actionId && <button type="button" className="act-btn" disabled={busy} onClick={async () => {
+          setBusy(true)
+          try {
+            if (await undo(actionId)) {
+              toast.show('已撤销最近一次变更')
+              await onUndone()
+            }
+          } finally {
+            setBusy(false)
+          }
+        }}>撤销最近改动</button>}
       </div>
+      {calls.length > 1 && (
+        <details className="workspace-traces">
+          <summary>后台任务记录 · {calls.length}</summary>
+          {calls.map((step, i) => <Link key={i} to={trace(step)}>{workspaceLabel(step.title)} · {formatAgo(step.at, state.settings.timezone ?? 'UTC')} ↗</Link>)}
+        </details>
+      )}
       <div className="group docs">
         {docs.map((d) => (
           <DocRow key={d.id === askedDoc ? `${d.id}@${askedVersion}` : d.id} doc={d} fresh={d.id === fresh} asked={d.id === askedDoc ? askedVersion : undefined} />

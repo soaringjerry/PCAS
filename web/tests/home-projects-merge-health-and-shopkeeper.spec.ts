@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import type { OrdersResponse, RosterResponse, ShopsResponse, Situation } from '../src/domain/team'
+import type { OrdersResponse, RosterResponse, ShopsResponse } from '../src/domain/team'
 import type { State } from '../src/domain/types'
 import { noSidewaysScroll, singleMainLandmark } from './support/layout'
 
@@ -104,20 +104,6 @@ async function mountHome(page: Page) {
     core: [],
     shopkeepers: [],
     areas: [],
-  }
-  const situation: Situation = {
-    timezone: 'Asia/Shanghai',
-    localTime: '2026-12-09 10:00',
-    who: { summary: '软件工程师', details: [], pinned: false, source: 'auto' },
-    where: { summary: '图书馆', details: [], pinned: true, source: 'pin' },
-    what: { summary: '赶 CS101 实验', details: [], pinned: false, source: 'auto' },
-    pin: { identitySummary: '', locationPin: '图书馆', focusPin: '' },
-    cache: {
-      l1: { tier: 'L1', label: 'L1', stability: 'high', hash: 'aaaa', bytes: 100, approxTokens: 40, preview: '' },
-      l2: { tier: 'L2', label: 'L2', stability: 'high', hash: 'bbbb', bytes: 100, approxTokens: 40, preview: '' },
-      l3: { tier: 'L3', label: 'L3', stability: 'low', hash: 'cccc', bytes: 20, approxTokens: 10, preview: '' },
-      stablePrefixRatio: 88,
-    },
   }
   const shops: ShopsResponse = {
     totalShops: 2,
@@ -246,7 +232,6 @@ async function mountHome(page: Page) {
     const p = new URL(route.request().url()).pathname
     if (p === '/v1/workspace') return route.fulfill({ json: state })
     if (p === '/v1/workspace/roles') return route.fulfill({ json: roster })
-    if (p === '/v1/workspace/situation') return route.fulfill({ json: situation })
     if (p === '/v1/workspace/shops') return route.fulfill({ json: shops })
     if (p === '/v1/workspace/orders') return route.fulfill({ json: orders })
     if (p === '/v1/workspace/schedule') {
@@ -287,10 +272,6 @@ test('home renders unified projects once, shows only active deputy runs with zer
   await page.goto('/')
   await singleMainLandmark(page)
 
-  // Compact situational pill in greeting (replaces 6-button SituationBar)
-  await expect(page.getByRole('button', { name: /图书馆/ })).toBeVisible()
-
-  // Front-door role appears on Secretary composer
   await expect(page.locator('.sec-speaker-row')).toContainText('阿序')
 
   // Team activity shows active deputy run only; Secretary turn & cost/cache metrics do NOT appear
@@ -304,7 +285,7 @@ test('home renders unified projects once, shows only active deputy runs with zer
   const projects = page.getByRole('region', { name: '项目' })
   await expect(projects.getByRole('link', { name: /CS101 编译器/ })).toHaveCount(1)
   await expect(projects).toContainText('紧急推进')
-  await expect(projects).toContainText('CS101 掌门')
+  await expect(projects).toContainText('CS101 助手')
   // Calm project stays quiet (no "平稳运行" badge noise)
   await expect(projects).not.toContainText('平稳运行')
   // >= 2 areas -> area headings with area managers appear

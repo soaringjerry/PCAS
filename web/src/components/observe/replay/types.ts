@@ -152,8 +152,15 @@ function stageKey(v: unknown, where: string): ReplayStageKey {
   return REPLAY_STAGES.includes(v as ReplayStageKey) ? (v as ReplayStageKey) : fail(`${where} 阶段未知：${String(v)}`)
 }
 
-function blockReason(v: unknown, where: string): BlockReason {
-  return v === 'vault' || v === 'private' || v === 'self_terminal' ? v : fail(`${where} 拦截原因未知：${String(v)}`)
+function blockReason(v: unknown, where: string, fallbackDrawer?: unknown): BlockReason {
+  if (v === 'vault' || v === 'private' || v === 'self_terminal') return v
+  const d = drawer(fallbackDrawer)
+  if (d === 'vault' || d === 'private') return d
+  const s = optStr(v).toLowerCase()
+  if (s.includes('vault')) return 'vault'
+  if (s.includes('private') || s.includes('policy')) return 'private'
+  if (s.includes('self')) return 'self_terminal'
+  return fail(`${where} 拦截原因未知：${String(v)}`)
 }
 
 function jevVerdict(v: unknown, where: string): JevVerdict {
@@ -186,37 +193,47 @@ export function parseReplayBundle(raw: unknown): ParseResult {
     const summaryRaw = isObj(r.summary) ? r.summary : {}
     const stages = reqArr(r.stages, 'stages').map((s, i) => {
       const x = reqObj(s, `stages[${i}]`)
-      const key = stageKey(x.key, `stages[${i}]`)
+      const key = stageKey(x.key ?? x.id, `stages[${i}]`)
       const startMs = reqNum(x.startMs, `stages[${i}].startMs`)
       const endMs = reqNum(x.endMs, `stages[${i}].endMs`)
       if (endMs < startMs) fail(`stages[${i}] 结束早于开始`)
       return { key, label: optStr(x.label) || STAGE_LABEL[key], startMs, endMs, summary: optStr(x.summary) }
     })
     if (stages.length === 0) fail('stages 不能为空')
+    const stageStart = new Map<ReplayStageKey, number>(stages.map((s) => [s.key, s.startMs]))
+    const stageForTime = (atMs: number): ReplayStageKey => {
+      const hit = stages.find((s) => atMs >= s.startMs && atMs <= s.endMs)
+      return hit ? hit.key : stages[0].key
+    }
     const nodeIds = new Set<string>()
+    const nodeStage = new Map<string, ReplayStageKey>()
     const nodes = reqArr(r.nodes, 'nodes').map((n, i) => {
       const x = reqObj(n, `nodes[${i}]`)
       const id = reqStr(x.id, `nodes[${i}].id`)
       if (nodeIds.has(id)) fail(`nodes[${i}].id 重复：${id}`)
       nodeIds.add(id)
+      const stage = stageKey(x.stage, `nodes[${i}]`)
+      nodeStage.set(id, stage)
       const node: ReplayNode = {
         id,
         kind: optStr(x.kind) || 'node',
         label: optStr(x.label) || id,
-        stage: stageKey(x.stage, `nodes[${i}]`),
+        stage,
         lane: x.lane === 'self' ? 'self' : 'main',
-        atMs: reqNum(x.atMs ?? 0, `nodes[${i}].atMs`),
+        atMs: reqNum(x.atMs ?? stageStart.get(stage) ?? 0, `nodes[${i}].atMs`),
       }
-      const d = drawer(x.drawer)
+      const d = drawer(x.drawer ?? x.privacy)
       if (d) node.drawer = d
       const score = optNum(x.score)
       if (score !== undefined) node.score = Math.min(1, Math.max(0, score))
-      if (x.jev !== undefined) node.jev = jevVerdict(x.jev, `nodes[${i}]`)
+      const sieve = x.jev ?? x.sieve
+      if (sieve !== undefined && sieve !== '') node.jev = jevVerdict(sieve, `nodes[${i}]`)
       const a = attrs(x.attrs)
       if (a) node.attrs = a
       return node
     })
     const edgeIds = new Set<string>()
+    const edgeStage = new Map<string, ReplayStageKey>()
     const edges = optArr(r.edges, 'edges').map((e, i) => {
       const x = reqObj(e, `edges[${i}]`)
       const id = optStr(x.id) || `e${i}`
@@ -225,52 +242,77 @@ export function parseReplayBundle(raw: unknown): ParseResult {
       const from = reqStr(x.from, `edges[${i}].from`)
       const to = reqStr(x.to, `edges[${i}].to`)
       if (!nodeIds.has(from) || !nodeIds.has(to)) fail(`edges[${i}] 指向不存在的节点`)
+      const stage = x.stage !== undefined ? stageKey(x.stage, `edges[${i}]`) : (nodeStage.get(to) ?? nodeStage.get(from) ?? 'expand')
+      edgeStage.set(id, stage)
       const edge: ReplayEdge = {
         id, from, to,
-        stage: stageKey(x.stage, `edges[${i}]`),
-        atMs: reqNum(x.atMs ?? 0, `edges[${i}].atMs`),
-        kind: optStr(x.kind) || 'link',
+        stage,
+        atMs: reqNum(x.atMs ?? stageStart.get(stage) ?? 0, `edges[${i}].atMs`),
+        kind: optStr(x.kind) || optStr(x.via) || 'link',
       }
-      if (isObj(x.blocked)) edge.blocked = { reason: blockReason(x.blocked.reason, `edges[${i}].blocked`), label: optStr(x.blocked.label) }
+      if (isObj(x.blocked)) {
+        const reason = blockReason(x.blocked.reason, `edges[${i}].blocked`)
+        edge.blocked = { reason, label: optStr(x.blocked.label) || optStr(x.blocked.rule) || reason }
+      }
       return edge
     })
     const events = optArr(r.events, 'events').map((ev, i) => {
       const x = reqObj(ev, `events[${i}]`)
+      const atMs = reqNum(x.atMs ?? x.t, `events[${i}].atMs`)
+      const nodeId = typeof x.nodeId === 'string' && nodeIds.has(x.nodeId) ? x.nodeId : undefined
+      const edgeId = typeof x.edgeId === 'string' && edgeIds.has(x.edgeId) ? x.edgeId : undefined
+      const stage =
+        x.stage !== undefined
+          ? stageKey(x.stage, `events[${i}]`)
+          : (nodeId ? nodeStage.get(nodeId) : undefined) ?? (edgeId ? edgeStage.get(edgeId) : undefined) ?? stageForTime(atMs)
+      const type = optStr(x.type) || optStr(x.kind) || 'note'
       const out: ReplayEvent = {
-        atMs: reqNum(x.atMs, `events[${i}].atMs`),
-        stage: stageKey(x.stage, `events[${i}]`),
-        type: optStr(x.type) || 'note',
-        label: optStr(x.label),
+        atMs,
+        stage,
+        type,
+        label: optStr(x.label) || optStr(x.verdict) || type,
       }
-      if (typeof x.nodeId === 'string' && nodeIds.has(x.nodeId)) out.nodeId = x.nodeId
-      if (typeof x.edgeId === 'string' && edgeIds.has(x.edgeId)) out.edgeId = x.edgeId
+      if (nodeId) out.nodeId = nodeId
+      if (edgeId) out.edgeId = edgeId
       return out
     }).sort((a, b) => a.atMs - b.atMs)
+    const cacheXRay = r.cacheXRay ? normalizeCacheXRay(r.cacheXRay) : null
     let assembly: ReplayAssembly | null = null
     if (isObj(r.assembly)) {
       const segs = optArr(r.assembly.segments, 'assembly.segments').map((s, i) => {
         const x = reqObj(s, `assembly.segments[${i}]`)
-        const b = bp(x.bp)
-        return { id: optStr(x.id) || `seg-${i}`, label: optStr(x.label), bp: b, bytes: reqNum(x.bytes, `assembly.segments[${i}].bytes`) }
+        const b = bp(x.bp ?? x.role)
+        const rawBytes = optNum(x.bytes) ?? (optNum(x.endByte) !== undefined ? Math.max(0, (optNum(x.endByte) ?? 0) - (optNum(x.startByte) ?? 0)) : undefined)
+        return { id: optStr(x.id) || `seg-${i}`, label: optStr(x.label), bp: b, bytes: reqNum(rawBytes, `assembly.segments[${i}].bytes`) }
       })
       const total = segs.reduce((sum, s) => sum + s.bytes, 0)
       assembly = {
         segments: segs,
         totalBytes: optNum(r.assembly.totalBytes) ?? total,
-        commonPrefixBytes: Math.max(0, optNum(r.assembly.commonPrefixBytes) ?? 0),
+        commonPrefixBytes: Math.max(0, optNum(r.assembly.commonPrefixBytes) ?? cacheXRay?.commonPrefixBytes ?? 0),
       }
     }
     const privacyBlocks = optArr(r.privacyBlocks, 'privacyBlocks').map((p, i) => {
       const x = reqObj(p, `privacyBlocks[${i}]`)
-      return { edgeId: optStr(x.edgeId), nodeId: optStr(x.nodeId), reason: blockReason(x.reason, `privacyBlocks[${i}]`), label: optStr(x.label) }
+      const reason = blockReason(x.reason, `privacyBlocks[${i}]`, x.drawer)
+      const count = optNum(x.count)
+      const label = optStr(x.label) || (count && count > 1 ? `${DRAWER_LABEL[reason === 'vault' ? 'vault' : 'private']}已拦截 ${count} 条` : optStr(x.reason) || reason)
+      return { edgeId: optStr(x.edgeId), nodeId: optStr(x.nodeId) || optStr(x.id), reason, label }
     })
     const selfNotes = optArr(r.selfNotes, 'selfNotes').map((s, i) => {
       const x = reqObj(s, `selfNotes[${i}]`)
-      return { id: optStr(x.id) || `self-${i}`, atMs: reqNum(x.atMs ?? 0, `selfNotes[${i}].atMs`), text: optStr(x.text), terminal: x.terminal === true }
+      const kind = optStr(x.kind)
+      const hits = optNum(x.hits)
+      const text = optStr(x.text) || (kind ? (hits ? `${kind}（${hits} 条）` : kind) : '自我记忆')
+      return { id: optStr(x.id) || `self-${i}`, atMs: reqNum(x.atMs ?? stageStart.get('guard') ?? 0, `selfNotes[${i}].atMs`), text, terminal: x.terminal !== false }
     })
     const jevDecisions = optArr(r.jevDecisions, 'jevDecisions').map((j, i) => {
       const x = reqObj(j, `jevDecisions[${i}]`)
-      const out: ReplayJevDecision = { nodeId: reqStr(x.nodeId, `jevDecisions[${i}].nodeId`), verdict: jevVerdict(x.verdict, `jevDecisions[${i}]`), reason: optStr(x.reason) }
+      const out: ReplayJevDecision = {
+        nodeId: reqStr(x.nodeId ?? x.alias, `jevDecisions[${i}].nodeId`),
+        verdict: jevVerdict(x.verdict ?? x.decision, `jevDecisions[${i}]`),
+        reason: optStr(x.reason) || optStr(x.label),
+      }
       const score = optNum(x.score)
       if (score !== undefined) out.score = score
       return out
@@ -285,7 +327,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         createdAt: optStr(r.createdAt),
         query: { text: isObj(r.query) ? optStr(r.query.text) : optStr(r.query) },
         summary: {
-          title: optStr(summaryRaw.title),
+          title: optStr(summaryRaw.title) || optStr(summaryRaw.kind),
           durationMs: optNum(summaryRaw.durationMs) ?? lastStageEnd,
           model: optStr(summaryRaw.model),
           ...(optNum(summaryRaw.costUsd) !== undefined ? { costUsd: optNum(summaryRaw.costUsd) } : {}),
@@ -298,12 +340,12 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         privacyBlocks,
         selfNotes,
         jevDecisions,
-        cacheXRay: r.cacheXRay ? normalizeCacheXRay(r.cacheXRay) : null,
+        cacheXRay,
         coverage: {
-          complete: coverageRaw.complete !== false,
+          complete: coverageRaw.partial !== undefined ? coverageRaw.partial !== true : coverageRaw.complete !== false,
           nodes: optNum(coverageRaw.nodes) ?? nodes.length,
           edges: optNum(coverageRaw.edges) ?? edges.length,
-          missing: optArr(coverageRaw.missing, 'coverage.missing').filter((m): m is string => typeof m === 'string'),
+          missing: optArr(coverageRaw.missing ?? coverageRaw.gaps, 'coverage.missing').filter((m): m is string => typeof m === 'string'),
         },
       },
     }

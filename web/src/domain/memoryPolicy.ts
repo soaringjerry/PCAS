@@ -50,18 +50,25 @@ export interface DrawerThresholds {
   work: number
   private: number
   vault: number
+  workMin?: number
+  privateMin?: number
+  vaultMin?: number
 }
 
 export type DrawerCounts = Record<PrivacyDrawer, number>
 
 /** Display fallback only, used when the server does not report its thresholds. */
-export const DEFAULT_DRAWER_THRESHOLDS: DrawerThresholds = { work: 0.3, private: 0.6, vault: 0.85 }
+export const DEFAULT_DRAWER_THRESHOLDS: DrawerThresholds = { work: 0.2, private: 0.55, vault: 0.85 }
 
 export function drawerThresholds(policy: MemoryPolicy | null | undefined): DrawerThresholds {
   const t = policy?.sensitivity.drawerThresholds
   if (!t) return DEFAULT_DRAWER_THRESHOLDS
   const clamp = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d)
-  return { work: clamp(t.work, 0.3), private: clamp(t.private, 0.6), vault: clamp(t.vault, 0.85) }
+  return {
+    work: clamp(t.workMin ?? t.work, DEFAULT_DRAWER_THRESHOLDS.work),
+    private: clamp(t.privateMin ?? t.private, DEFAULT_DRAWER_THRESHOLDS.private),
+    vault: clamp(t.vaultMin ?? t.vault, DEFAULT_DRAWER_THRESHOLDS.vault),
+  }
 }
 
 export function drawerCounts(snapshot: MemoryPolicySnapshot | null | undefined): DrawerCounts | null {

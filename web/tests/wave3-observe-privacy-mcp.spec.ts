@@ -263,7 +263,7 @@ test('library shows drawer badges, filters by drawer and switches a memory drawe
             trust: { chatMode: 'balanced', autoActionMode: 'strict', noiseCleanupLevel: 'standard' },
             sensitivity: {
               sensitiveGroups: [], sensitiveConnectors: [], allowTrustedCloudSensitive: false, blockSensitiveWebSearch: true,
-              modelTrustTiers: {}, drawerThresholds: { work: 0.25, private: 0.55, vault: 0.8 },
+              modelTrustTiers: {}, drawerThresholds: { workMin: 0.25, privateMin: 0.55, vaultMin: 0.8 },
             },
             updatedAt: null,
           },
@@ -313,23 +313,23 @@ test('library shows drawer badges, filters by drawer and switches a memory drawe
 
 test('local MCP key is created once with drawer scope and config snippets, then an old key is revoked', async ({ page, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
-  let keys = [{ id: 'k-old', name: '旧钥匙', drawers: ['public'], allowWrite: false, prefix: 'pcas_mcp_old', createdAt: NOW, lastUsedAt: null as string | null }]
+  let keys = [{ id: 'k-old', name: '旧钥匙', allowedDrawers: ['public'], allowWrite: false, keyPrefix: 'pcas_mcp_old', createdAt: NOW, lastUsedAt: null as string | null }]
   const created: Record<string, unknown>[] = []
   const revoked: string[] = []
   await mockApi(page, (p, route) => {
     const method = route.request().method()
-    if (p === '/v1/workspace/mcp/keys' && method === 'GET') return route.fulfill({ json: { items: keys } })
-    if (p === '/v1/workspace/mcp/keys' && method === 'POST') {
+    if (p === '/v1/workspace/mcp-keys' && method === 'GET') return route.fulfill({ json: { keys } })
+    if (p === '/v1/workspace/mcp-keys' && method === 'POST') {
       const body = route.request().postDataJSON() as Record<string, unknown>
       created.push(body)
-      const key = { id: 'k-new', name: body.name, drawers: body.drawers, allowWrite: body.allowWrite, prefix: 'pcas_mcp_syn', createdAt: NOW, lastUsedAt: null }
-      return route.fulfill({ json: { key, token: 'pcas_mcp_synthetic_token_123' } })
+      const key = { id: 'k-new', name: body.name, allowedDrawers: body.allowedDrawers, allowWrite: body.allowWrite, keyPrefix: 'pcas_mcp_syn', createdAt: NOW, lastUsedAt: null }
+      return route.fulfill({ status: 201, json: { key, token: 'pcas_mcp_synthetic_token_123' } })
     }
-    const del = p.match(/^\/v1\/workspace\/mcp\/keys\/(.+)$/)
+    const del = p.match(/^\/v1\/workspace\/mcp-keys\/(.+)$/)
     if (del && method === 'DELETE') {
       revoked.push(del[1])
       keys = keys.filter((k) => k.id !== del[1])
-      return route.fulfill({ json: {} })
+      return route.fulfill({ status: 204, body: '' })
     }
     if (p === '/v1/models/embeddings/shadow') return route.fulfill({ status: 404, json: { error: 'not_found' } })
     return undefined
@@ -351,13 +351,13 @@ test('local MCP key is created once with drawer scope and config snippets, then 
   await page.getByRole('button', { name: '生成钥匙' }).click()
   const once = page.getByRole('region', { name: '新钥匙（只显示这一次）' })
   await expect(once.getByLabel('MCP 钥匙原文')).toHaveText('pcas_mcp_synthetic_token_123')
-  expect(created[0]).toMatchObject({ name: 'Claude Code', drawers: ['public', 'work'], allowWrite: true })
+  expect(created[0]).toMatchObject({ name: 'Claude Code', allowedDrawers: ['public', 'work'], allowWrite: true })
   const snippet = once.getByLabel('MCP 客户端配置')
   await expect(snippet).toContainText('http://127.0.0.1:8090/mcp')
   await expect(snippet).toContainText('Bearer pcas_mcp_synthetic_token_123')
   await once.getByRole('radio', { name: 'Codex CLI · pcas mcp' }).click()
   await expect(snippet).toContainText('"command": "pcas"')
-  await expect(snippet).toContainText('"mcp"')
+  await expect(snippet).toContainText('"PCAS_MCP_KEY"')
   await once.getByRole('button', { name: '复制钥匙' }).click()
   await expect(page.getByRole('status').filter({ hasText: '已复制钥匙' })).toBeVisible()
 
@@ -585,10 +585,10 @@ test('390x844 mobile has no sideways scroll across replay, cache X-ray, privacy 
     if (p === '/v1/workspace/memories') return route.fulfill({ json: { items: [memory('m1', '一条保险箱记忆', 'vault', 0.92, true), memory('m2', '工作记忆', 'work', 0.4)], total: 2 } })
     if (p === '/v1/workspace/memory-groups') return route.fulfill({ json: { items: [] } })
     if (p === '/v1/workspace/memory-facets') return route.fulfill({ json: { groups: [], people: [], places: [] } })
-    if (p === '/v1/workspace/mcp/keys' && route.request().method() === 'GET') {
-      return route.fulfill({ json: { items: [{ id: 'k1', name: '一把很长名字的本地钥匙用于检查窄屏换行', drawers: ['public', 'work', 'private'], allowWrite: true, prefix: 'pcas_mcp_abc', createdAt: NOW, lastUsedAt: NOW }] } })
+    if (p === '/v1/workspace/mcp-keys' && route.request().method() === 'GET') {
+      return route.fulfill({ json: { keys: [{ id: 'k1', name: '一把很长名字的本地钥匙用于检查窄屏换行', allowedDrawers: ['public', 'work', 'private'], allowWrite: true, keyPrefix: 'pcas_mcp_abc', createdAt: NOW, lastUsedAt: NOW }] } })
     }
-    if (p === '/v1/workspace/mcp/keys') return route.fulfill({ json: { key: { id: 'k2', name: 'Claude Code', drawers: ['public', 'work'], allowWrite: false, createdAt: NOW, lastUsedAt: null }, token: 'pcas_mcp_' + 'x'.repeat(64) } })
+    if (p === '/v1/workspace/mcp-keys') return route.fulfill({ status: 201, json: { key: { id: 'k2', name: 'Claude Code', allowedDrawers: ['public', 'work'], allowWrite: false, keyPrefix: 'pcas_mcp_xxx', createdAt: NOW, lastUsedAt: null }, token: 'pcas_mcp_' + 'x'.repeat(64) } })
     return undefined
   })
 
@@ -622,4 +622,154 @@ test('390x844 mobile has no sideways scroll across replay, cache X-ray, privacy 
   await expect(page.getByRole('region', { name: '新钥匙（只显示这一次）' })).toBeVisible()
   await expect(page.getByRole('list', { name: '在用的 MCP 钥匙' })).toBeVisible()
   await noSidewaysScroll(page, 'MCP settings')
+})
+
+test('Go wire payloads for Observe v4 replay/cache-xray and 3072 embedding shadow card work end-to-end', async ({ page }) => {
+  const cutovers: string[] = []
+  let activeStore: 'legacy' | 'halfvec3072' = 'legacy'
+  await mockApi(page, (p, route) => {
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}`) return route.fulfill({ json: usageCall })
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/trace`) {
+      return route.fulfill({ json: { call: usageCall, invocation: null, chain: [], planGroups: [], turn: null, run: null, actions: [] } })
+    }
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/payload`) return route.fulfill({ json: payload })
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/cache-xray`) {
+      return route.fulfill({
+        json: {
+          schema: 'pcas.cache-xray/v1',
+          status: 'complete',
+          baselineMode: 'prev_turn',
+          current: { id: CALL_ID, label: '本轮', provider: 'gemini', model: 'gemini-4-neon', at: NOW, role: 'secretary', stage: 'answer' },
+          baseline: { id: OLD_CALL, label: '上轮', provider: 'gemini', model: 'gemini-4-neon', at: NOW, role: 'secretary', stage: 'answer' },
+          candidates: [{ id: OLD_CALL, label: '上轮', provider: 'gemini', model: 'gemini-4-neon', at: NOW }],
+          segments: {
+            current: [
+              { id: 'sys', label: '系统提示', role: 'bp1', startByte: 0, endByte: 2000, cacheable: true },
+              { id: 'st', label: '稳定底本', role: 'bp2', startByte: 2000, endByte: 6000, cacheable: true },
+              { id: 'tail', label: '本轮动态', role: 'tail', startByte: 6000, endByte: 8000, cacheable: false },
+            ],
+            baseline: [
+              { id: 'sys', label: '系统提示', role: 'bp1', startByte: 0, endByte: 2000, cacheable: true },
+              { id: 'st', label: '稳定底本', role: 'bp2', startByte: 2000, endByte: 6000, cacheable: true },
+              { id: 'tail', label: '上轮动态', role: 'tail', startByte: 6000, endByte: 7800, cacheable: false },
+            ],
+          },
+          commonPrefixBytes: 5800,
+          rawMismatchByte: 5800,
+          toolsEqual: true,
+          instructionsEqual: true,
+          breakpoints: {
+            staticReusable: false,
+            historyReusable: false,
+            staticOffset: 6000,
+            historyOffset: 0,
+            strategy: 'gemini_implicit_parts',
+            emitted: [{ key: 'static', end: 6000, role: 'bp2', offset: 6000, label: 'BP2 (Static)' }],
+          },
+          divergence: {
+            byteOffset: 5800,
+            charOffset: 4200,
+            target: 'input',
+            segmentId: 'st',
+            segmentLabel: '稳定底本',
+            line: 42,
+            column: 9,
+            sectionLine: 4,
+            window: {
+              prev: [{ n: 41, text: '固定行' }, { n: 42, text: '时间：08:00' }],
+              curr: [{ n: 41, text: '固定行' }, { n: 42, text: '时间：09:00' }],
+            },
+          },
+          causes: [{ code: 'volatile_timestamp', confidence: 'certain', label: '时间戳变化', detail: '稳定底本内时间戳改变', fixHint: '移出静态段' }],
+          verdict: { tone: 'ok', hitRatio: 0.72, savedUsd: 0.01, wastedUsd: null, deltaUsd: 0, text: '静态段前 5,800 B 命中' },
+          rounds: [{ index: 1, label: 'Round 1', inputTokens: 8000, cachedReadTokens: 5800, cacheWriteTokens: 0, uncachedTokens: 2200, costUsd: 0.005 }],
+        },
+      })
+    }
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/replay`) {
+      return route.fulfill({
+        json: {
+          schema: 'coyume.replay/v1',
+          id: 'go-wire-replay',
+          createdAt: NOW,
+          query: { text: '查一下组会安排', redacted: false },
+          summary: { kind: 'secretary', status: 'ok', durationMs: 2400, costUsd: 0.005, inputTokens: 8000, cachedInputTokens: 5800, outputTokens: 200, currency: 'USD' },
+          stages: [
+            { id: 'origin', label: '起点', startMs: 0, endMs: 400, durationMs: 400, status: 'done' },
+            { id: 'expand', label: '扩散', startMs: 400, endMs: 1000, durationMs: 600, status: 'done' },
+            { id: 'guard', label: '守门', startMs: 1000, endMs: 1500, durationMs: 500, status: 'done' },
+            { id: 'sieve', label: '筛选', startMs: 1500, endMs: 2000, durationMs: 500, status: 'done' },
+            { id: 'assemble', label: '装配', startMs: 2000, endMs: 2400, durationMs: 400, status: 'done' },
+          ],
+          nodes: [
+            { id: 'n0', label: '问题', kind: 'query', lane: 'main', stage: 'origin' },
+            { id: 'n1', label: '组会纪要', kind: 'claim', lane: 'main', stage: 'sieve', privacy: 'work', sieve: 'keep' },
+            { id: 'n2', label: '保险箱记录', kind: 'claim', lane: 'main', stage: 'guard', privacy: 'vault' },
+            { id: 'n3', label: '自我笔记', kind: 'self_note', lane: 'self', stage: 'guard' },
+          ],
+          edges: [
+            { id: 'e1', from: 'n0', to: 'n1', via: 'vector' },
+            { id: 'e2', from: 'n0', to: 'n2', via: 'privacy', blocked: { reason: 'vault', rule: 'vault_cloud_blocked' } },
+            { id: 'e3', from: 'n0', to: 'n3', via: 'self', blocked: { reason: 'self_terminal', rule: 'stop_barrier' } },
+          ],
+          events: [{ t: 450, kind: 'edge', edgeId: 'e1', nodeId: 'n1' }],
+          assembly: { totalBytes: 8000, segments: [{ id: 'st', label: '稳定底本', role: 'bp2', startByte: 0, endByte: 6000, cacheable: true }] },
+          privacyBlocks: [{ id: 'guard-vault', stageId: 'guard', drawer: 'vault', reason: 'vault_cloud_blocked', count: 2 }],
+          selfNotes: [{ id: 'self-1', stageId: 'guard', round: 1, kind: 'dream_journal', hits: 2 }],
+          jevDecisions: [{ alias: 'M1', decision: 'keep', label: '组会纪要' }],
+          cacheXRay: null,
+          coverage: { partial: false, gaps: [], omitted: {} },
+        },
+      })
+    }
+    if (p === '/v1/models/embeddings/shadow' && route.request().method() === 'GET') {
+      return route.fulfill({
+        json: {
+          activeVectorStore: activeStore,
+          activeModel: activeStore === 'halfvec3072' ? 'shadow:gemini-embedding-2' : 'legacy:text-embedding-3-small',
+          shadowModel: 'shadow:gemini-embedding-2',
+          legacyCount: 100,
+          halfvec3072Count: 100,
+          totalRecords: 100,
+          completedRecords: 100,
+          ready: true,
+          jobs: [],
+        },
+      })
+    }
+    if (p === '/v1/models/embeddings/shadow/cutover') {
+      const body = route.request().postDataJSON() as { target: 'legacy' | 'halfvec3072' }
+      cutovers.push(body.target)
+      activeStore = body.target
+      return route.fulfill({
+        json: {
+          activeVectorStore: activeStore,
+          activeModel: activeStore === 'halfvec3072' ? 'shadow:gemini-embedding-2' : 'legacy:text-embedding-3-small',
+          shadowModel: 'shadow:gemini-embedding-2',
+          legacyCount: 100,
+          halfvec3072Count: 100,
+          totalRecords: 100,
+          completedRecords: 100,
+          ready: true,
+          jobs: [],
+        },
+      })
+    }
+    return undefined
+  })
+
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  await expect(page.getByRole('img', { name: /保险箱拦截/ })).toBeVisible()
+  await page.getByRole('tablist', { name: '解剖详情页签' }).getByRole('tab', { name: /缓存 X 光/ }).click()
+  await expect(page.getByRole('region', { name: '缓存诊断结论' })).toContainText('静态段前 5,800 B 命中')
+  await expect(page.getByRole('region', { name: '首个分叉位置差异' })).toContainText('时间：09:00')
+
+  await page.goto('/settings?tab=models')
+  const card = page.getByLabel('3072 维影子向量重算')
+  await expect(card).toContainText('legacy 1536')
+  await card.getByRole('button', { name: '切换至满血 3072 向量' }).click()
+  await expect(card).toContainText('halfvec(3072)')
+  await card.getByRole('button', { name: '回退旧向量' }).click()
+  await expect(card).toContainText('legacy 1536')
+  expect(cutovers).toEqual(['halfvec3072', 'legacy'])
 })

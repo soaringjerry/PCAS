@@ -4,7 +4,31 @@ import { APIError, api } from '../../store/api'
 import { readProblem } from '../../store/memories'
 import { Button, Sheet, Spinner, Tag } from '../ui'
 
-type Store = 'legacy_1536' | 'halfvec_3072'
+type Store = 'legacy' | 'halfvec3072'
+
+interface RawShadowBatch {
+  state?: string
+  errorCode?: string
+}
+
+interface RawShadowStatus {
+  activeVectorStore?: string
+  activeStore?: string
+  activeModel?: string
+  shadowModel?: string
+  model?: string
+  legacyCount?: number
+  halfvec3072Count?: number
+  totalRecords?: number
+  completedRecords?: number
+  total?: number
+  done?: number
+  failed?: number
+  ready?: boolean
+  status?: string
+  error?: string
+  jobs?: RawShadowBatch[]
+}
 
 /** `GET /v1/models/embeddings/shadow`: the 3072-dim shadow index rebuilt beside the live one. */
 interface ShadowStatus {
@@ -13,24 +37,43 @@ interface ShadowStatus {
   total: number
   done: number
   failed?: number
+  ready: boolean
   model?: string
   error?: string
 }
 
-const STORE_LABEL: Record<Store, string> = { legacy_1536: 'legacy 1536', halfvec_3072: 'halfvec(3072)' }
+const STORE_LABEL: Record<Store, string> = { legacy: 'legacy 1536', halfvec3072: 'halfvec(3072)' }
 const PATH = '/v1/models/embeddings/shadow'
 
-function normalize(raw: Partial<ShadowStatus> | null | undefined): ShadowStatus {
+function normalize(raw: RawShadowStatus | null | undefined): ShadowStatus {
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
-  return {
-    activeStore: raw?.activeStore === 'halfvec_3072' ? 'halfvec_3072' : 'legacy_1536',
-    status: typeof raw?.status === 'string' ? raw.status : 'idle',
-    total: n(raw?.total),
-    done: n(raw?.done),
-    failed: n(raw?.failed),
-    model: typeof raw?.model === 'string' ? raw.model : undefined,
-    error: typeof raw?.error === 'string' ? raw.error : undefined,
-  }
+  const storeRaw = raw?.activeVectorStore ?? raw?.activeStore
+  const activeStore: Store = storeRaw === 'halfvec3072' || storeRaw === 'halfvec_3072' ? 'halfvec3072' : 'legacy'
+  const jobs = Array.isArray(raw?.jobs) ? raw.jobs : []
+  const failedJobs = jobs.filter((j) => j.state === 'failed')
+  const runningJobs = jobs.some((j) => j.state === 'queued' || j.state === 'running' || j.state === 'submitted')
+  const total = n(raw?.totalRecords ?? raw?.total ?? raw?.legacyCount)
+  const done = n(raw?.completedRecords ?? raw?.done ?? raw?.halfvec3072Count)
+  const ready = Boolean(raw?.ready) || (total > 0 && done >= total && !runningJobs)
+  const status = typeof raw?.status === 'string'
+    ? raw.status
+    : runningJobs
+      ? 'running'
+      : ready
+        ? 'ready'
+        : failedJobs.length > 0
+          ? 'failed'
+          : 'idle'
+  const failed = raw?.failed !== undefined ? n(raw.failed) : failedJobs.length
+  const error = typeof raw?.error === 'string' ? raw.error : failedJobs.find((j) => j.errorCode)?.errorCode
+  const model = typeof raw?.shadowModel === 'string' && raw.shadowModel
+    ? raw.shadowModel
+    : typeof raw?.activeModel === 'string' && raw.activeModel
+      ? raw.activeModel
+      : typeof raw?.model === 'string'
+        ? raw.model
+        : undefined
+  return { activeStore, status, total, done, failed, ready, model, error }
 }
 
 /** Gemini Embedding 2 shadow backfill: progress, start, cut over and roll back. */
@@ -47,7 +90,7 @@ export function EmbeddingShadowCard() {
 
   useEffect(() => {
     let alive = true
-    api<Partial<ShadowStatus>>(PATH)
+    api<RawShadowStatus>(PATH)
       .then((d) => { if (alive) setState({ phase: 'ready', data: normalize(d), problem: '' }) })
       .catch((e: unknown) => {
         if (!alive) return
@@ -69,7 +112,7 @@ export function EmbeddingShadowCard() {
     setBusy(true)
     setActionError('')
     try {
-      const next = await api<Partial<ShadowStatus>>(path, body)
+      const next = await api<RawShadowStatus>(path, body)
       setState({ phase: 'ready', data: normalize(next), problem: '' })
     } catch (e) {
       setActionError(e instanceof Error ? e.message : '操作没成功，请重试。')
@@ -81,8 +124,8 @@ export function EmbeddingShadowCard() {
   if (state.phase === 'absent') return null
   const d = state.data
   const pct = d && d.total > 0 ? Math.min(100, Math.round((d.done / d.total) * 100)) : 0
-  const on3072 = d?.activeStore === 'halfvec_3072'
-  const ready = d?.status === 'ready' || (d !== null && d.total > 0 && d.done >= d.total)
+  const on3072 = d?.activeStore === 'halfvec3072'
+  const ready = Boolean(d?.ready) || d?.status === 'ready' || (d !== null && d.total > 0 && d.done >= d.total)
 
   return (
     <Sheet title="Gemini Embedding 2 · 3072 维影子向量" pad>
@@ -115,12 +158,12 @@ export function EmbeddingShadowCard() {
                 {running ? '重算进行中…' : '启动 3072 影子重算'}
               </Button>
               {!on3072 && (
-                <Button size="sm" variant="primary" icon={<ArrowLeftRight size={13} />} disabled={busy || !ready} onClick={() => void act(`${PATH}/cutover`, { target: 'halfvec_3072' })}>
+                <Button size="sm" variant="primary" icon={<ArrowLeftRight size={13} />} disabled={busy || !ready} onClick={() => void act(`${PATH}/cutover`, { target: 'halfvec3072' })}>
                   切换至满血 3072 向量
                 </Button>
               )}
               {on3072 && (
-                <Button size="sm" variant="quiet" icon={<Undo2 size={13} />} disabled={busy} onClick={() => void act(`${PATH}/cutover`, { target: 'legacy_1536' })}>
+                <Button size="sm" variant="quiet" icon={<Undo2 size={13} />} disabled={busy} onClick={() => void act(`${PATH}/cutover`, { target: 'legacy' })}>
                   回退旧向量
                 </Button>
               )}

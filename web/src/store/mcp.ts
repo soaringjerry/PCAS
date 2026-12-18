@@ -26,7 +26,36 @@ export interface CreatedMcpKey {
   token: string
 }
 
-const BASE = '/v1/workspace/mcp/keys'
+const BASE = '/v1/workspace/mcp-keys'
+
+type RawMcpKey = {
+  id?: string
+  name?: string
+  allowedDrawers?: PrivacyDrawer[]
+  drawers?: PrivacyDrawer[]
+  allowWrite?: boolean
+  keyPrefix?: string
+  prefix?: string
+  createdAt?: string
+  lastUsedAt?: string | null
+}
+
+function normalizeMcpKey(raw: RawMcpKey): McpKey {
+  const drawers = Array.isArray(raw.allowedDrawers)
+    ? raw.allowedDrawers
+    : Array.isArray(raw.drawers)
+      ? raw.drawers
+      : []
+  return {
+    id: raw.id ?? '',
+    name: raw.name ?? '',
+    drawers,
+    allowWrite: Boolean(raw.allowWrite),
+    prefix: raw.keyPrefix ?? raw.prefix,
+    createdAt: raw.createdAt ?? '',
+    lastUsedAt: raw.lastUsedAt ?? null,
+  }
+}
 
 export interface McpKeysState {
   phase: 'loading' | 'ready' | 'failed'
@@ -51,9 +80,10 @@ export function useMcpKeys(): McpKeysState {
 
   useEffect(() => {
     let alive = true
-    api<{ items?: McpKey[] }>(BASE)
+    api<{ keys?: RawMcpKey[]; items?: RawMcpKey[] }>(BASE)
       .then((res) => {
-        if (alive) setState({ phase: 'ready', items: Array.isArray(res?.items) ? res.items : [], problem: '', notFound: false })
+        const rawList = Array.isArray(res?.keys) ? res.keys : Array.isArray(res?.items) ? res.items : []
+        if (alive) setState({ phase: 'ready', items: rawList.map(normalizeMcpKey), problem: '', notFound: false })
       })
       .catch((e: unknown) => {
         if (!alive) return
@@ -64,7 +94,12 @@ export function useMcpKeys(): McpKeysState {
   }, [tick])
 
   const create = useCallback(async (input: McpKeyInput) => {
-    const created = await api<CreatedMcpKey>(BASE, input)
+    const res = await api<{ key: RawMcpKey; token: string }>(BASE, {
+      name: input.name,
+      allowedDrawers: input.drawers,
+      allowWrite: input.allowWrite,
+    })
+    const created: CreatedMcpKey = { key: normalizeMcpKey(res.key), token: res.token }
     setState((prev) => ({ ...prev, phase: 'ready', items: [created.key, ...prev.items.filter((k) => k.id !== created.key.id)] }))
     return created
   }, [])
@@ -88,7 +123,7 @@ export function mcpConfigSnippets(token: string): { http: string; stdio: string 
   }
   const stdio = {
     mcpServers: {
-      pcas: { command: 'pcas', args: ['mcp'], env: { PCAS_MCP_TOKEN: token } },
+      pcas: { command: 'pcas', args: ['mcp'], env: { PCAS_MCP_KEY: token } },
     },
   }
   return { http: JSON.stringify(http, null, 2), stdio: JSON.stringify(stdio, null, 2) }

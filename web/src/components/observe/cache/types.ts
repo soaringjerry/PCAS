@@ -101,7 +101,9 @@ export const BREAKPOINT_LABEL: Record<CacheBreakpointKey, string> = {
 
 export const BASELINE_MODE_LABEL: Record<string, string> = {
   previous_turn: '上一轮',
+  prev_turn: '上一轮',
   previous: '上一轮',
+  selfcheck_answer: '自查对照答复',
   same_role: '同角色上一次',
   manual: '手动指定',
 }
@@ -144,14 +146,76 @@ function segments(v: unknown): CacheSegment[] {
     const start = num(r.startByte, cursor)
     const end = num(r.endByte, start + num(r.bytes))
     cursor = Math.max(end, start)
-    const bp = bpKey(r.bp ?? r.breakpoint)
+    const bp = bpKey(r.bp ?? r.breakpoint ?? r.role)
     return { id: str(r.id) || `seg-${i}`, label: str(r.label) || BREAKPOINT_LABEL[bp], bp, startByte: start, endByte: Math.max(end, start) }
   })
 }
 
 function tone(v: unknown): CacheVerdictTone {
   const s = str(v)
-  return s === 'good' || s === 'warn' || s === 'bad' ? s : 'neutral'
+  if (s === 'ok' || s === 'good') return 'good'
+  return s === 'warn' || s === 'bad' ? s : 'neutral'
+}
+
+function windowText(v: unknown): string {
+  if (typeof v === 'string') return v
+  if (Array.isArray(v)) {
+    return v.map((line) => str(obj(line).text)).join('\n')
+  }
+  return ''
+}
+
+function confidenceNum(v: unknown): number {
+  if (typeof v === 'number' && Number.isFinite(v)) return v
+  const s = str(v).toLowerCase()
+  if (s === 'certain' || s === 'high') return 1
+  if (s === 'likely' || s === 'medium') return 0.65
+  if (s === 'possible' || s === 'low') return 0.4
+  return 0
+}
+
+function normalizeBreakpoints(v: unknown): CacheBreakpoint[] {
+  if (Array.isArray(v)) {
+    return v.map((b, i) => {
+      const x = obj(b)
+      return {
+        id: str(x.id) || str(x.key) || `bp-${i}`,
+        label: str(x.label) || str(x.key),
+        byte: num(x.byte, num(x.offset, num(x.end))),
+        hit: Boolean(x.hit),
+      }
+    })
+  }
+  const bpObj = obj(v)
+  const emitted = list(bpObj.emitted)
+  const staticReusable = Boolean(bpObj.staticReusable)
+  const historyReusable = Boolean(bpObj.historyReusable)
+  if (emitted.length > 0) {
+    return emitted.map((b, i) => {
+      const x = obj(b)
+      const role = str(x.role || x.key || x.id).toLowerCase()
+      const hit =
+        typeof x.hit === 'boolean'
+          ? x.hit
+          : role === 'bp2' || role === 'static'
+            ? staticReusable
+            : role === 'bp3' || role === 'history'
+              ? historyReusable
+              : true
+      return {
+        id: str(x.id) || str(x.key) || `bp-${i}`,
+        label: str(x.label) || str(x.key) || role.toUpperCase(),
+        byte: num(x.byte, num(x.offset, num(x.end))),
+        hit,
+      }
+    })
+  }
+  const out: CacheBreakpoint[] = []
+  const staticOff = num(bpObj.staticOffset)
+  if (staticOff > 0) out.push({ id: 'bp2', label: 'BP2 (Static)', byte: staticOff, hit: staticReusable })
+  const historyOff = num(bpObj.historyOffset)
+  if (historyOff > 0) out.push({ id: 'bp3', label: 'BP3 (History)', byte: historyOff, hit: historyReusable })
+  return out
 }
 
 /** Tolerant reader: returns null only when the payload is clearly not a cache X-ray report. */
@@ -175,10 +239,7 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
     rawMismatchByte: typeof mismatch === 'number' && Number.isFinite(mismatch) ? mismatch : null,
     toolsEqual: r.toolsEqual !== false,
     instructionsEqual: r.instructionsEqual !== false,
-    breakpoints: list(r.breakpoints).map((b, i) => {
-      const x = obj(b)
-      return { id: str(x.id) || `bp-${i}`, label: str(x.label), byte: num(x.byte), hit: Boolean(x.hit) }
-    }),
+    breakpoints: normalizeBreakpoints(r.breakpoints),
     divergence:
       r.divergence && typeof r.divergence === 'object'
         ? {
@@ -190,12 +251,12 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
             line: num(div.line, 1),
             column: num(div.column, 1),
             sectionLine: num(div.sectionLine, 1),
-            window: { prev: str(win.prev), curr: str(win.curr) },
+            window: { prev: windowText(win.prev), curr: windowText(win.curr) },
           }
         : null,
     causes: list(r.causes).map((c) => {
       const x = obj(c)
-      return { code: str(x.code), confidence: num(x.confidence), label: str(x.label) || str(x.code), detail: str(x.detail), fixHint: str(x.fixHint) }
+      return { code: str(x.code), confidence: confidenceNum(x.confidence), label: str(x.label) || str(x.code), detail: str(x.detail), fixHint: str(x.fixHint) }
     }),
     verdict: {
       tone: tone(verdict.tone),
@@ -208,7 +269,7 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
     rounds: list(r.rounds).map((x, i) => {
       const y = obj(x)
       return {
-        round: num(y.round, i + 1),
+        round: num(y.round, num(y.index, i + 1)),
         label: str(y.label),
         cachedReadTokens: num(y.cachedReadTokens),
         cacheWriteTokens: num(y.cacheWriteTokens),

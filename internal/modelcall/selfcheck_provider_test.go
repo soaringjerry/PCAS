@@ -4,8 +4,48 @@ import (
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
 )
+
+func TestHasIndependentAuditor(t *testing.T) {
+	draft := ai.Provider{ID: "gpt-primary", Protocol: "openai", Model: "gpt-5"}
+	gemini := ai.Provider{ID: "gemini-fast", Protocol: "openai", Model: "google/gemini-2.5-flash", Tier: "fast"}
+	sameVendor := ai.Provider{ID: "gpt-fast", Protocol: "openai", Model: "gpt-mini", Tier: "fast"}
+	local := ai.Provider{ID: "lan", Protocol: "openai", BaseURL: "http://model.lan/v1"}
+	disabled := gemini
+	disabled.Disabled = true
+	for _, tc := range []struct {
+		name        string
+		other       ai.Provider
+		pin         string
+		vault, want bool
+	}{
+		{"only draft", ai.Provider{}, "", false, false},
+		{"another vendor", gemini, "", false, true},
+		{"same vendor fallback", sameVendor, "", false, false},
+		{"same vendor pin", sameVendor, sameVendor.ID, false, true},
+		{"missing pin", sameVendor, "missing", false, false},
+		{"disabled pin", disabled, disabled.ID, false, false},
+		{"remote pin with vault", gemini, gemini.ID, true, false},
+		{"LAN with vault", local, "", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			reg := &ai.Registry{Config: ai.Configuration{Extraction: draft.ID, Providers: []ai.Provider{draft}}}
+			if tc.other.ID != "" {
+				reg.Config.Providers = append(reg.Config.Providers, tc.other)
+			}
+			j := &routingFakeJournal{hint: RoleRoutingHint{PreferredProvider: tc.pin, SameExecutionProviderID: draft.ID}}
+			g := New(reg, j, j, j)
+			owner := memory.NewID()
+			for _, primary := range []string{draft.ID, ""} {
+				if got := g.HasIndependentAuditor(t.Context(), owner, primary, tc.vault); got != tc.want {
+					t.Errorf("primary %q: got %t, want %t", primary, got, tc.want)
+				}
+			}
+		})
+	}
+}
 
 func TestSelfcheckReusesAvailableDraftProviderOnlyForSharedPrefixes(t *testing.T) {
 	reg := newTestRoutingRegistry(t, true)

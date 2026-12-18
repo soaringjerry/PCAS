@@ -72,6 +72,10 @@ func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request works
 		}
 		out, err := Conduct(ctx, unit.Session, &asker, in)
 		if err == nil && out.Audit != nil {
+			if request.SmokeID != "" || !asker.hasIndependentAuditor(ctx, out.Audit.HasVault) {
+				out.Audit, out.AuditPending = nil, false
+				return out, nil
+			}
 			// Reserve capacity before storing pending=true. Under load, skip the
 			// optional check without queuing work or leaving a pending turn.
 			select {

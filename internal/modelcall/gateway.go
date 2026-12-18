@@ -285,6 +285,37 @@ func (g *Gateway) SupportsTools(ctx context.Context, ownerID memory.ID, function
 	return err == nil && g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: []ai.ToolDef{{Name: "probe"}}}) == nil
 }
 
+type roleRoutingJournal interface {
+	RoleRouting(context.Context, Request) RoleRoutingHint
+}
+
+// HasIndependentAuditor checks the route before reserving an audit slot or
+// repeating a synchronous review. Providers without a router own their routing.
+func (g *Gateway) HasIndependentAuditor(ctx context.Context, ownerID memory.ID, primaryProviderID string, requireLocal bool) bool {
+	if _, ok := g.providers.(*ai.Registry); !ok {
+		return true
+	}
+	request := Request{OwnerID: ownerID, Function: "secretary", Stage: "auditor_check", ProviderID: primaryProviderID, RequireLocal: requireLocal}
+	if execution, ok := Execution(ctx); ok && execution.OwnerID == ownerID && execution.Function == request.Function {
+		request.ExecutionID, request.RootExecutionID = execution.ExecutionID, execution.RootExecutionID
+	}
+	_, err := g.resolveProvider(ctx, &request)
+	return err == nil
+}
+
+// The router relaxes exclusions when no candidate matches. Check its actual
+// choice both during preflight and at dispatch, when availability may differ.
+func independentAuditor(reg *ai.Registry, selection ai.SelectionRequest, id string) bool {
+	if id == "" || id == selection.ExcludeProviderID || reg.IsProviderCoolingDown(id) {
+		return false
+	}
+	p, ok := reg.Get(id)
+	if !ok || selection.RequireLocal && !p.IsLocalOrLAN() {
+		return false
+	}
+	return id == selection.ManualProviderID || selection.ExcludeVendor == "" || ai.VendorFamily(p) != selection.ExcludeVendor
+}
+
 const (
 	JEVShadowStage = "reader:jev:shadow"
 	JEVCanaryStage = "reader:jev:canary"
@@ -320,9 +351,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		}
 	}
 	var hint RoleRoutingHint
-	if rr, ok := g.journal.(interface {
-		RoleRouting(context.Context, Request) RoleRoutingHint
-	}); ok {
+	if rr, ok := g.journal.(roleRoutingJournal); ok {
 		hint = rr.RoleRouting(ctx, *request)
 	}
 	// The shared prefix belongs to this execution's draft, even when the
@@ -400,7 +429,11 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 					selection.PreferredTier = "fast"
 				}
 			}
-			if dec := router.SelectProvider(selection); dec.ProviderID != "" {
+			dec := router.SelectProvider(selection)
+			if reg, ok := g.providers.(*ai.Registry); ok && request.IsAuditorCheck() && !independentAuditor(reg, selection, dec.ProviderID) {
+				return ai.Provider{}, ErrNotAvailable
+			}
+			if dec.ProviderID != "" {
 				providerID = dec.ProviderID
 				request.Routing = &RoutingDecision{
 					RoleKey:      hint.RoleKey,

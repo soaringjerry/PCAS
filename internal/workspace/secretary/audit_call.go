@@ -37,9 +37,20 @@ type auditChecker interface {
 	AuditCheck(context.Context, AuditSnapshot) (AuditVerdict, error)
 }
 
-func auditRiskyActions(ctx context.Context, auditor auditChecker, state *Asking, answer *Output) {
+func (m Asker) hasIndependentAuditor(ctx context.Context, requireLocal bool) bool {
+	return m.Calls != nil && m.Calls.HasIndependentAuditor(ctx, m.Scope.OwnerID, m.Store.Agent().ID, requireLocal)
+}
+
+func auditRiskyActions(ctx context.Context, auditor auditChecker, state *Asking, asked *Asked) {
+	answer := &asked.Answer
 	snap := newAuditSnapshot(state, *answer)
 	if snap == nil {
+		return
+	}
+	// A second synchronous review must be independent of the draft.
+	if router, ok := auditor.(interface {
+		hasIndependentAuditor(context.Context, bool) bool
+	}); asked.Checked && ok && !router.hasIndependentAuditor(ctx, snap.HasVault) {
 		return
 	}
 	verdict, err := auditor.AuditCheck(ctx, *snap)

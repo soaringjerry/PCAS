@@ -20,6 +20,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
@@ -58,7 +59,7 @@ func (s *Desk) CheckDeskContextTx(ctx context.Context, tx pgx.Tx, scope memory.S
 		if err != nil {
 			return memory.ErrConflict
 		}
-		current, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, agent, current)
+		current, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, agent, current, s.DB)
 		if err != nil {
 			return err
 		}
@@ -583,6 +584,7 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 	if err != nil {
 		return out, err
 	}
+	var vault map[memory.ID]bool
 	var allowed []bool
 	if agentOverride != "" {
 		var sets [][]memory.Ref
@@ -594,12 +596,21 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 				sets[i] = stored.Dependencies
 			}
 		}
-		// If the shared read fails, use the original per-turn checks.
 		if sets != nil {
+			vault, err = memoryread.VaultRefsTx(ctx, tx, s.DB, scope.OwnerID, agentOverride, sets...)
+			if err != nil {
+				return out, err
+			}
+			// Grant checks can fall back to per-turn verification.
 			allowed, _ = accessstore.VerifyReferenceSetsTx(ctx, tx, scope, agentOverride, PointerValue(thingID), sets)
 		}
 	}
 	for i, stored := range turns {
+		// A prior answer or receipt may quote any dependency. Withhold
+		// the whole exchange from model history if its evidence is restricted.
+		if len(memoryread.FilterVaultRefs(ctx, stored.Dependencies, vault)) != len(stored.Dependencies) {
+			continue
+		}
 		turn := stored.Response.Turn
 		agent := stored.AgentID
 		if agentOverride != "" {

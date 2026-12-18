@@ -388,11 +388,10 @@ export function useTraceWorkbench({
   const answerText = trace.data?.turn?.answer || trace.data?.run?.outputPreview || story?.order?.summary || ''
   const triggerText = trace.data?.turn?.question || trace.data?.run?.prompt || ''
 
-  // Default to 'prompt' when payload is available; gracefully land on 'evidence' when a historical call has no saved payload.
+  // Keep privacy explanations and retry controls visible in the prompt pane.
   const noPromptAvailable =
     (!resolvedCallId && trace.phase !== 'loading') ||
-    payload.phase === 'failed' ||
-    (payload.phase === 'ready' && !payload.data?.hasPayload)
+    (payload.phase === 'ready' && !payload.data?.hasPayload && payload.data?.errorCode !== 'vault_cloud_blocked')
   const effectiveTab: WorkbenchTab = active.tab ?? (noPromptAvailable ? 'evidence' : 'prompt')
   const effectiveMobilePane: MobilePane =
     active.mobilePane === 'prompt' && noPromptAvailable && active.tab === null

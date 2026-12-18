@@ -7,6 +7,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/skins"
@@ -15,6 +16,7 @@ import (
 // EvidenceAccess binds an agent to the destination of a turn or run.
 // The owner preview has no agent and never supplies a model input.
 type EvidenceAccess struct {
+	DB     *kernel.DB
 	Scope  memory.Scope
 	Agent  workspace.Agent
 	Thing  *string
@@ -121,6 +123,13 @@ func (a EvidenceAccess) VisibleEvidenceTx(ctx context.Context, tx pgx.Tx, f Grap
  AND NOT s.connector=ANY($3::text[]) AND `+vis, args...)
 	if err != nil {
 		return nil, err
+	}
+	if a.Reader != nil {
+		vault, err := memoryread.VaultIDsTx(ctx, tx, a.DB, a.Scope.OwnerID, a.Agent.ID, sources)
+		if err != nil {
+			return nil, err
+		}
+		refs = memoryread.FilterVaultRefs(ctx, refs, vault)
 	}
 	for _, ref := range refs {
 		out[string(ref.ID)] = ref

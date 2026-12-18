@@ -77,6 +77,8 @@ Chunks link to their parent source version. Episodes link to one member source v
 The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.
 The workspace section includes recent items. The history section shows previous questions, answers and receipts.
 The trace uses the recorded byte offset to mark the cache boundary. Provider usage reports actual cache hits.
+Cache X-Ray reports `payload_unavailable` if either call lacks both instructions and model input. It skips the prefix comparison.
+The `组装` tab explains privacy blocks and links to `依据`. If the payload request fails, the tab offers a retry.
 The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
@@ -286,6 +288,20 @@ Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were remov
 Each memory has a `sensitivityScore` between 0 and 1, a `privacyDrawer`, and a `privacyManual` flag.
 The default drawers are `public` below 0.20, `work` from 0.20, `private` from 0.55 and `vault` from 0.85.
 The rules use local pattern matching. They can miss sensitive content.
+Mentions of passwords, passphrases, payment cards, bank accounts and passports score 0.72 (`private` by default).
+Discussion of a vault, API key or access token alone does not trigger vault protection.
+
+The service assigns 0.96 and `vault` for these signals.
+
+- Explicit markers such as `[vault]`, `#vault`, `strictly confidential` and recovery phrase labels.
+- Private key headers, recognized token formats, and credential assignments with at least four characters in the value.
+  The check excludes common placeholders and status messages such as "password is required".
+- US Social Security numbers with hyphens and 18-character Chinese resident IDs with a date pattern.
+- Account, card and government ID labels followed on the same line by a code with at least four digits.
+- Unlabeled payment card numbers with 13 to 19 digits, a recognized issuer prefix and a valid Luhn checksum.
+- Medical diagnosis phrases. General system diagnostics do not trigger vault protection.
+
+The number checks ignore URLs and UUIDs.
 The owner can set `sensitivity.drawerThresholds` with `workMin`, `privateMin` and `vaultMin` in increasing order.
 Personal data and recognized secrets retain their minimum protection.
 The memory policy response includes `drawerThresholds` and `drawerCounts` for active owner records, including sources.
@@ -294,11 +310,17 @@ Use the `drawer` query parameter to filter the memory list.
 Send the `setMemoryPrivacyDrawer` command with `requestId`, the memory `id`, and `drawer` to move a record.
 The move sets `privacyManual` and writes a `memory_privacy` entry to `object_versions`.
 Later automatic scoring preserves the move. Linked evidence keeps its own restrictions.
+A background job blocked by `vault_cloud_blocked` waits without automatic retries.
+When the owner moves the record outside the vault, the service queues those jobs again and resets their attempt counts.
+
+For cloud agents, the secretary and deputy omit earlier exchanges and evidence that depend on vault records.
+Team source searches also exclude vault records. The owner can still read the saved exchanges.
 
 The gateway checks record references before submitting a new call.
 A vault reference requires a local or LAN HTTP model and disables search and tool callbacks.
 The gateway records `vault_cloud_blocked` before any reservation if the provider is remote.
-Observation metadata carries counts in `request_meta.privacyBlocks`.
+For a blocked call, the gateway saves only `request_meta.privacyBlocks` in the payload row.
+The response can therefore set `hasPayload` to `true` even when the gateway sent no request and saved no prompt text.
 Butler rejects outgoing vault material with `vault_outbound_blocked`.
 
 ### Local MCP access

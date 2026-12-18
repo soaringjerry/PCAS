@@ -21,6 +21,27 @@ export interface ShellApi {
   registerSlash: (handler: () => void) => () => void
   agentFor: (thingId: string) => string
   setAgentFor: (thingId: string, agentId: string) => void
+  /** Anti-shoulder-surfing blur over sensitive text; Alt+B toggles it. */
+  privacyBlur: boolean
+  togglePrivacyBlur: () => void
+}
+
+export const PRIVACY_BLUR_KEY = 'pcas.privacyBlur'
+
+export function readPrivacyBlur(): boolean {
+  try {
+    return localStorage.getItem(PRIVACY_BLUR_KEY) === 'on'
+  } catch {
+    return false
+  }
+}
+
+export function savePrivacyBlur(on: boolean) {
+  try {
+    localStorage.setItem(PRIVACY_BLUR_KEY, on ? 'on' : 'off')
+  } catch {
+    // The blur still applies for this visit.
+  }
 }
 
 export const ShellContext = createContext<ShellApi | null>(null)

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { normalizeCacheXRay, type CacheXRayReport } from '../components/observe/cache/types'
 import { civilDate } from '../domain/time'
 import type { MemoryPolicySnapshot, MemoryPolicyUpdateInput } from '../domain/memoryPolicy'
 import type { DeliveryOrder, OrdersResponse } from '../domain/team'
@@ -513,6 +514,68 @@ export function useModelCallPayload(callId: string | null): AsyncData<ModelCallP
     problem: current?.problem ?? '',
     reload,
   }
+}
+
+/** A read that may not exist yet on older servers: 404 is a quiet "no data", not an error. */
+export interface OptionalData<T> extends AsyncData<T> {
+  notFound: boolean
+}
+
+function useOptionalRead<T>(path: string | null): OptionalData<T> {
+  const [state, setState] = useState<{ key: string; phase: 'loading' | 'ready' | 'failed'; data: T | null; problem: string; notFound: boolean }>({
+    key: '',
+    phase: 'loading',
+    data: null,
+    problem: '',
+    notFound: false,
+  })
+  const [tick, setTick] = useState(0)
+  const reload = useCallback(() => setTick((n) => n + 1), [])
+
+  useEffect(() => {
+    if (!path) return
+    let alive = true
+    api<T>(path)
+      .then((data) => {
+        if (alive) setState({ key: path, phase: 'ready', data, problem: '', notFound: false })
+      })
+      .catch((e: unknown) => {
+        if (!alive) return
+        const notFound = e instanceof APIError && (e.status === 404 || e.status === 405 || e.status === 501)
+        setState({ key: path, phase: 'failed', data: null, problem: notFound ? '' : readProblem(e), notFound })
+      })
+    return () => { alive = false }
+  }, [path, tick])
+
+  const current = path && state.key === path ? state : undefined
+  return {
+    phase: path ? (current ? current.phase : 'loading') : 'failed',
+    data: current?.data ?? null,
+    problem: current?.problem ?? '',
+    notFound: path ? (current?.notFound ?? false) : true,
+    reload,
+  }
+}
+
+/** Precision prompt-cache breakpoint X-ray for one model call, optionally against a chosen baseline call. */
+export function useModelCallCacheXRay(callId: string | null, compareTo?: string | null): OptionalData<CacheXRayReport> {
+  const path = callId
+    ? `/v1/workspace/model-calls/${callId}/cache-xray${compareTo ? '?compareTo=' + encodeURIComponent(compareTo) : ''}`
+    : null
+  const raw = useOptionalRead<unknown>(path)
+  const data = useMemo(() => (raw.data === null ? null : normalizeCacheXRay(raw.data)), [raw.data])
+  const malformed = raw.phase === 'ready' && data === null
+  return {
+    ...raw,
+    phase: malformed ? 'failed' : raw.phase,
+    data,
+    problem: malformed ? '缓存 X 光数据格式无法识别。' : raw.problem,
+  }
+}
+
+/** Slow-motion replay bundle (`coyume.replay/v1`) for one usage record; validated by the replay pane. */
+export function useUsageCallReplay(usageId: string | null): OptionalData<unknown> {
+  return useOptionalRead<unknown>(usageId ? `/v1/workspace/usage/calls/${usageId}/replay` : null)
 }
 
 export function useRecentOrders(enabled: boolean, revision = 0): AsyncData<DeliveryOrder[]> {

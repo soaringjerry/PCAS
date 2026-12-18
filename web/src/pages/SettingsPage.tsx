@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router'
 import { Clock } from 'lucide-react'
 import { NotifySettings, type NotifySummary } from '../components/NotifySettings'
 import { TimezoneSettings } from '../components/TimezoneSettings'
+import { EmbeddingShadowCard } from '../components/settings/EmbeddingShadowCard'
+import { McpKeysSettings } from '../components/settings/McpKeysSettings'
 import { ModelsRoutingHub } from '../components/settings/ModelsRoutingHub'
 import { SettingsShell } from '../components/settings/SettingsShell'
 import { SelfMemorySettings } from '../components/settings/SelfMemorySettings'
@@ -198,6 +200,9 @@ export function SettingsPage() {
             note="订阅账号、按量计费 API、本地 Ollama / 第三方模型池与预算自动降级统一在此配置。"
           >
             <ModelsRoutingHub expandPool />
+            <div style={{ marginTop: 18 }}>
+              <EmbeddingShadowCard />
+            </div>
           </Group>
         )}
 
@@ -226,6 +231,16 @@ export function SettingsPage() {
               <h3 className="set-sub" style={{ marginBottom: 8 }}>训练数据样本</h3>
               <TrainingData />
             </div>
+          </Group>
+        )}
+
+        {activeTab === 'data' && (
+          <Group
+            id="settings-mcp"
+            title="本地 MCP 钥匙"
+            note="给 Claude Code、Codex CLI 等本机工具一把按隐私抽屉限定范围的钥匙。写入全部记成历史版本，随时可撤回。"
+          >
+            <McpKeysSettings />
           </Group>
         )}
       </div>

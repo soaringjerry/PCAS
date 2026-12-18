@@ -20,8 +20,8 @@ import { useToast } from '../../store/toast'
 import type { TraceSiblingRef } from './ObserveTodayView'
 import { tryPrettyJSON, groupToolRounds } from './traceWorkbenchHelpers'
 
-export type WorkbenchTab = 'prompt' | 'evidence' | 'raw' | 'json'
-export type MobilePane = 'tree' | 'prompt' | 'evidence' | 'raw'
+export type WorkbenchTab = 'prompt' | 'evidence' | 'raw' | 'json' | 'replay' | 'cache'
+export type MobilePane = 'tree' | 'prompt' | 'evidence' | 'raw' | 'replay' | 'cache'
 type PromptSort = 'pos' | 'cost'
 type RawPane = 'input' | 'system' | 'output' | 'schema'
 type RefFilter = 'all' | 'direct' | 'claim' | 'source'
@@ -63,6 +63,8 @@ export function useTraceWorkbench({
     story?.id ??
     (usageId ? `usage:${usageId}` : callId ? `call:${callId}` : standaloneCall ? `sc:${standaloneCall.id}` : runId ? `run:${runId}` : 'empty')
 
+  // Observe v4 tabs opened by link also light up their mobile segment.
+  const initialMobilePane: MobilePane = initialTab === 'replay' || initialTab === 'cache' ? initialTab : 'prompt'
   const [ui, setUi] = useState<{
     key: string
     tab: WorkbenchTab | null
@@ -82,7 +84,7 @@ export function useTraceWorkbench({
   }>({
     key: entityKey,
     tab: initialTab ?? null,
-    mobilePane: 'prompt',
+    mobilePane: initialMobilePane,
     selectedCallId: null,
     selectedUsageId: null,
     promptSort: 'pos',
@@ -103,7 +105,7 @@ export function useTraceWorkbench({
       : {
           key: entityKey,
           tab: initialTab ?? null,
-          mobilePane: 'prompt' as MobilePane,
+          mobilePane: initialMobilePane,
           selectedCallId: null,
           selectedUsageId: null,
           promptSort: 'pos' as PromptSort,

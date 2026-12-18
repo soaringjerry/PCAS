@@ -31,6 +31,59 @@ export interface SensitivityPolicy {
   allowTrustedCloudSensitive: boolean
   blockSensitiveWebSearch: boolean
   modelTrustTiers: Record<string, ModelTrustTier>
+  /** Lowest 0–1 sensitivity score that lands a memory in each drawer; absent on older servers. */
+  drawerThresholds?: DrawerThresholds
+}
+
+/** The four privacy drawers, from least to most sensitive. */
+export type PrivacyDrawer = 'public' | 'work' | 'private' | 'vault'
+export const PRIVACY_DRAWERS: PrivacyDrawer[] = ['public', 'work', 'private', 'vault']
+export const PRIVACY_DRAWER_LABEL: Record<PrivacyDrawer, string> = { public: '公开', work: '工作', private: '私人', vault: '保险箱' }
+export const PRIVACY_DRAWER_NOTE: Record<PrivacyDrawer, string> = {
+  public: '可以出现在任何回答和外发内容里',
+  work: '工作相关，可发给受信任的云端模型',
+  private: '个人生活细节，默认不外发',
+  vault: '严禁发往公网云端 API 或外发邮件，仅限本地/内网模型',
+}
+
+export interface DrawerThresholds {
+  work: number
+  private: number
+  vault: number
+  workMin?: number
+  privateMin?: number
+  vaultMin?: number
+}
+
+export type DrawerCounts = Record<PrivacyDrawer, number>
+
+/** Display fallback only, used when the server does not report its thresholds. */
+export const DEFAULT_DRAWER_THRESHOLDS: DrawerThresholds = { work: 0.2, private: 0.55, vault: 0.85 }
+
+export function drawerThresholds(policy: MemoryPolicy | null | undefined): DrawerThresholds {
+  const t = policy?.sensitivity.drawerThresholds
+  if (!t) return DEFAULT_DRAWER_THRESHOLDS
+  const clamp = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : d)
+  return {
+    work: clamp(t.workMin ?? t.work, DEFAULT_DRAWER_THRESHOLDS.work),
+    private: clamp(t.privateMin ?? t.private, DEFAULT_DRAWER_THRESHOLDS.private),
+    vault: clamp(t.vaultMin ?? t.vault, DEFAULT_DRAWER_THRESHOLDS.vault),
+  }
+}
+
+export function drawerCounts(snapshot: MemoryPolicySnapshot | null | undefined): DrawerCounts | null {
+  const c = snapshot?.drawerCounts
+  if (!c) return null
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : 0)
+  return { public: n(c.public), work: n(c.work), private: n(c.private), vault: n(c.vault) }
+}
+
+/** Which drawer a 0–1 score falls into under the given thresholds. */
+export function drawerForScore(score: number, t: DrawerThresholds = DEFAULT_DRAWER_THRESHOLDS): PrivacyDrawer {
+  if (score >= t.vault) return 'vault'
+  if (score >= t.private) return 'private'
+  if (score >= t.work) return 'work'
+  return 'public'
 }
 
 export interface MemoryPolicy {
@@ -100,6 +153,8 @@ export interface MemoryPolicySnapshot {
   connectors: ConnectorOption[]
   excludedThings: number
   excludedMemories: number
+  /** Memories per privacy drawer; absent on older servers. */
+  drawerCounts?: DrawerCounts
 }
 
 export function defaultMemoryPolicy(): MemoryPolicy {

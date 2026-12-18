@@ -197,3 +197,12 @@ func TestRejudgeStageMustNameTheJobsRecordAndTheCurrentRule(t *testing.T) {
 		}
 	}
 }
+
+func TestCompareModelInputPlacesStableFieldsBeforeVolatileBlockB(t *testing.T) {
+	a := compareModelInput(json.RawMessage(`{"blockB":1,"refs":[{"id":"a"}],"fingerprint":"fp1","memories":[{"n":1},{"n":2}],"blockA":0,"group":{"key":"k","name":"n"},"rule":2}`))
+	b := compareModelInput(json.RawMessage(`{"blockB":2,"refs":[{"id":"b"}],"fingerprint":"fp2","memories":[{"n":1},{"n":3}],"blockA":0,"group":{"key":"k","name":"n"},"rule":2}`))
+	wantPrefix := `{"rule":2,"group":{"key":"k","name":"n"},"blockA":0,"memories":[{"n":1},`
+	if len(a) < len(wantPrefix) || a[:len(wantPrefix)] != wantPrefix || b[:len(wantPrefix)] != wantPrefix {
+		t.Fatalf("expected shared stable prefix %q\ngot a=%s\ngot b=%s", wantPrefix, a, b)
+	}
+}

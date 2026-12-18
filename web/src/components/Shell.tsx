@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
-import { Activity, BookOpen, Search, Settings } from 'lucide-react'
+import { Activity, BookOpen, Eye, EyeOff, Search, Settings } from 'lucide-react'
 import type { RosterResponse, Situation } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
 import { canonicalize } from '../routes/canonical'
 import { api as fetchApi } from '../store/api'
 import { useStore } from '../store/context'
-import { ShellContext, type ShellApi } from '../store/shell'
+import { readPrivacyBlur, savePrivacyBlur, ShellContext, type ShellApi } from '../store/shell'
 import type { ToastOptions } from '../store/toast'
 import { CommandPalette } from './CommandPalette'
 import { ImportCenterTab } from './inputs/ImportCenterTab'
@@ -48,6 +48,8 @@ export function Shell() {
   const [importOpen, setImportOpen] = useState(false)
   const [roster, setRoster] = useState<RosterResponse | null>(null)
   const [situation, setSituation] = useState<Situation | null>(null)
+  const [privacyBlur, setPrivacyBlur] = useState(readPrivacyBlur)
+  const togglePrivacyBlur = useCallback(() => setPrivacyBlur((on) => !on), [])
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
   const slashHandlers = useRef<Array<() => void>>([])
 
@@ -86,6 +88,14 @@ export function Shell() {
     }
   }, [])
 
+  // Sheets and dialogs render outside .shell, so the page root carries the flag too.
+  useEffect(() => {
+    savePrivacyBlur(privacyBlur)
+    if (privacyBlur) document.documentElement.dataset.privacyBlur = 'on'
+    else delete document.documentElement.dataset.privacyBlur
+    return () => { delete document.documentElement.dataset.privacyBlur }
+  }, [privacyBlur])
+
   const persistNow = useCallback(() => {
     try {
       localStorage.setItem(KEY, JSON.stringify({ drafts: draftsRef.current, agents: agentsRef.current }))
@@ -99,6 +109,11 @@ export function Shell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPalette(true)
+        return
+      }
+      if (e.altKey && !e.metaKey && !e.ctrlKey && e.code === 'KeyB') {
+        e.preventDefault()
+        setPrivacyBlur((on) => !on)
         return
       }
       if (e.key !== '/' || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
@@ -171,8 +186,10 @@ export function Shell() {
         setAgentsMap(next)
         persistNow()
       },
+      privacyBlur,
+      togglePrivacyBlur,
     }),
-    [agentsMap, draft, onPrefill, persistNow, prefill, refreshRoster, refreshSituation, registerSlash, roster, setDraft, situation, state.agents],
+    [agentsMap, draft, onPrefill, persistNow, prefill, privacyBlur, refreshRoster, refreshSituation, registerSlash, roster, setDraft, situation, state.agents, togglePrivacyBlur],
   )
   const closePalette = useCallback(() => setPalette(false), [])
 
@@ -190,7 +207,7 @@ export function Shell() {
 
   return (
     <ShellContext.Provider value={api}>
-      <div className="shell">
+      <div className="shell" data-privacy-blur={privacyBlur ? 'on' : 'off'}>
         <header className="bar">
           <Link to="/" className="bar-mark" aria-label="回到大厅" aria-current={pathname === '/' ? 'page' : undefined}>
             <img src="/favicon.svg" alt="" width={22} height={22} />
@@ -204,25 +221,38 @@ export function Shell() {
               <span className="bar-title">{title}</span>
             </>
           )}
-          <nav className="bar-end" aria-label="导航">
-            <button type="button" className="bar-btn bar-search" aria-label="搜索" aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'} onClick={() => setPalette(true)}>
-              <Search size={16} />
-              <span className="label">搜索</span>
-              <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+          <div className="bar-end">
+            <nav className="bar-nav" aria-label="导航">
+              <button type="button" className="bar-btn bar-search" aria-label="搜索" aria-keyshortcuts={isMac ? 'Meta+K' : 'Control+K'} onClick={() => setPalette(true)}>
+                <Search size={16} />
+                <span className="label">搜索</span>
+                <kbd>{isMac ? '⌘K' : 'Ctrl K'}</kbd>
+              </button>
+              <NavLink to="/library" className={tab} aria-label="知识库">
+                <BookOpen size={16} />
+                <span className="label">知识库</span>
+              </NavLink>
+              <NavLink to="/observe" className={tab} aria-label="观察">
+                <Activity size={16} />
+                <span className="label">观察</span>
+              </NavLink>
+              <Link to="/settings" className={`bar-btn${settingsActive ? ' active' : ''}`} aria-label="设置" aria-current={settingsActive ? 'page' : undefined}>
+                <Settings size={16} />
+                <span className="label">设置</span>
+              </Link>
+            </nav>
+            <button
+              type="button"
+              className={`bar-btn bar-blur${privacyBlur ? ' on' : ''}`}
+              aria-label="防社死模糊"
+              aria-pressed={privacyBlur}
+              aria-keyshortcuts="Alt+B"
+              title={privacyBlur ? '一键模糊防社死：已开（Alt+B 关闭）' : '一键模糊防社死（Alt+B）'}
+              onClick={togglePrivacyBlur}
+            >
+              {privacyBlur ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
-            <NavLink to="/library" className={tab} aria-label="知识库">
-              <BookOpen size={16} />
-              <span className="label">知识库</span>
-            </NavLink>
-            <NavLink to="/observe" className={tab} aria-label="观察">
-              <Activity size={16} />
-              <span className="label">观察</span>
-            </NavLink>
-            <Link to="/settings" className={`bar-btn${settingsActive ? ' active' : ''}`} aria-label="设置" aria-current={settingsActive ? 'page' : undefined}>
-              <Settings size={16} />
-              <span className="label">设置</span>
-            </Link>
-          </nav>
+          </div>
         </header>
         <main className="main">
           {canonicalTarget ? <Navigate to={canonicalTarget} replace /> : <Outlet />}

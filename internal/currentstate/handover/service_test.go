@@ -181,3 +181,15 @@ func TestSavedResultIsCheckedAgainstItsOwnMemoriesWithoutAnotherCall(t *testing.
 		t.Fatal(err, f.calls)
 	}
 }
+
+func TestFencedGroundedHandoverAllowsModerateOverrun(t *testing.T) {
+	raw := sections(func(i int, s *Section) { s.Body = strings.Repeat("x", 325); s.Refs = []int{1} })
+	for _, text := range []string{raw, "```json\n" + raw + "\n```"} {
+		if _, ok := Parse(text, []string{"stated"}); !ok {
+			t.Fatal("rejected complete grounded response")
+		}
+	}
+	if _, ok := Parse("```json\n"+raw, []string{"stated"}); ok {
+		t.Fatal("accepted incomplete fence")
+	}
+}

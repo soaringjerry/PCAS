@@ -12,6 +12,8 @@ const VALID_TABS: Record<string, WorkbenchTab> = {
   evidence: 'evidence',
   raw: 'raw',
   json: 'json',
+  replay: 'replay',
+  cache: 'cache',
 }
 
 export function ObserveTracePage() {

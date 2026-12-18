@@ -1,0 +1,117 @@
+import { forwardRef, useMemo, useState } from 'react'
+import { Copy } from 'lucide-react'
+import { useToast } from '../../../store/toast'
+import { Button } from '../../ui'
+import type { CacheDivergence } from './types'
+
+const CONTEXT = 3
+
+type DiffLine = { kind: 'ctx' | 'del' | 'add'; text: string; no: number | null; mark?: [number, number] }
+
+/** Exact changed character span between two lines: [start, end) in `b`, and the same in `a`. */
+function changedSpan(a: string, b: string): { a: [number, number]; b: [number, number] } {
+  let p = 0
+  while (p < a.length && p < b.length && a[p] === b[p]) p++
+  let s = 0
+  while (s < a.length - p && s < b.length - p && a[a.length - 1 - s] === b[b.length - 1 - s]) s++
+  return { a: [p, a.length - s], b: [p, b.length - s] }
+}
+
+function buildDiff(d: CacheDivergence): { before: DiffLine[]; changed: DiffLine[]; after: DiffLine[] } {
+  const prev = d.window.prev.split('\n')
+  const curr = d.window.curr.split('\n')
+  let p = 0
+  while (p < prev.length && p < curr.length && prev[p] === curr[p]) p++
+  let s = 0
+  while (s < prev.length - p && s < curr.length - p && prev[prev.length - 1 - s] === curr[curr.length - 1 - s]) s++
+  // The window's first line number, so the divergence line keeps its real number.
+  const first = Math.max(1, d.line - p)
+  const before = curr.slice(0, p).map((text, i) => ({ kind: 'ctx' as const, text, no: first + i }))
+  const del = prev.slice(p, prev.length - s)
+  const add = curr.slice(p, curr.length - s)
+  const changed: DiffLine[] = []
+  const span = del.length > 0 && add.length > 0 ? changedSpan(del[0], add[0]) : null
+  del.forEach((text, i) => changed.push({ kind: 'del', text, no: null, mark: i === 0 && span ? span.a : undefined }))
+  add.forEach((text, i) => changed.push({ kind: 'add', text, no: first + p + i, mark: i === 0 && span ? span.b : undefined }))
+  const after = curr.slice(curr.length - s).map((text, i) => ({ kind: 'ctx' as const, text, no: first + p + add.length + i }))
+  return { before, changed, after }
+}
+
+function Line({ line }: { line: DiffLine }) {
+  const sign = line.kind === 'del' ? '-' : line.kind === 'add' ? '+' : ' '
+  const body =
+    line.mark && line.mark[1] >= line.mark[0] ? (
+      <>
+        {line.text.slice(0, line.mark[0])}
+        <mark>{line.text.slice(line.mark[0], line.mark[1]) || '␀'}</mark>
+        {line.text.slice(line.mark[1])}
+      </>
+    ) : (
+      line.text || ' '
+    )
+  return (
+    <div className={`cx-diff-line cx-diff-${line.kind}`}>
+      <span className="cx-diff-no" aria-hidden="true">{line.no ?? ''}</span>
+      <span className="cx-diff-sign" aria-hidden="true">{sign}</span>
+      <span className="cx-diff-text">{body}</span>
+    </div>
+  )
+}
+
+function unifiedDiffText(d: CacheDivergence): string {
+  const { before, changed, after } = buildDiff(d)
+  const sign = (l: DiffLine) => (l.kind === 'del' ? '-' : l.kind === 'add' ? '+' : ' ')
+  return [
+    '--- 上一次',
+    '+++ 本次',
+    `@@ ${d.segmentLabel || d.target} 第 ${d.line} 行 第 ${d.column} 列 (byte ${d.byteOffset}) @@`,
+    ...[...before, ...changed, ...after].map((l) => `${sign(l)}${l.text}`),
+  ].join('\n')
+}
+
+/** Byte-exact first divergence between the baseline prompt and this one, as a unified diff. */
+export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDivergence }>(function DivergenceDiff({ divergence: d }, ref) {
+  const toast = useToast()
+  const [expanded, setExpanded] = useState(false)
+  const diff = useMemo(() => buildDiff(d), [d])
+  const hiddenBefore = expanded ? 0 : Math.max(0, diff.before.length - CONTEXT)
+  const hiddenAfter = expanded ? 0 : Math.max(0, diff.after.length - CONTEXT)
+  const shownBefore = diff.before.slice(hiddenBefore)
+  const shownAfter = diff.after.slice(0, diff.after.length - hiddenAfter)
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(unifiedDiffText(d))
+      toast.show('已复制 unified diff')
+    } catch {
+      toast.show('复制失败，请手动选中复制')
+    }
+  }
+  return (
+    <section className="cx-diff" aria-label="首个分叉位置差异" ref={ref} tabIndex={-1}>
+      <div className="cx-diff-head">
+        <dl className="cx-diff-pos">
+          <div><dt>字节</dt><dd className="obs-mono">{d.byteOffset.toLocaleString('en-US')}</dd></div>
+          <div><dt>字符</dt><dd className="obs-mono">{d.charOffset.toLocaleString('en-US')}</dd></div>
+          <div><dt>分段</dt><dd>{d.segmentLabel || d.target || '—'}</dd></div>
+          <div><dt>段内行</dt><dd className="obs-mono">{d.sectionLine}</dd></div>
+          <div><dt>行:列</dt><dd className="obs-mono">{d.line}:{d.column}</dd></div>
+        </dl>
+        <Button size="sm" variant="quiet" icon={<Copy size={13} />} onClick={() => void copy()}>
+          复制 diff
+        </Button>
+      </div>
+      <div className="cx-diff-body obs-mono" role="group" aria-label="上一次与本次的差异">
+        {hiddenBefore > 0 && <div className="cx-diff-gap">… 前面还有 {hiddenBefore} 行相同</div>}
+        {shownBefore.map((l, i) => <Line key={`b${i}`} line={l} />)}
+        {diff.changed.map((l, i) => <Line key={`c${i}`} line={l} />)}
+        {shownAfter.map((l, i) => <Line key={`a${i}`} line={l} />)}
+        {hiddenAfter > 0 && <div className="cx-diff-gap">… 后面还有 {hiddenAfter} 行相同</div>}
+      </div>
+      {(diff.before.length > CONTEXT || diff.after.length > CONTEXT) && (
+        <button type="button" className="link-btn cx-diff-more" aria-expanded={expanded} onClick={() => setExpanded((v) => !v)}>
+          {expanded ? '收起' : '展开更多'}
+        </button>
+      )}
+    </section>
+  )
+})

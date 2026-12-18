@@ -4,7 +4,7 @@ Current status snapshot. Updated 2026-12-17.
 
 Phase 6 PRs #431–#441 cover secretary recall and review, X and Gmail imports, Butler approvals and the Owner Persona Mirror.
 They also update graph curation, evaluation and call traces.
-The database schema includes migrations through [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
+The database schema includes migrations through [`082_multimodal_halfvec_embeddings.sql`](../internal/postgres/migrations/082_multimodal_halfvec_embeddings.sql).
 
 The historical baseline covers `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 

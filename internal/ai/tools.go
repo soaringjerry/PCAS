@@ -484,7 +484,11 @@ func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, pr
 		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode)
 	}
 	// Keep cache hints on the single-shot fallback without re-enabling tools or search.
-	cache := GenerationMode{CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes}
+	cache := GenerationMode{
+		CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes,
+		StaticPrefixBytes: mode.StaticPrefixBytes, HistoryPrefixBytes: mode.HistoryPrefixBytes,
+		HistoryTurnOffsets: mode.HistoryTurnOffsets, PromptSections: mode.PromptSections,
+	}
 	switch p.Protocol {
 	case "anthropic":
 		return r.generateAnthropicWithTools(ctx, p, system, prompt, cache, rt)

@@ -25,10 +25,10 @@ func anthropicToolDefs(defs []ToolDef) []any {
 
 func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
-	sysField := cacheableSystemContent(system, rt.defs)
+	sysField, userField, _ := p.cacheContents(system, prompt, rt.defs, cache, nil)
 	var breakpoint toolCacheBreakpoint
 	messages := []any{
-		map[string]any{"role": "user", "content": anthropicUserContent(prompt, cache.CachePrefixBytes, nil)},
+		map[string]any{"role": "user", "content": userField},
 	}
 	var total Result
 	tools := anthropicToolDefs(rt.defs)
@@ -57,10 +57,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		}
 		cached := max(0, resp.Usage.CacheReadInput)
 		cacheWrite := max(0, resp.Usage.CacheCreationInput)
-		total.InputTokens += max(0, resp.Usage.Input) + cached + cacheWrite
-		total.CachedInputTokens += cached
-		total.CacheWriteTokens += cacheWrite
-		total.OutputTokens += max(0, resp.Usage.Output)
+		total.recordRound(p, round, Result{InputTokens: max(0, resp.Usage.Input) + cached + cacheWrite, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, OutputTokens: max(0, resp.Usage.Output)}, body, breakpoint.previous != nil)
 
 		var textParts []string
 		var assistantBlocks []any

@@ -11,7 +11,7 @@ import { SideSheet } from './Overlay'
 import { Button, Tag } from './ui'
 import '../styles/version-history.css'
 
-const actors = { user: '你', secretary: '秘书', deputy: '副手', ai: 'AI', system: '系统', import: '导入' }
+const actors = { user: '你', secretary: '秘书', deputy: '副手', ai: 'AI', system: '系统', import: '导入', mcp: 'MCP 工具' }
 const objects = { work_item: '事项', project_handover: '项目交接', global_handover: '交接说明', claim: '记忆', entity: '实体', self_state: '心情与挂念' }
 const reasons: Record<string, string> = {
   self_state_update: '编辑小卡', self_reset_since: '撤回近期记忆', self_reset_all: '清空自我记忆',

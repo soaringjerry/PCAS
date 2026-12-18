@@ -131,6 +131,7 @@ type Result struct {
 	Text              string
 	Searches          []string
 	ToolTraces        []ToolTrace
+	RoundUsages       []RoundUsage
 	Cost              float64
 	CacheSavings      float64
 	InputTokens       int
@@ -193,14 +194,20 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 		if p.Embedding && p.Transcription {
 			return nil, fmt.Errorf("provider roles must be separate")
 		}
-		if (p.Embedding || p.Transcription) && p.Protocol != "openai" {
-			return nil, fmt.Errorf("embedding/transcription requires openai protocol")
+		if p.Protocol == "gemini" && !p.Embedding {
+			return nil, fmt.Errorf("gemini requires an embedding provider")
+		}
+		if (p.Embedding || p.Transcription) && p.Protocol != "openai" && p.Protocol != "gemini" {
+			return nil, fmt.Errorf("unsupported embedding or transcription protocol")
 		}
 		if p.Transcription && p.AudioPerMinute == 0 && p.CostMode != "free" {
 			return nil, fmt.Errorf("configure audio_usd_per_minute or cost_mode=free")
 		}
 		switch p.Protocol {
-		case "openai", "responses", "anthropic":
+		case "openai", "responses", "anthropic", "gemini":
+			if p.Protocol == "gemini" && p.BaseURL == "" {
+				p.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
+			}
 			if p.InputPerMillion+p.OutputPerMillion+p.AudioPerMinute == 0 && p.CostMode != "free" {
 				return nil, fmt.Errorf("configure provider prices or explicitly set cost_mode=free")
 			}
@@ -241,8 +248,8 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 	if p, ok := r.Get(r.Config.Extraction); ok && (p.Embedding || p.Transcription) {
 		return nil, fmt.Errorf("extraction requires a text generation provider")
 	}
-	if p, ok := r.Get(r.Config.Embedding); ok && (!p.Embedding || p.Protocol != "openai") {
-		return nil, fmt.Errorf("embedding provider must support OpenAI-compatible embeddings")
+	if p, ok := r.Get(r.Config.Embedding); ok && !p.Embedding {
+		return nil, fmt.Errorf("embedding provider requires the embedding role")
 	}
 	if p, ok := r.Get(r.Config.Transcription); ok && (!p.Transcription || p.Protocol != "openai" || p.AudioPerMinute < 0) {
 		return nil, fmt.Errorf("invalid transcription provider")
@@ -572,9 +579,11 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	path := "/chat/completions"
 	var sysMsgContent any = system
 	var userMsgContent any = prompt
+	geminiParts := false
 	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
-		sysMsgContent = cacheableSystemContent(system, nil)
-		userMsgContent = openRouterUserContent(prompt, mode.CachePrefixBytes, image)
+		sysMsgContent, userMsgContent, _ = p.cacheContents(system, prompt, nil, mode, image)
+	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		userMsgContent, geminiParts = p.geminiImplicitUserContent(prompt, mode, image)
 	}
 	body := map[string]any{
 		"model":                 p.Model,
@@ -594,8 +603,8 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	}
 	if p.Protocol == "anthropic" {
 		path = "/messages"
-		sysField := cacheableSystemContent(system, nil)
-		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": anthropicUserContent(prompt, mode.CachePrefixBytes, image)}}, "max_tokens": p.MaxOutput}
+		sysField, userField, _ := p.cacheContents(system, prompt, nil, mode, image)
+		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": userField}}, "max_tokens": p.MaxOutput}
 	}
 	p.setPromptCacheKey(body, mode.CacheKey)
 	if image != nil {
@@ -605,7 +614,7 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 		case "anthropic":
 			// Handled above in anthropicUserContent to preserve any cache_control split.
 		default:
-			if !(isOR && isOpenRouterCacheableModel(p.Model)) {
+			if !(isOR && isOpenRouterCacheableModel(p.Model)) && !geminiParts {
 				body["messages"] = []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
 			}
 		}
@@ -706,6 +715,13 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 }
 func (r *Registry) EmbedQuery(ctx context.Context, query string) ([]memory.Embedding, error) {
 	p, _ := r.Get(r.EmbeddingID())
+	if p.Protocol == "gemini" {
+		v, _, err := r.EmbedMultimodal(ctx, p, EmbeddingInput{Modality: "text", Text: query, Query: true})
+		if err != nil {
+			return nil, err
+		}
+		return []memory.Embedding{v}, nil
+	}
 	return r.EmbedProvider(ctx, p, []string{p.EmbeddingQueryPrefix + query})
 }
 func (r *Registry) Embed(ctx context.Context, texts []string) ([]memory.Embedding, error) {
@@ -725,6 +741,17 @@ func (r *Registry) EmbedProvider(ctx context.Context, p Provider, texts []string
 func (r *Registry) EmbedProviderUsage(ctx context.Context, p Provider, texts []string) (vectors []memory.Embedding, usage Result, generationErr error) {
 	if !p.Embedding || !r.providerAvailable(p) {
 		return nil, usage, memory.ErrUnavailable
+	}
+	if p.Protocol == "gemini" {
+		for _, text := range texts {
+			v, u, err := r.EmbedMultimodal(ctx, p, EmbeddingInput{Modality: "text", Text: text})
+			usage.addUsage(u)
+			if err != nil {
+				return nil, usage, err
+			}
+			vectors = append(vectors, v)
+		}
+		return vectors, usage, nil
 	}
 	defer measureInvocation(ctx, &usage)()
 	var result struct {
@@ -783,7 +810,12 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+path, bytes.NewReader(data))
+	method := http.MethodPost
+	if p.Protocol == "gemini" && body == nil {
+		method = http.MethodGet
+		data = nil
+	}
+	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.BaseURL, "/")+path, bytes.NewReader(data))
 	if err != nil {
 		return err
 	}
@@ -793,7 +825,9 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 		key = p.apiKey
 	}
 	if key != "" {
-		if p.Protocol == "anthropic" {
+		if p.Protocol == "gemini" {
+			req.Header.Set("x-goog-api-key", key)
+		} else if p.Protocol == "anthropic" {
 			req.Header.Set("x-api-key", key)
 			if isOpenRouterURL(p.BaseURL) {
 				req.Header.Set("Authorization", "Bearer "+key)

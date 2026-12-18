@@ -464,3 +464,122 @@
   align-items: center;
   gap: var(--sp-2);
 }
+
+/* Four privacy drawers overview */
+.obs-drawers {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-4);
+  min-width: 0;
+}
+
+.obs-vault-lock {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--red);
+  border-radius: var(--r-sm);
+  background: var(--red-soft);
+  color: var(--red);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.obs-vault-lock svg {
+  flex: none;
+  margin-top: 2px;
+}
+
+.obs-drawer-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.obs-drawer-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--sp-3);
+  border: 1px solid var(--sep);
+  border-top-width: 3px;
+  border-radius: var(--r-sm);
+  background: var(--elevated);
+  min-width: 0;
+}
+
+.obs-drawer-card.pd-public {
+  border-top-color: var(--label-3);
+}
+
+.obs-drawer-card.pd-work {
+  border-top-color: var(--blue);
+}
+
+.obs-drawer-card.pd-private {
+  border-top-color: var(--orange);
+}
+
+.obs-drawer-card.pd-vault {
+  border-top-color: var(--red);
+}
+
+.obs-drawer-card p {
+  margin: 0;
+}
+
+.obs-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.obs-drawer-count {
+  margin-left: auto;
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-drawer-range {
+  font-size: var(--text-xs);
+  color: var(--label-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.obs-drawer-scale {
+  display: flex;
+  height: 8px;
+  border-radius: var(--r-pill);
+  overflow: hidden;
+}
+
+.obs-drawer-band.pd-public {
+  background: var(--label-3);
+}
+
+.obs-drawer-band.pd-work {
+  background: var(--blue);
+}
+
+.obs-drawer-band.pd-private {
+  background: var(--orange);
+}
+
+.obs-drawer-band.pd-vault {
+  background: var(--red);
+}
+
+.obs-drawer-scale-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-xs);
+  color: var(--label-3);
+}
+
+@media (max-width: 760px) {
+  .obs-drawer-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

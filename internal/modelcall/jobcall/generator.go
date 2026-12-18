@@ -76,7 +76,9 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 	if g.Calls == nil {
 		return nil, &worker.JobError{Code: "provider_not_configured"}
 	}
+	prefix := stablePrefix(purpose, modelInput)
 	result, err := g.Calls.Call(ctx, modelcall.Request{
+		StaticPrefixBytes: prefix, CachePrefixBytes: prefix,
 		OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID,
 		Function: purpose, Stage: job.Stage, Instructions: instructions,
 		Schema: g.Schema, ModeFallback: g.ModeFallback,

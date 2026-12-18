@@ -1,12 +1,14 @@
 package postgres
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
 func TestObserveRejectsInvalidOrNonOwnerReadsBeforeOpeningTransaction(t *testing.T) {
@@ -97,8 +99,22 @@ func TestObserveSelectsScopedBaselinesAndReplaysRecordedUsage(t *testing.T) {
 	if _, err := s.UsageCallReplay(ctx, scope, foreign.usage); !errors.Is(err, memory.ErrNotFound) {
 		t.Fatal(err)
 	}
+	entity := b3Entity(t, s, scope, "person", "Sample reviewer")
+	visible := b3Source(t, s, scope, "Thursday review", now)
+	hidden := b3Source(t, s, scope, "Withheld preview", now)
+	exec(`UPDATE model_usage SET plan=jsonb_build_object('groups',jsonb_build_array($3::text)),
+        memory_refs=jsonb_build_array(jsonb_build_object('kind','source','id',$4::text,'version',1),
+        jsonb_build_object('kind','source','id',$5::text,'version',1)) WHERE owner_id=$1 AND id=$2`,
+		string(scope.OwnerID), current.usage, "entity:"+string(entity), string(visible.ID), string(hidden.ID))
+	workspaceCommand(t, s, scope, workspace.Command{Type: "setMemoryPrivacyDrawer", ID: string(hidden.ID), Drawer: "vault"})
 	b, err := s.UsageCallReplay(ctx, scope, current.usage)
 	if err != nil || b.CacheXRay == nil || b.CacheXRay.Baseline == nil || b.CacheXRay.Baseline.ID != prior.call || b.Summary.DurationMS != 700 || len(b.PrivacyBlocks) != 1 || len(b.SelfNotes) != 1 || len(b.JEVDecisions) != 1 {
 		t.Fatal(b, err)
+	}
+
+	raw, err := json.Marshal(b)
+	if err != nil || b.Summary.Role != "two" || b.Summary.Model != "sample" || b.PrivacyBlocks[0].Count != 3 ||
+		!strings.Contains(string(raw), "Sample reviewer") || !strings.Contains(string(raw), "Thursday review") || strings.Contains(string(raw), "Withheld preview") {
+		t.Fatal(b.Summary, b.PrivacyBlocks, b.Nodes, err)
 	}
 }

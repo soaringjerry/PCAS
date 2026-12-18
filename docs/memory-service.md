@@ -1,6 +1,6 @@
 # PCAS Service Reference
 
-Current implementation reference. Updated 2026-12-17.
+Current implementation reference. Updated 2026-12-18.
 
 The latest migration is [`083_privacy_drawers_and_mcp_keys.sql`](../internal/postgres/migrations/083_privacy_drawers_and_mcp_keys.sql).
 
@@ -109,7 +109,10 @@ A secretary answer defaults to the previous answer in its conversation.
 Other calls use the previous matching function and stage, with preference for the same routing role.
 The picker lists up to 12 recent returned calls for that function.
 
-Offsets count bytes from zero within each input field. Line and column numbers start at one.
+Each call has one byte scale. The captured instructions start at zero, followed immediately by the model input.
+Segments, breakpoint offsets, `commonPrefixBytes`, `rawMismatchByte` and `divergence.byteOffset` use this scale.
+The divergence marker coincides with the end of the common prefix. A tool fingerprint change places the marker at zero.
+Character offsets start at zero within the target field. Line and column numbers start at one within that field.
 The raw mismatch can occur inside a character. The common prefix ends at a UTF-8 boundary.
 The difference window covers up to 12 lines on each side of the change within 4 KiB.
 Older records use heading-based sections and one aggregate usage round.
@@ -123,7 +126,9 @@ An unavailable estimate is null.
 The offline bundle uses `coyume.replay/v1`. It includes the comparison when a call record exists.
 Playback orders the request, retrieval, privacy checks, evidence selection and prompt assembly on a logical timeline.
 Chapter times use recorded execution and review durations where available. Missing durations use a five-second playback scale.
-The graph shows up to 50 nodes to limit display density. Coverage reports omitted nodes and missing evidence.
+The graph shows up to 50 nodes. Retrieval shows up to ten references, prioritizing named entities and reviewed evidence.
+Coverage reports omitted nodes and missing evidence. The review stage shows a direct path when the call skipped evidence selection.
+Assembly groups the captured bytes into system instructions, static context, conversation history and dynamic input.
 Blocked records contribute aggregate counts only. Assistant notes end in a separate lane.
 The bundle can contain the owner's query and prompt excerpts. Keep exported files private.
 
@@ -469,6 +474,9 @@ The worker checks every 30 minutes. A valid `PCAS_OWNER_ID` limits the Butler pa
 Otherwise, the worker reads the current workspace owners before each patrol and checks each owner separately.
 It considers the next 14 days of deadlines and the last 14 days of local mail.
 Only the latest imported message per account and thread can qualify. An unsynced reply can be missing.
+Gmail and email imports preserve the To and Cc headers. Older imports can supply them in the initial message envelope.
+When the account is known, Butler suppresses replies if the To addresses exclude it or it appears only in Cc.
+These messages can still produce bill alerts.
 Butler treats payment failures and low balances as bill alerts even when the message asks a question.
 For a relevant inquiry with billing or expiry signals, Butler accepts an empty draft with a valid rationale as an alert.
 The same deadline window applies. Alerts have no reply address, thread headers or draft body.
@@ -642,6 +650,8 @@ Within each category, it favors repeated statements, direct acquisition, durable
 The nine sections can use 2,800 characters including headings. Longer results fail validation and the previous handover stays available.
 Memory IDs break ties and determine reference order. The saved input records the number excluded in `omittedMemories` when selection removes candidates.
 
+Only the owner's manual identity pin supplies the situation summary. Without a pin, the summary is empty.
+The situation card can show active tasks, but only a manual focus pin supplies the role anchor's focus.
 The Secretary and Deputy place identity, standing rules, persona, handovers, deadlines and the resident directory before live information.
 The Secretary includes completed conversation turns in the prefix. It retains up to ten turns and drops four together when the next turn exceeds ten.
 This keeps recent history available and limits how often earlier turns shift. The service records omitted turns under `history_context_limit`.

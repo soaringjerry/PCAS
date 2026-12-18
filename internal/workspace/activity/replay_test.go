@@ -112,7 +112,7 @@ func TestReplaySieveLeadsToAssemblyWithoutDroppedEvidence(t *testing.T) {
 func TestReplayNodeLimitIsDeterministicAndReportsMissingEvidence(t *testing.T) {
 	in := ReplayInput{ID: "usage", Query: "action_log", References: make([]ReplayReference, 90)}
 	b := BuildReplayBundle(in)
-	if len(b.Nodes) != 50 || b.Nodes[0].Attrs["overflow"] != 41 || !b.Coverage.Partial || b.Coverage.Omitted["nodes"] != 41 || !b.Query.Redacted || b.CacheXRay != nil {
+	if len(b.Nodes) != 17 || b.Nodes[0].Attrs["overflow"] != 80 || !b.Coverage.Partial || b.Coverage.Omitted["nodes"] != 80 || !b.Query.Redacted || b.CacheXRay != nil {
 		t.Fatal(b.Coverage)
 	}
 	nodes, edges := map[string]bool{}, map[string]bool{}
@@ -134,5 +134,87 @@ func TestReplayNodeLimitIsDeterministicAndReportsMissingEvidence(t *testing.T) {
 	again, _ := json.Marshal(BuildReplayBundle(in))
 	if !bytes.Equal(a, again) || strings.Contains(string(a), "action_log") {
 		t.Fatal("unstable or storage-specific bundle")
+	}
+}
+
+func TestReplayLabelsAndEdgesFollowEvidenceThroughFiveStages(t *testing.T) {
+	c := cacheSample("abcdefghi")
+	c.RequestMeta = []byte(`{"staticCachePrefixBytes":3,"historyPrefixBytes":6}`)
+	report := BuildCacheXRay(CacheXRayInput{Current: c, Baseline: &c})
+	in := ReplayInput{Query: "评审时间？", CacheXRay: &report,
+		References: []ReplayReference{{Kind: "entity", Label: "项目组"}, {Kind: "claim", Alias: "M1", Label: "周四产品评审"}, {Kind: "source", Label: "通知邮件"}},
+		PromptJSON: []byte(`{"jev":{"candidates":[{"id":"S1","line":"S1 | today | gmail | 通知邮件"}],"open":["S1"],"keep":["M1"],"dropped":["M2"]}}`)}
+	b := BuildReplayBundle(in)
+	nodes := map[string]ReplayNode{}
+	counts := map[string]int{}
+	total := 0
+	for _, n := range b.Nodes {
+		nodes[n.ID] = n
+		counts[n.Stage]++
+		if n.Stage == "assemble" {
+			total += n.Attrs["bytes"]
+		}
+	}
+	if total != b.Assembly.TotalBytes || !reflect.DeepEqual(counts, map[string]int{"origin": 1, "expand": 3, "guard": 1, "sieve": 3, "assemble": 4}) {
+		t.Fatal(b.Nodes)
+	}
+	for id, want := range map[string]string{"origin": "评审时间？", "ref-1": "项目组", "guard": "隐私守门：通过", "M1": "M1 · 周四产品评审", "S1": "S1 · 通知邮件", "bp2": "BP2 静态底本"} {
+		if !strings.Contains(nodes[id].Label, want) {
+			t.Fatal(id, nodes[id])
+		}
+	}
+	next := map[string]string{"origin": "expand", "expand": "guard", "guard": "sieve", "sieve": "assemble"}
+	incoming := map[string]bool{}
+	for _, e := range b.Edges {
+		if next[nodes[e.From].Stage] != nodes[e.To].Stage || e.From == "M2" {
+			t.Fatal(e)
+		}
+		incoming[e.To] = true
+	}
+	for id := range nodes {
+		if id != "origin" && !incoming[id] {
+			t.Fatal("unreachable", id)
+		}
+	}
+}
+
+func TestReplayPrioritizesNamedAndRankedReferencesAndShowsSkippedReview(t *testing.T) {
+	in := ReplayInput{Query: "lookup", PromptJSON: []byte(`{"jev":{"fallback":"skipped"}}`)}
+	for i := 0; i < 25; i++ {
+		score := float64(i)
+		in.References = append(in.References, ReplayReference{Kind: "claim", Label: "record", Score: &score})
+	}
+	in.References = append(in.References, ReplayReference{Kind: "entity", Label: "Project"})
+	b := BuildReplayBundle(in)
+	if b.Nodes[1].Label != "Project" || *b.Nodes[2].Score != 24 || b.Coverage.Omitted["nodes"] != 16 || b.Stages[3].Status != "skipped" {
+		t.Fatal(b.Nodes, b.Coverage)
+	}
+	var pass int
+	for _, n := range b.Nodes {
+		if n.Stage == "sieve" && n.Label == "直通（免筛）" {
+			pass++
+		}
+	}
+	if pass != 1 {
+		t.Fatal(b.Nodes)
+	}
+}
+
+func TestReplayBlockedAliasCannotDisclosePreviewOrReachAssembly(t *testing.T) {
+	vault := ReplayReference{Kind: "claim", Alias: "M1", Privacy: "vault"}.WithPreview("secret")
+	if vault.Label != "保险箱已拦截" {
+		t.Fatal(vault)
+	}
+	vault.Label = "secret"
+	b := BuildReplayBundle(ReplayInput{Query: "secret", References: []ReplayReference{vault, {Privacy: "private", Label: "secret"}, {Origin: "system_self", Label: "secret"}},
+		PromptJSON: []byte(`{"jev":{"candidates":[{"id":"M1","line":"M1 | today | trust | secret"}],"keep":["M1"]}}`)})
+	raw, err := json.Marshal(b)
+	if err != nil || bytes.Contains(raw, []byte("secret")) || !bytes.Contains(raw, []byte("保险箱拦截 (1)")) {
+		t.Fatal(err, string(raw))
+	}
+	for _, e := range b.Edges {
+		if e.From == "M1" || strings.HasPrefix(e.From, "guard-") || strings.HasPrefix(e.From, "self-") {
+			t.Fatal(e)
+		}
 	}
 }

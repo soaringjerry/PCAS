@@ -134,8 +134,8 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 	if subject == "" {
 		subject = "(无主题邮件)"
 	}
-	from := header("From")
-	to := header("To")
+	headers := mailHeaders(header)
+	from, to := headers.From, headers.To
 
 	var sentAt time.Time
 	if rawDate := header("Date"); rawDate != "" {
@@ -238,7 +238,6 @@ func gmailRespToParsedWithAccountChecked(gm gmailMessageResp, accountEmail strin
 		convID = "gmail-thread:" + gm.ThreadID
 		episodeKey = convID
 	}
-	headers := mailHeaders(header)
 	for _, label := range gm.LabelIDs {
 		if label == "SENT" || label == "DRAFT" {
 			headers.Sent = true

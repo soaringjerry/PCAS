@@ -236,20 +236,20 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 			return pErr
 		}
 
-		// 3. Identity & global rule claims (ordered stably).
-		claimRows, qErr := tx.Query(ctx, `SELECT c.category, coalesce(c.value->>'text', c.value::text)
+		// 3. Global rule claims (ordered stably).
+		claimRows, qErr := tx.Query(ctx, `SELECT coalesce(c.value->>'text', c.value::text)
  FROM owner_memory_records r
  JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.state='active' AND cl.retired=''
-   AND c.category IN ('identity','taste','goal','rule')
+   AND c.category='rule'
  ORDER BY r.updated_at DESC, r.id LIMIT 24`, owner)
 		if qErr != nil {
 			return qErr
 		}
 		for claimRows.Next() {
-			var cat, txt string
-			if err := claimRows.Scan(&cat, &txt); err != nil {
+			var txt string
+			if err := claimRows.Scan(&txt); err != nil {
 				claimRows.Close()
 				return err
 			}
@@ -257,11 +257,7 @@ func (s *State) OwnerSituationData(ctx context.Context, scope memory.Scope, role
 			if txt == "" {
 				continue
 			}
-			if cat == "rule" {
-				raw.GlobalRules = append(raw.GlobalRules, txt)
-			} else {
-				raw.IdentityClaims = append(raw.IdentityClaims, txt)
-			}
+			raw.GlobalRules = append(raw.GlobalRules, txt)
 		}
 		if rErr := claimRows.Err(); rErr != nil {
 			claimRows.Close()

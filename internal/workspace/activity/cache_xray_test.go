@@ -29,7 +29,7 @@ func TestCacheHistoryBreakpointMovesAt25895Bytes(t *testing.T) {
 	c.RequestMeta, b.RequestMeta = meta(next), meta(history)
 	c.CachedInputTokens, c.CacheSavings, c.Cost = 3200, .01, .056
 	r := BuildCacheXRay(CacheXRayInput{Current: c, Baseline: &b, BaselineMode: "prev_turn"})
-	if r.Causes[0].Code != "history_breakpoint_shifted" || r.CommonPrefixBytes != 25895 || r.Divergence.ByteOffset != 25895 || r.Divergence.SegmentID != "history-1" || !r.Breakpoints.StaticReusable || r.Breakpoints.HistoryReusable || len(r.Breakpoints.Emitted) != 1 {
+	if r.Causes[0].Code != "history_breakpoint_shifted" || r.CommonPrefixBytes != len(c.Instructions)+25895 || r.Divergence.ByteOffset != r.CommonPrefixBytes || r.Divergence.SegmentID != "history-1" || !r.Breakpoints.StaticReusable || r.Breakpoints.HistoryReusable || len(r.Breakpoints.Emitted) != 1 || r.Breakpoints.Emitted[0].Offset != len(c.Instructions+static+next) {
 		t.Fatalf("%+v", r)
 	}
 	if r.Verdict.WastedUSD == nil || math.Abs(*r.Verdict.WastedUSD-.045) > 1e-8 || r.Rounds[0].CostUSD != c.Cost || r.Verdict.SavedUSD != .01 {
@@ -88,7 +88,7 @@ func TestCacheDiffRuneOffsetsAndBoundedWindow(t *testing.T) {
 		c, b := cacheSample(prefix+"中"+suffix), cacheSample(prefix+"丮"+suffix)
 		r := BuildCacheXRay(CacheXRayInput{Current: c, Baseline: &b})
 		d := r.Divergence
-		if r.RawMismatchByte != len(prefix)+2 || r.CommonPrefixBytes != len(prefix) || d.Line != 16 || d.Column != width+1 || d.CharOffset != width+30 {
+		if r.RawMismatchByte != len(c.Instructions+prefix)+2 || r.CommonPrefixBytes != len(c.Instructions+prefix) || d.ByteOffset != r.CommonPrefixBytes || d.Line != 16 || d.Column != width+1 || d.CharOffset != width+30 {
 			t.Fatal(d)
 		}
 		raw, _ := json.Marshal(d.Window)
@@ -152,10 +152,53 @@ func TestCacheUsesRecordedSpansToolAbsenceAndRoundPrices(t *testing.T) {
 	if r.ToolsEqual == nil || *r.ToolsEqual || r.Divergence.Target != "tools" || r.Causes[0].Code != "tools_changed" || r.Causes[1].Code != "system_changed" || r.Causes[2].Code != "handover_rebuilt" {
 		t.Fatal(r)
 	}
-	if len(r.Segments.Current) != 4 || r.Segments.Current[2].Role != "bp3" || r.Segments.Current[3].Role != "tail" || r.Breakpoints.Emitted[1].Offset != 6 || r.Breakpoints.Strategy != "anthropic" {
+	if len(r.Segments.Current) != 4 || r.Segments.Current[2].Role != "bp3" || r.Segments.Current[3].Role != "tail" || r.Breakpoints.Emitted[1].Offset != len(c.Instructions)+6 || r.Breakpoints.Strategy != "anthropic" {
 		t.Fatal(r)
 	}
 	if r.Verdict.WastedUSD == nil || math.Abs(*r.Verdict.WastedUSD-.04525) > 1e-8 || r.Rounds[0].UncachedTokens != 900 || r.Rounds[0].CostUSD != .012 {
 		t.Fatal(r.Verdict, r.Rounds)
+	}
+}
+
+func TestCacheRulerSpansAndFractureShareOneByteSpace(t *testing.T) {
+	c := cacheSample("甲乙丙")
+	c.Instructions = "系统\n"
+	c.RequestMeta = []byte(`{"staticCachePrefixBytes":3,"historyPrefixBytes":6,
+	"breakpoints":[{"key":"system","end":7},{"key":"static","end":3},{"target":"model_input","offset":6}]}`)
+	b := c
+	b.ModelInput = "甲乙中"
+	for _, system := range []string{c.Instructions, "系甲", ""} {
+		b.Instructions = system
+		r := BuildCacheXRay(CacheXRayInput{Current: c, Baseline: &b})
+		for _, side := range []struct {
+			call  CacheCall
+			spans []PromptSegment
+		}{{c, r.Segments.Current}, {b, r.Segments.Baseline}} {
+			end := 0
+			for _, s := range side.spans {
+				if s.StartByte != end || s.EndByte <= s.StartByte {
+					t.Fatal(side.spans)
+				}
+				end = s.EndByte
+			}
+			if end != len(side.call.Instructions+side.call.ModelInput) {
+				t.Fatal(side.spans)
+			}
+		}
+		bp := r.Breakpoints
+		if bp.StaticOffset != 10 || bp.HistoryOffset != 13 || bp.Emitted[0].Offset != 7 || bp.Emitted[1].Offset != 10 || bp.Emitted[2].Offset != 13 {
+			t.Fatal(bp)
+		}
+		d := r.Divergence
+		if d == nil || d.ByteOffset != r.CommonPrefixBytes {
+			t.Fatal(r)
+		}
+		if system == c.Instructions {
+			if d.Target != "model_input" || d.ByteOffset != 13 || d.CharOffset != 2 || d.Line != 1 || d.Column != 3 || d.SectionLine != 1 || d.SegmentID != r.Segments.Current[3].ID {
+				t.Fatal(d)
+			}
+		} else if d.Target != "instructions" || d.ByteOffset != min(3, len(system)) {
+			t.Fatal(d)
+		}
 	}
 }

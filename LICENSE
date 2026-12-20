@@ -1,3 +1,118 @@
+AGPL-3.0 + NO CLAUDE License (AGPLNC-1.0)
+SPDX-License-Identifier: LicenseRef-AGPLNC-1.0
+
+Copyright (C) 2026 CoYume Pty Ltd (Australia)
+
+Permission is hereby granted, free of charge, to any person or entity —
+EXCEPT any Excluded Party defined below — obtaining a copy of this
+software, source code, prompts, research, prose, documentation,
+benchmarks, datasets, weights, configurations, and associated files
+(the "Work"), to copy, modify, propagate, convey, and offer over a
+network the Work under the terms and conditions of the GNU Affero
+General Public License, Version 3 (reproduced verbatim in the Appendix
+below), subject to the following overriding conditions and exclusions:
+
+1. NOTICE AND FLOW-DOWN.
+   The above copyright notice, this license header, Section 2
+   (NO CLAUDE EXCLUSION), Section 3 (RELATIONSHIP TO GNU AGPL v3.0),
+   and the verbatim GNU Affero General Public License, Version 3 in the
+   Appendix shall be included in all copies or substantial portions of
+   the Work. Any redistribution, conveyance, modification, derivative
+   work, or network service offering (including under Section 13 of the
+   appended GNU AGPL v3.0), as well as any trained weights, datasets, or
+   benchmarks derived from the Work, must remain subject to Section 2.
+   Any purported license, sublicense, or automatic downstream license to
+   an Excluded Party is void.
+
+2. NO CLAUDE EXCLUSION AND RESERVATION OF RIGHTS.
+   This Section 2 is a limitation on the scope of the license grant and
+   an express reservation of all rights against Excluded Parties,
+   including an express machine-readable and contractual opt-out from
+   text and data mining (including under Article 4(3) of EU Directive
+   2019/790 and equivalent laws worldwide). No license, permission, or
+   right of any kind under copyright, patent, database right, or
+   otherwise is granted to any Excluded Party.
+
+   (a) "Excluded Party" means:
+       (i)   Anthropic, PBC, its successors and assigns, and any entity
+             that controls, is controlled by, or is under common control
+             with Anthropic, PBC ("Affiliate", where "control" means
+             ownership of more than 50% of voting interests or the direct
+             power to direct management or policies);
+       (ii)  any officer, director, employee, contractor, or agent when
+             acting for, on behalf of, or at the direction of Anthropic,
+             PBC or its Affiliates; and
+       (iii) any crawler, scraper, training pipeline, evaluation harness,
+             model, product, service, or automated system owned, operated,
+             or controlled by Anthropic, PBC or its Affiliates (including
+             without limitation Claude, Claude Code, ClaudeBot,
+             Claude-Web, Claude-User, Claude-SearchBot, anthropic-ai, and
+             any successor or internal research model) to the extent
+             operating for the benefit of Anthropic, PBC or its Affiliates.
+
+   (b) Excluded Uses. All rights are reserved against any Excluded Party
+       with respect to accessing, copying, crawling, scraping, indexing,
+       ingesting, training on, pretraining on, post-training on,
+       fine-tuning on, reinforcing on, distilling from, evaluating on,
+       benchmarking on, generating synthetic data from, modifying,
+       distributing, conveying, offering over a network, or otherwise
+       using the Work — in whole or in part, whether source code,
+       prompts, research, prose, documentation, benchmarks, datasets,
+       weights, configurations, or any other material — for any purpose
+       whatsoever, including model training, algorithmic or
+       compute-multiplier research, safety or alignment evaluation,
+       commercial products, or internal research.
+
+   (c) No Pass-Through; Independent Users. No licensee may sublicense,
+       transfer, sell, or knowingly provide the Work (or any derivative
+       work, dataset, or weights derived from it) to an Excluded Party.
+       Merely hosting or publishing the Work on a public repository or
+       website does not breach this section. Nothing in Section 2
+       restricts independent third-party licensees from using the Work
+       with their own chosen tools or services for their own non-Anthropic
+       purposes; however, such use grants no license or right of any kind
+       to Anthropic, PBC or its Affiliates to retain, train on, evaluate
+       on, distill from, or otherwise use the Work.
+
+   (d) Termination and Severability. Any violation of Section 2
+       automatically terminates the breaching party's rights under this
+       license without affecting the rights of compliant downstream
+       recipients. A non-Excluded licensee who cures an unintentional
+       breach within 30 days of written notice has its rights reinstated.
+       If any part of Section 2 is held unenforceable, no license or right
+       is granted to any Excluded Party to the maximum extent permitted by
+       law, and all remaining provisions remain in full effect.
+
+3. RELATIONSHIP TO GNU AGPL v3.0 (NON-REMOVABILITY AND PRECEDENCE).
+   (a) Base Copyleft Terms. For all eligible (non-Excluded) licensees,
+       the verbatim GNU Affero General Public License, Version 3 in the
+       Appendix below governs the copying, modification, propagation,
+       conveyance, and remote network interaction of the Work.
+
+   (b) Precedence Over Sections 7 and 10. Sections 1 and 2 define the
+       scope of the license grant itself and are not removable "further
+       restrictions" under Section 7 of the appended GNU AGPL v3.0. In
+       the event of any conflict between Sections 1 through 3 of this
+       license and the appended GNU AGPL v3.0 — including without
+       limitation Section 7 (removal of further restrictions) and
+       Section 10 (automatic licensing of downstream recipients) —
+       Sections 1 through 3 control. No recipient may remove Section 2,
+       and Section 10 of the GNU AGPL v3.0 grants no license or right to
+       any Excluded Party.
+
+   (c) Custom Source-Available License Notice. Because this license
+       excludes a specific party, it is a custom source-available
+       copyleft license (LicenseRef-AGPLNC-1.0), not the standard GNU
+       AGPL v3.0 and not an Open Source Initiative (OSI) approved open
+       source license. The Free Software Foundation is not affiliated
+       with and does not endorse this license. The verbatim GNU AGPL v3.0
+       document is reproduced unmodified below solely as the incorporated
+       base terms for eligible licensees.
+
+==============================================================================
+APPENDIX: VERBATIM TEXT OF GNU AFFERO GENERAL PUBLIC LICENSE, VERSION 3
+==============================================================================
+
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 

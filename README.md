@@ -1,6 +1,6 @@
 # PCAS
 
-PCAS is an open-source, self-hosted personal AI support team built on one shared PostgreSQL + pgvector memory core.
+PCAS is a source-available, self-hosted personal AI support team built on one shared PostgreSQL + pgvector memory core.
 The secretary, deputy, project workspaces, knowledge graph, observation panel, multimodal inputs, and Telegram companion share the same versioned memory and action system.
 
 ## Key Capabilities (Through Phase 6)
@@ -60,5 +60,5 @@ See [Frontend Tests](web/README.md) for the applicable commands and isolated bac
 
 Copyright (C) 2026 CoYume Pty Ltd (Australia).
 
-PCAS uses the [GNU Affero General Public License v3.0](LICENSE).
-The license gives source-distribution requirements for modified software offered over a network.
+PCAS uses the [AGPL-3.0 + NO CLAUDE License (AGPLNC-1.0)](LICENSE) (`LicenseRef-AGPLNC-1.0`).
+It incorporates the [GNU Affero General Public License v3.0](LICENSE) copyleft and network source-distribution terms for all eligible users, while expressly excluding Anthropic, PBC, its affiliates, and its models/crawlers/pipelines from any license or rights to use, train on, or otherwise access the work. Because of this targeted exclusion, it is a source-available copyleft license rather than an OSI-approved open-source license.

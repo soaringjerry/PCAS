@@ -38,7 +38,7 @@ func (s *Store) ButlerSenderOutcomes(ctx context.Context, owner memory.ID, limit
 const butlerInputs = `WITH mail AS (
  SELECT DISTINCT ON (coalesce(nullif(sc.conversation_key,''),s.id::text),sc.branch)
  s.id,sv.version,sv.title,sv.body,sc.branch,sc.conversation_key,sc.mail_headers
- FROM owner_sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+ FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
  JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=(r.owner_id,r.id,r.version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN source_contexts sc ON (sc.owner_id,sc.source_id,sc.source_version)=(r.owner_id,r.id,r.version)
@@ -51,7 +51,7 @@ const butlerInputs = `WITH mail AS (
  e.source_id,e.source_version
  FROM deadlines d JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
  JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
- JOIN owner_claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
+ JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN LATERAL (
  SELECT ev.source_id,ev.source_version FROM evidence ev JOIN owner_memory_records src
@@ -61,7 +61,6 @@ const butlerInputs = `WITH mail AS (
  ) e ON true
  WHERE d.owner_id=$1 AND d.at BETWEEN $3 AND $4 AND r.state='active' AND rv.state='active' AND cl.retired=''
  AND NOT(coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text)
- AND NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=r.owner_id AND v.id IN (r.id,e.source_id))
  AND claim_source_is_current(r.owner_id,r.id,r.version,now())
 )
 SELECT claim_id::text,claim_version,'claim',coalesce(source_id::text,''),coalesce(source_version,0),
@@ -71,7 +70,7 @@ SELECT claim_id::text,claim_version,'claim',coalesce(source_id::text,''),coalesc
 UNION ALL
 SELECT id::text,version,'source',id::text,version,'',title,body,coalesce(branch,''),coalesce(conversation_key,''),
  coalesce(nullif(mail_headers,'null'::jsonb),'{}'::jsonb),NULL FROM mail m
- WHERE ($5::uuid IS NULL OR id=$5) AND NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=$1 AND v.id=m.id) AND NOT EXISTS(
+ WHERE ($5::uuid IS NULL OR id=$5) AND NOT EXISTS(
  SELECT 1 FROM butler_actions b WHERE b.owner_id=$1 AND b.source_id=m.id)
 ORDER BY 12 ASC NULLS LAST,1`
 

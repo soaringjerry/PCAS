@@ -64,7 +64,7 @@ export interface TimelineEvent {
   link?: string
 }
 
-const actor = { user: '你', secretary: '秘书', assistant: '副手', ai: 'AI', import: '导入', system: '系统', mcp: 'MCP 工具' } as const satisfies Record<Actor | Revision['by'], string>
+const actor = { user: '你', secretary: '秘书', assistant: '副手', ai: 'AI', import: '导入', system: '系统' } as const satisfies Record<Actor | Revision['by'], string>
 
 /** Everything that happened to a thing, oldest first: its 来龙去脉. */
 export function timelineFor(state: State, thing: Thing): TimelineEvent[] {

@@ -277,11 +277,3 @@ func TestHandoverSkipsOnlyUnchangedEvidenceAndAdvancesEvents(t *testing.T) {
 		})
 	}
 }
-
-func TestFencedProjectHandoverPreservesEvidence(t *testing.T) {
-	f, s, j := fixture(map[string]any{"conclusion": []any{sentence("Draft.", itemEvidence)}, "blockers": []any{}, "nextSteps": []any{}})
-	f.output = "```json\n" + f.output + "\n```"
-	if err := s.Process(t.Context(), j); err != nil || f.written == nil || len(f.written.Conclusion) != 1 {
-		t.Fatal(err)
-	}
-}

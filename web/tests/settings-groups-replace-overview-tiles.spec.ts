@@ -138,11 +138,11 @@ test('top bar stays at four items, settings uses grouped nav with inputs inside,
   await page.keyboard.press('ArrowLeft')
   await expect(page).toHaveURL(/\/observe$/)
 
-  // Single 3-choice sub-switcher navigates cleanly between 今天时间轴 / 后台任务记录 / 自动收拾
+  // Single 3-choice sub-switcher navigates cleanly between 今天时间轴 / 全部交办 / 自动收拾
   const sub = page.getByRole('tablist', { name: '动态视角切换' })
-  await sub.getByRole('tab', { name: /后台任务记录/ }).click()
+  await sub.getByRole('tab', { name: /全部交办/ }).click()
   await expect(page).toHaveURL(/\/observe\?view=orders/)
-  await expect(page.getByText(/暂无后台任务记录|暂无匹配的后台任务记录/)).toBeVisible()
+  await expect(page.getByText(/暂无交办记录|暂无匹配的交办记录/)).toBeVisible()
 
   await sub.getByRole('tab', { name: /自动收拾/ }).click()
   await expect(page).toHaveURL(/\/observe\?view=tidy/)

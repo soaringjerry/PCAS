@@ -72,7 +72,7 @@ func TestOrganizeSendsTheBatchAndAppliesTheValidItems(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := `{"groups":[{"type":"area","name":"健康","desc":""}],"memories":[{"n":1,"text":"虚构的云杉每周二游泳。","expressedAt":"2026-03-01T00:00:00Z"},{"n":2,"text":"虚构的云杉想学陶艺。","expressedAt":null}],"refs":[{"id":"a","version":1,"kind":"claim"},{"id":"b","version":3,"kind":"claim"}],"rule":3,"timezone":"Asia/Singapore"}`
-	wantModel := `{"rule":3,"timezone":"Asia/Singapore","groups":[{"type":"area","name":"健康","desc":""}],"memories":[{"n":1,"text":"虚构的云杉每周二游泳。","expressedAt":"2026-03-01T00:00:00Z"},{"n":2,"text":"虚构的云杉想学陶艺。","expressedAt":null}]}`
+	wantModel := `{"groups":[{"type":"area","name":"健康","desc":""}],"memories":[{"n":1,"text":"虚构的云杉每周二游泳。","expressedAt":"2026-03-01T00:00:00Z"},{"n":2,"text":"虚构的云杉想学陶艺。","expressedAt":null}],"rule":3,"timezone":"Asia/Singapore"}`
 	if f.calls != 1 || string(f.record) != want || f.modelInput != wantModel || len(f.refs) != 2 {
 		t.Fatalf("calls %d, record %s, modelInput %s", f.calls, f.record, f.modelInput)
 	}

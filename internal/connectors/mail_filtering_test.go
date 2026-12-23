@@ -83,24 +83,3 @@ func TestIMAPFoldsMatrixBeforeProposalsAndStopsCursorAtFetchGap(t *testing.T) {
 		}
 	}
 }
-
-func TestMailRecipientsSurviveEMLAndGmailImport(t *testing.T) {
-	const to, cc = "Team <team@example.org>", "owner@example.org, other@example.org"
-	_, eml, err := ParseEmail([]byte("To: " + to + "\r\nCc: " + cc + "\r\n\r\nMessage"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var msg gmailMessageResp
-	if err := json.Unmarshal([]byte(`{"id":"sample","snippet":"Message","payload":{"headers":[{"name":"TO","value":"Team <team@example.org>"},{"name":"cC","value":"owner@example.org, other@example.org"}]}}`), &msg); err != nil {
-		t.Fatal(err)
-	}
-	_, gmail, _ := gmailRespToParsedWithAccount(msg, "owner@example.org")
-	if gmail.Branch != "owner@example.org" {
-		t.Fatal(gmail.Branch)
-	}
-	for _, rec := range []Record{eml, gmail} {
-		if rec.Mail == nil || rec.Mail.To != to || rec.Mail.Cc != cc {
-			t.Fatal(rec.Mail)
-		}
-	}
-}

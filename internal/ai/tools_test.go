@@ -743,7 +743,7 @@ func TestToolLoopUsesSuppliedNotices(t *testing.T) {
 		{"search", directives.DuplicateNotice},
 		{"large", payload + directives.NearLimitNotice},
 	} {
-		got, _ := rt.executeBatch(t.Context(), round, "", []ToolCall{{Name: tc.tool}})
+		got := rt.executeBatch(t.Context(), round, "", []ToolCall{{Name: tc.tool}})
 		if len(got) != 1 || got[0] != tc.want {
 			t.Errorf("incorrect tool response for round %d", round)
 		}

@@ -91,11 +91,7 @@ func cacheRequests(t *testing.T, p Provider, system, prompt string, mode Generat
 		if err := json.Unmarshal(raw, &body); err != nil {
 			t.Fatal(err)
 		}
-		cap := 3
-		if mode.StaticPrefixBytes > 0 {
-			cap = 4
-		}
-		if n := bytes.Count(raw, []byte(`"cache_control":`)); n > cap {
+		if n := bytes.Count(raw, []byte(`"cache_control":`)); n > 3 {
 			t.Fatalf("request %d has %d cache breakpoints", len(requests)+1, n)
 		}
 		reply := replies[len(requests)]
@@ -204,11 +200,7 @@ func TestToolCacheBreakpointFollowsLastResultAcrossRounds(t *testing.T) {
 					messages = messages[1:]
 				}
 				user := messages[0].(map[string]any)["content"]
-				wantSystem := any([]any{cached("short")})
-				if p.Model == "google/gemini-pro" {
-					wantSystem = "short"
-				}
-				if !reflect.DeepEqual(system, wantSystem) || !reflect.DeepEqual(user, []any{cached(prefix), map[string]any{"type": "text", "text": "tail"}}) {
+				if !reflect.DeepEqual(system, []any{cached("short")}) || !reflect.DeepEqual(user, []any{cached(prefix), map[string]any{"type": "text", "text": "tail"}}) {
 					t.Fatalf("round %d: lost system or user prefix breakpoint", round)
 				}
 				var results []any
@@ -234,7 +226,7 @@ func TestToolCacheBreakpointFollowsLastResultAcrossRounds(t *testing.T) {
 						if last {
 							want["cache_control"] = ephemeral
 						}
-					} else if last && p.Model != "google/gemini-pro" {
+					} else if last {
 						want["content"] = []any{cached(text)}
 					}
 					if !reflect.DeepEqual(raw, want) {
@@ -249,9 +241,6 @@ func TestToolCacheBreakpointFollowsLastResultAcrossRounds(t *testing.T) {
 			mode.CachePrefixBytes = 0
 			small := cacheRequests(t, p, "short", strings.Repeat("p", 1024-5-4*len("result-1a")), mode, replies...)
 			for i, want := range []int{0, 0, 1} {
-				if p.Model == "google/gemini-pro" {
-					want = 1
-				}
 				raw, _ := json.Marshal(small[i])
 				if n := bytes.Count(raw, []byte(`"cache_control":`)); n != want {
 					t.Errorf("request %d: got %d breakpoints at cumulative size threshold", i+1, n)

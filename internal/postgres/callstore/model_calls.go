@@ -482,7 +482,7 @@ func (a Journal) saveBackgroundTx(persist context.Context, tx pgx.Tx, request mo
 	if errDetail == "" {
 		errDetail = saved.CallErrorCode
 	}
-	return savePayloadOutcomeTx(persist, tx, request.OwnerID, saved.InvocationID, saved.Output, errDetail, saved.Searches, saved.RoundUsages, saved.RoundTranscripts, saved.ToolTraces)
+	return savePayloadOutcomeTx(persist, tx, request.OwnerID, saved.InvocationID, saved.Output, errDetail, saved.Searches, saved.ToolTraces...)
 }
 
 func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *modelcall.PaidResult) error {
@@ -498,11 +498,6 @@ func (a Journal) Record(ctx context.Context, request modelcall.Request, saved *m
 	} else {
 		usage.Purpose = request.Function
 		usage.JobID = string(request.ExecutionID)
-	}
-	// Migration 081 groups review costs under selfcheck. Preserve the
-	// distinct auditor_check stage and original usage in model_calls.
-	if request.IsAuditorCheck() && usage.Purpose == "auditor_check" {
-		usage.Purpose = "selfcheck"
 	}
 	usage.OwnerID = request.OwnerID
 	if usage.ID == "" {

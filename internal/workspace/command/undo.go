@@ -36,7 +36,6 @@ type Action struct {
 // UndoUnit is the storage of one undo, in the transaction of the command.
 // Each method reads or writes; none decides.
 type UndoUnit interface {
-	UndoMCPMemory(context.Context, Change) error
 	// TopicProject and Comparison undo the actions that their owners keep;
 	// handled is false for another action.
 	TopicProject(ctx context.Context, id string) (handled bool, err error)
@@ -131,8 +130,6 @@ func Undo(ctx context.Context, u UndoUnit, id string, now time.Time) error {
 // undoable checks that one change can be reversed.
 func undoable(ctx context.Context, u UndoUnit, c Change) error {
 	switch {
-	case c.Table == "mcp_memory":
-		return nil
 	case c.Table == "deadline_completion":
 		return u.CheckDeadlineCompletion(ctx, c)
 	case c.Table == "source_attachments":
@@ -186,8 +183,6 @@ func restore(ctx context.Context, u UndoUnit, action Action, c Change, stamp str
 	switch {
 	case c.Table == "deadline_completion":
 		return u.RestoreDeadlineCompletion(ctx, c)
-	case c.Table == "mcp_memory":
-		return u.UndoMCPMemory(ctx, c)
 	case c.Table == "source_attachments":
 		var ref memory.Ref
 		if err := json.Unmarshal(c.Before, &ref); err != nil {

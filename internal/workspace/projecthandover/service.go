@@ -62,8 +62,7 @@ func Empty(project string) workspace.ProjectHandover {
 func Parse(text string, input Input) (out workspace.ProjectHandover, invalid, overflow int, valid bool) {
 	out = Empty(input.Project.ID)
 	var raw map[string]json.RawMessage
-	clean, ok := prompts.StripJSONFence(text)
-	if !ok || json.Unmarshal([]byte(clean), &raw) != nil {
+	if json.Unmarshal([]byte(text), &raw) != nil {
 		return out, 0, 0, false
 	}
 	allowed := map[workspace.ProjectEvidence]bool{}

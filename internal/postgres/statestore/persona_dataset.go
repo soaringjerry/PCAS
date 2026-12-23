@@ -6,9 +6,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
-	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
@@ -19,7 +17,6 @@ const PersonaSampleLimit = 3200
 // PersonaQuery narrows the same current-record query for previews and tools.
 // A nil IDs slice means a dataset scan. A non-nil empty slice matches nothing.
 type PersonaQuery struct {
-	DB        *kernel.DB
 	IDs       []string
 	AgentID   string
 	Agent     *workspace.Agent
@@ -154,12 +151,8 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 		}
 		return rows.Err()
 	}
-	visible := "true"
-	if q.AgentID != "" && !memoryread.CanReadVault(q.AgentID, q.DB) {
-		visible = memoryread.OutsideVaultSQL("$1", "r.id") + " AND " + memoryread.OutsideVaultSQL("$1", "r.sid")
-	}
 	rows, err := tx.Query(ctx, selection+`
- SELECT `+visible+`,r.id::text,r.version,r.kind,r.connector,r.ts,r.total,
+ SELECT r.id::text,r.version,r.kind,r.connector,r.ts,r.total,
  coalesce(c.category,''),coalesce(c.nature,''),coalesce(c.acquisition,''),coalesce(a.pinned,false),
  left(coalesce(v.title,''),200),left(coalesce(c.value->>'text',c.value #>> '{}',v.body,''),1600),
  coalesce(v.media_type,''),coalesce(sc.role,''),coalesce(sc.branch,''),coalesce(sc.conversation_key,''),
@@ -192,15 +185,10 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 		var r persona.ObservationRecord
 		var total int
 		var acquisition string
-		var allowed bool
-		if err = rows.Scan(&allowed, &r.Ref.ID, &r.Ref.Version, &r.Ref.Kind, &r.Connector, &r.At, &total, &r.Category, &r.Nature, &acquisition, &r.Pinned, &r.Title, &r.Text, &r.Modality, &r.SpeakerRole, &r.AuthorOrPeer, &r.ConversationID, &r.SubKind, &r.EmbeddingModel, &r.Vector, &r.Entities); err != nil {
+		if err = rows.Scan(&r.Ref.ID, &r.Ref.Version, &r.Ref.Kind, &r.Connector, &r.At, &total, &r.Category, &r.Nature, &acquisition, &r.Pinned, &r.Title, &r.Text, &r.Modality, &r.SpeakerRole, &r.AuthorOrPeer, &r.ConversationID, &r.SubKind, &r.EmbeddingModel, &r.Vector, &r.Entities); err != nil {
 			return err
 		}
 		ds.Omitted = max(0, total-q.Limit)
-		if !allowed {
-			modelcall.CountFiltered(ctx, 1)
-			continue
-		}
 		persona.ClassifyObservation(&r, acquisition)
 		ds.Records = append(ds.Records, r)
 	}

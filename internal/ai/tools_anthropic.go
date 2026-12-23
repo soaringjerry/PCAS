@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 func anthropicToolDefs(defs []ToolDef) []any {
@@ -26,10 +25,10 @@ func anthropicToolDefs(defs []ToolDef) []any {
 
 func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
-	sysField, userField, _ := p.cacheContents(system, prompt, rt.defs, cache, nil)
+	sysField := cacheableSystemContent(system, rt.defs)
 	var breakpoint toolCacheBreakpoint
 	messages := []any{
-		map[string]any{"role": "user", "content": userField},
+		map[string]any{"role": "user", "content": anthropicUserContent(prompt, cache.CachePrefixBytes, nil)},
 	}
 	var total Result
 	tools := anthropicToolDefs(rt.defs)
@@ -37,7 +36,6 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 	synthesisRetry := false
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
-		roundStart := time.Now()
 		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":      p.Model,
@@ -59,7 +57,10 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		}
 		cached := max(0, resp.Usage.CacheReadInput)
 		cacheWrite := max(0, resp.Usage.CacheCreationInput)
-		total.recordRound(p, round, Result{InputTokens: max(0, resp.Usage.Input) + cached + cacheWrite, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, OutputTokens: max(0, resp.Usage.Output)}, body, breakpoint.previous != nil)
+		total.InputTokens += max(0, resp.Usage.Input) + cached + cacheWrite
+		total.CachedInputTokens += cached
+		total.CacheWriteTokens += cacheWrite
+		total.OutputTokens += max(0, resp.Usage.Output)
 
 		var textParts []string
 		var assistantBlocks []any
@@ -110,17 +111,14 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 			}
 		}
 		finishReason := strings.TrimSpace(resp.StopReason)
-		assistantText := strings.Join(textParts, "")
-		entry := rt.captureRound(&total, roundStart, synthesisRetry, finishReason, assistantText)
-		if strings.TrimSpace(assistantText) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
+		if strings.TrimSpace(strings.Join(textParts, "")) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
 			synthesisRetry = true
 			lastRound = round + 1
 			p.MaxOutput = synthesisLimit(p.MaxOutput)
 			continue
 		}
 		if len(batch) > 0 && offerTools {
-			outputs, traces := rt.executeBatch(ctx, round, assistantText, batch)
-			rt.captureBatch(entry, batch, outputs, traces)
+			outputs := rt.executeBatch(ctx, round, strings.Join(textParts, ""), batch)
 			toolResults := make([]map[string]any, 0, len(batch))
 			for idx := range batch {
 				toolResults = append(toolResults, map[string]any{
@@ -136,7 +134,7 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 			}
 			continue
 		}
-		total.Text = assistantText
+		total.Text = strings.Join(textParts, "")
 		total.Searches = rt.searches
 		total.ToolTraces = rt.traces
 		if strings.TrimSpace(total.Text) == "" {

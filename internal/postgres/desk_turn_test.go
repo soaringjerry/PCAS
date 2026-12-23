@@ -578,11 +578,6 @@ func TestSecretaryReplayUsesCurrentStateAndScrubbedTurn(t *testing.T) {
 	ctx := context.Background()
 	var calls atomic.Int32
 	secretaryModel(t, s, func(w http.ResponseWriter, r *http.Request) {
-		body, _ := io.ReadAll(r.Body)
-		if strings.Contains(string(body), "cold, objective fact-checker") {
-			secretaryModelReply(w, `{"pass":true,"severity":"none","issue":"","correction":""}`)
-			return
-		}
 		calls.Add(1)
 		secretaryModelReply(w, `{"reply":"私密暗号是蓝色灯塔。","used":["M1"],"actions":[{"op":"create_task","title":"核对蓝色灯塔"}],"ask":{"question":"要核对蓝色灯塔吗？","options":["要"]}}`)
 	})

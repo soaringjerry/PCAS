@@ -77,16 +77,14 @@ type Recall func(ctx context.Context, scope memory.Scope, in memory.RecallReques
 
 // Conducted is what a turn gives back to the owner.
 type Conducted struct {
-	AuditPending bool
-	Audit        *AuditSnapshot
-	Agent        string
-	Reply        string
-	Bubbles      []string
-	TeamSummary  string
-	TeamSteps    []workspace.TeamStep
-	Receipts     []workspace.DeskReceipt
-	Ask          *workspace.DeskAsk
-	Cards        []workspace.DeskCard
+	Agent       string
+	Reply       string
+	Bubbles     []string
+	TeamSummary string
+	TeamSteps   []workspace.TeamStep
+	Receipts    []workspace.DeskReceipt
+	Ask         *workspace.DeskAsk
+	Cards       []workspace.DeskCard
 	// Finished is false when the turn fell back to keeping the sentence.
 	Finished bool
 }
@@ -119,13 +117,6 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 				return out, err
 			}
 			failure, stage = asked.Failure, asked.Stage
-		}
-	}
-	var auditTier AuditTier
-	if failure == nil {
-		auditTier = ClassifyAuditTier(state, asked.Answer, asked.AddedMemory)
-		if auditor, ok := m.(auditChecker); ok && auditTier == AuditTierSync && NeedsCheck(asked.Answer) {
-			auditRiskyActions(ctx, auditor, state, &asked)
 		}
 	}
 	if err := s.BeginWrite(ctx); err != nil {
@@ -189,9 +180,5 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 		out.TeamSummary, out.TeamSteps = teamtools.BuildTeamSummary(state.ToolTraces)
 	}
 	out.Receipts = append(out.Receipts, applied.Receipts...)
-	if auditTier == AuditTierAsync {
-		out.Audit = newAuditSnapshot(state, asked.Answer)
-		out.AuditPending = out.Audit != nil
-	}
 	return out, nil
 }

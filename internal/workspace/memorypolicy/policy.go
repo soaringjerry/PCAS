@@ -54,7 +54,6 @@ type TrustPolicy struct {
 // SensitivityPolicy governs rule-based privacy boundaries across groups,
 // source connectors, and model trust circles.
 type SensitivityPolicy struct {
-	DrawerThresholds           DrawerThresholds  `json:"drawerThresholds,omitempty"`
 	SensitiveGroups            []string          `json:"sensitiveGroups"`
 	SensitiveConnectors        []string          `json:"sensitiveConnectors"`
 	AllowTrustedCloudSensitive bool              `json:"allowTrustedCloudSensitive"`
@@ -129,8 +128,6 @@ type ConnectorOption struct {
 
 // SnapshotResponse bundles the owner's active memory policy with live bank stats.
 type SnapshotResponse struct {
-	DrawerCounts     map[string]int    `json:"drawerCounts"`
-	DrawerThresholds DrawerThresholds  `json:"drawerThresholds"`
 	Policy           Policy            `json:"policy"`
 	Heat             HeatBucket        `json:"heat"`
 	Layers           LayerCounts       `json:"layers"`
@@ -160,7 +157,6 @@ func DefaultPolicy() Policy {
 			NoiseCleanupLevel: "standard",
 		},
 		Sensitivity: SensitivityPolicy{
-			DrawerThresholds:           DefaultDrawerThresholds(),
 			SensitiveGroups:            []string{},
 			SensitiveConnectors:        []string{},
 			AllowTrustedCloudSensitive: false,
@@ -210,9 +206,6 @@ func Normalize(in Policy) Policy {
 		out.Trust.NoiseCleanupLevel = def.Trust.NoiseCleanupLevel
 	}
 
-	if !out.Sensitivity.DrawerThresholds.valid() {
-		out.Sensitivity.DrawerThresholds = DefaultDrawerThresholds()
-	}
 	if out.Sensitivity.SensitiveGroups == nil {
 		out.Sensitivity.SensitiveGroups = []string{}
 	}
@@ -227,9 +220,6 @@ func Normalize(in Policy) Policy {
 
 // Validate checks bounds and sanitizes an incoming memory policy update.
 func Validate(in UpdateInput) (Policy, error) {
-	if t := in.Sensitivity.DrawerThresholds; t != (DrawerThresholds{}) && !t.valid() {
-		return Policy{}, memory.ErrInvalid
-	}
 	p := Normalize(Policy{
 		Decay:       in.Decay,
 		Trust:       in.Trust,

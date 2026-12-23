@@ -264,25 +264,6 @@ An explicit owner retry can authorize another bounded allowance.
 Record the owner's request and link the new chain to the paused invocation. Keep historical counters and the original root.
 Automatic scheduling cannot supply this authorization.
 
-### Cache boundaries and vector retrieval
-
-The secretary measures section boundaries in bytes after masking identifiers.
-The static boundary precedes conversation history. The history boundary includes each retained turn and its visible receipts.
-Anthropic can cache the system, static context, retained history and latest tool result.
-OpenRouter Gemini uses one static marker. Official OpenAI requests use implicit caching and an owner-scoped routing key.
-The call journal stores effective tool hashes, section ranges, cache markers and per-round usage in request metadata version 2.
-A marker records a request. Only provider usage confirms a cache hit.
-
-The general worker prefers up to eight jobs from one stage family within a priority band.
-Card rotation and higher priorities take precedence. The index lane runs independently.
-Both handover parsers accept an outer Markdown JSON fence. Global handovers can contain up to 3,600 characters.
-Interactive context reads use the stored stale flag and rule version. Status reads also verify time-dependent membership.
-
-Migration 082 adds a half-precision expression index for 1,536 dimensions and a shadow store for 3,072 dimensions.
-Recall shares up to 120 nearest vectors across record ranking, source matching and excerpt selection.
-Other dimensions use exact distance. Owner, model and record access checks still apply.
-The [service reference](memory-service.md#embedding-backfill) describes batch submission, cutover and rollback.
-
 ## 6 Prompt Registry and Input Evidence
 
 Store production instructions and templates in `internal/prompts` using `go:embed`.

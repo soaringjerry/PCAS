@@ -3,10 +3,6 @@ import { Link, useNavigate } from 'react-router'
 import { Check, ChevronRight, MapPin, Sparkles } from 'lucide-react'
 import { NowSheet } from '../components/NowPanel'
 import { SelfHomeStrip } from '../components/SelfHomeStrip'
-import { RoleBadge } from '../components/RoleBadge'
-import type { SelfStateCard } from '../domain/self'
-import { selfPath } from '../store/self'
-import { useRead } from '../store/studio'
 import { Secretary } from '../components/Secretary'
 import { TeamActivity } from '../components/TeamActivity'
 import { TimezoneHint } from '../components/TimezoneHint'
@@ -109,7 +105,12 @@ function ProactiveLine() {
 
 function HallGreeting({ onOpenNow }: { onOpenNow: () => void }) {
   const timezone = useStore().state.settings.timezone ?? 'UTC'
+  const { situation, openSituation, refreshSituation } = useShell()
   const [now, setNow] = useState(() => Date.now())
+
+  useEffect(() => {
+    void refreshSituation()
+  }, [refreshSituation])
 
   useEffect(() => {
     const t = window.setInterval(() => setNow(Date.now()), 60_000)
@@ -118,6 +119,10 @@ function HallGreeting({ onOpenNow }: { onOpenNow: () => void }) {
 
   const greeting = greetingOf(now, timezone)
   const date = new Date(now).toLocaleDateString('zh-CN', { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'long' })
+  const whereText = situation?.where.summary?.trim()
+  const whatText = situation?.what.summary?.trim()
+  const pillParts = [whereText, whatText].filter(Boolean)
+
   return (
     <header className="hall-greeting">
       <h1 className="hall-greeting-title">
@@ -125,7 +130,19 @@ function HallGreeting({ onOpenNow }: { onOpenNow: () => void }) {
         <span className="hall-greeting-date"> · {date}</span>
       </h1>
       <div className="hall-greeting-pills">
-        <button type="button" className="hall-handover" onClick={onOpenNow} title="查看全局交接说明与全部期限">
+        {situation && (
+          <button
+            type="button"
+            className={`hall-sit-pill${situation.where.pinned || situation.what.pinned ? ' pinned' : ''}`}
+            onClick={openSituation}
+            title="查看或固定此刻地点与专注事项"
+          >
+            <MapPin size={13} aria-hidden="true" />
+            <span className="hall-sit-pill-text">{pillParts.length > 0 ? pillParts.join(' · ') : '此刻现场'}</span>
+            <ChevronRight size={13} aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" className="hall-sit-pill" onClick={onOpenNow} title="查看全局交接说明与全部期限">
           <span>交接与日程</span>
           <ChevronRight size={13} aria-hidden="true" />
         </button>
@@ -139,6 +156,12 @@ const LAUNCH_PROMPTS = [
   { label: '把最要紧的事拆成步骤', fill: '帮我把今天最要紧的事拆成能立刻动手的 3 个具体步骤' },
 ] as const
 
+/**
+ * Daily Launchpad Hero ("今天要干啥 + 准备怎么干"):
+ * 1) Most important lead + top actionable daily focus strip with 1-click done & "拆步骤"
+ * 2) Single-line proactive suggestion (max 1)
+ * 3) Front-door Secretary composer with speaker identity
+ */
 function Desk({
   compact,
   full,
@@ -161,28 +184,19 @@ function Desk({
 
   useLayoutEffect(() => registerSlash(() => prefill('desk', draft('desk'))), [draft, prefill, registerSlash])
 
-  const speaker = companionBadge(roster)
-  const path = selfPath + '/state'
-  const [card] = useRead(path, 0, () => api<SelfStateCard>(path))
-  const mood = card.phase === 'ready' ? [card.value?.mood?.trim(), card.value?.recentSpark?.trim()].filter(Boolean).join(' · ') : ''
   const lead = leadOf(full)
   const focus = useMemo(() => dailyFocusItems(full, state, inProgressTasks, lead?.title, 3), [full, inProgressTasks, lead?.title, state])
 
   return (
     <section className="hall-hero" aria-label="今日开工台">
       <div className="hall-desk">
-        <header className="sec-speaker-row hall-worldline">
-          {speaker ? <RoleBadge role={speaker} showTitle /> : <strong>大厅</strong>}
-          {mood && <span className="hall-mood"><Sparkles size={14} aria-hidden />{mood}</span>}
-        </header>
-        <SelfHomeStrip />
-        <ProactiveLine />
         <div className="hall-launchpad-top">
           {lead ? (
             <section className={`hall-lead ${lead.kind}`} aria-label="最要紧">
               <div className="hall-lead-head">
                 <span className="h-day">
                   <span className="hall-lead-pill">最要紧</span>
+                  <span>先搞定这件</span>
                 </span>
                 <button
                   type="button"
@@ -211,7 +225,8 @@ function Desk({
             </section>
           ) : (
             <section className="hall-lead quiet" aria-label="最要紧">
-              <p className="h-title">想先聊点什么？</p>
+              <span className="h-day">今天节奏很从容</span>
+              <p className="h-title">没有赶时间的事，可以专心推进手头项目。</p>
             </section>
           )}
 
@@ -263,6 +278,11 @@ function Desk({
           )}
         </div>
 
+        <ProactiveLine />
+        <SelfHomeStrip />
+
+        <Secretary variant={compact ? 'latest' : undefined} speaker={companionBadge(roster)} />
+
         <div className="hall-starters" role="group" aria-label="快捷开场">
           <span className="hall-starters-hint">
             <Sparkles size={12} aria-hidden="true" />
@@ -284,13 +304,12 @@ function Desk({
             </span>
           )}
         </div>
-        <Secretary variant={compact ? 'latest' : undefined} speaker={speaker} />
       </div>
     </section>
   )
 }
 
-const STACKED = '(max-width: 959px)'
+const STACKED = '(max-width: 1040px)'
 
 function useStacked(): boolean {
   const [stacked, setStacked] = useState(() => window.matchMedia(STACKED).matches)
@@ -320,21 +339,21 @@ export function HallPage() {
     <div className="hall">
       <TimezoneHint />
       <HallGreeting onOpenNow={() => setNowOpen(true)} />
+      <Desk compact={stacked} full={full} inProgressTasks={openInProgress} />
+      {inProgress.phase === 'failed' && (
+        <p className="hall-problem" role="alert">
+          待办推荐没读出来：{inProgress.problem}
+          <button type="button" className="link-btn" onClick={inProgress.retry}>重试</button>
+        </p>
+      )}
+      <TeamActivity />
       <div className="hall-below">
         <div className="hall-left">
-          <Desk compact={stacked} full={full} inProgressTasks={openInProgress} />
-          {inProgress.phase === 'failed' && (
-            <p className="hall-problem" role="alert">
-              待办推荐没读出来：{inProgress.problem}
-              <button type="button" className="link-btn" onClick={inProgress.retry}>重试</button>
-            </p>
-          )}
+          <TodayWall compact={stacked} schedule={schedule} full={full} onOpenNow={() => setNowOpen(true)} />
         </div>
         <div className="hall-right">
-          <TodayWall compact={stacked} schedule={schedule} full={full} onOpenNow={() => setNowOpen(true)} />
           <WorkPoolWall />
           <ProjectWall />
-          <TeamActivity />
         </div>
       </div>
       {nowOpen && (

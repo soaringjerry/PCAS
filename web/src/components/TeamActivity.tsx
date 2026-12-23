@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, ChevronDown, ChevronRight, Loader2, RotateCcw } from 'lucide-react'
 import { backgroundFeed, decisionQueue, latestUndoable, type FeedItem } from '../domain/hall'
-import { workspaceLabel, type DeliveryOrder, type OrdersResponse } from '../domain/team'
+import type { DeliveryOrder, OrdersResponse } from '../domain/team'
 import { formatAgo } from '../domain/time'
 import { api } from '../store/api'
 import { useStore } from '../store/context'
@@ -20,7 +20,7 @@ function readSeen(): number {
   }
 }
 
-const STEP_LABELS = ['排队', '准备', '处理', '完成'] as const
+const STEP_LABELS = ['接单', '准备', '处理', '完成'] as const
 
 function FeedGroup({ item, when, dot }: { item: FeedItem; when: ReactNode; dot: ReactNode }) {
   const { undo } = useStore()
@@ -137,6 +137,11 @@ function progressSummary(ord: DeliveryOrder): string {
   return `进行中 ${stepNum}/${total}`
 }
 
+/**
+ * Unified Home "团队动态" strip: replaces DecisionStrip, OrderTrackerStrip, and
+ * AwayLine with one calm, SF-Express-inspired in-flight + needs-you + away block.
+ * Never repeats Secretary conversation turns; exposes zero cost/cache metrics.
+ */
 export function TeamActivity() {
   const { state, undo } = useStore()
   const toast = useToast()
@@ -254,7 +259,7 @@ export function TeamActivity() {
                   </div>
                   <div className="hall-inflight-progress" aria-label="推进进度">
                     {(ord.stepper.length > 0 ? ord.stepper : STEP_LABELS.map((l, i) => ({ key: String(i), label: l, state: i === 0 ? 'active' : 'pending' }))).map((st, idx) => (
-                      <span key={st.key} className={`hall-inflight-seg ${st.state}`} title={STEP_LABELS[idx] ?? workspaceLabel(st.label)} />
+                      <span key={st.key} className={`hall-inflight-seg ${st.state}`} title={STEP_LABELS[idx] ?? st.label} />
                     ))}
                   </div>
                   <div className="hall-inflight-meta">

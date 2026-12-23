@@ -83,7 +83,6 @@ test.beforeEach(async ({ page }) => {
 })
 
 test('inputs shows clean channel status cards and opens single-purpose drawers for Gmail, calendar, sensors and connectors', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.goto('/inputs')
   await singleMainLandmark(page)
 
@@ -202,7 +201,7 @@ test('Butler patrol and approvals use the latest reviewed revision and do not re
   })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.goto('/inputs')
-  const channel = page.getByRole('article').filter({ hasText: 'Gmail' })
+  const channel = page.getByRole('article').filter({ hasText: 'Butler 邮件巡检与发信审批' })
   await expect(channel).toContainText('4 项待审批')
   await channel.getByRole('button', { name: '立即巡检' }).click()
   await expect.poll(() => patrols).toBe(1)
@@ -361,23 +360,4 @@ test('X settings default to manual cost-saving mode and let the owner configure 
   await page.getByRole('option', { name: '每 6 小时', exact: true }).click()
   await expect(dialog).toContainText('每 6 小时 增量同步')
   expect(patches).toEqual([{ autoSync: true }, { syncIntervalMinutes: 360 }])
-})
-
-test('production Inputs limits channels and ignores a direct sensor link', async ({ page }) => {
-  const paths: string[] = []
-  page.on('request', (request) => paths.push(new URL(request.url()).pathname))
-  await page.setViewportSize({ width: 390, height: 844 })
-  await page.goto('/inputs?panel=sensors')
-  const grid = page.getByRole('region', { name: '主要接入通道' })
-  await expect(grid.getByRole('heading', { name: 'Gmail' })).toBeVisible()
-  if (await page.locator('script[src*="@vite/client"]').count()) {
-    await expect(page.getByRole('dialog')).toBeVisible()
-    return
-  }
-  await expect(grid.getByRole('heading')).toHaveText(['Gmail', 'X (Twitter)', '日历与日程', '文件与聊天导入'])
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '添加连接器' })).toHaveCount(0)
-  expect(paths).not.toContain('/v1/places/geofences')
-  expect(paths).not.toContain('/v1/signals')
-  await noSidewaysScroll(page)
 })

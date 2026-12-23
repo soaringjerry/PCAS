@@ -47,8 +47,8 @@ func CopyArtifactFieldsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, so
 	return err
 }
 
-func SanitizeItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, item workspace.Item, db ...*kernel.DB) (workspace.Item, []memory.Ref, error) {
-	results, err := SanitizeItemsBatchTx(ctx, tx, scope, principal, []workspace.Item{item}, db...)
+func SanitizeItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, item workspace.Item) (workspace.Item, []memory.Ref, error) {
+	results, err := SanitizeItemsBatchTx(ctx, tx, scope, principal, []workspace.Item{item})
 	if err != nil {
 		return item, nil, err
 	}
@@ -56,7 +56,6 @@ func SanitizeItemTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principa
 }
 
 type SanitizedItem struct {
-	Withheld     bool
 	Item         workspace.Item
 	Dependencies []memory.Ref
 	repeated     []memory.Ref
@@ -78,41 +77,9 @@ type adoption struct {
 	refs            []memory.Ref
 }
 
-// ItemProvenance collects direct evidence outside adopted artifacts.
-func ItemProvenance(clean workspace.Item) []memory.Ref {
-	var provenance []memory.Ref
-	addSource := func(id string) {
-		if id != "" {
-			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.SourceKind})
-		}
-	}
-	if clean.Creation != nil {
-		for _, id := range clean.Creation.MemoryIDs {
-			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.ClaimKind})
-		}
-		if clean.Creation.Source != nil {
-			addSource(clean.Creation.Source.SourceID)
-		}
-	}
-	for _, source := range clean.Sources {
-		addSource(source.SourceID)
-	}
-	for _, revisions := range [][]workspace.Revision{clean.History, clean.Evolution} {
-		for _, revision := range revisions {
-			addSource(revision.SourceID)
-		}
-	}
-	for _, condition := range clean.Conditions {
-		if condition.MetBy != nil {
-			addSource(condition.MetBy.SourceID)
-		}
-	}
-	return provenance
-}
-
 // SanitizeItemsBatchTx returns one result per input in the same order. Both
 // item exclusions and project scopes belong to the destination of each copy.
-func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, items []workspace.Item, db ...*kernel.DB) ([]SanitizedItem, error) {
+func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, items []workspace.Item) ([]SanitizedItem, error) {
 	results := make([]SanitizedItem, len(items))
 	if len(items) == 0 {
 		return results, nil
@@ -192,49 +159,19 @@ func SanitizeItemsBatchTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	}
 	defer rows.Close()
 	adoptions := map[string][]adoption{}
-	var sets [][]memory.Ref
 	for rows.Next() {
 		var thing string
 		var a adoption
 		if err := rows.Scan(&thing, &a.kind, &a.id, &a.runID, &a.allowed, &a.refs); err != nil {
 			return nil, err
 		}
-		if a.allowed {
-			sets = append(sets, a.refs)
-		}
 		adoptions[thing] = append(adoptions[thing], a)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, item := range items {
-		sets = append(sets, ItemProvenance(item))
-	}
-	var vault map[memory.ID]bool
-	if !memoryread.CanReadVault(principal, db...) {
-		vault, err = memoryread.VaultRefsTx(ctx, tx, nil, scope.OwnerID, principal, sets...)
-		if err != nil {
-			return nil, err
-		}
-	}
-	for _, group := range adoptions {
-		for i, a := range group {
-			if a.allowed && len(memoryread.FilterVaultRefs(ctx, a.refs, vault)) != len(a.refs) {
-				group[i].allowed = false
-			}
-		}
-	}
 	for i, item := range items {
 		id := strings.ToLower(item.ID)
-		if len(vault) > 0 {
-			refs := ItemProvenance(item)
-			if len(memoryread.FilterVaultRefs(ctx, refs, vault)) != len(refs) {
-				// A title, note or progress field can itself quote the source.
-				results[i].Withheld = true
-				results[i].Item = workspace.Item{ID: item.ID, Kind: item.Kind, ProjectID: item.ProjectID, Status: item.Status, Version: item.Version, Title: workspace.ReauthorizeTitle}
-				continue
-			}
-		}
 		result := sanitize(item, maps.Clone(owned[id]), adoptions[id])
 		clean := result.Item
 		if item.Kind == "task" && len(result.Dependencies) > 0 &&
@@ -307,16 +244,6 @@ func TeamSourceVisibleSQL(ownerID, sourceID, principalID, thingID string) string
  OR EXISTS (SELECT 1 FROM context_exclusions source_exclusion
   WHERE source_exclusion.owner_id=source_evidence.owner_id AND source_exclusion.memory_id=source_evidence.target_id AND source_exclusion.thing_id=%[4]s::uuid))
 )`, ownerID, sourceID, principalID, thingID)
-}
-
-// DocumentVisibleSQL checks the evidence of the run that wrote document d.
-func DocumentVisibleSQL(agent string, db *kernel.DB) string {
-	if memoryread.CanReadVault(agent, db) {
-		return "true"
-	}
-	return `NOT EXISTS(SELECT 1 FROM run_dependencies dep JOIN owner_vault_refs v
- ON (v.owner_id,v.id)=(dep.owner_id,dep.memory_id)
- WHERE dep.owner_id=d.owner_id AND dep.run_id=nullif(d.document->>'runId','')::uuid)`
 }
 
 func VerifyRunTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, run workspace.Run) error {

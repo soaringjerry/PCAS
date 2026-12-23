@@ -6,13 +6,12 @@ import (
 	"slices"
 	"time"
 
-	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
-	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
-	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
 type conversationPoint struct {
@@ -33,7 +32,7 @@ func (s *Evidence) SourceConversation(ctx context.Context, scope memory.Scope, i
 	}
 	err := pgx.BeginTxFunc(ctx, s.Pool, pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		var err error
-		out, err = conversationWindowTx(ctx, tx, scope, in, "", nil, false)
+		out, err = conversationWindowTx(ctx, tx, scope, in, "", nil)
 		return err
 	})
 	return out, err
@@ -41,7 +40,7 @@ func (s *Evidence) SourceConversation(ctx context.Context, scope memory.Scope, i
 
 // Reads only the cited conversation using its existing owner/conversation index.
 // The model path gates every window on source visibility, including exclusions.
-func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.ConversationRequest, principal string, thingID *string, excludeVault bool) (memory.ConversationResult, error) {
+func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.ConversationRequest, principal string, thingID *string) (memory.ConversationResult, error) {
 	out := memory.ConversationResult{Messages: []memory.ConversationMessage{}, Gaps: []string{}}
 	if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
 		return out, err
@@ -54,11 +53,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
   AND right(parent_s.external_id,length(c.parent_key)+1)='/'||c.parent_key AND parent_r.state='active' AND parent_v.state='active'
   AND ` + accessstore.TeamSourceVisibleSQL("$1", "parent_r.id", "$4", "$5") + `))`
 	permitted := "($4::text='' OR ((" + accessstore.TeamSourceVisibleSQL("$1", "r.id", "$4", "$5") + ") AND " + parentVisible + "))"
-	visible := "true"
-	if excludeVault {
-		visible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
-	}
-	columns := `r.id::text,rv.version,v.body,coalesce(c.role,''),rv.expressed_at,rv.recorded_at,v.title,coalesce(c.conversation_key,''),coalesce(c.branch,''),s.external_id,` + permitted + `,r.version,` + visible
+	columns := `r.id::text,rv.version,v.body,coalesce(c.role,''),rv.expressed_at,rv.recorded_at,v.title,coalesce(c.conversation_key,''),coalesce(c.branch,''),s.external_id,` + permitted + `,r.version`
 	from := ` FROM owner_memory_records r JOIN sources s ON(s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON(v.owner_id,v.source_id)=(r.owner_id,r.id)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
@@ -67,12 +62,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	scan := func(row pgx.Row) (conversationPoint, error) {
 		var p conversationPoint
 		p.Kind = memory.SourceKind
-		var allowed bool
-		err := row.Scan(&p.ID, &p.Version, &p.Text, &p.Role, &p.ExpressedAt, &p.RecordedAt, &p.title, &p.conversation, &p.branch, &p.external, &p.permitted, &p.currentVersion, &allowed)
-		if err == nil && !allowed {
-			modelcall.CountFiltered(ctx, 1)
-			p.permitted = false
-		}
+		err := row.Scan(&p.ID, &p.Version, &p.Text, &p.Role, &p.ExpressedAt, &p.RecordedAt, &p.title, &p.conversation, &p.branch, &p.external, &p.permitted, &p.currentVersion)
 		p.at = p.RecordedAt
 		if p.ExpressedAt != nil {
 			p.at = *p.ExpressedAt
@@ -98,11 +88,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			for _, message := range out.Messages {
 				ids = append(ids, string(message.ID))
 			}
-			parentAllowed := "true"
-			if excludeVault {
-				parentAllowed = memoryread.OutsideVaultSQL("parent_r.owner_id", "parent_r.id")
-			}
-			rows, err := tx.Query(ctx, `SELECT DISTINCT parent_r.id::text,parent_r.version,`+parentAllowed+`
+			rows, err := tx.Query(ctx, `SELECT DISTINCT parent_r.id::text,parent_r.version
  FROM source_contexts child JOIN source_contexts parent
  ON parent.owner_id=child.owner_id AND parent.conversation_key=child.conversation_key AND parent.branch=child.branch
  JOIN sources parent_s ON(parent_s.owner_id,parent_s.id)=(parent.owner_id,parent.source_id)
@@ -116,14 +102,8 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			defer rows.Close()
 			for rows.Next() {
 				ref := memory.Ref{Kind: memory.SourceKind}
-				var allowed bool
-				if err := rows.Scan(&ref.ID, &ref.Version, &allowed); err != nil {
+				if err := rows.Scan(&ref.ID, &ref.Version); err != nil {
 					return out, err
-				}
-				// A reply may quote its parent. Reject the window along with its proof.
-				if !allowed {
-					modelcall.CountFiltered(ctx, 1)
-					return memory.ConversationResult{}, memory.ErrForbidden
 				}
 				out.ProofRefs = append(out.ProofRefs, ref)
 			}
@@ -252,24 +232,8 @@ type (
 
 // EvidenceContextsTx gives the source conversations of the claims that the
 // principal may read. contextbuilder.Evidence decides what fits.
-func EvidenceContextsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, claims []EvidenceContextClaim, db ...*kernel.DB) ([]EvidenceContextGroup, []string, error) {
+func EvidenceContextsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, claims []EvidenceContextClaim) ([]EvidenceContextGroup, []string, error) {
 	src := evidenceSource{tx: tx, scope: scope, principal: principal, thing: thingID}
-	src.excludeVault = principal != "" && !memoryread.CanReadVault(principal, db...)
-	if src.excludeVault && len(claims) > 0 {
-		ids := make([]string, 0, len(claims))
-		for _, c := range claims {
-			ids = append(ids, string(c.Ref.ID))
-		}
-		blocked, err := memoryread.VaultIDsTx(ctx, tx, nil, scope.OwnerID, principal, ids)
-		if err != nil {
-			return nil, nil, err
-		}
-		if len(blocked) > 0 {
-			visible := slices.DeleteFunc(slices.Clone(claims), func(c EvidenceContextClaim) bool { return blocked[c.Ref.ID] })
-			modelcall.CountFiltered(ctx, len(claims)-len(visible))
-			claims = visible
-		}
-	}
 	if enabled, _ := ctx.Value(UseEvidenceBatchKey{}).(bool); enabled {
 		anchors, err := useEvidenceAnchorsTx(ctx, tx, scope, claims)
 		if err != nil {
@@ -283,12 +247,11 @@ func EvidenceContextsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, prin
 // evidenceSource reads anchors and windows in the transaction of a turn or a
 // run. anchors holds the anchors read at once for a memory use, or nil.
 type evidenceSource struct {
-	excludeVault bool
-	tx           pgx.Tx
-	scope        memory.Scope
-	principal    string
-	thing        *string
-	anchors      map[memory.Ref]useEvidenceAnchor
+	tx        pgx.Tx
+	scope     memory.Scope
+	principal string
+	thing     *string
+	anchors   map[memory.Ref]useEvidenceAnchor
 }
 
 func (e evidenceSource) Anchor(ctx context.Context, ref memory.Ref) (contextbuilder.EvidenceAnchor, bool, error) {
@@ -317,5 +280,5 @@ func (e evidenceSource) Anchor(ctx context.Context, ref memory.Ref) (contextbuil
 }
 
 func (e evidenceSource) Window(ctx context.Context, source memory.Ref) (memory.ConversationResult, error) {
-	return conversationWindowTx(ctx, e.tx, e.scope, memory.ConversationRequest{ID: source.ID, Version: source.Version}, e.principal, e.thing, e.excludeVault)
+	return conversationWindowTx(ctx, e.tx, e.scope, memory.ConversationRequest{ID: source.ID, Version: source.Version}, e.principal, e.thing)
 }

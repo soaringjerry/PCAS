@@ -16,7 +16,6 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/itemcommand"
-	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 	"github.com/soaringjerry/PCAS/internal/workspace/settings"
 	"github.com/soaringjerry/PCAS/internal/workspace/versioning"
@@ -173,16 +172,6 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 			}
 		}
 		return nil
-	case "saveMCPMemory":
-		if u.Actor(ctx) != "mcp" || memorypolicy.DrawerRank(c.Drawer) < 0 || itemcommand.RequireText(c.Text) != nil {
-			return memory.ErrForbidden
-		}
-		return u.MemoryCommand(ctx, c)
-	case "setMemoryPrivacyDrawer":
-		if !memory.ID(c.ID).Valid() || memorypolicy.DrawerRank(c.Drawer) < 0 {
-			return memory.ErrInvalid
-		}
-		return u.MemoryCommand(ctx, c)
 	case "editMemory", "confirmMemory", "deleteMemory", "setMemoryVisibility", "pinMemory":
 		return u.MemoryCommand(ctx, c)
 	case "requestRun", "pasteRunResult", "adoptRun", "discardRun":
@@ -284,7 +273,7 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 	if c.BaseVersion < 0 || c.ExpectedItemVersion < 0 || c.BaseVersion > 0 && c.ExpectedItemVersion > 0 {
 		return memory.ErrInvalid
 	}
-	if c.ExpectedItemVersion > item.Version || (c.ExpectedItemVersion > 0 && c.ExpectedItemVersion != item.Version && u.Actor(ctx) == "mcp") {
+	if c.ExpectedItemVersion > item.Version {
 		return memory.ErrConflict
 	}
 	if c.BaseVersion > 0 || c.ExpectedItemVersion > 0 && c.ExpectedItemVersion != item.Version {
@@ -485,7 +474,7 @@ func oneOf(value string, values ...string) bool {
 
 // undoableCommands are the commands whose action the owner can undo.
 var undoableCommands = map[string]bool{
-	"saveMCPMemory": true, "restoreMemory": true, "completeDeadline": true,
+	"restoreMemory": true, "completeDeadline": true,
 	"addTask": true, "addIdea": true, "addProject": true, "updateTask": true, "updateProject": true,
 	"setTaskStatus": true, "renameThing": true, "setNotes": true, "moveThing": true, "deferTask": true,
 	"addCheck": true, "toggleCheck": true, "removeCheck": true,

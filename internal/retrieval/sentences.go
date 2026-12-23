@@ -1,12 +1,5 @@
 package retrieval
 
-import "fmt"
-
-// ChunkLabel identifies the matched range of a source in a recall summary.
-func ChunkLabel(ordinal, start, end int, text string) string {
-	return fmt.Sprintf("[片段 %d；字符 %d-%d] %s", ordinal, start, end, text)
-}
-
 // What a recall says about its coverage, in the words that the model and
 // the owner read.
 const (

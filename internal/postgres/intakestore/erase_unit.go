@@ -175,7 +175,7 @@ func (u eraseUnit) DropAnswers(ctx context.Context, ids []string, receipt string
 		// ExternalID links it to the request even when the model was unavailable.
 		`UPDATE desk_turns SET question='',answer='',dependencies='[]'::jsonb,
          response=CASE WHEN response IS NULL THEN NULL ELSE jsonb_set(response,'{turn}',
-          ((response->'turn') - 'correction' - 'auditPending') || jsonb_build_object('text','','reply','','cards','[]'::jsonb,'ask',NULL,
+          (response->'turn') || jsonb_build_object('text','','reply','','cards','[]'::jsonb,'ask',NULL,
            'receipts',coalesce((SELECT jsonb_agg((r - 'reason') || jsonb_build_object('text',$3::text) ORDER BY ord)
              FROM jsonb_array_elements(coalesce(response->'turn'->'receipts','[]'::jsonb)) WITH ORDINALITY AS receipt(r,ord)), '[]'::jsonb))) END
          WHERE owner_id=$1 AND (

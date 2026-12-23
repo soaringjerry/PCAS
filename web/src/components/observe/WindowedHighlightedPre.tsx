@@ -13,10 +13,10 @@ export function WindowedHighlightedPre({
   text: string
   query: string
   expanded: boolean
-  onExpand?: () => void
+  onExpand: () => void
 }) {
   const lines = useMemo(() => text.split('\n'), [text])
-  const truncatedByWindow = !expanded && onExpand && lines.length > LINE_WINDOW
+  const truncatedByWindow = !expanded && lines.length > LINE_WINDOW
   const shownText = useMemo(
     () => (truncatedByWindow ? lines.slice(0, LINE_WINDOW).join('\n') : text),
     [lines, text, truncatedByWindow],

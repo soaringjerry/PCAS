@@ -72,7 +72,6 @@ test('legacy links redirect cleanly and every page exposes a single main landmar
   await mockApp(page)
 
   // /inputs?tab=models -> /settings?tab=models
-  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.goto('/inputs?tab=models')
   await expect(page).toHaveURL(/\/settings\?tab=models/)
   await singleMainLandmark(page)

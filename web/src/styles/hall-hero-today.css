@@ -1,10 +1,13 @@
+/* The home screen: unified command hero on top + balanced 5:7 editorial Bento workspace below
+   (Left: Today & To-dos action rail; Right: spacious Projects & Ideas portfolio rail). */
+
 .hall {
   display: flex;
   flex-direction: column;
   gap: 20px;
   box-sizing: border-box;
   min-height: 100%;
-  max-width: 1440px;
+  max-width: 1200px;
   margin: 0 auto;
   padding: 22px 28px 56px;
   background: var(--bg-canvas);
@@ -214,11 +217,11 @@
   font-size: 12px;
 }
 
-/* ---------- Conversation and schedule rail ---------- */
+/* ---------- Balanced 5:7 Editorial Bento Workspace ---------- */
 
 .hall-below {
   display: grid;
-  grid-template-columns: minmax(0, 64fr) minmax(320px, 36fr);
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
   align-items: start;
   gap: 20px;
 }

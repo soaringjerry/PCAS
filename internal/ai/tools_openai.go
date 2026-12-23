@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 func openAIChatToolDefs(defs []ToolDef) []any {
@@ -35,9 +34,8 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	cacheable := isOR && isOpenRouterCacheableModel(p.Model)
 	var breakpoint toolCacheBreakpoint
 	if cacheable {
-		sysMsg, userMsg, cacheable = p.cacheContents(system, prompt, rt.defs, cache, nil)
-	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
-		userMsg, _ = p.geminiImplicitUserContent(prompt, cache, nil)
+		sysMsg = cacheableSystemContent(system, rt.defs)
+		userMsg = openRouterUserContent(prompt, cache.CachePrefixBytes, nil)
 	}
 	messages := []any{
 		map[string]any{"role": "system", "content": sysMsg},
@@ -56,7 +54,6 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	synthesisRetry := false
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
-		roundStart := time.Now()
 		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":                 p.Model,
@@ -78,15 +75,15 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		usage := Result{InputTokens: max(resp.Usage.Input, resp.Usage.Prompt), OutputTokens: max(resp.Usage.Output, resp.Usage.Completion), CachedInputTokens: max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens), CacheWriteTokens: max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)}
+		total.InputTokens += max(resp.Usage.Input, resp.Usage.Prompt)
+		total.OutputTokens += max(resp.Usage.Output, resp.Usage.Completion)
+		total.CachedInputTokens += max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens)
+		total.CacheWriteTokens += max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)
 		if isOR && resp.Usage.Cost > 0 {
-			usage.Cost = resp.Usage.Cost
-			openRouterCostUSD += usage.Cost
+			openRouterCostUSD += resp.Usage.Cost
 		}
-		total.recordRound(p, round, usage, body, breakpoint.previous != nil)
 
 		if len(resp.Choices) == 0 {
-			rt.captureRound(&total, roundStart, synthesisRetry, "", "")
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
 			return p.account(total, system+prompt, nil), fmt.Errorf("provider returned no text")
@@ -104,7 +101,6 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			} `json:"tool_calls"`
 		}
 		_ = json.Unmarshal(resp.Choices[0].Message, &msg)
-		entry := rt.captureRound(&total, roundStart, synthesisRetry, finishReason, msg.Content)
 		if strings.TrimSpace(msg.Content) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
 			synthesisRetry = true
 			lastRound = round + 1
@@ -146,8 +142,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 				verbatim["tool_calls"] = rawToolCalls[:limit]
 			}
 
-			outputs, traces := rt.executeBatch(ctx, round, msg.Content, batch)
-			rt.captureBatch(entry, batch, outputs, traces)
+			outputs := rt.executeBatch(ctx, round, msg.Content, batch)
 			messages = append(messages, verbatim)
 			var toolMessage map[string]any
 			for idx, call := range batch {

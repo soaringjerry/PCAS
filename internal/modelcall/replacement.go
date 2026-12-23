@@ -45,8 +45,7 @@ func Replacement(ctx context.Context, err error) (code, reason, detail string) {
 // inferred input charge for an interrupted call without a response.
 func ReplacementUsage(usage ai.Result) ai.Result {
 	if strings.TrimSpace(usage.Text) == "" && usage.OutputTokens == 0 && (usage.InputEstimated || usage.InputTokens == 0) {
-		return ai.Result{DurationMS: usage.DurationMS, Searches: usage.Searches, ToolTraces: usage.ToolTraces,
-			RoundUsages: usage.RoundUsages, RoundTranscripts: usage.RoundTranscripts}
+		return ai.Result{DurationMS: usage.DurationMS, Searches: usage.Searches, ToolTraces: usage.ToolTraces}
 	}
 	return usage
 }

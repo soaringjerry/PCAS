@@ -16,7 +16,6 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
-	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 )
 
 type MemoryReadOptions struct {
@@ -73,9 +72,6 @@ func MemoryWhere(scope memory.Scope, currentOnly bool, opts MemoryReadOptions) (
 		clauses = append(clauses, fmt.Sprintf("(c.subject_id=$%d::uuid OR EXISTS(SELECT 1 FROM claim_mentions cm WHERE (cm.owner_id,cm.claim_id,cm.claim_version)=(c.owner_id,c.claim_id,c.version) AND cm.entity_id=$%d::uuid))", slot, slot))
 	}
 	q := opts.Query
-	if q.Drawer != "" {
-		add("r.privacy_drawer=$%d", q.Drawer)
-	}
 	if q.RetiredBy != "" {
 		add("EXISTS(SELECT 1 FROM claims retired WHERE retired.owner_id=r.owner_id AND retired.id=r.id AND retired.retired_by=$%d::uuid)", q.RetiredBy)
 	}
@@ -143,17 +139,12 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return nil, err
 	}
 	where, args := MemoryWhere(scope, currentOnly, opts)
-	sourceVisible := "true"
-	if !scope.IsOwner && !CanReadVault(scope.PrincipalID, s.DB) {
-		where += " AND " + OutsideVaultSQL("r.owner_id", "r.id")
-		sourceVisible = OutsideVaultSQL("v.owner_id", "v.source_id")
-	}
 	mentionsAvailable := "to_regclass('claim_mentions') IS NOT NULL"
 	query := `SELECT r.id::text,c.version,c.nature,c.value #>> '{}',c.confirmation,c.acquisition,coalesce(c.scope->>'project_id',''),
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + MemoryEventColumns() + "," + mentionsAvailable + `,
  coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text,
- coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual,r.memory_origin` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'memory_layer','semantic')` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if currentOnly && opts.UseCurrent && opts.IDs != nil {
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
@@ -189,7 +180,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var precision, layer string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual, &m.MemoryOrigin); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -254,7 +245,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	rows, err = tx.Query(ctx, `SELECT DISTINCT ON(e.target_id::text,v.source_id::text,v.version) e.target_id::text,v.source_id::text,v.version,v.title,substring(v.body FROM greatest(0,coalesce((e.locator->>'start_rune')::int,0))+1 FOR 400),rv.recorded_at
  FROM evidence e JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(e.owner_id,e.source_id,e.source_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
- WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND `+sourceVisible+` AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$4))
+ WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$4))
  ORDER BY e.target_id::text,v.source_id::text,v.version,coalesce((e.locator->>'start_rune')::int,0)`, string(scope.OwnerID), ids, scope.IsOwner, scope.PrincipalID)
 	if err != nil {
 		return nil, err
@@ -388,9 +379,6 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 }
 
 func validateMemoryQuery(q *workspace.MemoryQuery) error {
-	if q.Drawer != "" && memorypolicy.DrawerRank(q.Drawer) < 0 {
-		return memory.ErrInvalid
-	}
 	if q.Limit == 0 {
 		q.Limit = 50
 	}

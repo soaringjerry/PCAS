@@ -20,7 +20,6 @@ import (
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
-	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
 )
 
 type store interface {
@@ -621,36 +620,6 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		stopTyping()
 		return workspace.ErrSuperseded
 	}
-	// The audit may finish before the last bubble. Publish the delivery
-	// identity only after the primary reply succeeds, including its receipt.
-	delivered := make(chan struct{})
-	defer close(delivered)
-	var deliveredMsgID int64
-	var deliveredTurn, deliveredConversation string
-	turnCtx = secretary.WithCorrectionCallback(turnCtx, func(auditCtx context.Context, conversationID, turnID, correction string) {
-		select {
-		case <-delivered:
-		case <-ctx.Done():
-			return
-		case <-auditCtx.Done():
-			return
-		}
-		if deliveredTurn == "" || turnID != deliveredTurn || conversationID != deliveredConversation ||
-			workspace.IsSuperseded(generation) || ctx.Err() != nil || strings.TrimSpace(correction) == "" {
-			return
-		}
-		target := deliveredMsgID
-		if target <= 0 {
-			target = replyToID
-		}
-		sendCtx, cancel := context.WithCancel(auditCtx)
-		defer cancel()
-		stop := context.AfterFunc(ctx, cancel)
-		defer stop()
-		if err := p.sayReply(sendCtx, c, target, correction); err != nil && p.logger != nil {
-			p.logger.Warn("Telegram correction delivery failed")
-		}
-	})
 	out, err := p.store.DeskTurn(turnCtx, p.scope, request)
 	stopTyping()
 	if errors.Is(err, memory.ErrConflict) {
@@ -658,8 +627,7 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		// Recover its real result; an uncommitted conflict must remain retryable.
 		saved, savedID, lookupErr := p.savedTurn(ctx, c, event)
 		if lookupErr == nil {
-			_, err := p.deliverWithStreamer(ctx, c, savedID, replyToID, saved, prefix, streamer)
-			return err
+			return p.deliverWithStreamer(ctx, c, savedID, replyToID, saved, prefix, streamer)
 		}
 		if !errors.Is(lookupErr, memory.ErrNotFound) {
 			if p.asyncTurns && ctx.Err() == nil {
@@ -674,11 +642,7 @@ func (p *poller) turn(ctx, generation context.Context, st *state, item queuedTur
 		}
 		return err
 	}
-	deliveredMsgID, err = p.deliverWithStreamer(ctx, c, request.RequestID, replyToID, out, prefix, streamer)
-	if err == nil {
-		deliveredTurn, deliveredConversation = out.Turn.ID, out.ConversationID
-	}
-	return err
+	return p.deliverWithStreamer(ctx, c, request.RequestID, replyToID, out, prefix, streamer)
 }
 
 func resolveTurnPrefix(prefix, turnText string, asyncTurns bool) string {
@@ -696,11 +660,10 @@ func resolveTurnPrefix(prefix, turnText string, asyncTurns bool) string {
 }
 
 func (p *poller) deliver(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string) error {
-	_, err := p.deliverWithStreamer(ctx, c, request, replyToID, out, prefix, nil)
-	return err
+	return p.deliverWithStreamer(ctx, c, request, replyToID, out, prefix, nil)
 }
 
-func (p *poller) deliverWithStreamer(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string, streamer *draftStreamer) (int64, error) {
+func (p *poller) deliverWithStreamer(ctx context.Context, c notify.Credentials, request string, replyToID int64, out workspace.DeskTurnResponse, prefix string, streamer *draftStreamer) error {
 	prefix = resolveTurnPrefix(prefix, out.Turn.Text, p.asyncTurns)
 	chunks, rows := formatChunks(out.Turn, prefix, out.State.Settings.Timezone)
 	if streamer != nil {
@@ -712,13 +675,9 @@ func (p *poller) deliverWithStreamer(ctx context.Context, c notify.Credentials, 
 	}
 	id, err := p.api.sendHTMLChunksPaced(ctx, c.TelegramToken, c.TelegramChatID, replyToID, chunks, rows, p.bubbleDelay)
 	if err != nil {
-		return 0, err
+		return err
 	}
-	if id <= 0 {
-		// No Telegram message ID is available for a receipt or reply target.
-		return 0, nil
-	}
-	return id, p.settings.RecordTelegramReceipt(c.TelegramToken, c.TelegramChatID, c.TelegramBotID, notify.TelegramReceipt{MessageID: id, RequestID: request, ConversationID: out.ConversationID, TurnID: out.Turn.ID})
+	return p.settings.RecordTelegramReceipt(c.TelegramToken, c.TelegramChatID, c.TelegramBotID, notify.TelegramReceipt{MessageID: id, RequestID: request, ConversationID: out.ConversationID, TurnID: out.Turn.ID})
 }
 
 func (p *poller) callback(ctx context.Context, c notify.Credentials, q *callback, item *queuedTurn) error {

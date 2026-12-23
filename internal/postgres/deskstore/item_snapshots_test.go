@@ -48,7 +48,7 @@ func (r *inputRows) Scan(dest ...any) error {
 	return nil
 }
 
-func TestOpenTasksKeepRawTargetsAndFilterEachAliasInBatches(t *testing.T) {
+func TestOpenTasksKeepRawTargetsAndFilterEachAliasWithoutAdditionalReads(t *testing.T) {
 	ctx := t.Context()
 	var tasks, fields, artifacts [][]any
 	var originals []workspace.Item
@@ -66,8 +66,8 @@ func TestOpenTasksKeepRawTargetsAndFilterEachAliasInBatches(t *testing.T) {
 			[]any{item.ID, "notes", "", "denied", false, []memory.Ref{}})
 	}
 	slices.Reverse(artifacts)
-	tx := &inputReads{results: [][][]any{tasks, fields, artifacts, nil}}
-	u := &inputUnit{store: &Desk{}, tx: tx}
+	tx := &inputReads{results: [][][]any{tasks, fields, artifacts}}
+	u := &inputUnit{tx: tx}
 	open, dependencies, err := u.OpenTasks(ctx, "agent", 40)
 	if err != nil || len(open) != len(originals) || !slices.Equal(dependencies, refs) {
 		t.Fatalf("tasks=%d dependencies=%v err=%v", len(open), dependencies, err)
@@ -94,7 +94,7 @@ func TestDocumentCatalogReusesVersionsAndStoredProjectGoals(t *testing.T) {
 	tx := &inputReads{results: [][][]any{
 		{{doc, []int{3, 2, 1}}}, {{kernel.JSON(project)}}, nil, nil, nil,
 	}}
-	u := &inputUnit{store: &Desk{}, tx: tx, agent: "agent"}
+	u := &inputUnit{tx: tx, agent: "agent"}
 	docs, err := u.Documents(ctx, nil)
 	if err != nil || len(docs) != 1 {
 		t.Fatal(docs, err)
@@ -116,21 +116,5 @@ func TestDocumentCatalogReusesVersionsAndStoredProjectGoals(t *testing.T) {
 		if _, err := u.Item(ctx, missing); !errors.Is(err, memory.ErrNotFound) {
 			t.Fatal(err)
 		}
-	}
-}
-
-func TestOpenTasksWithholdVaultArtifactsAndDirectSourceContent(t *testing.T) {
-	hidden := memory.Ref{ID: memory.NewID(), Version: 1, Kind: memory.SourceKind}
-	adopted := workspace.Item{ID: string(memory.NewID()), Kind: "task", Title: "Visible", Notes: "Restricted draft"}
-	direct := workspace.Item{ID: string(memory.NewID()), Kind: "task", Title: "Restricted title", Sources: []workspace.SourceRef{{SourceID: string(hidden.ID), Excerpt: "Restricted excerpt"}}}
-	tx := &inputReads{results: [][][]any{
-		{{kernel.JSON(adopted)}, {kernel.JSON(direct)}}, nil,
-		{{adopted.ID, "notes", "", "run", true, []memory.Ref{hidden}}},
-		{{hidden.ID}},
-	}}
-	u := &inputUnit{store: &Desk{}, tx: tx}
-	tasks, refs, err := u.OpenTasks(t.Context(), "cloud", 2)
-	if err != nil || len(refs) != 0 || len(tasks) != 2 || tasks[0].Title != adopted.Title || tasks[0].Notes != "" || tasks[1].Title != workspace.ReauthorizeTitle || len(tasks[1].Sources) != 0 {
-		t.Fatal(tasks, refs, err)
 	}
 }

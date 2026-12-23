@@ -8,13 +8,12 @@ import (
 )
 
 var (
-	ErrInvalid           = errors.New("invalid input")
-	ErrNotFound          = errors.New("not found")
-	ErrConflict          = errors.New("version conflict")
-	ErrForbidden         = errors.New("forbidden")
-	ErrBlocked           = errors.New("reimport blocked")
-	ErrVaultCloudBlocked = errors.New("vault_cloud_blocked")
-	ErrUnavailable       = errors.New("capability not configured")
+	ErrInvalid     = errors.New("invalid input")
+	ErrNotFound    = errors.New("not found")
+	ErrConflict    = errors.New("version conflict")
+	ErrForbidden   = errors.New("forbidden")
+	ErrBlocked     = errors.New("reimport blocked")
+	ErrUnavailable = errors.New("capability not configured")
 )
 
 // Scope is bound by trusted authentication, not decoded from request JSON.

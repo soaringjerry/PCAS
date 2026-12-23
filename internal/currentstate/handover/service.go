@@ -32,9 +32,7 @@ var Titles = []string{"他是谁和现在的处境", "怎么跟他配合", "现�
 const NoBasis = "（暂无依据）"
 
 // BodyCharacters is the longest handover that is accepted.
-// Leave headroom above the 2800-character writing target for nine headings
-// and moderate overruns. A single section must still fit the original budget.
-const BodyCharacters = 3600
+const BodyCharacters = 2800
 
 // MinimumInterval is the shortest time between two written handovers.
 const MinimumInterval = time.Hour
@@ -67,8 +65,7 @@ func Empty() string {
 // inferred memory. A section without a basis must say so and refer to nothing.
 func Parse(text string, trusts []string) (string, bool) {
 	var output Output
-	clean, ok := prompts.StripJSONFence(text)
-	if !ok || json.Unmarshal([]byte(clean), &output) != nil || len(output.Sections) != len(Titles) {
+	if json.Unmarshal([]byte(text), &output) != nil || len(output.Sections) != len(Titles) {
 		return "", false
 	}
 	sections := []string{}
@@ -77,9 +74,6 @@ func Parse(text string, trusts []string) (string, bool) {
 			return "", false
 		}
 		body := strings.TrimSpace(section.Body)
-		if utf8.RuneCountInString(body) >= 2800 {
-			return "", false
-		}
 		grounded := len(section.Refs) > 0
 		for _, n := range section.Refs {
 			if n < 1 || n > len(trusts) || trusts[n-1] == "inferred" {

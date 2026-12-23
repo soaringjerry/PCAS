@@ -2,48 +2,9 @@ package ai
 
 import (
 	"fmt"
-	"net/url"
 	"sort"
 	"strings"
 )
-
-// VendorFamily uses the model identity before the transport. Many vendors
-// serve their own models through OpenAI-compatible endpoints.
-func VendorFamily(p Provider) string {
-	if p.Local || p.IsLocalOrLAN() {
-		return "local"
-	}
-	protocol := strings.ToLower(strings.TrimSpace(p.Protocol))
-	var host string
-	if u, err := url.Parse(strings.TrimSpace(p.BaseURL)); err == nil {
-		host = strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-	}
-	for _, name := range []string{strings.ToLower(strings.TrimSpace(p.Model)), host, protocol} {
-		switch {
-		case strings.Contains(name, "claude"), strings.Contains(name, "anthropic"):
-			return "anthropic"
-		case strings.Contains(name, "gemini"), strings.Contains(name, "google"):
-			return "google"
-		case strings.Contains(name, "deepseek"):
-			return "deepseek"
-		case strings.Contains(name, "qwen"), strings.Contains(name, "dashscope"):
-			return "qwen"
-		case strings.Contains(name, "grok"), strings.Contains(name, "x.ai"), strings.Contains(name, "xai"), strings.Contains(name, "x-ai"):
-			return "xai"
-		case strings.Contains(name, "gpt"), strings.Contains(name, "openai"), strings.Contains(name, "codex"), name == "responses", name == "siwc":
-			return "openai"
-		}
-		for _, part := range strings.FieldsFunc(name, func(c rune) bool { return strings.ContainsRune("/-:._", c) }) {
-			if part == "o1" || part == "o3" || part == "o4" {
-				return "openai"
-			}
-		}
-	}
-	if host != "" {
-		return host
-	}
-	return protocol
-}
 
 func inferProviderTier(p Provider) string {
 	if p.Tier != "" {
@@ -143,9 +104,6 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	// Collect all available text-generation candidates.
 	var candidates []Provider
 	for _, p := range providers {
-		if req.RequireLocal && !p.IsLocalOrLAN() {
-			continue
-		}
 		if p.ID == r.Config.JEVShadowProvider || p.Protocol == DecisionProtocol || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
 			continue
 		}
@@ -241,17 +199,8 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 			}
 		}
 		pool = healthy
-		if req.ExcludeVendor != "" || req.ExcludeProviderID != "" {
-			filter(func(p Provider) bool {
-				return p.ID != req.ExcludeProviderID && (req.ExcludeVendor == "" || VendorFamily(p) != req.ExcludeVendor)
-			})
-		}
 	} else if p, ok := findByID(pool, req.ManualProviderID); ok {
 		return pick(p, "按用户手动指定模型执行", true, false)
-	}
-
-	if out.RoleKey == "auditor" && preferredTier == "" {
-		preferredTier = "fast"
 	}
 
 	// 3. Budget-aware downgrade when utilization crosses configured threshold.
@@ -303,7 +252,7 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	}
 	// A warm but expensive provider should not anchor routine work. Prefer
 	// fast models, then the lowest accounting cost across the remaining tiers.
-	if (role == "background" || out.RoleKey == "auditor") && preferredTier == "fast" {
+	if role == "background" && preferredTier == "fast" {
 		sort.SliceStable(pool, func(i, j int) bool {
 			a, b := pool[i], pool[j]
 			if fastA, fastB := inferProviderTier(a) == "fast", inferProviderTier(b) == "fast"; fastA != fastB {

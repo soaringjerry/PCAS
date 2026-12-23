@@ -65,35 +65,3 @@ func TestComposeExtendsCacheThroughMaskedTurnsBeforeRecentItems(t *testing.T) {
 		previous = prefix
 	}
 }
-
-func TestMaskedSectionRangesCoverInputAndEndEachRetainedTurn(t *testing.T) {
-	const id = "12345678-1234-1234-1234-123456789012"
-	c := Context{History: []workspace.SecretaryTurn{{Text: id, Reply: "first"}, {Text: "next", Reply: "second"}}}
-	unit := anchoredReview{&reviewUnit{}}
-	unit.use.Ready = true
-	unit.use.Handover = workspace.Handover{Body: "example " + id}
-	prompt, _, err := Compose(t.Context(), unit, workspace.DeskTurnRequest{Text: "继续"}, &c, func(context.Context, memory.Scope, memory.RecallRequest) (memory.RecallResult, error) {
-		return memory.RecallResult{}, nil
-	}, time.Now())
-	if err != nil {
-		t.Fatal(err)
-	}
-	end := 0
-	keys := []string{"anchor_static", "owner_rules", "handover", "deadlines", "directory", "history", "snapshot", "dynamic", "request"}
-	if len(c.PromptSections) != len(keys) {
-		t.Fatal(c.PromptSections)
-	}
-	for i, span := range c.PromptSections {
-		if span.Key != keys[i] || span.Start != end || span.End < span.Start || span.End > len(prompt) {
-			t.Fatal(span)
-		}
-		end = span.End
-	}
-	if end != len(prompt) || strings.Contains(prompt, id) || c.HistoryPrefixBytes != c.CachePrefixBytes || len(c.HistoryTurnOffsets) != 2 {
-		t.Fatal(c.PromptSections)
-	}
-	history := prompt[c.StaticPrefixBytes:c.HistoryPrefixBytes]
-	if !strings.HasSuffix(history[:c.HistoryTurnOffsets[0]], "first\n") || c.HistoryTurnOffsets[1] != len(history) {
-		t.Fatal(history, c.HistoryTurnOffsets)
-	}
-}

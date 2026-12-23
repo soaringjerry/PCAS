@@ -43,7 +43,7 @@ export interface TraceNavState {
   story?: ObserveStoryItem
   siblings?: TraceSiblingRef[]
   backTo?: string
-  initialTab?: 'prompt' | 'evidence' | 'raw' | 'json' | 'replay' | 'cache'
+  initialTab?: 'prompt' | 'evidence' | 'raw' | 'json'
 }
 
 function traceUrlFor(usageId?: string | null, callId?: string | null, from?: string): string {
@@ -446,7 +446,7 @@ export function ObserveTodayView({
               className={`obs-sub-tab${subView === 'orders' ? ' active' : ''}`}
               onClick={() => onSubViewChange('orders')}
             >
-              后台任务记录
+              全部交办
               {allOrderStories.length > 0 && <span className="obs-sub-count">{allOrderStories.length}</span>}
             </button>
             <button

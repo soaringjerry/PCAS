@@ -32,7 +32,7 @@ var Titles = []string{"他是谁和现在的处境", "怎么跟他配合", "现�
 const NoBasis = "（暂无依据）"
 
 // BodyCharacters is the longest handover that is accepted.
-const BodyCharacters = 2800
+const BodyCharacters = 4800
 
 // MinimumInterval is the shortest time between two written handovers.
 const MinimumInterval = time.Hour

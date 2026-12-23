@@ -28,8 +28,24 @@ func providerCostScore(p Provider) float64 {
 	if p.Local || (p.CostMode == "free" && p.Protocol != "codex" && p.Protocol != "siwc") {
 		return 0
 	}
+	if p.Protocol == "codex" || p.Protocol == "siwc" {
+		return 0.01
+	}
 	in, out, _ := p.accountingRates()
 	return in + out*2
+}
+
+func isSubscriptionProvider(p Provider) bool {
+	return p.Protocol == "codex" || p.Protocol == "siwc"
+}
+
+func hasLocalOrFreeProvider(list []Provider) bool {
+	for _, p := range list {
+		if p.Local || (p.CostMode == "free" && !isSubscriptionProvider(p)) {
+			return true
+		}
+	}
+	return false
 }
 
 // RoutingPolicy returns the saved routing policy or safe defaults.
@@ -78,7 +94,7 @@ func normalizeRoutingRole(raw string) string {
 		return "secretary"
 	case "deputy":
 		return "deputy"
-	case "background", "ontology", "handover", "datereview", "graph_weave", "graph_detective", "persona", "archivist", "scout", "butler", "auditor", "selfcheck":
+	case "background", "ontology", "handover", "datereview", "graph_weave", "graph_detective", "persona", "archivist", "scout", "butler", "auditor", "selfcheck", "dream_review", "curiosity":
 		return "background"
 	case "private":
 		return "private"
@@ -105,6 +121,9 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 	var candidates []Provider
 	for _, p := range providers {
 		if p.ID == r.Config.JEVShadowProvider || p.Protocol == DecisionProtocol || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
+			continue
+		}
+		if p.Protocol == "siwc" && (r.ChatGPT == nil || !r.ChatGPT.DefaultReady() || strings.TrimSpace(p.Model) == "") {
 			continue
 		}
 		candidates = append(candidates, p)
@@ -225,10 +244,16 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		case "deputy":
 			pinned = policy.DeputyProvider
 		case "background":
-			// Automatic routine jobs choose by cost below. Keep the general
-			// background pin for specialist work and manual routing.
+			// Automatic routine jobs choose by cost below unless the background
+			// pin is a zero-marginal-cost subscription and no local model is
+			// preferred and available. Keep the general background pin for
+			// specialist work and manual routing.
 			if !policy.AutoEnabled || !RoutineBackground(req.Role) {
 				pinned = policy.BackgroundProvider
+			} else if p, ok := findByID(candidates, policy.BackgroundProvider); ok && isSubscriptionProvider(p) {
+				if !policy.PreferLocalBackground || !hasLocalOrFreeProvider(pool) {
+					pinned = policy.BackgroundProvider
+				}
 			}
 		case "private":
 			pinned = policy.PrivateProvider
@@ -236,6 +261,14 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		if pinned != "" && pinned != "auto" {
 			if p, ok := findByID(pool, pinned); ok {
 				return pick(p, fmt.Sprintf("按 %s 场景固定策略选用", roleLabel(role)), fallback, false)
+			}
+			// Preserve an explicit pin during cooldown when auto-routing is off,
+			// or when a pinned background subscription would otherwise spill onto
+			// pay-per-token cloud APIs; the gateway will cleanly defer the job.
+			if p, ok := findByID(candidates, pinned); ok {
+				if !policy.AutoEnabled || (role == "background" && isSubscriptionProvider(p) && !hasLocalOrFreeProvider(pool)) {
+					return pick(p, fmt.Sprintf("按 %s 场景固定策略选用（冷却中等待恢复）", roleLabel(role)), true, false)
+				}
 			}
 		}
 	}

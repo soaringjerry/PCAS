@@ -21,4 +21,7 @@ func TestRoleRoutingReturnsOnlySavedPreferences(t *testing.T) {
 			t.Errorf("%s: %+v", purpose, h)
 		}
 	}
+	if got := baseRoleKeyForRequest(modelcall.Request{Function: "dream_review", Stage: "dream.review:2026-12-23"}); got != "archivist" {
+		t.Fatalf("expected dream_review to route under archivist (background), got %q", got)
+	}
 }

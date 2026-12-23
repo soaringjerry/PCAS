@@ -27,7 +27,7 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 		return "archivist"
 	}
 	switch fn {
-	case "secretary", "dream_review":
+	case "secretary":
 		return "secretary"
 	case "deputy":
 		return "deputy"
@@ -37,7 +37,7 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 		return "scout"
 	case "butler", "sensor", "habit":
 		return "butler"
-	case "organize", "extract", "extraction", "compare", "handover", "datereview", "memory", "graph_weave", "graph_detective", "persona":
+	case "organize", "extract", "extraction", "compare", "handover", "datereview", "memory", "graph_weave", "graph_detective", "persona", "dream_review":
 		return "archivist"
 	default:
 		return "archivist"

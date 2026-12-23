@@ -39,6 +39,12 @@ func TestParseAcceptsOnlySectionsGroundedInMemoriesThatAreNotInferred(t *testing
 	if empty, valid := Parse(sections(nil), trusts); !valid || empty != Empty() {
 		t.Fatal(valid, empty)
 	}
+	// Realistic 9-section handover around 3,150 runes should pass without triggering hourly retry loops.
+	if longBody, valid := Parse(sections(func(_ int, s *Section) {
+		s.Body, s.Refs = strings.Repeat("实", 340), []int{1}
+	}), trusts); !valid || len([]rune(longBody)) <= 2800 {
+		t.Fatalf("expected realistic 9-section handover to be accepted, valid=%v runes=%d", valid, len([]rune(longBody)))
+	}
 	for name, edit := range map[string]func(i int, s *Section){
 		"inferred memory": func(i int, s *Section) {
 			if i == 0 {

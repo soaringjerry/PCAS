@@ -33,19 +33,6 @@ func (g *Gateway) CallWebSearch(ctx context.Context, ownerID, executionID, rootE
 // Each provider attempt, including fallback, has its own reservation and latency.
 // A unique stage permits simultaneous searches in the same admitted execution.
 func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query string, maxResults int) ([]ai.SearchHit, error) {
-	if execution, ok := Execution(ctx); ok && execution.OwnerID == request.OwnerID {
-		request.RequireLocal = request.RequireLocal || execution.RequireLocal
-		request.Refs = append(request.Refs, execution.Refs...)
-	}
-	required, err := g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
-	if err != nil {
-		return nil, err
-	}
-	if required {
-		request.Provider = ai.Provider{ID: "web_search", Model: "web_search"}
-		request.Stage = "web_search"
-		return nil, g.blocked(ctx, request)
-	}
 	providers, ok := g.providers.(searchProviders)
 	if !ok {
 		return nil, ErrNotConfigured

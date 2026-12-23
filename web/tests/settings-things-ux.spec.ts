@@ -382,7 +382,7 @@ test('a model row keeps its switch in sight, summarizes memory scope with a link
   await adjustLink.click()
   await expect(page).toHaveURL(/\/observe\?tab=memory/)
   // Observe v3 folds per-model fine-grained overrides under an on-demand section.
-  const advancedFold = page.getByText('高级：单模型细粒度覆写')
+  const advancedFold = page.getByText('高级：单模型细粒度覆写 & 单条记忆权重微调')
   await expect(advancedFold).toBeVisible()
   await advancedFold.click()
   const kinds = page.getByRole('group', { name: 'gpt-fake 可读取的记忆类型' })

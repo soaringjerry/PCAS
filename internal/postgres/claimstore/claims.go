@@ -116,9 +116,6 @@ func (u rememberUnit) Reassert(ctx context.Context, ref memory.Ref, in Statement
 			WHERE NOT EXISTS(SELECT 1 FROM evidence WHERE owner_id=$1 AND source_id=$2 AND source_version=$3 AND target_id=$4 AND target_version=$5 AND stance='supports')`, u.owner(), string(in.Source.ID), in.Source.Version, string(ref.ID), ref.Version, locator, in.Acquisition); err != nil {
 		return err
 	}
-	if err := sourcestore.ScoreRecordsTx(ctx, u.tx, u.scope.OwnerID, []string{string(ref.ID)}); err != nil {
-		return err
-	}
 	if err := sourcestore.InvalidateTx(ctx, u.tx, u.scope, string(ref.ID)); err != nil {
 		return err
 	}
@@ -222,9 +219,6 @@ func (u rememberUnit) Create(ctx context.Context, in Statement, subject memory.I
 	}
 	// A memory was last brought up when it was said, not when it was filed:
 	// history imported today must not look as fresh as something said today.
-	if err := sourcestore.ScoreRecordsTx(ctx, u.tx, u.scope.OwnerID, []string{string(id)}); err != nil {
-		return ref, err
-	}
 	if _, err := u.tx.Exec(ctx, "INSERT INTO activity(owner_id,record_id,last_effective_use_at) VALUES($1,$2,least(now(),coalesce($3,now())))", u.owner(), string(id), in.ExpressedAt); err != nil {
 		return ref, err
 	}

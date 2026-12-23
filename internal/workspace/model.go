@@ -197,10 +197,6 @@ type MemoryGroup struct {
 	Type     string `json:"type"`
 }
 type Memory struct {
-	MemoryOrigin       string          `json:"memoryOrigin,omitempty"`
-	SensitivityScore   float64         `json:"sensitivityScore"`
-	PrivacyDrawer      string          `json:"privacyDrawer"`
-	PrivacyManual      bool            `json:"privacyManual"`
 	Completed          bool            `json:"completed,omitempty"`
 	AppliesTo          string          `json:"appliesTo,omitempty"`
 	Trust              string          `json:"trust"`
@@ -499,9 +495,8 @@ type State struct {
 
 // Commands are validated on the server; callers never submit an entire state.
 type Command struct {
-	Drawer               string `json:"drawer,omitempty"`
-	ExpectedClaimVersion int    `json:"expectedClaimVersion,omitempty"`
-	ExpectedItemVersion  int    `json:"expectedItemVersion,omitempty"`
+	ExpectedClaimVersion int `json:"expectedClaimVersion,omitempty"`
+	ExpectedItemVersion  int `json:"expectedItemVersion,omitempty"`
 
 	DocumentID       string          `json:"documentId,omitempty"`
 	BaseVersion      int             `json:"baseVersion,omitempty"`
@@ -551,7 +546,6 @@ type API interface {
 
 // MemoryQuery combines list filters; cursors keep a stable insertion boundary.
 type MemoryQuery struct {
-	Drawer    string
 	Trust     string
 	RetiredBy string
 	Retired   bool

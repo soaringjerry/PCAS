@@ -1,5 +1,6 @@
-import { Link, useParams } from 'react-router'
+import { Link, useParams, useSearchParams } from 'react-router'
 import { ArrowRight, BookOpen, Sparkles } from 'lucide-react'
+import { DossierSheet } from '../components/DossierSheet'
 import { PlanTimeline } from '../components/PlanTimeline'
 import { Secretary } from '../components/Secretary'
 import { StatusBlock } from '../components/StatusBlock'
@@ -78,12 +79,35 @@ function ThingRail({ thing }: { thing: Thing }) {
 
 export function ThingPage() {
   const { id = '' } = useParams()
+  const [params, setParams] = useSearchParams()
   const { state } = useStore()
   const { roster } = useShell()
   const thing = findThing(state, id)
-  const { dossier: loaded, refresh } = useItemDossier(id)
-  const dossier = loaded?.itemId === id ? loaded : null
+  const { dossier, refresh } = useItemDossier(id)
   if (!thing) return <NotFound />
+
+  const dossierOpen = params.get('panel') === 'dossier'
+  const openDossier = () => {
+    void refresh()
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        next.set('panel', 'dossier')
+        return next
+      },
+      { replace: true },
+    )
+  }
+  const closeDossier = () => {
+    setParams(
+      (cur) => {
+        const next = new URLSearchParams(cur)
+        next.delete('panel')
+        return next
+      },
+      { replace: true },
+    )
+  }
 
   const speaker = thing.kind === 'project'
     ? companionBadge(roster, thing.id, dossier?.itemId === thing.id ? dossier.shopkeeper : null)
@@ -91,16 +115,24 @@ export function ThingPage() {
 
   return (
     <div className="doc-page thing-page" key={thing.id}>
-      <Header thing={thing} dossier={dossier} />
+      <Header thing={thing} dossier={dossier} onOpenDossier={openDossier} />
       {thing.kind === 'project' && <StatusBlock projectId={thing.id} />}
       {thing.kind === 'project' && <PlanTimeline projectId={thing.id} />}
       {thing.kind === 'idea' && <IdeaBanner thing={thing} />}
       {thing.kind === 'task' && <Checklist task={thing.item} />}
       {thing.kind === 'project' && <ProjectItems projectId={thing.id} />}
-      <Docs thing={thing} dossier={dossier} onUndone={refresh} />
+      <Docs thing={thing} />
       <Activity thing={thing} />
       <ThingRail thing={thing} />
       <Secretary thingId={thing.id} variant="latest" speaker={speaker} />
+      {dossierOpen && dossier && (
+        <DossierSheet
+          dossier={dossier}
+          isProject={thing.kind === 'project'}
+          onUndone={() => void refresh()}
+          onClose={closeDossier}
+        />
+      )}
     </div>
   )
 }

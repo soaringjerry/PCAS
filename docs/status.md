@@ -4,7 +4,7 @@ Current status snapshot. Updated 2026-12-17.
 
 Phase 6 PRs #431–#441 cover secretary recall and review, X and Gmail imports, Butler approvals and the Owner Persona Mirror.
 They also update graph curation, evaluation and call traces.
-The database schema includes migrations through [`082_multimodal_halfvec_embeddings.sql`](../internal/postgres/migrations/082_multimodal_halfvec_embeddings.sql).
+The database schema includes migrations through [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
 
 The historical baseline covers `c9ac3fd` (2026-10-08) and Phase 3.9 foundation wrap-up (`4473ba7`).
 
@@ -27,7 +27,6 @@ If the embedding times out or is unavailable, recall continues without a query v
 The secretary requests [`selfcheck` (明察)](../internal/workspace/secretary/check.go) only for new evidence after drafting, risky actions or actions with missing key information.
 If the review guard detects new editorial commentary, the secretary restores the draft text and citations but keeps the checked actions.
 The [deputy](../internal/workspace/deputy/selfcheck.go) also retains the draft when it detects new review commentary.
-The [independent auditor](memory-service.md#4-current-processing-values) checks risky actions before execution and can follow up on evidence-based replies after commit.
 
 When `CachePrefixBytes > 0`, the [gateway](../internal/modelcall/gateway.go) reuses the available answer provider from the same execution for `selfcheck`.
 An explicit `auditor` provider takes precedence. The [call journal](../internal/postgres/callstore/role_routing.go) retains the auditor role.

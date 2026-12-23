@@ -20,20 +20,10 @@ var statusFields = []string{"status", "deadline", "decided", "blocker", "next", 
 type statusNoRepairKey struct{}
 
 func (s *State) HandoverTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.Handover, error) {
-	return readHandover(ctx, tx, scope, true)
-}
-
-// ContextHandoverTx avoids expanding the entire library on each turn.
-// Status and export reads also check time-dependent membership changes.
-func (s *State) ContextHandoverTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.Handover, error) {
-	return readHandover(ctx, tx, scope, false)
-}
-
-func readHandover(ctx context.Context, tx pgx.Tx, scope memory.Scope, verify bool) (workspace.Handover, error) {
 	out := workspace.Handover{}
 	var built *time.Time
-	err := tx.QueryRow(ctx, `SELECT h.body,h.built_at,h.stale OR h.rule<$2 OR CASE WHEN $3 THEN h.input_hash IS DISTINCT FROM library_handover_hash(h.owner_id) ELSE false END
- FROM handovers h WHERE h.owner_id=$1`, string(scope.OwnerID), HandoverVersion, verify).Scan(&out.Body, &built, &out.Stale)
+	err := tx.QueryRow(ctx, `SELECT h.body,h.built_at,h.stale OR h.rule<$2 OR h.input_hash IS DISTINCT FROM library_handover_hash(h.owner_id)
+ FROM handovers h WHERE h.owner_id=$1`, string(scope.OwnerID), HandoverVersion).Scan(&out.Body, &built, &out.Stale)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
 	}

@@ -20,7 +20,6 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
-	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/usestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/secretary"
@@ -59,7 +58,7 @@ func (s *Desk) CheckDeskContextTx(ctx context.Context, tx pgx.Tx, scope memory.S
 		if err != nil {
 			return memory.ErrConflict
 		}
-		current, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, agent, current, s.DB)
+		current, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, agent, current)
 		if err != nil {
 			return err
 		}
@@ -88,25 +87,6 @@ func (s *Desk) DeskStore() secretary.TurnStore { return deskStore{s} }
 
 type deskStore struct{ store *Desk }
 
-// SaveTurnCorrection completes a pending audit once. Erasure and duplicate
-// completions cannot restore a private reply or trigger another delivery.
-func (a deskStore) SaveTurnCorrection(ctx context.Context, scope memory.Scope, turnID, correction string) error {
-	if err := kernel.RequireOwner(scope); err != nil {
-		return err
-	}
-	tag, err := a.store.Pool.Exec(ctx, `UPDATE desk_turns SET response=jsonb_set(response,'{turn}',
- (response->'turn') || jsonb_build_object('auditPending',false) ||
- CASE WHEN $3::text='' THEN '{}'::jsonb ELSE jsonb_build_object('correction',$3::text) END)
- WHERE owner_id=$1 AND id=$2 AND response #>> '{turn,auditPending}'='true'`, scope.OwnerID, turnID, correction)
-	if err != nil {
-		return err
-	}
-	if tag.RowsAffected() != 1 {
-		return memory.ErrNotFound
-	}
-	return nil
-}
-
 func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.DeskTurnRequest, steps secretary.Steps) (out workspace.DeskTurnResponse, err error) {
 	s := a.store
 	if err := kernel.RequireOwner(scope); err != nil {
@@ -122,7 +102,7 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 	text := strings.TrimSpace(req.Text)
 	// Finish accepted input durably even when the caller disconnects. Model
 	// generation still observes the caller cancellation below.
-	requestCtx := modelcall.WithPrivacyTracking(ctx)
+	requestCtx := ctx
 	turnStarted := time.Now()
 	requestCtx, timing := budgetstore.NewExecutionTimer(requestCtx, "secretary", turnStarted)
 	ctx = requestCtx
@@ -234,7 +214,6 @@ func (a deskStore) Turn(ctx context.Context, scope memory.Scope, req workspace.D
 		}
 		c := *session.c
 		out.Turn.Agent, out.Turn.Reply, out.Turn.Ask = conducted.Agent, conducted.Reply, conducted.Ask
-		out.Turn.AuditPending = conducted.AuditPending
 		out.Turn.Bubbles, out.Turn.TeamSummary, out.Turn.TeamSteps = conducted.Bubbles, conducted.TeamSummary, conducted.TeamSteps
 		out.Turn.Receipts = append(out.Turn.Receipts, conducted.Receipts...)
 		dependencies := []memory.Ref{}
@@ -338,12 +317,7 @@ func (t *secretarySession) Input(ctx context.Context, recall secretary.Recall, j
 	if err := s.store.checkSecretaryUseContextTx(ctx, s.tx, s.scope, *c); err != nil {
 		return nil, "verify", err
 	}
-	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Clipped: c.Clipped, Sources: c.Sources, Projects: c.Projects, Input: prompt, CachePrefixBytes: c.CachePrefixBytes,
-		StaticPrefixBytes:  c.StaticPrefixBytes,
-		HistoryPrefixBytes: c.HistoryPrefixBytes,
-		HistoryTurnOffsets: c.HistoryTurnOffsets,
-		PromptSections:     c.PromptSections,
-		Dependencies:       c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
+	state := &secretary.Asking{Tier: c.Tier, Use: c.Use, Sent: sent, Clipped: c.Clipped, Sources: c.Sources, Projects: c.Projects, Input: prompt, CachePrefixBytes: c.CachePrefixBytes, Dependencies: c.Dependencies, Text: s.req.Text, Location: c.Settings.Location(), Started: t.started}
 	if item, ok := c.Aliases["THIS"]; ok {
 		state.This = &item
 	}
@@ -584,7 +558,6 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 	if err != nil {
 		return out, err
 	}
-	var vault map[memory.ID]bool
 	var allowed []bool
 	if agentOverride != "" {
 		var sets [][]memory.Ref
@@ -596,21 +569,12 @@ func (s *Desk) DeskTurnsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 				sets[i] = stored.Dependencies
 			}
 		}
+		// If the shared read fails, use the original per-turn checks.
 		if sets != nil {
-			vault, err = memoryread.VaultRefsTx(ctx, tx, s.DB, scope.OwnerID, agentOverride, sets...)
-			if err != nil {
-				return out, err
-			}
-			// Grant checks can fall back to per-turn verification.
 			allowed, _ = accessstore.VerifyReferenceSetsTx(ctx, tx, scope, agentOverride, PointerValue(thingID), sets)
 		}
 	}
 	for i, stored := range turns {
-		// A prior answer or receipt may quote any dependency. Withhold
-		// the whole exchange from model history if its evidence is restricted.
-		if len(memoryread.FilterVaultRefs(ctx, stored.Dependencies, vault)) != len(stored.Dependencies) {
-			continue
-		}
 		turn := stored.Response.Turn
 		agent := stored.AgentID
 		if agentOverride != "" {

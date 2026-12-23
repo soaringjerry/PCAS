@@ -20,7 +20,7 @@ func baseRoleKeyForRequest(r modelcall.Request) string {
 			return target
 		}
 	}
-	if stage == "auditor_check" || stage == "selfcheck" || strings.HasPrefix(stage, "selfcheck:") || stage == "audit" {
+	if stage == "selfcheck" || strings.HasPrefix(stage, "selfcheck:") || stage == "audit" {
 		return "auditor"
 	}
 	if stage == "reader" || strings.HasPrefix(stage, "reader:") {
@@ -112,7 +112,7 @@ func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) mod
 		hint.PreferredTier = baseTier
 	}
 
-	if (request.IsSelfcheck() || request.IsAuditorCheck()) && request.ExecutionID.Valid() {
+	if request.IsSelfcheck() && request.ExecutionID.Valid() {
 		root := request.RootExecutionID
 		if !root.Valid() {
 			root = request.ExecutionID

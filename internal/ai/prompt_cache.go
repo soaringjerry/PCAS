@@ -35,18 +35,6 @@ func isOfficialOpenAIURL(raw string) bool {
 	return host == "api.openai.com" || strings.HasSuffix(host, ".api.openai.com")
 }
 
-func isGoogleGeminiOpenAIURL(raw string) bool {
-	raw = strings.TrimSpace(raw)
-	if raw == "" {
-		return false
-	}
-	u, err := url.Parse(raw)
-	if err != nil {
-		return false
-	}
-	return strings.EqualFold(u.Hostname(), "generativelanguage.googleapis.com")
-}
-
 func (p Provider) setPromptCacheKey(body map[string]any, key string) {
 	if key != "" && (p.Protocol == "openai" || p.Protocol == "responses") && isOfficialOpenAIURL(p.BaseURL) {
 		body["prompt_cache_key"] = key
@@ -74,6 +62,13 @@ func cachedTextBlock(text string) map[string]any {
 	}
 }
 
+func cacheableSystemContent(system string, defs []ToolDef) any {
+	if shouldCacheSystemBlock(system, defs) {
+		return []any{cachedTextBlock(system)}
+	}
+	return system
+}
+
 func openRouterUserContent(prompt string, cachePrefixBytes int, image *Image) any {
 	if image == nil {
 		return cacheableUserContent(prompt, cachePrefixBytes, nil)
@@ -99,7 +94,7 @@ func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any
 }
 
 func cacheableUserContent(prompt string, split int, imageBlock map[string]any) any {
-	canSplit := split > 0 && split < len(prompt) && utf8.ValidString(prompt[:split])
+	canSplit := split >= minCachePrefixBytes && split < len(prompt) && utf8.ValidString(prompt[:split])
 	if !canSplit && imageBlock == nil {
 		return prompt
 	}
@@ -115,8 +110,8 @@ func cacheableUserContent(prompt string, split int, imageBlock map[string]any) a
 	return blocks
 }
 
-// Anthropic can move one marker after the system, static and history markers.
-// Keep the previous map so advancing never scans assistant messages.
+// A loop owns one moving breakpoint in addition to the system and user
+// prefix. Keep the previous map so advancing never scans assistant messages.
 type toolCacheBreakpoint struct {
 	previous  map[string]any
 	plainText string

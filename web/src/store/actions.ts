@@ -37,7 +37,6 @@ export type Action =
   | { type: 'pinMemory'; id: string }
   | { type: 'restoreMemory'; id: string }
   | { type: 'setMemoryVisibility'; id: string; agentIds: string[] }
-  | { type: 'setMemoryPrivacyDrawer'; id: string; drawer: 'public' | 'work' | 'private' | 'vault' }
   | { type: 'pasteRunResult'; id: string; output: string }
   | { type: 'adoptRun'; id: string; as: 'doc' | 'subtasks' | 'progress'; text: string }
   | { type: 'discardRun'; id: string }

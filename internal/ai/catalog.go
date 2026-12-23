@@ -4,7 +4,7 @@ import "github.com/soaringjerry/PCAS/internal/memory"
 
 // Info is the configuration of the provider without its credentials.
 func (p Provider) Info() memory.ModelInfo {
-	return memory.ModelInfo{LocalOrLAN: p.IsLocalOrLAN(), ID: p.ID, Name: p.Name, Protocol: p.Protocol, Model: p.Model, InputPerMillion: p.InputPerMillion, OutputPerMillion: p.OutputPerMillion, MaxOutput: p.MaxOutput, Embedding: p.Embedding, Transcription: p.Transcription}
+	return memory.ModelInfo{ID: p.ID, Name: p.Name, Protocol: p.Protocol, Model: p.Model, InputPerMillion: p.InputPerMillion, OutputPerMillion: p.OutputPerMillion, MaxOutput: p.MaxOutput, Embedding: p.Embedding, Transcription: p.Transcription}
 }
 
 // Describe returns the configuration of one model.

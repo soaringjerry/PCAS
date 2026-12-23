@@ -36,7 +36,6 @@ func TestTelegramLiveProgressMultiBubbleAndCollapsibleTeamSummary(t *testing.T) 
 				Phase: "calling",
 				Calls: []ai.ToolTrace{{Tool: "archivist_read_evidence", Role: "archivist"}, {Tool: "scout_check_gmail", Role: "scout"}},
 			})
-			waitBotCalls(t, b, "sendMessageDraft", 1)
 		}
 		id := string(memory.NewID())
 		turn := workspace.SecretaryTurn{

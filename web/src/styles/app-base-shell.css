@@ -209,12 +209,6 @@ kbd {
   margin-left: auto;
 }
 
-.bar-nav {
-  display: flex;
-  align-items: center;
-  gap: inherit;
-}
-
 .bar-btn {
   display: inline-flex;
   align-items: center;
@@ -312,48 +306,4 @@ kbd {
   .bar-btn kbd {
     display: none;
   }
-}
-
-/* One-click anti-shoulder-surfing blur ("一键模糊防社死"). The flag sits on .shell
-   and on the page root, so portalled sheets and dialogs are covered too. */
-.bar-btn.bar-blur.on {
-  border-color: var(--purple);
-  background: var(--purple-soft);
-  color: var(--purple);
-}
-
-:root[data-privacy-blur="on"] :is(
-  .privacy-blur-target,
-  .mem-entry .mem-text,
-  .mem-applies,
-  .mem-merged .ink,
-  .mem-retired-by .ink,
-  .side-sheet textarea[aria-label="内容"],
-  .timeline .ink,
-  .timeline .faint,
-  .sec-said,
-  .sec-reply,
-  .sec-bubble,
-  [data-privacy-drawer="private"],
-  [data-privacy-drawer="vault"]
-) {
-  filter: blur(8px);
-}
-
-:root[data-privacy-blur="on"] :is(
-  .privacy-blur-target,
-  .mem-entry .mem-text,
-  .mem-applies,
-  .mem-merged .ink,
-  .mem-retired-by .ink,
-  .side-sheet textarea[aria-label="内容"],
-  .timeline .ink,
-  .timeline .faint,
-  .sec-said,
-  .sec-reply,
-  .sec-bubble,
-  [data-privacy-drawer="private"],
-  [data-privacy-drawer="vault"]
-):is(:hover, :focus, :focus-within) {
-  filter: none;
 }

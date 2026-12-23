@@ -2,7 +2,10 @@ import { useCallback, useEffect, useState } from 'react'
 import type { TaskDossier } from '../domain/team'
 import { api } from './api'
 
-/** Read workspace provenance once per item and refresh after undo. */
+/**
+ * Fetches an item's Six-Element Case File once per itemId (never re-polling on
+ * every workspace revision), with an explicit `refresh` called when the drawer opens.
+ */
 export function useItemDossier(itemId: string) {
   const [dossier, setDossier] = useState<TaskDossier | null>(null)
 

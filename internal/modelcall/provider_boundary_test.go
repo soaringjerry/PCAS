@@ -20,15 +20,12 @@ import (
 // Each provider operation has one permitted entry in the gateway.
 func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 	allowed := map[string]int{
-		"internal/modelcall/direct.go:CallEmbeddingBatchPoll:PollEmbeddingBatch":     1,
-		"internal/modelcall/direct.go:CallEmbeddingBatchSubmit:SubmitEmbeddingBatch": 1,
-		"internal/modelcall/direct.go:CallMultimodal:EmbedMultimodal":                1,
-		"internal/modelcall/gateway.go:generate:GenerateProvider":                    1,
-		"internal/modelcall/direct.go:CallEmbedding:EmbedProviderUsage":              1,
-		"internal/modelcall/direct.go:CallVision:Vision":                             1,
-		"internal/modelcall/direct.go:CallTranscription:TranscribeProviderUsage":     1,
-		"internal/modelcall/decisions.go:decide:CallDecision":                        1,
-		"internal/modelcall/search.go:search:WebSearchProvider":                      1,
+		"internal/modelcall/gateway.go:generate:GenerateProvider":                1,
+		"internal/modelcall/direct.go:CallEmbedding:EmbedProviderUsage":          1,
+		"internal/modelcall/direct.go:CallVision:Vision":                         1,
+		"internal/modelcall/direct.go:CallTranscription:TranscribeProviderUsage": 1,
+		"internal/modelcall/decisions.go:decide:CallDecision":                    1,
+		"internal/modelcall/search.go:search:WebSearchProvider":                  1,
 	}
 	root, err := filepath.Abs("../..")
 	if err != nil {
@@ -62,10 +59,7 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		}
 	}
 	methods := map[string]bool{
-		"PollEmbeddingBatch":   true,
-		"SubmitEmbeddingBatch": true,
-		"EmbedMultimodal":      true,
-		"Generate":             true, "GenerateProvider": true, "GenerateSchema": true, "GenerateWithSearch": true, "GenerateWithSearchSchema": true,
+		"Generate": true, "GenerateProvider": true, "GenerateSchema": true, "GenerateWithSearch": true, "GenerateWithSearchSchema": true,
 		"Embed": true, "EmbedQuery": true, "EmbedProvider": true, "EmbedProviderUsage": true,
 		"Transcribe": true, "TranscribeUsage": true, "TranscribeProviderUsage": true, "Vision": true, "Route": true,
 		"CallDecision": true, "TestProvider": true, "TestDecision": true, "TestTranscription": true,

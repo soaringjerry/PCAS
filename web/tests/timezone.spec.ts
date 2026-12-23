@@ -262,7 +262,6 @@ test('project follow-up and upcoming groups use the same calendar as the hall', 
 })
 
 test('source records, background jobs and settings timestamps follow workspace changes', async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.clock.install({ time: new Date(now) })
   const state = workspace()
   const due = '2026-10-03T15:00:00Z'

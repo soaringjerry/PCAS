@@ -295,7 +295,6 @@ async function mountUpgradedInputs(page: Page) {
 test('Gmail 100x command center, synced email inbox, multi-calendar, connector CRUD & geofence edit/delete', async ({ page }) => {
   const { getLastSyncBody } = await mountUpgradedInputs(page)
   await page.setViewportSize({ width: 1440, height: 900 })
-  await page.addInitScript(() => localStorage.setItem('pcas_dev_mode', '1'))
   await page.goto('/inputs')
 
   // 1. Multi-account status on Gmail card, then open Gmail inbox drawer

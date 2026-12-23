@@ -54,14 +54,13 @@ func TestBillingAlertsOverridePoliteRequestsWithoutBulkHeaders(t *testing.T) {
 }
 
 type patrolFixture struct {
-	owners    []memory.ID
-	read      []memory.ID
-	queued    []memory.ID
-	outcomes  []SenderOutcome
-	c         Candidate
-	result    *Action
-	output    string
-	lastInput json.RawMessage
+	owners   []memory.ID
+	read     []memory.ID
+	queued   []memory.ID
+	outcomes []SenderOutcome
+	c        Candidate
+	result   *Action
+	output   string
 }
 
 func (f *patrolFixture) ButlerOwners(context.Context) ([]memory.ID, error) {
@@ -141,7 +140,6 @@ func TestScheduleAllPatrolsEachValidWorkspaceOwner(t *testing.T) {
 }
 
 func (f *patrolFixture) GenerateForJob(_ context.Context, _ worker.Job, _ string, _ prompts.Definition, _ string, b json.RawMessage, _ []memory.Ref) (json.RawMessage, string, error) {
-	f.lastInput = slices.Clone(b)
 	if f.output != "" {
 		return b, f.output, nil
 	}
@@ -278,82 +276,5 @@ func TestFailedRewriteRetriesAndPreservesInstructions(t *testing.T) {
 		if err := p.Process(t.Context(), job); err != nil || f.result.State != Awaiting || f.result.LastError != "butler_output_invalid" || f.result.Body != "Original" || f.result.Rewrite != "Keep the dates" {
 			t.Fatal(err, f.result)
 		}
-	}
-}
-
-func TestPatrolRequiresDirectRecipientWhenKnown(t *testing.T) {
-	const owner = "owner@example.org"
-	for _, tc := range []struct{ name, from, to, cc, text, want string }{
-		{"copy only", "sender@example.org", "kitty@example.org", owner, "", ""},
-		{"list", "sender@example.org", "list@example.org", "", "", ""},
-		{"missing to", "sender@example.org", "", "Owner <OWNER@example.org>", "", ""},
-		{"direct", "sender@example.org", owner, "other@example.org", "", Email},
-		{"both", "sender@example.org", owner, owner, "", Email},
-		{"quoted name", "sender@example.org", `"Owner, Team" <Owner@example.org>`, "", "", Email},
-		{"mixed list", "sender@example.org", "malformed; OWNER@example.org, team@example.org", "", "", Email},
-		{"missing brackets", "sender@example.org", "", "Team; Owner OWNER@example.org", "", ""},
-		{"malformed copy", "sender@example.org", "", "bad; Owner <owner@example.org>", "", ""},
-		{"display name spoof", "sender@example.org", `"owner@example.org" <other@example.org>`, "", "", ""},
-		{"copy with bill", "sender@example.org", "team@example.org", owner, "Please confirm invoice details", Bill},
-		{"legacy", "", "", "", "主题：确认\n发件人：sender@example.org\n收件人：kitty@example.org\n抄送：owner@example.org\n\nPlease reply", ""},
-		{"legacy english", "sender@example.org", "", "", "To: team@example.org\r\nCc: owner@example.org\r\n\r\nPlease reply", ""},
-		{"legacy copy", "", "", "", "发件人：sender@example.org\n抄送：owner@example.org\n\nPlease reply", ""},
-		{"quoted headers", "sender@example.org", "", "", "主题：确认\n\nTo: other@example.org\nCc: owner@example.org", Email},
-		{"transport wins", "sender@example.org", "team@example.org", owner, "To: owner@example.org\n\nPlease reply", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := &patrolFixture{c: Candidate{Subject: "Please confirm", Account: owner, Text: tc.text, Headers: connectors.MailHeaders{From: tc.from, To: tc.to, Cc: tc.cc}}}
-			p := Patrol{Store: f, Generator: f, Now: time.Now}
-			a, ok := f.c.classify()
-			if ok != (tc.want != "") || a.Kind != tc.want {
-				t.Fatal(a, ok)
-			}
-			if err := p.Process(t.Context(), worker.Job{Stage: f.c.StageName()}); err != nil {
-				t.Fatal(err)
-			}
-			if tc.want == "" {
-				if f.result != nil {
-					t.Fatal(f.result)
-				}
-			} else if f.result == nil || f.result.Kind != tc.want || (tc.want == Bill && (f.result.Body != "" || f.result.Recipient != "")) {
-				t.Fatal(f.result)
-			}
-		})
-	}
-}
-
-func TestPatrolDraftInputIncludesRecipientsAndRaisesPreviewCap(t *testing.T) {
-	longBody := "Please confirm: " + strings.Repeat("x", 9000)
-	c := Candidate{
-		Subject: "Please confirm meeting points",
-		Account: "owner@example.org",
-		Text:    longBody,
-		Headers: connectors.MailHeaders{
-			From: "partner@example.org",
-			To:   "owner@example.org, other@example.org",
-			Cc:   "cc@example.org",
-		},
-	}
-	f := &patrolFixture{c: c, output: `{"relevant":true,"rationale":"合作伙伴来信询问确认","draftBody":"Thanks, noted.","expiresOrDueAt":""}`}
-	p := Patrol{Store: f, Generator: f, Now: time.Now}
-	if err := p.Process(t.Context(), worker.Job{Stage: c.StageName()}); err != nil {
-		t.Fatal(err)
-	}
-	var payload struct {
-		OwnerEmail string `json:"ownerEmail"`
-		To         string `json:"to"`
-		Cc         string `json:"cc"`
-		Text       string `json:"text"`
-		Truncated  bool   `json:"truncated"`
-		Omitted    int    `json:"omitted"`
-	}
-	if err := json.Unmarshal(f.lastInput, &payload); err != nil {
-		t.Fatal(err)
-	}
-	if payload.OwnerEmail != "owner@example.org" || payload.To != c.Headers.To || payload.Cc != c.Headers.Cc {
-		t.Fatalf("unexpected recipient metadata: %+v", payload)
-	}
-	if got := len([]rune(payload.Text)); got != maxDraftPreviewRunes || !payload.Truncated || payload.Omitted != len([]rune(longBody))-maxDraftPreviewRunes {
-		t.Fatalf("unexpected preview truncation: runes=%d truncated=%v omitted=%d", got, payload.Truncated, payload.Omitted)
 	}
 }

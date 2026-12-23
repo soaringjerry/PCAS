@@ -26,7 +26,6 @@ import (
 	"github.com/soaringjerry/PCAS/internal/notify"
 	"github.com/soaringjerry/PCAS/internal/postgres"
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
-	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/telegram"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
@@ -67,14 +66,11 @@ func runAfter(ctx context.Context, delay time.Duration, run func()) {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
-	if len(args) > 0 && args[0] == "mcp" {
-		return mcpCommand(ctx, args[1:])
-	}
 	if len(args) > 0 && (args[0] == "chatgpt-login" || args[0] == "chatgpt-import" || args[0] == "chatgpt-verify") {
 		return chatgptCommand(ctx, args)
 	}
 	if len(args) != 1 || (args[0] != "serve" && args[0] != "worker" && args[0] != "migrate") {
-		return fmt.Errorf("usage: pcas {serve|worker|migrate|mcp}")
+		return fmt.Errorf("usage: pcas {serve|worker|migrate}")
 	}
 	command := args[0]
 	cfg, err := config.Load(command)
@@ -213,9 +209,6 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 				}
 			})
 		}
-		start(7, func() {
-			retrieval.ShadowService{Store: db, Models: models, Gateway: app.Gateway(composed)}.Run(backfillCtx, logger)
-		})
 		start(1, func() { db.RunStatus(backfillCtx, logger) })
 		start(2, func() { db.RunOrganize(backfillCtx, logger) })
 		start(3, func() { db.RunCompare(backfillCtx, logger) })
@@ -251,7 +244,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	memSvc := memory.NewService(db)
 	sender := connectors.NewGoogleSenderManager("")
 	review := butler.Review{Store: db, Sender: sender}
-	apiOpts := httpapi.Options{EmbeddingShadow: db, MCP: app.MCP(composed), SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

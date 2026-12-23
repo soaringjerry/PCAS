@@ -16,12 +16,11 @@ import (
 )
 
 const (
-	Stage                = "memory.butler"
-	HourlyCalls          = 10
-	Interval             = 30 * time.Minute
-	Window               = 14 * 24 * time.Hour
-	ignoreThreshold      = 3
-	maxDraftPreviewRunes = 8000
+	Stage           = "memory.butler"
+	HourlyCalls     = 10
+	Interval        = 30 * time.Minute
+	Window          = 14 * 24 * time.Hour
+	ignoreThreshold = 3
 )
 
 type SenderOutcome struct {
@@ -74,68 +73,6 @@ func (c Candidate) StageName() string {
 	return Stage + ":mail"
 }
 
-// Only read the leading envelope of an older import. Quoted headers in
-// the message body must never override the transport recipients.
-func (c Candidate) envelope() connectors.MailHeaders {
-	h := c.Headers
-	if h.From != "" && h.To != "" && h.Cc != "" {
-		return h
-	}
-	for line := range strings.SplitSeq(c.Text, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			break
-		}
-		key, value, ok := strings.Cut(strings.Replace(line, "：", ":", 1), ":")
-		if !ok {
-			break
-		}
-		value = strings.TrimSpace(value)
-		switch strings.ToLower(strings.TrimSpace(key)) {
-		case "发件人", "from":
-			if h.From == "" {
-				h.From = value
-			}
-		case "收件人", "to":
-			if h.To == "" {
-				h.To = value
-			}
-		case "抄送", "cc":
-			if h.Cc == "" {
-				h.Cc = value
-			}
-		}
-	}
-	return h
-}
-
-func recipientAddresses(header string) map[string]bool {
-	found := map[string]bool{}
-	if list, err := mail.ParseAddressList(header); err == nil {
-		for _, addr := range list {
-			found[strings.ToLower(addr.Address)] = true
-		}
-		return found
-	}
-	// Some imports use semicolons or contain a malformed display name.
-	for _, part := range strings.FieldsFunc(header, func(r rune) bool { return r == ',' || r == ';' }) {
-		addr := senderAddress(strings.TrimSpace(part))
-		if addr == "" {
-			if _, rest, ok := strings.Cut(part, "<"); ok {
-				candidate, _, _ := strings.Cut(rest, ">")
-				addr = senderAddress(strings.TrimSpace(candidate))
-			} else if fields := strings.Fields(part); len(fields) > 1 {
-				// A display name without angle brackets is not RFC 5322.
-				addr = senderAddress(fields[len(fields)-1])
-			}
-		}
-		if addr != "" {
-			found[addr] = true
-		}
-	}
-	return found
-}
-
 func (c Candidate) classify() (Action, bool) {
 	a := Action{SourceID: c.SourceID, SourceVersion: c.SourceVersion, DeadlineID: c.DeadlineID, Subject: strings.Join(strings.Fields(c.Subject), " "), Due: c.Due, AccountEmail: c.Account, From: c.Headers.From}
 	if a.Subject == "" || c.Headers.Sent {
@@ -153,8 +90,16 @@ func (c Candidate) classify() (Action, bool) {
 		a.DedupKey = c.StageName()
 		return a, true
 	}
-	h := c.envelope()
-	a.From = h.From
+	// Older imports have a canonical envelope followed by a blank line.
+	if a.From == "" && strings.HasPrefix(c.Text, "主题：") {
+		header, _, _ := strings.Cut(c.Text, "\n\n")
+		for _, line := range strings.Split(header, "\n") {
+			if value, ok := strings.CutPrefix(line, "发件人："); ok {
+				a.From = strings.TrimSpace(value)
+				break
+			}
+		}
+	}
 	addr, err := mail.ParseAddress(a.From)
 	if err == nil && strings.EqualFold(addr.Address, c.Account) {
 		return Action{}, false
@@ -162,12 +107,6 @@ func (c Candidate) classify() (Action, bool) {
 	bulk := c.Headers.Bulk || (err == nil && automatedSender.MatchString(addr.Address)) || automated.MatchString(a.From+" "+c.Subject+" "+c.Text)
 	text := a.Subject + " " + c.Text
 	reply := !bulk && err == nil && inquiry.MatchString(text)
-	if owner := strings.ToLower(strings.TrimSpace(c.Account)); reply && owner != "" {
-		to := recipientAddresses(h.To)
-		if !to[owner] && (len(to) > 0 || recipientAddresses(h.Cc)[owner]) {
-			reply = false
-		}
-	}
 	if billSubject.MatchString(a.Subject) || (!reply && billSignal.MatchString(text)) {
 		a.Kind = Bill
 		return a, true
@@ -321,22 +260,9 @@ func (p Patrol) Process(ctx context.Context, job worker.Job) error {
 			refs = append(refs, memory.Ref{ID: memory.ID(c.SourceID), Kind: memory.SourceKind, Version: c.SourceVersion})
 		}
 		now := p.Now().UTC()
-		h := c.envelope()
 		body := []rune(c.Text)
-		n := min(len(body), maxDraftPreviewRunes)
-		input, err := json.Marshal(map[string]any{
-			"kind":       a.Kind,
-			"subject":    a.Subject,
-			"sender":     a.From,
-			"ownerEmail": c.Account,
-			"to":         h.To,
-			"cc":         h.Cc,
-			"text":       string(body[:n]),
-			"truncated":  len(body) > n,
-			"omitted":    len(body) - n,
-			"due":        a.Due,
-			"now":        now,
-		})
+		n := min(len(body), 3000)
+		input, err := json.Marshal(map[string]any{"kind": a.Kind, "subject": a.Subject, "sender": a.From, "text": string(body[:n]), "omitted": len(body) - n, "due": a.Due, "now": now})
 		if err != nil {
 			return err
 		}

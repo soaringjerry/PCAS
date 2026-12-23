@@ -155,14 +155,6 @@ func (s *Intake) RecallWith(ctx context.Context, scope memory.Scope, in memory.R
 // already holding the owner transaction must not open another transaction or
 // reserve model cost; they use lexical/graph retrieval when no vector is supplied.
 func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in memory.RecallRequest, b memory.Budget, query, fts string, vector []byte, model string, offset int, fingerprint string, tokens []string, out *memory.RecallResult) error {
-	var vault map[memory.ID]bool
-	if scope.Team || !scope.IsOwner {
-		var err error
-		vault, err = memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, scope.PrincipalID, nil)
-		if err != nil {
-			return err
-		}
-	}
 	structured := []memory.Ref{}
 	if scope.Team && in.Team != nil {
 		var err error
@@ -170,7 +162,6 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		if err != nil {
 			return err
 		}
-		structured = memoryread.FilterVaultRefs(ctx, structured, vault)
 		out.Structured = structured
 		if len(structured) > 0 && in.Team.Candidates > b.Candidates {
 			b.Candidates = in.Team.Candidates
@@ -185,34 +176,18 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// returned. Choosing a passage for every match, and joins the planner ran
 	// as a scan per row, made this take a minute or more over tens of
 	// thousands of records.
-	dimensions := EmbeddingDimensions(vector)
-	half := false
-	if dimensions == 3072 {
-		var err error
-		half, err = useHalfVectors(ctx, tx, scope.OwnerID, model)
-		if err != nil {
-			return err
-		}
-	}
-	if dimensions == 1536 || half {
-		if _, err := tx.Exec(ctx, "SET LOCAL hnsw.ef_search = 120"); err != nil {
-			return err
-		}
-	}
-	const vectorTerm = `+coalesce(vs.similarity,0)`
-	querySQL := `WITH ` + vectorCandidates(dimensions, half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
+	querySQL := `WITH ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
  SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,
 		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
 		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
          +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
- ` + vectorTerm + `
+		 +CASE WHEN $11::text IS NULL THEN 0 ELSE coalesce(greatest((SELECT max(1-(e.embedding <=> $11::vector)) FROM embeddings e WHERE e.owner_id=t.owner_id AND e.record_id=t.id AND e.record_version=t.version AND e.model=$12 AND e.dimensions=$13),(SELECT max(1-(e.embedding <=> $11::vector)) FROM chunks c JOIN embeddings e ON (e.owner_id,e.record_id)=(c.owner_id,c.id) WHERE c.owner_id=t.owner_id AND c.source_id=t.id AND c.source_version=t.version AND e.model=$12 AND e.dimensions=$13)),0) END
 		 +CASE WHEN t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[]))) THEN 10 ELSE 0 END
 		 +CASE WHEN $6='continue' THEN coalesce(CASE WHEN a.pinned THEN 1 ELSE exp(-0.693147*greatest(0,extract(epoch from(now()-a.last_effective_use_at)))/(a.half_life_seconds*a.stability)) END,0)*0.2 ELSE 0 END) AS score,
          coalesce(src.connector,'') AS connector,coalesce(src.external_id,'') AS external_id,
          rv.expressed_at,rv.recorded_at,t.id=ANY($8::uuid[]) AS explicit
 		 FROM owner_memory_text t JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
-		 LEFT JOIN vector_scores vs ON (vs.id,vs.version)=(t.id,t.version)
- LEFT JOIN applicable av ON av.claim_id=t.id
+		 LEFT JOIN applicable av ON av.claim_id=t.id
 		 CROSS JOIN LATERAL (SELECT lower(t.body) AS body OFFSET 0) lb
 		 CROSS JOIN (SELECT coalesce((SELECT array_agg('%'||replace(replace(replace(lower(token),'\','\\'),'%','\%'),'_','\_')||'%') FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS patterns) words
 		 JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(t.owner_id,t.id,t.version)
@@ -227,25 +202,24 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		 AND ($10::timestamptz IS NULL OR rv.recorded_at<=$10)
 		 AND ($4='' OR lb.body LIKE ANY(words.patterns) OR position(lower($4) in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
 		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
- OR vs.similarity>0.50)
+		 OR ($11::text IS NOT NULL AND (EXISTS(SELECT 1 FROM embeddings e WHERE e.owner_id=t.owner_id AND e.record_id=t.id AND e.record_version=t.version AND e.model=$12 AND CASE WHEN e.dimensions=$13 THEN (e.embedding <=> $11::vector)<0.50 ELSE false END) OR EXISTS(SELECT 1 FROM chunks c JOIN embeddings e ON (e.owner_id,e.record_id)=(c.owner_id,c.id) WHERE c.owner_id=t.owner_id AND c.source_id=t.id AND c.source_version=t.version AND e.model=$12 AND CASE WHEN e.dimensions=$13 THEN (e.embedding <=> $11::vector)<0.50 ELSE false END))))
  )`
-	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,hit.ordinal,hit.start_rune,hit.end_rune,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
+	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
          coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count
  FROM picked p
  JOIN LATERAL (SELECT m.body FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
-          SELECT c.ordinal,c.start_rune,c.end_rune,c.body,c.body AS excerpt
+          SELECT '[片段 ' || c.ordinal::text || '；字符 ' || c.start_rune::text || '-' || c.end_rune::text || '] ' || c.body AS body,c.body AS excerpt
           FROM chunks c JOIN record_versions cv ON (cv.owner_id,cv.record_id,cv.version)=(c.owner_id,c.id,c.version)
           JOIN owner_memory_records cr ON (cr.owner_id,cr.id)=(c.owner_id,c.id)
-          LEFT JOIN nearest n ON (n.owner_id,n.record_id,n.record_version)=(c.owner_id,c.id,c.version)
- WHERE p.kind='source' AND c.owner_id=$1 AND c.source_id=p.uid AND c.source_version=p.version
+          WHERE p.kind='source' AND c.owner_id=$1 AND c.source_id=p.uid AND c.source_version=p.version
             AND cv.state='active' AND cr.state='active'
           ORDER BY
             (CASE WHEN $4!='' AND position(lower($4) in lower(c.body))>0 THEN 5 ELSE 0 END
              +CASE WHEN $5='' THEN 0 ELSE ts_rank_cd(c.search_vector,to_tsquery('simple',$5)) END
              + (SELECT count(*) FROM unnest($16::text[]) token WHERE length(token)>1 AND position(lower(token) in lower(c.body))>0)::float
- +coalesce(n.similarity,0)) DESC,
+             +CASE WHEN $11::text IS NULL THEN 0 ELSE coalesce((SELECT max(CASE WHEN e.dimensions=$13 THEN 1-(e.embedding <=> $11::vector) ELSE 0 END) FROM embeddings e WHERE (e.owner_id,e.record_id,e.record_version)=(c.owner_id,c.id,c.version) AND e.model=$12),0) END) DESC,
             c.ordinal
           LIMIT 1
         ) hit ON true
@@ -276,6 +250,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	querySQL = strings.Replace(querySQL, `+CASE WHEN $6='continue' THEN coalesce(CASE WHEN a.pinned THEN 1 ELSE exp(-0.693147*greatest(0,extract(epoch from(now()-a.last_effective_use_at)))/(a.half_life_seconds*a.stability)) END,0)*0.2 ELSE 0 END`, "+0.2*("+activityTerm+")", 1)
 	if scope.Team && in.Team != nil && in.Team.RankFusion {
 		// Keep independently ranked lexical and vector evidence on the scoped row set.
+		vectorTerm := `+CASE WHEN $11::text IS NULL THEN 0 ELSE coalesce(greatest((SELECT max(1-(e.embedding <=> $11::vector)) FROM embeddings e WHERE e.owner_id=t.owner_id AND e.record_id=t.id AND e.record_version=t.version AND e.model=$12 AND e.dimensions=$13),(SELECT max(1-(e.embedding <=> $11::vector)) FROM chunks c JOIN embeddings e ON (e.owner_id,e.record_id)=(c.owner_id,c.id) WHERE c.owner_id=t.owner_id AND c.source_id=t.id AND c.source_version=t.version AND e.model=$12 AND e.dimensions=$13)),0) END`
 		querySQL = strings.Replace(querySQL, vectorTerm, "", 1)
 		objectMatch := `t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))`
 		querySQL = strings.Replace(querySQL, `+CASE WHEN `+objectMatch+` THEN 10 ELSE 0 END`, "", 1)
@@ -292,9 +267,9 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,ordinal,start_rune,end_rune,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count"
+	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
-	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, dimensions, b.Candidates + 1, offset, tokens, scope.Team}
+	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, EmbeddingDimensions(vector), b.Candidates + 1, offset, tokens, scope.Team}
 	// A diagnostic clock fixes decay only. Production retains the transaction's
 	// now(), and applicable versions, permissions, and usage keep actual time.
 	var activityAt *time.Time
@@ -336,19 +311,14 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	for rows.Next() {
 		var ref memory.Ref
 		var text string
-		var ordinal, startRune, endRune *int
 		var score float64
 		var role, branch string
 		var gaps []string
 		var excerpt memory.RecallExcerpt
 		var total int
-		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &ordinal, &startRune, &endRune, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total); err != nil {
+		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total); err != nil {
 			rows.Close()
 			return err
-		}
-		if vault[ref.ID] {
-			modelcall.CountFiltered(ctx, 1)
-			continue
 		}
 		if scope.Team && ref.Kind == memory.SourceKind {
 			totalSources = total
@@ -369,9 +339,6 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		if claimBudgetFull {
 			continue
-		}
-		if ordinal != nil {
-			text = retrieval.ChunkLabel(*ordinal, *startRune, *endRune, text)
 		}
 		text = retrieval.ContextLabel(role, branch, text)
 		out.Coverage.Gaps = append(out.Coverage.Gaps, gaps...)
@@ -409,16 +376,13 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		return err
 	}
 	for _, relation := range relations {
-		if vault[relation.ID] {
-			continue
-		}
 		ev, err := EvidenceTx(ctx, tx, scope, relation.Ref)
 		if err != nil {
 			return err
 		}
 		out.Evidence = append(out.Evidence, ev...)
 	}
-	for _, ref := range memoryread.FilterVaultRefs(ctx, related, vault) {
+	for _, ref := range related {
 		if len(out.Memories) >= b.Candidates {
 			out.Coverage.Gaps = append(out.Coverage.Gaps, retrieval.GapRelationBudget)
 			break
@@ -455,9 +419,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			pending.Close()
 			return err
 		}
-		if !vault[id] {
-			out.Coverage.PendingSources = append(out.Coverage.PendingSources, id)
-		}
+		out.Coverage.PendingSources = append(out.Coverage.PendingSources, id)
 	}
 	err = pending.Err()
 	pending.Close()
@@ -505,26 +467,7 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 	}
 	returnOutErr := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
 		refs := []memory.Ref{}
-		var vault map[memory.ID]bool
-		if scope.Team || !scope.IsOwner {
-			ids := make([]string, 0, len(in.Refs))
-			for _, ref := range in.Refs {
-				if !ref.ID.Valid() {
-					return memory.ErrInvalid
-				}
-				ids = append(ids, string(ref.ID))
-			}
-			var err error
-			vault, err = memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, scope.PrincipalID, ids)
-			if err != nil {
-				return err
-			}
-		}
 		for _, ref := range in.Refs {
-			if vault[ref.ID] {
-				modelcall.CountFiltered(ctx, 1)
-				continue
-			}
 			if !ref.ID.Valid() || ref.Version < 0 {
 				return memory.ErrInvalid
 			}
@@ -615,7 +558,7 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 
 // Pick one current, readable excerpt per source, preserving retrieval rank.
 // Recheck only record metadata here: the matched text is already in Recall.
-func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, excerpts []memory.RecallExcerpt, historyRequests []string, maxSegments, maxCharacters int, db ...*kernel.DB) ([]memory.RecallExcerpt, error) {
+func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, excerpts []memory.RecallExcerpt, historyRequests []string, maxSegments, maxCharacters int) ([]memory.RecallExcerpt, error) {
 	ids := []memory.ID{}
 	for _, excerpt := range excerpts {
 		if excerpt.Kind == memory.SourceKind {
@@ -626,11 +569,7 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	if len(ids) == 0 {
 		return selected, nil
 	}
-	visible := "true"
-	if principal != "" && !memoryread.CanReadVault(principal, db...) {
-		visible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
-	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version,`+visible+` FROM owner_memory_records r
+	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version FROM owner_memory_records r
  JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.kind='source' AND r.state='active' AND v.state='active'
  AND `+accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4"), string(scope.OwnerID), ids, principal, thingID)
@@ -640,14 +579,9 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	current := map[memory.Ref]bool{}
 	for rows.Next() {
 		ref := memory.Ref{Kind: memory.SourceKind}
-		var allowed bool
-		if err := rows.Scan(&ref.ID, &ref.Version, &allowed); err != nil {
+		if err := rows.Scan(&ref.ID, &ref.Version); err != nil {
 			rows.Close()
 			return nil, err
-		}
-		if !allowed {
-			modelcall.CountFiltered(ctx, 1)
-			continue
 		}
 		current[ref] = true
 	}

@@ -42,7 +42,6 @@ type Job struct {
 	Record     memory.Ref
 	Stage      string
 	Attempts   int
-	Priority   int
 	LeaseToken memory.ID
 }
 
@@ -100,37 +99,11 @@ func New(queue Queue, handlers map[string]Handler, logger *slog.Logger) *Worker 
 }
 
 func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
-	return w.runOnce(ctx, &stageBurst{})
-}
-
-type stageBurst struct {
-	family          string
-	count, priority int
-}
-
-type affinityQueue interface {
-	ClaimPreferred(context.Context, time.Duration, string, int) (*Job, error)
-}
-
-func (w *Worker) runOnce(ctx context.Context, burst *stageBurst) (bool, error) {
-	var job *Job
-	var err error
-	if q, ok := w.queue.(affinityQueue); ok && burst.count > 0 && burst.count < 8 {
-		job, err = q.ClaimPreferred(ctx, 5*time.Minute, burst.family, burst.priority)
-	} else {
-		*burst = stageBurst{}
-		job, err = w.queue.Claim(ctx, 5*time.Minute)
-	}
+	job, err := w.queue.Claim(ctx, 5*time.Minute)
 	if err != nil || job == nil {
-		*burst = stageBurst{}
 		return false, err
 	}
-	family, _, _ := strings.Cut(job.Stage, ":")
-	if family != burst.family || job.Priority != burst.priority {
-		*burst = stageBurst{family: family, priority: job.Priority}
-	}
-	burst.count++
-	handler, ok := w.handlers[family]
+	handler, ok := w.handlers[strings.SplitN(job.Stage, ":", 2)[0]]
 	if !ok {
 		return true, ignoreLostLease(w.queue.Block(ctx, *job, "handler_not_configured"))
 	}
@@ -145,9 +118,7 @@ func (w *Worker) runOnce(ctx context.Context, burst *stageBurst) (bool, error) {
 	} // lease recovery handles shutdown
 	code, retry := "processing_failed", true
 	var failure *JobError
-	if errors.Is(err, memory.ErrVaultCloudBlocked) {
-		code, retry = memory.ErrVaultCloudBlocked.Error(), false
-	} else if errors.As(err, &failure) {
+	if errors.As(err, &failure) {
 		code, retry = failure.Code, failure.Retry
 		if !failure.Until.IsZero() {
 			queue, ok := w.queue.(deferredQueue)
@@ -203,13 +174,12 @@ func (w *Worker) Run(ctx context.Context) error {
 }
 
 func (w *Worker) run(ctx context.Context) error {
-	var burst stageBurst
 	backoff := time.Second
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
-		worked, err := w.runOnce(ctx, &burst)
+		worked, err := w.RunOnce(ctx)
 		if ctx.Err() != nil {
 			return nil
 		}

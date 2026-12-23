@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
-	"time"
 )
 
 func openAIResponsesToolDefs(defs []ToolDef) []any {
@@ -36,7 +35,6 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 	synthesisRetry := false
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
-		roundStart := time.Now()
 		offerTools := !synthesisRetry && !rt.shouldStopOfferingTools(ctx, round)
 		body := map[string]any{
 			"model":             p.Model,
@@ -58,7 +56,9 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		total.recordRound(p, round, Result{InputTokens: resp.Usage.Input, OutputTokens: resp.Usage.Output, CachedInputTokens: resp.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens}, body, false)
+		total.InputTokens += resp.Usage.Input
+		total.OutputTokens += resp.Usage.Output
+		total.CachedInputTokens += resp.Usage.InputTokensDetails.CachedTokens
 
 		var textParts []string
 		var batch []ToolCall
@@ -110,17 +110,14 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 		if resp.IncompleteDetails != nil {
 			finishReason = strings.TrimSpace(resp.IncompleteDetails.Reason)
 		}
-		assistantText := strings.Join(textParts, "")
-		entry := rt.captureRound(&total, roundStart, synthesisRetry, finishReason, assistantText)
-		if strings.TrimSpace(assistantText) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
+		if strings.TrimSpace(strings.Join(textParts, "")) == "" && IsOutputLimit(finishReason) && !synthesisRetry && ctx.Err() == nil {
 			synthesisRetry = true
 			lastRound = round + 1
 			p.MaxOutput = synthesisLimit(p.MaxOutput)
 			continue
 		}
 		if len(batch) > 0 && offerTools {
-			outputs, traces := rt.executeBatch(ctx, round, assistantText, batch)
-			rt.captureBatch(entry, batch, outputs, traces)
+			outputs := rt.executeBatch(ctx, round, strings.Join(textParts, ""), batch)
 			inputItems = append(inputItems, preservedItems...)
 			for idx := range batch {
 				inputItems = append(inputItems, map[string]any{
@@ -131,7 +128,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			}
 			continue
 		}
-		total.Text = assistantText
+		total.Text = strings.Join(textParts, "")
 		total.Searches = rt.searches
 		total.ToolTraces = rt.traces
 		if strings.TrimSpace(total.Text) == "" {

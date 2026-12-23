@@ -17,20 +17,16 @@ const persistentJobStageSQL = "j.stage ~ '^(dream\\.review|curiosity\\.explore|m
 const persistentStageSQL = "stage ~ '^(dream\\.review|curiosity\\.explore|memory\\.(organize|compare|entity_compare|entity_candidates|handover|project_handover|effort|topic_project|date_tidy|graph_weave|graph_detective|persona|butler)):'"
 
 func (s *Store) Claim(ctx context.Context, lease time.Duration) (*worker.Job, error) {
-	return s.claim(ctx, lease, false, "", 0)
+	return s.claim(ctx, lease, false)
 }
 
 // ClaimIndex reserves indexing capacity independently of long model calls.
 // Both lanes use the same lease fencing, pause and fresh-input rules.
 func (s *Store) ClaimIndex(ctx context.Context, lease time.Duration) (*worker.Job, error) {
-	return s.claim(ctx, lease, true, "", 0)
+	return s.claim(ctx, lease, true)
 }
 
-func (s *Store) ClaimPreferred(ctx context.Context, lease time.Duration, family string, priority int) (*worker.Job, error) {
-	return s.claim(ctx, lease, false, family, priority)
-}
-
-func (s *Store) claim(ctx context.Context, lease time.Duration, indexOnly bool, family string, band int) (*worker.Job, error) {
+func (s *Store) claim(ctx context.Context, lease time.Duration, indexOnly bool) (*worker.Job, error) {
 	if err := s.WarnLongDeferrals(ctx); err != nil {
 		return nil, err
 	}
@@ -57,19 +53,7 @@ func (s *Store) claim(ctx context.Context, lease time.Duration, indexOnly bool, 
 	}
 	args := []any{lease.Seconds(), leaseToken, kernel.MaxAttempts}
 	for {
-		// Keep the cursor in FIFO order. Affinity breaks ties only inside
-		// the eligible page after priority and card rotation.
-		sql := strings.Replace(query, "kind FROM claimed", "kind,priority FROM claimed", 1)
-		params := args
-		if family != "" {
-			pref := "CASE WHEN j.priority=$5 AND split_part(j.stage,':',1)=$4 THEN 0 ELSE 1 END,"
-			if len(args) > 3 {
-				pref = "CASE WHEN j.priority=$9 AND split_part(j.stage,':',1)=$8 THEN 0 ELSE 1 END,"
-			}
-			sql = strings.Replace(sql, claimFIFO, pref+claimFIFO, 1)
-			params = append(params, family, band)
-		}
-		err = s.Pool.QueryRow(ctx, sql, params...).Scan(&id, &ownerID, &recordID, &job.Record.Version, &job.Stage, &job.Attempts, &token, &kind, &job.Priority)
+		err = s.Pool.QueryRow(ctx, query, args...).Scan(&id, &ownerID, &recordID, &job.Record.Version, &job.Stage, &job.Attempts, &token, &kind)
 		if !errors.Is(err, pgx.ErrNoRows) {
 			break
 		}
@@ -326,12 +310,11 @@ const claimCandidate = `SELECT j.id,r.kind,j.priority AS dispatch_priority
 		 JOIN owner_memory_records live ON(live.owner_id,live.id,live.version)=(family.owner_id,family.record_id,family.record_version) AND live.state='active'
 		 WHERE sibling.owner_id=own.owner_id AND sibling.conversation_key=own.conversation_key
 		 AND family.stage LIKE 'source.extract:conversation:%' AND family.state IN('queued','leased')))`
-const claimFIFO = " j.available_at,j.created_at,j.id FOR UPDATE"
 const claimFinish = `
 		ORDER BY dispatch_priority,
  CASE WHEN j.priority=8 AND ((j.stage LIKE 'memory.card:%' AND (SELECT prefer_cards FROM background_dispatch))
  OR ((j.stage LIKE 'memory.compare:%' OR j.stage LIKE 'memory.entity_compare:%') AND NOT (SELECT prefer_cards FROM background_dispatch))) THEN 0 ELSE 1 END,
-` + claimFIFO + ` OF j SKIP LOCKED LIMIT 1
+ j.available_at,j.created_at,j.id FOR UPDATE OF j SKIP LOCKED LIMIT 1
 	), claimed AS (UPDATE memory_jobs j SET priority=c.dispatch_priority,state='leased',attempts=j.attempts+1,lease_until=now()+$1*interval '1 second',lease_token=$2,updated_at=now()
 	FROM candidate c WHERE j.id=c.id RETURNING j.id,j.owner_id,j.record_id,j.record_version,j.stage,j.attempts,j.lease_token,c.kind,j.priority
  ), rotated AS (UPDATE background_dispatch SET prefer_cards=claimed.stage NOT LIKE 'memory.card:%'

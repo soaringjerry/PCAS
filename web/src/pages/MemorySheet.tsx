@@ -1,9 +1,7 @@
-import { MemoryRecallActions } from '../components/MemoryRecallActions'
 import { VersionHistoryButton } from '../components/VersionHistorySheet'
 import { useEffect, useRef, useState } from 'react'
 import { CircleAlert, Trash2 } from 'lucide-react'
 import { Checkbox, Chip } from '../components/controls'
-import { DrawerSwitcher } from '../components/PrivacyDrawerControls'
 import { EventTime, Fade, FromLine, Groups, Mentions, ProjectLink, SaidAt, TrustMark } from '../components/Marks'
 import { ConfirmModal, SideSheet } from '../components/Overlay'
 import { Button, Spinner, Tag } from '../components/ui'
@@ -15,7 +13,7 @@ import { useMemory, useMergedInto } from '../store/memories'
 import { useToast } from '../store/toast'
 import { hasEventTime, categoryOf } from './libraryMemory'
 
-const actor = { user: '你', ai: 'AI', import: '导入', system: '系统', mcp: 'MCP 工具' } as const
+const actor = { user: '你', ai: 'AI', import: '导入', system: '系统' } as const
 
 export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGroup, onDeleted, onOpen, onRestored, showMerged = false }: {
   memory: Memory
@@ -101,9 +99,9 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
               </Button>
             )}
           </div>
-          <MemoryRecallActions memory={memory} />
           <div className="row small muted">
             <Fade value={memory.exposure} />
+            <Button size="sm" variant="quiet" onClick={() => dispatch({ type: 'pinMemory', id: memory.id })}>{memory.pinned ? '取消固定保留' : '固定保留'}</Button>
             <span>{memory.exposure < 0.4 ? '很久没用到，已经变淡，但还在' : `最近用到：${formatAgo(memory.lastUsedAt, state.settings.timezone ?? 'UTC')}`}</span>
           </div>
         </div>
@@ -148,8 +146,6 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
             )}
           </dl>
         )}
-
-        <DrawerSwitcher memory={memory} />
 
         <div className="stack-sm">
           <h3 className="sheet-subtitle">谁能看到</h3>

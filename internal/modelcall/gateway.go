@@ -80,8 +80,6 @@ type Policy interface{ CallPolicy() }
 
 // Request separates execution identity from an individual paid invocation.
 type Request struct {
-	RequireLocal          bool
-	PrivacyBlocks         []PrivacyBlockEvent
 	OwnerID               memory.ID
 	ExecutionID           memory.ID
 	RootExecutionID       memory.ID
@@ -97,15 +95,10 @@ type Request struct {
 	Prompt json.RawMessage
 	// ModelInput is the text that the provider receives. When it is empty the
 	// provider receives Prompt.
-	ModelInput    string
-	CacheMetadata map[string]any
+	ModelInput string
 	// CachePrefixBytes is the optional byte offset in ModelInput separating
 	// the stable prefix from the dynamic tail for explicit block caching.
-	CachePrefixBytes   int
-	StaticPrefixBytes  int
-	HistoryPrefixBytes int
-	HistoryTurnOffsets []int
-	PromptSections     []ai.PromptSectionSpan
+	CachePrefixBytes int
 	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
 	// calling for interactive agent turns (Secretary & Deputy).
 	Tools       []ai.ToolDef
@@ -141,9 +134,6 @@ func (r Request) IsSelfcheck() bool {
 	return r.Stage == "selfcheck" || strings.HasPrefix(r.Stage, "selfcheck:")
 }
 
-// IsAuditorCheck identifies the independent, evidence-only review.
-func (r Request) IsAuditorCheck() bool { return r.Stage == "auditor_check" }
-
 // RoutingDecision records why the gateway selected the provider for a call.
 type RoutingDecision struct {
 	RoleKey      string `json:"roleKey,omitempty"`
@@ -169,18 +159,16 @@ func (r Request) RequiredCapabilities() []string {
 // PaidResult retains the original input and billing identity on every retry.
 // Legacy receipts can lack InvocationID; do not invent historical metadata.
 type PaidResult struct {
-	InvocationID      memory.ID            `json:"invocationId,omitempty"`
-	CallErrorCode     string               `json:"callErrorCode,omitempty"`
-	RecoveryReason    string               `json:"recoveryReason,omitempty"`
-	ErrorDetail       string               `json:"-"`
-	FailureDetails    *FailureDetails      `json:"failureDetails,omitempty"`
-	RetryUntil        time.Time            `json:"-"`
-	NotApplicable     bool                 `json:"notApplicable,omitempty"`
-	ReservedCost      float64              `json:"reservedCost,omitempty"`
-	Searches          []string             `json:"searches,omitempty"`
-	RoundTranscripts  []ai.RoundTranscript `json:"roundTranscripts,omitempty"`
-	RoundUsages       []ai.RoundUsage      `json:"roundUsages,omitempty"`
-	ToolTraces        []ai.ToolTrace       `json:"toolTraces,omitempty"`
+	InvocationID      memory.ID       `json:"invocationId,omitempty"`
+	CallErrorCode     string          `json:"callErrorCode,omitempty"`
+	RecoveryReason    string          `json:"recoveryReason,omitempty"`
+	ErrorDetail       string          `json:"-"`
+	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
+	RetryUntil        time.Time       `json:"-"`
+	NotApplicable     bool            `json:"notApplicable,omitempty"`
+	ReservedCost      float64         `json:"reservedCost,omitempty"`
+	Searches          []string        `json:"searches,omitempty"`
+	ToolTraces        []ai.ToolTrace  `json:"toolTraces,omitempty"`
 	DurationMS        *int64
 	Prompt            json.RawMessage
 	Output            string
@@ -236,7 +224,6 @@ type Journal interface {
 }
 
 type Gateway struct {
-	privacy       PrivacyGuard
 	providers     Providers
 	accounting    Accounting
 	results       Results
@@ -286,37 +273,6 @@ func (g *Gateway) SupportsTools(ctx context.Context, ownerID memory.ID, function
 	return err == nil && g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: []ai.ToolDef{{Name: "probe"}}}) == nil
 }
 
-type roleRoutingJournal interface {
-	RoleRouting(context.Context, Request) RoleRoutingHint
-}
-
-// HasIndependentAuditor checks the route before reserving an audit slot or
-// repeating a synchronous review. Providers without a router own their routing.
-func (g *Gateway) HasIndependentAuditor(ctx context.Context, ownerID memory.ID, primaryProviderID string, requireLocal bool) bool {
-	if _, ok := g.providers.(*ai.Registry); !ok {
-		return true
-	}
-	request := Request{OwnerID: ownerID, Function: "secretary", Stage: "auditor_check", ProviderID: primaryProviderID, RequireLocal: requireLocal}
-	if execution, ok := Execution(ctx); ok && execution.OwnerID == ownerID && execution.Function == request.Function {
-		request.ExecutionID, request.RootExecutionID = execution.ExecutionID, execution.RootExecutionID
-	}
-	_, err := g.resolveProvider(ctx, &request)
-	return err == nil
-}
-
-// The router relaxes exclusions when no candidate matches. Check its actual
-// choice both during preflight and at dispatch, when availability may differ.
-func independentAuditor(reg *ai.Registry, selection ai.SelectionRequest, id string) bool {
-	if id == "" || id == selection.ExcludeProviderID || reg.IsProviderCoolingDown(id) {
-		return false
-	}
-	p, ok := reg.Get(id)
-	if !ok || selection.RequireLocal && !p.IsLocalOrLAN() {
-		return false
-	}
-	return id == selection.ManualProviderID || selection.ExcludeVendor == "" || ai.VendorFamily(p) != selection.ExcludeVendor
-}
-
 const (
 	JEVShadowStage = "reader:jev:shadow"
 	JEVCanaryStage = "reader:jev:canary"
@@ -352,7 +308,9 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		}
 	}
 	var hint RoleRoutingHint
-	if rr, ok := g.journal.(roleRoutingJournal); ok {
+	if rr, ok := g.journal.(interface {
+		RoleRouting(context.Context, Request) RoleRoutingHint
+	}); ok {
 		hint = rr.RoleRouting(ctx, *request)
 	}
 	// The shared prefix belongs to this execution's draft, even when the
@@ -376,10 +334,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
 		shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
 		switch {
-		case request.IsAuditorCheck():
-			shouldRoute = true
-			hint.RoleKey = "auditor"
-		case providerID == "auto" || (request.RequireLocal && providerID == ""):
+		case providerID == "auto":
 			shouldRoute = true
 		case hasRoleOverride:
 			shouldRoute = true
@@ -407,34 +362,15 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 			}); ok {
 				util = bu.BudgetUtilization(ctx, request.OwnerID)
 			}
-			selection := ai.SelectionRequest{
+			if dec := router.SelectProvider(ai.SelectionRequest{
 				Role:              role,
 				RoleKey:           hint.RoleKey,
 				ManualProviderID:  hint.PreferredProvider,
 				PreferredTier:     hint.PreferredTier,
 				StickyProviderID:  hint.StickyProviderID,
 				RequireSearch:     request.Search,
-				RequireLocal:      request.RequireLocal,
 				BudgetUtilization: util,
-			}
-			if request.IsAuditorCheck() {
-				draftID := hint.SameExecutionProviderID
-				if draftID == "" {
-					draftID = providerID
-				}
-				selection.ExcludeProviderID = draftID
-				if draft, found := g.providers.Get(draftID); found {
-					selection.ExcludeVendor = ai.VendorFamily(draft)
-				}
-				if selection.PreferredTier == "" {
-					selection.PreferredTier = "fast"
-				}
-			}
-			dec := router.SelectProvider(selection)
-			if reg, ok := g.providers.(*ai.Registry); ok && request.IsAuditorCheck() && !independentAuditor(reg, selection, dec.ProviderID) {
-				return ai.Provider{}, ErrNotAvailable
-			}
-			if dec.ProviderID != "" {
+			}); dec.ProviderID != "" {
 				providerID = dec.ProviderID
 				request.Routing = &RoutingDecision{
 					RoleKey:      hint.RoleKey,
@@ -490,21 +426,10 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				defer coordinator.BeginInteractiveCall(ctx)()
 			}
 		}
-		request.RequireLocal, err = g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
-		if err != nil {
-			return nil, err
-		}
-		if request.RequireLocal {
-			request.restrictLocal()
-		}
-		request.PrivacyBlocks = append(request.PrivacyBlocks, privacyEvents(ctx, request.Stage)...)
 		// Resolve after waiting so the route sees the preceding call's 429.
 		provider, err := g.resolveProvider(ctx, &request)
 		if err != nil {
 			return nil, err
-		}
-		if request.RequireLocal && !provider.IsLocalOrLAN() {
-			return nil, g.blocked(ctx, request.directIdentity(provider))
 		}
 		if isBackground {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {
@@ -528,18 +453,14 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 		}
 		mode := ai.GenerationMode{
-			Search:             request.Search,
-			Schema:             request.Schema.Bytes(),
-			CachePrefixBytes:   request.CachePrefixBytes,
-			StaticPrefixBytes:  request.StaticPrefixBytes,
-			HistoryPrefixBytes: request.HistoryPrefixBytes,
-			HistoryTurnOffsets: request.HistoryTurnOffsets,
-			PromptSections:     request.PromptSections,
-			Tools:              request.Tools,
-			Execute:            request.Execute,
-			OnProgress:         progressFn,
-			OnTextDelta:        request.OnTextDelta,
-			MaxRounds:          request.MaxRounds,
+			Search:           request.Search,
+			Schema:           request.Schema.Bytes(),
+			CachePrefixBytes: request.CachePrefixBytes,
+			Tools:            request.Tools,
+			Execute:          request.Execute,
+			OnProgress:       progressFn,
+			OnTextDelta:      request.OnTextDelta,
+			MaxRounds:        request.MaxRounds,
 		}
 		request.Unsupported = nil
 		if request.ModeFallback {
@@ -562,14 +483,6 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			if mode.Search {
 				mode.ToolDirectives.WebSearchTool = ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription)
 			}
-		}
-		mode.CacheKey = ai.PromptCacheKey(string(request.OwnerID), request.Instructions.Text())
-		if registry, ok := g.providers.(*ai.Registry); ok {
-			input := request.ModelInput
-			if input == "" {
-				input = string(request.Prompt)
-			}
-			request.CacheMetadata = registry.CacheMetadata(ctx, provider, request.Instructions.Text(), input, mode)
 		}
 		invocation, err := g.journal.Prepare(ctx, request, provider)
 		if err != nil {
@@ -620,8 +533,6 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
-		saved.RoundUsages = result.RoundUsages
-		saved.RoundTranscripts = result.RoundTranscripts
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated

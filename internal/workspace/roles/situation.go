@@ -3,6 +3,7 @@ package roles
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -166,8 +167,11 @@ func BuildCacheLayers(raw RawSituation, who, where, what SituationPillar, localT
 	// L1: Global Stable Prefix (Who + Global Rules) — sorted deterministically.
 	var l1 strings.Builder
 	l1.WriteString("[L1_GLOBAL_IDENTITY]\n")
-	if identity := strings.TrimSpace(raw.Pin.IdentitySummary); identity != "" {
-		l1.WriteString("owner_identity_pin: " + identity + "\n")
+	if raw.Pin.IdentitySummary != "" {
+		l1.WriteString("owner_identity_pin: " + strings.TrimSpace(raw.Pin.IdentitySummary) + "\n")
+	}
+	for _, c := range cleanUniqueSorted(raw.IdentityClaims, 8) {
+		l1.WriteString("identity: " + c + "\n")
 	}
 	for _, r := range cleanUniqueSorted(raw.GlobalRules, 12) {
 		l1.WriteString("global_rule: " + r + "\n")
@@ -239,8 +243,8 @@ func BuildCacheLayers(raw RawSituation, who, where, what SituationPillar, localT
 	}
 }
 
-// SynthesizeSituation keeps the owner's self-description separate from
-// observations and work items displayed on the situation card.
+// SynthesizeSituation merges pins, memory claims, geofence signals, handover,
+// and active work into the canonical "我是谁 / 我在哪 / 我在干什么" snapshot.
 func SynthesizeSituation(raw RawSituation, now time.Time) Situation {
 	tz := strings.TrimSpace(raw.Timezone)
 	if tz == "" {
@@ -254,14 +258,23 @@ func SynthesizeSituation(raw RawSituation, now time.Time) Situation {
 	raw.Timezone = tz
 	localTime := now.In(loc).Format("2006-01-02 15:04")
 
+	// 1. Who (我是谁)
+	whoDetails := cleanUniqueSorted(raw.IdentityClaims, 5)
+	whoRules := cleanUniqueSorted(raw.GlobalRules, 4)
 	who := SituationPillar{
-		Summary: strings.TrimSpace(raw.Pin.IdentitySummary),
-		Details: cleanUniqueSorted(raw.GlobalRules, 4),
-		Source:  "全局守则",
+		Details: append(append([]string(nil), whoDetails...), whoRules...),
+		Source:  "记忆画像与全局守则",
 	}
-	if who.Summary != "" {
+	if raw.Pin.IdentitySummary != "" {
+		who.Summary = strings.TrimSpace(raw.Pin.IdentitySummary)
 		who.Pinned = true
 		who.Source = "主人手动锚定"
+	} else if len(whoDetails) > 0 {
+		who.Summary = clipRunes(strings.Join(whoDetails[:min(2, len(whoDetails))], "；"), 110)
+	} else if len(whoRules) > 0 {
+		who.Summary = "已设定 " + fmt.Sprintf("%d", len(whoRules)) + " 条长期助手守则"
+	} else {
+		who.Summary = "主人（点击补充自我介绍或长期偏好）"
 	}
 
 	// 2. Where (我在哪)

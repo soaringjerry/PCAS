@@ -163,13 +163,7 @@ func interactiveFence(ctx context.Context, tx pgx.Tx, r modelcall.Request) error
 	var allowed bool
 	var err error
 	if p.Kind == "secretary" {
-		// Only a pending correction for this admitted turn can outlive commit.
-		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM desk_turn_order t
- WHERE t.owner_id=$1 AND t.request_id=$2 AND t.creator_id=$3 AND t.request_hash=$4 AND t.expires_at>clock_timestamp()
- AND (t.status='pending' OR ($5 AND t.status='done' AND EXISTS(
- SELECT 1 FROM desk_turns d WHERE d.owner_id=t.owner_id AND d.request_id=t.request_id
- AND d.id::text=$6 AND d.agent_id=$7 AND d.response #>> '{turn,auditPending}'='true'))))`,
-			string(r.OwnerID), string(r.ExecutionID), p.Token, p.RequestHash, r.IsAuditorCheck() && r.Function == "secretary", p.Usage.TurnID, p.AgentID).Scan(&allowed)
+		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM desk_turn_order WHERE owner_id=$1 AND request_id=$2 AND creator_id=$3 AND request_hash=$4 AND status='pending' AND expires_at>clock_timestamp())`, string(r.OwnerID), string(r.ExecutionID), p.Token, p.RequestHash).Scan(&allowed)
 	} else if ownerAction(p.Kind) {
 		err = tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM workspace_owners WHERE owner_id=$1)`, string(r.OwnerID)).Scan(&allowed)
 	} else {
@@ -597,7 +591,7 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 		if errDetail == "" {
 			errDetail = paid.CallErrorCode
 		}
-		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.RoundUsages, paid.RoundTranscripts, paid.ToolTraces)
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.ToolTraces...)
 	}
 	_, err = tx.Exec(persist, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=$2`, string(r.OwnerID), string(paid.InvocationID))
 	return err

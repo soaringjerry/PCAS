@@ -2,7 +2,7 @@ import { VersionHistoryButton } from '../components/VersionHistorySheet'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Check, ChevronDown, ChevronLeft, ChevronUp, Pencil, Trash2 } from 'lucide-react'
-import { OriginLine } from '../components/OriginLine'
+import { OriginLine } from '../components/DossierSheet'
 import { FactPopover, type ActiveFactEditor, type FactEditorKind } from '../components/FactPopover'
 import { ConfirmModal } from '../components/Overlay'
 import { SaveMark, type SaveState } from '../components/ui'
@@ -296,9 +296,11 @@ function Unsaved({ what, onRetry, onRevert }: { what: string; onRetry: () => voi
 export function Header({
   thing,
   dossier,
+  onOpenDossier,
 }: {
   thing: Thing
   dossier: TaskDossier | null
+  onOpenDossier: () => void
 }) {
   const { state, dispatch } = useStore()
   const { draft, prefill, registerSlash } = useShell()
@@ -425,7 +427,7 @@ export function Header({
         />
       )}
       <InfoLine key={thing.kind} thing={thing} />
-      <OriginLine dossier={dossier} />
+      <OriginLine dossier={dossier} onOpenDossier={onOpenDossier} />
       {showRichPreview ? (
         <div className={`thing-notes-rich${richExpanded ? ' expanded' : ''}`}>
           <div className="thing-notes-rich-body">

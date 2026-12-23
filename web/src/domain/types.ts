@@ -9,7 +9,7 @@ export type ID = string
 /** How much a piece of knowledge can be trusted (PRD §2). */
 export type Epistemic = 'confirmed' | 'sourced' | 'inferred' | 'planned'
 
-export type Actor = 'user' | 'ai' | 'import' | 'system' | 'mcp'
+export type Actor = 'user' | 'ai' | 'import' | 'system'
 
 /** Points back to the raw material a record came from. */
 export interface SourceRef {
@@ -218,12 +218,6 @@ export interface Memory {
   /** 0..1. Lowers when a memory goes unused; never removes it. */
   exposure: number
   lastUsedAt: string
-  /** 0..1 privacy sensitivity scored by the server. */
-  sensitivityScore?: number
-  /** The privacy drawer this memory sits in. */
-  privacyDrawer?: 'public' | 'work' | 'private' | 'vault'
-  /** True when the owner put it in this drawer by hand. */
-  privacyManual?: boolean
 }
 
 /** One page of `GET /v1/workspace/memories`, most recently updated first. */

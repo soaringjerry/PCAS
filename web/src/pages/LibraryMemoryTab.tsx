@@ -1,4 +1,3 @@
-import { MemoryRecallActions } from '../components/MemoryRecallActions'
 import { RecallSheet } from '../components/RecallSheet'
 import { SourceSheet } from '../components/SourceSheet'
 import { HandoverSummaryCard } from '../components/NowPanel'
@@ -8,9 +7,7 @@ import { CircleAlert, History, Info, RotateCw, Search } from 'lucide-react'
 import { EventTime, Fade, Groups, Mentions, ProjectLink, SaidAt, TrustMark } from '../components/Marks'
 import { SideSheet } from '../components/Overlay'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../components/ui'
-import { DrawerBadge, SensitivityMeter } from '../components/PrivacyDrawerControls'
 import { memoryKindLabel, memoryTrustLabel, trustOf } from '../domain/labels'
-import { PRIVACY_DRAWER_LABEL, PRIVACY_DRAWERS } from '../domain/memoryPolicy'
 import type { MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust } from '../domain/types'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
@@ -110,8 +107,6 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const within = params.getAll('in')
   const inGroups = within.length > 0 && !retired
   const openId = params.get('m')
-  // Narrows what is already read; the server lists every drawer together.
-  const drawer = PRIVACY_DRAWERS.find((d) => d === params.get('drawer')) ?? ''
   const change = (patch: Record<string, string | null>, replace = false) =>
     setParams((current) => {
       const next = new URLSearchParams(current)
@@ -177,7 +172,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
       for (const name of ['m', 'group', ...Object.keys(patch)]) next.delete(name)
       return next
     })
-  const clearAll = () => { window.clearTimeout(typing.current); setWithin([], { q: null, entity: null, nature: null, trust: null, drawer: null }) }
+  const clearAll = () => { window.clearTimeout(typing.current); setWithin([], { q: null, entity: null, nature: null, trust: null }) }
   const pick = (entityId: string) => change({ entity: entityId === entity ? null : entityId, m: null })
   const pickGroup = (entityId: string) => change({ in: null, group: entityId === group ? null : entityId, m: null })
   const pickWithin = (key: string) => setWithin(within.includes(key) ? within.filter((k) => k !== key) : [...within, key])
@@ -223,10 +218,6 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const end = useRef<HTMLDivElement>(null)
   const { hasMore, more, loadMore } = list
   const count = list.items.length
-  const shown = drawer ? list.items.filter((m) => m.privacyDrawer === drawer) : list.items
-  const drawerCount = (d: string) => list.items.filter((m) => m.privacyDrawer === d).length
-  // Older servers do not sort memories into drawers; then there is nothing to filter by.
-  const hasDrawers = Boolean(drawer) || list.items.some((m) => m.privacyDrawer)
   useEffect(() => {
     const el = end.current
     if (!el || !hasMore || more !== 'idle') return
@@ -296,25 +287,6 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
             {noneNamed && <p className="mem-facet-none" role="status">没有名字里带「{named.trim()}」的分组。</p>}
           </div>
         )}
-        {!retired && hasDrawers && (
-          <div className="mem-drawer-row" role="group" aria-label="隐私抽屉">
-            <span className="mem-drawer-label">隐私抽屉</span>
-            <div className="mem-facet-chips">
-              {PRIVACY_DRAWERS.map((d) => (
-                <button
-                  key={d}
-                  type="button"
-                  className={`chip chip-toggle pd-chip pd-${d}${drawer === d ? ' on' : ''}`}
-                  aria-pressed={drawer === d}
-                  onClick={() => change({ drawer: drawer === d ? null : d, m: null })}
-                >
-                  {PRIVACY_DRAWER_LABEL[d]}
-                  <span className="n">{drawerCount(d)}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
       {!retired && directory.problem && (
         <p className="hint-line" role="alert">
@@ -381,12 +353,12 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
               重试
             </Button>
           </div>
-        ) : count === 0 || (drawer && shown.length === 0 && !hasMore) ? (
-          <Empty>{filtered || drawer ? '没找到符合的记忆。' : retired ? '没有被替代或合并的记忆。' : '还没有记忆。跟秘书说点什么，或者导入资料，就会有了。'}</Empty>
+        ) : count === 0 ? (
+          <Empty>{filtered ? '没找到符合的记忆。' : retired ? '没有被替代或合并的记忆。' : '还没有记忆。跟秘书说点什么，或者导入资料，就会有了。'}</Empty>
         ) : (
           <div className="list">
-            {shown.map((m) => (
-              <div key={m.id} className="mem-entry" data-privacy-drawer={m.privacyDrawer} onClick={() => change({ m: m.id })}>
+            {list.items.map((m) => (
+              <div key={m.id} className="mem-entry" style={{ opacity: 0.5 + m.exposure * 0.5 }} onClick={() => change({ m: m.id })}>
                 <div className="grow">
                   {/* The click is handled by the row; the button gives the keyboard the same way in. */}
                   <button type="button" className={`mem-text${trustOf(m) === 'inferred' ? ' guess' : ''}`}>{m.text}</button>
@@ -405,8 +377,6 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
                     {/* Once sorted, its type stands in for the older, coarser nature. */}
                     {categoryOf(m) ? <Tag>{categoryOf(m)}</Tag> : <span>{memoryKindLabel[m.kind]}</span>}
                     <TrustMark memory={m} />
-                    {m.privacyDrawer && <DrawerBadge drawer={m.privacyDrawer} manual={m.privacyManual} />}
-                    {typeof m.sensitivityScore === 'number' && <SensitivityMeter score={m.sensitivityScore} />}
                     {(m.mergedFrom ?? 0) > 0 && (
                       <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); change({ m: m.id, merged: '1' }) }}>
                         合并了 {m.mergedFrom} 条
@@ -417,7 +387,6 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
                     <span>{m.visibleTo.length ? `${m.visibleTo.length} 个 AI 能看` : '只有你能看'}</span>
                     <ProjectLink id={m.projectId} />
                   </div>
-                  {!m.retired && <MemoryRecallActions memory={m} />}
                 </div>
                 {m.retired ? <RestoreButton id={m.id} onRestored={list.remove} /> : <Fade value={m.exposure} />}
               </div>

@@ -202,7 +202,7 @@ func (s Service) Process(ctx context.Context, j worker.Job) error {
 	if (saved || len(prompt) > 0) && json.Unmarshal(prompt, &source) != nil {
 		return memory.ErrInvalid
 	}
-	cleaned, ok := prompts.StripJSONFence(raw)
+	cleaned, ok := stripJSONFence(raw)
 	var out DigestOutput
 	dec := json.NewDecoder(strings.NewReader(cleaned))
 	dec.DisallowUnknownFields()
@@ -210,6 +210,21 @@ func (s Service) Process(ctx context.Context, j worker.Job) error {
 		return finish("failed", ErrUnsafeOutput.Error())
 	}
 	return s.Store.FinishCuriosity(ctx, j, Result{Status: "done", SourceURL: source.URL, Digest: out.Normalize()})
+}
+
+func stripJSONFence(raw string) (string, bool) {
+	raw = strings.TrimSpace(raw)
+	if body, ok := strings.CutPrefix(raw, "```"); ok {
+		body, ok = strings.CutSuffix(body, "```")
+		if !ok {
+			return "", false
+		}
+		raw = strings.TrimSpace(body)
+		if len(raw) >= 4 && strings.EqualFold(raw[:4], "json") && (len(raw) == 4 || raw[4] == '\n' || raw[4] == '\r' || raw[4] == ' ' || raw[4] == '\t') {
+			raw = strings.TrimSpace(raw[4:])
+		}
+	}
+	return raw, true
 }
 
 type Nudge struct {

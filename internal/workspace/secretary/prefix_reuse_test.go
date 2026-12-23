@@ -111,29 +111,3 @@ func TestSecretaryHistoryGrowsBetweenEvictions(t *testing.T) {
 		last = prefix
 	}
 }
-
-type unpinnedReview struct {
-	*reviewUnit
-	situation roles.Situation
-}
-
-func (u unpinnedReview) ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error) {
-	return roles.ContextAnchor{Pin: u.situation.Pin, CustomName: "desk role", Rules: []string{"standing preference"}}, nil
-}
-
-func TestSecretaryUnpinnedSituationKeepsRoleWithoutInferredIdentityOrFocus(t *testing.T) {
-	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	situation := roles.SynthesizeSituation(roles.RawSituation{IdentityClaims: []string{"portal fragment"}, ActiveFocusItems: []string{"old task"}}, now)
-	u := unpinnedReview{reviewUnit: &reviewUnit{use: contextbuilder.UseContext{Ready: true}}, situation: situation}
-	recall := func(context.Context, memory.Scope, memory.RecallRequest) (memory.RecallResult, error) {
-		return memory.RecallResult{}, nil
-	}
-	c := Context{}
-	input, _, err := Compose(t.Context(), u, workspace.DeskTurnRequest{Text: "status"}, &c, recall, now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(input[:c.StaticPrefixBytes], "desk role") || !strings.Contains(input[:c.StaticPrefixBytes], "standing preference") || strings.Contains(input, "portal fragment") || strings.Contains(input, "old task") {
-		t.Fatal("unexpected unpinned situation content")
-	}
-}

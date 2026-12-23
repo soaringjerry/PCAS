@@ -23,7 +23,7 @@
   color: var(--label-2);
 }
 
-.hall-handover {
+.hall-sit-pill {
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -40,10 +40,22 @@
   transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
 }
 
-.hall-handover:hover {
+.hall-sit-pill:hover {
   border-color: var(--sep-strong);
   color: var(--label);
   background: var(--elevated-2);
+}
+
+.hall-sit-pill.pinned {
+  border-color: color-mix(in srgb, var(--blue) 35%, var(--sep));
+  color: var(--blue);
+  background: var(--blue-soft);
+}
+
+.hall-sit-pill-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .hall-launchpad-top {

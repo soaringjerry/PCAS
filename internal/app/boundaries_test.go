@@ -122,7 +122,6 @@ func nonTestGoFiles(t *testing.T, dir string) []string {
 
 // gatewayCalls are the methods of the gateway that submit a model call.
 var gatewayCalls = map[string]bool{
-	"CallMultimodal": true, "CallEmbeddingBatchSubmit": true, "CallEmbeddingBatchPoll": true,
 	"Call": true, "CallEmbedding": true, "CallVision": true, "CallTranscription": true, "CallWebSearch": true,
 	"ProbeProvider": true, "ProbeDecision": true, "ProbeTranscription": true, "ProbeWebSearch": true,
 }

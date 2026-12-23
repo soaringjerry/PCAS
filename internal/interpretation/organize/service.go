@@ -103,19 +103,7 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 	for _, m := range batch.Memories {
 		refs = append(refs, m.Ref)
 	}
-	// Keep stable batch metadata and the shared group catalog first so consecutive
-	// organize batches share a cacheable prefix before per-batch memories.
-	modelPayload, err := json.Marshal(struct {
-		Rule     int      `json:"rule"`
-		Timezone string   `json:"timezone"`
-		Groups   []Group  `json:"groups"`
-		Memories []Memory `json:"memories"`
-	}{
-		Rule:     s.Version,
-		Timezone: batch.Timezone,
-		Groups:   batch.Groups,
-		Memories: batch.Memories,
-	})
+	modelPayload, err := json.Marshal(map[string]any{"memories": batch.Memories, "groups": batch.Groups, "timezone": batch.Timezone, "rule": s.Version})
 	if err != nil {
 		return err
 	}

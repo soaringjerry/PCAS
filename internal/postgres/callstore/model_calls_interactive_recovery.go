@@ -28,9 +28,7 @@ type interactiveRecoveryStatus struct {
 // This expression only observes existing execution fences. It cannot authorize
 // a new execution, replace a call, or extend the caller's original deadline.
 const inactiveInteractiveExecutionSQL = `NOT CASE c.input_manifest->>'executionKind'
- WHEN 'secretary' THEN EXISTS(SELECT 1 FROM desk_turn_order t WHERE t.owner_id=c.owner_id AND t.request_id=c.execution_id AND t.creator_id::text=c.actual_mode->>'executionToken' AND encode(t.request_hash,'hex')=c.input_manifest->>'origin' AND t.expires_at>clock_timestamp()
- AND (t.status='pending' OR (t.status='done' AND c.stage='auditor_check' AND EXISTS(
- SELECT 1 FROM desk_turns d WHERE d.owner_id=t.owner_id AND d.request_id=t.request_id AND d.response #>> '{turn,auditPending}'='true'))))
+ WHEN 'secretary' THEN EXISTS(SELECT 1 FROM desk_turn_order t WHERE t.owner_id=c.owner_id AND t.request_id=c.execution_id AND t.creator_id::text=c.actual_mode->>'executionToken' AND encode(t.request_hash,'hex')=c.input_manifest->>'origin' AND t.status='pending' AND t.expires_at>clock_timestamp())
  WHEN 'deputy' THEN EXISTS(SELECT 1 FROM agent_runs r WHERE r.owner_id=c.owner_id AND r.id=c.execution_id AND r.lease_token::text=c.actual_mode->>'executionToken' AND r.document->>'createdAt'=c.input_manifest->>'origin' AND r.agent_id=c.input_manifest->>'agentId' AND r.thing_id::text=c.input_manifest->>'thingId' AND r.status='running' AND r.lease_until>clock_timestamp())
  ELSE true END`
 

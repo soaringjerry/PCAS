@@ -281,7 +281,6 @@ export function TodayWall({
   const [all, setAll] = useState(false)
   const [old, setOld] = useState(false)
   const [open, setOpen] = useState<DateRow>()
-  const [folded, setFolded] = useState(false)
   const short = compact && !all
   const date = new Date().toLocaleDateString('zh-CN', { timeZone: timezone, month: 'long', day: 'numeric', weekday: 'long' })
 
@@ -300,16 +299,16 @@ export function TodayWall({
   }
 
   return (
-    <section className={`hall-panel hall-today${compact ? ' compact' : ''}`} aria-label="今天">
+    <section className={`hall-panel hall-today${compact ? ' compact' : ''}`} aria-labelledby="hall-today-title">
       <header className="hall-head">
         <span className="hall-head-icon today" aria-hidden="true">
           <CalendarClock size={15} />
         </span>
-        <h2><button type="button" className="hall-fold" aria-expanded={!folded} onClick={() => setFolded(!folded)}>今日日程</button></h2>
+        <h2 id="hall-today-title">今天</h2>
         <span className="hall-head-meta">{date}</span>
         {todayConflictCount > 0 && <span className="hall-conflict-tag">{todayConflictCount} 处时间重叠</span>}
       </header>
-      <div className="hall-scroll" hidden={folded}>
+      <div className="hall-scroll">
         {rang.length > 0 && (
           <div className="hall-group hall-rang-group">
             <h3 className="hall-sub rang">{rang.every((r) => r.notice.result) ? '副手交回了，等你看' : '到点了'}</h3>
@@ -326,8 +325,7 @@ export function TodayWall({
             ))}
           </div>
         )}
-        {total === 0 && schedule.phase === 'ready' && <p className="hall-empty">今天没有定了时间的事。</p>}
-        {urgent.length + ahead.length + passed.length > 0 && (
+        {(!short || urgent.length + ahead.length + passed.length > 0 || full.timeline.length + full.urgent.length === 0) && (
           <div className="hall-group">
             <h3 className="hall-sub">按时间</h3>
             {urgent.map((r) => (
@@ -336,6 +334,7 @@ export function TodayWall({
             {passed.map((r) => renderTimeRow(r, true))}
             <NowLine timezone={timezone} />
             {ahead.map((r) => renderTimeRow(r, true))}
+            {full.timeline.length + full.urgent.length === 0 && <p className="hall-empty">今天没有定了时间的事。</p>}
           </div>
         )}
         {soon.length > 0 && (
@@ -365,10 +364,12 @@ export function TodayWall({
             </button>
           </p>
         )}
-        {hidden > 0 && (
+        {hidden > 0 ? (
           <button type="button" className="hall-more" onClick={() => setAll(true)}>
             还有 {hidden} 件
           </button>
+        ) : (
+          !compact && <p className="hall-foot">{total === 0 ? '今天没有要你动手的事。' : '更远的事临近时会自己进来。'}</p>
         )}
         <div className="hall-today-now-row">
           {unclearCount > 0 && (

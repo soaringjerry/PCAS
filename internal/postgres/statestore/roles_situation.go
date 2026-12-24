@@ -573,33 +573,39 @@ func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, r
 		return nil
 	}
 	owner := string(a.Scope.OwnerID)
-	defaults := selfmemory.DefaultSettings()
-	skinID := defaults.ActiveSkinID
-	worldlines := map[string]string{}
-	moodTailEnabled := defaults.MoodTailEnabled
+	var skinID string
+	var worldlines map[string]string
+	var moodTailEnabled bool
+	hasSettings := true
 	err := tx.QueryRow(ctx, `SELECT active_skin_id, worldline_skins, mood_tail_enabled FROM owner_self_settings WHERE owner_id=$1`, owner).Scan(&skinID, &worldlines, &moodTailEnabled)
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return nil
-	}
-	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		return err
-	}
-	if worldlines == nil {
-		worldlines = map[string]string{}
-	}
-	pack := skins.Default()
-	if a.Skins != nil {
-		if found, ok := a.Skins.Get(skinID); ok {
-			pack = found
+	if errors.Is(err, pgx.ErrNoRows) {
+		hasSettings = false
+	} else {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
 	var projectName string
 	if memory.ID(projectID).Valid() {
 		_ = tx.QueryRow(ctx, `SELECT title FROM work_items WHERE owner_id=$1 AND id=$2::uuid AND kind='project'`, owner, projectID).Scan(&projectName)
 	}
-	w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
-	out.Worldline = &w
+	if hasSettings {
+		if worldlines == nil {
+			worldlines = map[string]string{}
+		}
+		pack := skins.Default()
+		if a.Skins != nil {
+			if found, ok := a.Skins.Get(skinID); ok {
+				pack = found
+			}
+		}
+		w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
+		out.Worldline = &w
+	}
 
 	// Zero-memory restricted agents never receive self-memory tail notes.
 	if a.Reader != nil && a.Agent.MemoryInitialized && len(a.Agent.MemoryKinds) == 0 {
@@ -607,7 +613,7 @@ func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, r
 	}
 
 	var card selfmemory.StateCard
-	if moodTailEnabled && roleKey == "secretary" {
+	if hasSettings && moodTailEnabled && roleKey == "secretary" {
 		sErr := tx.QueryRow(ctx, `SELECT mood, concerns, active_opinions, recent_spark, bucket_summary, bucket_frozen_at FROM self_state_cards WHERE owner_id=$1`, owner).
 			Scan(&card.Mood, &card.Concerns, &card.ActiveOpinions, &card.RecentSpark, &card.BucketSummary, &card.BucketFrozenAt)
 		if sErr == nil {

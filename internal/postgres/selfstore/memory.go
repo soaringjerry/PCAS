@@ -264,13 +264,18 @@ func autoMatchedEntitiesTx(ctx context.Context, tx pgx.Tx, owner, haystack, worl
 }
 
 // RecordFeedbackTasteTx records or refreshes a 0-LLM feedback_taste note inside
-// an existing transaction, coalescing repeated edits on the same taste_key within 12h.
+// an existing transaction when self-memory is configured for the owner,
+// coalescing repeated edits on the same taste_key within 12h.
 func RecordFeedbackTasteTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, in sm.SelfMemory) error {
 	if !ownerID.Valid() || !in.Valid() {
 		return nil
 	}
 	return pgx.BeginFunc(ctx, tx, func(sp pgx.Tx) error {
 		owner := string(ownerID)
+		var configured bool
+		if err := sp.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM owner_self_settings WHERE owner_id=$1)`, owner).Scan(&configured); err != nil || !configured {
+			return nil
+		}
 		if in.TasteKey != "" {
 			var existingID string
 			var existingVer int

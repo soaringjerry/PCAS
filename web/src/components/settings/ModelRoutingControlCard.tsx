@@ -134,12 +134,12 @@ export function ModelRoutingControlCard({
 
       {customTierRoles.length > 0 && (
         <div className="callout tiny" role="note">
-          有 {customTierRoles.length} 个团队角色单独指定了档位偏好（
+          有 {customTierRoles.length} 个角色设了自己的档位（
           {customTierRoles
             .slice(0, 3)
             .map((r) => r.name)
             .join('、')}
-          {customTierRoles.length > 3 ? ' 等' : ''}），会优先于上方默认场景 · <Link to="/settings?tab=team">查看团队角色 ›</Link>
+          {customTierRoles.length > 3 ? ' 等' : ''}），会优先于这里的场景设置 · <Link to="/settings?tab=team">查看 ›</Link>
         </div>
       )}
 

@@ -72,6 +72,9 @@ func TestDreamReviewSeesXAndGmailSignalsAndAllowsRetryAfterSkipped(t *testing.T)
 
 func TestSelfMemoryAutoLinksGraphEntitiesAndStaysInDynamicTailOnly(t *testing.T) {
 	s, scope, ctx := testStore(t), owner(), t.Context()
+	if _, err := s.UpsertSelfSettings(ctx, scope, sm.DefaultSettings()); err != nil {
+		t.Fatal(err)
+	}
 	person := b3Entity(t, s, scope, "person", "Jordan")
 
 	// Manual / hook creation without explicit EntityIDs auto-matches active shared entity names.

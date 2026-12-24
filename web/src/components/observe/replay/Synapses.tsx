@@ -1,5 +1,5 @@
 import { reviewPath, paths, reviewStart } from './review'
-import { currentContext, reasonLabel, rejected } from './contextTimeline'
+import { currentContext, contextPath, reasonLabel, rejected } from './contextTimeline'
 import { contextActors, contextRole, contextSources } from './contextEvents'
 import './context.css'
 import { useId, useMemo, useState } from 'react'
@@ -28,7 +28,6 @@ type Props = {
   onSelect: (id: string) => void
   width: number
   layout: MapLayout
-  detailed: boolean
   scale: number
   showPlacement: boolean
   foundId?: string
@@ -39,7 +38,6 @@ export function Synapses({
   scene,
   width: w,
   layout,
-  detailed,
   scale,
   showPlacement,
   foundId,
@@ -71,7 +69,7 @@ export function Synapses({
   const time = (span('rounds') / Math.max(1, b.nodes.filter((n) => n.stage === 'rounds').length)) * 0.78
   const age = (ms: number, duration: number) => (playing ? (t - ms) / duration : 2)
   const [peek, setPeek] = useState('')
-  const compact = needsOverview(chosen.length, scale, detailed)
+  const compact = needsOverview(chosen.length, scale)
   const split = f.stage === 'sieve' && t < (reviewStart(b) ?? 0)
   const sites = chosen
     .filter((p) => seen.has(p.n.id))
@@ -90,7 +88,12 @@ export function Synapses({
         relation && f.visibleEdges.has(relation.edge.id) && seen.has(relation.edge.from) ? relation.edge : undefined
       const src = parent && locations.get(parent.from)
       const route: RetrievalRoute = parent && relation ? relation.route : 'reference'
-      return { ...p, context, key, verdict, judgment, arrival, delivery, placement, src, parent, route }
+      // A budget event or an unrelated later dependency must not erase
+      // the visible discovery. Never infer a vector or hop from a label.
+      const history = contextPath(n, f)
+      const discovery = history.find((e) => e.action === 'admit' && !e.toolIndex && e.source !== 'context_dependency')
+      const track = route !== 'reference' ? route : (discovery?.source ?? context?.source ?? reviewPath(n, f))
+      return { ...p, context, track, key, verdict, judgment, arrival, delivery, placement, src, parent, route }
     })
   const assembly = b.nodes.filter((n) => n.stage === 'assemble' && seen.has(n.id)).at(-1)
 
@@ -198,7 +201,7 @@ export function Synapses({
   const { tracks } = layout
   const focus = selected?.n.id ?? (compact && seen.has(peek) ? peek : undefined)
   const overview = compact
-    ? overviewLabels(layout, sites, scale, detailed, focus, new Set([...path, ...activeEvidence]))
+    ? overviewLabels(layout, sites, scale, focus, new Set([...path, ...activeEvidence]))
     : undefined
   const labels = overview?.labels ?? layout.labels
   const common = { id: uid, pick: onSelect, small, labelScale: overview?.scale }
@@ -218,11 +221,11 @@ export function Synapses({
     if (!compact) return fade(id)
     if (focus || inspecting) return id === focus || path.has(id) || activeEvidence.has(id) ? 1 : 0.075
     if (playing && t - arrival < placementSpan) return 1
-    return detailed ? 0.55 : 0.29
+    return 0.88
   }
   const isHub = !!(assembly || round)
   return (
-    <g className="sn-field" data-focused={!!selected} data-overview={compact} data-hub={isHub} data-detail={detailed}>
+    <g className="sn-field" data-focused={!!selected} data-overview={compact} data-hub={isHub}>
       <defs>
         <linearGradient id={uid + 'core'} x2="95%" y2="65%">
           <stop stopColor="#47d2ff" />
@@ -281,6 +284,7 @@ export function Synapses({
               key={s.n.id}
               a={s.src}
               route={s.route}
+              track={s.track}
               fromId={s.parent?.from}
               toId={s.n.id}
               path={s.parent && tracks.get(s.parent.id)}
@@ -359,6 +363,7 @@ export function Synapses({
           key={s.n.id}
           a={s}
           route="assemble"
+          track={s.verdict === 'keep' || s.verdict === 'open' ? 'jev' : s.track}
           fromId={s.n.id}
           via={s.route}
           path={tracks.get('sent-' + s.n.id)}
@@ -458,7 +463,8 @@ export function Synapses({
             {...common}
             key={n.id}
             context={e}
-            extra={detailed ? info : ''}
+            track={s.track}
+            extra={info}
             onPeek={compact ? setPeek : undefined}
             peek={focus === n.id}
             inputLayer={s.placement?.layer}

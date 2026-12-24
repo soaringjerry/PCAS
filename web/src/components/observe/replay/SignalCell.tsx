@@ -29,6 +29,7 @@ type CellProps = {
   peek?: boolean
   review?: string
   context?: ContextStep
+  track?: string
   inputLayer?: string
   delivery?: string
   evidence?: boolean
@@ -64,6 +65,7 @@ export function Cell({
   review,
   delivery,
   context,
+  track,
   inputLayer,
   evidence,
   extra,
@@ -80,7 +82,7 @@ export function Cell({
   const size = r * (small ? 0.79 : 1) * emphasis
   const hub = kind === 'hub',
     agent = kind === 'agent'
-  const radius = agent ? (small ? 10 : 11) * emphasis : size * (hub ? 0.71 : muted ? 0.48 : 0.6)
+  const radius = agent ? (small ? 10 : 11) * emphasis : size * (muted ? 0.58 : 0.71)
   const reading = kind === 'memory'
   const width = reading
     ? labelScale > 1
@@ -145,6 +147,7 @@ export function Cell({
       onFocus={onPeek && node ? () => onPeek(node.id) : undefined}
       onBlur={onPeek ? () => onPeek('') : undefined}
       data-route={tone}
+      data-track={track}
       data-verdict={verdict}
       data-review-path={review}
       data-delivery={delivery}
@@ -235,7 +238,7 @@ export function Cell({
                 {mark}
               </text>
             </>
-          ) : route === 'hop' || muted || context?.source === 'summary_anchor' ? (
+          ) : route === 'hop' || muted || track === 'summary_anchor' || track === 'plan_entity' ? (
             <rect
               className="sn-orb"
               x={-radius}

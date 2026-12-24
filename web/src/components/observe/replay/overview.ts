@@ -2,8 +2,7 @@ import { estimateTextWidth } from '../../graph/layout'
 import type { Caption, MapLayout } from './skyLayout'
 import type { Point } from './routes'
 
-export const needsOverview = (count: number, scale: number, detailed: boolean) =>
-  count >= 48 && scale < (detailed ? 0.84 : 0.94)
+export const needsOverview = (count: number, scale: number) => count >= 48 && scale < 0.84
 
 type Site = MapLayout['sites'][number] & {
   delivery?: string
@@ -19,13 +18,12 @@ export function overviewLabels(
   map: MapLayout,
   visible: Site[],
   zoom: number,
-  detailed: boolean,
   focus: string | undefined,
   priority: Set<string>,
 ) {
   const scale = Math.min(4, 0.94 / zoom)
   const labels = new Map<string, Caption>()
-  const limit = Math.max(5, Math.floor((map.width * map.height * zoom ** 2) / (detailed ? 26500 : 47000)))
+  const limit = Math.max(5, Math.floor((map.width * map.height * zoom ** 2) / 26500))
   const points = [map.hub, ...map.probes, map.guard, map.diary, ...map.sites]
   const clamp = (x: number, edge: number, end: number) => Math.max(edge, Math.min(x, end - edge))
   const local = (p: Point, id: string, width: number, height: number, pinned = false) => {
@@ -120,8 +118,8 @@ export function overviewLabels(
   const max = limit + labels.size
   for (const { s } of ranked) {
     if (labels.size >= max) break
-    const width = Math.min(135, Math.max(detailed ? 117 : 104, estimateTextWidth(s.n.label, 14) + 6))
-    local(s, s.n.id, width, detailed ? 54 : 37, s.n.id === focus)
+    const width = Math.min(135, Math.max(117, estimateTextWidth(s.n.label, 14) + 6))
+    local(s, s.n.id, width, 54, s.n.id === focus)
   }
   return { labels, scale }
 }

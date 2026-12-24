@@ -119,7 +119,6 @@ export function ReplayPane({
   const [importing, setImporting] = useState(false)
   const [picked, setPicked] = useState<InspectorPick | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
-  const [detailed, setDetailed] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
   const [list, setList] = useState<null | 'jev' | 'tools' | 'self' | 'assembly' | 'data'>(null)
@@ -365,7 +364,6 @@ export function ReplayPane({
         ref={stageRef}
         className={'rp-stage' + (fullscreen ? ' fullscreen' : '')}
         data-expanded={expanded}
-        data-detail={detailed}
         role="region"
         tabIndex={0}
         aria-label="慢动作回放（空格播放/暂停，←/→ 单步，1/2/3 切换速度，Esc 关闭详情）"
@@ -468,8 +466,6 @@ export function ReplayPane({
             if (v) clock.pause()
             setLens(v)
           }}
-          detailed={detailed}
-          onDetail={setDetailed}
           answer={turn?.answer}
           expanded={expanded}
           onExpand={() => setExpanded(!expanded)}

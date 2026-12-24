@@ -46,7 +46,11 @@ export const lensInfo = {
     name: 'JEV 筛选',
     description: '对勾表示保留，书本表示请求原文，短横表示筛除。实际送入以指向主脑的箭头为准。',
   },
-  input: { name: '送入主脑', description: '带外圈的点和指向主脑的实心箭头标出已核实的首轮输入。' },
+  input: {
+    name: '送入主脑',
+    description:
+      '外圈和实心箭头确认首轮送入。实心蓝圆为向量唤醒，空心圆为普通检索，青色方块为静态摘要，空心方块为检索目录。紫色线表示经 JEV 保留。',
+  },
   agent: { name: 'Agent 查证', description: '橙圈标记来源，虚线标记联想。指向主脑的橙色箭头表示工具结果已回流。' },
 }
 

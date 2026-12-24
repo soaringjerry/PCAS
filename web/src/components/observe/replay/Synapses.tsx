@@ -1,3 +1,5 @@
+import type { Lens } from './SignalKey'
+import { recordedRelations } from './recordedRelations'
 import { reviewPath, paths, reviewStart } from './review'
 import { currentContext, contextPath, reasonLabel, rejected } from './contextTimeline'
 import { contextActors, contextRole, contextSources } from './contextEvents'
@@ -29,7 +31,7 @@ type Props = {
   width: number
   layout: MapLayout
   scale: number
-  showPlacement: boolean
+  lens: Lens | null
   foundId?: string
 }
 export function Synapses({
@@ -39,7 +41,7 @@ export function Synapses({
   width: w,
   layout,
   scale,
-  showPlacement,
+  lens,
   foundId,
   playing,
   selectedId,
@@ -189,6 +191,20 @@ export function Synapses({
         item = toolBranch(b, probe.n, item, f)?.parent
       }
     }
+  const relations = recordedRelations(b, f)
+  const related = new Set(
+    relations
+      .filter((edge) => edge.source === 'plan_entity' || edge.source === 'graph_hop')
+      .flatMap(({ from, to }) => [from, to]),
+  )
+  const directoryTargets = new Set(relations.filter((edge) => edge.source === 'plan_entity').map((edge) => edge.to))
+  const trace = selected?.n.id ?? (compact ? peek : '')
+  for (const { from, to } of relations) {
+    if (trace === from || trace === to) {
+      path.add(from)
+      path.add(to)
+    }
+  }
   const inspectBarrier = safeguard?.id === selectedId || self?.id === selectedId
   const fade = (id: string) =>
     inspectBarrier ? 0.24 : inspecting && !activeEvidence.has(id) ? 0.18 : selected && !path.has(id) ? 0.2 : 1
@@ -200,8 +216,21 @@ export function Synapses({
     (self && self.attrs?.round === selectedRound?.attrs?.round)
   const { tracks } = layout
   const focus = selected?.n.id ?? (compact && seen.has(peek) ? peek : undefined)
+  const highlights = lens
+    ? new Set(
+        sites
+          .filter((s) => {
+            if (lens === 'jev') return !!s.verdict
+            if (lens === 'hop') return related.has(s.n.id) || s.route === 'hop'
+            if (lens === 'agent') return linkedMemoryIds.has(s.n.id)
+            if (lens === 'input') return s.delivery === 'sent'
+            return s.route === 'vector'
+          })
+          .map((s) => s.n.id),
+      )
+    : undefined
   const overview = compact
-    ? overviewLabels(layout, sites, scale, focus, new Set([...path, ...activeEvidence]))
+    ? overviewLabels(layout, sites, scale, focus, new Set([...path, ...activeEvidence]), highlights)
     : undefined
   const labels = overview?.labels ?? layout.labels
   const common = { id: uid, pick: onSelect, small, labelScale: overview?.scale }
@@ -216,12 +245,19 @@ export function Synapses({
       return 0.08
     return fade(s.n.id)
   }
-  const lineOpacity = (id: string, arrival: number) => {
-    if (showPlacement) return 1
+  const lineOpacity = (id: string) => {
+    if (highlights) return highlights.has(id) && lens !== 'agent' ? 1 : 0.13
     if (!compact) return fade(id)
     if (focus || inspecting) return id === focus || path.has(id) || activeEvidence.has(id) ? 1 : 0.075
-    if (playing && t - arrival < placementSpan) return 1
-    return 0.88
+    return 1
+  }
+  // Fade the whole set together. Applying opacity to overlapping strokes
+  // one at a time would make an inactive trunk look fully illuminated.
+  const returns = new Map<number, typeof sent>()
+  for (const s of sent) {
+    const alpha = lineOpacity(s.n.id)
+    if (!returns.has(alpha)) returns.set(alpha, [])
+    returns.get(alpha)!.push(s)
   }
   const isHub = !!(assembly || round)
   return (
@@ -277,9 +313,33 @@ export function Synapses({
           opacity={diaryFocus ? 1 : 0.18}
         />
       )}
+      {relations.map((edge) => {
+        const a = locations.get(edge.from),
+          end = locations.get(edge.to)
+        if (!a || !end) return null
+        const active = trace === edge.from || trace === edge.to
+        return (
+          <Axon
+            key={edge.id}
+            a={a}
+            b={end}
+            fromId={edge.from}
+            toId={edge.to}
+            route={edge.source === 'graph_hop' ? 'hop' : 'relation'}
+            track={edge.source}
+            path={tracks.get(edge.id)}
+            t={t}
+            at={edge.atMs}
+            span={fire * 0.62}
+            playing={playing}
+            opacity={active ? 1 : trace || inspecting || inspectBarrier ? 0.1 : 1}
+          />
+        )
+      })}
       {sites.map(
         (s, i) =>
-          s.src && (
+          s.src &&
+          !(s.route === 'reference' && directoryTargets.has(s.n.id)) && (
             <Axon
               key={s.n.id}
               a={s.src}
@@ -352,30 +412,39 @@ export function Synapses({
               playing={playing}
               dim={n.attrs?.round !== turn}
               route="append"
+              arrowScale={compact ? Math.min(1.95, 0.78 / scale) : 1}
               path={tracks.get('back-' + n.id)}
               bend={i === 0 ? -0.26 : 0.28}
             />
           )}
         </g>
       ))}
-      {sent.map((s, i) => (
-        <Axon
-          key={s.n.id}
-          a={s}
-          route="assemble"
-          track={s.verdict === 'keep' || s.verdict === 'open' ? 'jev' : s.track}
-          fromId={s.n.id}
-          via={s.route}
-          path={tracks.get('sent-' + s.n.id)}
-          b={hub}
-          t={t}
-          playing={playing}
-          at={s.arrival}
-          opacity={lineOpacity(s.n.id, s.arrival)}
-          span={placementSpan}
-          bend={chosen.length > 5 ? (i % 2 ? 0.085 : -0.085) : i % 2 ? 0.17 : -0.19}
-        />
-      ))}
+      {[...returns]
+        .sort(([a], [b]) => a - b)
+        .map(([alpha, batch]) => (
+          <g key={alpha} opacity={alpha}>
+            {batch
+              .sort((a, b) => Number(a.n.id === focus) - Number(b.n.id === focus))
+              .map((s, i) => (
+                <Axon
+                  key={s.n.id}
+                  a={s}
+                  route="assemble"
+                  arrowScale={compact ? Math.min(1.92, 0.72 / scale) : 1}
+                  track={s.verdict === 'keep' || s.verdict === 'open' ? 'jev' : s.track}
+                  fromId={s.n.id}
+                  via={s.route}
+                  path={tracks.get('sent-' + s.n.id)}
+                  b={hub}
+                  t={t}
+                  playing={playing}
+                  at={s.arrival}
+                  span={placementSpan}
+                  bend={chosen.length > 5 ? (i % 2 ? 0.085 : -0.085) : i % 2 ? 0.17 : -0.19}
+                />
+              ))}
+          </g>
+        ))}
       {origin && seen.has(origin.id) && !isHub && (
         <Cell
           {...common}
@@ -464,13 +533,14 @@ export function Synapses({
             key={n.id}
             context={e}
             track={s.track}
-            extra={info}
+            extra={compact && focus !== n.id ? undefined : info}
             onPeek={compact ? setPeek : undefined}
             peek={focus === n.id}
             inputLayer={s.placement?.layer}
             caption={labels.get(n.id)}
             review={review}
             delivery={s.delivery}
+            related={related.has(n.id)}
             evidence={linkedMemoryIds.has(n.id)}
             node={n}
             opacity={stationOpacity(s) * (split && review && review !== 'candidate' && !selected ? 0.64 : 1)}

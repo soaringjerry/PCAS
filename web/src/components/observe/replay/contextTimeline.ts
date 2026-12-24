@@ -1,3 +1,4 @@
+import { boundTools } from './evidence'
 import type { ContextEvent } from './contextEvents'
 import { contextActions, contextReasons } from './contextEvents'
 import type { ReplayFrame } from './replayFrame'
@@ -39,6 +40,8 @@ export function contextInventory(b: Bundle) {
 export function applyContextTimeline(b: Bundle) {
   if (!b.contextEvents?.length) return b
   const memories = new Map(b.nodes.filter((n) => n.memoryId).map((n) => [n.memoryId!, n]))
+  const dispatches = boundTools(b)
+  const opened = new Map<string, number>()
   const stages = new Map(b.stages.map((s) => [s.key, s]))
   const decisions = new Map(b.jevDecisions.map((d) => [d.refNodeId ?? d.nodeId, d.nodeId]))
   const reviews = new Map(b.events.filter((e) => e.type === 'sieve' && e.nodeId).map((e) => [e.nodeId!, e.atMs]))
@@ -76,16 +79,16 @@ export function applyContextTimeline(b: Bundle) {
     }
     if (!n) continue
     const round = e.round ? b.nodes.find((x) => x.kind === 'round' && x.attrs?.round === e.round) : undefined
-    const tool =
-      round && e.toolIndex
-        ? b.nodes.find(
-            (x) =>
-              x.kind === 'tool' &&
-              x.attrs?.round === e.round &&
-              (x.attrs?.toolIndex === e.toolIndex || x.id === 'tool-' + e.round + '-' + e.toolIndex),
-          )
-        : undefined
-    const time = reviews.get(decisions.get(n.id) ?? n.id)
+    // Gateway toolIndex counts dispatches across rounds, including self
+    // reads. UI tool indices restart each round. Use verified memory IDs;
+    // for ambiguous timing wait until the last possible dispatch.
+    const batch = round && e.toolIndex ? b.nodes.filter((x) => x.kind === 'tool' && x.attrs?.round === e.round) : []
+    const matches = batch.filter((tool) => dispatches.get(tool)?.includes(e.memoryId))
+    const toolTime = Math.max(...(matches.length ? matches : batch).map((tool) => tool.atMs))
+    // An anchor may have existed before the reader opened its source.
+    // Its neighbouring messages still have to wait for that open.
+    const anchor = e.parentId && e.source === 'retrieval' && e.layer === 'L4b' ? opened.get(e.parentId) : undefined
+    const time = anchor ?? reviews.get(decisions.get(n.id) ?? n.id)
     let key: ReplayStageKey = 'expand'
     if (
       n.lane === 'self' ||
@@ -97,6 +100,7 @@ export function applyContextTimeline(b: Bundle) {
       key = 'rounds'
     else if (e.action === 'block' || e.actor === 'privacy_guard') key = 'guard'
     else if (
+      anchor !== undefined ||
       e.action === 'upgrade' ||
       e.actor === 'jev_sieve' ||
       e.actor === 'reader' ||
@@ -110,9 +114,10 @@ export function applyContextTimeline(b: Bundle) {
     let atMs = Math.max(n.atMs, stage.startMs, n.context?.at(-1)?.atMs ?? 0)
     if (key === 'sieve') atMs = Math.max(atMs, time ?? stage.endMs - 1)
     if (key === 'rounds') {
-      if (n.lane !== 'self' && ((e.round && !round) || (e.toolIndex && !tool))) continue
-      if (n.lane !== 'self') atMs = Math.max(atMs, tool?.atMs ?? round?.atMs ?? 0)
+      if (n.lane !== 'self' && ((e.round && !round) || (e.toolIndex && !batch.length))) continue
+      if (n.lane !== 'self') atMs = Math.max(atMs, toolTime, round?.atMs ?? 0)
     }
+    if (e.action === 'upgrade' && e.source === 'jev_open') opened.set(e.memoryId, atMs)
     if (n.context === undefined) n.context = []
     n.context.push({ ...e, atMs })
     b.events.push({

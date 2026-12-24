@@ -20,11 +20,29 @@ export function overviewLabels(
   zoom: number,
   focus: string | undefined,
   priority: Set<string>,
+  highlights?: Set<string>,
 ) {
   const scale = Math.min(4, 0.94 / zoom)
   const labels = new Map<string, Caption>()
-  const limit = Math.max(5, Math.floor((map.width * map.height * zoom ** 2) / 26500))
-  const points = [map.hub, ...map.probes, map.guard, map.diary, ...map.sites]
+  const limit = Math.max(5, Math.floor((map.width * map.height * zoom ** 2) / 41500))
+  const quiet = new Set(
+    visible
+      .filter(
+        (s) =>
+          (highlights && !highlights.has(s.n.id) && s.n.id !== focus) ||
+          (!s.n.alias &&
+            !highlights?.has(s.n.id) &&
+            s.delivery !== 'sent' &&
+            s.delivery !== 'tool' &&
+            s.route === 'reference' &&
+            !priority.has(s.n.id) &&
+            s.n.id !== focus &&
+            (s.context?.source === 'context_dependency' || s.context?.source === 'summary_anchor')),
+      )
+      .map((s) => s.n.id),
+  )
+  const points = [map.hub, ...map.probes, map.guard, map.diary, ...map.sites.filter((s) => !quiet.has(s.n.id))]
+  const dispatchY = map.hub.y - 0.68 * (map.hub.y - Math.max(...map.probes.map((p) => p.y)))
   const clamp = (x: number, edge: number, end: number) => Math.max(edge, Math.min(x, end - edge))
   const local = (p: Point, id: string, width: number, height: number, pinned = false) => {
     const w = width * scale,
@@ -55,6 +73,7 @@ export function overviewLabels(
     // A three-line tool caption needs a larger gap than a memory name.
     // Sweep outward along the branch before accepting a covered station.
     const tool = pinned && map.probes.some((probe) => probe === p)
+    if (tool || p === map.hub) directions.unshift([0, p === map.hub ? 1 : -1])
     if (tool)
       for (const reach of [1.4, 1.8, 2.2, 2.6, 3, 3.4])
         for (const shift of [0, 0.5, -0.5, 1, -1, 1.5, -1.5, 2, -2, 3, -3])
@@ -67,7 +86,16 @@ export function overviewLabels(
     for (const [dx, dy] of directions) {
       const x = clamp(p.x + dx * (w / 2 + gap), w / 2 + 6 * scale, map.width)
       const y = clamp(p.y + dy * (h / 2 + gap), h / 2 + 6 * scale, map.height)
-      let loss = 0
+      let loss = tool || p === map.hub ? Math.max(0, Math.hypot(x - p.x, y - p.y) / scale - 46) * 0.1 : 0
+      // Reserve the input and dispatch rails, even in an earlier frame.
+      // An inspector may surface any one station on demand.
+      if (tool && y >= p.y) loss += 30
+      if (tool && Math.abs(x - p.x) > w / 2) loss += 22
+      if (!pinned && !highlights && map.probes.length && map.sites.length >= 48 && map.width > map.height) {
+        if (Math.abs(y - map.hub.y) < h / 2 + 8 * scale) continue
+        if (Math.abs(y - dispatchY) < h / 2 + 6 * scale) continue
+        if (y < dispatchY && !priority.has(id)) continue
+      }
       for (const a of labels.values()) {
         const ix = (w + a.width) / 2 + 7 * scale - Math.abs(x - a.x)
         const iy = (h + a.height) / 2 + 5 * scale - Math.abs(y - a.y)
@@ -94,7 +122,7 @@ export function overviewLabels(
     if (best && (pinned || least === 0)) labels.set(id, best)
   }
   local(map.hub, 'hub', 111, 39, true)
-  for (const [i, probe] of map.probes.entries()) local(probe, map.tools[i].id, 142, 56, true)
+  for (const [i, probe] of map.probes.entries()) local(probe, map.tools[i].id, 129, 54, true)
   if (map.labels.has('vault')) local(map.guard, 'vault', 120, 40, true)
   if (map.labels.has('diary')) local(map.diary, 'diary', 122, 40, true)
   // Interleave different observed outcomes instead of choosing the first N
@@ -111,15 +139,16 @@ export function overviewLabels(
       const index = counts.get(family) ?? 0
       counts.set(family, index + 1)
       const weight = s.delivery === 'sent' ? 3 : s.delivery === 'dropped' ? 2 : 1
-      const score = s.n.id === focus ? -3 : priority.has(s.n.id) ? -2 : (index + 1) / weight
+      const score = s.n.id === focus ? -3 : priority.has(s.n.id) ? -2 : quiet.has(s.n.id) ? 1000 : (index + 1) / weight
       return { s, score }
     })
     .sort((a, b) => a.score - b.score)
   const max = limit + labels.size
   for (const { s } of ranked) {
+    if (quiet.has(s.n.id)) continue
     if (labels.size >= max) break
     const width = Math.min(135, Math.max(117, estimateTextWidth(s.n.label, 14) + 6))
-    local(s, s.n.id, width, 54, s.n.id === focus)
+    local(s, s.n.id, width, s.n.id === focus ? 54 : 38, s.n.id === focus)
   }
   return { labels, scale }
 }

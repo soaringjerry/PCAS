@@ -1,3 +1,4 @@
+import type { RecordedRelation } from './recordedRelations'
 import { masked } from './contextEvents'
 import { delivered, inputComplete } from './delivery'
 import { reviewPath } from './review'
@@ -56,9 +57,17 @@ export const lensInfo = {
 
 // A discovery path identifies how a point was found. Count only the actual
 // destinations of its visible edges, never their descendants.
-export function routeStory(b: ObserveReplayBundle, f: ReplayFrame, route: 'vector' | 'hop') {
+export function routeStory(
+  b: ObserveReplayBundle,
+  f: ReplayFrame,
+  route: 'vector' | 'hop',
+  relations: readonly RecordedRelation[] = [],
+) {
   const paths = retrievals(b)
+  const additional = new Set(route === 'hop' ? relations.filter((e) => e.source === 'graph_hop').map((e) => e.to) : [])
+  const directory = route === 'hop' ? relations.filter((e) => e.source === 'plan_entity').length : 0
   const hits = b.nodes.filter((n) => {
+    if (additional.has(n.id)) return true
     const path = paths.get(n.id)
     return (
       path?.route === route &&
@@ -67,6 +76,11 @@ export function routeStory(b: ObserveReplayBundle, f: ReplayFrame, route: 'vecto
       f.visibleNodes.has(path.edge.from)
     )
   })
+  if (directory && !hits.length)
+    return {
+      heading: '目录依据 · ' + directory + ' 条',
+      text: '虚线连接记忆和它支持的目录实体。当前没有沿关系继续检索的记录。',
+    }
   const heading = (route === 'vector' ? '向量唤醒 · 语义匹配' : '结构联想 · 沿关系找到') + ' ' + hits.length + ' 条'
   if (!inputComplete(b, f)) return { heading, text: lensInfo[route].description + '送入情况在首轮组装后确认。' }
   const judged = new Map(b.jevDecisions.map((d) => [d.refNodeId ?? d.nodeId, d.nodeId]))
@@ -80,6 +94,7 @@ export function routeStory(b: ObserveReplayBundle, f: ReplayFrame, route: 'vecto
   }
   const unknown = hits.length - planned - dropped - sent
   const text = [
+    directory && '另有 ' + directory + ' 条目录依据（虚线）',
     planned && planned + ' 个定位实体',
     dropped && dropped + ' 条被筛除',
     unknown && unknown + ' 条送入未确认',
@@ -88,4 +103,40 @@ export function routeStory(b: ObserveReplayBundle, f: ReplayFrame, route: 'vecto
     .filter(Boolean)
     .join(' · ')
   return { heading, text }
+}
+
+// Count visible judgments independently of input receipts. A rejected copy
+// can still share a memory ID with a separately delivered copy.
+export function reviewStory(b: ObserveReplayBundle, f: ReplayFrame) {
+  const visible = b.nodes.filter((n) => f.jev.has(n.id) && n.drawer !== 'vault' && n.drawer !== 'private')
+  if (!visible.length) return { heading: lensInfo.jev.name, text: '当前还没有可核实的 JEV 筛选结论' }
+  const outcomes = new Map(visible.map((n) => [n.id, f.jev.get(n.id)]))
+  const count = (value: string) => visible.filter((n) => outcomes.get(n.id) === value).length
+  const heading =
+    'JEV ' +
+    visible.length +
+    ' 条 · 保留 ' +
+    count('keep') +
+    ' · 请求原文 ' +
+    count('open') +
+    ' · 筛除 ' +
+    count('dropped')
+  if (!inputComplete(b, f)) return { heading, text: '首轮组装后才能确认实际送入的记忆。' }
+  const aliases = new Map(b.jevDecisions.map((d) => [d.refNodeId ?? d.nodeId, d.nodeId]))
+  const inputs = b.nodes.filter((n) => isMemory(n) && delivered(b, f, n))
+  const reviewed = inputs.filter((n) => {
+    const outcome = outcomes.get(aliases.get(n.id) ?? n.id)
+    return outcome === 'keep' || outcome === 'open'
+  }).length
+  return {
+    heading,
+    text:
+      '首轮确认送入 ' +
+      inputs.length +
+      ' 条 · JEV 保留或请求原文 ' +
+      reviewed +
+      ' 条 · 其他路径 ' +
+      (inputs.length - reviewed) +
+      ' 条',
+  }
 }

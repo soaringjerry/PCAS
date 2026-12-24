@@ -1,3 +1,4 @@
+import { recordedRelations } from './recordedRelations'
 import { masked } from './contextEvents'
 import { toolMemories, toolReturns } from './evidence'
 import { delivered } from './delivery'
@@ -22,7 +23,7 @@ import type { ReplayFrame } from './replayFrame'
 import { truncateName, type ReplayGraph } from './memoryMap'
 
 import { SignalKey, type Lens } from './SignalKey'
-import { lensInfo, routeStory, retrievals } from './retrieval'
+import { lensInfo, routeStory, retrievals, reviewStory } from './retrieval'
 import { needsOverview } from './overview'
 import { skyLayout } from './skyLayout'
 import { rail } from './routes'
@@ -198,12 +199,20 @@ export function ReplayCanvas({
   const [index, setIndex] = useState(0)
   const portrait = width < 660
   const { layout, scene } = useMemo(() => skyLayout(bundle, graph, width, height), [bundle, graph, width, height])
+  const relations = recordedRelations(bundle, frame)
+  const directory = relations.filter((e) => e.source === 'plan_entity').length
+  const hopCount = relations.filter((e) => e.source === 'graph_hop').length
   const inputs = lens === 'input' && !selectedId ? layout.sites.filter(({ n }) => delivered(bundle, frame, n)) : []
   // Keep both ends of a focused route in the phone viewport without re-laying out the map.
   const inputYs: number[] = []
   const traceLens = lens === 'input' || lens === 'hop' || lens === 'vector'
   if (portrait && !playing && !selectedId && traceLens) {
     const points = new Set(inputs.map((p) => p.n.id))
+    if (lens === 'hop')
+      for (const edge of relations) {
+        points.add(edge.from)
+        points.add(edge.to)
+      }
     if (lens !== 'input') {
       const routes = retrievals(bundle)
       for (const { n } of layout.sites) {
@@ -343,8 +352,10 @@ export function ReplayCanvas({
       ? highlight === 'input'
         ? { heading: '送入主脑', text: pickedInputs, nodeId: undefined }
         : highlight === 'vector' || highlight === 'hop'
-          ? { ...routeStory(bundle, frame, highlight), nodeId: undefined }
-          : { heading: lensInfo[highlight].name, text: lensInfo[highlight].description, nodeId: undefined }
+          ? { ...routeStory(bundle, frame, highlight, relations), nodeId: undefined }
+          : highlight === 'jev'
+            ? { ...reviewStory(bundle, frame), nodeId: undefined }
+            : { heading: lensInfo[highlight].name, text: lensInfo[highlight].description, nodeId: undefined }
       : storyAt(bundle, frame, { answer, selectedId: selectedId ?? found?.n.id })
   const pick = (id: string) => {
     setIdle('')
@@ -412,6 +423,11 @@ export function ReplayCanvas({
     <>
       <div className="sn-options">
         <SignalKey
+          directoryOnly={
+            !!directory &&
+            !hopCount &&
+            !Array.from(retrievals(bundle).values()).some((r) => r.route === 'hop' && frame.visibleEdges.has(r.edge.id))
+          }
           lens={highlight}
           onChange={(v) => {
             onClearSelection()
@@ -538,7 +554,7 @@ export function ReplayCanvas({
                     playing={playing}
                     selectedId={selectedId}
                     scale={camera.zoom * fit}
-                    showPlacement={highlight === 'jev' || highlight === 'input'}
+                    lens={highlight}
                     foundId={found?.n.id}
                     onSelect={pick}
                     width={width}

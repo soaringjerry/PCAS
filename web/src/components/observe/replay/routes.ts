@@ -1,3 +1,4 @@
+import { metroTree, type Branch } from './metro'
 export type Point = { x: number; y: number }
 const pair = ({ x, y }: Point) => x + ',' + y
 const length = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -6,7 +7,7 @@ const towards = (a: Point, b: Point, d: number) => {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
 }
 
-function draw(stops: Point[], toBrain = false) {
+function draw(stops: Point[], toBrain = false, trunk?: string) {
   let d = 'M' + pair(stops[0]),
     start = stops[0],
     best = 0,
@@ -35,7 +36,7 @@ function draw(stops: Point[], toBrain = false) {
       d += ' Q' + pair(p) + ' ' + pair(start)
     }
   }
-  return { line: d, arrow: best > 17 ? arrow : '' }
+  return { trunk, line: d, arrow: best > 17 ? arrow : '' }
 }
 
 // Walk each link with axis-aligned and 45° segments. The control points
@@ -101,7 +102,7 @@ export function routePlanner(stations: Point[]) {
   const sections: Section[] = []
   // Costs depend only on static world coordinates. Rewinding and filtering
   // use the same path, including the outbound and return legs of each call.
-  function add(start: Point, end: Point, key: string, family: string, reverseKey?: string) {
+  function single(start: Point, end: Point, key: string, family: string, reverseKey?: string) {
     const count = stations.length
     let best = turns(start, end, 0.5, false),
       least = Infinity
@@ -148,5 +149,53 @@ export function routePlanner(stations: Point[]) {
     tracks.set(key, draw(best, family === 'assembly'))
     if (reverseKey) tracks.set(reverseKey, draw(best.slice().reverse()))
   }
-  return { tracks, sections, add }
+  const groups = new Map<Point, Map<string, Branch[]>>()
+  function add(start: Point, end: Point, key: string, family: string, reverseKey?: string) {
+    const root = family === 'assembly' || family === 'directory' ? end : start
+    const group = groups.get(root) ?? new Map<string, Branch[]>()
+    const leaves = group.get(family) ?? []
+    leaves.push({ key, tip: root === start ? end : start, reverseKey })
+    group.set(family, leaves)
+    groups.set(root, group)
+  }
+  function finish() {
+    for (const [root, group] of groups) {
+      for (const [family, leaves] of group) {
+        const incoming = family === 'assembly' || family === 'directory'
+        if (family === 'dispatch' && leaves.length >= 2 && leaves.every((leaf) => leaf.tip.y < root.y - 80)) {
+          const lift = Math.min(...leaves.map(({ tip }) => root.y - tip.y)) * 0.68
+          for (const { key, tip, reverseKey } of leaves) {
+            const offset = tip.x - root.x
+            const run = Math.min(Math.abs(offset), lift * 0.68)
+            const points = [
+              root,
+              { x: root.x, y: root.y - lift + run },
+              { x: root.x + Math.sign(offset) * run, y: root.y - lift },
+              { x: tip.x, y: root.y - lift },
+              tip,
+            ].filter((p, i, all) => !i || length(all[i - 1], p) > 0.001)
+            for (let i = 1; i < points.length; i++) sections.push({ a: points[i - 1], b: points[i], family })
+            tracks.set(key, draw(points, false, family))
+            if (reverseKey) tracks.set(reverseKey, draw([...points].reverse(), true, family))
+          }
+          continue
+        }
+        if (leaves.length < 3) {
+          for (const { key, tip, reverseKey } of leaves)
+            single(incoming ? tip : root, incoming ? root : tip, key, family, reverseKey)
+          continue
+        }
+        const paths = metroTree(root, leaves, stations)
+        for (const { key, reverseKey } of leaves) {
+          const points = paths.get(key)!
+          const trunk =
+            family + ':' + pair(root) + ':' + Math.sign(points[1].x - root.x) + ',' + Math.sign(points[1].y - root.y)
+          for (let i = 1; i < points.length; i++) sections.push({ a: points[i - 1], b: points[i], family })
+          tracks.set(key, draw(incoming ? [...points].reverse() : points, incoming, trunk))
+          if (reverseKey) tracks.set(reverseKey, draw([...points].reverse(), true, trunk))
+        }
+      }
+    }
+  }
+  return { tracks, sections, add, finish }
 }

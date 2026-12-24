@@ -1,3 +1,5 @@
+import { metroPositions } from './metroPositions'
+import { recordedRelations } from './recordedRelations'
 import { estimateTextWidth } from '../../graph/layout'
 import { memoryScene, isMemory, type ReplayGraph } from './memoryMap'
 import { routePlanner } from './routes'
@@ -66,9 +68,10 @@ export function skyLayout(b: ObserveReplayBundle, graph: ReplayGraph | null, vie
     placed.push(best)
     return best
   }
+  const metro = !mobile && count >= 48 ? metroPositions(b, pins, tools, width, height, center, clear) : undefined
   for (const p of pins) {
     const n = p.node!
-    if (p.match) continue
+    if (p.match || metro?.occupied.has(n.id)) continue
     const link = routes.get(n.id)
     const home = link?.route === 'hop' ? byId.get(link.edge.from) : undefined
     const seed = unit(n.graphKey || n.label) * Math.PI * 2 + unit(n.id) * angle * 3
@@ -86,12 +89,9 @@ export function skyLayout(b: ObserveReplayBundle, graph: ReplayGraph | null, vie
   }
   const vectors = pins.filter((p) => routes.get(p.node!.id)?.route === 'vector')
   const centroid = average(vectors.length ? vectors : pins, center)
-  const input = clear(
-    { x: centroid.x * 0.24 + center.x * 0.76, y: centroid.y * 0.24 + center.y * 0.76 },
-    mobile ? 98 : 148,
-    2,
-    1.9,
-  )
+  const input =
+    metro?.hub ??
+    clear({ x: centroid.x * 0.24 + center.x * 0.76, y: centroid.y * 0.24 + center.y * 0.76 }, mobile ? 98 : 148, 2, 1.9)
   const hub = input
   const sites = pins.map((p) => ({
     n: p.node!,
@@ -100,16 +100,18 @@ export function skyLayout(b: ObserveReplayBundle, graph: ReplayGraph | null, vie
     above: p.y < hub.y,
     size: routes.get(p.node!.id)?.route === 'vector' ? 15 : 11,
   }))
-  const probes = tools.map((n, i) => {
-    const found = toolMemories(b, n).flatMap((m) => byId.get(m.id) ?? [])
-    const c = average(found, hub)
-    const phase = found.length ? Math.atan2(c.y - hub.y, c.x - hub.x) : i * angle - 0.86
-    const dest = { x: hub.x + Math.cos(phase) * width * 0.29, y: hub.y + Math.sin(phase) * height * 0.35 }
-    const target = found.length ? { x: dest.x * 0.6 + c.x * 0.4, y: dest.y * 0.6 + c.y * 0.4 } : dest
-    if (!mobile && Math.abs(target.y - hub.y) < height * 0.22) target.y = hub.y
-    const p = clear(target, mobile ? 86 : 110, i + 0.45, 2.3)
-    return { ...p, above: p.y < hub.y }
-  })
+  const probes =
+    metro?.probes ??
+    tools.map((n, i) => {
+      const found = toolMemories(b, n).flatMap((m) => byId.get(m.id) ?? [])
+      const c = average(found, hub)
+      const phase = found.length ? Math.atan2(c.y - hub.y, c.x - hub.x) : i * angle - 0.86
+      const dest = { x: hub.x + Math.cos(phase) * width * 0.29, y: hub.y + Math.sin(phase) * height * 0.35 }
+      const target = found.length ? { x: dest.x * 0.6 + c.x * 0.4, y: dest.y * 0.6 + c.y * 0.4 } : dest
+      if (!mobile && Math.abs(target.y - hub.y) < height * 0.22) target.y = hub.y
+      const p = clear(target, mobile ? 86 : 110, i + 0.45, 2.3)
+      return { ...p, above: p.y < hub.y }
+    })
   const guard = clear({ x: hub.x + width * (mobile ? 0 : 0.085), y: hub.y + height * 0.29 }, 90, 4, 3)
   const diary = clear({ x: hub.x, y: hub.y - height * 0.32 }, mobile ? 90 : 130, 3)
   const labels = new Map<string, Caption>()
@@ -126,9 +128,9 @@ export function skyLayout(b: ObserveReplayBundle, graph: ReplayGraph | null, vie
     items.push({ id: n.id, p, w: detail.width, h: detail.height })
   }
   const stations = new Map(sites.map((site) => [site.n.id, site]))
-  const { add, sections, tracks } = routePlanner(items.map((item) => item.p))
+  const { add, sections, tracks, finish } = routePlanner(items.map((item) => item.p))
   for (const [i, n] of tools.entries()) {
-    add(hub, probes[i], 'out-' + n.id, 'tool-' + i, 'back-' + n.id)
+    add(hub, probes[i], 'out-' + n.id, metro ? 'dispatch' : 'tool-' + (n.attrs?.round ?? i), 'back-' + n.id)
   }
   if (items.some((item) => item.id === 'diary')) add(hub, diary, 'diary', 'diary')
   for (const s of sites) {
@@ -148,12 +150,20 @@ export function skyLayout(b: ObserveReplayBundle, graph: ReplayGraph | null, vie
         )
     }
   }
+  for (const edge of recordedRelations(b)) {
+    const from = stations.get(edge.from),
+      to = stations.get(edge.to)
+    if (!from || !to) continue
+    if (edge.source === 'plan_entity') add(from, to, edge.id, 'directory')
+    else add(from, to, edge.id, edge.source + ':' + edge.from)
+  }
   const lock = b.nodes.find((n) => n.drawer === 'vault' && Number(n.attrs?.recordedCount) > 0)
   const block = lock && b.edges.find((e) => e.basis === 'recorded' && e.to === lock.id && e.blocked?.reason === 'vault')
   if (block) add(stations.get(block.from) ?? input, guard, 'vault', 'vault')
   for (const s of sites) {
     if (Number.isFinite(deliveryTime(b, s.n.id))) add(s, hub, 'sent-' + s.n.id, 'assembly')
   }
+  finish()
   const blockers = items.map(({ p, id }) => ({ ...p, width: id === 'hub' ? 46 : 26, height: id === 'hub' ? 46 : 26 }))
   // Caption placement is independent of the cursor and includes future verdicts.
   const samples: Point[] = []

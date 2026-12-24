@@ -229,6 +229,12 @@ func replayReferencesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, trace u
 		}
 	}
 	entityIDs := []string{}
+	planVersions := map[string]int{}
+	for _, e := range in.ContextEvents {
+		if e.Source == "plan_entity" && e.Ref.Kind == memory.EntityKind {
+			planVersions[string(e.Ref.ID)] = e.Ref.Version
+		}
+	}
 	for _, group := range trace.PlanGroups {
 		if id := strings.TrimPrefix(group.Key, "entity:"); group.Kind == "entity" && memory.ID(id).Valid() {
 			ids = append(ids, id)
@@ -366,12 +372,13 @@ func replayReferencesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, trace u
 		ref.Source = origin
 		ref.EntityKey = entityKey
 		ref.Alias = alias
-		// Plan groups name entities by identity. Usage references instead
-		// name a specific version; never attach a revised evidence record.
-		ref.Unavailable = item.graphKind == "" && !item.previewOnly || entityKey == "" && version != item.version
+		// Historical plans only stored an identity. Respect the exact
+		// version whenever the turn recorded a directory observation.
+		legacyPlan := entityKey != "" && version == 0
+		ref.Unavailable = item.graphKind == "" && !item.previewOnly || !legacyPlan && version != item.version
 		if len(in.ContextEvents) > 0 {
 			ref.RecallRef = memory.Ref{ID: memory.ID(id), Version: version, Kind: memory.Kind(kind)}
-			if entityKey != "" {
+			if legacyPlan {
 				ref.RecallRef.Version = item.version
 			}
 		}
@@ -409,7 +416,8 @@ func replayReferencesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, trace u
 	}
 	for _, group := range trace.PlanGroups {
 		if group.Kind == "entity" {
-			add(strings.TrimPrefix(group.Key, "entity:"), group.Kind, group.Name, group.Key, "", "plan", 0, "")
+			id := strings.TrimPrefix(group.Key, "entity:")
+			add(id, group.Kind, group.Name, group.Key, "", "plan", planVersions[id], "")
 		}
 	}
 	var paths []string

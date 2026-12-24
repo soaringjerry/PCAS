@@ -2,7 +2,9 @@ import { reviewPath, paths, reviewStart } from './review'
 import { currentContext, reasonLabel, rejected } from './contextTimeline'
 import { contextActors, contextRole, contextSources } from './contextEvents'
 import './context.css'
-import { useId, useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
+import { needsOverview, overviewLabels } from './overview'
+import './overview.css'
 import { Cell } from './SignalCell'
 import { retrievals, routeLabel, type RetrievalRoute } from './retrieval'
 import type { MapLayout } from './skyLayout'
@@ -27,6 +29,7 @@ type Props = {
   width: number
   layout: MapLayout
   detailed: boolean
+  scale: number
   showPlacement: boolean
   foundId?: string
 }
@@ -37,6 +40,7 @@ export function Synapses({
   width: w,
   layout,
   detailed,
+  scale,
   showPlacement,
   foundId,
   playing,
@@ -66,7 +70,8 @@ export function Synapses({
   const fire = (span('expand') / Math.max(1, b.nodes.filter(isMemory).length)) * 0.8
   const time = (span('rounds') / Math.max(1, b.nodes.filter((n) => n.stage === 'rounds').length)) * 0.78
   const age = (ms: number, duration: number) => (playing ? (t - ms) / duration : 2)
-  const common = { id: uid, pick: onSelect, small }
+  const [peek, setPeek] = useState('')
+  const compact = needsOverview(chosen.length, scale, detailed)
   const split = f.stage === 'sieve' && t < (reviewStart(b) ?? 0)
   const sites = chosen
     .filter((p) => seen.has(p.n.id))
@@ -190,10 +195,34 @@ export function Synapses({
   const diaryFocus =
     (!selected && (!inspectBarrier || selectedId === self?.id) && !inspecting) ||
     (self && self.attrs?.round === selectedRound?.attrs?.round)
-  const { labels, tracks } = layout
+  const { tracks } = layout
+  const focus = selected?.n.id ?? (compact && seen.has(peek) ? peek : undefined)
+  const overview = compact
+    ? overviewLabels(layout, sites, scale, detailed, focus, new Set([...path, ...activeEvidence]))
+    : undefined
+  const labels = overview?.labels ?? layout.labels
+  const common = { id: uid, pick: onSelect, small, labelScale: overview?.scale }
+  const focusBox = compact && focus ? labels.get(focus) : undefined
+  const stationOpacity = (s: (typeof sites)[number]) => {
+    if (
+      focusBox &&
+      s.n.id !== focus &&
+      Math.abs(s.x - focusBox.x) < focusBox.width / 2 + 10 &&
+      Math.abs(s.y - focusBox.y) < focusBox.height / 2 + 10
+    )
+      return 0.08
+    return fade(s.n.id)
+  }
+  const lineOpacity = (id: string, arrival: number) => {
+    if (showPlacement) return 1
+    if (!compact) return fade(id)
+    if (focus || inspecting) return id === focus || path.has(id) || activeEvidence.has(id) ? 1 : 0.075
+    if (playing && t - arrival < placementSpan) return 1
+    return detailed ? 0.55 : 0.29
+  }
   const isHub = !!(assembly || round)
   return (
-    <g className="sn-field" data-focused={!!selected} data-hub={isHub} data-detail={detailed}>
+    <g className="sn-field" data-focused={!!selected} data-overview={compact} data-hub={isHub} data-detail={detailed}>
       <defs>
         <linearGradient id={uid + 'core'} x2="95%" y2="65%">
           <stop stopColor="#47d2ff" />
@@ -262,7 +291,7 @@ export function Synapses({
               span={fire * 0.62}
               bend={chosen.length > 5 ? (i % 2 ? -0.12 : 0.12) : i % 2 ? -0.21 : 0.19}
               dim={!!round && !selected}
-              opacity={fade(s.n.id)}
+              opacity={compact && !selected && s.route === 'reference' && s.n.id !== focus ? 0.25 : fade(s.n.id)}
               muted={s.delivery === 'dropped'}
             />
           ),
@@ -337,7 +366,7 @@ export function Synapses({
           t={t}
           playing={playing}
           at={s.arrival}
-          opacity={showPlacement ? 1 : fade(s.n.id)}
+          opacity={lineOpacity(s.n.id, s.arrival)}
           span={placementSpan}
           bend={chosen.length > 5 ? (i % 2 ? 0.085 : -0.085) : i % 2 ? 0.17 : -0.19}
         />
@@ -413,7 +442,7 @@ export function Synapses({
               '#' + e.seq,
               !e.retained && e.round && (e.toolIndex || e.round > 1) ? 'R' + e.round : '',
               detail !== sub ? detail : '',
-              e.layer && s.delivery !== 'sent' ? '→ ' + e.layer : '',
+              !compact && e.layer && s.delivery !== 'sent' && !rejected(e) ? '目标 ' + e.layer : '',
             ]
               .filter(Boolean)
               .join(' ')
@@ -430,13 +459,15 @@ export function Synapses({
             key={n.id}
             context={e}
             extra={detailed ? info : ''}
+            onPeek={compact ? setPeek : undefined}
+            peek={focus === n.id}
             inputLayer={s.placement?.layer}
             caption={labels.get(n.id)}
             review={review}
             delivery={s.delivery}
             evidence={linkedMemoryIds.has(n.id)}
             node={n}
-            opacity={fade(n.id) * (split && review && review !== 'candidate' && !selected ? 0.64 : 1)}
+            opacity={stationOpacity(s) * (split && review && review !== 'candidate' && !selected ? 0.64 : 1)}
             label={canvasLabel(n)}
             sub={sub}
             p={s}

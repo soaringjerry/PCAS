@@ -38,18 +38,19 @@ type probeKey struct{}
 // probes. Events retain distinct parents even when the working set coalesces
 // multiple arrivals. Blocks survive re-ranking and retries.
 type ContextGateway struct {
-	mu      sync.Mutex
-	local   bool
-	states  map[Ref]contextState
-	leaves  map[ID]bool
-	blocked map[ID]bool
-	log     []ContextEvent
+	mu       sync.Mutex
+	local    bool
+	states   map[Ref]contextState
+	leaves   map[ID]bool
+	blocked  map[ID]bool
+	observed map[ContextEvent]bool
+	log      []ContextEvent
 }
 
 type contextState struct {
-	active        bool
-	drawer, layer string
-	arrivals      map[ContextEvent]bool
+	active, protectedDependency bool
+	drawer, layer               string
+	arrivals                    map[ContextEvent]bool
 }
 
 func NewContextGateway() *ContextGateway {
@@ -91,7 +92,7 @@ func (g *ContextGateway) SetVaultAllowed(allowed bool) {
 	g.local = allowed
 	if !allowed {
 		for ref, s := range g.states {
-			if s.active && s.drawer == "vault" {
+			if (s.active || s.protectedDependency) && s.drawer == "vault" {
 				g.apply("block", ContextEvent{Ref: ref, Actor: "privacy_guard", Reason: "vault_blocked", Drawer: "vault"})
 			}
 		}
@@ -164,7 +165,8 @@ func (g *ContextGateway) apply(action string, e ContextEvent) bool {
 	if e.Layer == "" && e.Action == "evict" && e.Actor == "jev_sieve" {
 		e.Layer = "L4a"
 	}
-	if e.Layer == "" {
+	observation := e.Source == "context_dependency" || e.Source == "plan_entity"
+	if e.Layer == "" && !observation {
 		e.Layer = s.layer
 	}
 	if e.Source == "self_leaf" || e.Drawer == "system_self" {
@@ -180,6 +182,18 @@ func (g *ContextGateway) apply(action string, e ContextEvent) bool {
 			// A forbidden path must not displace a valid, independent arrival.
 			e.Action, e.Actor, e.Reason, e.Note = "block", "privacy_guard", "parent_denied", ""
 			accepted = false
+		} else if observation {
+			// Provenance of a composed segment or a directory suggestion is
+			// not an independent copy of the underlying memory in the prompt.
+			if g.observed == nil {
+				g.observed = make(map[ContextEvent]bool)
+			}
+			if g.observed[e] {
+				return true
+			}
+			g.observed[e] = true
+			s.drawer = e.Drawer
+			s.protectedDependency = s.protectedDependency || e.Drawer == "vault"
 		} else {
 			if s.arrivals == nil {
 				s.arrivals = make(map[ContextEvent]bool)
@@ -192,7 +206,7 @@ func (g *ContextGateway) apply(action string, e ContextEvent) bool {
 		}
 	case "evict":
 		// A redundant copy can be discarded while its original stays resident.
-		if e.Reason != "duplicate" || e.Actor == "jev_sieve" || e.DuplicateContent {
+		if !observation && (e.Reason != "duplicate" || e.Actor == "jev_sieve" || e.DuplicateContent) {
 			for arrival := range s.arrivals {
 				if arrival.ToolIndex != e.ToolIndex {
 					continue
@@ -257,7 +271,7 @@ func (g *ContextGateway) RequiresLocal() bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	for _, s := range g.states {
-		if s.active && s.drawer == "vault" {
+		if (s.active || s.protectedDependency) && s.drawer == "vault" {
 			return true
 		}
 	}

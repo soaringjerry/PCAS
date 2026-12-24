@@ -94,3 +94,33 @@ func TestContextGatewayParallelProbeIsolation(t *testing.T) {
 		}
 	}
 }
+
+func TestContextGatewayProvenanceCannotAdmitOrEvictUnderlyingContent(t *testing.T) {
+	g, ref := NewContextGateway(), contextRef()
+	g.Admit(ContextEvent{Ref: ref, Source: "vector_seed", Layer: "L4a"})
+	g.Admit(ContextEvent{Ref: ref, Source: "plan_entity"})
+	g.Evict(ContextEvent{Ref: ref, Source: "plan_entity", Actor: "budget_trim", Reason: "over_budget"})
+	if !g.Active(ref) || !g.Events()[2].Retained || g.Events()[1].Layer != "" {
+		t.Fatal(g.Events())
+	}
+	g.Evict(ContextEvent{Ref: ref, Actor: "jev_sieve", Reason: "low_relevance"})
+	e := ContextEvent{Ref: ref, Source: "context_dependency"}
+	if !g.Admit(e) || !g.Admit(e) || g.Active(ref) || len(g.Events()) != 5 || g.Events()[4].Layer != "" {
+		t.Fatal(g.Events())
+	}
+	if g.Admit(ContextEvent{Ref: contextRef(), Source: "plan_entity", Drawer: "vault"}) {
+		t.Fatal("directory bypassed privacy guard")
+	}
+}
+
+func TestContextGatewayLocalDirectoryRequiresLocalTransport(t *testing.T) {
+	g, ref := NewContextGateway(), contextRef()
+	g.SetVaultAllowed(true)
+	if !g.Admit(ContextEvent{Ref: ref, Source: "plan_entity", Drawer: "vault"}) || g.Active(ref) || !g.RequiresLocal() {
+		t.Fatal("local directory may contain protected names", g.Events())
+	}
+	g.SetVaultAllowed(false)
+	if g.CanExpand(ref) || g.Events()[1].Reason != "vault_blocked" {
+		t.Fatal("changed destination did not recheck directory", g.Events())
+	}
+}

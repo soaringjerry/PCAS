@@ -283,6 +283,7 @@ func (t *secretarySession) Context(ctx context.Context) (secretary.View, error) 
 		if a.Context != "" {
 			c.AttachmentContext += a.Context + "\n"
 			c.Dependencies = append(c.Dependencies, a.Ref)
+			memory.GatewayFrom(ctx).Admit(memory.ContextEvent{Ref: a.Ref, Source: "context_dependency", Note: "本轮附件依据"})
 		}
 	}
 	t.c, t.secretaryAsk.c, t.secretaryTurn.c = &c, &c, &c

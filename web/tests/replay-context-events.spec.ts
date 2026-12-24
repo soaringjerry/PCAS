@@ -5,7 +5,7 @@ import { delivered, inputState } from '../src/components/observe/replay/delivery
 import { redactReplay } from '../src/components/observe/replay/exportReplay'
 import { deriveFrame } from '../src/components/observe/replay/replayFrame'
 import { parseReplayBundle } from '../src/components/observe/replay/types'
-import { roundReplay } from './support/observe-replay'
+import { replayBundle, roundReplay } from './support/observe-replay'
 import { mockTrace, USAGE_ID } from './support/observe-trace'
 
 const privateTitle = '私人日程'
@@ -324,4 +324,78 @@ test('an online private memory opens explicitly and remains distinct from an act
   await expect(panel).not.toContainText(privateOriginal)
   await expect(panel.getByRole('button', { name: '查看原文' })).toHaveCount(0)
   expect(requests).toHaveLength(1)
+})
+
+test('a dense overview keeps every station and receipt selectable while progressively revealing full labels', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1500, height: 880 })
+  const base = replayBundle()
+  // Directory entities and dependencies have a role but no placement. Only
+  // the last 50 items carry an actual BP2 or Tail receipt.
+  const memoryDetails = Array.from({ length: 165 }, (_, i) => ({
+    id: 'memory-' + (i + 1),
+    label: '合成记录 ' + String(i + 1).padStart(3, '0'),
+    source: i < 28 ? 'plan' : 'reference',
+    status: 'visible',
+    reviewPath: i < 28 ? 'plan' : i < 71 ? 'anchor' : 'direct',
+    ...(i >= 115 ? { inputSegmentId: i < 140 ? 't' : 'b2' } : {}),
+    ...(i >= 151 ? { drawer: 'private', detailKey: 'a'.repeat(32) } : {}),
+  }))
+  const contextEvents = memoryDetails.map((m, i) => ({
+    seq: i + 1,
+    memoryId: m.id,
+    action: 'admit',
+    layer: i < 140 ? 'L4b' : 'BP2',
+    source: i < 28 ? 'plan_entity' : i < 71 ? 'context_dependency' : 'retrieval',
+    ...(i >= 28 && i < 71 ? { parentId: 'memory-1' } : {}),
+  }))
+  const raw = {
+    ...base,
+    nodes: base.nodes.filter((n) => n.stage === 'origin' || n.stage === 'assemble'),
+    edges: [],
+    events: [],
+    privacyBlocks: [],
+    selfNotes: [],
+    jevDecisions: [],
+    coverage: { partial: true, gaps: ['no_baseline', 'node_limit'] },
+    memoryDetails,
+    contextEvents,
+  }
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  await page.route('**/v1/workspace/usage/calls/*/replay?graph=1', (r) => r.fulfill({ json: raw }))
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  const stage = page.getByRole('region', { name: /慢动作回放/ })
+  await stage.getByRole('slider', { name: '回放进度' }).press('End')
+  const cells = stage.locator('.sn-cell.memory')
+  const titles = cells.locator('.sn-title')
+  await expect(cells).toHaveCount(165)
+  await expect(cells.locator('.sn-admitted-ring')).toHaveCount(50)
+  await expect(stage.locator('.sn-axon[data-route=assemble]')).toHaveCount(50)
+  await expect(stage.locator('[data-context-source=plan_entity]')).toHaveCount(28)
+  await expect(stage.locator('[data-context-source=context_dependency]')).toHaveCount(43)
+  await expect(
+    stage.locator(
+      '[data-context-source=plan_entity] .sn-admitted-ring, [data-context-source=context_dependency] .sn-admitted-ring',
+    ),
+  ).toHaveCount(0)
+  await expect(stage.locator('.sn-axon[data-route=hop]')).toHaveCount(0)
+  await expect(stage.locator('.rp-data')).toContainText('无缓存基线')
+  expect(await titles.count()).toBeGreaterThan(0)
+  expect(await titles.count()).toBeLessThan(40)
+  const id = await stage
+    .locator('.sn-cell.memory[data-delivery=sent]:not(:has(.sn-title))')
+    .first()
+    .getAttribute('data-spot')
+  const target = stage.locator('.sn-cell.memory[data-spot="' + id + '"]')
+  await target.locator('[data-node-id]').first().hover()
+  await expect(target.locator('.sn-title')).toBeVisible()
+  await stage.getByRole('button', { name: '详细', exact: true }).click()
+  await stage.getByRole('button', { name: '放大看标签' }).click()
+  await expect(titles).toHaveCount(165)
+  await stage.getByRole('button', { name: '回到全图' }).click()
+  await expect(stage.locator('.sn-field')).toHaveAttribute('data-overview', 'true')
+  await stage.getByRole('textbox', { name: '图内定位记忆' }).fill('合成记录 071')
+  await expect(stage.locator('[data-found=true] .sn-title')).toBeInViewport()
+  await expect(cells).toHaveCount(165)
 })

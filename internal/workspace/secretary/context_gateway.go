@@ -8,6 +8,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 func trimRef(g *memory.ContextGateway, ref memory.Ref, alias, reason, note string) {
@@ -120,12 +121,38 @@ func routeRanked(g *memory.ContextGateway, c *Context, refs []memory.Ref, ms []w
 	return ranked
 }
 
-// Both parts of an anchor are composed from one authorized snapshot. Its
-// references support that summary and do not imply the originals were read.
-func routeAnchor(g *memory.ContextGateway, refs []memory.Ref) bool {
+// These are version checks, not evidence that the referenced records were
+// rendered or that they were candidates for the reader.
+func routeDependencies(g *memory.ContextGateway, note string, refs []memory.Ref) {
+	if g == nil {
+		return
+	}
 	for _, ref := range refs {
-		if !g.Admit(memory.ContextEvent{Ref: ref, Source: "summary_anchor", Layer: "BP2", Note: "角色锚点依据"}) {
+		g.Admit(memory.ContextEvent{Ref: ref, Source: "context_dependency", Note: note})
+	}
+}
+
+// Only a formatted persona brief belongs to the stable prefix. Live cues
+// are appended separately and do not identify a particular L4 sublayer.
+// Untyped legacy references provide no evidence of placement.
+func routeAnchor(g *memory.ContextGateway, a roles.ContextAnchor) bool {
+	if g == nil {
+		return true
+	}
+	for _, ref := range uniqueRefs(a.Refs) {
+		static := strings.TrimSpace(a.PersonaBrief) != "" && slices.Contains(a.PersonaRefs, ref)
+		dynamic := slices.Contains(a.DynamicRefs, ref)
+		if static && !g.Admit(memory.ContextEvent{Ref: ref, Source: "summary_anchor", Layer: "BP2", Note: "角色画像摘要依据"}) {
 			return false
+		}
+		if !static || dynamic {
+			note := "角色锚点依据"
+			if dynamic {
+				note = "动态锚点依据"
+			}
+			if !g.Admit(memory.ContextEvent{Ref: ref, Source: "context_dependency", Note: note}) {
+				return false
+			}
 		}
 	}
 	return true

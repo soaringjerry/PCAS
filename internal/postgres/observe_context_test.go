@@ -102,3 +102,37 @@ func TestObserveContextReAdmissionAndPortableBoundary(t *testing.T) {
 		t.Fatal("legacy replay failed", err)
 	}
 }
+
+func TestObserveDirectoryRecordsVersionAndClaimWithoutAdmittingEntity(t *testing.T) {
+	s, scope := testStore(t), owner()
+	secretaryModel(t, s, func(http.ResponseWriter, *http.Request) { t.Error("unexpected call") })
+	g := memory.NewContextGateway()
+	ctx := memory.WithContextGateway(t.Context(), g)
+	person := b3Entity(t, s, scope, "person", "Example Visitor")
+	subject := b3Entity(t, s, scope, "self", "Synthetic owner")
+	ref := b3Claim(t, s, scope, b3ClaimSpec{Subject: subject, Text: "Review this itinerary", Mentions: []b3Mention{{person, "person"}}})
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx)
+	u, err := s.StartUseContextTx(ctx, tx, scope)
+	if err != nil {
+		t.Fatal(err)
+	}
+	agent := workspace.Agent{ID: "model", MemoryKinds: []string{"plan"}}
+	ranked := []workspace.Memory{{ID: string(ref.ID), Version: ref.Version, Mentions: []workspace.MemoryMention{{EntityID: string(person)}}}}
+	if err = s.FinishUseContextTx(ctx, tx, scope, agent, nil, "Test", ranked, &u); err != nil {
+		t.Fatal(err)
+	}
+	entity := memory.Ref{ID: person, Kind: memory.EntityKind, Version: 1}
+	if !slices.Contains(u.Groups, "entity:"+string(person)) || g.Active(entity) {
+		t.Fatal(u.Groups, g.Events())
+	}
+	for _, e := range g.Events() {
+		if e.Source == "plan_entity" && e.Ref == entity && e.ParentRef == ref && e.Layer == "" {
+			return
+		}
+	}
+	t.Fatal(g.Events())
+}

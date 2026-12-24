@@ -23,6 +23,7 @@ import { truncateName, type ReplayGraph } from './memoryMap'
 
 import { SignalKey, type Lens } from './SignalKey'
 import { lensInfo, routeStory, retrievals } from './retrieval'
+import { needsOverview } from './overview'
 import { skyLayout } from './skyLayout'
 import { rail } from './routes'
 import { Synapses } from './Synapses'
@@ -332,6 +333,7 @@ export function ReplayCanvas({
     : []
   const found = matches.length ? matches[index % matches.length] : undefined
   const zoomPct = Math.round(camera.zoom * fit * 100)
+  const overview = needsOverview(layout.sites.length, fit * camera.zoom, detailed)
   const highlight = selectedId || (needle && lens !== 'input') ? null : lens
   const names = inputs
     .slice(0, 2)
@@ -421,6 +423,16 @@ export function ReplayCanvas({
             if (needle) clearSearch()
           }}
         />
+        {needsOverview(layout.sites.length, fit, detailed) && (
+          <button
+            className="sn-read"
+            type="button"
+            onClick={() => (overview ? zoom(1 / (fit * camera.zoom)) : reset())}
+            title={overview ? '悬停查看单条记忆，放大展开全部标签' : '恢复全图比例'}
+          >
+            {overview ? '放大看标签' : '回到全图'}
+          </button>
+        )}
         <div className="sn-density" role="group" aria-label="图中信息量">
           {['简洁', '详细'].map((name, i) => (
             <button key={name} type="button" aria-pressed={detailed === (i === 1)} onClick={() => onDetail(i === 1)}>
@@ -537,6 +549,7 @@ export function ReplayCanvas({
                     playing={playing}
                     selectedId={selectedId}
                     detailed={detailed}
+                    scale={camera.zoom * fit}
                     showPlacement={highlight === 'jev' || highlight === 'input'}
                     foundId={found?.n.id}
                     onSelect={pick}

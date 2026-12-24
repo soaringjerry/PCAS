@@ -24,6 +24,9 @@ type CellProps = {
   kind?: 'input' | 'memory' | 'hub' | 'agent' | 'block' | 'note'
   small: boolean
   caption?: Caption
+  labelScale?: number
+  onPeek?: (id: string) => void
+  peek?: boolean
   review?: string
   context?: ContextStep
   inputLayer?: string
@@ -55,6 +58,9 @@ export function Cell({
   kind = 'memory',
   small,
   caption,
+  labelScale = 1,
+  onPeek,
+  peek,
   review,
   delivery,
   context,
@@ -70,12 +76,21 @@ export function Cell({
   match,
   mapMatch,
 }: CellProps) {
-  const size = r * (small ? 0.79 : 1)
+  const emphasis = Math.min(1.55, Math.sqrt(labelScale))
+  const size = r * (small ? 0.79 : 1) * emphasis
   const hub = kind === 'hub',
     agent = kind === 'agent'
-  const radius = agent ? (small ? 10 : 11) : size * (hub ? 0.71 : muted ? 0.48 : 0.6)
+  const radius = agent ? (small ? 10 : 11) * emphasis : size * (hub ? 0.71 : muted ? 0.48 : 0.6)
   const reading = kind === 'memory'
-  const width = reading ? 150 : agent ? 148 : small ? 116 : 140
+  const width = reading
+    ? labelScale > 1
+      ? Math.min(130, (caption?.width ?? 130) / labelScale)
+      : 150
+    : agent
+      ? 148
+      : small
+        ? 116
+        : 140
   const action = (key: string) => ({
     tabIndex: 0,
     role: 'button',
@@ -96,11 +111,12 @@ export function Cell({
   const desc = reading && match && node?.score != null ? (sub ? ' · ' : '得分 ') + node.score.toFixed(2) : ''
   const footer = (sub || '') + desc
   const title = caption
-    ? caption.y - p.y - caption.height / 2 + 14
+    ? (caption.y - p.y - caption.height / 2) / labelScale + 14
     : above
       ? -radius - 14 - (footer ? 18 : 0) - (extra ? 16 : 0) - lines.length * 16
       : radius + (small ? 18 : 23)
   const shift = caption ? caption.x - p.x : 0
+  const labelWidth = caption ? caption.width / labelScale : width
   const end = title + 18 + lines.length * 16
   const hot = age >= 0 && age < 1 && !muted
   const mark = agent ? String(node?.attrs?.round ?? '') : ''
@@ -123,6 +139,11 @@ export function Cell({
       transform={'translate(' + p.x + ' ' + p.y + ')'}
       className={'sn-cell ' + kind + (muted ? ' faded' : '')}
       data-spot={node?.id}
+      data-peek={peek || undefined}
+      onPointerEnter={onPeek && node ? () => onPeek(node.id) : undefined}
+      onPointerLeave={onPeek ? () => onPeek('') : undefined}
+      onFocus={onPeek && node ? () => onPeek(node.id) : undefined}
+      onBlur={onPeek ? () => onPeek('') : undefined}
       data-route={tone}
       data-verdict={verdict}
       data-review-path={review}
@@ -167,7 +188,7 @@ export function Cell({
               stroke="var(--sn-input)"
               strokeWidth={2}
               fill="var(--bg)"
-              r={radius + 4}
+              r={radius + (labelScale > 1 ? 6 : 4)}
             />
           )}
           {evidence && (
@@ -240,54 +261,54 @@ export function Cell({
           )}
           {hub && <circle r={radius} fill={'url(#' + id + 'light)'} />}
         </g>
-        <circle r={Math.max(22, size + 4)} fill="transparent" />
+        <circle r={Math.max(22, size + 4, Math.min(34, labelScale * (small ? 16 : 11)))} fill="transparent" />
       </g>
-      <g transform={'translate(' + shift + ' 0)'}>
-        <g onClick={node ? () => pick(node.id) : undefined} aria-hidden="true">
-          <rect
-            x={-(caption?.width ?? width) / 2}
-            width={caption?.width ?? width}
-            y={title - 14}
-            height={18 + 16 * lines.length}
-            fill="transparent"
-          />
-          <text className="sn-title" y={title}>
-            {truncateName(titleText, width, reading ? 14 : small ? 13 : 16)}
-          </text>
-          {lines.map((line, i) => (
-            <text key={i} y={title + 16 * (1 + i)} className="sn-excerpt">
-              {line}
-            </text>
-          ))}
-        </g>
-        {footer && (
-          <g
-            {...(captionId ? action(captionId) : node ? { onClick: () => pick(node.id) } : {})}
-            className="sn-decision"
-            data-node-id={captionId}
-            aria-label={captionLabel ?? footer + ' ' + label}
-          >
+      {(caption || !onPeek) && (
+        <g className="sn-label" transform={'translate(' + shift + ' 0) scale(' + labelScale + ')'}>
+          <g onClick={node ? () => pick(node.id) : undefined} aria-hidden="true">
             <rect
+              x={-labelWidth / 2}
+              width={labelWidth}
+              y={title - 14}
+              height={18 + 16 * lines.length}
               fill="transparent"
-              x={-(caption?.width ?? width) * 0.5}
-              y={end - 13}
-              width={caption?.width ?? width}
-              height={18}
             />
-            {verdict && (
-              <DecisionIcon verdict={verdict} x={-8 - estimateTextWidth(footLabel, small ? 11 : 12) / 2} y={end - 11} />
-            )}
-            <text x={verdict ? 8 : 0} y={end}>
-              {footLabel}
+            <text className="sn-title" y={title}>
+              {truncateName(titleText, width, reading ? 14 : small ? 13 : 16)}
             </text>
+            {lines.map((line, i) => (
+              <text key={i} y={title + 16 * (1 + i)} className="sn-excerpt">
+                {line}
+              </text>
+            ))}
           </g>
-        )}
-        {extra && (
-          <text className="sn-extra" y={end + 16} onClick={() => node && pick(node.id)}>
-            {truncateName(extra, width, 12)}
-          </text>
-        )}
-      </g>
+          {footer && (
+            <g
+              {...(captionId ? action(captionId) : node ? { onClick: () => pick(node.id) } : {})}
+              className="sn-decision"
+              data-node-id={captionId}
+              aria-label={captionLabel ?? footer + ' ' + label}
+            >
+              <rect fill="transparent" x={-labelWidth * 0.5} y={end - 13} width={labelWidth} height={18} />
+              {verdict && (
+                <DecisionIcon
+                  verdict={verdict}
+                  x={-8 - estimateTextWidth(footLabel, small ? 11 : 12) / 2}
+                  y={end - 11}
+                />
+              )}
+              <text x={verdict ? 8 : 0} y={end}>
+                {footLabel}
+              </text>
+            </g>
+          )}
+          {extra && (
+            <text className="sn-extra" y={end + 16} onClick={() => node && pick(node.id)}>
+              {truncateName(extra, width, 12)}
+            </text>
+          )}
+        </g>
+      )}
     </g>
   )
 }

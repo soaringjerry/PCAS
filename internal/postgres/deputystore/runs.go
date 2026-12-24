@@ -115,6 +115,7 @@ func (s *Deputy) RunDeputy(ctx context.Context, steps deputy.Steps) error {
 }
 
 func (s *Deputy) RunAgent(ctx context.Context, steps deputy.Steps) (resultErr error) {
+	ctx = modelcall.IndependentRunContext(ctx)
 	started := time.Now()
 	ctx, timing := budgetstore.NewExecutionTimer(ctx, "deputy", started)
 	ctx, persistCancel := context.WithDeadline(ctx, started.Add(secretary.TurnTimeout))

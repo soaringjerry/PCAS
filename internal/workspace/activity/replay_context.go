@@ -122,7 +122,7 @@ func enum(value string, allowed ...string) string {
 func contextProjection(e memory.ContextEvent, id, parent, drawer string) ReplayContextEvent {
 	out := ReplayContextEvent{
 		Seq: e.Seq, MemoryID: id, ParentID: parent, Action: e.Action, Round: e.Round, ToolIndex: e.ToolIndex, Retained: e.Retained,
-		Source: enum(e.Source, "vector_seed", "graph_hop", "summary_anchor", "self_leaf", "agent_probe", "jev_open", "retrieval"),
+		Source: enum(e.Source, "vector_seed", "graph_hop", "summary_anchor", "self_leaf", "agent_probe", "jev_open", "retrieval", "context_dependency", "plan_entity"),
 		Layer:  enum(e.Layer, "BP2", "L4a", "L4b"),
 		Actor:  enum(e.Actor, "privacy_guard", "budget_trim", "jev_sieve", "reader"),
 		Role:   enum(e.Role, "main", "reader", "archivist", "scout", "butler", "specialist", "secretary", "shopkeeper", "self", "assistant", "memory", "librarian", "investigator"),

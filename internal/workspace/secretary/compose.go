@@ -191,12 +191,14 @@ func Gather(ctx context.Context, u ContextUnit, req workspace.DeskTurnRequest, c
 	}
 	limit := historyLimit(total)
 	out.notePath("workspace", out.Dependencies...)
+	routeDependencies(memory.GatewayFrom(ctx), "工作区事项依据", out.Dependencies)
 	start := len(out.Dependencies)
 	history, err := u.Turns(ctx, conversation, limit, out.Agent.ID, req.ThingID, &out.Dependencies)
 	if err != nil {
 		return out, err
 	}
 	out.notePath("history", out.Dependencies[start:]...)
+	routeDependencies(memory.GatewayFrom(ctx), "保留历史轮次的引用依据", out.Dependencies[start:])
 	if err := countOverflow(ctx, u, conversation, total-limit); err != nil {
 		return out, err
 	}
@@ -291,6 +293,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		return "", nil, err
 	}
 	c.notePath("workspace", c.Dependencies[beforeCatalog:]...)
+	routeDependencies(g, "工作区文档目录依据", c.Dependencies[beforeCatalog:])
 	view := WorkspaceView{City: c.Settings.City, Location: loc, Projects: c.Projects, OpenCounts: c.Counts, Tasks: c.Tasks, Ideas: c.Ideas, Recent: c.Recent}
 	for _, t := range c.History {
 		turn := HistoryTurn{Text: t.Text, Reply: t.Reply, Outdated: t.Outdated}
@@ -432,7 +435,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if provider, ok := u.(interface {
 		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
 	}); ok {
-		if anchor, err := provider.ContextAnchor(ctx, pointerValue(projectID), c.Agent, req.ThingID); err == nil && routeAnchor(g, anchor.Refs) {
+		if anchor, err := provider.ContextAnchor(ctx, pointerValue(projectID), c.Agent, req.ThingID); err == nil && routeAnchor(g, anchor) {
 			prompt.WriteString(roles.FormatContextAnchorStatic(anchor))
 			live = roles.FormatContextAnchorDynamic(anchor)
 			c.Dependencies = append(c.Dependencies, anchor.Refs...)
@@ -505,6 +508,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		budgeted := routeEvidence(g, groups, claims, remaining, given.Pointers)
 		for _, group := range budgeted {
 			c.notePath("proof", group.Window.ProofRefs...)
+			routeDependencies(g, "原话窗口的权限依据", group.Window.ProofRefs)
 			for _, message := range group.Window.Messages {
 				c.notePath("evidence", message.Ref)
 			}
@@ -787,6 +791,7 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 					}
 					c.Aliases[alias] = clean
 					c.Dependencies = append(c.Dependencies, refs...)
+					routeDependencies(memory.GatewayFrom(ctx), "交接事项依据", refs)
 				}
 				shown := c.Aliases[alias]
 				labels[e.ID] = alias

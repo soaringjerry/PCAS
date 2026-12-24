@@ -8,6 +8,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
@@ -160,6 +161,7 @@ type RequestUnit interface {
 // the lock, or nil. business is the business time; now is the execution
 // time, for the identity of the run and its budget day.
 func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *Prepared, business, now time.Time) error {
+	ctx = modelcall.IndependentRunContext(ctx)
 	if err := CheckRequest(c.Kind, c.Prompt); err != nil {
 		return err
 	}

@@ -346,7 +346,14 @@ export function ReplayPane({
     setList(list === key ? null : key)
   }
   const gaps = bundle.coverage.missing
-  const gap = !bundle.coverage.complete && (!gaps.length || gaps.some((g) => g !== 'node_limit'))
+  const gap = !bundle.coverage.complete && (!gaps.length || gaps.some((g) => g !== 'node_limit' && g !== 'no_baseline'))
+  const coverageLabel = gap
+    ? '数据不全'
+    : gaps.includes('no_baseline')
+      ? '无缓存基线'
+      : bundle.memoryDetails?.length
+        ? '摘要折叠'
+        : '记录受限'
   const round = activeRoundAt(bundle, frame.cursorMs, selected)
   // An owner trace can contain text deliberately withheld by the replay
   // endpoint. Only use the turn response when the exact question is visible.
@@ -446,9 +453,7 @@ export function ReplayPane({
               aria-label="记录与时间"
               onClick={() => toggleList('data')}
             >
-              {(gap || gaps.length > 0) && (
-                <span>{gap ? '数据不全' : bundle.memoryDetails?.length ? '已补充' : '记录受限'}</span>
-              )}
+              {(gap || gaps.length > 0) && <span>{coverageLabel}</span>}
               <Info size={14} />
             </button>
           </div>
@@ -521,9 +526,13 @@ export function ReplayPane({
                   {graph && <p>本次显示当前星图的 {graph.nodes.filter((n) => !n.hidden).length} 个节点。</p>}
                   {gaps.map((g) => (
                     <p key={g}>
-                      {g === 'node_limit' && bundle.memoryDetails?.length
-                        ? '在线回放补充了已记录的记忆。脱敏文件仍保留原有数量限制。'
-                        : gapLabel[g] || g}
+                      {g === 'no_baseline'
+                        ? '没有可对比的缓存基线，无法核对前缀复用。'
+                        : g === 'node_limit' && bundle.memoryDetails?.length && bundle.contextEvents?.length
+                          ? '摘要只保留了部分节点。星图按逐条上下文记录补充站点。'
+                          : g === 'node_limit' && bundle.memoryDetails?.length
+                            ? '在线回放补充了已记录的记忆。脱敏文件仍保留原有数量限制。'
+                            : gapLabel[g] || g}
                     </p>
                   ))}
                   <dl className="rp-facts">

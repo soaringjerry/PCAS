@@ -199,7 +199,10 @@ func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 // FinishUseContextTx completes the memory that a turn or a run is given.
 // contextbuilder.FinishUse decides; useUnit reads.
 func (s *Use) FinishUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, _ string, ranked []workspace.Memory, u *UseContext) error {
-	return contextbuilder.FinishUse(ctx, useUnit{store: s, tx: tx, scope: scope}, agent, thing, ranked, u)
+	if err := contextbuilder.FinishUse(ctx, useUnit{store: s, tx: tx, scope: scope}, agent, thing, ranked, u); err != nil {
+		return err
+	}
+	return s.observeDirectory(ctx, tx, scope.OwnerID, agent.ID, ranked, u)
 }
 
 // useUnit is the storage of the memory that one turn or run is given.
@@ -212,9 +215,20 @@ type useUnit struct {
 func (u useUnit) owner() string { return string(u.scope.OwnerID) }
 
 func (u useUnit) VisibleGroups(ctx context.Context, agent workspace.Agent, thing *string) ([]workspace.StatusCardRef, error) {
+	// An unrestricted directory entry can still consist entirely of
+	// restricted claims. Do not expose their membership or counts.
+	visible := "TRUE"
+	if !memoryread.CanReadVault(agent.ID, u.store.DB) {
+		visible = memoryread.OutsideVaultSQL("m.owner_id", "m.claim_id")
+		// The secretary gateway checks the entity itself with its version
+		// and records any blocked proposal before rendering the directory.
+		if memory.GatewayFrom(ctx) == nil {
+			visible += " AND " + memoryread.OutsideVaultSQL("m.owner_id", "m.entity_id")
+		}
+	}
 	return kernel.QueryDocuments[workspace.StatusCardRef](ctx, u.tx, `WITH members AS MATERIALIZED(SELECT * FROM status_current_members WHERE owner_id=$1)
  SELECT jsonb_build_object('key',m.key,'kind',m.kind,'name',m.name,'count',count(*)) FROM members m JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version)
- WHERE m.owner_id=$1 AND c.nature=ANY($2::text[]) AND ($3 OR c.acquisition!='inferred')
+ WHERE m.owner_id=$1 AND `+visible+` AND c.nature=ANY($2::text[]) AND ($3 OR c.acquisition!='inferred')
  AND EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=m.owner_id AND g.record_id=m.claim_id AND g.principal_id=$4)
  AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=m.owner_id AND ex.thing_id=$5::uuid AND ex.memory_id=m.claim_id)
  AND ($5::uuid IS NULL OR coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=coalesce((SELECT CASE WHEN w.kind='project' THEN w.id::text ELSE w.project_id::text END FROM work_items w WHERE w.owner_id=$1 AND w.id=$5),'')) GROUP BY m.key,m.kind,m.name ORDER BY m.kind,m.name,m.key`, u.owner(), agent.MemoryKinds, agent.IncludeInferred, agent.ID, thing)

@@ -23,12 +23,13 @@ import (
 
 type reviewUnit struct {
 	InputUnit
-	anchorRefs []memory.Ref
-	requested  []string
-	use        contextbuilder.UseContext
-	memories   []workspace.Memory
-	excerpts   []memory.RecallExcerpt
-	opened     []contextbuilder.Claim
+	anchor    roles.ContextAnchor
+	proofRefs []memory.Ref
+	requested []string
+	use       contextbuilder.UseContext
+	memories  []workspace.Memory
+	excerpts  []memory.RecallExcerpt
+	opened    []contextbuilder.Claim
 }
 
 func (u *reviewUnit) Owner() memory.ID                                            { return "owner" }
@@ -45,7 +46,9 @@ func (u *reviewUnit) Memories(_ context.Context, _ string, ids []string) ([]work
 func (u *reviewUnit) HistoryRequests(context.Context, string) ([]string, error) { return nil, nil }
 func (u *reviewUnit) Overflow(context.Context, string, int) error               { return nil }
 func (u *reviewUnit) ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error) {
-	return roles.ContextAnchor{Pin: roles.SituationPin{FocusPin: "现场任务"}, Refs: u.anchorRefs}, nil
+	a := u.anchor
+	a.Pin.FocusPin = "现场任务"
+	return a, nil
 }
 func (u *reviewUnit) Sources(context.Context, string, *string, []memory.RecallExcerpt, []string, int, int) ([]memory.RecallExcerpt, error) {
 	return u.excerpts, nil
@@ -56,6 +59,7 @@ func (u *reviewUnit) Evidence(_ context.Context, _ string, _ *string, claims []c
 		{Text: strings.Repeat("邻", 900)},
 		{Ref: memory.Ref{ID: "anchor", Kind: memory.SourceKind, Version: 1}, Text: strings.Repeat("证", 900), Anchor: true},
 	}}
+	w.ProofRefs = append(w.ProofRefs, u.proofRefs...)
 	return []contextbuilder.EvidenceGroup{{Label: claims[0].Label, Window: w}}, nil, nil
 }
 

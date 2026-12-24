@@ -172,7 +172,9 @@ func TestGatewayJEVDropDoesNotRemoveIndependentAnchor(t *testing.T) {
 	g := memory.NewContextGateway()
 	u := reviewFixture()
 	ref := u.excerpts[0].Ref
-	u.anchorRefs = []memory.Ref{ref}
+	u.anchor.Refs = []memory.Ref{ref}
+	u.anchor.PersonaRefs = []memory.Ref{ref}
+	u.anchor.PersonaBrief = "常用语言偏好"
 	prompt, c := composeGateway(t, g, u, func(_ context.Context, _ string, trace contextbuilder.JEVTrace) contextbuilder.JEVTrace {
 		trace.Decide(`{"keep":["M1"],"open":[],"reason":"保留账单"}`)
 		return trace

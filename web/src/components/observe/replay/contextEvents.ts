@@ -2,6 +2,8 @@ import type { ReplayDrawer, ReplayMemoryDetail, ReplayNode } from './types'
 
 export const contextSources = {
   retrieval: '普通检索',
+  context_dependency: '上下文依据',
+  plan_entity: '检索目录',
   vector_seed: '向量唤醒',
   graph_hop: '结构联想',
   summary_anchor: '静态摘要',

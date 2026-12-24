@@ -259,9 +259,10 @@ test('Home shows library arrival suggestion; /inputs opens Gmail, Import, Calend
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/inputs?tab=models')
   await expect(page).toHaveURL(/\/settings\?tab=models/)
-  await expect(page.getByText('后台记忆整理自动优先本地/免费模型，零 Token 消耗')).toBeVisible()
-  await page.getByLabel('模拟当日预算达 88%（查看自动降级效果）').check()
-  await expect(page.getByText(/自动降级至低成本\/本地模型/).first()).toBeVisible()
+  await page.getByRole('button', { name: '调度与降级策略' }).click()
+  await expect(page.getByRole('heading', { name: '自动调度与预算保护' })).toBeVisible()
+  await expect(page.getByText('后台优先免费 / 订阅 / 本地通道')).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // Check zero horizontal overflow on /settings?tab=models desktop and mobile 390px.
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)

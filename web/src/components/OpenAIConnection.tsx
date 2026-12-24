@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
+import { Database } from 'lucide-react'
 import { api } from '../store/api'
 import { useStore } from '../store/context'
-import { Button, Fold, Switch, Tag } from './ui'
+import { DAppChannelCard } from './settings/DAppChannelCard'
+import { Button, Switch, Tag } from './ui'
 
 interface Connection {
   base_url: string
@@ -234,18 +236,39 @@ export function OpenAIConnection({
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { void refresh() }, [refresh, refreshSignal])
   const text = configuration?.text
-  // A saved key is not a tested connection, so the summary only says what has been filled in.
-  const summary = error ? '读取失败' : !configuration ? '正在读取…'
-    : text?.key_configured ? `已填密钥 · ${text.model}${configuration.embedding.key_configured ? '' : ' · 向量还没填'}` : '还没填密钥'
-  return <Fold title="按量计费接口" summary={summary} tone={error ? 'danger' : undefined}>
-    <div className="stack-sm">
-      <h3 className="fold-name">API 与向量接入</h3>
-      <p className="tiny muted">主要在此配置语义搜索用的向量模型；如需添加、编辑或测试任意对话模型厂家，请直接使用上方「模型供应商」。</p>
-      {error && <p className="form-error" role="alert">{error}</p>}
-      {configuration && <>
-        <ConnectionForm role="embedding" value={configuration.embedding} editable={configuration.editable} openRouterKeyAvailable={openRouterKeyAvailable} onSaved={refresh} />
-        <ConnectionForm role="text" value={configuration.text} editable={configuration.editable} openRouterKeyAvailable={openRouterKeyAvailable} onSaved={refresh} />
-      </>}
-    </div>
-  </Fold>
+  const emb = configuration?.embedding
+  const anyConfigured = Boolean(emb?.key_configured || text?.key_configured)
+  const summary = error
+    ? '读取失败'
+    : !configuration
+      ? '正在读取…'
+      : text?.key_configured
+        ? `已填密钥 · ${text.model}${emb?.key_configured ? '' : ' · 向量还没填'}`
+        : emb?.key_configured
+          ? `已配向量 · ${emb.model}`
+          : '还没填密钥'
+  return (
+    <DAppChannelCard
+      icon={<Database size={16} />}
+      title="语义向量与接口"
+      statusLabel={error ? '异常' : anyConfigured ? '已配置' : '待配置'}
+      statusTone={error ? 'danger' : emb?.key_configured ? 'success' : anyConfigured ? 'info' : 'neutral'}
+      summary={summary}
+      actionLabel="配置向量与密钥"
+      triggerAriaLabel={`按量计费接口 · ${summary}`}
+      sheetTitle="语义向量与按量接口"
+    >
+      <div className="stack-sm">
+        <h3 className="fold-name">API 与向量接入</h3>
+        <p className="tiny muted">主要在此配置语义搜索用的向量模型；添加任意对话模型厂家请使用页面右上角「添加模型供应商」。</p>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        {configuration && (
+          <>
+            <ConnectionForm role="embedding" value={configuration.embedding} editable={configuration.editable} openRouterKeyAvailable={openRouterKeyAvailable} onSaved={refresh} />
+            <ConnectionForm role="text" value={configuration.text} editable={configuration.editable} openRouterKeyAvailable={openRouterKeyAvailable} onSaved={refresh} />
+          </>
+        )}
+      </div>
+    </DAppChannelCard>
+  )
 }

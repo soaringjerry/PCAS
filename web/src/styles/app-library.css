@@ -528,7 +528,8 @@ button.mention.on svg {
   max-width: 100%;
 }
 
-.persona-citations button {
+.persona-citations button,
+.persona-inline-cite {
   max-width: 100%;
   padding: 3px 9px;
   border: 0;
@@ -537,9 +538,21 @@ button.mention.on svg {
   background: var(--blue-soft);
   font: 600 12px/20px var(--mono);
   cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
 }
 
-.persona-citations button:hover {
+.persona-inline-cite {
+  display: inline-flex;
+  align-items: center;
+  margin: 0 2px 0 4px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font: 600 11.5px/18px var(--mono);
+  vertical-align: middle;
+}
+
+.persona-citations button:hover,
+.persona-inline-cite:hover {
   color: var(--on-blue);
   background: var(--blue);
 }

@@ -22,6 +22,7 @@ import {
   type ActivityEvent,
 } from '../../domain/observe'
 import { Chip } from '../controls'
+import { Markdown } from '../Markdown'
 import { RoleBadge } from '../RoleBadge'
 import { Button, Spinner, Tag } from '../ui'
 import { refKey } from './traceWorkbenchHelpers'
@@ -143,7 +144,9 @@ export function TraceEvidencePane({
           {answerText && (
             <div className="obs-prose-block answer">
               <div className="obs-prose-label">输出答复</div>
-              <p className="obs-prose-text">{answerText}</p>
+              <div className="obs-prose-text">
+                <Markdown text={answerText} />
+              </div>
             </div>
           )}
         </div>

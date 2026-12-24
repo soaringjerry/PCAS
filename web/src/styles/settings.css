@@ -355,7 +355,68 @@
   white-space: nowrap;
 }
 
-/* ---------- Unified Models & Routing Hub ---------- */
+/* ---------- Unified Models & Routing Hub (DApp Card + SideSheet Layout) ---------- */
+
+.mhub-root .in-channel-grid {
+  margin-bottom: 0;
+}
+
+.mhub-dapp-card.off {
+  opacity: 0.78;
+}
+
+.mhub-dapp-card.budget > .progress {
+  margin: 0;
+}
+
+.mhub-empty-banner {
+  border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--orange) 26%, var(--sep));
+}
+
+.mhub-scene-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.mhub-scene-slot {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mhub-scene-label {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--label-2);
+}
+
+.mhub-scene-hint {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--label-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mhub-scene-select {
+  padding: 6px 8px;
+  font-size: 12.5px;
+  min-width: 0;
+}
+
+@media (max-width: 560px) {
+  .mhub-scene-grid {
+    grid-template-columns: 1fr;
+  }
+}
 
 .hub-pool-panel {
   padding-top: 6px;

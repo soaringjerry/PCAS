@@ -8,7 +8,7 @@ import { Check } from 'lucide-react'
 
 function inline(text: string): ReactNode[] {
   const parts: ReactNode[] = []
-  const re = /(\[[^\]]+\]\((?:[^()\s]+|\([^()\s]*\))+\)|\*\*[^*]+\*\*|(?<!\*)\*[^*\n]+\*(?!\*)|(?<!\w)_[^_\n]+_(?!\w)|`[^`]+`)/g
+  const re = /(\[[^\]]+\]\((?:[^()\s]+|\([^()\s]*\))+\)|https?:\/\/[^\s<>()]+|\*\*[^*]+\*\*|(?<!\*)\*[^*\n]+\*(?!\*)|(?<!\w)_[^_\n]+_(?!\w)|`[^`]+`)/g
   let last = 0
   let m: RegExpExecArray | null
   while ((m = re.exec(text))) {
@@ -23,6 +23,20 @@ function inline(text: string): ReactNode[] {
             {lm[1]}
           </a>,
         )
+      } else {
+        parts.push(token)
+      }
+    } else if (token.startsWith('http://') || token.startsWith('https://')) {
+      const clean = token.replace(/[.,;:!?，。；：！？）】\]]+$/, '')
+      const trailing = token.slice(clean.length)
+      const href = safeHref(clean)
+      if (href) {
+        parts.push(
+          <a key={m.index} href={href} target="_blank" rel="noopener noreferrer">
+            {clean}
+          </a>,
+        )
+        if (trailing) parts.push(trailing)
       } else {
         parts.push(token)
       }

@@ -48,11 +48,51 @@ function EvidenceSheet({ items, timeZone, onClose, onOpenMemory, onOpenSource }:
   )
 }
 
-function Detail({ label, value }: { label: string; value: string }) {
-  return value ? <p className="persona-detail"><strong>{label}</strong>{value}</p> : null
+const INLINE_CITE_RE = /[[【［]\s*(E\d+(?:\s*[,，、/;\s]\s*E\d+)*)\s*[\]】］]/g
+
+function renderCitedText(text: string, previews: Set<string>, onSelect: (alias: string) => void): ReactNode {
+  if (!text || !INLINE_CITE_RE.test(text)) return text
+  INLINE_CITE_RE.lastIndex = 0
+  const parts: ReactNode[] = []
+  let last = 0
+  let m: RegExpExecArray | null
+  while ((m = INLINE_CITE_RE.exec(text))) {
+    if (m.index > last) {
+      parts.push(text.slice(last, m.index))
+    }
+    const aliases = [...new Set(m[1].match(/E\d+/g) ?? [])].filter((a) => previews.has(a))
+    for (const alias of aliases) {
+      parts.push(
+        <button
+          type="button"
+          key={`${m.index}-${alias}`}
+          className="persona-inline-cite"
+          aria-haspopup="dialog"
+          onClick={() => onSelect(alias)}
+        >
+          {alias}
+        </button>,
+      )
+    }
+    last = m.index + m[0].length
+  }
+  if (last < text.length) parts.push(text.slice(last))
+  return parts
 }
 
-function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (aliases: string[]) => ReactNode }) {
+function Detail({ label, value, renderText }: { label: string; value: string; renderText: (s: string) => ReactNode }) {
+  return value ? <p className="persona-detail"><strong>{label}</strong>{renderText(value)}</p> : null
+}
+
+function Insights({
+  mirror,
+  citations,
+  renderText,
+}: {
+  mirror: PersonaMirror
+  citations: (aliases: string[]) => ReactNode
+  renderText: (s: string) => ReactNode
+}) {
   const { coreMotifs, personaVsCore: facets, statedVsRevealed, relationalGravity: relations, recentArc: arc, workingAdviceForTeam } = mirror
   const hasRelations = relations.statedIdeal || relations.actualAttraction || relations.boundaryRules || relations.keyPeoplePatterns
   const hasArc = arc.currentMoodAndMomentum || arc.rising.length > 0 || arc.cooling.length > 0
@@ -64,8 +104,8 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
             <h3><Compass size={16} />反复出现的驱动力</h3>
             {coreMotifs.map((item, i) => (
               <div className="stack-sm" key={i}>
-                <h4>{item.title}</h4>
-                <p>{item.insight}</p>
+                <h4>{renderText(item.title)}</h4>
+                <p>{renderText(item.insight)}</p>
                 {citations(item.evidence)}
               </div>
             ))}
@@ -75,9 +115,9 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
           <section>
             <h3><Layers size={16} />外显气场与内在底色</h3>
             <div className="stack-sm">
-              <Detail label="对外风格" value={facets.publicMask} />
-              <Detail label="私下状态" value={facets.innerCore} />
-              <Detail label="守护的边界" value={facets.protectiveLogic} />
+              <Detail label="对外风格" value={facets.publicMask} renderText={renderText} />
+              <Detail label="私下状态" value={facets.innerCore} renderText={renderText} />
+              <Detail label="守护的边界" value={facets.protectiveLogic} renderText={renderText} />
               {citations(facets.evidence)}
             </div>
           </section>
@@ -88,14 +128,14 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
             {statedVsRevealed.map((item, i) => (
               <div className="stack-sm" key={i}>
                 <div className="row">
-                  <h4>{item.title}</h4>
+                  <h4>{renderText(item.title)}</h4>
                   {item.kind === 'implicit_love'
                     ? <Tag tone="success">藏不住的偏爱</Tag>
                     : <Tag tone="warning">卡住的一步</Tag>}
                 </div>
-                <Detail label="他的说法" value={item.statedSide} />
-                <Detail label="实际行动" value={item.revealedSide} />
-                <Detail label="背后原因" value={item.psychologicalRead} />
+                <Detail label="他的说法" value={item.statedSide} renderText={renderText} />
+                <Detail label="实际行动" value={item.revealedSide} renderText={renderText} />
+                <Detail label="背后原因" value={item.psychologicalRead} renderText={renderText} />
                 {citations(item.evidence)}
               </div>
             ))}
@@ -105,10 +145,10 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
           <section>
             <h3><Orbit size={16} />重要关系与相处边界</h3>
             <div className="stack-sm">
-              <Detail label="交往标准" value={relations.statedIdeal} />
-              <Detail label="吸引他的特质" value={relations.actualAttraction} />
-              <Detail label="相处边界" value={relations.boundaryRules} />
-              <Detail label="身边的人" value={relations.keyPeoplePatterns} />
+              <Detail label="交往标准" value={relations.statedIdeal} renderText={renderText} />
+              <Detail label="吸引他的特质" value={relations.actualAttraction} renderText={renderText} />
+              <Detail label="相处边界" value={relations.boundaryRules} renderText={renderText} />
+              <Detail label="身边的人" value={relations.keyPeoplePatterns} renderText={renderText} />
               {citations(relations.evidence)}
             </div>
           </section>
@@ -117,7 +157,7 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
           <section>
             <h3><TrendingUp size={16} />近期重心与变化</h3>
             <div className="stack-sm">
-              {arc.currentMoodAndMomentum && <p>{arc.currentMoodAndMomentum}</p>}
+              {arc.currentMoodAndMomentum && <p>{renderText(arc.currentMoodAndMomentum)}</p>}
               {arc.rising.length > 0 && <div className="row small">升温{arc.rising.map((s, i) => <Tag tone="warning" key={i}>{s}</Tag>)}</div>}
               {arc.cooling.length > 0 && <div className="row small">降温{arc.cooling.map((s, i) => <Tag tone="info" key={i}>{s}</Tag>)}</div>}
               {citations(arc.evidence)}
@@ -127,7 +167,7 @@ function Insights({ mirror, citations }: { mirror: PersonaMirror; citations: (al
       </div>
       {workingAdviceForTeam.length > 0 && (
         <Fold title="双脑协作建议" summary={`${workingAdviceForTeam.length} 条`}>
-          <ul className="stack-sm persona-advice">{workingAdviceForTeam.map((s, i) => <li key={i}>{s}</li>)}</ul>
+          <ul className="stack-sm persona-advice">{workingAdviceForTeam.map((s, i) => <li key={i}>{renderText(s)}</li>)}</ul>
         </Fold>
       )}
     </>
@@ -167,6 +207,8 @@ export function PersonaPanel({ view, timeZone, refresh, refreshing, ...links }: 
     )
   }
 
+  const renderText = (s: string) => renderCitedText(s, previews, setSelected)
+
   return (
     <div className="persona-panel">
       <div className="persona-banner">
@@ -175,7 +217,7 @@ export function PersonaPanel({ view, timeZone, refresh, refreshing, ...links }: 
           {builtAt && <time dateTime={builtAt}>生成于 {formatDateTime(builtAt, timeZone)}</time>}
           {model && <span>{model}</span>}
         </div>
-        <p className="persona-headline">{mirror?.headline || (stale ? '重新计算，查看基于当前记忆的画像。' : '从记忆和来源中梳理反复出现的偏好、关系与近期变化。')}</p>
+        <p className="persona-headline">{mirror?.headline ? renderText(mirror.headline) : (stale ? '重新计算，查看基于当前记忆的画像。' : '从记忆和来源中梳理反复出现的偏好、关系与近期变化。')}</p>
         <div className="persona-meta">
           <div className="row small muted">
             <span>{stats.claims || stats.sources
@@ -199,7 +241,7 @@ export function PersonaPanel({ view, timeZone, refresh, refreshing, ...links }: 
           </div>
         </div>
       </div>
-      {mirror && <Insights mirror={mirror} citations={citations} />}
+      {mirror && <Insights mirror={mirror} citations={citations} renderText={renderText} />}
       {mirror && shown.length > 0 && <EvidenceSheet items={shown} timeZone={timeZone} onClose={() => setSelected(null)} {...links} />}
     </div>
   )

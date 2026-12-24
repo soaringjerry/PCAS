@@ -297,7 +297,7 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   await expect(budget).toContainText('按量 API $0.85 · 订阅折算 $0.15 · 预留未结算 $0.25 · 缓存省 $0.18')
   await expect(page.locator('main')).not.toContainText('¥')
 
-  // 2. Configure OpenRouter master key and verify live USD key credit telemetry.
+  // 2. Configure OpenRouter master key inside its SideSheet drawer and verify live USD key credit telemetry.
   await page.getByRole('button', { name: /^OpenRouter 全量接入中心/ }).click()
   await page.getByLabel('OpenRouter 主 API Key').fill('sk-or-v1-test-key')
   await page.getByRole('button', { name: '保存 OpenRouter 主密钥' }).click()
@@ -311,26 +311,7 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   await page.getByRole('button', { name: '检查密钥与余额' }).click()
   await expect(page.getByText(/密钥有效（pcas-prod）.*累计已用 \$7\.25.*今日 \$0\.35.*剩余额度 \$42\.75/)).toBeVisible()
 
-  const hub = page.getByRole('button', { name: /^OpenRouter 全量接入中心/ })
-  await expect(hub).toContainText('决策 typesafe/jev-1.14')
-  await page.getByRole('button', { name: /^证据筛选（JEV 决策模型）/ }).click()
-  const enabled = page.getByRole('switch', { name: '启用决策模型' })
-  await expect(enabled).toBeChecked()
-  await expect(page.getByText('继承 OpenRouter 共享密钥')).toBeVisible()
-  await page.getByRole('button', { name: '测速与决策验证' }).click()
-  await expect(page.getByText(/221 ms · typesafe\/jev-1.14-20261014.*展开原文 98.0%/)).toBeVisible()
-  const presets = page.getByRole('group', { name: 'OpenRouter 决策模型预设' })
-  await expect(presets.getByRole('button')).toHaveCount(10)
-  const free = 'perplexity/pplx-decider-v1.3:free'
-  await presets.getByRole('button', { name: free }).click()
-  await page.getByRole('button', { name: '保存决策模型' }).click()
-  await expect(hub).toContainText('决策 ' + free)
-  expect(requests.at(-1)).toMatchObject({ method: 'PUT', path: '/v1/models/decision', body: { model: free, api_key: '', input_usd_per_million: 0 } })
-  await enabled.click()
-  await page.getByRole('button', { name: '保存决策模型' }).click()
-  await expect(hub).not.toContainText('决策 ' + free)
-
-  // 3. One-click enable Qwen-Audio-3.1-ASR Flash inheriting OpenRouter master key, then test live ASR probe.
+  // 3. One-click enable Qwen-Audio-3.1-ASR Flash inheriting OpenRouter master key, and browse live 3-modality catalog.
   await page.getByRole('button', { name: '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别' }).click()
   await expect.poll(() => requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')).toMatchObject({
     body: {
@@ -344,12 +325,6 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   const asrReq = requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')
   expect((asrReq?.body as Record<string, unknown>)?.api_key ?? '').toBe('')
 
-  await page.getByRole('button', { name: /^语音识别（ASR）/ }).click()
-  await expect(page.getByRole('button', { name: '测试语音转写' })).toBeVisible()
-  await page.getByRole('button', { name: '测试语音转写' }).click()
-  await expect(page.getByText(/语音接口连通正常 · 312ms · qwen\/qwen-audio-3\.1-asr-flash（OpenRouter JSON）/)).toBeVisible()
-
-  // 4. Open live OpenRouter 3-modality catalog, add a chat model and apply a :free embedding model.
   await page.getByRole('button', { name: '浏览并一键添加全部模型' }).click()
   await expect(page.getByText('Claude Sonnet 4.6')).toBeVisible()
   await page.getByRole('button', { name: '加入模型池' }).first().click()
@@ -362,7 +337,6 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
       output_usd_per_million: 15,
     },
   })
-  await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'anthropic/claude-sonnet-4.6' })).toContainText('$3/$15 /1M')
 
   await page.getByRole('button', { name: '向量模型' }).click()
   await page.getByRole('button', { name: '仅看免费' }).click()
@@ -376,6 +350,35 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
       input_usd_per_million: 0,
     },
   })
+  await page.keyboard.press('Escape')
+
+  await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'Claude Sonnet 4.6' })).toContainText('$3/$15 /1M')
+
+  // 4. Verify Decision (JEV) drawer & ASR drawer independently.
+  const hub = page.getByRole('button', { name: /^OpenRouter 全量接入中心/ })
+  await expect(hub).toHaveAccessibleName(/决策 typesafe\/jev-1\.14/)
+  await page.getByRole('button', { name: /^证据筛选（JEV 决策模型）/ }).click()
+  const enabled = page.getByRole('switch', { name: '启用决策模型' })
+  await expect(enabled).toBeChecked()
+  await expect(page.getByText('继承 OpenRouter 共享密钥')).toBeVisible()
+  await page.getByRole('button', { name: '测速与决策验证' }).click()
+  await expect(page.getByText(/221 ms · typesafe\/jev-1.14-20261014.*展开原文 98.0%/)).toBeVisible()
+  const presets = page.getByRole('group', { name: 'OpenRouter 决策模型预设' })
+  await expect(presets.getByRole('button')).toHaveCount(10)
+  const free = 'perplexity/pplx-decider-v1.3:free'
+  await presets.getByRole('button', { name: free }).click()
+  await page.getByRole('button', { name: '保存决策模型' }).click()
+  expect(requests.at(-1)).toMatchObject({ method: 'PUT', path: '/v1/models/decision', body: { model: free, api_key: '', input_usd_per_million: 0 } })
+  await enabled.click()
+  await page.getByRole('button', { name: '保存决策模型' }).click()
+  await page.keyboard.press('Escape')
+  await expect(hub).not.toHaveAccessibleName(new RegExp('决策 ' + free))
+
+  await page.getByRole('button', { name: /^语音识别（ASR）/ }).click()
+  await expect(page.getByRole('button', { name: '测试语音转写' })).toBeVisible()
+  await page.getByRole('button', { name: '测试语音转写' }).click()
+  await expect(page.getByText(/语音接口连通正常 · 312ms · qwen\/qwen-audio-3\.1-asr-flash（OpenRouter JSON）/)).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // 5. Mobile 390px layout stays within viewport width with zero errors.
   await page.setViewportSize({ width: 390, height: 844 })

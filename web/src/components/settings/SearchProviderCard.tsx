@@ -2,7 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Check, FlaskConical, Globe, KeyRound, Pencil, Plus, Search, Server, Trash2 } from 'lucide-react'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
-import { Button, Fold, Switch, Tag } from '../ui'
+import { Button, Switch, Tag } from '../ui'
+import { DAppChannelCard } from './DAppChannelCard'
 
 interface SearchProviderItem {
   id: string
@@ -338,15 +339,24 @@ export function SearchProviderCard() {
 
   const summary =
     activeProviders.length > 1
-      ? `已启用 ${activeProviders.length} 家 · ${activeProviders.slice(0, 2).map((p) => p.name).join(' + ')}${activeProviders.length > 2 ? '…' : ''}`
+      ? `${activeProviders.slice(0, 2).map((p) => p.name).join(' + ')}${activeProviders.length > 2 ? '…' : ''}`
       : activeProviders.length === 1
-        ? `已启用 · ${activeProviders[0].name}`
+        ? activeProviders[0].name
         : providers.length > 0
           ? `已添加 ${providers.length} 家（均未启用）`
-          : '未配置 · 支持同时接入多家搜索'
+          : '支持同时接入多家搜索引擎并发检索'
 
   return (
-    <Fold title="联网搜索供应商" summary={summary} tone={activeProviders.length > 0 ? 'ok' : undefined}>
+    <DAppChannelCard
+      icon={<Globe size={16} />}
+      title="联网搜索池"
+      statusLabel={activeProviders.length > 0 ? `已启用 ${activeProviders.length} 家` : '待配置'}
+      statusTone={activeProviders.length > 0 ? 'success' : 'neutral'}
+      summary={summary}
+      actionLabel="管理搜索源"
+      triggerAriaLabel={`联网搜索供应商 · ${summary}`}
+      sheetTitle="联网搜索供应商"
+    >
       <div className="stack-sm">
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
           <h3 className="fold-name" style={{ margin: 0 }}>
@@ -581,6 +591,6 @@ export function SearchProviderCard() {
         )}
         {!editable && <p className="callout">服务端需配置 PCAS_MODEL_SETTINGS_FILE 后才能在此保存搜索供应商。</p>}
       </div>
-    </Fold>
+    </DAppChannelCard>
   )
 }

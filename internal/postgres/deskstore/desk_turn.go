@@ -363,6 +363,11 @@ func (t *secretarySession) RecordApplication(ctx context.Context, stage, applica
 	return s.store.Journal().RecordApplicationTx(ctx, s.tx, s.scope.OwnerID, memory.ID(s.req.RequestID), stage, application, reason)
 }
 
+func (t *secretarySession) RecordCitationFeedback(ctx context.Context, feedback secretary.CitationFeedback) error {
+	s := t.secretaryAsk
+	return s.store.Journal().RecordCitationFeedbackTx(ctx, s.tx, s.scope.OwnerID, memory.ID(s.req.RequestID), feedback)
+}
+
 // A check-only turn and a turn without text keep nothing.
 func (t *secretarySession) KeepSentence(ctx context.Context, unordered bool) error {
 	s := t.secretaryAsk

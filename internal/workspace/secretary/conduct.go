@@ -172,6 +172,13 @@ func Conduct(ctx context.Context, s Session, m Model, in Conducting) (Conducted,
 	if err != nil {
 		return out, err
 	}
+	if asked.Generated {
+		if rec, ok := s.(citationFeedbackRecorder); ok {
+			if err := rec.RecordCitationFeedback(ctx, BuildCitationFeedback(state, asked.Answer.Used)); err != nil {
+				slog.WarnContext(ctx, "shadow citation feedback write failed", "error_type", "citation_feedback_failed")
+			}
+		}
+	}
 	out.Reply, out.Ask, out.Cards, out.Finished = applied.Reply, applied.Ask, applied.Cards, true
 	if len(asked.Answer.Bubbles) >= 2 {
 		out.Bubbles = asked.Answer.Bubbles

@@ -584,11 +584,10 @@ export function NorthStarFlow({
               </div>
             </div>
           </div>
-
-          {cache && <div className="ns-cache-bar">{cache}</div>}
         </div>
       </div>
 
+      {cache}
       {children}
     </div>
   )

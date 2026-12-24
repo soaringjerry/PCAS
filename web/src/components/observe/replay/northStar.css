@@ -16,6 +16,8 @@
   position: relative;
   flex: 1;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: var(--ns-canvas);
   color: var(--label);
@@ -24,7 +26,8 @@
 }
 
 .ns-scroll {
-  height: 100%;
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 14px 20px 24px;

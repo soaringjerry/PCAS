@@ -186,11 +186,11 @@ func restoreRecord(ctx context.Context, tx pgx.Tx, scope memory.Scope, e v.Versi
 		}
 	}
 	var next int
-	if err := tx.QueryRow(ctx, `SELECT version+1 FROM (
-		SELECT owner_id,id,kind,state,version FROM owner_memory_records
-		UNION ALL
-		SELECT owner_id,id,kind,state,version FROM self_memory_records
-	) r WHERE r.owner_id=$1 AND r.id=$2 AND r.kind=$3 AND r.state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next); err != nil {
+	err := tx.QueryRow(ctx, `SELECT version+1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next)
+	if errors.Is(err, pgx.ErrNoRows) && e.ObjectKind == v.Claim {
+		err = tx.QueryRow(ctx, `SELECT version+1 FROM self_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next)
+	}
+	if err != nil {
 		return err
 	}
 	args := []any{owner, id, next, target.RecordVersion}

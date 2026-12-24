@@ -35,6 +35,7 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
   await expect(flow.getByText('第 N 轮推理')).toBeVisible()
   await expect(flow.getByText('二次查询')).toBeVisible()
   await expect(flow.getByText('最终答案 Final Answer')).toBeVisible()
+  expect(await flow.locator('.ns-wire path').count()).toBeGreaterThanOrEqual(10)
 
   // Clicking a retrieval chip opens ReplayInspector
   const chip = flow.locator('.ns-num-chip').first()

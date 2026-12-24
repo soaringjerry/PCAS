@@ -130,31 +130,42 @@ export interface NorthStarViewModel {
 }
 
 const TOOL_LABELS: Record<string, string> = {
-  archivist_search: '档案检索',
+  archivist_search_memories: '记忆检索',
+  archivist_search_sources: '来源检索',
+  archivist_scan_sources: '来源扫描',
   archivist_deep_research: '深度调研',
   archivist_investigate_graph: '图谱侦查',
-  archivist_read_source: '查阅原文',
+  archivist_browse_group: '目录浏览',
+  archivist_read_evidence: '查阅原文',
   archivist_read_self_diary: '翻阅自我日记',
   archivist_read_persona: '读取画像',
-  archivist_list_projects: '项目清单',
-  archivist_read_project: '项目详情',
+  shopkeeper_inspect: '项目详情',
   scout_web_search: '网络检索',
   scout_fetch_webpage: '读取网页',
   scout_check_x: '查 X 动态',
-  butler_check_mail: '查邮件',
-  butler_check_calendar: '查日程',
+  scout_check_gmail: '查 Gmail',
+  butler_check_schedule: '查日程',
+  butler_check_context: '查上下文',
   consult_specialist: '专家会诊',
   web_search: '网络检索',
 }
 
 function classifyTool(tool: string): SecondaryToolCategory {
   const name = tool.toLowerCase()
-  if (name.includes('read_source') || name.includes('self_diary') || name.includes('read_project')) return 'source'
-  if (name.includes('web_search') || name.includes('webpage') || name.includes('check_x')) return 'web'
-  if (name.includes('graph') || name.includes('persona') || name.includes('calendar') || name.includes('list_projects')) {
+  if (name.includes('read_evidence') || name.includes('read_source') || name.includes('self_diary')) return 'source'
+  if (name.includes('web_search') || name.includes('webpage') || name.includes('check_x') || name.includes('check_gmail')) {
+    return 'web'
+  }
+  if (
+    name.includes('graph') ||
+    name.includes('persona') ||
+    name.includes('browse_group') ||
+    name.includes('schedule') ||
+    name.includes('shopkeeper')
+  ) {
     return 'structured'
   }
-  if (name.includes('search') || name.includes('deep_research')) return 'vector'
+  if (name.includes('search') || name.includes('scan') || name.includes('deep_research')) return 'vector'
   return 'other'
 }
 
@@ -245,37 +256,32 @@ function buildMiniGraph(
       : seeds.slice(0, 5).map((s) => s.id)
   const hopList = [...hopIds].filter((id) => !seedIds.has(id)).slice(0, 6)
 
+  // Organic left-to-right staggered mesh so the mini-graph never collapses into two isolated vertical sticks.
   const coords = new Map<string, MiniGraphNode>()
-  const W = 320
-  const placeRow = (ids: string[], y: number, role: 'seed' | 'hop') => {
-    const n = ids.length
-    if (n === 0) return
-    const pad = 28
-    const step = n === 1 ? 0 : (W - pad * 2) / (n - 1)
-    ids.forEach((id, idx) => {
-      const node = nodeById.get(id)
-      if (!node) return
-      const x = n === 1 ? W / 2 : pad + idx * step
-      const jitter = n > 2 ? (idx % 2 === 0 ? -6 : 6) : 0
-      coords.set(id, {
-        id,
-        label: canvasLabel(node),
-        x,
-        y: y + jitter,
-        role,
-        visible: frame.visibleNodes.has(id),
-        delivered: Boolean(delivered(bundle, frame, node)),
-        selected: selectedId === id,
-      })
+  const W = 340
+  const ordered = [
+    ...seedList.map((id) => ({ id, role: 'seed' as const })),
+    ...hopList.map((id) => ({ id, role: 'hop' as const })),
+  ]
+  const total = ordered.length
+  const padX = 44
+  const stepX = total <= 1 ? 0 : (W - padX * 2) / (total - 1)
+  ordered.forEach((item, idx) => {
+    const node = nodeById.get(item.id)
+    if (!node) return
+    const x = total <= 1 ? W / 2 : padX + idx * stepX
+    const y = item.role === 'seed' ? (idx % 2 === 0 ? 30 : 42) : idx % 2 === 0 ? 64 : 52
+    coords.set(item.id, {
+      id: item.id,
+      label: canvasLabel(node),
+      x,
+      y,
+      role: item.role,
+      visible: frame.visibleNodes.has(item.id),
+      delivered: Boolean(delivered(bundle, frame, node)),
+      selected: selectedId === item.id,
     })
-  }
-
-  if (hopList.length > 0) {
-    placeRow(seedList, 24, 'seed')
-    placeRow(hopList, 68, 'hop')
-  } else {
-    placeRow(seedList, 46, 'seed')
-  }
+  })
 
   const miniEdges: MiniGraphEdge[] = []
   for (const p of pairs) {
@@ -441,7 +447,9 @@ export function deriveNorthStarView(
   }
   for (const t of flowTools) byCategory[t.category].push(t)
 
-  const roundCount = Math.max(bundle.rounds?.length ?? 0, roundNodes.length, flowTools.length > 0 ? 2 : 1)
+  const roundCount = bundle.rounds?.length
+    ? bundle.rounds.length
+    : Math.max(roundNodes.length, flowTools.length > 0 ? 2 : 1)
   const hasRN = roundCount > 1 || flowTools.length > 0
   const selectedNode = selectedId ? (bundle.nodes.find((n) => n.id === selectedId) ?? null) : null
   const activeRound = activeRoundAt(bundle, frame.cursorMs, selectedNode) ?? (hasRN && stageState.rounds !== 'idle' ? roundCount : 1)
@@ -452,6 +460,9 @@ export function deriveNorthStarView(
   const finalReady = frame.stage === 'rounds' || (!hasRN && frame.stage === 'assemble')
   const cleanAnswer = (answer ?? '').replace(/\s+/g, ' ').trim()
 
+  const rawStatus = bundle.summary.status || 'returned'
+  const statusLabel =
+    rawStatus === 'returned' ? '已完成回答' : rawStatus === 'failed' ? '调用失败' : rawStatus === 'unknown' ? '状态未知' : rawStatus
   return {
     question: bundle.query.text || bundle.summary.title,
     redacted: Boolean(bundle.query.redacted),
@@ -504,7 +515,7 @@ export function deriveNorthStarView(
     finalAnswer: {
       ready: finalReady,
       preview: cleanAnswer.length > 96 ? cleanAnswer.slice(0, 96) + '…' : cleanAnswer,
-      status: bundle.summary.status || '已回答',
+      status: statusLabel,
     },
   }
 }

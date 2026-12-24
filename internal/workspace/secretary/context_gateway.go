@@ -240,3 +240,13 @@ func openExcerpt(g *memory.ContextGateway, candidate contextbuilder.JEVCandidate
 	}
 	return body
 }
+
+// AddAttachment keeps the input and its dependency together. A previously
+// blocked version cannot return via an attachment.
+func (c *Context) AddAttachment(g *memory.ContextGateway, ref memory.Ref, text string) {
+	if text == "" || !g.Admit(memory.ContextEvent{Ref: ref, Source: "context_dependency", Note: "本轮附件依据"}) {
+		return
+	}
+	c.AttachmentContext += text + "\n"
+	c.Dependencies = append(c.Dependencies, ref)
+}

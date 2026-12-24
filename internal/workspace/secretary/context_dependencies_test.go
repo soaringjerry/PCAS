@@ -99,3 +99,20 @@ func TestContextDependenciesDoNotInventOriginalsOrAPlacementForLiveAnchor(t *tes
 		t.Fatal(err, string(encoded))
 	}
 }
+
+func TestAttachmentAdmissionPreservesBytesAndRejectsBlockedVersions(t *testing.T) {
+	g := memory.NewContextGateway()
+	blocked := memory.Ref{ID: memory.NewID(), Kind: memory.SourceKind, Version: 1}
+	visible := memory.Ref{ID: memory.NewID(), Kind: memory.SourceKind, Version: 1}
+	g.Block(memory.ContextEvent{Ref: blocked, Reason: "vault_blocked"})
+	var c Context
+	c.AddAttachment(g, blocked, "restricted attachment")
+	c.AddAttachment(g, visible, "")
+	c.AddAttachment(g, visible, "sample  ")
+	if c.AttachmentContext != "sample  \n" || len(c.Dependencies) != 1 || c.Dependencies[0] != visible {
+		t.Fatal("wrong attachment or bytes")
+	}
+	if events := g.Events(); len(events) != 2 || events[1].Source != "context_dependency" || events[1].Ref != visible {
+		t.Fatal(events)
+	}
+}

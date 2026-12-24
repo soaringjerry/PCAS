@@ -1,12 +1,12 @@
 import { useLayoutEffect, useState } from 'react'
-import type { FlowStepState } from './northStarData'
+import type { FlowRoundCard, FlowStepState } from './northStarData'
 
 export interface ConnectorState {
   expand: FlowStepState
   sieve: FlowStepState
   assemble: FlowStepState
   rounds: FlowStepState
-  hasRN: boolean
+  rnRounds: FlowRoundCard[]
   finalReady: boolean
   selfActive: boolean
   candidatesLabel: string
@@ -30,6 +30,7 @@ interface WirePath {
   color: 'green' | 'blue' | 'orange' | 'purple'
   dashed?: boolean
   lit: boolean
+  pulse?: boolean
   arrow?: boolean
   dotAt?: [number, number]
 }
@@ -68,7 +69,6 @@ function measureAnchors(root: HTMLElement): { w: number; h: number; boxes: Recor
   return { w: rr.width, h: rr.height, boxes }
 }
 
-/** Orthogonal polyline with smooth rounded corners. */
 function ortho(pts: [number, number][], radius = 10): string {
   if (pts.length < 2) return ''
   let d = `M ${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)}`
@@ -109,17 +109,14 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
   const pPrm = boxes['prefix-prompt']
   const self = boxes.self
   const r1 = boxes['r1-infer']
-  const rn = boxes.rn
   const fin = boxes.final
-  const sec = boxes.secondary
 
   const litExpand = st.expand !== 'idle'
   const litSieve = st.sieve !== 'idle'
   const litAssemble = st.assemble !== 'idle'
-  const litRounds = st.hasRN && st.rounds !== 'idle'
-  const litDirect = !st.hasRN && st.finalReady
+  const hasRN = st.rnRounds.length > 0
 
-  // 1. Question -> Retrieval (green) & Question -> Prefix 3 cards (blue)
+  // 1. Question -> Retrieval (green) & Prefix 3 cards (blue)
   if (q && ret) {
     const midY = (q.bottom + ret.top) / 2
     wires.push({
@@ -132,6 +129,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'green',
       lit: litExpand,
+      pulse: st.expand === 'active',
       arrow: true,
     })
   }
@@ -152,12 +150,13 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
         ]),
         color: 'blue',
         lit: litAssemble,
+        pulse: st.assemble === 'active' && id === 'q-ctx',
         arrow: true,
       })
     }
   }
 
-  // 2. Left retrieval spine: retrieval -> results -> graph -> jev -> r1
+  // 2. Left retrieval spine
   if (ret && res) {
     wires.push({
       id: 'ret-res',
@@ -167,6 +166,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'green',
       lit: litExpand,
+      pulse: st.expand === 'active',
       arrow: true,
     })
   }
@@ -179,6 +179,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'green',
       lit: litExpand,
+      pulse: st.expand === 'active',
       arrow: true,
     })
   }
@@ -191,11 +192,12 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'green',
       lit: litSieve,
+      pulse: st.sieve === 'active',
       arrow: true,
     })
     labels.push({
       id: 'lbl-cands',
-      x: grp.cx + 44,
+      x: grp.cx + 38,
       y: (grp.bottom + jev.top) / 2,
       text: st.candidatesLabel,
       color: 'green',
@@ -212,19 +214,20 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'green',
       lit: litAssemble,
+      pulse: st.assemble === 'active',
       arrow: true,
     })
     labels.push({
       id: 'lbl-needed',
       x: (jev.right + r1.left) / 2,
       y: y - 12,
-      text: '所需记忆',
+      text: '送入',
       color: 'green',
       lit: litAssemble,
     })
   }
 
-  // 3. Right prefix collector (3 cards -> horizontal collector -> trunk -> r1) + self memory plug-in
+  // 3. Right prefix 3-way collector -> 合并输入 -> R1 Inference + Self-Memory
   if (pDir && pCtx && pPrm && r1) {
     const collectY = Math.max(pDir.bottom, pCtx.bottom, pPrm.bottom) + 20
     const trunkX = r1.cx
@@ -252,13 +255,14 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       ]),
       color: 'blue',
       lit: litAssemble,
+      pulse: st.assemble === 'active',
       arrow: true,
       dotAt: [trunkX, collectY],
     })
-    const labelY = self ? self.cy + 36 : (collectY + r1.top) / 2
+    const labelY = self ? self.cy + 34 : (collectY + r1.top) / 2
     labels.push({
       id: 'lbl-merge',
-      x: trunkX - 42,
+      x: trunkX - 40,
       y: Math.min(labelY, r1.top - 22),
       text: '合并输入',
       color: 'blue',
@@ -273,162 +277,179 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
         ]),
         color: 'blue',
         lit: st.selfActive && litAssemble,
+        pulse: st.selfActive && st.assemble === 'active',
         arrow: true,
       })
     }
   }
 
-  // 4. R1 -> RN (继续推理) & R1 -> Final Answer (直接作答)
-  if (r1 && rn) {
-    const startX = r1.left + r1.width * 0.32
-    const midY = (r1.bottom + rn.top) / 2 + 4
+  // 4. Dynamic multi-round waterfall: R1 -> Round 1 -> Round 2 -> ... -> Final Answer
+  if (!hasRN) {
+    if (r1 && fin) {
+      const dropX = r1.cx
+      wires.push({
+        id: 'r1-direct-fin',
+        d: ortho([
+          [dropX, r1.bottom],
+          [dropX, (r1.bottom + fin.top) / 2],
+          [fin.cx, (r1.bottom + fin.top) / 2],
+          [fin.cx, fin.top - 3],
+        ]),
+        color: 'blue',
+        lit: st.finalReady,
+        pulse: st.finalReady,
+        arrow: true,
+      })
+      labels.push({
+        id: 'lbl-direct-only',
+        x: (dropX + fin.cx) / 2 + 44,
+        y: (r1.bottom + fin.top) / 2,
+        text: '首轮直接作答',
+        color: 'blue',
+        lit: st.finalReady,
+      })
+    }
+    return { wires, labels }
+  }
+
+  const roundBoxes = st.rnRounds
+    .map((rc, idx) => ({ rc, box: boxes[`round-${idx}`] }))
+    .filter((entry): entry is { rc: FlowRoundCard; box: Box } => Boolean(entry.box))
+
+  if (r1 && roundBoxes.length > 0) {
+    const first = roundBoxes[0]
+    const startX = r1.left + r1.width * 0.35
+    const midY = (r1.bottom + first.box.top) / 2
+    const litFirst = first.rc.state !== 'idle'
     wires.push({
-      id: 'r1-rn',
+      id: 'r1-to-round-0',
       d: ortho([
         [startX, r1.bottom],
         [startX, midY],
-        [rn.cx, midY],
-        [rn.cx, rn.top - 3],
+        [first.box.cx, midY],
+        [first.box.cx, first.box.top - 3],
       ]),
       color: 'blue',
-      lit: litRounds,
+      lit: litFirst,
+      pulse: first.rc.state === 'active',
       arrow: true,
     })
     labels.push({
-      id: 'lbl-cont',
-      x: (startX + rn.cx) / 2,
+      id: 'lbl-continue',
+      x: (startX + first.box.cx) / 2,
       y: midY - 12,
-      text: '继续推理',
+      text: `进入 R${first.rc.round}`,
       color: 'blue',
-      lit: litRounds,
-    })
-  }
-  if (r1 && fin) {
-    const dropX = Math.min(r1.right - 28, Math.max(fin.left + 28, r1.left + r1.width * 0.72))
-    wires.push({
-      id: 'r1-fin',
-      d: ortho([
-        [dropX, r1.bottom],
-        [dropX, fin.top - 3],
-      ]),
-      color: 'blue',
-      lit: litDirect,
-      arrow: true,
-    })
-    labels.push({
-      id: 'lbl-direct',
-      x: dropX + 36,
-      y: (r1.bottom + fin.top) / 2,
-      text: '直接作答',
-      color: 'blue',
-      lit: litDirect,
-    })
-  }
-  if (rn && fin) {
-    wires.push({
-      id: 'rn-fin',
-      d: ortho([
-        [rn.right, rn.cy],
-        [fin.left - 3, fin.cy],
-      ]),
-      color: 'blue',
-      lit: st.hasRN && st.finalReady,
-      arrow: true,
-    })
-    labels.push({
-      id: 'lbl-enough',
-      x: (rn.right + fin.left) / 2,
-      y: rn.cy - 12,
-      text: '信息充足',
-      color: 'blue',
-      lit: st.hasRN && st.finalReady,
+      lit: litFirst,
     })
   }
 
-  // 5. RN <-> Secondary Query (orange down + purple return UP)
-  if (rn && sec) {
-    const downX = rn.left + Math.min(54, rn.width * 0.22)
-    const upX = rn.right - Math.min(72, rn.width * 0.25)
+  // Chain Round i -> Round i+1 (purple dashed direct tool-return wire!)
+  for (let i = 0; i < roundBoxes.length - 1; i++) {
+    const cur = roundBoxes[i]
+    const next = roundBoxes[i + 1]
+    const lit = next.rc.state !== 'idle'
     wires.push({
-      id: 'rn-sec',
+      id: `round-${i}-to-${i + 1}`,
       d: ortho([
-        [downX, rn.bottom],
-        [downX, sec.top - 3],
-      ]),
-      color: 'orange',
-      dashed: true,
-      lit: litRounds,
-      arrow: true,
-    })
-    labels.push({
-      id: 'lbl-ask-sec',
-      x: downX + 54,
-      y: (rn.bottom + sec.top) / 2,
-      text: 'AI 按需发起查询',
-      color: 'orange',
-      lit: litRounds,
-    })
-    wires.push({
-      id: 'sec-rn',
-      d: ortho([
-        [upX, sec.top],
-        [upX, rn.bottom + 3],
+        [cur.box.cx, cur.box.bottom],
+        [next.box.cx, next.box.top - 3],
       ]),
       color: 'purple',
       dashed: true,
-      lit: litRounds,
+      lit,
+      pulse: next.rc.state === 'active',
       arrow: true,
     })
     labels.push({
-      id: 'lbl-ret-rn',
-      x: upX + 66,
-      y: (rn.bottom + sec.top) / 2,
-      text: '工具结果直接返回 RN',
+      id: `lbl-round-ret-${i}`,
+      x: cur.box.cx + 56,
+      y: (cur.box.bottom + next.box.top) / 2,
+      text: `回流 → R${next.rc.round}`,
       color: 'purple',
-      lit: litRounds,
+      lit,
     })
   }
 
-  // 6. Left orange dashed "按需调用" bus: secondary.left -> rail -> graph.left & retrieval.left
-  if (sec && ret && grp) {
-    const railX = Math.max(18, Math.min(sec.left, ret.left) - 30)
-    const topY = ret.cy
-    const midY = grp.cy
-    const botY = sec.top + 36
+  // Last round -> Bottom Final Answer
+  if (roundBoxes.length > 0 && fin) {
+    const last = roundBoxes[roundBoxes.length - 1]
+    const litFin = st.finalReady
     wires.push({
-      id: 'rail-spine',
+      id: 'last-round-to-fin',
       d: ortho([
-        [sec.left, botY],
-        [railX, botY],
-        [railX, topY],
-        [ret.left - 3, topY],
+        [last.box.cx, last.box.bottom],
+        [last.box.cx, (last.box.bottom + fin.top) / 2],
+        [fin.cx, (last.box.bottom + fin.top) / 2],
+        [fin.cx, fin.top - 3],
       ]),
-      color: 'orange',
-      dashed: true,
-      lit: litRounds,
+      color: 'blue',
+      lit: litFin,
+      pulse: litFin && st.rounds === 'active',
       arrow: true,
-    })
-    wires.push({
-      id: 'rail-grp',
-      d: ortho([
-        [railX, midY],
-        [grp.left - 3, midY],
-      ]),
-      color: 'orange',
-      dashed: true,
-      lit: litRounds,
-      arrow: true,
-      dotAt: [railX, midY],
     })
     labels.push({
-      id: 'lbl-demand',
-      x: railX,
-      y: (midY + botY) / 2,
-      text: '按需调用',
-      color: 'orange',
-      lit: litRounds,
-      vertical: true,
+      id: 'lbl-fin-ready',
+      x: last.box.cx + 44,
+      y: (last.box.bottom + fin.top) / 2 - 12,
+      text: '输出回答',
+      color: 'blue',
+      lit: litFin,
     })
+  }
+
+  // Left orange dashed "按需调用" rail from every round that queries internal memory/graph back up to Retrieval & Graph Core
+  const internalRounds = roundBoxes.filter((entry) => entry.rc.usesInternalMemory)
+  if (internalRounds.length > 0 && ret && grp) {
+    const lowest = internalRounds[internalRounds.length - 1]
+    const railX = Math.max(18, Math.min(lowest.box.left, ret.left) - 30)
+    const anyLit = internalRounds.some((e) => e.rc.state !== 'idle')
+    const anyActive = internalRounds.some((e) => e.rc.state === 'active')
+
+    // Spine from lowest internal-query round up to Retrieval
+    wires.push({
+      id: 'rail-up-ret',
+      d: ortho([
+        [lowest.box.left, lowest.box.cy],
+        [railX, lowest.box.cy],
+        [railX, ret.cy],
+        [ret.left - 3, ret.cy],
+      ]),
+      color: 'orange',
+      dashed: true,
+      lit: anyLit,
+      pulse: anyActive,
+      arrow: true,
+    })
+    // Branch into Graph Core
+    wires.push({
+      id: 'rail-to-grp',
+      d: ortho([
+        [railX, grp.cy],
+        [grp.left - 3, grp.cy],
+      ]),
+      color: 'orange',
+      dashed: true,
+      lit: anyLit,
+      pulse: anyActive,
+      arrow: true,
+      dotAt: [railX, grp.cy],
+    })
+    // Additional round taps joining the same live orange retrieval rail (no static textbook label).
+    for (let i = 0; i < internalRounds.length - 1; i++) {
+      const entry = internalRounds[i]
+      wires.push({
+        id: `rail-tap-${i}`,
+        d: ortho([
+          [entry.box.left, entry.box.cy],
+          [railX, entry.box.cy],
+        ]),
+        color: 'orange',
+        dashed: true,
+        lit: entry.rc.state !== 'idle',
+        dotAt: [railX, entry.box.cy],
+      })
+    }
   }
 
   return { wires, labels }
@@ -506,6 +527,11 @@ export function NorthStarConnectors({
             markerEnd={wire.arrow ? `url(#ns-arr-${wire.color})` : undefined}
           />
           {wire.dotAt && <circle cx={wire.dotAt[0]} cy={wire.dotAt[1]} r={3.5} fill={STROKE[wire.color]} />}
+          {wire.lit && (wire.pulse || state.playing) && (
+            <circle r="3.2" fill={STROKE[wire.color]} className="ns-photon">
+              <animateMotion dur="1.8s" repeatCount="indefinite" path={wire.d} />
+            </circle>
+          )}
         </g>
       ))}
 

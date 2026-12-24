@@ -94,16 +94,32 @@
   }
 }
 
+.ns-photon {
+  filter: drop-shadow(0 0 3px currentColor);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ns-connectors.is-playing .ns-wire.is-lit path[stroke-dasharray] {
     animation: none;
+  }
+
+  .ns-photon {
+    display: none;
   }
 }
 
 .ns-wlbl-bg {
   fill: var(--rp-panel);
-  stroke: color-mix(in srgb, #d97706 42%, var(--rp-rule));
+  stroke: var(--rp-rule);
   stroke-width: 1;
+}
+
+.ns-wlbl-orange .ns-wlbl-bg {
+  stroke: color-mix(in srgb, #d97706 42%, var(--rp-rule));
+}
+
+.ns-wlbl-blue .ns-wlbl-bg {
+  stroke: color-mix(in srgb, #2563eb 38%, var(--rp-rule));
 }
 
 .ns-wlbl text,
@@ -654,42 +670,236 @@
   padding: 14px 16px;
 }
 
-.ns-decision-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  column-gap: 72px;
+.ns-rounds-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
+.ns-rounds-banner {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 4px;
+  margin-bottom: -24px;
+}
+
+.ns-rounds-banner-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ns-round-card {
+  background: var(--rp-panel);
+  border: 1px solid var(--rp-rule);
+  border-radius: 16px;
+  padding: 13px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  transition: opacity 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease, transform 0.25s ease;
+}
+
+.ns-round-card.ns-idle {
+  opacity: 0.42;
+  transform: translateY(3px);
+}
+
+.ns-round-card.ns-active {
+  border-color: color-mix(in srgb, #2563eb 65%, var(--rp-rule));
+  box-shadow: 0 0 0 3px color-mix(in srgb, #2563eb 12%, transparent);
+}
+
+.ns-round-card.is-synthesis {
+  border-style: dashed;
+  border-color: color-mix(in srgb, #7c3aed 45%, var(--rp-rule));
+}
+
+.ns-round-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ns-round-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.ns-round-pill {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 8px;
+  border-radius: 999px;
+  color: #fff;
+  background: linear-gradient(135deg, #2563eb, #1d4ed8);
+}
+
+.ns-round-status {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--rp-soft);
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--rp-hover);
+}
+
+.ns-round-card.ns-active .ns-round-status {
+  color: #2563eb;
+  background: color-mix(in srgb, #2563eb 12%, var(--rp-panel));
+}
+
+.ns-round-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--rp-soft);
+}
+
+.ns-round-meta b {
+  color: #059669;
+}
+
+.ns-round-tools-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.ns-viewport button.ns-tool-card {
+  width: 100%;
+  text-align: left;
+  align-items: stretch;
+  justify-content: flex-start;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--rp-rule);
+  background: color-mix(in srgb, var(--rp-ink) 68%, var(--rp-panel));
+  color: var(--rp-text);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  cursor: pointer;
+  opacity: 0.42;
+  transition: opacity 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+
+.ns-viewport button.ns-tool-card.is-lit {
+  opacity: 1;
+}
+
+.ns-viewport button.ns-tool-card:hover {
+  transform: translateY(-1px);
+  border-color: var(--rp-accent);
+}
+
+.ns-viewport button.ns-tool-card.is-selected {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px color-mix(in srgb, #2563eb 22%, transparent);
+}
+
+.ns-viewport button.ns-tool-card.is-error {
+  border-color: #dc2626;
+}
+
+.ns-viewport button.ns-tool-card.ns-cat-vector.is-lit {
+  border-color: color-mix(in srgb, #0d9488 45%, var(--rp-rule));
+}
+
+.ns-viewport button.ns-tool-card.ns-cat-structured.is-lit {
+  border-color: color-mix(in srgb, #10b981 45%, var(--rp-rule));
+}
+
+.ns-viewport button.ns-tool-card.ns-cat-source.is-lit {
+  border-color: color-mix(in srgb, #7c3aed 42%, var(--rp-rule));
+}
+
+.ns-viewport button.ns-tool-card.ns-cat-web.is-lit {
+  border-color: color-mix(in srgb, #d97706 48%, var(--rp-rule));
+}
+
+.ns-tool-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--rp-soft);
+}
+
+.ns-tool-cat-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-weight: 600;
+  color: var(--rp-soft);
+}
+
+.ns-tool-card-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ns-tool-card-main strong {
+  font-size: 12.5px;
+}
+
+.ns-tool-card-main span {
+  font-size: 11px;
+  color: var(--rp-soft);
+}
+
+.ns-round-synth-note {
+  font-size: 12px;
+  color: var(--rp-soft);
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: color-mix(in srgb, #7c3aed 5%, var(--rp-ink));
+}
+
+.ns-final-row {
+  display: flex;
+  justify-content: center;
 }
 
 .ns-badge-rn {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
   flex: none;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: 11.5px;
   font-weight: 800;
   color: #fff;
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
 }
 
-.ns-card-rn {
-  cursor: pointer;
-}
-
 .ns-final-pill {
+  width: 100%;
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 10px;
-  padding: 13px 18px;
+  padding: 14px 20px;
   border-radius: 16px;
   background: #0f172a;
   color: #f8fafc;
   border: 1px solid #334155;
   box-shadow: 0 8px 22px rgba(15, 23, 42, 0.22);
-  opacity: 0.58;
-  transition: opacity 0.25s ease;
+  opacity: 0.52;
+  transition: opacity 0.25s ease, border-color 0.25s ease;
 }
 
 .ns-final-pill.is-lit {
@@ -919,12 +1129,19 @@
 
   .ns-r1-grid,
   .ns-prefix-row,
-  .ns-decision-row,
   .ns-secondary-grid,
   .ns-secondary-foot {
     grid-template-columns: minmax(0, 1fr);
     column-gap: 0;
     row-gap: 12px;
+  }
+
+  .ns-rn-zone {
+    padding-right: 0;
+  }
+
+  .ns-rn-column {
+    gap: 14px;
   }
 
   .ns-col-left {

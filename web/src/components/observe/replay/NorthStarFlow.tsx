@@ -15,7 +15,6 @@ import {
   deriveNorthStarView,
   formatBytesCompact,
   type FlowStepState,
-  type FlowToolChip,
   type SecondaryToolCategory,
 } from './northStarData'
 import { NorthStarConnectors } from './NorthStarConnectors'
@@ -24,6 +23,21 @@ import './northStar.css'
 
 function stateClass(s: FlowStepState): string {
   return ` ns-${s}`
+}
+
+function CategoryIcon({ category }: { category: SecondaryToolCategory }) {
+  switch (category) {
+    case 'vector':
+      return <AudioWaveform size={13} />
+    case 'structured':
+      return <Tag size={13} />
+    case 'source':
+      return <FileText size={13} />
+    case 'web':
+      return <Globe size={13} />
+    default:
+      return <Search size={13} />
+  }
 }
 
 export function NorthStarFlow({
@@ -59,34 +73,7 @@ export function NorthStarFlow({
   const hiddenChips = Math.max(0, vm.retrieval.chips.length - maxChips)
   const jevKeptItems = vm.jev.items.filter((i) => i.verdict === 'keep' || i.verdict === 'open')
 
-  const renderToolChips = (items: FlowToolChip[]) =>
-    items.length === 0 ? null : (
-      <div className="ns-tool-chips">
-        {items.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={
-              'ns-tool-chip' +
-              (t.visible ? ' is-lit' : '') +
-              (t.selected ? ' is-selected' : '') +
-              (t.error ? ' is-error' : '')
-            }
-            disabled={!t.nodeId}
-            onClick={() => t.nodeId && onSelect(t.nodeId)}
-            title={`${t.label} · R${t.round}${t.durationMs ? ` · ${formatReplayMs(t.durationMs)}` : ''}`}
-          >
-            <span className="ns-tool-round">R{t.round}</span>
-            <span>{t.label}</span>
-            {t.countKnown && <em>{t.count}</em>}
-            {t.durationMs > 0 && <small>{formatReplayMs(t.durationMs)}</small>}
-          </button>
-        ))}
-      </div>
-    )
-
-  const hasCat = (cat: SecondaryToolCategory) => vm.rn.byCategory[cat].length > 0
-  const layoutKey = `${bundle.id}:${vm.retrieval.totalCount}:${jevKeptItems.length}:${vm.rn.totalCalls}:${vm.graphCore.nodes.length}`
+  const layoutKey = `${bundle.id}:${vm.retrieval.totalCount}:${jevKeptItems.length}:${vm.rn.rounds.length}:${vm.rn.totalCalls}:${vm.graphCore.nodes.length}`
 
   return (
     <div
@@ -116,7 +103,7 @@ export function NorthStarFlow({
             </span>
           </div>
 
-          {/* Measured board with live orthogonal SVG connectors */}
+          {/* Measured board with live orthogonal SVG connectors + animated light pulses */}
           <div ref={setBoardEl} className="ns-board">
             <NorthStarConnectors
               boardEl={boardEl}
@@ -126,11 +113,10 @@ export function NorthStarFlow({
                 sieve: st.sieve,
                 assemble: st.assemble,
                 rounds: st.rounds,
-                hasRN: vm.rn.hasRN,
+                rnRounds: vm.rn.rounds,
                 finalReady: vm.finalAnswer.ready,
                 selfActive: vm.prefix.selfMode !== 'none',
-                candidatesLabel:
-                  vm.jev.candidates > 0 ? `${vm.jev.candidates} 条候选记忆` : '最多 16 条候选记忆',
+                candidatesLabel: vm.jev.candidates > 0 ? `${vm.jev.candidates} 条候选` : '直连',
                 playing,
               }}
             />
@@ -160,27 +146,27 @@ export function NorthStarFlow({
                 <div className="ns-r1-grid">
                   {/* LEFT COLUMN: Retrieval -> Results -> Graph Core -> JEV */}
                   <div className="ns-col-left">
-                    {/* 1. Hybrid Retrieval */}
                     <div data-ns-anchor="retrieval" className={'ns-card ns-card-retrieval' + stateClass(st.expand)}>
                       <div className="ns-card-head">
                         <span className="ns-icon-tile ns-tile-teal">
                           <AudioWaveform size={15} />
                         </span>
                         <div>
-                          <div className="ns-card-title">混合检索（向量 + 全文）</div>
+                          <div className="ns-card-title">混合检索</div>
                           <div className="ns-card-sub">
-                            找出语义与关键词相近的记忆
-                            {vm.retrieval.vectorCount > 0 ? ` · 向量语义 ${vm.retrieval.vectorCount} 条` : ''}
+                            命中 {vm.retrieval.totalCount} 条
+                            {vm.retrieval.vectorCount > 0 ? ` · 向量 ${vm.retrieval.vectorCount} 条` : ''}
                           </div>
                         </div>
                       </div>
                     </div>
 
-                    {/* 2. Retrieval Results Strip */}
                     <div data-ns-anchor="results" className={'ns-card ns-card-results' + stateClass(st.expand)}>
                       <div className="ns-results-head">
                         <strong>检索命中结果</strong>
-                        <span>{vm.retrieval.totalCount} 条</span>
+                        <span>
+                          {vm.retrieval.visibleCount}/{vm.retrieval.totalCount} 条点亮
+                        </span>
                       </div>
                       {visibleChips.length > 0 ? (
                         <div className="ns-chip-strip" aria-label="检索命中记忆">
@@ -208,14 +194,17 @@ export function NorthStarFlow({
                       )}
                     </div>
 
-                    {/* 3. Structured Memory / Graph Core */}
                     <div data-ns-anchor="graph" className={'ns-card ns-card-graph' + stateClass(st.expand)}>
                       <div className="ns-card-head ns-head-between">
                         <div>
-                          <div className="ns-card-title">结构化记忆</div>
-                          <div className="ns-card-sub">沿记忆图谱寻找直接和间接关联</div>
+                          <div className="ns-card-title">图谱联想</div>
+                          <div className="ns-card-sub">
+                            {vm.graphCore.hopCount > 0
+                              ? `展开 ${vm.graphCore.hopCount} 条关系跳`
+                              : '本轮无多跳扩展'}
+                          </div>
                         </div>
-                        <span className="ns-core-tag">联想 Core</span>
+                        <span className="ns-core-tag">Core</span>
                       </div>
                       <div className="ns-mini-graph-wrap">
                         {vm.graphCore.nodes.length > 0 ? (
@@ -280,7 +269,6 @@ export function NorthStarFlow({
                       </div>
                     </div>
 
-                    {/* 4. JEV Card (R1 Only) */}
                     <div data-ns-anchor="jev" className={'ns-card ns-card-jev' + stateClass(st.sieve)}>
                       <div className="ns-card-head ns-head-between">
                         <div className="ns-card-head">
@@ -288,10 +276,12 @@ export function NorthStarFlow({
                             <Layers size={15} />
                           </span>
                           <div>
-                            <div className="ns-card-title">
-                              JEV <span className="ns-pill-r1only">仅限首轮</span>
+                            <div className="ns-card-title">JEV 筛选</div>
+                            <div className="ns-card-sub">
+                              {vm.jev.candidates > 0
+                                ? `审阅 ${vm.jev.candidates} 条`
+                                : '本轮跳过筛选'}
                             </div>
-                            <div className="ns-card-sub">摘要 ≤ 6 条 · 原文 ≤ 2 份</div>
                           </div>
                         </div>
                         <button type="button" className="ns-link-btn" onClick={() => onOpenList('jev')}>
@@ -342,11 +332,11 @@ export function NorthStarFlow({
                         onClick={() => onOpenList('assembly')}
                         title="查看结构化目录与交接摘要分段"
                       >
-                        <strong>结构化目录 · 摘要</strong>
+                        <strong>目录 · 摘要</strong>
                         <span>
                           {vm.prefix.directoryEntities > 0
-                            ? `${vm.prefix.directoryEntities} 个定位实体`
-                            : '定位条目 · 概览要点'}
+                            ? `${vm.prefix.directoryEntities} 个实体`
+                            : '静态底本'}
                         </span>
                         <small>{formatBytesCompact(vm.prefix.directoryBytes)}</small>
                       </button>
@@ -356,8 +346,8 @@ export function NorthStarFlow({
                         className="ns-prefix-card"
                         onClick={() => onOpenList('assembly')}
                       >
-                        <strong>上下文</strong>
-                        <span>Context</span>
+                        <strong>对话历史</strong>
+                        <span>BP3</span>
                         <small>{formatBytesCompact(vm.prefix.contextBytes)}</small>
                       </button>
                       <button
@@ -366,16 +356,12 @@ export function NorthStarFlow({
                         className="ns-prefix-card"
                         onClick={() => onOpenList('assembly')}
                       >
-                        <strong>提示词</strong>
-                        <span>Prompt</span>
-                        <small>
-                          {formatBytesCompact(vm.prefix.promptBytes)}
-                          {vm.prefix.cacheHitPct !== null ? ` · 缓存 ${vm.prefix.cacheHitPct}%` : ''}
-                        </small>
+                        <strong>系统提示词</strong>
+                        <span>{vm.prefix.cacheHitPct !== null ? `缓存 ${vm.prefix.cacheHitPct}%` : 'BP1'}</span>
+                        <small>{formatBytesCompact(vm.prefix.promptBytes)}</small>
                       </button>
                     </div>
 
-                    {/* Mid zone: SVG blue collector trunk runs down center; dashed Self-Memory plugs in from the right */}
                     <div className="ns-merge-zone">
                       <button
                         type="button"
@@ -389,18 +375,17 @@ export function NorthStarFlow({
                           vm.prefix.selfNodeId ? onSelect(vm.prefix.selfNodeId) : onOpenList('self')
                         }
                       >
-                        <strong>AI 自我记忆</strong>
+                        <strong>自我记忆</strong>
                         <span>
                           {vm.prefix.selfMode === 'tail'
-                            ? `心境摘要已注入 (${vm.prefix.selfCount})`
+                            ? `已注入 ${vm.prefix.selfCount} 条`
                             : vm.prefix.selfMode === 'tool'
-                              ? `RN 按需翻阅 (${vm.prefix.selfCount})`
-                              : 'Self-memory · 本轮未触发'}
+                              ? `工具翻阅 ${vm.prefix.selfCount} 条`
+                              : '本轮未触发'}
                         </span>
                       </button>
                     </div>
 
-                    {/* R1 Inference Card aligned across from JEV */}
                     <button
                       type="button"
                       data-ns-anchor="r1-infer"
@@ -414,9 +399,9 @@ export function NorthStarFlow({
                           <FileText size={16} />
                         </span>
                         <div>
-                          <div className="ns-card-title">首轮推理 Inference</div>
+                          <div className="ns-card-title">首轮推理</div>
                           <div className="ns-card-sub">
-                            {vm.r1.model} · 确认送入 {vm.r1.deliveredCount} 条记忆
+                            {vm.r1.model} · 送入 {vm.r1.deliveredCount} 条记忆
                             {vm.r1.durationMs > 0 ? ` · ${formatReplayMs(vm.r1.durationMs)}` : ''}
                           </div>
                         </div>
@@ -426,103 +411,101 @@ export function NorthStarFlow({
                 </div>
               </section>
 
-              {/* RN Loop + Final Answer Row */}
-              <div className="ns-decision-row">
-                <button
-                  type="button"
-                  data-ns-anchor="rn"
-                  className={'ns-card ns-card-rn' + (vm.rn.hasRN ? stateClass(st.rounds) : ' ns-skipped')}
-                  onClick={() => onOpenList('tools')}
-                >
-                  <div className="ns-card-head">
-                    <span className="ns-badge-rn">RN</span>
-                    <div>
-                      <div className="ns-card-title">第 N 轮推理</div>
-                      <div className="ns-card-sub">
-                        {vm.rn.hasRN
-                          ? `${vm.rn.roundCount > 2 ? `Round 2–${vm.rn.roundCount}` : 'Round 2'} · Agent Loop · 当前 R${vm.rn.activeRound}`
-                          : '本轮首轮直接完成，未进入 RN'}
-                      </div>
+              {/* Dynamic Per-Round Agent Loop Cards (unfolds EVERY actual round!) */}
+              {vm.rn.hasRN && (
+                <section className="ns-rounds-stack" aria-label="多轮查证动态展开">
+                  <div className="ns-rounds-banner">
+                    <div className="ns-rounds-banner-left">
+                      <span className="ns-badge-rn">多轮</span>
+                      <strong>
+                        {vm.rn.roundCount} 轮 · {vm.rn.totalCalls} 次工具
+                        {vm.rn.totalOutputBytes > 0 ? ` · ${formatBytesCompact(vm.rn.totalOutputBytes)}` : ''}
+                      </strong>
                     </div>
                   </div>
-                </button>
 
+                  {vm.rn.rounds.map((rc, idx) => (
+                    <article
+                      key={`round-${rc.round}-${idx}`}
+                      data-ns-anchor={`round-${idx}`}
+                      className={
+                        'ns-round-card' +
+                        stateClass(rc.state) +
+                        (rc.isSynthesisOnly ? ' is-synthesis' : '')
+                      }
+                    >
+                      <div className="ns-round-head">
+                        <div className="ns-round-title-group">
+                          <span className="ns-round-pill">R{rc.round}</span>
+                          <strong>{rc.title}</strong>
+                          <span className="ns-round-status">
+                            {rc.state === 'active'
+                              ? '正在执行'
+                              : rc.state === 'done'
+                                ? '已完成'
+                                : '待到达'}
+                          </span>
+                        </div>
+                        <div className="ns-round-meta">
+                          {rc.tools.length > 0 && <span>{rc.tools.length} 次工具</span>}
+                          {rc.outputBytes > 0 && <span>{formatBytesCompact(rc.outputBytes)}</span>}
+                          {rc.durationMs > 0 && <span>{formatReplayMs(rc.durationMs)}</span>}
+                          {rc.cacheHitPct !== null && <b>缓存 {rc.cacheHitPct}%</b>}
+                        </div>
+                      </div>
+
+                      {rc.tools.length > 0 ? (
+                        <div className="ns-round-tools-grid">
+                          {rc.tools.map((t) => (
+                            <button
+                              key={t.id}
+                              type="button"
+                              className={
+                                `ns-tool-card ns-cat-${t.category}` +
+                                (t.visible ? ' is-lit' : '') +
+                                (t.selected ? ' is-selected' : '') +
+                                (t.error ? ' is-error' : '')
+                              }
+                              disabled={!t.nodeId}
+                              onClick={() => t.nodeId && onSelect(t.nodeId)}
+                            >
+                              <div className="ns-tool-card-top">
+                                <span className="ns-tool-cat-badge">
+                                  <CategoryIcon category={t.category} />
+                                  {t.categoryLabel}
+                                </span>
+                                {t.durationMs > 0 && <small>{formatReplayMs(t.durationMs)}</small>}
+                              </div>
+                              <div className="ns-tool-card-main">
+                                <strong>{t.label}</strong>
+                                <span>
+                                  {t.countKnown ? `命中 ${t.count} 条` : '已执行'}
+                                  {t.outputBytes > 0 ? ` · ${formatBytesCompact(t.outputBytes)}` : ''}
+                                </span>
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="ns-round-synth-note">
+                          本轮未再发起工具查询，基于前序回流证据完成最终综合推理。
+                        </div>
+                      )}
+                    </article>
+                  ))}
+                </section>
+              )}
+
+              {/* Bottom Terminal Node: Final Answer */}
+              <div className="ns-final-row">
                 <div data-ns-anchor="final" className={'ns-final-pill' + (vm.finalAnswer.ready ? ' is-lit' : '')}>
                   <CheckCircle2 size={18} />
                   <div>
-                    <strong>最终答案 Final Answer</strong>
+                    <strong>最终答案</strong>
                     <span>{vm.finalAnswer.preview || vm.finalAnswer.status}</span>
                   </div>
                 </div>
               </div>
-
-              {/* Bottom Secondary Query Workbench */}
-              <section
-                data-ns-anchor="secondary"
-                className={'ns-secondary-box' + (vm.rn.hasRN ? stateClass(st.rounds) : ' ns-skipped')}
-                aria-label="二次查询"
-              >
-                <div className="ns-secondary-head">
-                  <div className="ns-secondary-title">
-                    <span className="ns-icon-tile ns-tile-amber">
-                      <Search size={14} />
-                    </span>
-                    <strong>二次查询</strong>
-                  </div>
-                  <div className="ns-secondary-budget">
-                    <span>RN 上限 6 轮 · 14 次工具调用 · 28 KB</span>
-                    {vm.rn.totalCalls > 0 && (
-                      <b>
-                        本轮 {vm.rn.roundCount} 轮 · {vm.rn.totalCalls} 次 ·{' '}
-                        {formatBytesCompact(vm.rn.totalOutputBytes)}
-                      </b>
-                    )}
-                  </div>
-                </div>
-
-                <div className="ns-secondary-grid">
-                  <div className={'ns-sec-tile' + (hasCat('vector') ? ' is-used' : '')}>
-                    <div className="ns-sec-label">
-                      <AudioWaveform size={14} />
-                      <strong>向量 / 档案检索</strong>
-                    </div>
-                    <p>AI 生成查询词，检索语义相近的记忆与来源</p>
-                    {renderToolChips(vm.rn.byCategory.vector)}
-                  </div>
-
-                  <div className={'ns-sec-tile' + (hasCat('structured') ? ' is-used' : '')}>
-                    <div className="ns-sec-label">
-                      <Tag size={14} />
-                      <strong>结构化 / 图谱检索</strong>
-                    </div>
-                    <p>AI 指定实体、图谱关系、目录与日程精准筛选</p>
-                    {renderToolChips(vm.rn.byCategory.structured)}
-                  </div>
-                </div>
-
-                <div className="ns-secondary-foot">
-                  <div className={'ns-sec-mini' + (hasCat('source') ? ' is-used' : '')}>
-                    <div className="ns-sec-label">
-                      <FileText size={13} />
-                      <span>通过指针查阅原文 / 日记</span>
-                    </div>
-                    {renderToolChips(vm.rn.byCategory.source)}
-                  </div>
-                  <div className={'ns-sec-mini' + (hasCat('web') ? ' is-used' : '')}>
-                    <div className="ns-sec-label">
-                      <Globe size={13} />
-                      <span>网络检索 / X / 邮件</span>
-                    </div>
-                    {renderToolChips(vm.rn.byCategory.web)}
-                  </div>
-                  <div className={'ns-sec-mini' + (hasCat('other') ? ' is-used' : '')}>
-                    <div className="ns-sec-label">
-                      <span>··· 其他查询方式</span>
-                    </div>
-                    {renderToolChips(vm.rn.byCategory.other)}
-                  </div>
-                </div>
-              </section>
             </div>
           </div>
 

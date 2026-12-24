@@ -59,6 +59,7 @@ export interface FlowToolChip {
   tool: string
   label: string
   category: SecondaryToolCategory
+  categoryLabel: string
   count: number
   countKnown: boolean
   durationMs: number
@@ -66,6 +67,19 @@ export interface FlowToolChip {
   error: boolean
   visible: boolean
   selected: boolean
+}
+
+export interface FlowRoundCard {
+  round: number
+  nodeId?: string
+  title: string
+  tools: FlowToolChip[]
+  usesInternalMemory: boolean
+  cacheHitPct: number | null
+  durationMs: number
+  outputBytes: number
+  state: FlowStepState
+  isSynthesisOnly: boolean
 }
 
 export interface NorthStarViewModel {
@@ -119,8 +133,7 @@ export interface NorthStarViewModel {
     activeRound: number
     totalCalls: number
     totalOutputBytes: number
-    tools: FlowToolChip[]
-    byCategory: Record<SecondaryToolCategory, FlowToolChip[]>
+    rounds: FlowRoundCard[]
   }
   finalAnswer: {
     ready: boolean
@@ -148,6 +161,14 @@ const TOOL_LABELS: Record<string, string> = {
   butler_check_context: '查上下文',
   consult_specialist: '专家会诊',
   web_search: '网络检索',
+}
+
+const CATEGORY_LABELS: Record<SecondaryToolCategory, string> = {
+  vector: '档案检索',
+  structured: '图谱 / 结构',
+  source: '原文 / 日记',
+  web: '网络 / 外部',
+  other: '专项工具',
 }
 
 function classifyTool(tool: string): SecondaryToolCategory {
@@ -224,7 +245,6 @@ function buildMiniGraph(
     })
   }
 
-  // Fallback to context events if edges were folded.
   if (pairs.length === 0) {
     const byMemId = new Map<string, ReplayNode>()
     for (const n of bundle.nodes) {
@@ -249,14 +269,9 @@ function buildMiniGraph(
     }
   }
 
-  // If no hops occurred, show up to 5 top vector/recall seed nodes cleanly inside the Core card.
-  const seedList =
-    seedIds.size > 0
-      ? [...seedIds].slice(0, 5)
-      : seeds.slice(0, 5).map((s) => s.id)
+  const seedList = seedIds.size > 0 ? [...seedIds].slice(0, 5) : seeds.slice(0, 5).map((s) => s.id)
   const hopList = [...hopIds].filter((id) => !seedIds.has(id)).slice(0, 6)
 
-  // Organic left-to-right staggered mesh so the mini-graph never collapses into two isolated vertical sticks.
   const coords = new Map<string, MiniGraphNode>()
   const W = 340
   const ordered = [
@@ -341,7 +356,6 @@ export function deriveNorthStarView(
     }
   })
 
-  // Sort vector matches first, then hop matches, preserving recall order within each group.
   const orderedChips = [...chips].sort((a, b) => {
     const pa = a.isVector ? 0 : a.isHop ? 1 : 2
     const pb = b.isVector ? 0 : b.isHop ? 1 : 2
@@ -360,7 +374,6 @@ export function deriveNorthStarView(
   const opened = jevChips.filter((c) => c.verdict === 'open').length
   const dropped = jevChips.filter((c) => c.verdict === 'dropped').length
 
-  // Prefix assembly bytes (Prompt L1 / Directory+Handover BP2 / Context L3)
   let promptBytes = 0
   let directoryBytes = 0
   let contextBytes = 0
@@ -386,46 +399,91 @@ export function deriveNorthStarView(
           ? 'tail'
           : 'none'
 
-  // RN rounds & tools
+  // Build dynamic per-round cards
   const roundNodes = bundle.nodes.filter((n) => n.kind === 'round')
   const toolNodes = bundle.nodes.filter((n) => n.kind === 'tool' || n.attrs?.fromTool === 1)
-  const flowTools: FlowToolChip[] = []
+  const selectedNode = selectedId ? (bundle.nodes.find((n) => n.id === selectedId) ?? null) : null
+  const activeRoundRaw = activeRoundAt(bundle, frame.cursorMs, selectedNode)
+
+  const dynamicRounds: FlowRoundCard[] = []
+  let totalCalls = 0
+  let totalOutputBytes = 0
+
+  const roundStateFor = (roundNum: number, hasVisibleTool: boolean): FlowStepState => {
+    if (stageState.rounds === 'idle') return 'idle'
+    if (activeRoundRaw != null) {
+      if (roundNum < activeRoundRaw) return 'done'
+      if (roundNum === activeRoundRaw) return 'active'
+      return 'idle'
+    }
+    return hasVisibleTool ? 'active' : 'done'
+  }
 
   if (bundle.rounds?.length) {
-    let idx = 0
+    let toolCursor = 0
     for (const r of bundle.rounds) {
-      r.tools.forEach((t: ReplayRoundToolInfo, ti: number) => {
-        const matchedNode = toolNodes[idx]
-        idx++
+      const chipsInRound: FlowToolChip[] = r.tools.map((t: ReplayRoundToolInfo, ti: number) => {
+        const matchedNode = toolNodes[toolCursor]
+        toolCursor++
         const cat = classifyTool(t.tool)
-        const id = matchedNode?.id ?? `r${r.round}-t${ti}-${t.tool}`
-        flowTools.push({
-          id,
+        const visible = matchedNode ? frame.visibleNodes.has(matchedNode.id) : stageState.rounds !== 'idle'
+        return {
+          id: matchedNode?.id ?? `r${r.round}-t${ti}-${t.tool}`,
           nodeId: matchedNode?.id,
           round: r.round,
           tool: t.tool,
           label: TOOL_LABELS[t.tool] ?? t.tool,
           category: cat,
+          categoryLabel: CATEGORY_LABELS[cat],
           count: t.count,
           countKnown: t.countKnown ?? true,
           durationMs: t.durationMs,
           outputBytes: t.outputBytes,
           error: t.error,
-          visible: matchedNode ? frame.visibleNodes.has(matchedNode.id) : stageState.rounds !== 'idle',
+          visible,
           selected: matchedNode ? selectedId === matchedNode.id : false,
-        })
+        }
       })
+      totalCalls += chipsInRound.length
+      const roundOutBytes = chipsInRound.reduce((s, c) => s + c.outputBytes, 0)
+      totalOutputBytes += roundOutBytes
+      const hasTools = chipsInRound.length > 0
+      const isFinalSynthesis = !hasTools && r.round > 1
+      // Show every round that executed tools OR any round > 1 (multi-round synthesis)
+      if (hasTools || isFinalSynthesis) {
+        const rCache =
+          r.inputTokens > 0 ? Math.round((r.cachedInputTokens / r.inputTokens) * 100) : null
+        const matchedRoundNode = roundNodes.find((rn) => Number(rn.attrs?.round ?? 0) === r.round)
+        dynamicRounds.push({
+          round: r.round,
+          nodeId: matchedRoundNode?.id,
+          title: isFinalSynthesis ? `第 ${r.round} 轮 · 综合收束` : `第 ${r.round} 轮查证`,
+          tools: chipsInRound,
+          usesInternalMemory: chipsInRound.some(
+            (c) => c.category === 'vector' || c.category === 'structured' || c.category === 'source',
+          ),
+          cacheHitPct: rCache,
+          durationMs: r.durationMs,
+          outputBytes: roundOutBytes,
+          state: roundStateFor(r.round, chipsInRound.some((c) => c.visible)),
+          isSynthesisOnly: isFinalSynthesis,
+        })
+      }
     }
-  } else {
-    toolNodes.forEach((n, idx) => {
+  } else if (toolNodes.length > 0) {
+    const grouped = new Map<number, FlowToolChip[]>()
+    for (const n of toolNodes) {
+      const rNum = Number(n.attrs?.round ?? 1) || 1
       const rawTool = String(n.attrs?.tool ?? n.label)
-      flowTools.push({
+      const cat = classifyTool(rawTool)
+      const chip: FlowToolChip = {
         id: n.id,
         nodeId: n.id,
-        round: Number(n.attrs?.round ?? 1) || 1,
+        round: rNum,
         tool: rawTool,
         label: TOOL_LABELS[rawTool] ?? canvasLabel(n),
-        category: classifyTool(rawTool),
+        category: cat,
+        categoryLabel: CATEGORY_LABELS[cat],
         count: Number(n.attrs?.hits ?? 0) || 0,
         countKnown: n.attrs?.hits !== undefined,
         durationMs: Number(n.attrs?.durationMs ?? 0) || 0,
@@ -433,36 +491,55 @@ export function deriveNorthStarView(
         error: Boolean(n.attrs?.error),
         visible: frame.visibleNodes.has(n.id),
         selected: selectedId === n.id,
+      }
+      totalCalls++
+      totalOutputBytes += chip.outputBytes
+      const list = grouped.get(rNum) ?? []
+      list.push(chip)
+      grouped.set(rNum, list)
+    }
+    for (const rNum of [...grouped.keys()].sort((a, b) => a - b)) {
+      const list = grouped.get(rNum) ?? []
+      dynamicRounds.push({
+        round: rNum,
+        title: `第 ${rNum} 轮查证`,
+        tools: list,
+        usesInternalMemory: list.some(
+          (c) => c.category === 'vector' || c.category === 'structured' || c.category === 'source',
+        ),
+        cacheHitPct: null,
+        durationMs: list.reduce((s, c) => s + c.durationMs, 0),
+        outputBytes: list.reduce((s, c) => s + c.outputBytes, 0),
+        state: roundStateFor(rNum, list.some((c) => c.visible)),
+        isSynthesisOnly: false,
       })
-      void idx
-    })
+    }
   }
 
-  const byCategory: Record<SecondaryToolCategory, FlowToolChip[]> = {
-    vector: [],
-    structured: [],
-    source: [],
-    web: [],
-    other: [],
-  }
-  for (const t of flowTools) byCategory[t.category].push(t)
-
-  const roundCount = bundle.rounds?.length
-    ? bundle.rounds.length
-    : Math.max(roundNodes.length, flowTools.length > 0 ? 2 : 1)
-  const hasRN = roundCount > 1 || flowTools.length > 0
-  const selectedNode = selectedId ? (bundle.nodes.find((n) => n.id === selectedId) ?? null) : null
-  const activeRound = activeRoundAt(bundle, frame.cursorMs, selectedNode) ?? (hasRN && stageState.rounds !== 'idle' ? roundCount : 1)
-  const totalOutputBytes = flowTools.reduce((sum, t) => sum + t.outputBytes, 0)
+  const roundCount = bundle.rounds?.length ? bundle.rounds.length : Math.max(dynamicRounds.length, 1)
+  const hasRN = dynamicRounds.length > 0
+  const activeRound = activeRoundRaw ?? (hasRN && stageState.rounds !== 'idle' ? roundCount : 1)
   const deliveredCount = allMemories.filter((n) => delivered(bundle, frame, n)).length
-  const totalBlocked = bundle.privacyBlocks.reduce((sum, b) => sum + Math.max(1, Number(b.label.match(/\d+/)?.[0] ?? 1)), 0)
+  const totalBlocked = bundle.privacyBlocks.reduce(
+    (sum, b) => sum + Math.max(1, Number(b.label.match(/\d+/)?.[0] ?? 1)),
+    0,
+  )
 
-  const finalReady = frame.stage === 'rounds' || (!hasRN && frame.stage === 'assemble')
+  const lastRound = dynamicRounds.at(-1)
+  const finalReady = hasRN
+    ? stageState.rounds !== 'idle' && (lastRound ? lastRound.state !== 'idle' : true)
+    : stageState.assemble !== 'idle' || stageState.rounds !== 'idle'
   const cleanAnswer = (answer ?? '').replace(/\s+/g, ' ').trim()
-
   const rawStatus = bundle.summary.status || 'returned'
   const statusLabel =
-    rawStatus === 'returned' ? '已完成回答' : rawStatus === 'failed' ? '调用失败' : rawStatus === 'unknown' ? '状态未知' : rawStatus
+    rawStatus === 'returned'
+      ? '已完成回答'
+      : rawStatus === 'failed'
+        ? '调用失败'
+        : rawStatus === 'unknown'
+          ? '状态未知'
+          : rawStatus
+
   return {
     question: bundle.query.text || bundle.summary.title,
     redacted: Boolean(bundle.query.redacted),
@@ -507,10 +584,9 @@ export function deriveNorthStarView(
       hasRN,
       roundCount,
       activeRound,
-      totalCalls: flowTools.length,
+      totalCalls,
       totalOutputBytes,
-      tools: flowTools,
-      byCategory,
+      rounds: dynamicRounds,
     },
     finalAnswer: {
       ready: finalReady,

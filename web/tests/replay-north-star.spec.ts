@@ -28,13 +28,12 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
 
   const flow = stage.getByRole('region', { name: '记忆检索与多轮推理北极星视图' })
   await expect(flow).toBeVisible()
-  await expect(flow.getByText('混合检索（向量 + 全文）')).toBeVisible()
-  await expect(flow.getByText('联想 Core')).toBeVisible()
-  await expect(flow.getByText('仅限首轮')).toBeVisible()
-  await expect(flow.getByText('首轮推理 Inference')).toBeVisible()
-  await expect(flow.getByText('第 N 轮推理')).toBeVisible()
-  await expect(flow.getByText('二次查询')).toBeVisible()
-  await expect(flow.getByText('最终答案 Final Answer')).toBeVisible()
+  await expect(flow.getByText('混合检索')).toBeVisible()
+  await expect(flow.getByText('图谱联想')).toBeVisible()
+  await expect(flow.getByText('JEV 筛选')).toBeVisible()
+  await expect(flow.getByText('首轮推理')).toBeVisible()
+  await expect(flow.getByText('最终答案')).toBeVisible()
+  expect(await flow.locator('.ns-round-card').count()).toBeGreaterThanOrEqual(1)
   expect(await flow.locator('.ns-wire path').count()).toBeGreaterThanOrEqual(10)
 
   // Clicking a retrieval chip opens ReplayInspector

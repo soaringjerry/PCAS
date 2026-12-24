@@ -30,6 +30,7 @@ func (a indexStore) ActiveEmbedding(ctx context.Context, owner memory.ID) (strin
 // Multiple legacy models for one revision require a single shadow vector.
 const shadowEligible = `SELECT r.id,r.version,r.kind FROM owner_memory_records r
  WHERE r.owner_id=$1 AND r.state='active'
+ AND NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=r.owner_id AND v.id=r.id)
  AND EXISTS(SELECT FROM embeddings e WHERE (e.owner_id,e.record_id,e.record_version)=(r.owner_id,r.id,r.version))
  AND (r.kind!='chunk' OR EXISTS(SELECT FROM chunks c JOIN owner_memory_records src
  ON (src.owner_id,src.id,src.version)=(c.owner_id,c.source_id,c.source_version)

@@ -316,7 +316,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		request.Routing = &RoutingDecision{RoleKey: "reader:jev", ProviderID: provider.ID}
 		return provider, nil
 	}
-	if request.Stage == "reader:jev" && request.Instructions.Name() == "jev-sieve" {
+	if !request.RequireLocal && request.Stage == "reader:jev" && request.Instructions.Name() == "jev-sieve" {
 		if registry, ok := g.providers.(decisionProviders); ok {
 			if p, active := registry.DecisionProvider(); active && !p.Disabled {
 				request.Routing = &RoutingDecision{RoleKey: request.Stage, ProviderID: p.ID, AutoRouted: true}

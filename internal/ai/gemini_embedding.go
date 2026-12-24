@@ -76,6 +76,27 @@ func (v geminiVector) result(p Provider) (memory.Embedding, error) {
 	return memory.Embedding{Model: p.ID + ":" + p.Model, Values: values}, nil
 }
 
+// EstimateMultimodalTokens approximates Gemini's modality-aware token billing
+// without inflating binary image/audio/PDF byte counts by 1000x-5000x.
+func EstimateMultimodalTokens(in EmbeddingInput) int {
+	switch in.Modality {
+	case "text":
+		return max(1, utf8.RuneCountInString(in.Text))
+	case "image":
+		return 258
+	case "audio":
+		// Approximate 16 KB/sec compressed audio at ~32 tokens/sec, bounded.
+		estSec := max(1, (len(in.Data)+15999)/16000)
+		return min(128000, estSec*32)
+	case "pdf":
+		// Approximate ~100 KB per page at ~258 tokens/page, bounded.
+		estPages := max(1, (len(in.Data)+99999)/100000)
+		return min(128000, estPages*258)
+	default:
+		return max(1, utf8.RuneCountInString(in.Text))
+	}
+}
+
 func (r *Registry) EmbedMultimodal(ctx context.Context, p Provider, in EmbeddingInput) (vector memory.Embedding, usage Result, err error) {
 	body, err := geminiRequest(p, in)
 	if err != nil {
@@ -89,7 +110,7 @@ func (r *Registry) EmbedMultimodal(ctx context.Context, p Provider, in Embedding
 	if err = r.call(ctx, p, "/"+body["model"].(string)+":embedContent", body, &out); err != nil {
 		return vector, usage, err
 	}
-	usage.InputTokens = utf8.RuneCountInString(in.Text) + len(in.Data)
+	usage.InputTokens = EstimateMultimodalTokens(in)
 	usage.InputEstimated = true
 	usage.Cost = float64(usage.InputTokens) * p.InputPerMillion / 1e6
 	usage.CostEstimated = usage.Cost > 0

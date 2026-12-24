@@ -135,7 +135,7 @@ func (s *Intake) ProcessAttachmentWith(ctx context.Context, j worker.Job, read a
 		if errors.As(err, &specific) {
 			return err
 		}
-		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, worker.ErrLeaseLost) {
+		if errors.Is(err, memory.ErrVaultCloudBlocked) || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, worker.ErrLeaseLost) {
 			return err
 		}
 		return &worker.JobError{Code: "file_parse_failed", Retry: true}

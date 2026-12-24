@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -76,12 +77,27 @@ func (s Indexer) Process(ctx context.Context, job worker.Job) error {
 	vectors, err := s.Calls.CallEmbedding(ctx, modelcall.DirectRequest{OwnerID: job.OwnerID, ExecutionID: memory.NewID(), RootExecutionID: job.ID, CausationID: job.ID, Function: "embedding", Stage: job.Stage, Provider: provider, Refs: refs, Estimate: cost, Job: &job}, texts)
 	var failure *modelcall.Failure
 	var persistence *modelcall.PersistenceError
+	var rateLimited *modelcall.RateLimitError
 	switch {
 	case err == nil:
 	case errors.As(err, &persistence):
 		return err
+	case errors.Is(err, ai.ErrInteractiveBusy):
+		return &worker.JobError{Code: ai.ErrInteractiveBusy.Error(), Until: time.Now().Add(10 * time.Second), NoAttempt: true}
+	case errors.As(err, &rateLimited):
+		until := rateLimited.Until
+		if until.IsZero() {
+			until = time.Now().Add(time.Minute)
+		}
+		return &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
 	case errors.Is(err, modelcall.ErrNotAvailable), errors.Is(err, ai.ErrUnsupportedCapability), errors.As(err, &failure) && failure.Code == modelcall.ErrNotAvailable.Error():
 		return errors.Join(memory.ErrUnavailable, &worker.JobError{Code: "provider_unavailable", Retry: true})
+	case errors.As(err, &failure) && failure.Code == modelcall.ErrRateLimited.Error():
+		until := failure.RetryUntil
+		if until.IsZero() {
+			until = time.Now().Add(time.Minute)
+		}
+		return &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
 	case errors.As(err, &failure):
 		return &worker.JobError{Code: "model_call_failed", Retry: cost == 0}
 	default:

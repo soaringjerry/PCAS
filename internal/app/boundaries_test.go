@@ -120,18 +120,16 @@ func nonTestGoFiles(t *testing.T, dir string) []string {
 	return files
 }
 
-// gatewayCalls are the methods of the gateway that submit a model call.
-var gatewayCalls = map[string]bool{
-	"CallMultimodal": true, "CallEmbeddingBatchSubmit": true, "CallEmbeddingBatchPoll": true,
-	"Call": true, "CallEmbedding": true, "CallVision": true, "CallTranscription": true, "CallWebSearch": true,
-	"ProbeProvider": true, "ProbeDecision": true, "ProbeTranscription": true, "ProbeWebSearch": true,
-}
-
 // A storage package keeps the records of model calls. It must not make a
 // model call: the domain package that owns a flow builds the request and
 // calls the gateway, and internal/app builds the gateway.
 func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
+	allowedAIStorageFiles := map[string]bool{
+		"callstore":                       true,
+		"intakestore/embedding_shadow.go": true,
+	}
 	for _, dir := range discoverStoragePackages(t) {
+		pkgName := filepath.Base(dir)
 		for _, file := range nonTestGoFiles(t, dir) {
 			source, err := os.ReadFile(file)
 			if err != nil {
@@ -141,6 +139,15 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 			parsed, err := parser.ParseFile(set, file, source, 0)
 			if err != nil {
 				t.Fatal(err)
+			}
+			rel, _ := filepath.Rel("../postgres", file)
+			rel = filepath.ToSlash(rel)
+			for _, imp := range parsed.Imports {
+				impPath, _ := strconv.Unquote(imp.Path.Value)
+				if (impPath == "github.com/soaringjerry/PCAS/internal/ai" || strings.HasPrefix(impPath, "github.com/soaringjerry/PCAS/internal/ai/")) &&
+					!allowedAIStorageFiles[pkgName] && !allowedAIStorageFiles[rel] {
+					t.Errorf("%s: storage imports %s outside declared pure-data/callstore owners", file, impPath)
+				}
 			}
 			ast.Inspect(parsed, func(node ast.Node) bool {
 				selector, ok := node.(*ast.SelectorExpr)
@@ -152,6 +159,9 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "modelcall" && (selector.Sel.Name == "Gateway" || selector.Sel.Name == "New") {
 					t.Errorf("%s: storage refers to modelcall.%s", set.Position(selector.Pos()), selector.Sel.Name)
 				}
+				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "ai" && selector.Sel.Name == "Registry" && pkgName != "callstore" {
+					t.Errorf("%s: storage refers to ai.Registry outside callstore", set.Position(selector.Pos()))
+				}
 				return true
 			})
 			ast.Inspect(parsed, func(node ast.Node) bool {
@@ -159,8 +169,15 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if selector, ok := call.Fun.(*ast.SelectorExpr); ok && gatewayCalls[selector.Sel.Name] {
-					t.Errorf("%s: storage calls %s, a method that submits a model call", set.Position(call.Pos()), selector.Sel.Name)
+				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
+					name := selector.Sel.Name
+					isMemoryProbeFrom := false
+					if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "memory" && name == "ProbeFrom" {
+						isMemoryProbeFrom = true
+					}
+					if !isMemoryProbeFrom && (name == "Call" || strings.HasPrefix(name, "Call") && (strings.Contains(name, "Embedding") || strings.Contains(name, "Vision") || strings.Contains(name, "Transcription") || strings.Contains(name, "WebSearch") || strings.Contains(name, "Multimodal") || strings.Contains(name, "Decision")) || strings.HasPrefix(name, "Probe")) {
+						t.Errorf("%s: storage calls %s, a method that submits a model call", set.Position(call.Pos()), name)
+					}
 				}
 				return true
 			})

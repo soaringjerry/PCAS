@@ -137,22 +137,22 @@ CREATE TABLE IF NOT EXISTS mcp_keys (
 		t.Fatalf("reconcile check schema failed: %v", err)
 	}
 
-	for _, droppedTable := range []string{"embeddings_half", "owner_embedding_state", "embedding_backfill_batches", "mcp_keys"} {
+	for _, activeTable := range []string{"embeddings_half", "owner_embedding_state", "embedding_backfill_batches", "mcp_keys"} {
 		var count int
-		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=$1", droppedTable).Scan(&count); err != nil || count != 0 {
-			t.Errorf("expected table %s removed, got count=%d err=%v", droppedTable, count, err)
+		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.tables WHERE table_schema=current_schema() AND table_name=$1", activeTable).Scan(&count); err != nil || count != 1 {
+			t.Errorf("expected table %s reconciled to active Wave 3 v2 schema, got count=%d err=%v", activeTable, count, err)
 		}
 	}
-	for _, droppedView := range []string{"owner_vault_refs", "owner_privacy_links"} {
+	for _, activeView := range []string{"owner_vault_refs", "owner_privacy_links"} {
 		var count int
-		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.views WHERE table_schema=current_schema() AND table_name=$1", droppedView).Scan(&count); err != nil || count != 0 {
-			t.Errorf("expected view %s removed, got count=%d err=%v", droppedView, count, err)
+		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.views WHERE table_schema=current_schema() AND table_name=$1", activeView).Scan(&count); err != nil || count != 1 {
+			t.Errorf("expected view %s reconciled to active Wave 3 v2 schema, got count=%d err=%v", activeView, count, err)
 		}
 	}
-	for _, droppedCol := range []string{"sensitivity_score", "privacy_drawer", "privacy_manual"} {
+	for _, activeCol := range []string{"sensitivity_score", "privacy_drawer", "privacy_manual"} {
 		var count int
-		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='memory_records' AND column_name=$1", droppedCol).Scan(&count); err != nil || count != 0 {
-			t.Errorf("expected memory_records.%s removed, got count=%d err=%v", droppedCol, count, err)
+		if err := dirty.Pool.QueryRow(ctx, "SELECT count(*) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='memory_records' AND column_name=$1", activeCol).Scan(&count); err != nil || count != 1 {
+			t.Errorf("expected memory_records.%s reconciled to active Wave 3 v2 schema, got count=%d err=%v", activeCol, count, err)
 		}
 	}
 	var orphanMigrations int
@@ -160,7 +160,7 @@ CREATE TABLE IF NOT EXISTS mcp_keys (
 		t.Errorf("expected rolled-back migration rows removed, got %d err=%v", orphanMigrations, err)
 	}
 
-	// Verify fresh and reconciled schemas have identical migration sets and memory_records/owner_sources columns.
+	// Verify fresh and reconciled schemas have identical migration sets and table/view columns.
 	compareCols := func(rel string) {
 		query := "SELECT string_agg(column_name || ':' || data_type, ',' ORDER BY ordinal_position) FROM information_schema.columns WHERE table_schema=current_schema() AND table_name=$1"
 		var a, b string
@@ -177,4 +177,6 @@ CREATE TABLE IF NOT EXISTS mcp_keys (
 	compareCols("memory_records")
 	compareCols("owner_memory_records")
 	compareCols("owner_sources")
+	compareCols("embeddings_half")
+	compareCols("mcp_keys")
 }

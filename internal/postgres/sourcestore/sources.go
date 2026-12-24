@@ -12,6 +12,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
+	"github.com/soaringjerry/PCAS/internal/workspace/memorypolicy"
 	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
@@ -57,13 +59,25 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		var id string
 		var version int
 		var state string
+		newSource := false
 		err := tx.QueryRow(ctx, `SELECT s.id::text,r.version,r.state FROM sources s
 			JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
 			WHERE s.owner_id=$1 AND s.connector=$2 AND s.external_id=$3 FOR UPDATE OF r`,
 			string(scope.OwnerID), in.Connector, in.ExternalID).Scan(&id, &version, &state)
 		if errors.Is(err, pgx.ErrNoRows) {
+			newSource = true
 			id = string(memory.NewID())
-			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version,memory_origin) VALUES($1,$2,'source',1,$3)", string(scope.OwnerID), id, selfmemory.SourceOrigin(in.Connector)); err != nil {
+			pol, _, err := memoryread.ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
+			if err != nil {
+				return err
+			}
+			score, drawer, _ := memorypolicy.ScoreSensitivity(memorypolicy.SensitivityInput{
+				Text:       in.Title + "\n" + in.Text,
+				Connector:  in.Connector,
+				Kind:       "source",
+				Thresholds: pol.Sensitivity.DrawerThresholds,
+			})
+			if _, err := tx.Exec(ctx, "INSERT INTO memory_records(owner_id,id,kind,version,memory_origin,sensitivity_score,privacy_drawer) VALUES($1,$2,'source',1,$3,$4,$5)", string(scope.OwnerID), id, selfmemory.SourceOrigin(in.Connector), score, drawer); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, "INSERT INTO sources(owner_id,id,connector,external_id) VALUES($1,$2,$3,$4)", string(scope.OwnerID), id, in.Connector, in.ExternalID); err != nil {
@@ -74,18 +88,20 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		} else if state != "active" {
 			return memory.ErrBlocked
 		}
-		var priorHash []byte
-		var priorVersion int
-		err = tx.QueryRow(ctx, "SELECT version,content_hash FROM source_versions WHERE owner_id=$1 AND source_id=$2 AND external_version=$3", string(scope.OwnerID), id, in.ExternalVersion).Scan(&priorVersion, &priorHash)
-		if err == nil {
-			if !bytes.Equal(priorHash, hash[:]) {
-				return memory.ErrConflict
+		if !newSource {
+			var priorHash []byte
+			var priorVersion int
+			err = tx.QueryRow(ctx, "SELECT version,content_hash FROM source_versions WHERE owner_id=$1 AND source_id=$2 AND external_version=$3", string(scope.OwnerID), id, in.ExternalVersion).Scan(&priorVersion, &priorHash)
+			if err == nil {
+				if !bytes.Equal(priorHash, hash[:]) {
+					return memory.ErrConflict
+				}
+				result = memory.IngestResult{Ref: memory.Ref{ID: memory.ID(id), Version: priorVersion, Kind: memory.SourceKind}, Duplicate: true}
+				return nil
 			}
-			result = memory.IngestResult{Ref: memory.Ref{ID: memory.ID(id), Version: priorVersion, Kind: memory.SourceKind}, Duplicate: true}
-			return nil
-		}
-		if !errors.Is(err, pgx.ErrNoRows) {
-			return err
+			if !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
 		}
 		version++
 		actor := "user"
@@ -99,11 +115,13 @@ func (s *Sources) IngestTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 			VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, string(scope.OwnerID), id, version, in.ExternalVersion, hash[:], in.Title, in.Text, in.MediaType); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, "UPDATE owner_memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id, version); err != nil {
-			return err
-		}
-		if err := ScoreRecordsTx(ctx, tx, scope.OwnerID, []string{id}); err != nil {
-			return err
+		if !newSource {
+			if _, err := tx.Exec(ctx, "UPDATE owner_memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), id, version); err != nil {
+				return err
+			}
+			if err := ScoreRecordsTx(ctx, tx, scope.OwnerID, []string{id}); err != nil {
+				return err
+			}
 		}
 		if version > 1 {
 			if err := InvalidateTx(ctx, tx, scope, id); err != nil {

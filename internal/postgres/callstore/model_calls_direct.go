@@ -68,7 +68,10 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		if ai.IsRateLimited(callErr) {
 			code = modelcall.ErrRateLimited.Error()
 		} else if modelcall.OutcomeUnknown(callErr) {
-			outcome, code, accounting = "unknown", modelcall.ErrOutcomeUnknown.Error(), "held"
+			outcome, code = "unknown", modelcall.ErrOutcomeUnknown.Error()
+			if usage.Cost == 0 && r.Estimate > 0 {
+				accounting = "held"
+			}
 		}
 	}
 	return pgx.BeginFunc(persist, a.Store.Pool, func(tx pgx.Tx) error {
@@ -100,8 +103,8 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 				}
 			}
 			settledCost := usage.Cost
-			if outcome == "unknown" {
-				settledCost = max(settledCost, r.Estimate)
+			if outcome == "unknown" && settledCost == 0 && r.Estimate > 0 {
+				settledCost = r.Estimate
 			}
 			if _, err := tx.Exec(persist, "UPDATE background_usage SET reserved_cost=$3 WHERE owner_id=$1 AND id=$2", string(r.OwnerID), call.Reservation, settledCost); err != nil {
 				return err

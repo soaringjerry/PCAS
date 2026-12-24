@@ -32,6 +32,7 @@ type CellProps = {
   track?: string
   inputLayer?: string
   delivery?: string
+  related?: boolean
   evidence?: boolean
   extra?: string
   route?: RetrievalRoute
@@ -67,6 +68,7 @@ export function Cell({
   context,
   track,
   inputLayer,
+  related,
   evidence,
   extra,
   route,
@@ -79,10 +81,22 @@ export function Cell({
   mapMatch,
 }: CellProps) {
   const emphasis = Math.min(1.55, Math.sqrt(labelScale))
-  const size = r * (small ? 0.79 : 1) * emphasis
+  const background =
+    labelScale > 1 &&
+    kind === 'memory' &&
+    !related &&
+    !peek &&
+    !match &&
+    !evidence &&
+    !verdict &&
+    delivery !== 'sent' &&
+    route === 'reference'
+  const size = (background ? r * (track === 'context_dependency' ? 0.48 : 0.76) : r) * (small ? 0.79 : 1) * emphasis
   const hub = kind === 'hub',
     agent = kind === 'agent'
-  const radius = agent ? (small ? 10 : 11) * emphasis : size * (muted ? 0.58 : 0.71)
+  const radius = agent
+    ? (small ? 10 : 11) * (labelScale > 1 ? Math.min(labelScale, 2.7) : 1)
+    : size * (muted ? 0.58 : 0.71)
   const reading = kind === 'memory'
   const width = reading
     ? labelScale > 1
@@ -156,6 +170,8 @@ export function Cell({
       data-context-reason={context?.reason}
       data-input-layer={inputLayer}
       data-owner-private={node?.ownerVisible || undefined}
+      data-background={background || undefined}
+      data-related={related || undefined}
       data-source-hit={evidence || undefined}
       data-found={match}
       data-match={kind === 'memory' ? (mapMatch ?? 'call') : undefined}
@@ -234,7 +250,7 @@ export function Cell({
                 strokeWidth={3}
                 paintOrder="stroke fill"
               />
-              <text className="sn-number" y={4}>
+              <text className="sn-number" transform={'scale(' + radius / 11 + ')'} y={4}>
                 {mark}
               </text>
             </>

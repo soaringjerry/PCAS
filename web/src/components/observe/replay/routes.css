@@ -267,7 +267,13 @@
   :is(.sn-axon, .sn-cell):not(.input, .hub, [data-route='vector'], [data-route='assemble'][data-via='vector']),
 .rp-canvas[data-lens='hop']
   .sn-field
-  :is(.sn-axon, .sn-cell):not(.hub, [data-route='hop'], [data-route='assemble'][data-via='hop']),
+  :is(.sn-axon, .sn-cell):not(
+    .hub,
+    [data-related],
+    [data-route='relation'][data-track='plan_entity'],
+    [data-route='hop'],
+    [data-route='assemble'][data-via='hop']
+  ),
 .rp-canvas[data-lens='agent']
   .sn-field
   :is(.sn-axon, .sn-cell):not(
@@ -280,8 +286,16 @@
   ),
 .rp-canvas[data-lens='jev']
   .sn-field
-  :is(.sn-axon, .sn-cell):not([data-verdict], .hub, [data-route='assemble'], [data-delivery='sent']) {
+  :is(.sn-axon, .sn-cell):not(
+    [data-verdict],
+    .hub,
+    [data-route='assemble'][data-track='jev'],
+    [data-track='jev_open']
+  ) {
   opacity: 0.16;
+}
+.rp-canvas[data-lens] .sn-field .sn-axon[data-route='assemble'] {
+  opacity: 1;
 }
 .rp-canvas[data-lens] .sn-field .sn-cell:hover {
   opacity: 1;
@@ -532,4 +546,67 @@
   .sn-wire {
   vector-effect: non-scaling-stroke;
   stroke-width: 1.65px;
+}
+
+.sn-key [data-directory='true'] i {
+  background: transparent;
+  border: 1.7px solid var(--sn-plan);
+  transform: none;
+}
+.sn-field [data-route='relation'] {
+  --route: var(--sn-plan);
+}
+.sn-field [data-route='relation'][data-track='jev_open'] {
+  --route: var(--sn-jev);
+}
+.sn-field [data-route='relation'][data-track='agent_probe'] {
+  --route: var(--sn-agent);
+}
+.sn-field [data-route='relation'][data-track='retrieval'] {
+  --route: var(--sn-retrieval);
+}
+.sn-field .sn-axon[data-route='relation'] .sn-wire {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.35px;
+  stroke-dasharray: 4 4;
+  opacity: 0.75;
+}
+.rp-canvas[data-lens='hop'] .sn-field .sn-axon[data-route='relation'][data-track='plan_entity'] .sn-wire,
+.sn-field[data-focused='true'] .sn-axon[data-route='relation'] .sn-wire {
+  stroke-width: 2px;
+  opacity: 1;
+}
+.sn-field[data-overview='true'] .sn-cell.memory[data-background]:not(:hover) .sn-orb {
+  opacity: 0.56;
+}
+.sn-field[data-overview='true'] .sn-cell.memory[data-background][data-track='context_dependency']:not(:hover) .sn-orb {
+  opacity: 0.34;
+}
+.sn-field[data-overview='true'] .sn-axon[data-trunk][data-route='assemble'] .sn-wire {
+  stroke-width: 2.2px;
+}
+.sn-field[data-overview='true'] .sn-cell.memory[data-verdict='dropped'] .sn-orb {
+  stroke: var(--sn-jev);
+  stroke-width: 1.5px;
+  vector-effect: non-scaling-stroke;
+}
+.sn-field[data-overview='true'] .sn-cell.memory[data-related] .sn-orb {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.3px;
+}
+.sn-field[data-overview='true'] .sn-cell.memory[data-related][data-track='plan_entity'] .sn-orb {
+  stroke: var(--sn-plan);
+}
+.sn-field[data-overview='true'] .sn-axon[data-route='append'] .sn-wire {
+  stroke-width: 2.25px;
+}
+.sn-field[data-overview='true'] .sn-axon[data-route='relation'] .sn-wire {
+  opacity: 0.58;
+  stroke-dasharray: 3 3.5;
+}
+.sn-field[data-overview='true'] .agent .sn-title {
+  font-size: 14px;
+}
+.sn-field[data-overview='true'] .agent .sn-decision text {
+  font-size: 12px;
 }

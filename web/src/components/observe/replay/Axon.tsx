@@ -14,6 +14,7 @@ export function Axon({
   fromId,
   toId,
   via,
+  arrowScale = 1,
   track,
   path,
   dim = false,
@@ -31,12 +32,13 @@ export function Axon({
   fromId?: string
   toId?: string
   via?: string
+  arrowScale?: number
   track?: string
   path?: ReturnType<typeof rail>
   dim?: boolean
   opacity?: number
   muted?: boolean
-  route: RetrievalRoute | 'assemble' | 'tool' | 'append' | 'terminal' | 'vault' | 'source'
+  route: RetrievalRoute | 'assemble' | 'tool' | 'append' | 'terminal' | 'vault' | 'source' | 'relation'
 }) {
   if (t < at) return null
   const u = playing ? clamp((t - at) / Math.max(1, span)) : 1
@@ -47,6 +49,7 @@ export function Axon({
     <g
       className={'sn-axon' + (muted ? ' faded' : dim ? ' quiet' : '')}
       data-route={route}
+      data-trunk={path?.trunk}
       data-from={fromId}
       data-to={toId}
       data-via={via}
@@ -57,7 +60,7 @@ export function Axon({
       stroke="currentColor"
       pointerEvents="none"
     >
-      {(route === 'assemble' || route === 'source' || dual) && !active && (
+      {(route === 'assemble' || route === 'source' || dual) && !path?.trunk && !active && (
         <path d={line} stroke="var(--bg)" strokeWidth={7.5} strokeLinecap="round" />
       )}
       {route === 'append' && (
@@ -91,12 +94,12 @@ export function Axon({
             fill="currentColor"
             strokeWidth={1}
             strokeLinejoin="round"
-            transform={arrow}
+            transform={arrow + ' scale(' + arrowScale + ')'}
           />
         ) : (
           <path
             d="M-3 -4 L1 0 L-3 4"
-            transform={arrow}
+            transform={arrow + ' scale(' + arrowScale + ')'}
             strokeWidth={2.25}
             strokeLinecap="round"
             strokeLinejoin="round"

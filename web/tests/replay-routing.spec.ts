@@ -1,9 +1,14 @@
+import type { ContextEvent } from '../src/components/observe/replay/contextEvents'
+import { recordedRelations } from '../src/components/observe/replay/recordedRelations'
+import { deriveFrame } from '../src/components/observe/replay/replayFrame'
+import { routePlanner, type Point } from '../src/components/observe/replay/routes'
+import { metroTree } from '../src/components/observe/replay/metro'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { completeReplay } from '../src/components/observe/replay/completeReplay'
 import { redactReplay } from '../src/components/observe/replay/exportReplay'
 import { storySteps } from '../src/components/observe/replay/story'
-import { parseReplayBundle } from '../src/components/observe/replay/types'
-import { roundReplay } from './support/observe-replay'
+import { parseReplayBundle, type ReplayMemoryDetail } from '../src/components/observe/replay/types'
+import { replayBundle, roundReplay } from './support/observe-replay'
 import { mockTrace, USAGE_ID } from './support/observe-trace'
 
 const paths = { plan: '定位实体', stable: '常驻上下文', proof: '权限凭据', budget: '超出候选上限', direct: '直接引用' }
@@ -440,4 +445,362 @@ test('blue vector and green hop describe discovery, only confirmed first inputs 
   await chapters.getByRole('button', { name: /^分流/ }).click()
   await expect(keepMark).toHaveCount(0)
   await expectNoInputs()
+})
+
+function memory(id: number, props: Partial<ReplayMemoryDetail> = {}): ReplayMemoryDetail {
+  return { id: 'memory-' + id, status: 'visible', source: 'reference', ...props }
+}
+
+function entry(seq: number, id: number, source: ContextEvent['source'], parent?: number): ContextEvent {
+  return { seq, memoryId: 'memory-' + id, source, action: 'admit', parentId: parent ? 'memory-' + parent : undefined }
+}
+
+function receipt(memoryDetails: ReplayMemoryDetail[], contextEvents: ContextEvent[]) {
+  return { ...replayBundle(), memoryDetails, contextEvents, jevDecisions: [] }
+}
+
+function project(raw: unknown, owner = true) {
+  return completeReplay(read(raw, owner))
+}
+
+test('additional graph parents use canvas IDs and omit the existing recorded hop and repeated arrivals', () => {
+  const b = project(
+    receipt(
+      [memory(1, { nodeId: 'e1' }), memory(2, { nodeId: 'e2' }), memory(3), memory(4)],
+      [
+        entry(1, 1, 'vector_seed'),
+        entry(2, 2, 'vector_seed'),
+        entry(3, 3, 'graph_hop', 1),
+        entry(4, 3, 'graph_hop', 2),
+        entry(5, 3, 'graph_hop', 2),
+        entry(6, 4, 'retrieval', 3),
+      ],
+    ),
+  )
+  expect(b.edges).toContainEqual(expect.objectContaining({ from: 'e1', to: 'memory-3', via: 'hop' }))
+  const original = JSON.stringify(b)
+  const links = recordedRelations(b)
+  expect(links).toMatchObject([
+    { from: 'e2', to: 'memory-3', seq: 4, source: 'graph_hop' },
+    { from: 'memory-3', to: 'memory-4', seq: 6, source: 'retrieval' },
+  ])
+  expect(new Set(links.map((l) => l.id)).size).toBe(2)
+  expect(JSON.stringify(b)).toBe(original)
+})
+
+test('directory evidence follows each contributing memory, even when its station is numbered later', () => {
+  const raw = receipt(
+    [memory(1, { source: 'plan', kind: 'entity' }), memory(2), memory(3), memory(4, { source: 'plan' })],
+    [
+      entry(1, 2, 'retrieval'),
+      entry(2, 3, 'vector_seed'),
+      entry(3, 1, 'plan_entity', 2),
+      entry(4, 1, 'plan_entity', 3),
+      entry(5, 4, 'plan_entity'),
+      entry(6, 1, 'plan_entity', 2),
+    ],
+  )
+  const b = project(raw)
+  const [first, second] = recordedRelations(b)
+  expect(recordedRelations(b)).toMatchObject([
+    { from: 'memory-2', to: 'memory-1', source: 'plan_entity', seq: 3 },
+    { from: 'memory-3', to: 'memory-1', source: 'plan_entity', seq: 4 },
+  ])
+  expect(first.atMs).toBeGreaterThan(b.nodes.find((n) => n.id === 'memory-1')!.atMs)
+  expect(first.atMs).toBeLessThan(second.atMs)
+  const at = (ms: number) => recordedRelations(b, deriveFrame(b, ms))
+  expect(at(first.atMs - 1)).toEqual([])
+  expect(at(first.atMs)).toEqual([first])
+  expect(at(second.atMs)).toEqual([first, second])
+  expect(at(first.atMs)).toEqual([first])
+  expect(recordedRelations(project(raw, false))).toEqual([first, second])
+})
+
+test('a verified source opens at its review step, even when both stations were already visible', () => {
+  const b = project(
+    receipt(
+      [memory(1), memory(2, { kind: 'source' })],
+      [
+        entry(1, 1, 'vector_seed'),
+        entry(2, 2, 'retrieval'),
+        { ...entry(3, 2, 'jev_open', 1), action: 'upgrade', role: 'reader' },
+        { ...entry(4, 1, 'jev_open', 1), action: 'upgrade', role: 'reader' },
+      ],
+    ),
+  )
+  const [link] = recordedRelations(b)
+  expect(link).toMatchObject({ from: 'memory-1', to: 'memory-2', source: 'jev_open', seq: 3 })
+  expect(link.atMs).toBeGreaterThanOrEqual(b.stages.find((s) => s.key === 'sieve')!.startMs)
+  const before = deriveFrame(b, link.atMs - 1)
+  expect(before.visibleNodes.has(link.from) && before.visibleNodes.has(link.to)).toBe(true)
+  expect(recordedRelations(b, before)).toEqual([])
+  const after = deriveFrame(b, link.atMs)
+  expect(recordedRelations(b, after)).toEqual([link])
+  after.visibleNodes.delete(link.to)
+  expect(recordedRelations(b, after)).toEqual([])
+})
+
+test('probe evidence adds only the missing parent, once the matching tool has run', () => {
+  const r = roundReplay()
+  const b = project({
+    ...r,
+    memoryDetails: [memory(1), memory(2), memory(3, { source: 'tool' })],
+    rounds: r.rounds.map((round) => ({
+      ...round,
+      tools: round.tools.map((tool) =>
+        round.round === 1
+          ? {
+              ...tool,
+              memoryIds: ['memory-1', 'memory-2', 'memory-3'],
+              memoryLinks: [{ via: 'hop', from: 'memory-1', to: 'memory-3' }],
+            }
+          : tool,
+      ),
+    })),
+    contextEvents: [
+      entry(1, 1, 'retrieval'),
+      entry(2, 2, 'retrieval'),
+      { ...entry(3, 3, 'agent_probe', 1), round: 1, toolIndex: 1 },
+      { ...entry(4, 3, 'agent_probe', 2), round: 1, toolIndex: 1 },
+      { ...entry(5, 2, 'agent_probe', 1), round: 5, toolIndex: 3 },
+    ],
+  })
+  const links = recordedRelations(b)
+  expect(links).toMatchObject([{ from: 'memory-2', to: 'memory-3', source: 'agent_probe', seq: 4 }])
+  const tool = b.nodes.find((n) => n.id === 'tool-1-1')!
+  expect(links[0].atMs).toBeGreaterThanOrEqual(tool.atMs)
+  expect(recordedRelations(b, deriveFrame(b, tool.atMs - 1))).toEqual([])
+})
+
+test('prior evictions and blocked paths do not authorize new links, retained copies remain valid', () => {
+  const b = project(
+    receipt(
+      [memory(1), memory(2), memory(3), memory(4), memory(5)],
+      [
+        entry(1, 1, 'retrieval'),
+        entry(2, 2, 'retrieval'),
+        entry(3, 3, 'retrieval', 1),
+        { ...entry(4, 1, undefined), action: 'evict', actor: 'jev_sieve', reason: 'outdated' },
+        { ...entry(5, 2, undefined), action: 'evict', actor: 'jev_sieve', reason: 'duplicate', retained: true },
+        { ...entry(6, 4, 'jev_open', 1), action: 'upgrade' },
+        { ...entry(7, 4, 'jev_open', 2), action: 'upgrade' },
+        { ...entry(8, 5, 'graph_hop', 2), action: 'block', reason: 'parent_denied' },
+        { ...entry(9, 5, 'graph_hop', 3), action: 'evict', reason: 'over_budget' },
+        entry(10, 1, 'context_dependency'),
+        entry(11, 1, 'plan_entity'),
+        { ...entry(12, 5, 'jev_open', 1), action: 'upgrade' },
+      ],
+    ),
+  )
+  expect(recordedRelations(b).map((l) => l.seq)).toEqual([3, 7])
+})
+
+test('no derived paths from self, vault, masked, missing or unverified memories', () => {
+  const raw = receipt(
+    [
+      memory(1, { drawer: 'private', detailKey: 'b'.repeat(32), preview: 'private' }),
+      memory(2, { drawer: 'vault', status: 'hidden' }),
+      memory(3, { drawer: 'system_self', status: 'unavailable' }),
+      memory(4),
+      memory(5, { status: 'unavailable' }),
+      memory(6, { drawer: 'private' }),
+      memory(7, { source: 'plan' }),
+    ],
+    [
+      { ...entry(1, 1, 'retrieval'), drawer: 'private', note: 'owner note' },
+      { ...entry(2, 2, undefined), action: 'block', drawer: 'vault', reason: 'vault_blocked' },
+      entry(3, 3, 'self_leaf'),
+      entry(4, 4, 'self_leaf'),
+      ...[1, 2, 3, 4, 5, 6, 7, 99].map((id) => entry(10 + id, 7, 'plan_entity', id)),
+      entry(110, 7, 'plan_entity'),
+      entry(111, 1, 'vector_seed', 7),
+      entry(112, 1, 'summary_anchor', 7),
+      entry(113, 1, undefined, 7),
+    ],
+  )
+  const authorized = recordedRelations(project(raw))
+  expect(authorized).toMatchObject([{ from: 'memory-1', to: 'memory-7', source: 'plan_entity', seq: 11 }])
+  expect(JSON.stringify(authorized)).not.toMatch(/private|owner note|bbbbbbbb/)
+  expect(recordedRelations(project(raw, false))).toEqual([])
+  expect(recordedRelations(project(replayBundle()))).toEqual([])
+})
+
+function assertMetro(points: Point[]) {
+  for (const [i, p] of points.entries()) {
+    if (!i) continue
+    const dx = Math.abs(points[i - 1].x - p.x),
+      dy = Math.abs(points[i - 1].y - p.y)
+    expect(Math.min(dx, dy, Math.abs(dx - dy))).toBeLessThan(0.001)
+    expect(dx + dy).toBeGreaterThan(0.001)
+  }
+}
+
+test('hundreds of background records cannot turn verified inputs into independent spokes', () => {
+  const hub = { x: 500, y: 320 }
+  const receipts = Array.from({ length: 24 }, (_, i) => ({
+    key: 'input-' + i,
+    tip: { x: hub.x + (i % 2 ? -1 : 1) * (120 + Math.floor(i / 2) * 30), y: hub.y + (i % 4 > 1 ? 1 : -1) * (65 + i) },
+  }))
+  const obstacles = [
+    hub,
+    ...receipts.map((r) => r.tip),
+    ...Array.from({ length: 275 }, (_, i) => ({ x: i * 3, y: 750 })),
+  ]
+  const paths = metroTree(hub, receipts, obstacles)
+  expect(paths.size).toBe(receipts.length)
+  const planner = routePlanner(obstacles)
+  for (const { key, tip } of receipts) {
+    const path = paths.get(key)!
+    expect(path[0]).toBe(hub)
+    expect(path.at(-1)).toBe(tip)
+    expect(path[1].y).toBe(hub.y)
+    expect(Math.abs(path[1].x - hub.x)).toBeGreaterThanOrEqual(30)
+    assertMetro(path)
+    for (const p of path.slice(1, -1)) expect(obstacles).not.toContain(p)
+    planner.add(tip, hub, key, 'assembly')
+  }
+  planner.finish()
+  expect(new Set([...planner.tracks.values()].map((t) => t.trunk)).size).toBe(2)
+  for (const { key, tip } of receipts) {
+    const track = planner.tracks.get(key)!
+    expect(track.line.startsWith('M' + tip.x + ',' + tip.y + ' ')).toBeTruthy()
+    expect(track.line.endsWith(' L500,320')).toBeTruthy()
+    expect(track.arrow).toBeTruthy()
+  }
+})
+
+test('dispatches and their returns share the same geometry without adding a tool-to-tool hop', () => {
+  const hub = { x: 500, y: 540 }
+  const tools = [
+    { x: 120, y: 180 },
+    { x: 280, y: 154 },
+    { x: 680, y: 170 },
+    { x: 860, y: 182 },
+  ]
+  const planner = routePlanner([hub, ...tools])
+  tools.forEach((tool, i) => planner.add(hub, tool, 'out' + i, 'dispatch', 'return' + i))
+  planner.finish()
+  expect(planner.tracks.size).toBe(8)
+  for (const [i, p] of tools.entries()) {
+    const out = planner.tracks.get('out' + i)!
+    const back = planner.tracks.get('return' + i)!
+    const stops = (line: string) => line.match(/[-.\d]+,[-.\d]+/g)
+    expect(stops(out.line)).toEqual(stops(back.line)?.reverse())
+    expect(out.line.endsWith(' L' + p.x + ',' + p.y)).toBeTruthy()
+    expect(back.line.endsWith(' L500,540')).toBeTruthy()
+  }
+})
+
+test('directory evidence is independently selectable and cannot count as a graph discovery or input', async ({
+  page,
+}) => {
+  const raw = {
+    ...replayBundle(),
+    jevDecisions: [],
+    edges: [],
+    events: [],
+    memoryDetails: [
+      { id: 'memory-1', source: 'plan', kind: 'entity', status: 'visible', label: '目录实体' },
+      ...[2, 3, 4].map((i) => ({
+        id: 'memory-' + i,
+        source: 'reference',
+        kind: 'claim',
+        status: 'visible',
+        label: '工作记录 ' + i,
+      })),
+    ],
+    contextEvents: [
+      ...[2, 3, 4].map((i) => ({ seq: i, action: 'admit', memoryId: 'memory-' + i, source: 'retrieval' })),
+      ...[2, 3].map((i) => ({
+        seq: i + 3,
+        action: 'admit',
+        memoryId: 'memory-1',
+        parentId: 'memory-' + i,
+        source: 'plan_entity',
+      })),
+    ],
+  }
+  await mockTrace(page, { replay: 0, xray: [], all: [] })
+  await page.route('**/v1/workspace/usage/calls/*/replay*', (r) => r.fulfill({ json: raw }))
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  const region = page.getByRole('region', { name: /慢动作回放/ })
+  const slider = region.getByRole('slider', { name: '回放进度' })
+  await slider.press('End')
+  const edges = region.locator('.sn-axon[data-route=relation][data-to=memory-1]')
+  await expect(edges).toHaveCount(2)
+  await expect(region.locator('.sn-axon[data-route=hop], .sn-admitted-ring')).toHaveCount(0)
+  const wires = () => edges.locator('.sn-wire').evaluateAll((lines) => lines.map((l) => l.getAttribute('d')))
+  const end = await wires()
+  await region.getByRole('button', { name: '突出显示目录依据' }).click()
+  await expect(region.locator('.sn-phrase')).toContainText('目录依据 · 2 条')
+  await slider.press('Home')
+  await expect(edges).toHaveCount(0)
+  await slider.press('End')
+  await expect(edges).toHaveCount(2)
+  expect(await wires()).toEqual(end)
+})
+
+test('the JEV lens separates direct inputs from reviewed placements and clears them on rewind', async ({ page }) => {
+  const stage = await open(page, mixedDiscovery())
+  await stage.getByRole('slider', { name: '回放进度' }).press('End')
+  await stage.getByRole('button', { name: '突出显示筛选决定' }).click()
+  const phrase = stage.locator('.sn-phrase')
+  await expect(phrase).toContainText('JEV 2 条 · 保留 1 · 请求原文 0 · 筛除 1')
+  await expect(phrase).toContainText('首轮确认送入 2 条 · JEV 保留或请求原文 1 条 · 其他路径 1 条')
+  await stage.getByRole('slider', { name: '回放进度' }).press('Home')
+  await expect(phrase).not.toContainText('首轮确认送入')
+})
+
+test('a later probe cannot erase directory evidence or use its global index as a round-local index', () => {
+  const r = roundReplay()
+  const b = project({
+    ...r,
+    memoryDetails: [memory(1), memory(2), memory(3), memory(4, { source: 'plan' })],
+    rounds: r.rounds.map((round) => ({
+      ...round,
+      tools: round.tools.map((tool) =>
+        round.round === 2
+          ? {
+              ...tool,
+              tool: 'archivist_search_memories',
+              role: 'archivist',
+              error: false,
+              memoryIds: ['memory-1', 'memory-2', 'memory-3', 'memory-4'],
+              memoryLinks: [{ from: 'memory-1', to: 'memory-4', via: 'hop' }],
+            }
+          : tool,
+      ),
+    })),
+    contextEvents: [
+      entry(1, 1, 'retrieval'),
+      entry(2, 2, 'retrieval'),
+      entry(3, 3, 'retrieval'),
+      entry(4, 4, 'plan_entity', 1),
+      { ...entry(5, 4, 'agent_probe', 1), round: 2, toolIndex: 2 },
+      { ...entry(6, 3, 'agent_probe', 2), round: 2, toolIndex: 2 },
+    ],
+  })
+  const time = b.nodes.find((n) => n.id === 'tool-2-1')!.atMs
+  expect(b.rounds?.[1].tools[0].memoryLinks).toHaveLength(1)
+  const links = (at: number) => recordedRelations(b, deriveFrame(b, at)).map((e) => e.seq)
+  expect(links(time - 1)).toEqual([4])
+  expect(links(time)).toEqual([4, 6])
+})
+
+test('an already visible source cannot show its neighbours before the reader opens it', () => {
+  const b = project(
+    receipt(
+      [memory(1), memory(2), memory(3)],
+      [
+        entry(1, 1, 'retrieval'),
+        entry(2, 2, 'retrieval'),
+        entry(3, 3, 'retrieval'),
+        { ...entry(4, 2, 'jev_open', 1), action: 'upgrade', layer: 'L4b', role: 'reader' },
+        { ...entry(5, 3, 'retrieval', 2), layer: 'L4b' },
+      ],
+    ),
+  )
+  const [anchor, neighbor] = recordedRelations(b)
+  expect(neighbor.atMs).toBeGreaterThanOrEqual(anchor.atMs)
+  expect(recordedRelations(b, deriveFrame(b, anchor.atMs - 1))).toHaveLength(0)
 })

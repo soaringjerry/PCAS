@@ -48,6 +48,10 @@ type interactiveReceipt struct {
 	Available    bool                  `json:"availableForApplication"`
 	Billing      *modelcall.PaidResult `json:"billing,omitempty"`
 	Searches     []string              `json:"searches,omitempty"`
+	ToolRefs     [][]memory.Ref        `json:"toolRefs,omitempty"`
+	ToolLinks    [][]memory.RecallLink `json:"toolLinks,omitempty"`
+	DiaryRefs    [][]memory.Ref        `json:"diaryRefs,omitempty"`
+	Privacy      *interactivePrivacy   `json:"privacy,omitempty"`
 }
 
 type InteractiveCallRow struct {
@@ -311,6 +315,15 @@ func (a Journal) prepareInteractive(ctx context.Context, r modelcall.Request, pr
 			refs = []memory.Ref{}
 		}
 		manifest := map[string]any{"version": "interactive-input-v1", "bindingHash": hash, "inputHash": fmt.Sprintf("%x", sha256.Sum256(r.Prompt)), "inputBytes": len(r.Prompt), "memoryRefs": refs, "executionKind": p.Kind, "origin": p.Origin, "agentId": p.AgentID, "thingId": p.ThingID, "inputValidation": p.InputPolicy}
+		if p.Kind == "secretary" && r.Stage == "answer" && len(r.RecallLinks) > 0 {
+			manifest["recallLinks"] = r.RecallLinks
+		}
+		if p.Kind == "secretary" && r.Stage == "answer" && len(r.InputMarks) > 0 {
+			manifest["inputMarks"] = r.InputMarks
+		}
+		if p.Kind == "secretary" && r.Stage == "answer" && len(refs) > 0 && len(r.ReviewPaths) == len(refs) {
+			manifest["reviewPaths"] = r.ReviewPaths
+		}
 		if p.BudgetOwner != "" {
 			manifest["budgetOwner"] = p.BudgetOwner
 		}
@@ -551,6 +564,10 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 		return memory.ErrConflict
 	}
 	receipt := interactiveReceipt{OutputHash: outputHash, Kind: "interactive_invocation", InvocationID: paid.InvocationID, Available: available, Billing: &billing, Searches: append([]string(nil), paid.Searches...)}
+	if accessible {
+		receipt.Privacy = privacyEvidence(prior, r)
+		receipt.bindToolReads(prior)
+	}
 	outcome, usageComplete, unavailable := classifyCallOutcome(paid)
 	var originalUsage usagelog.ModelUsage
 	if err := tx.QueryRow(persist, `SELECT actual_mode->'originalUsage' FROM model_calls WHERE owner_id=$1 AND id=$2`, string(r.OwnerID), string(paid.InvocationID)).Scan(&originalUsage); err != nil {
@@ -591,7 +608,11 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 		if errDetail == "" {
 			errDetail = paid.CallErrorCode
 		}
-		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.RoundUsages, paid.RoundTranscripts, paid.ToolTraces)
+		var ledger *memory.ContextGateway
+		if prior.Billing == nil && r.Stage == "answer" {
+			ledger = r.ContextGateway
+		}
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.RoundUsages, paid.RoundTranscripts, paid.ToolTraces, ledger)
 	}
 	_, err = tx.Exec(persist, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=$2`, string(r.OwnerID), string(paid.InvocationID))
 	return err
@@ -670,7 +691,7 @@ WHERE owner_id=$1
 	if _, err := tx.Exec(ctx, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=ANY($2::uuid[])`, string(owner), calls); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, `UPDATE model_calls SET result_receipt=CASE WHEN result_receipt IS NULL THEN NULL ELSE jsonb_set(result_receipt - 'searches','{availableForApplication}','false'::jsonb) END,actual_mode=actual_mode||'{"inputDeleted":true}'::jsonb,updated_at=clock_timestamp() WHERE owner_id=$1 AND id=ANY($2::uuid[])`, string(owner), calls)
+	_, err = tx.Exec(ctx, `UPDATE model_calls SET result_receipt=CASE WHEN result_receipt IS NULL THEN NULL ELSE jsonb_set(result_receipt - 'searches' - 'diaryRefs' - 'toolLinks','{availableForApplication}','false'::jsonb) END,actual_mode=actual_mode||'{"inputDeleted":true}'::jsonb,updated_at=clock_timestamp() WHERE owner_id=$1 AND id=ANY($2::uuid[])`, string(owner), calls)
 	return err
 }
 

@@ -19,7 +19,7 @@ func (s *Calls) HasVaultRefs(ctx context.Context, owner memory.ID, refs []memory
 		return false, nil
 	}
 	var found bool
-	err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM owner_vault_refs WHERE owner_id=$1 AND id=ANY($2::uuid[]))`, string(owner), ids).Scan(&found)
+	err := s.Pool.QueryRow(ctx, `SELECT owner_has_vault_records($1::uuid) AND EXISTS(SELECT 1 FROM owner_vault_refs WHERE owner_id=$1 AND id=ANY($2::uuid[]))`, string(owner), ids).Scan(&found)
 	return found, err
 }
 

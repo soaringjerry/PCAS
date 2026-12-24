@@ -147,7 +147,8 @@ func sieve(t contextbuilder.JEVTrace) (Sample, bool) {
 		Keep   []string `json:"keep"`
 		Open   []string `json:"open"`
 		Reason string   `json:"reason"`
-	}{t.Keep, t.Open, t.Reason})
+		Drop   []string `json:"drop,omitempty"`
+	}{t.Keep, t.Open, t.Reason, t.CompactDropReasons()})
 	// Replay validation so unknown, repeated and over-budget labels cannot
 	// silently turn into positives. Dropped must be the exact complement.
 	check := contextbuilder.JEVTrace{Candidates: t.Candidates}

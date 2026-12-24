@@ -1,0 +1,467 @@
+.rp-stage {
+  --sn-vector: #1478ee;
+  --sn-hop: #029987;
+  --sn-agent: #df7d16;
+  --sn-jev: var(--label-2);
+  --sn-input: var(--label);
+  --sn-ref: color-mix(in srgb, var(--label-2) 75%, var(--bg));
+}
+[data-theme='dark'] .rp-stage {
+  --sn-hop: #47d4bb;
+  --sn-vector: #48a0ff;
+  --sn-agent: #ffb651;
+}
+.sn-field [data-route='vector'],
+.sn-key [data-key='vector'] {
+  --route: var(--sn-vector);
+}
+.sn-field [data-route='hop'],
+.sn-key [data-key='hop'] {
+  --route: var(--sn-hop);
+}
+.sn-field :is([data-route='append'], [data-route='tool'], .agent),
+.sn-key [data-key='agent'] {
+  --route: var(--sn-agent);
+}
+.sn-field [data-route='assemble'],
+.sn-key [data-key='input'] {
+  --route: var(--sn-input);
+}
+.sn-key [data-key='jev'] {
+  --route: var(--sn-jev);
+}
+.sn-field [data-route='reference'] {
+  --route: var(--sn-ref);
+}
+.sn-field [data-route='terminal'] {
+  --route: var(--purple);
+}
+.sn-field .input {
+  --route: var(--label);
+}
+.sn-field :is(.sn-axon, .memory, .input, .agent) {
+  color: var(--route);
+}
+.sn-field .sn-wire {
+  stroke-width: 3.5;
+  opacity: 0.94;
+}
+.sn-axon[data-route='reference'] .sn-wire {
+  stroke-width: 1.8;
+  opacity: 0.65;
+}
+.sn-axon[data-route='tool'] .sn-wire {
+  stroke-width: 2.5;
+  stroke-dasharray: 4 6;
+}
+.sn-axon[data-route='assemble'] .sn-wire {
+  stroke-width: 3;
+  opacity: 0.85;
+}
+.sn-field .sn-axon.quiet {
+  opacity: 0.82;
+}
+.sn-field .sn-axon.faded {
+  opacity: 0.52;
+}
+.sn-field .sn-axon.faded .sn-wire {
+  stroke-width: 2;
+}
+.sn-field .sn-cell.faded .sn-orb {
+  fill: var(--bg);
+  stroke: currentColor;
+}
+.sn-field .sn-number {
+  font: 650 12px var(--sans);
+  fill: white;
+  stroke: none;
+}
+.sn-field .sn-cell[data-verdict] .sn-decision {
+  color: var(--sn-jev);
+}
+.sn-field .sn-cell.faded .sn-decision {
+  color: var(--label-2);
+}
+.sn-cell:not(.faded) .sn-decision text {
+  fill: currentColor;
+}
+.sn-field .agent .sn-decision {
+  color: var(--label-2);
+}
+.sn-field[data-detail='true'] .memory .sn-title {
+  font: 550 14px var(--sans);
+}
+.sn-field .sn-cell .sn-excerpt {
+  font: 400 12px var(--sans);
+  fill: var(--label-2);
+}
+.sn-field[data-detail='true'] .memory .sn-decision text {
+  font-size: 12px;
+}
+.sn-field [data-found='true'] .sn-focus {
+  opacity: 1;
+  stroke-width: 2;
+}
+.sn-rest .rp-idle:not(:hover, :focus-visible, [aria-pressed='true']) .rp-seed {
+  fill: currentColor;
+}
+.sn-options,
+.sn-key,
+.rp-stage .sn-key button,
+.sn-find,
+.sn-find button {
+  display: flex;
+  align-items: center;
+}
+.sn-options {
+  padding: 3px 22px;
+  gap: 10px;
+  flex: none;
+  justify-content: space-between;
+  min-height: 34px;
+}
+.sn-key {
+  gap: 20px;
+}
+.rp-stage .sn-key button {
+  font: 450 12px var(--sans);
+  gap: 7px;
+  color: var(--label-2);
+  white-space: nowrap;
+  padding: 4px 0;
+  position: relative;
+}
+.rp-stage .sn-key button:is(:hover, [aria-pressed='true']) {
+  color: var(--label);
+}
+.sn-key button[aria-pressed='true']::after {
+  content: '';
+  background: var(--route);
+  height: 2px;
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  border-radius: 2px;
+}
+.sn-key i {
+  background: var(--route);
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+.sn-key svg {
+  color: var(--route);
+}
+.sn-key [data-key='hop'] i {
+  border-radius: 2px;
+  transform: rotate(45deg);
+}
+.sn-key [data-key='agent'] i {
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  text-align: center;
+  color: white;
+  font: 600 10px/14px var(--sans);
+}
+.sn-find {
+  gap: 5px;
+  color: var(--label-2);
+  font-size: 12px;
+  background: var(--fill);
+  border-radius: 8px;
+  padding: 4px 9px;
+  height: 28px;
+}
+.sn-find input {
+  font: inherit;
+  color: var(--label);
+  width: 118px;
+  min-width: 40px;
+  outline: none;
+  border: 0;
+  padding: 0;
+  background: none;
+}
+.sn-find:focus-within {
+  box-shadow: 0 0 0 1.5px var(--blue);
+}
+.sn-find button {
+  padding: 2px;
+  color: inherit;
+}
+.sn-find button:disabled {
+  opacity: 0.4;
+}
+@container (min-width:741px) {
+  .rp-stage[data-detail='true'] .rp-actions :is(.rp-zoom, .rp-reset, i) {
+    display: inline-flex;
+  }
+}
+@container (max-width:740px) {
+  .sn-options {
+    padding: 3px 12px;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .sn-key {
+    gap: 8px;
+    width: 100%;
+    justify-content: space-between;
+  }
+  .rp-stage .sn-key button {
+    gap: 4px;
+    font-size: clamp(9px, 3cqw, 11px);
+  }
+  .sn-find {
+    width: 100%;
+  }
+  .sn-find input {
+    flex: 1;
+  }
+}
+.rp-canvas[data-lens='vector']
+  .sn-field
+  :is(.sn-axon, .sn-cell):not(.input, .hub, [data-route='vector'], [data-route='assemble'][data-via='vector']),
+.rp-canvas[data-lens='hop']
+  .sn-field
+  :is(.sn-axon, .sn-cell):not(.hub, [data-route='hop'], [data-route='assemble'][data-via='hop']),
+.rp-canvas[data-lens='agent']
+  .sn-field
+  :is(.sn-axon, .sn-cell):not(
+    .agent,
+    .hub,
+    [data-source-hit],
+    [data-route='source'],
+    [data-route='append'],
+    [data-route='tool']
+  ),
+.rp-canvas[data-lens='jev']
+  .sn-field
+  :is(.sn-axon, .sn-cell):not([data-verdict], .hub, [data-route='assemble'], [data-delivery='sent']) {
+  opacity: 0.16;
+}
+.rp-canvas[data-lens] .sn-field .sn-cell:hover {
+  opacity: 1;
+}
+.rp-canvas {
+  display: flex;
+  flex-direction: column;
+}
+.sn-scene {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+}
+.rp-canvas .sn-lens {
+  flex: none;
+}
+.rp-stage .rp-canvas .sn-lens[data-many='true'] {
+  min-height: 39px;
+  margin-top: 0;
+  padding-bottom: 10px;
+  pointer-events: auto;
+}
+.rp-stage .rp-canvas .sn-lens[data-many='true'] .rp-track {
+  flex: 1;
+}
+.rp-stage .rp-canvas .sn-lens[data-many='true'] .rp-rounds {
+  overflow: auto;
+  min-height: 24px;
+  scrollbar-width: thin;
+}
+.rp-stage .sn-round .rp-probe {
+  color: var(--sn-agent);
+}
+.rp-stage .rp-canvas .sn-phrase {
+  padding-block: 10px 15px;
+  min-height: 84px;
+}
+.sn-field .sn-extra {
+  font: 450 12px var(--sans);
+  fill: var(--sn-agent);
+}
+.sn-field .sn-cell.block .sn-title {
+  fill: var(--red);
+  font-size: 14px;
+}
+.sn-field .sn-cell.block .sn-decision text {
+  fill: var(--red);
+  font-size: 12px;
+}
+.sn-cell .sn-title {
+  font-size: 15px;
+}
+.sn-field [data-route='source'] {
+  --route: var(--sn-agent);
+}
+.sn-field [data-route='source'] .sn-wire {
+  stroke-width: 2;
+  opacity: 0.86;
+}
+.sn-field [data-route='vault'] {
+  --route: var(--red);
+}
+.sn-field [data-route='vault'] .sn-wire {
+  stroke-width: 2.4;
+  opacity: 0.7;
+  stroke-dasharray: 3 5;
+}
+.sn-field .sn-axon:not(.faded) .sn-wire {
+  stroke-width: 3;
+}
+.sn-field .sn-axon:is([data-route='tool'], [data-route='source'], [data-route='vault']) .sn-wire {
+  stroke-width: 2.25;
+}
+.sn-cell .sn-title {
+  letter-spacing: 0.005em;
+}
+.sn-field .sn-cell .sn-decision text {
+  font-size: 12px;
+}
+.sn-cell.agent .sn-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.rp-stage .rp-canvas .rp-safeguards .rp-blocked[data-reached='true'] svg {
+  color: var(--red);
+}
+@container (max-width:680px) {
+  .rp-stage .rp-canvas .sn-lens[data-many='true'] {
+    min-height: 62px;
+  }
+  .rp-stage .rp-canvas .sn-phrase {
+    min-height: 79px;
+    gap: 4px;
+    padding: 8px 16px;
+  }
+}
+.sn-field .sn-cell[data-route='source'] {
+  color: var(--sn-agent);
+}
+.sn-field .sn-cell[data-route='source'] .sn-decision text {
+  fill: var(--sn-agent);
+}
+.rp-stage .rp-canvas .sn-phrase {
+  height: 84px;
+  padding: 6px 14px;
+}
+.rp-stage .rp-canvas .sn-phrase strong {
+  font-size: clamp(15px, 1.47cqw, 21px);
+}
+.rp-stage .rp-canvas .sn-phrase small {
+  line-height: 1.15;
+}
+.rp-stage .rp-canvas .sn-lens[data-many='true'] {
+  min-height: 42px;
+}
+.rp-stage .rp-canvas .sn-round button {
+  padding: 3px 4px;
+}
+@container (max-width:680px) {
+  .rp-stage .rp-canvas .sn-lens[data-many='true'] {
+    min-height: 63px;
+  }
+  .rp-stage .rp-canvas .sn-round button {
+    padding: 2px;
+  }
+}
+
+/* Retracing the first model input stays possible after the agents return. */
+.sn-field .sn-cell[data-delivery='sent'] .sn-decision {
+  color: var(--sn-input);
+}
+.sn-field
+  .sn-cell[data-delivery='unknown']:not([data-verdict], [data-source-hit]):not(:hover, :focus-within, :has(.is-focused))
+  .sn-title {
+  fill: var(--label-2);
+  font-weight: 450;
+}
+.sn-field
+  .sn-cell[data-delivery='unknown']:not([data-verdict], [data-source-hit]):not(:hover, :focus-within, :has(.is-focused))
+  .sn-orb {
+  fill: color-mix(in srgb, currentColor 65%, var(--bg));
+}
+.sn-field .sn-cell[data-delivery='unknown'] .sn-decision {
+  color: var(--label-2);
+}
+
+.rp-index .rp-input-focus,
+.rp-index .rp-input-focus b {
+  color: var(--sn-input);
+}
+.rp-index .rp-input-focus[aria-pressed='true'] {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+.rp-canvas[data-lens='input'] .sn-field :is(.sn-axon, .sn-cell):not(.hub, [data-route='assemble'], [data-delivery='sent']) {
+  opacity: 0.15;
+}
+@container (max-width:460px) {
+  .rp-stage .rp-index {
+    padding-inline: 0;
+    gap: 0;
+  }
+  .rp-stage .rp-index button {
+    padding-inline: 3px;
+  }
+}
+
+.sn-axon[data-route='source'][data-via='hop'] .sn-wire {
+  stroke-dasharray: 5 4;
+}
+.sn-field .sn-cell[data-review-path='candidate']:not([data-verdict]) .sn-decision {
+  color: var(--sn-jev);
+}
+.sn-field .sn-axon[data-route='assemble'] .sn-wire {
+  stroke-width: 2.75;
+  opacity: 1;
+}
+.sn-field .sn-axon[data-route='terminal'] .sn-wire {
+  stroke-width: 2.25;
+}
+.sn-field .sn-axon[data-route='source'] .sn-wire {
+  opacity: 1;
+}
+
+.rp-canvas:not([data-lens])
+  .sn-field[data-hub='true'][data-focused='false']
+  .sn-axon:is([data-route='vector'], [data-route='hop'], [data-route='reference'])
+  .sn-wire {
+  stroke-width: 2;
+  opacity: 0.48;
+}
+.sn-field .sn-cell[data-delivery='sent'] .sn-decision text {
+  font-weight: 550;
+}
+.sn-field .sn-cell[data-review-path='plan']:not([data-delivery='sent']) .sn-decision {
+  color: var(--label-2);
+}
+@container (max-width: 410px) {
+  .sn-key {
+    gap: 4px;
+  }
+  .rp-stage .sn-key button {
+    gap: 3px;
+    font-size: clamp(9px, 2.85cqw, 11px);
+  }
+  .sn-key [data-key='input'] svg {
+    width: 14px;
+  }
+}
+@container (max-width: 339px) {
+  .sn-key {
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    column-gap: 12px;
+  }
+}
+
+.sn-discovery-arrow {
+  display: none;
+}
+.rp-canvas[data-lens='vector'] .sn-axon[data-route='vector'] .sn-discovery-arrow,
+.rp-canvas[data-lens='hop'] .sn-axon[data-route='hop'] .sn-discovery-arrow {
+  display: inline;
+}

@@ -54,6 +54,9 @@ type Coverage struct{ Skipped, Notices []string }
 // UseContext is the current state and the memories that one turn of an agent
 // is given.
 type UseContext struct {
+	ReviewPaths            []string            `json:"-"`
+	RecallLinks            []memory.RecallLink `json:"-"`
+	InputMarks             []memory.InputMark  `json:"-"`
 	ProjectHandover        *workspace.ProjectHandover
 	ProjectGroup           string
 	Tier                   string

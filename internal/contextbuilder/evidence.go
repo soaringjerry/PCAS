@@ -50,11 +50,40 @@ type EvidenceSource interface {
 	Window(ctx context.Context, source memory.Ref) (memory.ConversationResult, error)
 }
 
+// TrimEvidence removes an over-budget copy of a source. The same version can
+// already be resident as a retained pointer, a direct excerpt or another
+// window. Trimming this copy must not evict those independent inputs.
+func TrimEvidence(g *memory.ContextGateway, ref, parent memory.Ref, note string) {
+	if g == nil {
+		return
+	}
+	var resident memory.ContextEvent
+	if g.Active(ref) {
+		events := g.Events()
+		for i := len(events) - 1; i >= 0; i-- {
+			e := events[i]
+			if e.Ref == ref && e.Action == "evict" && (e.Actor == "jev_sieve" || e.Reason == "over_budget") {
+				// A surviving static summary does not revive a rejected pointer.
+				break
+			}
+			if e.Ref == ref && (e.Action == "admit" || e.Action == "upgrade") {
+				resident = e
+				break
+			}
+		}
+	}
+	g.Evict(memory.ContextEvent{Ref: ref, ParentRef: parent, Actor: "budget_trim", Reason: "over_budget", Layer: "L4b", Note: note})
+	if resident.Ref.ID != "" && resident.Layer != "BP2" {
+		g.Admit(resident)
+	}
+}
+
 // Evidence gives the source conversations of the claims within the budget,
 // and a sentence for each claim whose context is left out. A claim whose
 // meaning depends on its context goes first. Two claims of one source share
 // its window unless the quote of the first was cut.
 func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]EvidenceGroup, []string, error) {
+	g := memory.GatewayFrom(ctx)
 	groups := []EvidenceGroup{}
 	gaps := []string{}
 	claims = slices.Clone(claims)
@@ -73,6 +102,9 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 	unexpandedLabels := []string{}
 	overBudgetLabels := []string{}
 	for _, claim := range claims {
+		if !g.CanExpand(claim.Ref) {
+			continue
+		}
 		anchor, ok, err := src.Anchor(ctx, claim.Ref)
 		if err != nil {
 			return nil, nil, err
@@ -84,20 +116,34 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 			continue
 		}
 		if index, ok := seen[anchor.Source]; ok && !clippedQuote[index] {
+			g.Evict(memory.ContextEvent{Ref: anchor.Source, ParentRef: claim.Ref, Layer: "L4b", Actor: "budget_trim", Reason: "duplicate", Note: "合用同一证据窗口"})
 			groups[index].Label += ", " + claim.Label
 			continue
 		}
 		if len(groups) >= evidenceGroups {
+			TrimEvidence(g, anchor.Source, claim.Ref, "原对话数量上限")
 			unexpandedLabels = append(unexpandedLabels, claim.Label)
+			continue
+		}
+		if !g.CanExpand(anchor.Source) {
 			continue
 		}
 		window, err := src.Window(ctx, anchor.Source)
 		if errors.Is(err, memory.ErrNotFound) || errors.Is(err, memory.ErrForbidden) {
+			if errors.Is(err, memory.ErrForbidden) {
+				g.Block(memory.ContextEvent{Ref: anchor.Source, ParentRef: claim.Ref, Actor: "privacy_guard", Reason: "mcp_denied", Note: "无权读取来源"})
+			}
 			gaps = append(gaps, claim.Label+" 的证据上下文不可用。不要猜测对象。")
 			continue
 		}
 		if err != nil {
 			return nil, nil, err
+		}
+		parent := func(m memory.ConversationMessage) memory.Ref {
+			if m.Anchor || m.Ref == anchor.Source {
+				return claim.Ref
+			}
+			return anchor.Source
 		}
 		clipped := false
 		for i := range window.Messages {
@@ -106,6 +152,7 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 			if len(text) <= evidenceMessageRunes {
 				continue
 			}
+			TrimEvidence(g, msg.Ref, parent(*msg), "单条原话字数上限")
 			at := 0
 			if msg.Anchor {
 				clipped = true
@@ -121,6 +168,9 @@ func Evidence(ctx context.Context, src EvidenceSource, claims []Claim) ([]Eviden
 			count += len([]rune(m.Text))
 		}
 		if characters+count > evidenceRunes {
+			for _, m := range window.Messages {
+				TrimEvidence(g, m.Ref, parent(m), "原对话总字数上限")
+			}
 			overBudgetLabels = append(overBudgetLabels, claim.Label)
 			continue
 		}

@@ -40,8 +40,13 @@ func TestDecisionBatchRanksOnlyReviewedLabelsAndAccountsExactUsage(t *testing.T)
 		}
 		for _, id := range []string{"M1", "S1", "M2", "S2", "M3", "S3", "M4", "M5"} {
 			q := body.Questions[id]
-			if q.Type != "choice" || len(q.Criteria) != 3 || !strings.Contains(q.Instructions, id) {
+			if q.Type != "choice" || len(q.Criteria) != 5 || !strings.Contains(q.Instructions, id) {
 				t.Fatal(id, q)
+			}
+			for _, label := range []string{"keep", "open", "low_rel", "outdated", "dup"} {
+				if _, ok := q.Criteria[label]; !ok {
+					t.Fatal(id, label)
+				}
 			}
 		}
 		return jsonResponse(200, `{"model":"typesafe/jev-1.14-20261014","answers":{

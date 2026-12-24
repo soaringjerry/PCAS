@@ -6,9 +6,9 @@ on:
     # is the record of the released revision. An integration branch gets no
     # push run: its pull request into main tests the same revision.
     branches: [main]
-    paths: ["cmd/**", "internal/**", "services/**", "config/**", "go.mod", "go.sum", "Makefile", "Dockerfile", "compose.yml", "scripts/test-shard.sh", "scripts/foundation_model_replay.py", "scripts/model_replay_test.py", "scripts/foundation_replay_compare.py", "scripts/foundation_replay_identity.py", "scripts/replay_state_test.py", ".github/workflows/memory.yml"]
+    paths: ["cmd/**", "internal/**", "services/**", "config/**", "go.mod", "go.sum", "Makefile", "Dockerfile", "compose.yml", "scripts/test-shard.sh", "scripts/test-durations.txt", "scripts/foundation_model_replay.py", "scripts/model_replay_test.py", "scripts/foundation_replay_compare.py", "scripts/foundation_replay_identity.py", "scripts/replay_state_test.py", ".github/workflows/memory.yml"]
   pull_request:
-    paths: ["cmd/**", "internal/**", "services/**", "config/**", "go.mod", "go.sum", "Makefile", "Dockerfile", "compose.yml", "scripts/test-shard.sh", "scripts/foundation_model_replay.py", "scripts/model_replay_test.py", "scripts/foundation_replay_compare.py", "scripts/foundation_replay_identity.py", "scripts/replay_state_test.py", ".github/workflows/memory.yml"]
+    paths: ["cmd/**", "internal/**", "services/**", "config/**", "go.mod", "go.sum", "Makefile", "Dockerfile", "compose.yml", "scripts/test-shard.sh", "scripts/test-durations.txt", "scripts/foundation_model_replay.py", "scripts/model_replay_test.py", "scripts/foundation_replay_compare.py", "scripts/foundation_replay_identity.py", "scripts/replay_state_test.py", ".github/workflows/memory.yml"]
 
 
 # One run per branch at a time: a newer push on the same branch cancels the
@@ -46,14 +46,36 @@ jobs:
       - run: python3 scripts/ci_test.py python3 scripts/replay_state_test.py
       - run: python3 scripts/ci_test.py go test -race -timeout 30m $(go list ./cmd/... ./internal/... | grep -v '/internal/postgres$')
 
+  # Compile bin/pcas and the -race postgres test binary once so the 16 slices
+  # start running integration tests immediately instead of recompiling 16 times.
+  build-postgres-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - run: |
+          mkdir -p bin
+          go build -o bin/pcas ./cmd/pcas
+          go test -c -race -o bin/postgres.test ./internal/postgres
+      - uses: actions/upload-artifact@v4
+        with:
+          name: postgres-test-bins
+          path: bin/
+          retention-days: 1
+          compression-level: 1
+
   # The PostgreSQL integration tests take most of the time, so they run in
-  # slices side by side, each with its own database.
+  # 16 time-balanced slices side by side, each with its own database.
   postgres:
+    needs: build-postgres-test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]
+        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
     services:
       postgres:
         image: pgvector/pgvector:0.8.2-pg16-bookworm
@@ -69,11 +91,11 @@ jobs:
       PCAS_TEST_DATABASE_URL: postgres://pcas:pcas-test@localhost:5432/pcas_test?sslmode=disable
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/download-artifact@v4
         with:
-          go-version-file: go.mod
-          cache: true
-      - run: go mod download
+          name: postgres-test-bins
+          path: bin
+      - run: chmod +x bin/pcas bin/postgres.test
       # The test database lives for one job. It does not need to survive a
       # crash, so it does not wait for the disk.
       - run: |
@@ -83,7 +105,7 @@ jobs:
       # Two migration tests (G2, G3) only pass when the database's default
       # schema is already migrated, which a full run does as a side effect of
       # other tests. Do it explicitly so every slice starts from that state.
-      - run: go run ./cmd/pcas migrate
+      - run: ./bin/pcas migrate
         env:
           PCAS_DATABASE_URL: ${{ env.PCAS_TEST_DATABASE_URL }}
           PCAS_OWNER_ID: 11111111-1111-4111-8111-111111111111
@@ -91,7 +113,8 @@ jobs:
       # Pull requests into an integration branch run the fast gate (the scale and
       # concurrency tests are left out); pull requests into main, main itself and
       # the integration branches run everything.
-      - run: python3 scripts/ci_test.py scripts/test-shard.sh ${{ matrix.slice }} 12
+      - run: python3 scripts/ci_test.py scripts/test-shard.sh ${{ matrix.slice }} 16
         env:
           GOFLAGS: -v
+          PCAS_PREBUILT_POSTGRES_TEST: bin/postgres.test
           PCAS_CI_FAST: ${{ (github.event_name == 'pull_request' && github.base_ref != 'main') && '1' || '' }}

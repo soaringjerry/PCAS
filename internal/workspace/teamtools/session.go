@@ -28,6 +28,12 @@ func hideUUIDs(s string) string {
 // newly discovered memories (M*) and sources (S*) back into the turn's aliases
 // and dependency list so final citations stay clickable and permission-verified.
 type Session struct {
+	*sessionState
+	reads []memory.Ref // Private to one dispatch, even for concurrent tools.
+	links []memory.RecallLink
+}
+
+type sessionState struct {
 	cfg SessionConfig
 
 	mu                sync.Mutex
@@ -63,11 +69,11 @@ func NewSession(cfg SessionConfig) *Session {
 			srcByKey[fmt.Sprintf("%s@%d", s.SourceID, s.SourceVersion)] = alias
 		}
 	}
-	return &Session{
+	return &Session{sessionState: &sessionState{
 		cfg:      cfg,
 		memByKey: memByKey,
 		srcByKey: srcByKey,
-	}
+	}}
 }
 
 // Use the local scan's literal OR terms. A different order or a subset is
@@ -152,6 +158,8 @@ func (s *Session) invalidateArchive() {
 
 // Execute dispatches one tool call to the corresponding named team specialist.
 func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.ToolTrace) {
+	// Share the alias registry and its lock, never the invocation's read set.
+	s = &Session{sessionState: s.sessionState, reads: []memory.Ref{}}
 	var out string
 	var tr ai.ToolTrace
 	switch call.Name {
@@ -201,6 +209,9 @@ func (s *Session) Execute(ctx context.Context, call ai.ToolCall) (string, ai.Too
 		tr.Reason = extractCallReason(call.Arguments)
 	}
 	if tr.Error == "" && strings.TrimSpace(out) != "" {
+		if call.Name != "self_read_diary" {
+			tr.MemoryRefs, tr.MemoryLinks = s.reads, s.links
+		}
 		s.recordFinding(tr, out)
 	}
 	return out, tr
@@ -266,9 +277,18 @@ func (s *Session) FindingsContext() string {
 	return clipRunes(strings.Join(s.findings, "\n\n"), 6000)
 }
 
+func (s *Session) recordRead(ref memory.Ref) {
+	if s.reads != nil && ref.ID.Valid() && ref.Version > 0 &&
+		(ref.Kind == memory.ClaimKind || ref.Kind == memory.SourceKind) && !slices.Contains(s.reads, ref) {
+		s.reads = append(s.reads, ref)
+	}
+}
+
 func (s *Session) registerMemory(m workspace.Memory) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
+	s.recordRead(ref)
 	key := fmt.Sprintf("%s@%d", m.ID, m.Version)
 	if alias, ok := s.memByKey[key]; ok {
 		return alias
@@ -277,7 +297,6 @@ func (s *Session) registerMemory(m workspace.Memory) string {
 	s.cfg.Sent[alias] = m
 	s.memByKey[key] = alias
 	if s.cfg.Dependencies != nil {
-		ref := memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}
 		if !slices.Contains(*s.cfg.Dependencies, ref) {
 			*s.cfg.Dependencies = append(*s.cfg.Dependencies, ref)
 		}
@@ -288,6 +307,8 @@ func (s *Session) registerMemory(m workspace.Memory) string {
 func (s *Session) registerSource(src SourceDetail) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	ref := memory.Ref{ID: memory.ID(src.ID), Version: src.Version, Kind: memory.SourceKind}
+	s.recordRead(ref)
 	key := fmt.Sprintf("%s@%d", src.ID, src.Version)
 	if alias, ok := s.srcByKey[key]; ok {
 		item := s.cfg.Sources[alias]
@@ -320,7 +341,6 @@ func (s *Session) registerSource(src SourceDetail) string {
 	}
 	s.srcByKey[key] = alias
 	if s.cfg.Dependencies != nil && memory.ID(src.ID).Valid() {
-		ref := memory.Ref{ID: memory.ID(src.ID), Version: src.Version, Kind: memory.SourceKind}
 		if !slices.Contains(*s.cfg.Dependencies, ref) {
 			*s.cfg.Dependencies = append(*s.cfg.Dependencies, ref)
 		}

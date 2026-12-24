@@ -314,9 +314,9 @@ func DocumentVisibleSQL(agent string, db *kernel.DB) string {
 	if memoryread.CanReadVault(agent, db) {
 		return "true"
 	}
-	return `NOT EXISTS(SELECT 1 FROM run_dependencies dep JOIN owner_vault_refs v
+	return `(NOT owner_has_vault_records(d.owner_id) OR NOT EXISTS(SELECT 1 FROM run_dependencies dep JOIN owner_vault_refs v
  ON (v.owner_id,v.id)=(dep.owner_id,dep.memory_id)
- WHERE dep.owner_id=d.owner_id AND dep.run_id=nullif(d.document->>'runId','')::uuid)`
+ WHERE dep.owner_id=d.owner_id AND dep.run_id=nullif(d.document->>'runId','')::uuid))`
 }
 
 func VerifyRunTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, run workspace.Run) error {

@@ -80,6 +80,7 @@ type Policy interface{ CallPolicy() }
 
 // Request separates execution identity from an individual paid invocation.
 type Request struct {
+	ContextGateway        *memory.ContextGateway `json:"-"`
 	RequireLocal          bool
 	PrivacyBlocks         []PrivacyBlockEvent
 	OwnerID               memory.ID
@@ -117,6 +118,9 @@ type Request struct {
 	OnTextDelta         ai.TextDeltaFunc
 	MaxRounds           int
 	Refs                []memory.Ref
+	RecallLinks         []memory.RecallLink `json:"-"` // Internal journal only.
+	InputMarks          []memory.InputMark  `json:"-"`
+	ReviewPaths         []string            `json:"-"`
 	Policy              Policy
 	// ModeFallback states that the caller validates the output itself.
 	// When the selected provider lacks schema or search, the gateway submits
@@ -425,6 +429,10 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 }
 
 func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error) {
+	if request.ContextGateway == nil {
+		request.ContextGateway = memory.GatewayFrom(ctx)
+	}
+	ctx = memory.WithContextGateway(ctx, request.ContextGateway)
 	if request.OwnerID == "" || request.ExecutionID == "" || request.RootExecutionID == "" || request.Function == "" || request.Stage == "" || request.Instructions.Name() == "" {
 		return nil, memory.ErrInvalid
 	}
@@ -446,7 +454,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				defer coordinator.BeginInteractiveCall(ctx)()
 			}
 		}
-		request.RequireLocal, err = g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
+		request.RequireLocal, err = g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal || request.ContextGateway.RequiresLocal())
 		if err != nil {
 			return nil, err
 		}
@@ -492,7 +500,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			HistoryTurnOffsets: request.HistoryTurnOffsets,
 			PromptSections:     request.PromptSections,
 			Tools:              request.Tools,
-			Execute:            request.Execute,
+			Execute:            g.guardProbe(request, provider, request.Execute),
 			OnProgress:         progressFn,
 			OnTextDelta:        request.OnTextDelta,
 			MaxRounds:          request.MaxRounds,

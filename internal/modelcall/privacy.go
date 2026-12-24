@@ -3,6 +3,8 @@ package modelcall
 import (
 	"context"
 	"errors"
+	"slices"
+	"sync"
 	"sync/atomic"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
@@ -12,10 +14,12 @@ import (
 var ErrVaultCloudBlocked = memory.ErrVaultCloudBlocked
 
 type PrivacyBlockEvent struct {
-	Stage  string `json:"stage"`
-	Drawer string `json:"drawer"`
-	Reason string `json:"reason"`
-	Count  int    `json:"count"`
+	// Only the internal receipt may retain the versioned filter evidence.
+	FilteredRefs []memory.Ref `json:"-"`
+	Stage        string       `json:"stage"`
+	Drawer       string       `json:"drawer"`
+	Reason       string       `json:"reason"`
+	Count        int          `json:"count"`
 }
 
 type PrivacyGuard interface {
@@ -32,6 +36,9 @@ type privacyContextKey struct{}
 type privacyState struct {
 	filtered atomic.Int64
 	local    atomic.Bool
+	mu       sync.Mutex
+	seen     map[memory.Ref]bool
+	refs     []memory.Ref
 }
 
 // WithPrivacyTracking shares counters between the admission and cancellation
@@ -55,10 +62,33 @@ func CountFiltered(ctx context.Context, n int) {
 	}
 }
 
+// CountFilteredRef records each rejection but retains each exact reference
+// once. An unversioned filter decision contributes only to the count.
+func CountFilteredRef(ctx context.Context, ref memory.Ref) {
+	e := memory.ProbeFrom(ctx)
+	e.Ref, e.Drawer, e.Actor, e.Reason = ref, "vault", "privacy_guard", "vault_blocked"
+	memory.GatewayFrom(ctx).Block(e)
+	if state := privacyFrom(ctx); state != nil {
+		state.mu.Lock()
+		defer state.mu.Unlock()
+		state.filtered.Add(1)
+		if !ref.ID.Valid() || ref.Version < 1 || ref.Kind == "" || state.seen[ref] {
+			return
+		}
+		if state.seen == nil {
+			state.seen = make(map[memory.Ref]bool)
+		}
+		state.seen[ref] = true
+		state.refs = append(state.refs, ref)
+	}
+}
+
 func privacyEvents(ctx context.Context, stage string) []PrivacyBlockEvent {
 	if state := privacyFrom(ctx); state != nil {
+		state.mu.Lock()
+		defer state.mu.Unlock()
 		if n := state.filtered.Load(); n > 0 {
-			return []PrivacyBlockEvent{{Stage: stage, Drawer: "vault", Reason: "vault_filtered", Count: int(n)}}
+			return []PrivacyBlockEvent{{Stage: stage, Drawer: "vault", Reason: "vault_filtered", Count: int(n), FilteredRefs: slices.Clone(state.refs)}}
 		}
 	}
 	return nil

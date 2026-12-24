@@ -280,10 +280,7 @@ func (t *secretarySession) Context(ctx context.Context) (secretary.View, error) 
 	c, err := secretary.Gather(ctx, t.input, s.req, t.conversation)
 	s.timing.Tier = c.Tier
 	for _, a := range t.attachments {
-		if a.Context != "" {
-			c.AttachmentContext += a.Context + "\n"
-			c.Dependencies = append(c.Dependencies, a.Ref)
-		}
+		c.AddAttachment(memory.GatewayFrom(ctx), a.Ref, a.Context)
 	}
 	t.c, t.secretaryAsk.c, t.secretaryTurn.c = &c, &c, &c
 	t.secretaryTurn.sent = map[string]workspace.Memory{}

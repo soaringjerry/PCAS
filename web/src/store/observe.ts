@@ -576,7 +576,7 @@ export function useModelCallCacheXRay(callId: string | null, compareTo?: string 
 
 /** Slow-motion replay bundle (`coyume.replay/v1`) for one usage record; validated by the replay pane. */
 export function useUsageCallReplay(usageId: string | null): OptionalData<unknown> {
-  return useOptionalRead<unknown>(usageId ? `/v1/workspace/usage/calls/${usageId}/replay` : null)
+  return useOptionalRead<unknown>(usageId ? `/v1/workspace/usage/calls/${usageId}/replay?graph=1` : null)
 }
 
 export function useRecentOrders(enabled: boolean, revision = 0): AsyncData<DeliveryOrder[]> {

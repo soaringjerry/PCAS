@@ -61,6 +61,12 @@ select {
   border-radius: 6px;
 }
 
+[role='tab']:focus,
+[role='tab']:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .bar-privacy-toggle {
   margin-left: 4px;
   padding: 6px 8px;

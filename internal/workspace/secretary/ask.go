@@ -122,8 +122,16 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 	if st.Tier == "heavy" && st.Use.Ready {
 		picked, refs, groups := m.HeavyRead(ctx, st.Started.Add(limits.HeavyReader), HeavyTaskText(st.Text, st.This), st, "reader:prepare")
 		st.Use.Groups = groups
+		before := len(st.Dependencies)
 		st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-		st.Input += addRead(st.Sent, picked, st.Location, true, st.Clipped)
+		if len(st.Use.ReviewPaths) == before {
+			for len(st.Use.ReviewPaths) < len(st.Dependencies) {
+				st.Use.ReviewPaths = append(st.Use.ReviewPaths, "heavy")
+			}
+		}
+		var written inputWrites
+		st.Input += addReadMarked(memory.GatewayFrom(ctx), st.Sent, picked, st.Location, true, st.Clipped, &written)
+		st.Use.InputMarks = append(st.Use.InputMarks, written.bind(st.Input, st.Dependencies)...)
 	}
 	m.Prepared()
 	modelStarted := time.Now()
@@ -158,7 +166,7 @@ func Ask(ctx context.Context, m Model, st *Asking, limits Limits) (Asked, error)
 			m.Reading(time.Since(readingStarted))
 			st.Use.Groups = groups
 			st.Dependencies = uniqueRefs(append(st.Dependencies, refs...))
-			supplement := addRead(st.Sent, picked, st.Location, false, st.Clipped)
+			supplement := addReadMarked(memory.GatewayFrom(ctx), st.Sent, picked, st.Location, false, st.Clipped, nil)
 			st.Input += supplement
 			addedMemory = supplement != ""
 		}

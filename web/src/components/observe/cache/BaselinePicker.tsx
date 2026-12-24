@@ -5,50 +5,37 @@ interface Props {
   baselineMode: string
   baseline: CacheCallRef | null
   candidates: CacheCallRef[]
-  /** The call chosen by hand; null means the automatic baseline. */
   compareTo: string | null
   onSelectBaseline: (callId: string | null) => void
 }
 
 function describe(c: CacheCallRef): string {
-  const when = c.at ? c.at.replace('T', ' ').slice(5, 16) : ''
+  const when = c.at ? c.at.replace('T', ' ').slice(5, 19) : ''
   const what = c.label || c.role || c.function || c.model || c.callId.slice(0, 8)
   return [when, what, c.inputTokens ? `${formatTokens(c.inputTokens)} tok` : ''].filter(Boolean).join(' · ')
 }
 
-/** Automatic baseline (上一轮 / 同角色上一次) or any candidate call. */
 export function BaselinePicker({ baselineMode, baseline, candidates, compareTo, onSelectBaseline }: Props) {
-  const autoLabel = compareTo ? '自动' : `自动：${BASELINE_MODE_LABEL[baselineMode] ?? '上一轮'}`
-  const others = candidates.filter((c) => c.callId !== compareTo)
-  const chosen = candidates.find((c) => c.callId === compareTo) ?? (compareTo && baseline?.callId === compareTo ? baseline : null)
+  const mode = BASELINE_MODE_LABEL[baselineMode] ?? '自动'
+  if (!candidates.length && !compareTo) {
+    return baseline && <span className="cx-baseline-now" title={describe(baseline)}>对比 {mode}</span>
+  }
+  const options = baseline && !candidates.some(c => c.callId === baseline.callId) ? [baseline, ...candidates] : candidates
+  const chosen = options.find(c => c.callId === compareTo)
   return (
     <div className="cx-baseline" role="group" aria-label="对比基线">
-      <span className="cx-baseline-lbl">对比基线</span>
-      <button
-        type="button"
-        className="cx-auto"
-        aria-pressed={compareTo === null}
-        onClick={() => onSelectBaseline(null)}
+      {compareTo && <button type="button" className="cx-auto-reset" onClick={() => onSelectBaseline(null)}>切回自动</button>}
+      <select
+        className="cx-baseline-select"
+        aria-label="选择对比基线调用"
+        title={baseline ? describe(baseline) : '选择对比基线调用'}
+        value={compareTo ?? ''}
+        onChange={e => onSelectBaseline(e.target.value || null)}
       >
-        {autoLabel}
-      </button>
-      {candidates.length > 0 && (
-        <select
-          className="input cx-baseline-select"
-          aria-label="选择对比基线调用"
-          value={compareTo ?? ''}
-          onChange={(e) => onSelectBaseline(e.target.value || null)}
-        >
-          <option value="">{compareTo ? '换回自动基线' : '手动挑一次调用…'}</option>
-          {chosen && <option value={chosen.callId}>{describe(chosen)}</option>}
-          {others.map((c) => (
-            <option key={c.callId} value={c.callId}>
-              {describe(c)}
-            </option>
-          ))}
-        </select>
-      )}
-      {baseline && <span className="cx-baseline-now obs-meta-text">{describe(baseline)}</span>}
+        <option value="">{compareTo ? '自动选择基线' : `对比 · ${mode}`}</option>
+        {compareTo && !chosen && <option value={compareTo}>手动指定</option>}
+        {options.map(c => <option key={c.callId} value={c.callId}>{describe(c)}</option>)}
+      </select>
     </div>
   )
 }

@@ -6,6 +6,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
@@ -23,6 +24,7 @@ type RunContextKey struct{}
 // owner lock. All selected versions and current documents are rechecked inside
 // the transaction; this snapshot never grants access by itself.
 func (s *Deputy) PrepareRunContext(ctx context.Context, scope memory.Scope, c workspace.Command, recall retrieval.QueryEmbed) (context.Context, error) {
+	ctx = modelcall.IndependentRunContext(ctx)
 	if len(c.DeskTurnIDs) > deputy.HistoryTurns {
 		return ctx, memory.ErrInvalid
 	}

@@ -56,7 +56,19 @@ type UseUnit interface {
 // their order. A requirement with a scope reaches the input only when recall
 // finds it. Each memory given is a dependency of the input.
 func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *string, ranked []workspace.Memory, use *UseContext) error {
+	g := memory.GatewayFrom(ctx)
+	// Recheck the drawer on the actual version selected for the input. A
+	// requirement and a recalled claim may be two routes to the same ref.
+	stable := func(m workspace.Memory, note string) bool {
+		return g.Admit(memory.ContextEvent{Ref: claimRef(m), Source: "summary_anchor", Layer: "BP2", Drawer: m.PrivacyDrawer, Note: note})
+	}
+	dynamic := func(m workspace.Memory) bool {
+		return g.Admit(memory.ContextEvent{Ref: claimRef(m), Source: "retrieval", Layer: "L4a", Drawer: m.PrivacyDrawer})
+	}
 	if !use.Installed {
+		if g != nil {
+			ranked = slices.DeleteFunc(slices.Clone(ranked), func(m workspace.Memory) bool { return !dynamic(m) })
+		}
 		use.Supplemental = ranked
 		for _, m := range ranked {
 			use.Dependencies = append(use.Dependencies, claimRef(m))
@@ -139,8 +151,12 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 			scoped++
 			continue
 		}
+		if !stable(m, "常驻要求") {
+			continue
+		}
 		n := len([]rune(m.Text))
 		if used+n > globalRequirementRunes {
+			g.Evict(memory.ContextEvent{Ref: claimRef(m), Layer: "BP2", Actor: "budget_trim", Reason: "over_budget", Note: "常驻要求字数上限"})
 			omitted++
 			continue
 		}
@@ -162,7 +178,7 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	use.DeadlineMemories = map[string]workspace.Memory{}
 	use.DeadlineStates = map[string]string{}
 	for _, d := range deadlines.Items {
-		if m, ok := byID[d.MemoryID]; ok {
+		if m, ok := byID[d.MemoryID]; ok && stable(m, "固定安排") {
 			use.Deadlines = append(use.Deadlines, d.Deadline)
 			use.DeadlineStates[d.ID] = d.DateStatus
 			use.DeadlineMemories[m.ID] = m
@@ -171,10 +187,19 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	}
 	// Requirements and fixed arrangements never compete with recall slots.
 	for _, m := range ranked {
-		if v, ok := byID[m.ID]; ok && !seen[m.ID] {
+		v, ok := byID[m.ID]
+		switch {
+		case !ok:
+			g.Block(memory.ContextEvent{Ref: claimRef(m), Actor: "privacy_guard", Reason: "source_unavailable", Note: "当前范围未取得可用记忆"})
+		case seen[m.ID]:
+			g.Evict(memory.ContextEvent{Ref: claimRef(v), Actor: "budget_trim", Reason: "duplicate", Note: "当前上下文已收录"})
+		case dynamic(v):
 			use.Supplemental = append(use.Supplemental, v)
 			accept(v)
 		}
+	}
+	if g != nil {
+		ranked = slices.DeleteFunc(slices.Clone(ranked), func(m workspace.Memory) bool { return !g.Active(claimRef(m)) })
 	}
 	use.Groups = ChooseGroups(use.Index, ranked, len(use.Index))
 	if use.ProjectGroup != "" {

@@ -72,7 +72,11 @@ func (u *inputUnit) DefaultAgent() (string, bool) {
 }
 
 func (u *inputUnit) Agent(ctx context.Context, id string) (workspace.Agent, error) {
-	return kernel.QueryDocument[workspace.Agent](ctx, u.tx, "SELECT document FROM workspace_agents WHERE owner_id=$1 AND id=$2", u.owner(), id)
+	a, err := kernel.QueryDocument[workspace.Agent](ctx, u.tx, "SELECT document FROM workspace_agents WHERE owner_id=$1 AND id=$2", u.owner(), id)
+	if err == nil {
+		memory.GatewayFrom(ctx).SetVaultAllowed(memoryread.CanReadVault(a.ID, u.store.DB))
+	}
+	return a, err
 }
 
 func (u *inputUnit) Available(agent string) bool { return u.store.ModelAvailable(agent) }

@@ -98,7 +98,15 @@ func (s *Session) execSelfReadDiary(ctx context.Context, rawArgs json.RawMessage
 		Date          string `json:"date"`
 	}
 	items := make([]diaryRow, 0, len(entries))
+	// A non-nil empty vector attests to a completed read with no hits.
+	// Incomplete provenance invalidates the entire read for later inspection.
+	trace.DiaryRefs = make([]memory.Ref, len(entries))
 	for i, entry := range entries {
+		if !entry.ID.Valid() || entry.Version < 1 || !entry.Kind.Valid() {
+			trace.DiaryRefs = nil
+		} else if trace.DiaryRefs != nil {
+			trace.DiaryRefs[i] = memory.Ref{ID: entry.ID, Version: entry.Version, Kind: memory.ClaimKind}
+		}
 		items = append(items, diaryRow{
 			Alias:         fmt.Sprintf("SELF%d", i+1),
 			Kind:          string(entry.Kind),

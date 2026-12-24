@@ -1,23 +1,37 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { Download, FileJson, Film, RotateCw, Undo2 } from 'lucide-react'
+import { pathSummary, reviewPath, reviewStart } from './review'
+import type { Lens } from './SignalKey'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Info, X, Download, FileJson, Maximize2, Minimize2, Minus, Plus, RotateCw, Undo2 } from 'lucide-react'
 import { useUsageCallReplay } from '../../../store/observe'
 import { useToast } from '../../../store/toast'
 import { Modal } from '../../Overlay'
-import { Button, Spinner, Tag } from '../../ui'
-import { segmentsFromSizes } from '../cache/types'
-import { PromptSegmentRuler } from '../cache/PromptSegmentRuler'
+import { Button, Spinner } from '../../ui'
 import { downloadReplayJSON } from './exportReplay'
-import { ReplayCanvas } from './ReplayCanvas'
+import { delivered } from './delivery'
+import { completeReplay } from './completeReplay'
+import { useMemoryGraph } from './useMemoryGraph'
+import { isMemory, matchLabel } from './memoryMap'
+import { ReplayCanvas, type ReplayCameraHandle } from './ReplayCanvas'
+import { ReplaySpectrum } from '../cache/ReplaySpectrum'
+import { activeRoundAt, gapLabel, toolContext, verdictText } from './signal'
 import { ReplayControls } from './ReplayControls'
 import { ReplayInspector } from './ReplayInspector'
-import { deriveFrame, prepareReplay, withAssemblyBands } from './replayFrame'
+import { deriveFrame, formatReplayMs, prepareReplay, withAssemblyBands } from './replayFrame'
 import { canvasLabel, parseReplayBundle, STAGE_LABEL, type ObserveReplayBundle, type ReplayStage } from './types'
 import { useReplayClock } from './useReplayClock'
+
+type InspectorPick = { bundleId: string; nodeId: string; scrollTop?: number; previous?: InspectorPick }
 
 const NO_STAGES: ReplayStage[] = []
 const NO_STOPS: number[] = []
 
-function ImportModal({ onClose, onLoad }: { onClose: () => void; onLoad: (bundle: ObserveReplayBundle, name: string) => void }) {
+function ImportModal({
+  onClose,
+  onLoad,
+}: {
+  onClose: () => void
+  onLoad: (bundle: ObserveReplayBundle, name: string) => void
+}) {
   const [text, setText] = useState('')
   const [name, setName] = useState('粘贴的 JSON')
   const [error, setError] = useState('')
@@ -42,8 +56,12 @@ function ImportModal({ onClose, onLoad }: { onClose: () => void; onLoad: (bundle
       onClose={onClose}
       actions={
         <>
-          <Button variant="quiet" onClick={onClose}>取消</Button>
-          <Button variant="primary" disabled={!text.trim()} onClick={() => load(text, name)}>载入</Button>
+          <Button variant="quiet" onClick={onClose}>
+            取消
+          </Button>
+          <Button variant="primary" disabled={!text.trim()} onClick={() => load(text, name)}>
+            载入
+          </Button>
         </>
       }
     >
@@ -76,42 +94,80 @@ function ImportModal({ onClose, onLoad }: { onClose: () => void; onLoad: (bundle
           setError('')
         }}
       />
-      {error && <p className="form-error" role="alert">{error}</p>}
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
     </Modal>
   )
 }
 
-/** Slow-motion local graph replay. Works online from the usage record or fully offline
- *  from any `coyume.replay/v1` file. */
-export function ReplayPane({ usageId, onOpenCacheXRay, onOpenRoundInAssembly }: {
+export function ReplayPane({
+  usageId,
+  conversation,
+  onOpenCacheXRay,
+  onOpenRoundInAssembly,
+}: {
   usageId: string | null
+  conversation?: { question: string; answer: string } | null
   onOpenCacheXRay?: () => void
   onOpenRoundInAssembly?: (round: number) => void
 }) {
   const toast = useToast()
   const [offline, setOffline] = useState<{ bundle: ObserveReplayBundle; name: string } | null>(null)
   const [importing, setImporting] = useState(false)
-  const [picked, setPicked] = useState<{ bundleId: string; nodeId: string } | null>(null)
+  const [picked, setPicked] = useState<InspectorPick | null>(null)
   const stageRef = useRef<HTMLDivElement>(null)
+  const [detailed, setDetailed] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [notesOpen, setNotesOpen] = useState(false)
-  const [trayOpen, setTrayOpen] = useState(false)
+  const [list, setList] = useState<null | 'jev' | 'tools' | 'self' | 'assembly' | 'data'>(null)
+  useEffect(() => {
+    if (!fullscreen) return
+    const overflow = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    return () => {
+      document.body.style.overflow = overflow
+    }
+  }, [fullscreen])
+  const [lens, setLens] = useState<Lens | null>(null)
+  const [cameraCtrl, setCameraCtrl] = useState<ReplayCameraHandle | null>(null)
+  const handleCameraChange = useCallback((next: ReplayCameraHandle) => {
+    setCameraCtrl(next)
+  }, [])
+
   const remote = useUsageCallReplay(offline ? null : usageId)
-  const parsed = useMemo(() => (remote.phase === 'ready' ? parseReplayBundle(remote.data) : null), [remote.data, remote.phase])
+  const parsed = useMemo(
+    () => (remote.phase === 'ready' ? parseReplayBundle(remote.data, true) : null),
+    [remote.data, remote.phase],
+  )
   const source = offline?.bundle ?? (parsed?.ok ? parsed.bundle : null)
-  const bundle = useMemo(() => source && withAssemblyBands(source), [source])
+  const bundle = useMemo(() => (source ? withAssemblyBands(completeReplay(source)) : null), [source])
+  const graph = useMemoryGraph(offline || !bundle ? null : usageId)
   const prepared = bundle ? prepareReplay(bundle) : null
-  const clock = useReplayClock(prepared?.durationMs ?? 0, prepared?.stops ?? NO_STOPS, bundle?.stages ?? NO_STAGES, bundle ? `${offline ? 'offline:' : ''}${bundle.id}` : 'none')
+  const clock = useReplayClock(
+    prepared?.durationMs ?? 0,
+    prepared?.stops ?? NO_STOPS,
+    bundle?.stages ?? NO_STAGES,
+    bundle ? `${offline ? 'offline:' : ''}${bundle.id}` : 'none',
+    bundle?.rounds?.length || bundle?.nodes.filter((n) => n.kind === 'round').length,
+    bundle?.nodes.filter(isMemory).length,
+    bundle ? reviewStart(bundle) : undefined,
+  )
   const frame = bundle ? deriveFrame(bundle, clock.cursorMs) : null
-  const selectedId = bundle && picked?.bundleId === bundle.id ? picked.nodeId : null
-  const selected = bundle && selectedId && frame?.visibleNodes.has(selectedId) ? bundle.nodes.find((n) => n.id === selectedId) ?? null : null
+  const selectedId = !clock.playing && bundle && picked?.bundleId === bundle.id ? picked.nodeId : null
+  const selected =
+    bundle && selectedId && frame?.visibleNodes.has(selectedId)
+      ? (bundle.nodes.find((n) => n.id === selectedId) ?? null)
+      : null
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === 'Escape') {
       if (selected) setPicked(null)
+      else if (list) setList(null)
+      else if (lens) setLens(null)
       else if (fullscreen) setFullscreen(false)
-      else if (notesOpen) setNotesOpen(false)
-      else if (trayOpen) setTrayOpen(false)
       else if (clock.playing) clock.pause()
       else return
       stageRef.current?.focus({ preventScroll: true })
@@ -120,47 +176,77 @@ export function ReplayPane({ usageId, onOpenCacheXRay, onOpenRoundInAssembly }: 
       return
     }
     if (clock.handleKey(e)) {
+      setPicked(null)
+      setList(null)
       e.preventDefault()
       e.stopPropagation()
     }
   }
 
-  const toolbar = (
-    <div className="rp-toolbar">
-      <div className="rp-title">
-        <Film size={16} aria-hidden="true" />
-        <strong>{bundle?.summary.title || '慢动作回放'}</strong>
-        {bundle?.query.text && <span className="rp-query">{bundle.query.text}</span>}
-        {bundle && !bundle.coverage.complete && <Tag tone="warning">数据不全</Tag>}
-        {offline && <Tag tone="info">离线</Tag>}
-      </div>
-      <div className="rp-toolbar-actions">
-        <Button size="sm" variant="quiet" icon={<FileJson size={13} />} onClick={() => setImporting(true)}>
-          加载离线 JSON
-        </Button>
-        <Button
-          size="sm"
-          variant="quiet"
-          icon={<Download size={13} />}
-          disabled={!bundle}
-          onClick={() => {
-            if (!source) return
-            downloadReplayJSON(source)
-            toast.show('已导出脱敏回放 JSON')
-          }}
-        >
-          导出脱敏回放 JSON
-        </Button>
-      </div>
+  const actions = (
+    <div className="rp-actions">
+      {bundle && cameraCtrl && (
+        <>
+          <button type="button" className="rp-zoom" aria-label="缩小画布" title="缩小" onClick={cameraCtrl.zoomOut}>
+            <Minus size={15} />
+          </button>
+          <button
+            type="button"
+            className="rp-reset"
+            aria-label="重置视图"
+            title="重置视图 (0)"
+            onClick={cameraCtrl.reset}
+          >
+            {cameraCtrl.zoomPct}%
+          </button>
+          <button type="button" className="rp-zoom" aria-label="放大画布" title="放大" onClick={cameraCtrl.zoomIn}>
+            <Plus size={15} />
+          </button>
+          <i />
+        </>
+      )}
+      <button
+        type="button"
+        title="加载离线 JSON"
+        onClick={() => {
+          clock.pause()
+          setImporting(true)
+        }}
+      >
+        <FileJson size={16} />
+      </button>
+      {source && (
+        <>
+          <button
+            type="button"
+            title="导出脱敏 JSON"
+            onClick={() => {
+              downloadReplayJSON(source)
+              toast.show('已导出脱敏回放 JSON')
+            }}
+          >
+            <Download size={16} />
+          </button>
+          <button
+            type="button"
+            title={fullscreen ? '退出全屏' : '全屏回放'}
+            onClick={() => {
+              setFullscreen(!fullscreen)
+              stageRef.current?.focus({ preventScroll: true })
+            }}
+          >
+            {fullscreen ? <Minimize2 size={16} /> : <Maximize2 size={16} />}
+          </button>
+        </>
+      )}
     </div>
   )
-
   const modal = importing && (
     <ImportModal
       onClose={() => setImporting(false)}
       onLoad={(b, name) => {
-        setNotesOpen(false)
-        setTrayOpen(false)
+        setList(null)
+        setLens(null)
         setOffline({ bundle: b, name })
         setPicked(null)
         setImporting(false)
@@ -169,116 +255,390 @@ export function ReplayPane({ usageId, onOpenCacheXRay, onOpenRoundInAssembly }: 
     />
   )
 
-  if (!bundle || !frame) {
+  if (!bundle || !frame || !prepared) {
     let body
     if (!usageId && !offline) body = <span>这条记录没有可回放的调用。可以加载离线 coyume.replay/v1 JSON。</span>
-    else if (remote.phase === 'loading') body = <><Spinner /><span>正在读取回放…</span></>
+    else if (remote.phase === 'loading')
+      body = (
+        <>
+          <Spinner />
+          <span>正在读取回放…</span>
+        </>
+      )
     else if (remote.notFound) body = <span>这次调用还没有回放数据。可以加载离线 coyume.replay/v1 JSON。</span>
     else if (parsed && !parsed.ok) body = <span role="alert">回放数据格式不对：{parsed.error}</span>
-    else body = (
-      <span role="alert">
-        回放没读出来：{remote.problem}{' '}
-        <Button size="sm" icon={<RotateCw size={13} />} onClick={remote.reload}>重试</Button>
-      </span>
-    )
+    else
+      body = (
+        <span role="alert">
+          回放没读出来：{remote.problem}{' '}
+          <Button size="sm" icon={<RotateCw size={13} />} onClick={remote.reload}>
+            重试
+          </Button>
+        </span>
+      )
     return (
       <div className="obs-wb-pane rp-pane">
-        {toolbar}
-        <div className="obs-empty-callout rp-empty" role="status">{body}</div>
+        {actions}
+        <div className="obs-empty-callout rp-empty" role="status">
+          {body}
+        </div>
         {modal}
       </div>
     )
   }
 
-  const assembleStart = bundle.stages.find((s) => s.key === 'assemble')?.startMs ?? Infinity
-  const dropped = bundle.nodes.filter((n) => frame.jev.get(n.id) === 'dropped')
-  const select = (id: string) => {
-    clock.pause()
-    const target = bundle.nodes.find((n) => n.id === id)
-    if (target && target.atMs > frame.cursorMs) clock.seek(target.atMs)
-    setPicked({ bundleId: bundle.id, nodeId: id })
+  const recall = bundle.nodes.filter(isMemory)
+  const decisions = prepared.jev
+  const sieved = bundle.nodes.filter((n) => frame.jev.has(n.id) && n.drawer !== 'vault' && n.drawer !== 'private')
+  const rounds = bundle.nodes.filter((n) => n.kind === 'round')
+  const toolCount = bundle.rounds?.length
+    ? bundle.rounds.reduce((sum, r) => sum + r.toolCount, 0) +
+      bundle.selfNotes.filter((n) => n.source === 'tool').length
+    : undefined
+  const tools = bundle.nodes.filter((n) => n.kind === 'tool' || n.attrs?.fromTool === 1)
+  const self = bundle.nodes.filter((n) => n.lane === 'self')
+  const lists = {
+    jev: sieved,
+    tools: bundle.nodes.filter((n) => n.kind === 'round' || tools.includes(n)),
+    self,
+    assembly: bundle.nodes.filter((n) => n.stage === 'assemble'),
+    data: [],
   }
-  const xr = bundle.cacheXRay
-  const current = bundle.assembly?.segments.length ? segmentsFromSizes(bundle.assembly.segments) : xr?.segments.current ?? []
-  const baseline = xr?.segments.baseline ?? []
-  const prefix = xr?.commonPrefixBytes ?? bundle.assembly?.commonPrefixBytes ?? 0
-  const fracture = baseline.length > 0 ? (xr?.divergence?.byteOffset ?? xr?.rawMismatchByte ?? null) : null
-
+  const titles = {
+    jev: 'JEV 筛选',
+    tools: '逐轮查证',
+    self: '自我记忆',
+    assembly: '提示词组装',
+    data: '记录与时间',
+  }
+  const count = (verdict: string) => sieved.filter((n) => decisions.get(n.id) === verdict).length
+  const kept = count('keep')
+  const sent = recall.filter((n) => delivered(bundle, frame, n))
+  const initial = recall.filter((n) => n.memorySource !== 'tool' && frame.visibleNodes.has(n.id))
+  const groups = pathSummary(initial, frame)
+  const unconfirmed = initial.filter(
+    (n) =>
+      !reviewPath(n, frame) &&
+      !delivered(bundle, frame, n) &&
+      !frame.jev.has(bundle.jevDecisions.find((d) => d.refNodeId === n.id)?.nodeId ?? n.id),
+  ).length
+  const select = (id: string, previous?: InspectorPick) => {
+    const target = bundle.nodes.find((n) => n.id === id)
+    if (!target) return
+    clock.pause()
+    const moment = decisions.has(id)
+      ? Math.max(target.atMs, prepared.decisionTimes.get(id) ?? prepared.sieveStartMs)
+      : target.atMs
+    if (moment > frame.cursorMs) clock.seek(moment)
+    setList(null)
+    setLens(null)
+    setPicked({ bundleId: bundle.id, nodeId: id, previous })
+  }
+  const close = () => {
+    setList(null)
+    setPicked(null)
+    stageRef.current?.focus({ preventScroll: true })
+  }
+  const toggleList = (key: NonNullable<typeof list>) => {
+    setLens(null)
+    clock.pause()
+    setPicked(null)
+    setList(list === key ? null : key)
+  }
+  const gaps = bundle.coverage.missing
+  const gap = !bundle.coverage.complete && (!gaps.length || gaps.some((g) => g !== 'node_limit' && g !== 'no_baseline'))
+  const coverageLabel = gap
+    ? '数据不全'
+    : gaps.includes('no_baseline')
+      ? '无缓存基线'
+      : bundle.memoryDetails?.length
+        ? '摘要折叠'
+        : '记录受限'
+  const round = activeRoundAt(bundle, frame.cursorMs, selected)
+  // An owner trace can contain text deliberately withheld by the replay
+  // endpoint. Only use the turn response when the exact question is visible.
+  const turn = !offline && bundle.query.text && bundle.query.text === conversation?.question ? conversation : null
+  const title = bundle.query.text || bundle.summary.title
   return (
     <div className="obs-wb-pane rp-pane">
-      {toolbar}
-      {offline && (
-        <div className="rp-offline" role="status">
-          <span>离线回放：{offline.name}</span>
-          {usageId && (
-            <Button size="sm" variant="quiet" icon={<Undo2 size={13} />} onClick={() => { setOffline(null); setPicked(null) }}>
-              回到在线数据
-            </Button>
-          )}
-        </div>
-      )}
       <div
         ref={stageRef}
-        className={`rp-stage${fullscreen ? ' fullscreen' : ''}`}
+        className={'rp-stage' + (fullscreen ? ' fullscreen' : '')}
+        data-expanded={expanded}
+        data-detail={detailed}
         role="region"
         tabIndex={0}
         aria-label="慢动作回放（空格播放/暂停，←/→ 单步，1/2/3 切换速度，Esc 关闭详情）"
         onKeyDown={onKeyDown}
       >
-        <ReplayCanvas key={bundle.id} bundle={bundle} frame={frame} playing={clock.playing} speed={clock.speed}
-          selectedId={selected?.id ?? null} onSelect={select} fullscreen={fullscreen}
-          onFullscreen={() => {
-            setFullscreen(!fullscreen)
-            stageRef.current?.focus({ preventScroll: true })
-          }}>
-          {selected && <ReplayInspector key={selected.id} bundle={bundle} node={selected} verdict={frame.jev.get(selected.id)}
-            onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
-            onSelect={select} onClose={() => {
-              setPicked(null)
-              stageRef.current?.focus({ preventScroll: true })
-            }} />}
-        </ReplayCanvas>
-        <ReplayControls clock={clock} frame={frame} stages={bundle.stages}>
-          {dropped.length > 0 && (
-            <button type="button" className="rp-tray" aria-expanded={trayOpen} onClick={() => setTrayOpen(!trayOpen)}>
-              {trayOpen ? '收起已筛掉的' : `已筛掉 ${dropped.length} 条`}
+        <div className="rp-toolbar">
+          <div className="rp-title">
+            <strong title={title}>{title}</strong>
+            {offline && (
+              <button
+                type="button"
+                title={offline.name}
+                onClick={() => {
+                  if (usageId) {
+                    close()
+                    setOffline(null)
+                  }
+                }}
+              >
+                离线{' '}
+                {usageId && (
+                  <>
+                    <Undo2 size={12} /> 回到在线数据
+                  </>
+                )}
+              </button>
+            )}
+          </div>
+          <div className="rp-index">
+            <button
+              type="button"
+              title="图中已点亮的记录和总数，含定位实体、引用、候选与工具来源"
+              onClick={() => stageRef.current?.querySelector<HTMLInputElement>('.sn-find input')?.focus()}
+            >
+              记录{' '}
+              <b>
+                {recall.filter((n) => frame.visibleNodes.has(n.id)).length}/{recall.length}
+              </b>
             </button>
-          )}
-          {frame.selfNotes.length > 0 && (
-            <button type="button" className="rp-notes-toggle" aria-expanded={notesOpen} onClick={() => setNotesOpen(!notesOpen)}>
-              ⊣ self_notes · {frame.selfNotes.length}
+            <button
+              type="button"
+              aria-expanded={list === 'jev'}
+              title="JEV 已给出筛选结论的候选数"
+              onClick={() => toggleList('jev')}
+            >
+              JEV <b>{sieved.length || '—'}</b>
             </button>
-          )}
-        </ReplayControls>
-        <p className="rp-caption" aria-live="polite">
-          {frame.event?.label || bundle.stages[frame.stageIndex]?.summary || STAGE_LABEL[frame.stage]}
-        </p>
-        {notesOpen && frame.selfNotes.length > 0 && (
-          <ul className="rp-self-notes" aria-label="自我泳道笔记">
-            {frame.selfNotes.map((n) => (
-              <li key={n.id}>{n.terminal && <span aria-label="终止于自我泳道">⊣ </span>}{n.text}</li>
-            ))}
-          </ul>
-        )}
-        {trayOpen && dropped.length > 0 && (
-          <ul className="rp-tray-list">
-            {dropped.map((n) => (
-              <li key={n.id}>
-                <button type="button" className="link-btn" onClick={() => select(n.id)}>{canvasLabel(n)}</button>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-      {frame.cursorMs >= assembleStart && current.length > 0 && (
-        <div className="rp-assembly">
-          <h4 className="cx-sub">第 5 段 · 提示词组装</h4>
-          <PromptSegmentRuler current={current} baseline={baseline} commonPrefixBytes={prefix} fractureByte={fracture} onFracture={onOpenCacheXRay} label="回放装配标尺" />
+            <span aria-hidden="true">·</span>
+            <button
+              type="button"
+              className="rp-input-focus"
+              title="在图中查看已确认进入首轮提示词的记忆"
+              aria-pressed={lens === 'input'}
+              onClick={() => {
+                clock.pause()
+                close()
+                setLens(lens === 'input' ? null : 'input')
+              }}
+            >
+              送入主脑 <b>{sent.length || (frame.stage === 'rounds' ? 0 : '—')}</b>
+            </button>
+            <button type="button" aria-expanded={list === 'tools'} onClick={() => toggleList('tools')}>
+              <b>{bundle.rounds?.length || rounds.length || '—'}</b> 轮 · <b>{toolCount ?? (tools.length || '—')}</b>{' '}
+              工具
+            </button>
+            {expanded && lists.assembly.length > 0 && (
+              <button type="button" aria-expanded={list === 'assembly'} onClick={() => toggleList('assembly')}>
+                组装
+              </button>
+            )}
+            {self.length > 2 && (
+              <button
+                type="button"
+                className="rp-diary"
+                aria-expanded={list === 'self'}
+                onClick={() => toggleList('self')}
+              >
+                自我 <b>{self.length}</b>
+              </button>
+            )}
+            <button
+              type="button"
+              className={'rp-data' + (gap ? ' gap' : '')}
+              aria-expanded={list === 'data'}
+              aria-label="记录与时间"
+              onClick={() => toggleList('data')}
+            >
+              {(gap || gaps.length > 0) && <span>{coverageLabel}</span>}
+              <Info size={14} />
+            </button>
+          </div>
+          {actions}
         </div>
-      )}
+        <ReplayCanvas
+          key={bundle.id}
+          bundle={bundle}
+          frame={frame}
+          lens={lens}
+          setLens={(v) => {
+            if (v) clock.pause()
+            setLens(v)
+          }}
+          detailed={detailed}
+          onDetail={setDetailed}
+          answer={turn?.answer}
+          expanded={expanded}
+          onExpand={() => setExpanded(!expanded)}
+          cache={
+            bundle.cacheXRay ? (
+              <ReplaySpectrum
+                report={bundle.cacheXRay}
+                activeRound={round}
+                onOpen={offline ? undefined : onOpenCacheXRay}
+              />
+            ) : undefined
+          }
+          playing={clock.playing}
+          graph={graph}
+          usageId={offline ? null : usageId}
+          selectedId={selected?.id ?? null}
+          onSelect={select}
+          onClearSelection={() => {
+            setPicked(null)
+            setList(null)
+          }}
+          onCameraChange={handleCameraChange}
+        >
+          {list && (
+            <aside className="rp-inspector rp-list" aria-label={titles[list]}>
+              <div className="rp-inspector-head">
+                <strong>{titles[list]}</strong>
+                <button type="button" aria-label="关闭列表" onClick={close}>
+                  <X size={16} />
+                </button>
+              </div>
+              {list === 'data' ? (
+                <>
+                  <p>
+                    {bundle.summary.model} · 调用耗时{' '}
+                    {bundle.summary.durationMs ? formatReplayMs(bundle.summary.durationMs) : '未记录'}
+                  </p>
+                  {bundle.contextEvents?.length ? (
+                    <p>记录了 {bundle.contextEvents.length} 次上下文变更。编号为执行顺序，目标层不代表已经送入。</p>
+                  ) : (
+                    <p>本次没有逐条上下文变更记录，按可核对的召回与写入证据回放。</p>
+                  )}
+                  <p>回放按事件顺序慢放。未记录联想来源时，只显示调用引用。各轮详情提供实测耗时。</p>
+                  {recall.some((n) => n.logicalOrder) && (
+                    <p>逐条点亮按阶段内的逻辑顺序播放。记录未提供每条记忆的独立耗时。</p>
+                  )}
+                  <p>
+                    {graph?.nodes?.length
+                      ? '星图沿用当前知识图谱的坐标。没有精确匹配的引用单独定位。灰点包含未唤醒的记忆，彩色线路只显示本次记录。'
+                      : offline
+                        ? '离线回放仅展示包内记录，不读取知识图谱。'
+                        : '当前图谱不可用，只显示本次调用的记录。'}
+                  </p>
+                  {graph && <p>本次显示当前星图的 {graph.nodes.filter((n) => !n.hidden).length} 个节点。</p>}
+                  {gaps.map((g) => (
+                    <p key={g}>
+                      {g === 'no_baseline'
+                        ? '没有可对比的缓存基线，无法核对前缀复用。'
+                        : g === 'node_limit' && bundle.memoryDetails?.length && bundle.contextEvents?.length
+                          ? '摘要只保留了部分节点。星图按逐条上下文记录补充站点。'
+                          : g === 'node_limit' && bundle.memoryDetails?.length
+                            ? '在线回放补充了已记录的记忆。脱敏文件仍保留原有数量限制。'
+                            : gapLabel[g] || g}
+                    </p>
+                  ))}
+                  <dl className="rp-facts">
+                    {bundle.stages.map((s) => (
+                      <div key={s.key}>
+                        <dt>{STAGE_LABEL[s.key]}</dt>
+                        <dd>
+                          {s.status === 'skipped'
+                            ? '跳过'
+                            : s.status === 'partial'
+                              ? '记录不全'
+                              : s.timing === 'measured'
+                                ? '实测 ' + formatReplayMs(s.endMs - s.startMs)
+                                : '逻辑顺序'}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              ) : (
+                <>
+                  {list === 'jev' && sieved.length > 0 && (
+                    <p>
+                      保留 {kept} · 调原文 {count('open')} · 筛除 {count('dropped')}
+                    </p>
+                  )}
+                  {list === 'jev' && (
+                    <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 16 条。送入主脑按首轮提示词核对。</p>
+                  )}
+                  {list === 'jev' && !!groups.other.length && <p className="rp-provenance">{groups.text}</p>}
+                  {list === 'jev' && frame.stage === 'rounds' && unconfirmed > 0 && (
+                    <p>另有 {unconfirmed} 条没有筛选结论，也没有证据确认送入主脑。</p>
+                  )}
+                  {lists[list].length === 0 && (
+                    <p>
+                      {list === 'jev' && groups.candidates && frame.stage === 'sieve'
+                        ? '尚未给出筛选结论。'
+                        : list === 'jev' && gaps.includes('unlinked_review')
+                          ? gapLabel.unlinked_review
+                          : '本次没有可核对的记录。'}
+                    </p>
+                  )}
+                  {lists[list].map((n) => {
+                    const meta =
+                      n.lane === 'self'
+                        ? n.attrs?.fromTool
+                          ? '工具读取'
+                          : n.attrs?.related
+                            ? '回看关联'
+                            : ''
+                        : n.kind === 'tool'
+                          ? toolContext(n, bundle).caption
+                          : verdictText(decisions.get(n.id))
+                    return (
+                      <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
+                        <span>
+                          {n.alias && !canvasLabel(n).startsWith(n.alias) && <small>{n.alias} </small>}
+                          {canvasLabel(n)}
+                        </span>
+                        <em>{meta}</em>
+                      </button>
+                    )
+                  })}
+                </>
+              )}
+            </aside>
+          )}
+          {selected && (
+            <ReplayInspector
+              key={JSON.stringify([offline ? null : usageId, bundle.id, selected.id])}
+              graphMatch={offline ? undefined : matchLabel(selected, graph)}
+              bundle={bundle}
+              node={selected}
+              usageId={offline ? null : usageId}
+              frame={frame}
+              onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
+              onSelect={(id, scrollTop) => select(id, picked ? { ...picked, scrollTop } : undefined)}
+              onBack={picked?.previous ? () => setPicked(picked.previous ?? null) : undefined}
+              scrollTop={picked?.scrollTop}
+              onClose={close}
+            />
+          )}
+        </ReplayCanvas>
+        {!bundle.cacheXRay && expanded && !!bundle.assembly?.segments.length && (
+          <div className="rp-segments">
+            组装 · 无缓存对照{' '}
+            {bundle.assembly.segments.map((s) => (
+              <span key={s.id} title={s.label}>
+                {s.bp.toUpperCase()} {s.bytes} B
+              </span>
+            ))}
+          </div>
+        )}
+        <ReplayControls
+          bundle={bundle}
+          clock={clock}
+          frame={frame}
+          stages={bundle.stages}
+          onNavigate={() => {
+            setPicked(null)
+            setList(null)
+          }}
+        />
+      </div>
       {modal}
     </div>
   )
 }
-
 export default ReplayPane

@@ -6,7 +6,8 @@ import { GraphInsightsDrawer, type GraphInsight } from '../GraphInsightsDrawer'
 import { GraphCanvas } from './GraphCanvas'
 import { GraphNodeDossier } from './GraphNodeDossier'
 import { GraphToolbar } from './GraphToolbar'
-import { VB_H, VB_W } from './layout'
+import { useGraphTheme } from './useGraphTheme'
+import { useMapCamera } from './useMapCamera'
 import { useGraphLayout } from './useGraphLayout'
 import type {
   GlobalKnowledgeGraphProps,
@@ -16,9 +17,9 @@ import type {
   KnowledgeSearchHit,
   KnowledgeSubgraphData,
   NodeDossier,
-  PositionedNode,
 } from './types'
 import '../../styles/graph.css'
+import '../../styles/graph/focus.css'
 
 export function GlobalKnowledgeGraph({
   selectedKey,
@@ -42,16 +43,21 @@ export function GlobalKnowledgeGraph({
   const [insightsOpen, setInsightsOpen] = useState(false)
   const [topLead, setTopLead] = useState<GraphInsight | null>(null)
   const [leadBusy, setLeadBusy] = useState(false)
-  const [search, setSearch] = useState(() =>
-    typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('q') ?? '') : '',
-  )
+  const [params] = useState(() => new URLSearchParams(window.location.search))
+  const replayUsageId = params.get('replayUsageId') || ''
+  const returnToReplay = replayUsageId && /^[a-zA-Z0-9_-]+$/.test(replayUsageId)
+    ? '/observe/trace/' + encodeURIComponent(replayUsageId) + '?tab=replay' : ''
+  const [typedSearch, setSearch] = useState<string | null>(null)
+  const search = typedSearch ?? (selectedKey ? '' : params.get('q') ?? '')
+  const initialLookup = useRef(false)
   const [remoteSearchState, setRemoteSearchState] = useState<{ q: string; items: KnowledgeSearchHit[] }>({ q: '', items: [] })
   const [hoveredKey, setHoveredKey] = useState<string>('')
   const [selectedEdge, setSelectedEdge] = useState<KnowledgeGraphEdge | null>(null)
   const [fullscreen, setFullscreen] = useState(false)
-  const [zoom, setZoom] = useState(1)
-  const [pan, setPan] = useState({ x: 0, y: 0 })
-  const [dragOverrides, setDragOverrides] = useState<Record<string, { x: number; y: number }>>({})
+  const theme = useGraphTheme()
+  const [twoHops, setTwoHops] = useState(true)
+  const { plotRef, size, zoom, offset, resetCamera, zoomBy, nudge, dragOverrides, setDragOverrides,
+    onCanvasPointerDown, onNodePointerDown, onPointerMove, finishPointer } = useMapCamera()
 
   const [subgraph, setSubgraph] = useState<KnowledgeSubgraphData | null>(null)
   const [subgraphBusy, setSubgraphBusy] = useState(false)
@@ -78,35 +84,10 @@ export function GlobalKnowledgeGraph({
   const [mergeTargetId, setMergeTargetId] = useState('')
   const [nodeWeaving, setNodeWeaving] = useState(false)
 
-  const stageRef = useRef<HTMLDivElement | null>(null)
   const svgRef = useRef<SVGSVGElement | null>(null)
-  const zoomRef = useRef(zoom)
   const subgraphCtrlRef = useRef<AbortController | null>(null)
   const pathCtrlRef = useRef<AbortController | null>(null)
   const autoExpandedKeyRef = useRef('')
-  const panState = useRef<{
-    mode: 'none' | 'pan' | 'node'
-    key?: string
-    startX: number
-    startY: number
-    origX: number
-    origY: number
-    scale: number
-    moved: boolean
-  }>({
-    mode: 'none',
-    startX: 0,
-    startY: 0,
-    origX: 0,
-    origY: 0,
-    scale: 1,
-    moved: false,
-  })
-
-  useEffect(() => {
-    zoomRef.current = zoom
-  }, [zoom])
-
   useEffect(() => {
     const ctrl = new AbortController()
     const params = new URLSearchParams({ limit: String(limit) })
@@ -125,7 +106,7 @@ export function GlobalKnowledgeGraph({
         setLoading(false)
       })
     return () => ctrl.abort()
-  }, [limit, includeSelf, untilMonth, reloadTick])
+  }, [limit, includeSelf, untilMonth, reloadTick, setDragOverrides])
 
   useEffect(() => {
     const activeCount = data?.activeInsightCount ?? 0
@@ -171,7 +152,7 @@ export function GlobalKnowledgeGraph({
         { signal: ctrl.signal },
       )
         .then((res) => setRemoteSearchState({ q, items: res.items ?? [] }))
-        .catch(() => {})
+        .catch(() => { if (!ctrl.signal.aborted) setRemoteSearchState({ q, items: [] }) })
     }, 180)
     return () => {
       window.clearTimeout(timer)
@@ -202,9 +183,12 @@ export function GlobalKnowledgeGraph({
     visibleNodes,
     visibleEdges,
     pathNodeKeys,
-    pathEdgePairs,
+    pathEdgeKeys,
     focusKey,
     focusNeighbors,
+    secondNeighbors,
+    showSecond,
+    secondEdges,
     communityBadges,
     visibleLabelMap,
     hoveredNode,
@@ -222,6 +206,8 @@ export function GlobalKnowledgeGraph({
     pathResult,
     search,
     zoom,
+    size,
+    twoHops,
   })
 
   const mergedSearchHits = useMemo<KnowledgeSearchHit[]>(() => {
@@ -247,8 +233,18 @@ export function GlobalKnowledgeGraph({
       seen.add(r.key)
       out.push({ ...r, onCanvas: nodeByKey.has(r.key) })
     }
-    return out.slice(0, 10)
+    const normalized = q.toLowerCase()
+    return out.sort((a, b) => Number(b.name.toLowerCase() === normalized) - Number(a.name.toLowerCase() === normalized)).slice(0, 10)
   }, [search, localSearchHits, remoteSearchState, nodeByKey])
+
+  // The replay carries a display label, not an entity ID. Ambiguous matches stay in the picker.
+  useEffect(() => {
+    if (initialLookup.current || !returnToReplay || selectedKey || typedSearch !== null || !search || loading) return
+    if (remoteSearchState.q !== search.trim()) return
+    initialLookup.current = true
+    const exact = mergedSearchHits.filter(n => n.name.toLowerCase() === search.trim().toLowerCase())
+    if (exact.length === 1) onSelectKey(exact[0].key)
+  }, [loading, returnToReplay, selectedKey, typedSearch, search, remoteSearchState.q, mergedSearchHits, onSelectKey])
 
   const expandSubgraph = useCallback(async (key: string, hops: 1 | 2 = 2, silent = false) => {
     subgraphCtrlRef.current?.abort()
@@ -268,9 +264,8 @@ export function GlobalKnowledgeGraph({
       setKindFilter('all')
       setHideOrphans(false)
       setCollapseChildren(false)
-      setDragOverrides({})
-      setZoom(1)
-      setPan({ x: 0, y: 0 })
+      resetCamera()
+      setTwoHops(hops === 2)
       setLayerFilter('all')
       if (!silent) onSelectKey(key)
     } catch (e) {
@@ -279,7 +274,7 @@ export function GlobalKnowledgeGraph({
     } finally {
       if (subgraphCtrlRef.current === ctrl) setSubgraphBusy(false)
     }
-  }, [onSelectKey])
+  }, [onSelectKey, resetCamera])
 
   // Auto-expand off-canvas nodes selected from the Directory Tree when the overview is truncated.
   useEffect(() => {
@@ -296,45 +291,11 @@ export function GlobalKnowledgeGraph({
     void expandSubgraph(selectedKey, 2, true)
   }, [selectedKey, loading, data, subgraphBusy, nodeByKey, subgraph?.centerKey, expandSubgraph])
 
-  useEffect(() => {
-    const svg = svgRef.current
-    if (!svg) return
-    const handleWheel = (e: WheelEvent) => {
-      e.preventDefault()
-      const rect = svg.getBoundingClientRect()
-      const svgScale = Math.max(VB_W / Math.max(1, rect.width), VB_H / Math.max(1, rect.height))
-      const offsetX = (rect.width - VB_W / svgScale) / 2
-      const offsetY = (rect.height - VB_H / svgScale) / 2
-      const mx = (e.clientX - rect.left - offsetX) * svgScale
-      const my = (e.clientY - rect.top - offsetY) * svgScale
-      const curZoom = zoomRef.current
-      const factor = e.deltaY < 0 ? 1.13 : 0.88
-      const nextZoom = Math.min(3.4, Math.max(0.45, curZoom * factor))
-      const scaleRatio = nextZoom / curZoom
-      zoomRef.current = nextZoom
-      setZoom(nextZoom)
-      setPan((prev) => ({
-        x: mx - (mx - prev.x) * scaleRatio,
-        y: my - (my - prev.y) * scaleRatio,
-      }))
-    }
-    svg.addEventListener('wheel', handleWheel, { passive: false })
-    return () => svg.removeEventListener('wheel', handleWheel)
-  }, [loading, error, visibleNodes.length])
-
-  const getSvgScale = () => {
-    const rect = svgRef.current?.getBoundingClientRect()
-    if (!rect || rect.width === 0 || rect.height === 0) return 1
-    return Math.max(VB_W / rect.width, VB_H / rect.height)
-  }
-
   const exitSubgraph = () => {
     subgraphCtrlRef.current?.abort()
     setSubgraph(null)
     setSubgraphError('')
-    setDragOverrides({})
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
+    resetCamera()
   }
 
   const runPathSearch = async (fromKey: string, toKey: string) => {
@@ -354,6 +315,10 @@ export function GlobalKnowledgeGraph({
         'GET',
         { signal: ctrl.signal },
       )
+      resetCamera()
+      setKindFilter('all')
+      setHideOrphans(false)
+      setCollapseChildren(false)
       setPathResult(res)
       if (res.nodes.length > 0 && res.nodes.some((n) => !nodeByKey.has(n.key))) {
         setSubgraph({
@@ -363,8 +328,7 @@ export function GlobalKnowledgeGraph({
           nodes: res.nodes,
           edges: res.edges,
         })
-        setZoom(1)
-        setPan({ x: 0, y: 0 })
+        resetCamera()
       }
     } catch (e) {
       if ((e as Error).name === 'AbortError') return
@@ -375,101 +339,45 @@ export function GlobalKnowledgeGraph({
   }
 
   const flyToNode = (key: string) => {
+    resetCamera()
     setSelectedEdge(null)
-    const target = nodeByKey.get(key)
-    if (target) {
-      const stageW = stageRef.current?.clientWidth ?? 1200
-      const nextZoom = Math.max(zoom, 1.4)
-      const xOffset = stageW > 760 ? -185 : 0
-      setZoom(nextZoom)
-      setPan({
-        x: VB_W / 2 + xOffset - target.x * nextZoom,
-        y: VB_H / 2 - target.y * nextZoom,
-      })
-      setLayerFilter('all')
-      onSelectKey(key)
-      setSearch('')
-      return
-    }
     setSearch('')
-    void expandSubgraph(key, 2)
-  }
-
-  const resetCamera = () => {
-    setZoom(1)
-    setPan({ x: 0, y: 0 })
-    setDragOverrides({})
-  }
-
-  const onCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (
-      (e.target as Element).closest('.gkg-node') ||
-      (e.target as Element).closest('.gkg-edge-hit') ||
-      (e.target as Element).closest('.gkg-edge-pill-g')
-    ) {
+    setHoveredKey('')
+    setEditOpen(false)
+    setGovMsg('')
+    if (!nodeByKey.has(key)) {
+      void expandSubgraph(key, 2)
       return
     }
-    e.currentTarget.setPointerCapture(e.pointerId)
-    panState.current = {
-      mode: 'pan',
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: pan.x,
-      origY: pan.y,
-      scale: getSvgScale(),
-      moved: false,
+    if (!visibleNodes.some(n => n.key === key)) {
+      setKindFilter('all')
+      setHideOrphans(false)
+      setCollapseChildren(false)
     }
+    setLayerFilter('all')
+    onSelectKey(key)
   }
 
-  const onNodePointerDown = useCallback((e: React.PointerEvent<SVGGElement>, n: PositionedNode) => {
-    e.stopPropagation()
-    e.currentTarget.ownerSVGElement?.setPointerCapture(e.pointerId)
-    const rect = svgRef.current?.getBoundingClientRect()
-    const scale = !rect || rect.width === 0 || rect.height === 0 ? 1 : Math.max(VB_W / rect.width, VB_H / rect.height)
-    panState.current = {
-      mode: 'node',
-      key: n.key,
-      startX: e.clientX,
-      startY: e.clientY,
-      origX: n.x,
-      origY: n.y,
-      scale,
-      moved: false,
-    }
-  }, [])
-
-  const onPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    const st = panState.current
-    if (st.mode === 'none') return
-    const dx = (e.clientX - st.startX) * st.scale
-    const dy = (e.clientY - st.startY) * st.scale
-    if (Math.abs(e.clientX - st.startX) > 3 || Math.abs(e.clientY - st.startY) > 3) st.moved = true
-    if (st.mode === 'pan') {
-      setPan({ x: st.origX + dx, y: st.origY + dy })
-    } else if (st.mode === 'node' && st.key) {
-      const nx = st.origX + dx / zoom
-      const ny = st.origY + dy / zoom
-      setDragOverrides((prev) => ({ ...prev, [st.key!]: { x: nx, y: ny } }))
-    }
+  const closeDossier = () => {
+    onSelectKey('')
+    setSearch('')
+    setHoveredKey('')
+    setEditOpen(false)
+    setGovMsg('')
+    resetCamera()
   }
 
   const onPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
-    const st = panState.current
-    if (st.mode === 'node' && st.key && !st.moved) {
-      flyToNode(st.key)
-    } else if (st.mode === 'pan' && !st.moved) {
-      if (selectedEdge) {
-        setSelectedEdge(null)
-      } else if (selectedKey) {
-        onSelectKey('')
-      }
-    }
-    panState.current = { mode: 'none', startX: 0, startY: 0, origX: 0, origY: 0, scale: 1, moved: false }
-    try {
-      e.currentTarget.releasePointerCapture(e.pointerId)
-    } catch {
-      // ignore
-    }
+    const key = finishPointer(e)
+    if (key === undefined) return
+    if (key) flyToNode(key)
+    else if (selectedEdge) setSelectedEdge(null)
+    else if (selectedKey) closeDossier()
+  }
+
+  const pan = {
+    x: size.width / 2 * (1 - zoom) + offset.x,
+    y: size.height / 2 * (1 - zoom) + offset.y,
   }
 
   const activeDossier = selectedKey && dossierState?.key === selectedKey ? dossierState.data : null
@@ -558,8 +466,10 @@ export function GlobalKnowledgeGraph({
   const monthIndex = untilMonth ? months.indexOf(untilMonth) : months.length
 
   return (
-    <div className={`gkg-shell${fullscreen ? ' fullscreen' : ''}`}>
+    <div data-theme={theme.dark ? 'dark' : 'light'} className={`gkg-shell${fullscreen ? ' fullscreen' : ''}`}>
       <GraphToolbar
+        returnToReplay={returnToReplay}
+        searchReady={remoteSearchState.q === search.trim()}
         data={data}
         subgraph={subgraph}
         activeNodesRaw={activeNodesRaw}
@@ -579,8 +489,14 @@ export function GlobalKnowledgeGraph({
         pathError={pathError}
         onSearchChange={setSearch}
         onFlyToNode={flyToNode}
-        onKindFilterChange={setKindFilter}
+        onKindFilterChange={(kind) => {
+          if (selectedKey && kind !== 'all' && nodeByKey.get(selectedKey)?.kind !== kind) closeDossier()
+          setSelectedEdge(null)
+          setPathResult(null)
+          setKindFilter(kind)
+        }}
         onLimitChange={(n) => {
+          if (limit === n) return
           setLoading(true)
           setLimit(n)
         }}
@@ -642,9 +558,19 @@ export function GlobalKnowledgeGraph({
         </div>
       )}
 
-      <div className="gkg-stage" ref={stageRef}>
+      <div className="gkg-stage" data-stage={theme.dark ? 'dark' : 'light'} data-inspecting={Boolean(selectedKey)}>
         <GraphCanvas
           svgRef={svgRef}
+          plotRef={plotRef}
+          size={size}
+          onNudge={nudge}
+          secondNeighbors={secondNeighbors}
+          showSecond={showSecond}
+          secondEdges={secondEdges}
+          onToggleTwoHops={() => { resetCamera(); setTwoHops(v => !v) }}
+          onClearSelection={closeDossier}
+          darkStage={theme.dark}
+          onToggleDarkStage={theme.toggle}
           data={data}
           subgraph={subgraph}
           subgraphBusy={subgraphBusy}
@@ -664,7 +590,7 @@ export function GlobalKnowledgeGraph({
           focusNeighbors={focusNeighbors}
           pathResult={pathResult}
           pathNodeKeys={pathNodeKeys}
-          pathEdgePairs={pathEdgePairs}
+          pathEdgeKeys={pathEdgeKeys}
           selectedEdge={selectedEdge}
           communityBadges={communityBadges}
           visibleLabelMap={visibleLabelMap}
@@ -687,8 +613,8 @@ export function GlobalKnowledgeGraph({
           onOpenInsights={() => setInsightsOpen(true)}
           onOpenMemory={onOpenMemory}
           onMutated={refreshGraph}
-          onZoomIn={() => setZoom((z) => Math.min(3.2, z * 1.22))}
-          onZoomOut={() => setZoom((z) => Math.max(0.35, z * 0.82))}
+          onZoomIn={() => zoomBy(1.22)}
+          onZoomOut={() => zoomBy(1 / 1.22)}
           onResetCamera={resetCamera}
           onToggleFullscreen={() => setFullscreen((v) => !v)}
           onUntilMonthChange={setUntilMonth}
@@ -713,9 +639,8 @@ export function GlobalKnowledgeGraph({
             parentTargetId={parentTargetId}
             mergeTargetId={mergeTargetId}
             otherGraphEntities={otherGraphEntities}
-            onClose={() => {
-              onSelectKey('')
-            }}
+            onClose={closeDossier}
+            returnToReplay={returnToReplay}
             onRetry={() => setReloadTick((n) => n + 1)}
             onExpandSubgraph={(k, h) => void expandSubgraph(k, h)}
             onRunNodeWeave={(k) => void runNodeWeave(k)}

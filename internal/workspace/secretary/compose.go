@@ -41,6 +41,7 @@ const recallQueryBytes = 4000
 // the input then gives the model: the agent, the settings, the items by
 // alias, the history, the memories, the sources, and the dependencies.
 type Context struct {
+	reviewPaths       map[memory.Ref]string
 	Judge             EvidenceJudge   `json:"-"`
 	Clipped           map[string]bool `json:"-"`
 	Documents         map[string]workspace.Doc
@@ -189,10 +190,15 @@ func Gather(ctx context.Context, u ContextUnit, req workspace.DeskTurnRequest, c
 		return out, err
 	}
 	limit := historyLimit(total)
+	out.notePath("workspace", out.Dependencies...)
+	routeDependencies(memory.GatewayFrom(ctx), "工作区事项依据", out.Dependencies)
+	start := len(out.Dependencies)
 	history, err := u.Turns(ctx, conversation, limit, out.Agent.ID, req.ThingID, &out.Dependencies)
 	if err != nil {
 		return out, err
 	}
+	out.notePath("history", out.Dependencies[start:]...)
+	routeDependencies(memory.GatewayFrom(ctx), "保留历史轮次的引用依据", out.Dependencies[start:])
 	if err := countOverflow(ctx, u, conversation, total-limit); err != nil {
 		return out, err
 	}
@@ -266,6 +272,7 @@ type InputUnit interface {
 // business is the business time.
 func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c *Context, recall Recall, business time.Time) (string, map[string]workspace.Memory, error) {
 	var prompt strings.Builder
+	g := memory.GatewayFrom(ctx)
 	loc := c.Settings.Location()
 	c.Plan = memory.PlanQuery(req.Text, business, loc)
 	var projectID *string
@@ -280,10 +287,13 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 		projectID = &project
 	}
+	beforeCatalog := len(c.Dependencies)
 	catalog, err := documentCatalog(ctx, u, req, c)
 	if err != nil {
 		return "", nil, err
 	}
+	c.notePath("workspace", c.Dependencies[beforeCatalog:]...)
+	routeDependencies(g, "工作区文档目录依据", c.Dependencies[beforeCatalog:])
 	view := WorkspaceView{City: c.Settings.City, Location: loc, Projects: c.Projects, OpenCounts: c.Counts, Tasks: c.Tasks, Ideas: c.Ideas, Recent: c.Recent}
 	for _, t := range c.History {
 		turn := HistoryTurn{Text: t.Text, Reply: t.Reply, Outdated: t.Outdated}
@@ -328,7 +338,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		budget.Candidates, budget.Tokens = 20, 6000
 	}
 	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
-	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
+	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready, TraceLinks: true}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
 	if err != nil {
 		return "", nil, err
 	}
@@ -342,27 +352,29 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	ids := make([]string, 0, len(recalled.Memories))
 	for _, ref := range recalled.Memories {
-		ids = append(ids, string(ref.ID))
+		// Team recall also carries sources and entities. Only claims have a
+		// workspace.Memory row. Sources have a separate read below.
+		if ref.Kind == memory.ClaimKind || g == nil {
+			ids = append(ids, string(ref.ID))
+		}
 	}
 	memories, err := u.Memories(ctx, c.Agent.ID, ids)
 	if err != nil {
 		return "", nil, err
 	}
-	for _, m := range memories {
-		if contextbuilder.MemoryAllowed(m, c.Agent) {
-			c.Memories[m.ID] = m
-		}
-	}
-	ranked := []workspace.Memory{}
-	for _, ref := range recalled.Memories {
-		if m, ok := c.Memories[string(ref.ID)]; ok {
-			ranked = append(ranked, m)
-		}
-	}
+	routeRecall(g, &recalled, memories)
+	ranked := routeRanked(g, c, recalled.Memories, memories)
 	if err = u.FinishUse(ctx, c.Agent, req.ThingID, req.Text, ranked, &c.Use); err != nil {
 		return "", nil, err
 	}
-	given := Memories{Use: c.Use, Location: loc, Recalled: ranked, TimeRelaxed: recalled.TimeRelaxed}
+	c.Use.RecallLinks = recalled.Links
+	for _, rule := range c.Use.Rules {
+		c.notePath("stable", claim("", rule).Ref)
+	}
+	for _, deadline := range c.Use.DeadlineMemories {
+		c.notePath("stable", claim("", deadline).Ref)
+	}
+	given := Memories{gateway: g, Use: c.Use, Location: loc, Recalled: ranked, TimeRelaxed: recalled.TimeRelaxed}
 	if req.ThingID != nil {
 		given.Readable = func(m workspace.Memory) bool {
 			return u.Readable(ctx, *req.ThingID, c.Agent.ID, memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind})
@@ -382,6 +394,13 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if err != nil {
 		return "", nil, err
 	}
+	if g != nil {
+		// Source selection can only narrow the recall. Do not turn a denied
+		// graph edge into a fresh direct hit at the formatting boundary.
+		excerpts = slices.DeleteFunc(slices.Clone(excerpts), func(e memory.RecallExcerpt) bool {
+			return !g.Active(e.Ref) || !slices.ContainsFunc(recalled.Excerpts, func(r memory.RecallExcerpt) bool { return r.Ref == e.Ref })
+		})
+	}
 
 	given.Pointers = c.Judge != nil || skipReview
 	if given.Pointers && c.Use.ProjectHandover != nil {
@@ -394,7 +413,12 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 				}
 			}
 		}
-		given.Use.Supplemental = slices.DeleteFunc(slices.Clone(c.Use.Supplemental), func(m workspace.Memory) bool { return protected[m.ID] })
+		given.Use.Supplemental = slices.DeleteFunc(slices.Clone(c.Use.Supplemental), func(m workspace.Memory) bool {
+			if protected[m.ID] {
+				trimRef(g, claim("", m).Ref, "", "duplicate", "交接说明单独提供依据")
+			}
+			return protected[m.ID]
+		})
 	}
 	// Probe with dynamic lines deferred so only distinct, readable aliases count.
 	shown := RenderMemories(given)
@@ -411,10 +435,11 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if provider, ok := u.(interface {
 		ContextAnchor(context.Context, string, workspace.Agent, *string) (roles.ContextAnchor, error)
 	}); ok {
-		if anchor, err := provider.ContextAnchor(ctx, pointerValue(projectID), c.Agent, req.ThingID); err == nil {
+		if anchor, err := provider.ContextAnchor(ctx, pointerValue(projectID), c.Agent, req.ThingID); err == nil && routeAnchor(g, anchor) {
 			prompt.WriteString(roles.FormatContextAnchorStatic(anchor))
 			live = roles.FormatContextAnchorDynamic(anchor)
 			c.Dependencies = append(c.Dependencies, anchor.Refs...)
+			c.notePath("anchor", anchor.Refs...)
 		}
 	}
 	if shown.StableText != "" {
@@ -437,6 +462,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	remaining := contextbuilder.JEVRunes
 	if given.Pointers {
 		trace := contextbuilder.NewJEVTrace(req.Text, shown.DynamicClaims, sent, excerpts, loc)
+		routeCandidates(g, &trace, shown.DynamicClaims, excerpts)
 		if omitted := len(shown.DynamicClaims) + len(excerpts) - len(trace.Candidates); omitted > 0 {
 			if err := u.Overflow(ctx, "recall_budget", omitted); err != nil {
 				return "", nil, err
@@ -450,34 +476,52 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		} else {
 			trace.Fallback = "skipped"
 		}
-		claims, remaining = c.renderPointers(&prompt, trace, &shown, excerpts)
+		c.noteCandidates(trace, shown.DynamicClaims, excerpts)
+		claims, remaining = c.renderPointers(g, &prompt, trace, &shown, excerpts)
 	} else {
 		// Direct excerpts share the original-text budget with conversation windows.
-		excerptText, excerptRefs := RenderExcerpts(excerpts, loc, c.Sources)
+		for i, e := range excerpts {
+			g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: fmt.Sprintf("S%d", i+1), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"})
+		}
+		excerptText, excerptRefs := renderExcerpts(excerpts, loc, c.Sources, &shown.written)
 		prompt.WriteString(excerptText)
 		c.Dependencies = append(c.Dependencies, excerptRefs...)
+		c.notePath("direct", excerptRefs...)
 		for _, src := range c.Sources {
 			remaining -= utf8.RuneCountInString(src.Text)
 		}
 		for _, claim := range shown.DynamicClaims {
+			g.Admit(memory.ContextEvent{Ref: claim.Ref, Alias: claim.Label, Source: "retrieval", Layer: "L4a", Note: "无需快筛，直接引用"})
+			c.notePath("direct", claim.Ref)
 			if c.Judge == nil || len(sent[claim.Label].Sources) > 0 {
 				claims = append(claims, claim)
 			}
 		}
 	}
 	c.Dependencies = append(c.Dependencies, shown.Dependencies...)
+	claims = expandableClaims(g, claims, remaining)
 	if len(claims) > 0 && remaining > 0 {
 		groups, gaps, err := u.Evidence(ctx, c.Agent.ID, req.ThingID, claims, c.Use.Ready)
 		if err != nil {
 			return "", nil, err
 		}
-		evidenceText, evidenceRefs := RenderEvidence(contextbuilder.BudgetEvidence(groups, remaining), gaps, loc, c.Sources)
+		budgeted := routeEvidence(g, groups, claims, remaining, given.Pointers)
+		for _, group := range budgeted {
+			c.notePath("proof", group.Window.ProofRefs...)
+			routeDependencies(g, "原话窗口的权限依据", group.Window.ProofRefs)
+			for _, message := range group.Window.Messages {
+				c.notePath("evidence", message.Ref)
+			}
+		}
+		evidenceText, evidenceRefs := renderEvidence(budgeted, gaps, loc, c.Sources, &shown.written, sent)
 		prompt.WriteString(evidenceText)
 		c.Dependencies = append(c.Dependencies, evidenceRefs...)
 	}
-	if err := handoverEvidence(ctx, u, c, &prompt, sent); err != nil {
+	beforeHandover := len(c.Dependencies)
+	if err := handoverEvidence(ctx, u, c, &prompt, sent, &shown.written); err != nil {
 		return "", nil, err
 	}
+	c.notePath("handover", c.Dependencies[beforeHandover:]...)
 	c.Dependencies = uniqueRefs(c.Dependencies)
 	request := Request{Now: business, Location: loc, Text: req.Text, Attachments: c.AttachmentContext, RecentTopic: buildRecentTopicCue(c.History, business)}
 	if t, ok := c.Aliases["THIS"]; ok {
@@ -485,7 +529,10 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	}
 	prompt.WriteString(live)
 	prompt.WriteString(RenderRequest(request))
-	return prefix + HideIdentifiers(prompt.String()), sent, nil
+	input := prefix + HideIdentifiers(prompt.String())
+	c.Use.InputMarks = shown.written.bind(input, c.Dependencies)
+	c.Use.ReviewPaths = c.reviewSlots()
+	return input, sent, nil
 }
 
 func needsEvidenceReview(claims []contextbuilder.Claim, excerpts []memory.RecallExcerpt) bool {
@@ -702,7 +749,7 @@ func handoverLines(h *workspace.ProjectHandover) []workspace.ProjectSentence {
 // including completed items that are absent from the ordinary unfinished task
 // list. Aliases remain server-owned; the model decides which evidence the
 // user's correction concerns.
-func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.Builder, sent map[string]workspace.Memory) error {
+func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.Builder, sent map[string]workspace.Memory, written *inputWrites) error {
 	h := c.Use.ProjectHandover
 	if h == nil || h.WrittenAt == nil {
 		return nil
@@ -744,6 +791,7 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 					}
 					c.Aliases[alias] = clean
 					c.Dependencies = append(c.Dependencies, refs...)
+					routeDependencies(memory.GatewayFrom(ctx), "交接事项依据", refs)
 				}
 				shown := c.Aliases[alias]
 				labels[e.ID] = alias
@@ -761,6 +809,9 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 			return err
 		}
 		for _, m := range ms {
+			if !memory.GatewayFrom(ctx).Admit(memory.ContextEvent{Ref: claim("", m).Ref, Source: "summary_anchor", Layer: "L4a", Drawer: m.PrivacyDrawer, Note: "项目交接依据"}) {
+				continue
+			}
 			alias := ""
 			for k, v := range sent {
 				if v.ID == m.ID {
@@ -771,7 +822,9 @@ func handoverEvidence(ctx context.Context, u InputUnit, c *Context, b *strings.B
 			if alias == "" {
 				alias = contextbuilder.NextAlias("M", sent)
 				sent[alias] = m
-				fmt.Fprintf(b, "\n交接说明依据当前记忆 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, c.Settings.Location()))
+				line := fmt.Sprintf("交接说明依据当前记忆 [%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, c.Settings.Location()))
+				b.WriteString("\n" + line)
+				written.add(claim(alias, m).Ref, "other", line)
 			}
 			labels[m.ID] = alias
 			c.Dependencies = append(c.Dependencies, memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind})

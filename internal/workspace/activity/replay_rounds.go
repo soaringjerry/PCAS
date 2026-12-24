@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
@@ -14,12 +15,23 @@ import (
 const replayNodeLimit = 50
 
 type ReplayRoundToolInfo struct {
-	Tool        string `json:"tool"`
-	Role        string `json:"role"`
-	Count       int    `json:"count"`
-	OutputBytes int    `json:"outputBytes"`
-	DurationMS  int64  `json:"durationMs"`
-	Error       bool   `json:"error"`
+	MemoryIDs       []string               `json:"memoryIds,omitzero"`
+	MemoryLinks     []ReplayToolMemoryLink `json:"memoryLinks,omitempty"`
+	links           []memory.RecallLink
+	memoryLinks     []ReplayToolMemoryLink
+	refs            []memory.Ref
+	readAlias       string
+	memoryIDs       []string
+	Tool            string `json:"tool"`
+	Role            string `json:"role"`
+	Count           int    `json:"count"`
+	OutputBytes     int    `json:"outputBytes"`
+	DurationMS      int64  `json:"durationMs"`
+	Error           bool   `json:"error"`
+	Source          string `json:"source"`
+	CountKnown      bool   `json:"countKnown"`
+	OutputKnown     bool   `json:"outputKnown"`
+	StartedOffsetMS *int64 `json:"startedOffsetMs,omitempty"`
 }
 
 type ReplayRoundInfo struct {
@@ -36,10 +48,10 @@ type ReplayRoundInfo struct {
 	DurationMS        int64                 `json:"durationMs"`
 	ToolCount         int                   `json:"toolCount"`
 	Tools             []ReplayRoundToolInfo `json:"tools"`
+	transcript        bool
 }
 
-// Decode only the fields needed for projection. Arguments, model messages
-// and tool output never enter the graph builder.
+// Arguments, model messages and tool output never enter the graph builder.
 type replayRoundInput struct {
 	Round, InputTokens, CachedInputTokens, CacheWriteTokens, OutputTokens int
 	ToolsOffered, MovingBreakpoint                                        bool
@@ -51,9 +63,14 @@ type replayRoundInput struct {
 }
 
 type replayToolTrace struct {
+	refs                             []memory.Ref
+	links                            []memory.RecallLink
+	Query                            string
 	Tool, Kind, Origin, MemoryOrigin string
-	Role, Summary, Error             string
-	Count, Round, OutputBytes        int
+	Role, Error                      string
+	Count, OutputBytes               *int
+	StartedOffsetMS                  *int64
+	Round                            int
 	DurationMS                       int64
 }
 
@@ -75,24 +92,49 @@ var replayToolLabels = map[string]string{
 	"unknown": "工具",
 }
 
-func (t replayToolTrace) info() ReplayRoundToolInfo {
+func (t replayToolTrace) info(source string) ReplayRoundToolInfo {
 	if replayToolLabels[t.Tool] == "" {
 		t.Tool = "unknown"
 	}
 	if strings.Contains(t.Role, ":") || (!roles.ValidRoleKey(t.Role) && t.Role != "specialist" && t.Role != "shopkeeper") {
 		t.Role = ""
 	}
-	return ReplayRoundToolInfo{t.Tool, t.Role, max(0, t.Count), max(0, t.OutputBytes), max(0, t.DurationMS), t.Error != ""}
+	info := ReplayRoundToolInfo{Tool: t.Tool, Role: t.Role, DurationMS: max(0, t.DurationMS), Error: t.Error != "", Source: source}
+	if !info.Error && t.Tool != "unknown" && source != "transcript" {
+		info.refs = t.refs
+		if t.Tool == "archivist_search_memories" || t.Tool == "archivist_deep_research" {
+			info.links = t.links
+		}
+		// This tool records exactly the requested alias in Query. Do not
+		// match search text, failed reads or duplicate notices to memories.
+		if t.refs == nil && t.Tool == "archivist_read_evidence" && t.Count != nil && *t.Count > 0 {
+			if alias := strings.ToUpper(strings.TrimSpace(t.Query)); replayAlias.MatchString(alias) {
+				info.readAlias = alias
+			}
+		}
+	}
+	if t.Count != nil && *t.Count >= 0 {
+		info.Count, info.CountKnown = *t.Count, true
+	}
+	if t.OutputBytes != nil && *t.OutputBytes >= 0 {
+		info.OutputBytes, info.OutputKnown = *t.OutputBytes, true
+	}
+	if t.StartedOffsetMS != nil && *t.StartedOffsetMS >= 0 {
+		info.StartedOffsetMS = t.StartedOffsetMS
+	}
+	return info
 }
 
 func (m replayMetadata) replayRounds() ([]ReplayRoundInfo, []replayToolTrace) {
 	inputs := map[int]replayRoundInput{}
-	for _, source := range [][]replayRoundInput{m.RoundUsages, m.RoundTranscripts} {
+	transcripts := map[int]bool{}
+	for kind, source := range [][]replayRoundInput{m.RoundUsages, m.RoundTranscripts} {
 		for i, r := range source {
 			if r.Round <= 0 {
 				r.Round = i + 1
 			}
 			inputs[r.Round] = r
+			transcripts[r.Round] = kind == 1
 		}
 	}
 	traces := map[int][]replayToolTrace{}
@@ -111,7 +153,8 @@ func (m replayMetadata) replayRounds() ([]ReplayRoundInfo, []replayToolTrace) {
 			Round: in.Round, ToolsOffered: in.ToolsOffered, MovingBreakpoint: in.MovingBreakpoint,
 			InputTokens: in.InputTokens, CachedInputTokens: in.CachedInputTokens, CacheWriteTokens: in.CacheWriteTokens,
 			OutputTokens: in.OutputTokens, CostUSD: in.CostUSD, DurationMS: in.DurationMS, AppendedBytes: in.AppendedBytes,
-			Tools: []ReplayRoundToolInfo{},
+			Tools:      []ReplayRoundToolInfo{},
+			transcript: transcripts[in.Round],
 		}
 		switch in.ToolsDisabledWhy {
 		case "budget_or_limit", "synthesis_retry":
@@ -119,11 +162,22 @@ func (m replayMetadata) replayRounds() ([]ReplayRoundInfo, []replayToolTrace) {
 		}
 		// Both lists follow dispatch order. Only traces carry the hit count.
 		batch := traces[in.Round]
+		// A partial or reordered transcript can shift a same-name dispatch.
+		// Never transfer its discovery path to a guessed position.
+		if len(in.ToolCalls) > 0 && !slices.EqualFunc(in.ToolCalls, batch, func(a, b replayToolTrace) bool { return a.Tool == b.Tool }) {
+			for i := range batch {
+				batch[i].links = nil
+			}
+		}
 		for _, call := range in.ToolCalls {
 			call.Round = in.Round
-			j := slices.IndexFunc(batch, func(t replayToolTrace) bool { return call.Tool == "" || t.Tool == call.Tool })
+			source := "transcript"
+			j := slices.IndexFunc(batch, func(t replayToolTrace) bool { return call.Tool != "" && t.Tool == call.Tool })
 			if j >= 0 {
-				batch[j].OutputBytes = call.OutputBytes
+				source = "both"
+				batch[j].OutputBytes = cmp.Or(call.OutputBytes, batch[j].OutputBytes)
+				batch[j].Count = cmp.Or(batch[j].Count, call.Count)
+				batch[j].StartedOffsetMS = cmp.Or(batch[j].StartedOffsetMS, call.StartedOffsetMS)
 				batch[j].DurationMS = cmp.Or(call.DurationMS, batch[j].DurationMS)
 				batch[j].Role = cmp.Or(call.Role, batch[j].Role)
 				batch[j].Error = cmp.Or(call.Error, batch[j].Error)
@@ -133,12 +187,12 @@ func (m replayMetadata) replayRounds() ([]ReplayRoundInfo, []replayToolTrace) {
 				merged = append(merged, call)
 			}
 			if !call.self() {
-				r.Tools = append(r.Tools, call.info())
+				r.Tools = append(r.Tools, call.info(source))
 			}
 		}
 		for _, call := range batch {
 			if !call.self() {
-				r.Tools = append(r.Tools, call.info())
+				r.Tools = append(r.Tools, call.info("trace"))
 			}
 		}
 		r.ToolCount = len(r.Tools)
@@ -157,7 +211,7 @@ func replayFlag(v bool) int {
 	return 0
 }
 
-func (b *ObserveReplayBundle) roundGraph(add func(int, ReplayNode), link func(int, string, string, string, string) string) {
+func (b *ObserveReplayBundle) roundGraph(add func(int, ReplayNode), link func(int, string, string, string, string, string) string) {
 	const stage = 5
 	previous := "tail"
 	var satellites []string
@@ -168,16 +222,16 @@ func (b *ObserveReplayBundle) roundGraph(add func(int, ReplayNode), link func(in
 		}
 		id := fmt.Sprintf("round-%d", r.Round)
 		if len(satellites) == 0 {
-			link(stage, previous, id, "round", "")
+			link(stage, previous, id, "round", "logical", "")
 		}
 		for _, tool := range satellites {
-			link(stage, tool, id, "append", "")
+			link(stage, tool, id, "append", "recorded", "")
 		}
-		phase := "追加查证"
-		if i == 0 {
-			phase = "决策"
-		} else if i == len(b.Rounds)-1 && r.ToolCount == 0 {
-			phase = "收口定稿"
+		phase := "模型调用"
+		if r.ToolCount > 0 || slices.ContainsFunc(b.SelfNotes, func(n ReplaySelfNote) bool { return n.Source == "tool" && n.Round == r.Round }) {
+			phase = "工具调用"
+		} else if r.ToolsDisabledWhy == "synthesis_retry" {
+			phase = "重新汇总"
 		}
 		add(stage, ReplayNode{ID: id, Kind: "round", Label: fmt.Sprintf("第 %d 轮 · %s", r.Round, phase),
 			Attrs: map[string]int{
@@ -186,6 +240,17 @@ func (b *ObserveReplayBundle) roundGraph(add func(int, ReplayNode), link func(in
 				"movingBreakpoint": replayFlag(r.MovingBreakpoint), "durationMs": int(r.DurationMS), "toolCount": r.ToolCount,
 			}})
 		previous, satellites = id, nil
+		for _, note := range b.SelfNotes {
+			if note.StageID != "rounds" || note.Round != r.Round {
+				continue
+			}
+			if len(b.Nodes)+len(b.Rounds)-i-1 >= replayNodeLimit {
+				b.Coverage.Omitted["nodes"]++
+				continue
+			}
+			link(stage, id, note.ID, "tool", "recorded", "self_terminal")
+			add(stage, note.node())
+		}
 		for j, t := range r.Tools {
 			// Reserve the remaining hubs before spending slots on satellites.
 			if len(b.Nodes)+len(b.Rounds)-i-1 >= replayNodeLimit {
@@ -193,15 +258,22 @@ func (b *ObserveReplayBundle) roundGraph(add func(int, ReplayNode), link func(in
 				break
 			}
 			tool := fmt.Sprintf("tool-%d-%d", r.Round, j+1)
-			label := fmt.Sprintf("%s · %d 条", replayToolLabels[t.Tool], t.Count)
+			label := replayToolLabels[t.Tool]
 			if t.Error {
-				label = replayToolLabels[t.Tool] + " · 失败"
+				label += " · 失败"
+			} else if t.CountKnown {
+				label += fmt.Sprintf(" · %d 条", t.Count)
 			}
-			link(stage, id, tool, "tool", "")
+			link(stage, id, tool, "tool", "recorded", "")
 			add(stage, ReplayNode{ID: tool, Kind: "tool", Label: label, Attrs: map[string]int{
 				"round": r.Round, "count": t.Count, "outputBytes": t.OutputBytes, "durationMs": int(t.DurationMS), "error": replayFlag(t.Error),
+				"toolIndex": j + 1, "countKnown": replayFlag(t.CountKnown), "outputKnown": replayFlag(t.OutputKnown),
 			}})
-			satellites = append(satellites, tool)
+			// Traces show dispatch. The recorded response message and the next
+			// model turn together support a return edge, even for an error.
+			if t.Source != "trace" && t.OutputKnown && i+1 < len(b.Rounds) && b.Rounds[i+1].transcript && b.Rounds[i+1].Round == r.Round+1 {
+				satellites = append(satellites, tool)
+			}
 		}
 	}
 }

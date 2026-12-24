@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -200,8 +201,14 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 	}
 	const vectorTerm = `+coalesce(vs.similarity,0)`
+	const vectorMatch = `vs.similarity>0.50`
+	trace := scope.Team && in.Team != nil && (in.Team.TraceLinks || memory.GatewayFrom(ctx) != nil)
+	vectorHit := "false"
+	if trace && dimensions > 0 {
+		vectorHit = `coalesce(` + vectorMatch + `,false) AND r.privacy_drawer IN ('public','work') AND ` + memoryread.OutsideVaultSQL("r.owner_id", "r.id")
+	}
 	querySQL := `WITH ` + vectorCandidates(dimensions, half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
- SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,
+ SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,r.privacy_drawer,` + vectorHit + ` AS vector_hit,
 		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
 		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
          +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
@@ -227,11 +234,11 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		 AND ($10::timestamptz IS NULL OR rv.recorded_at<=$10)
 		 AND ($4='' OR lb.body LIKE ANY(words.patterns) OR position(lower($4) in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
 		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
- OR vs.similarity>0.50)
+ OR ` + vectorMatch + `)
  )`
 	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
-         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count
+         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count,p.vector_hit,p.privacy_drawer
  FROM picked p
  JOIN LATERAL (SELECT m.body FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
@@ -292,7 +299,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count"
+	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count,vector_hit,privacy_drawer"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
 	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, dimensions, b.Candidates + 1, offset, tokens, scope.Team}
 	// A diagnostic clock fixes decay only. Production retains the transaction's
@@ -341,12 +348,17 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		var gaps []string
 		var excerpt memory.RecallExcerpt
 		var total int
-		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total); err != nil {
+		var vectorMatched bool
+		var drawer string
+		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total, &vectorMatched, &drawer); err != nil {
 			rows.Close()
 			return err
 		}
 		if vault[ref.ID] {
-			modelcall.CountFiltered(ctx, 1)
+			modelcall.CountFilteredRef(ctx, ref)
+			continue
+		}
+		if !admitHit(ctx, ref, drawer, vectorMatched) {
 			continue
 		}
 		if scope.Team && ref.Kind == memory.SourceKind {
@@ -363,10 +375,14 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			if len(teamSources) < b.Candidates {
 				out.Excerpts = append(out.Excerpts, excerpt)
 				teamSources = append(teamSources, ref)
+				if vectorMatched {
+					out.Links = append(out.Links, memory.RecallLink{To: ref, Via: "vector"})
+				}
 			}
 			continue
 		}
 		if claimBudgetFull {
+			trimHit(ctx, ref, "over_budget", "candidates")
 			continue
 		}
 		text = retrieval.ContextLabel(role, branch, text)
@@ -377,6 +393,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			if !scope.Team {
 				break
 			}
+			trimHit(ctx, ref, "over_budget", "candidates")
 			claimBudgetFull = true
 			continue
 		}
@@ -386,6 +403,9 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		fmt.Fprintf(&summary, "[%s@%d] %s\n", ref.ID, ref.Version, text)
 		out.Memories = append(out.Memories, ref)
+		if vectorMatched {
+			out.Links = append(out.Links, memory.RecallLink{To: ref, Via: "vector"})
+		}
 		if ref.Kind != memory.SourceKind {
 			excerpt.Text = text
 		}
@@ -400,12 +420,17 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	out.Coverage.Omitted = max(0, totalClaims-offset-consumed)
 	out.Coverage.OmittedSources = max(0, totalSources-offset-len(teamSources))
 	out.Summary = summary.String()
-	relations, related, err := memorystore.GraphTx(ctx, tx, scope, out.Memories, b, in.Mode == memory.History, in.Context)
+	var parents map[memory.Ref]memory.Ref
+	if trace {
+		parents = make(map[memory.Ref]memory.Ref)
+	}
+	relations, related, err := memorystore.GraphWithParentsTx(ctx, tx, scope, out.Memories, b, in.Mode == memory.History, in.Context, parents)
 	if err != nil {
 		return err
 	}
 	for _, relation := range relations {
 		if vault[relation.ID] {
+			modelcall.CountFilteredRef(ctx, relation.Ref)
 			continue
 		}
 		ev, err := EvidenceTx(ctx, tx, scope, relation.Ref)
@@ -414,21 +439,38 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		out.Evidence = append(out.Evidence, ev...)
 	}
+	full := false
 	for _, ref := range memoryread.FilterVaultRefs(ctx, related, vault) {
+		if !admitGraphHit(ctx, ref, parents[ref], relations) {
+			continue
+		}
+		if full {
+			trimHit(ctx, ref, "over_budget", "graph")
+			continue
+		}
 		if len(out.Memories) >= b.Candidates {
 			out.Coverage.Gaps = append(out.Coverage.Gaps, retrieval.GapRelationBudget)
-			break
+			full = true
+			trimHit(ctx, ref, "over_budget", "graph")
+			continue
 		}
 		var body string
 		err := tx.QueryRow(ctx, "SELECT body FROM owner_memory_text WHERE owner_id=$1 AND id=$2 AND version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&body)
 		if errors.Is(err, pgx.ErrNoRows) {
+			trimHit(ctx, ref, "outdated", "graph")
 			continue
 		}
 		if err != nil {
 			return err
 		}
 		if len(out.Summary)+len(body) > b.Tokens*3 {
-			break
+			full = true
+			trimHit(ctx, ref, "over_budget", "graph")
+			continue
+		}
+		// Both ends must have survived the actual candidate and token limits.
+		if parent, ok := parents[ref]; ok && slices.Contains(out.Memories, parent) {
+			out.Links = append(out.Links, memory.RecallLink{From: parent, To: ref, Via: "hop"})
 		}
 		out.Memories = append(out.Memories, ref)
 		out.Summary += fmt.Sprintf("[%s@%d] %s\n", ref.ID, ref.Version, body)
@@ -518,7 +560,7 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 		}
 		for _, ref := range in.Refs {
 			if vault[ref.ID] {
-				modelcall.CountFiltered(ctx, 1)
+				modelcall.CountFilteredRef(ctx, ref)
 				continue
 			}
 			if !ref.ID.Valid() || ref.Version < 0 {
@@ -642,7 +684,7 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 			return nil, err
 		}
 		if !allowed {
-			modelcall.CountFiltered(ctx, 1)
+			modelcall.CountFilteredRef(ctx, ref)
 			continue
 		}
 		current[ref] = true
@@ -663,10 +705,19 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 	characters := 0
 	omitted := 0
 	for _, excerpt := range excerpts {
-		if excerpt.Kind != memory.SourceKind || seen[excerpt.ID] || !current[excerpt.Ref] || !excerpt.Readable || strings.TrimSpace(excerpt.Text) == "" || kernel.OneOf(excerpt.Connector, "actions", "corrections", "memory-input") {
+		if excerpt.Kind != memory.SourceKind {
+			continue
+		}
+		if seen[excerpt.ID] {
+			trimHit(ctx, excerpt.Ref, "duplicate", "source")
+			continue
+		}
+		if !current[excerpt.Ref] || !excerpt.Readable || strings.TrimSpace(excerpt.Text) == "" || kernel.OneOf(excerpt.Connector, "actions", "corrections", "memory-input") {
+			trimHit(ctx, excerpt.Ref, "source_unavailable", "source")
 			continue
 		}
 		if kernel.OneOf(excerpt.Connector, "desk", "capture", "telegram", "desk-incomplete") && history[strings.ToLower(excerpt.ExternalID)] {
+			trimHit(ctx, excerpt.Ref, "duplicate", "history")
 			continue
 		}
 		if excerpt.Connector == "desk" {
@@ -675,11 +726,15 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 				return nil, err
 			}
 			if undone {
+				trimHit(ctx, excerpt.Ref, "outdated", "undone")
 				continue
 			}
 		}
 		normText := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(excerpt.Text))), " ")
 		if normText != "" && seenText[normText] {
+			e := memory.ProbeFrom(ctx)
+			e.Ref, e.Actor, e.Reason, e.DuplicateContent = excerpt.Ref, "budget_trim", "duplicate", true
+			memory.GatewayFrom(ctx).Evict(e)
 			continue
 		}
 		seen[excerpt.ID] = true
@@ -688,7 +743,11 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 		}
 		count := len([]rune(excerpt.Text))
 		if len(selected) >= maxSegments || characters+count > maxCharacters {
+			trimHit(ctx, excerpt.Ref, "over_budget", "excerpt")
 			omitted++
+			continue
+		}
+		if !admitHit(ctx, excerpt.Ref, "", false) {
 			continue
 		}
 		selected = append(selected, excerpt)
@@ -817,6 +876,9 @@ func StructuredRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, hint
 	}
 	err = rows.Err()
 	rows.Close()
+	if err == nil {
+		err = structuredParents(ctx, tx, scope, refs, ids)
+	}
 	return refs, relaxed, err
 }
 

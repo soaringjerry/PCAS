@@ -1,99 +1,108 @@
-import { useState, type ReactNode } from 'react'
-import { cacheBands, formatByteCount, type CacheSegment } from './types'
+import { useMemo, useState, type PointerEvent } from 'react'
+import { formatByteCount, type CacheXRayReport } from './types'
+import { shortBand, spectrum } from './spectrum'
 
 interface Props {
-  current: CacheSegment[]
-  baseline: CacheSegment[]
-  commonPrefixBytes: number
-  fractureByte: number | null
+  report: CacheXRayReport
   onFracture?: () => void
-  label?: string
-  children?: ReactNode
 }
 
-const pct = (v: number, total: number) => total > 0 ? Math.min(100, Math.max(0, v / total * 100)) : 0
-const trackEnd = (segs: CacheSegment[]) => segs.at(-1)?.endByte ?? 0
+/** A single byte scale for the current prompt. The fine line below it is the common prefix, not token usage. */
+export function PromptSegmentRuler({ report, onFracture }: Props) {
+  const [position, setPosition] = useState<number | null>(null)
+  const { bands, baseline, end, at, fracture, text, comparable } = useMemo(() => spectrum(report), [report])
+  if (!end) return null
+  const pct = (value: number) => `${Math.max(0, Math.min(1, value / end)) * 100}%`
+  const cursor = Math.min(end, position ?? fracture ?? 0)
+  const active = at(cursor)
+  const previous = active && baseline.find(b => b.bp === active.bp)
+  const onPin = fracture !== null && cursor === fracture
+  const readout = active ? `${active.label} · ${formatByteCount(cursor)}` : formatByteCount(cursor)
+  const pinLabel = text && fracture !== null
+    ? `缓存断点：偏移 ${fracture} 字节，第 ${text.line} 行第 ${text.column} 列`
+    : ''
+  const move = (e: PointerEvent<HTMLInputElement>) => {
+    const { left, width } = e.currentTarget.getBoundingClientRect()
+    setPosition(Math.round(Math.min(1, Math.max(0, (e.clientX - left) / width)) * end))
+  }
 
-function Track({ name, segments, total, hitBytes }: {
-  name: string; segments: CacheSegment[]; total: number; hitBytes: number
-}) {
-  const [active, setActive] = useState<CacheSegment | null>(null)
-  const end = trackEnd(segments)
-  const hit = Math.min(hitBytes, end)
   return (
-    <div className="cx-track-row">
-      <span className="cx-track-name">{name}</span>
-      <div className="cx-track" role="img" aria-label={`${name}：共 ${formatByteCount(end)}，共同前缀 ${formatByteCount(hit)}`}>
-        {segments.map((s) => {
-          const width = pct(s.endByte - s.startByte, total)
-          const [key, title] = s.label.split(' ')
+    <div className="cx-ruler" role="group" aria-label="提示词分段标尺">
+      <div className="cx-bar" role="img" aria-label={`本次 ${formatByteCount(end)}${comparable ? '，共同前缀 ' + formatByteCount(report.commonPrefixBytes) : ''}`}>
+        {bands.map((s, i) => {
+          // Reserve the larger side of a split band for type so the blade never cuts a label.
+          const cut = fracture !== null && fracture > s.startByte && fracture < s.endByte
+            ? (fracture - s.startByte) / (s.endByte - s.startByte) : 0
           return (
-            <span key={s.id} className={`cx-seg cx-seg-${s.bp}`} tabIndex={0}
-              style={{ left: `${pct(s.startByte, total)}%`, width: `${width}%` }}
-              onPointerEnter={() => setActive(s)} onPointerLeave={() => setActive(null)}
-              onFocus={() => setActive(s)} onBlur={() => setActive(null)}
-              aria-label={`${s.label} · ${formatByteCount(s.endByte - s.startByte)}`}>
-              {width >= 12 && <span className="cx-seg-label">{key}<span> {title}</span></span>}
+            <span
+              key={i}
+              className={`cx-band cx-seg-${s.bp}`}
+              style={{ left: pct(s.startByte), width: pct(s.endByte - s.startByte) }}
+            >
+              <span className="cx-band-space" style={{ left: cut <= 0.5 ? `${cut * 100}%` : 0, right: cut > 0.5 ? `${(1 - cut) * 100}%` : 0 }}>
+                <span className="cx-band-lbl">{shortBand(s.bp)}<span> {s.label.split(' ')[1]}</span></span>
+              </span>
             </span>
           )
         })}
-        {hit > 0 && <span className="cx-overlay cx-overlay-hit" style={{ width: `${pct(hit, total)}%` }} />}
-        {end > hit && <span className="cx-overlay cx-overlay-miss"
-          style={{ left: `${pct(hit, total)}%`, width: `${pct(end - hit, total)}%` }} />}
-        {active && <span role="tooltip" className="cx-tooltip">
-          {active.label} · {formatByteCount(active.startByte)} – {formatByteCount(active.endByte)} · {formatByteCount(active.endByte - active.startByte)}
-        </span>}
-      </div>
-    </div>
-  )
-}
-
-export function PromptSegmentRuler({
-  current: rawCurrent, baseline: rawBaseline, commonPrefixBytes, fractureByte: at,
-  onFracture, label = '提示词分段标尺', children,
-}: Props) {
-  const current = cacheBands(rawCurrent)
-  const baseline = cacheBands(rawBaseline)
-  const total = Math.max(trackEnd(current), trackEnd(baseline))
-  const position = pct(at ?? 0, total)
-  const legend = current.length > 0 ? current : baseline
-  return (
-    <section className="cx-ruler" aria-label={label}>
-      {children}
-      <div className="cx-axis" aria-hidden="true">
-        <span>0 B</span>
-        {[25, 50, 75].map((tick) => <span key={tick} style={{ left: `${tick}%` }}>{tick}%</span>)}
-        <span>{formatByteCount(total)}</span>
-      </div>
-      <div className="cx-ruler-tracks">
-        {baseline.length > 0 && <Track name="上一次" segments={baseline} total={total} hitBytes={commonPrefixBytes} />}
-        <Track name="本次" segments={current} total={total} hitBytes={commonPrefixBytes} />
-        {at !== null && (
-          <div className="cx-fracture-lane">
-            <span className="cx-fracture-line" style={{ left: `${position}%` }} />
-            <button type="button" className="cx-fracture"
-              style={{ left: `clamp(0px, calc(${position}% - 50px), 100% - 100px)` }}
-              aria-label={`缓存断点：第 ${at} 字节，跳到差异`} onClick={onFracture}>
-              ✂ {formatByteCount(at)}
-            </button>
-          </div>
+        {fracture !== null && <span className="cx-suffix" style={{ left: pct(fracture) }} />}
+        {comparable && report.commonPrefixBytes > 0 && (
+          <span className="cx-common" style={{ width: pct(report.commonPrefixBytes) }} />
         )}
       </div>
-      <ul className="cx-scale-key">
-        <li className="cx-legend-hit"><i />命中缓存 {formatByteCount(commonPrefixBytes)}</li>
-        <li className="cx-legend-miss"><i />重算/写入 {formatByteCount(Math.max(0, trackEnd(current) - commonPrefixBytes))}</li>
-      </ul>
-      <ul className="cx-ruler-legend">
-        {legend.map((s) => {
-          const bytes = s.endByte - s.startByte
-          return (
-            <li key={s.id} className={`cx-legend-seg cx-seg-${s.bp}`}>
-              <span><i />{s.label}</span>
-              <strong>{formatByteCount(bytes)}</strong> {pct(bytes, trackEnd(legend)).toFixed(1)}%
-            </li>
-          )
-        })}
-      </ul>
-    </section>
+      {report.breakpoints.map((point, i) => point.byte > 0 && point.byte <= end && (
+        <span key={i} className="cx-breakpoint" style={{ left: pct(point.byte) }} aria-hidden="true" />
+      ))}
+      <input
+        className="cx-probe"
+        type="range"
+        min={0}
+        max={end}
+        value={cursor}
+        aria-label="按字节检查提示词"
+        aria-valuetext={readout}
+        onChange={e => setPosition(e.currentTarget.valueAsNumber)}
+        onPointerMove={move}
+        onPointerDown={move}
+        onPointerLeave={e => { if (e.pointerType === 'mouse') setPosition(null) }}
+        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setPosition(cursor) }}
+        onBlur={() => setPosition(null)}
+        onKeyDown={e => {
+          e.stopPropagation()
+          if (e.key === 'Escape') setPosition(null)
+        }}
+      />
+      {fracture !== null && fracture <= end && (
+        <button
+          type="button"
+          className="cx-pin-btn"
+          style={{ left: pct(fracture) }}
+          aria-label={onFracture ? `${pinLabel}，查看差异` : pinLabel}
+          onPointerEnter={() => setPosition(fracture)}
+          onPointerLeave={() => setPosition(null)}
+          onFocus={() => setPosition(fracture)}
+          onBlur={() => setPosition(null)}
+          onClick={onFracture ?? (() => setPosition(fracture))}
+        >
+          <span className="cx-pin-line" />
+        </button>
+      )}
+      {position !== null && (
+        <>
+          {!onPin && <span className="cx-crosshair" style={{ left: pct(cursor) }} />}
+          <span className="cx-tooltip" role="tooltip" style={{ left: `clamp(0px, ${pct(cursor)} - var(--tip) / 2, 100% - var(--tip))` }}>
+            <strong>{readout}</strong>
+            {onPin && text ? (
+              <span>第 {text.line} 行 {text.column} 列 · 段内第 {text.sectionLine} 行</span>
+            ) : active && (
+              <span>
+                {active.startByte.toLocaleString('en-US')} – {formatByteCount(active.endByte)}
+                {comparable && previous && ` · 基线止于 ${formatByteCount(previous.endByte)}`}
+              </span>
+            )}
+          </span>
+        </>
+      )}
+    </div>
   )
 }

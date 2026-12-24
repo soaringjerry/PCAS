@@ -155,6 +155,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 	// The buffered channel lets a late reader finish its accounting without
 	// blocking the answer at its cutoff.
 	results := make(chan readerResult, len(keys))
+	pages := readerPages{g: memory.GatewayFrom(ctx), prior: map[memory.Ref]bool{}}
 	for _, key := range keys {
 		go func(key string) {
 			selected := []workspace.Memory{}
@@ -167,6 +168,7 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 				if err != nil {
 					break
 				}
+				ms = pages.admit(ms)
 				if len(ms) == 0 {
 					continue
 				}
@@ -221,9 +223,12 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 				if !seen[m.ID] {
 					picked = append(picked, m)
 					seen[m.ID] = true
+				} else {
+					pages.g.Evict(memory.ContextEvent{Ref: readerRef(m), Role: "reader", Actor: "reader", Reason: "duplicate", Note: "重档多组命中"})
 				}
 			}
 		}
+		pages.finish(picked)
 		return picked, uniqueRefs(refs), keys
 	}
 	for range keys {

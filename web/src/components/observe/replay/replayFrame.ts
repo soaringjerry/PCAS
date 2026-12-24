@@ -1,5 +1,14 @@
 import { cacheBands, segmentsFromSizes } from '../cache/types'
-import { REPLAY_STAGES, type JevVerdict, type ObserveReplayBundle, type ReplayEdge, type ReplayEvent, type ReplaySelfNote, type ReplayStage, type ReplayStageKey } from './types'
+import {
+  REPLAY_STAGES,
+  type JevVerdict,
+  type ObserveReplayBundle,
+  type ReplayEdge,
+  type ReplayEvent,
+  type ReplaySelfNote,
+  type ReplayStage,
+  type ReplayStageKey,
+} from './types'
 
 /** Time-sorted indexes of one bundle, computed once and reused for every frame. */
 export interface PreparedReplay {
@@ -14,6 +23,7 @@ export interface PreparedReplay {
   stops: number[]
   stages: ReplayStage[]
   sieveStartMs: number
+  decisionTimes: Map<string, number>
   jev: Map<string, JevVerdict>
 }
 
@@ -63,7 +73,8 @@ export function prepareReplay(bundle: ObserveReplayBundle): PreparedReplay {
     ...nodes.map((n) => n.atMs),
     ...edges.map((e) => e.atMs),
   )
-  const stopSource = events.length > 0 ? events.map((e) => e.atMs) : [...nodes.map((n) => n.atMs), ...edges.map((e) => e.atMs)]
+  const stopSource =
+    events.length > 0 ? events.map((e) => e.atMs) : [...nodes.map((n) => n.atMs), ...edges.map((e) => e.atMs)]
   const stops = [...new Set([0, ...stopSource, durationMs])].sort((a, b) => a - b)
   const jev = new Map<string, JevVerdict>()
   for (const n of bundle.nodes) if (n.jev) jev.set(n.id, n.jev)
@@ -80,6 +91,7 @@ export function prepareReplay(bundle: ObserveReplayBundle): PreparedReplay {
     stops,
     stages: bundle.stages,
     sieveStartMs: sieve ? sieve.startMs : 0,
+    decisionTimes: new Map(events.filter((e) => e.type === 'sieve' && e.nodeId).map((e) => [e.nodeId!, e.atMs])),
     jev,
   }
   cache.set(bundle, prepared)
@@ -114,7 +126,10 @@ export function deriveFrame(bundle: ObserveReplayBundle, cursorMs: number): Repl
   const eventIndex = countAtOrBefore(p.eventTimes, t) - 1
   const stageIndex = stageIndexAt(p.stages, t)
   const stage = p.stages[stageIndex]?.key ?? REPLAY_STAGES[0]
-  const jev = t >= p.sieveStartMs ? new Map([...p.jev].filter(([id]) => visibleNodes.has(id))) : new Map<string, JevVerdict>()
+  const jev =
+    t >= p.sieveStartMs
+      ? new Map([...p.jev].filter(([id]) => visibleNodes.has(id) && t >= (p.decisionTimes.get(id) ?? 0)))
+      : new Map<string, JevVerdict>()
   return {
     cursorMs: t,
     durationMs: p.durationMs,
@@ -140,10 +155,17 @@ export function formatReplayMs(ms: number): string {
 export function withAssemblyBands(bundle: ObserveReplayBundle): ObserveReplayBundle {
   const assembly = bundle.nodes.filter((n) => n.stage === 'assemble')
   const prompt = assembly[0]
-  if (assembly.length !== 1 || prompt.kind !== 'prompt' || prompt.lane !== 'main' || prompt.drawer === 'vault') return bundle
+  if (
+    assembly.length !== 1 ||
+    prompt.kind !== 'prompt' ||
+    prompt.lane !== 'main' ||
+    prompt.drawer === 'vault' ||
+    prompt.drawer === 'private'
+  )
+    return bundle
   const segments = bundle.assembly?.segments.length
     ? segmentsFromSizes(bundle.assembly.segments)
-    : bundle.cacheXRay?.segments.current ?? []
+    : (bundle.cacheXRay?.segments.current ?? [])
   const bands = cacheBands(segments)
   if (!bands.length) return bundle
   const nodes = [...bundle.nodes]
@@ -152,10 +174,15 @@ export function withAssemblyBands(bundle: ObserveReplayBundle): ObserveReplayBun
     const id = `${prompt.id}/${band.bp}/${band.startByte}`
     if (nodes.some((n) => n.id === id) || edges.some((e) => e.id === id)) continue
     nodes.push({
-      id, kind: 'segment', label: band.label, stage: 'assemble', lane: 'main',
-      atMs: prompt.atMs, attrs: { bytes: band.endByte - band.startByte },
+      id,
+      kind: 'segment',
+      label: band.label,
+      stage: 'assemble',
+      lane: 'main',
+      atMs: prompt.atMs,
+      attrs: { bytes: band.endByte - band.startByte },
     })
-    edges.push({ id, from: prompt.id, to: id, kind: 'assemble', stage: 'assemble', atMs: prompt.atMs })
+    edges.push({ id, from: prompt.id, to: id, kind: 'assemble', basis: 'logical', stage: 'assemble', atMs: prompt.atMs })
   }
   return { ...bundle, nodes, edges }
 }

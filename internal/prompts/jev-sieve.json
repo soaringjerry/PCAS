@@ -3,8 +3,9 @@
   "properties": {
     "keep": {"type": "array", "items": {"type": "string"}},
     "open": {"type": "array", "items": {"type": "string"}},
-    "reason": {"type": "string"}
+    "reason": {"type": "string"},
+    "drop": {"type": "array", "items": {"type": "string"}}
   },
-  "required": ["keep", "open", "reason"],
+  "required": ["keep", "open", "reason", "drop"],
   "additionalProperties": false
 }

@@ -24,6 +24,10 @@ type ContextAnchor struct {
 	DynamicCues             []string
 	SelfMoodTail            string
 	Refs                    []memory.Ref
+	// Subsets of Refs with a known origin. These are preparation metadata,
+	// not part of either formatted prompt or the serialized anchor.
+	PersonaRefs []memory.Ref `json:"-"`
+	DynamicRefs []memory.Ref `json:"-"`
 }
 
 // SituationPin holds the owner's explicit overrides for "我是谁 / 我在哪 / 我在干什么".

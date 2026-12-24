@@ -485,6 +485,7 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 		}
 		out.PersonaBrief = persona.FormatL2Brief(*row.Mirror, 620)
 		out.Refs = append(out.Refs, row.Refs...)
+		out.PersonaRefs = append(out.PersonaRefs, row.Refs...)
 		return nil
 	})
 	var pgErr *pgconn.PgError
@@ -525,6 +526,7 @@ func (a EvidenceAccess) latestPlaceTx(ctx context.Context, tx pgx.Tx, role strin
 			return nil
 		}
 		out.Refs = append(out.Refs, visible[sourceID])
+		out.DynamicRefs = append(out.DynamicRefs, visible[sourceID])
 	}
 	out.LatestPlace = strings.TrimSpace(place)
 	return nil
@@ -564,6 +566,7 @@ func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphS
 	for _, ins := range list[:min(2, len(list))] {
 		out.DynamicCues = append(out.DynamicCues, graphintel.FormatDetectiveSituationCue(ins.Title, ins.ActionHint))
 		out.Refs = append(out.Refs, ins.EvidenceRefs...)
+		out.DynamicRefs = append(out.DynamicRefs, ins.EvidenceRefs...)
 	}
 	return nil
 }

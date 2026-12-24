@@ -1,11 +1,10 @@
 import { formatTokens } from '../../../domain/observe'
-import { formatUsd, type CacheRound } from './types'
-
-const total = (r: CacheRound) => r.cachedReadTokens + r.cacheWriteTokens + r.uncachedTokens
+import type { CacheRound } from './types'
+import { cents, rate, readRatio, roundTokens } from './spectrum'
 
 export function CacheWaterfall({ rounds }: { rounds: CacheRound[] }) {
   if (rounds.length === 0) return null
-  const max = Math.max(1, ...rounds.map(total))
+  const max = Math.max(1, ...rounds.map(roundTokens))
   const w = (v: number) => `${v / max * 100}%`
   return (
     <section className="cx-waterfall" aria-label="逐轮缓存瀑布">
@@ -27,7 +26,7 @@ export function CacheWaterfall({ rounds }: { rounds: CacheRound[] }) {
         <tbody>
           {rounds.map((r) => (
             <tr key={r.round}>
-              <th scope="row">{r.label || `第 ${r.round} 轮`}</th>
+              <th scope="row" title={r.label}>{r.label === '合计' ? r.label : `R${r.round}`}{r.movingBreakpoint && <span className="cx-round-bp" title="移动缓存断点"> BP+</span>}</th>
               <td className="cx-wf-barcell">
                 <span className="cx-wf-bar" role="img" aria-label={`第 ${r.round} 轮：缓存读取 ${r.cachedReadTokens}，缓存写入 ${r.cacheWriteTokens}，未缓存 ${r.uncachedTokens}`}>
                   <span className="cx-wf-read" style={{ width: w(r.cachedReadTokens) }} />
@@ -38,8 +37,8 @@ export function CacheWaterfall({ rounds }: { rounds: CacheRound[] }) {
               <td data-label="命中">{formatTokens(r.cachedReadTokens)}</td>
               <td data-label="写入">{formatTokens(r.cacheWriteTokens)}</td>
               <td data-label="重算">{formatTokens(r.uncachedTokens)}</td>
-              <td data-label="命中率">{total(r) ? Math.round(r.cachedReadTokens / total(r) * 100) + '%' : '—'}</td>
-              <td data-label="费用">{formatUsd(r.costUsd)}</td>
+              <td data-label="命中率">{rate(readRatio(r))}</td>
+              <td data-label="费用">{cents(r.costUsd)}</td>
             </tr>
           ))}
         </tbody>

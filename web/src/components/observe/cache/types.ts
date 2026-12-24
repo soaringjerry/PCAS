@@ -74,6 +74,7 @@ export interface CacheRound {
   round: number
   label: string
   cachedReadTokens: number
+  movingBreakpoint?: boolean
   cacheWriteTokens: number
   uncachedTokens: number
   costUsd: number
@@ -169,7 +170,7 @@ export function cacheBands(segments: CacheSegment[]): CacheSegment[] {
     const startByte = s.startByte + shift
     cursor = s.endByte + shift
     const previous = bands.at(-1)
-    if (previous?.bp === s.bp) previous.endByte = cursor
+    if (previous?.bp === s.bp && previous.endByte === startByte) previous.endByte = cursor
     else bands.push({ id: s.id, bp: s.bp, label: BREAKPOINT_LABEL[s.bp], startByte, endByte: cursor })
   }
   return bands
@@ -184,8 +185,8 @@ function tone(v: unknown): CacheVerdictTone {
 function windowLines(v: unknown): CacheDiffLine[] {
   if (typeof v === 'string') return v.split('\n').map((text) => ({ text }))
   return list(v).map((line) => {
-    const { n, text, mark } = obj(line)
-    const row: CacheDiffLine = { no: num(n) || undefined, text: str(text) }
+    const { n, no, text, mark } = obj(line)
+    const row: CacheDiffLine = { no: num(n, num(no)) || undefined, text: str(text) }
     if (Array.isArray(mark) && mark.length === 2) {
       // The service marks Unicode code points. JS string slices use UTF-16.
       const chars = Array.from(row.text)
@@ -303,18 +304,21 @@ export function normalizeCacheXRay(raw: unknown): CacheXRayReport | null {
       tone: tone(verdict.tone),
       hitRatio: num(verdict.hitRatio),
       savedUsd: num(verdict.savedUsd),
-      wastedUsd: verdict.wastedUsd == null ? null : num(verdict.wastedUsd),
+      wastedUsd: typeof verdict.wastedUsd === 'number' && Number.isFinite(verdict.wastedUsd) ? verdict.wastedUsd : null,
       deltaUsd: num(verdict.deltaUsd),
       text: str(verdict.text),
     },
     rounds: list(r.rounds).map((x, i) => {
       const y = obj(x)
+      const cachedReadTokens = num(y.cachedReadTokens, num(y.cachedInputTokens))
+      const cacheWriteTokens = num(y.cacheWriteTokens)
       return {
         round: num(y.round, num(y.index, i + 1)),
         label: str(y.label),
-        cachedReadTokens: num(y.cachedReadTokens),
-        cacheWriteTokens: num(y.cacheWriteTokens),
-        uncachedTokens: num(y.uncachedTokens),
+        cachedReadTokens,
+        movingBreakpoint: typeof y.movingBreakpoint === 'boolean' ? y.movingBreakpoint : undefined,
+        cacheWriteTokens,
+        uncachedTokens: num(y.uncachedTokens, Math.max(0, num(y.inputTokens) - cachedReadTokens - cacheWriteTokens)),
         costUsd: num(y.costUsd),
       }
     }),

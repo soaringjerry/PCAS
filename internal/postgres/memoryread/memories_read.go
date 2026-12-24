@@ -143,10 +143,11 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return nil, err
 	}
 	where, args := MemoryWhere(scope, currentOnly, opts)
-	sourceVisible := "true"
+	sourceVisible, entityVisible := "true", "true"
 	if !scope.IsOwner && !CanReadVault(scope.PrincipalID, s.DB) {
 		where += " AND " + OutsideVaultSQL("r.owner_id", "r.id")
 		sourceVisible = OutsideVaultSQL("v.owner_id", "v.source_id")
+		entityVisible = OutsideVaultSQL("er.owner_id", "er.id")
 	}
 	mentionsAvailable := "to_regclass('claim_mentions') IS NOT NULL"
 	query := `SELECT r.id::text,c.version,c.nature,c.value #>> '{}',c.confirmation,c.acquisition,coalesce(c.scope->>'project_id',''),
@@ -326,10 +327,10 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		return result, nil
 	}
 
-	rows, err = tx.Query(ctx, `SELECT cm.claim_id::text,cm.claim_version,cm.entity_id::text,ev.name,cm.role FROM claim_mentions cm
+	rows, err = tx.Query(ctx, `SELECT cm.claim_id::text,cm.claim_version,cm.entity_id::text,CASE WHEN `+entityVisible+` THEN ev.name END AS visible_name,cm.role,er.version FROM claim_mentions cm
  JOIN owner_memory_records er ON(er.owner_id,er.id)=(cm.owner_id,cm.entity_id) AND er.state='active'
  JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
- WHERE cm.owner_id=$1 AND cm.claim_id=ANY($2::uuid[]) ORDER BY cm.claim_id,cm.role,ev.name,cm.entity_id`, string(scope.OwnerID), ids)
+ WHERE cm.owner_id=$1 AND cm.claim_id=ANY($2::uuid[]) ORDER BY cm.claim_id,cm.role,visible_name,cm.entity_id`, string(scope.OwnerID), ids)
 	if err != nil {
 		return nil, err
 	}
@@ -337,13 +338,26 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var id string
 		var version int
 		var mention workspace.MemoryMention
-		if err := rows.Scan(&id, &version, &mention.EntityID, &mention.Name, &mention.Role); err != nil {
+		var name *string
+		var entityVersion int
+		if err := rows.Scan(&id, &version, &mention.EntityID, &name, &mention.Role, &entityVersion); err != nil {
 			rows.Close()
 			return nil, err
 		}
 		i := indices[id]
 		if result[i].Version == version {
-			if kernel.OneOf(mention.Role, "project", "topic", "area") {
+			group := kernel.OneOf(mention.Role, "project", "topic", "area")
+			if name == nil {
+				modelcall.CountFilteredRef(ctx, memory.Ref{ID: memory.ID(mention.EntityID), Kind: memory.EntityKind, Version: entityVersion})
+				// Keep only a policy key needed by the downstream sensitive-group
+				// check. Hiding its name must not make the claim less restricted.
+				if !group || !polConfigured || !pol.IsSensitiveMemory([]string{"entity:" + mention.EntityID}, nil) {
+					continue
+				}
+			} else {
+				mention.Name = *name
+			}
+			if group {
 				result[i].Groups = append(result[i].Groups, workspace.MemoryGroup{EntityID: mention.EntityID, Name: mention.Name, Type: mention.Role})
 			} else {
 				result[i].Mentions = append(result[i].Mentions, mention)

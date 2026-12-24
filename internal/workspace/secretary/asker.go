@@ -197,6 +197,33 @@ func usePlan(groups []string) json.RawMessage {
 	return raw
 }
 
+// Keep only links between items already accounted for by this turn. A
+// discarded reader candidate is not necessarily an answer dependency.
+func (m Asker) recallLinks(use contextbuilder.UseContext, refs []memory.Ref) []memory.RecallLink {
+	if len(use.RecallLinks) == 0 {
+		return nil
+	}
+	known := make(map[memory.Ref]bool, len(refs))
+	for _, ref := range refs {
+		known[ref] = true
+	}
+	if m.jev != nil && m.jev.Fallback == "" {
+		for _, c := range m.jev.Candidates {
+			known[c.Ref] = true
+		}
+	}
+	allowed := func(r memory.Ref) bool {
+		return known[r] || r.Kind == memory.EntityKind && oneOf("entity:"+string(r.ID), use.Groups...)
+	}
+	var links []memory.RecallLink
+	for _, l := range use.RecallLinks {
+		if l.Visible(allowed) {
+			links = append(links, l)
+		}
+	}
+	return links
+}
+
 // Generate makes the answer call. All calls and the wait share one deadline;
 // an attempt never gets a fresh timeout. Before a second call the turn's
 // context is verified again.
@@ -218,6 +245,7 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	// Current grants, exclusions, source existence, and destination rules still apply.
 	policy.InputPolicy = "current_access"
 	request.Policy, request.Stage, request.ProviderID = policy, "answer", agent
+	request.ContextGateway = memory.GatewayFrom(workCtx)
 	request.Instructions, request.Schema = prompts.Must("secretary"), prompts.MustSchema("secretary-output")
 	// The reply parser validates the output, so an ordinary provider can answer.
 	request.Search, request.ModeFallback, request.ContextBuilderVersion = true, true, "secretary-answer-v1"
@@ -228,6 +256,9 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	request.Prompt, request.ModelInput = record, state.Input
 	request.CachePrefixBytes = state.CachePrefixBytes
 	request.Refs = uniqueRefs(state.Dependencies)
+	request.RecallLinks = m.recallLinks(state.Use, request.Refs)
+	request.InputMarks = state.Use.InputMarks
+	request.ReviewPaths = state.Use.ReviewPaths
 	var toolSession *teamtools.Session
 	if m.Tools != nil && m.Tools.Store != nil {
 		if state.Sources == nil {

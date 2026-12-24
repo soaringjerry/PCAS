@@ -4,12 +4,12 @@ export const VB_W = 1440
 export const VB_H = 720
 
 export const KIND_META: Record<string, { label: string; color: string; sector: number }> = {
-  area: { label: '领域', color: '#16a34a', sector: 0 },
-  project: { label: '工作室', color: '#0071e3', sector: 1.05 },
-  organization: { label: '机构', color: '#d97706', sector: 2.1 },
-  person: { label: '人物', color: '#7c3aed', sector: 3.15 },
-  place: { label: '地点', color: '#ea580c', sector: 4.2 },
-  topic: { label: '话题', color: '#0891b2', sector: 5.25 },
+  area: { label: '领域', color: '#50a37d', sector: 0 },
+  project: { label: '工作室', color: '#3c86de', sector: 1.05 },
+  organization: { label: '机构', color: '#d09a46', sector: 2.1 },
+  person: { label: '人物', color: '#8b79cb', sector: 3.15 },
+  place: { label: '地点', color: '#de7e62', sector: 4.2 },
+  topic: { label: '话题', color: '#56a2b5', sector: 5.25 },
 }
 
 export const LAYER_LABELS: Record<string, string> = {
@@ -55,7 +55,7 @@ export function edgePairKey(a: string, b: string): string {
 }
 
 export function edgeUniqueKey(e: KnowledgeGraphEdge): string {
-  return `${e.source}|${e.target}|${e.kind ?? ''}|${e.relationType ?? ''}`
+  return e.id || `${e.source}|${e.target}|${e.kind ?? ''}|${e.relationType ?? ''}`
 }
 
 export function isExplicitEdge(e: KnowledgeGraphEdge): boolean {

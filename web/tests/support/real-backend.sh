@@ -58,14 +58,20 @@ done
 port=$(docker port "$container" 5432)
 export PCAS_DATABASE_URL="postgres://postgres:test@${port}/postgres?sslmode=disable"
 export PCAS_TEST_DATABASE_URL="$PCAS_DATABASE_URL"
-go build -o "$run_dir/fixture" ./internal/testsupport/golden
-go build -o "$run_dir/pcas" ./cmd/pcas
+if [[ -n "${PCAS_PREBUILT_BIN_DIR:-}" && -x "${PCAS_PREBUILT_BIN_DIR}/pcas" && -x "${PCAS_PREBUILT_BIN_DIR}/fixture" && -x "${PCAS_PREBUILT_BIN_DIR}/b1-capture" ]]; then
+  cp "${PCAS_PREBUILT_BIN_DIR}/fixture" "$run_dir/fixture"
+  cp "${PCAS_PREBUILT_BIN_DIR}/pcas" "$run_dir/pcas"
+  cp "${PCAS_PREBUILT_BIN_DIR}/b1-capture" "$run_dir/b1-capture"
+else
+  go build -o "$run_dir/fixture" ./internal/testsupport/golden
+  go build -o "$run_dir/pcas" ./cmd/pcas
+  go build -o "$run_dir/b1-capture" ./web/tests/support/phase2-capture
+fi
 "$run_dir/fixture" "$run_dir" > "$run_dir/fixture.log" 2>&1 &
 pids+=("$!")
 for i in {1..50}; do test -f "$run_dir/fixture.env" && break; sleep .1; done
 source "$run_dir/fixture.env"
 # Capture complete model HTTP bodies for independent batch1 browser acceptance.
-go build -o "$run_dir/b1-capture" ./web/tests/support/phase2-capture
 "$run_dir/b1-capture" "$PCAS_MODELS_FILE" "$run_dir/b1-capture.env" > "$run_dir/b1-capture.log" 2>&1 &
 pids+=("$!")
 for i in {1..50}; do test -f "$run_dir/b1-capture.env" && break; sleep .1; done

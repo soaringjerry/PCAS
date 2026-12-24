@@ -103,8 +103,13 @@ func (g *Gateway) ProbeDecision(ctx context.Context, ownerID memory.ID) ai.Decis
 			return usage, err
 		}
 		answer := resp.Answers["M1"]
-		probabilities := make(map[string]float64, 3)
-		for _, label := range []string{"drop", "keep", "open"} {
+		// Keep the settings API's original three-way contract.
+		drop, ok := rejectionProbability(answer)
+		if !ok {
+			return usage, memory.ErrInvalid
+		}
+		probabilities := map[string]float64{"drop": drop}
+		for _, label := range []string{"keep", "open"} {
 			value, ok := answer.Probabilities[label]
 			if !ok {
 				out.Error = "决策接口未返回完整的示例概率"
@@ -116,6 +121,9 @@ func (g *Gateway) ProbeDecision(ctx context.Context, ownerID memory.ID) ai.Decis
 			out.Model = resp.Model
 		}
 		out.Choice, out.Probabilities = answer.Choice, probabilities
+		if out.Choice != "keep" && out.Choice != "open" {
+			out.Choice = "drop"
+		}
 		return usage, nil
 	})
 	out.LatencyMS = time.Since(start).Milliseconds()

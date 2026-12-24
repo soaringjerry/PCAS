@@ -66,7 +66,7 @@ export function NorthStarFlow({
   children?: ReactNode
 }) {
   const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null)
-  const vm = deriveNorthStarView(bundle, frame, prepared, selectedId, answer)
+  const vm = deriveNorthStarView(bundle, frame, prepared, selectedId, answer, playing)
   const st = vm.stageState
   const maxChips = 10
   const visibleChips = vm.retrieval.chips.slice(0, maxChips)

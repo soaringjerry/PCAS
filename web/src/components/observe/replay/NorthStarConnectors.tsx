@@ -338,7 +338,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       id: 'lbl-continue',
       x: (startX + first.box.cx) / 2,
       y: midY - 12,
-      text: `进入 R${first.rc.round}`,
+      text: first.rc.round === 1 ? '发起查证' : `进入 R${first.rc.round}`,
       color: 'blue',
       lit: litFirst,
     })
@@ -391,7 +391,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
     labels.push({
       id: 'lbl-fin-ready',
       x: last.box.cx + 44,
-      y: (last.box.bottom + fin.top) / 2 - 12,
+      y: (last.box.bottom + fin.top) / 2,
       text: '输出回答',
       color: 'blue',
       lit: litFin,
@@ -456,10 +456,10 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
 }
 
 const STROKE: Record<WirePath['color'], string> = {
-  green: '#10b981',
-  blue: '#2563eb',
-  orange: '#d97706',
-  purple: '#7c3aed',
+  green: 'var(--ns-green)',
+  blue: 'var(--ns-blue)',
+  orange: 'var(--ns-orange)',
+  purple: 'var(--ns-purple)',
 }
 
 export function NorthStarConnectors({
@@ -520,16 +520,16 @@ export function NorthStarConnectors({
             d={wire.d}
             fill="none"
             stroke={STROKE[wire.color]}
-            strokeWidth={wire.lit ? 2 : 1.5}
-            strokeDasharray={wire.dashed ? '5 4' : undefined}
+            strokeWidth={wire.lit ? 1.75 : 1.35}
+            strokeDasharray={wire.dashed ? '4 4' : undefined}
             strokeLinecap="round"
             strokeLinejoin="round"
             markerEnd={wire.arrow ? `url(#ns-arr-${wire.color})` : undefined}
           />
-          {wire.dotAt && <circle cx={wire.dotAt[0]} cy={wire.dotAt[1]} r={3.5} fill={STROKE[wire.color]} />}
+          {wire.dotAt && <circle cx={wire.dotAt[0]} cy={wire.dotAt[1]} r={3} fill={STROKE[wire.color]} />}
           {wire.lit && (wire.pulse || state.playing) && (
-            <circle r="3.2" fill={STROKE[wire.color]} className="ns-photon">
-              <animateMotion dur="1.8s" repeatCount="indefinite" path={wire.d} />
+            <circle r="2.8" fill={STROKE[wire.color]} className="ns-photon">
+              <animateMotion dur="2s" repeatCount="indefinite" path={wire.d} />
             </circle>
           )}
         </g>

@@ -320,6 +320,7 @@ export function deriveNorthStarView(
   prepared: PreparedReplay,
   selectedId: string | null,
   answer?: string,
+  playing = false,
 ): NorthStarViewModel {
   const stageState = deriveStageStates(frame)
   const allMemories = bundle.nodes.filter(isMemory)
@@ -409,8 +410,10 @@ export function deriveNorthStarView(
   let totalCalls = 0
   let totalOutputBytes = 0
 
+  const atEnd = !playing && frame.durationMs > 0 && frame.cursorMs >= frame.durationMs
   const roundStateFor = (roundNum: number, hasVisibleTool: boolean): FlowStepState => {
     if (stageState.rounds === 'idle') return 'idle'
+    if (atEnd) return 'done'
     if (activeRoundRaw != null) {
       if (roundNum < activeRoundRaw) return 'done'
       if (roundNum === activeRoundRaw) return 'active'

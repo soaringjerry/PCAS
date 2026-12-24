@@ -6,7 +6,7 @@ import { X } from 'lucide-react'
 import { canvasLabel, DRAWER_LABEL, STAGE_LABEL, type ObserveReplayBundle, type ReplayNode } from './types'
 
 const JEV_LABEL = { keep: '保留', open: '翻原文', dropped: '已筛掉' } as const
-const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人抽屉拦截', self_terminal: '┤ 一跳即止（自我泳道）' } as const
+const BLOCK_LABEL = { vault: '保险箱拦截', private: '私人记忆已脱敏（导出保护）', self_terminal: '┤ 一跳即止（自我泳道）' } as const
 
 type RoundAction = { onOpenRoundInAssembly?: (round: number) => void }
 

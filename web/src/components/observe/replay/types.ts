@@ -49,6 +49,30 @@ export function canvasLabel(node: ReplayNode): string {
   return node.drawer === 'vault' ? '保险箱条目' : node.label
 }
 
+const KIND_TITLE_MAP: Record<string, string> = {
+  secretary: '前台秘书 · 主回答',
+  'secretary.answer': '前台秘书 · 主回答',
+  deputy: '副手 · 深度执行',
+  organize: '后台记忆归类',
+  extract: '记忆抽取',
+  extraction: '记忆抽取',
+  compare: '记忆比对合并',
+  handover: '交接单刷新',
+  persona: '画像重算',
+  dream_review: '夜间私房日记',
+  curiosity: '好奇心夜读',
+  graph_weave: '图谱关系编织',
+  graph_detective: '图谱暗线巡检',
+  butler: '管家巡检',
+  selfcheck: '事实自检',
+}
+
+function localizeReplayTitle(rawTitle: string, rawKind: string): string {
+  const candidate = (rawTitle || rawKind || '').trim()
+  if (!candidate) return '执行因果慢镜头'
+  return KIND_TITLE_MAP[candidate] ?? candidate
+}
+
 export interface ReplayEdge {
   id: string
   from: string
@@ -430,7 +454,7 @@ export function parseReplayBundle(raw: unknown): ParseResult {
         createdAt: optStr(r.createdAt),
         query: { text: isObj(r.query) ? optStr(r.query.text) : optStr(r.query) },
         summary: {
-          title: optStr(summaryRaw.title) || optStr(summaryRaw.kind),
+          title: localizeReplayTitle(optStr(summaryRaw.title), optStr(summaryRaw.kind)),
           durationMs: optNum(summaryRaw.durationMs) ?? lastStageEnd,
           model: optStr(summaryRaw.model),
           ...(optNum(summaryRaw.costUsd) !== undefined ? { costUsd: optNum(summaryRaw.costUsd) } : {}),

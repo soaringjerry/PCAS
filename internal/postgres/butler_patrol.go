@@ -61,7 +61,7 @@ const butlerInputs = `WITH mail AS (
  ) e ON true
  WHERE d.owner_id=$1 AND d.at BETWEEN $3 AND $4 AND r.state='active' AND rv.state='active' AND cl.retired=''
  AND NOT(coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text)
- AND NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=r.owner_id AND v.id IN (r.id,e.source_id))
+ AND (NOT owner_has_vault_records(r.owner_id) OR NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=r.owner_id AND v.id IN (r.id,e.source_id)))
  AND claim_source_is_current(r.owner_id,r.id,r.version,now())
 )
 SELECT claim_id::text,claim_version,'claim',coalesce(source_id::text,''),coalesce(source_version,0),
@@ -71,7 +71,7 @@ SELECT claim_id::text,claim_version,'claim',coalesce(source_id::text,''),coalesc
 UNION ALL
 SELECT id::text,version,'source',id::text,version,'',title,body,coalesce(branch,''),coalesce(conversation_key,''),
  coalesce(nullif(mail_headers,'null'::jsonb),'{}'::jsonb),NULL FROM mail m
- WHERE ($5::uuid IS NULL OR id=$5) AND NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=$1 AND v.id=m.id) AND NOT EXISTS(
+ WHERE ($5::uuid IS NULL OR id=$5) AND (NOT owner_has_vault_records($1::uuid) OR NOT EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=$1 AND v.id=m.id)) AND NOT EXISTS(
  SELECT 1 FROM butler_actions b WHERE b.owner_id=$1 AND b.source_id=m.id)
 ORDER BY 12 ASC NULLS LAST,1`
 

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
+import { useCallback, useLayoutEffect, useRef, useState, type PointerEvent } from 'react'
 import type { Point } from './layoutReplay'
 
 const initial = { x: 0, y: 0, zoom: 1 }
@@ -6,8 +6,8 @@ const initial = { x: 0, y: 0, zoom: 1 }
 function scaleAt(camera: typeof initial, factor: number, point: Point) {
   const zoom = Math.min(2.4, Math.max(0.55, camera.zoom * factor))
   return {
-    x: point.x - (point.x - camera.x) * zoom / camera.zoom,
-    y: point.y - (point.y - camera.y) * zoom / camera.zoom,
+    x: point.x - ((point.x - camera.x) * zoom) / camera.zoom,
+    y: point.y - ((point.y - camera.y) * zoom) / camera.zoom,
     zoom,
   }
 }
@@ -18,7 +18,7 @@ function coordinates(svg: SVGSVGElement, e: MouseEvent | PointerEvent) {
 
 export function useReplayCamera() {
   const svg = useRef<SVGSVGElement>(null)
-  const [width, setWidth] = useState(1000)
+  const [width, setWidth] = useState(1120)
   const [camera, setCamera] = useState(initial)
   const drag = useRef<{ pointer: number; start: Point; camera: typeof initial } | null>(null)
 
@@ -26,7 +26,7 @@ export function useReplayCamera() {
     const el = svg.current
     if (!el) return
     const observer = new ResizeObserver(() => {
-      setWidth(el.parentElement!.offsetWidth)
+      if (el.parentElement) setWidth(el.parentElement.offsetWidth)
       setCamera(initial)
     })
     observer.observe(el)
@@ -42,10 +42,20 @@ export function useReplayCamera() {
     }
   }, [])
 
-  function zoom(factor: number) {
-    const box = svg.current!.viewBox.baseVal
+  const zoom = useCallback((factor: number) => {
+    const el = svg.current
+    if (!el) return
+    const box = el.viewBox.baseVal
     setCamera((c) => scaleAt(c, factor, { x: box.width / 2, y: box.height / 2 }))
-  }
+  }, [])
+
+  const pan = useCallback((dx: number, dy: number) => {
+    setCamera((c) => ({ ...c, x: c.x + dx, y: c.y + dy }))
+  }, [])
+
+  const reset = useCallback(() => {
+    setCamera(initial)
+  }, [])
 
   function onPointerDown(e: PointerEvent<SVGSVGElement>) {
     if (e.button !== 0 || !e.isPrimary || (e.target as Element).closest('[role="button"]')) return
@@ -64,10 +74,18 @@ export function useReplayCamera() {
   }
 
   return {
-    width, camera, zoom, reset: () => setCamera(initial),
+    width,
+    camera,
+    pan,
+    zoom,
+    reset,
     bindings: {
-      ref: svg, onPointerDown, onPointerMove,
-      onLostPointerCapture: () => { drag.current = null },
+      ref: svg,
+      onPointerDown,
+      onPointerMove,
+      onLostPointerCapture: () => {
+        drag.current = null
+      },
     },
   }
 }

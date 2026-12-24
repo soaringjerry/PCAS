@@ -14,7 +14,13 @@ index=${1:?slice index}
 total=${2:?slice count}
 package=./internal/postgres
 durations=$(dirname "$0")/test-durations.txt
-names=$(go test -list '^Test' "$package" | grep '^Test' | sort)
+prebuilt=${PCAS_PREBUILT_POSTGRES_TEST:-}
+if [[ -n "$prebuilt" ]]; then
+  test_bin=$(realpath "$prebuilt")
+  names=$("$test_bin" -test.list '^Test' | grep '^Test' | sort)
+else
+  names=$(go test -list '^Test' "$package" | grep '^Test' | sort)
+fi
 [ -n "$names" ] || { echo "no tests listed in $package" >&2; exit 1; }
 picked=$(printf '%s\n' "$names" | awk -v i="$index" -v n="$total" -v file="$durations" '
   BEGIN { while ((getline line < file) > 0) { split(line, f, " "); seconds[f[1]] = f[2] } }
@@ -33,4 +39,12 @@ picked=$(printf '%s\n' "$names" | awk -v i="$index" -v n="$total" -v file="$dura
 [ -n "$picked" ] || { echo "slice $index of $total is empty" >&2; exit 1; }
 echo "slice $index/$total: $(printf '%s\n' "$picked" | wc -l) of $(printf '%s\n' "$names" | wc -l) tests"
 pattern="^($(printf '%s\n' "$picked" | paste -sd '|' -))\$"
+if [[ -n "$prebuilt" ]]; then
+  verbose_flag=()
+  if [[ " ${GOFLAGS:-} " == *" -v "* ]]; then
+    verbose_flag=(-test.v)
+  fi
+  cd "$package"
+  exec "$test_bin" "${verbose_flag[@]}" -test.count=1 -test.timeout=30m -test.run "$pattern"
+fi
 go test -race -count=1 -timeout 30m -run "$pattern" "$package"

@@ -184,7 +184,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 		JOIN source_versions v ON (v.owner_id,v.source_id)=(s.owner_id,s.id) AND v.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
 		WHERE s.owner_id=$1 AND s.id=$2 AND r.state='active' AND rv.state='active'
-		AND ($6 OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id))
+		AND ($6 OR NOT owner_has_vault_records(r.owner_id) OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id))
  AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=s.owner_id AND g.record_id=s.id AND g.principal_id=$5))`,
 		string(scope.OwnerID), string(id), version, scope.IsOwner, scope.PrincipalID, canReadVault).Scan(&sourceID, &result.Source.Version,
 		&result.Source.Connector, &result.Source.ExternalID, &result.Source.ExternalVersion, &result.Source.Title, &result.Source.Text, &result.Source.MediaType,
@@ -236,7 +236,7 @@ func (s *Sources) GetSource(ctx context.Context, scope memory.Scope, id memory.I
 	if err != nil {
 		return result, err
 	}
-	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($6 OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id)) AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID, canReadVault)
+	rows, err = s.Pool.Query(ctx, "SELECT v.source_id::text,v.version FROM source_versions v JOIN owner_memory_records r ON (r.owner_id,r.id)=(v.owner_id,v.source_id) WHERE v.owner_id=$1 AND ((v.derived_from_id=$2 AND v.derived_from_version=$3) OR EXISTS(SELECT 1 FROM archive_entries ae WHERE ae.owner_id=v.owner_id AND ae.source_id=v.source_id AND ae.source_version=v.version AND ae.archive_id=$2 AND ae.archive_version=$3)) AND r.state='active' AND ($6 OR NOT owner_has_vault_records(r.owner_id) OR NOT EXISTS(SELECT 1 FROM owner_vault_refs blocked WHERE blocked.owner_id=r.owner_id AND blocked.id=r.id)) AND ($4 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$5))", string(scope.OwnerID), string(id), result.Source.Version, scope.IsOwner, scope.PrincipalID, canReadVault)
 	if err != nil {
 		return result, err
 	}

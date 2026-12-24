@@ -24,13 +24,22 @@ func CanReadVault(agent string, db ...*kernel.DB) bool {
 }
 
 // OutsideVaultSQL accepts trusted column expressions for an owner and record.
+// Short-circuits in O(1) via partial index when the owner has zero vault records.
 func OutsideVaultSQL(owner, id string) string {
-	return "NOT EXISTS (SELECT 1 FROM owner_vault_refs vault WHERE vault.owner_id=" + owner + " AND vault.id=" + id + ")"
+	return "(NOT owner_has_vault_records(" + owner + ") OR NOT EXISTS (SELECT 1 FROM owner_vault_refs vault WHERE vault.owner_id=" + owner + " AND vault.id=" + id + "))"
 }
 
-// VaultIDsTx resolves evidence in the same snapshot as the subsequent read.
+// VaultIDsTx resolves evidence in the same snapshot as the subsequent read,
+// short-circuiting immediately when the owner's vault drawer is empty.
 func VaultIDsTx(ctx context.Context, tx pgx.Tx, db *kernel.DB, owner memory.ID, agent string, ids []string) (map[memory.ID]bool, error) {
 	if CanReadVault(agent, db) || (ids != nil && len(ids) == 0) {
+		return nil, nil
+	}
+	var hasVault bool
+	if err := tx.QueryRow(ctx, `SELECT owner_has_vault_records($1::uuid)`, string(owner)).Scan(&hasVault); err != nil {
+		return nil, err
+	}
+	if !hasVault {
 		return nil, nil
 	}
 	rows, err := tx.Query(ctx, `SELECT DISTINCT id::text FROM owner_vault_refs WHERE owner_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2))`, string(owner), ids)

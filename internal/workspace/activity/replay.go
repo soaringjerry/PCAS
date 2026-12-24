@@ -533,8 +533,11 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 	}
 
 	gate := "隐私守门：通过"
-	if len(b.PrivacyBlocks) > 0 {
-		gate = "隐私守门"
+	for _, p := range b.PrivacyBlocks {
+		if p.Drawer == "vault" {
+			gate = "隐私守门：保险箱隔离"
+			break
+		}
 	}
 	add(2, ReplayNode{ID: "guard", Kind: "memory", Label: gate})
 	if len(expanded) == 0 {
@@ -543,9 +546,9 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 	for _, id := range expanded {
 		link(2, id, "guard", "hop", "")
 	}
-	// Withheld references and diary reads have no outgoing path to the prompt.
+	// Withheld vault references and redacted private exports never copy raw text into the bundle.
 	for _, p := range b.PrivacyBlocks {
-		label := "私密拦截"
+		label := "私人记忆已脱敏"
 		if p.Drawer == "vault" {
 			label = "保险箱拦截"
 		}

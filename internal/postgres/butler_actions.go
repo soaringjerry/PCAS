@@ -24,7 +24,7 @@ const butlerSelect = `SELECT id::text,kind,state,revision,callback_token,dedup_k
 
 // A pending card becomes obsolete when the source changes, its deadline
 // closes, or the same account imports a newer message in that thread.
-const vaultButlerInput = `EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=b.owner_id AND v.id IN (b.source_id,b.claim_id))`
+const vaultButlerInput = `(owner_has_vault_records(b.owner_id) AND EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=b.owner_id AND v.id IN (b.source_id,b.claim_id)))`
 const currentButlerInput = " NOT " + vaultButlerInput + ` AND (b.source_id IS NULL OR EXISTS(
  SELECT 1 FROM owner_memory_records r JOIN record_versions v
  ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)

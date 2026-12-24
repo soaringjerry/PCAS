@@ -443,15 +443,14 @@
 .obs-sub-tab:hover {
   color: var(--label);
 }
-.obs-sub-tab:focus:not(:focus-visible) {
-  outline: none;
-  box-shadow: none;
-}
+.obs-sub-tab:focus,
 .obs-sub-tab:focus-visible {
   outline: none;
   box-shadow: none;
-  border-radius: 6px;
-  background: var(--fill);
+  background: transparent;
+}
+.obs-sub-tab:focus-visible {
+  color: var(--blue);
 }
 .obs-sub-tab.active {
   color: var(--label);

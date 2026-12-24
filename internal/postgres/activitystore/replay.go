@@ -78,16 +78,24 @@ func replayReferencesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, trace u
 		return nil
 	}
 	rows, err := tx.Query(ctx, `SELECT r.id::text,r.kind,r.memory_origin,
- CASE WHEN EXISTS (SELECT 1 FROM owner_vault_refs v WHERE (v.owner_id,v.id)=(r.owner_id,r.id))
+ CASE WHEN owner_has_vault_records(r.owner_id) AND EXISTS (SELECT 1 FROM owner_vault_refs v WHERE (v.owner_id,v.id)=(r.owner_id,r.id))
  THEN 'vault' ELSE r.privacy_drawer END,
  '' AS self_kind
- FROM owner_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
- WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND rv.state='active'
+ FROM owner_memory_records r
+ WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[])
  UNION ALL
  SELECT r.id::text,r.kind,r.memory_origin,r.privacy_drawer,coalesce(c.scope->>'self_kind','') AS self_kind
- FROM self_memory_records r JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ FROM self_memory_records r
  LEFT JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
- WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.state='active' AND rv.state='active'`, string(owner), ids)
+ WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[])
+ UNION ALL
+ SELECT DISTINCT ON (ch.id) ch.id::text,'chunk',s.memory_origin,
+ CASE WHEN owner_has_vault_records(s.owner_id) AND EXISTS (SELECT 1 FROM owner_vault_refs v WHERE (v.owner_id,v.id)=(s.owner_id,s.id))
+ THEN 'vault' ELSE s.privacy_drawer END,
+ '' AS self_kind
+ FROM chunks ch JOIN owner_sources s ON (s.owner_id,s.id)=(ch.owner_id,ch.source_id)
+ WHERE ch.owner_id=$1 AND ch.id=ANY($2::uuid[])
+   AND NOT EXISTS (SELECT 1 FROM owner_memory_records r WHERE (r.owner_id,r.id)=(ch.owner_id,ch.id))`, string(owner), ids)
 	if err != nil {
 		return err
 	}

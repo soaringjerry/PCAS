@@ -1,99 +1,158 @@
 import { useState, type ReactNode } from 'react'
-import { cacheBands, formatByteCount, type CacheSegment } from './types'
+import { ChevronDown, ChevronUp } from 'lucide-react'
+import { cacheBands, formatByteCount, type CacheDivergence, type CacheSegment } from './types'
 
 interface Props {
   current: CacheSegment[]
   baseline: CacheSegment[]
   commonPrefixBytes: number
   fractureByte: number | null
+  divergence?: CacheDivergence | null
+  diffOpen?: boolean
+  onToggleDiff?: () => void
   onFracture?: () => void
   label?: string
   children?: ReactNode
 }
 
-const pct = (v: number, total: number) => total > 0 ? Math.min(100, Math.max(0, v / total * 100)) : 0
+const pct = (v: number, total: number) => (total > 0 ? Math.min(100, Math.max(0, (v / total) * 100)) : 0)
 const trackEnd = (segs: CacheSegment[]) => segs.at(-1)?.endByte ?? 0
 
-function Track({ name, segments, total, hitBytes }: {
-  name: string; segments: CacheSegment[]; total: number; hitBytes: number
-}) {
-  const [active, setActive] = useState<CacheSegment | null>(null)
-  const end = trackEnd(segments)
-  const hit = Math.min(hitBytes, end)
-  return (
-    <div className="cx-track-row">
-      <span className="cx-track-name">{name}</span>
-      <div className="cx-track" role="img" aria-label={`${name}：共 ${formatByteCount(end)}，共同前缀 ${formatByteCount(hit)}`}>
-        {segments.map((s) => {
-          const width = pct(s.endByte - s.startByte, total)
-          const [key, title] = s.label.split(' ')
-          return (
-            <span key={s.id} className={`cx-seg cx-seg-${s.bp}`} tabIndex={0}
-              style={{ left: `${pct(s.startByte, total)}%`, width: `${width}%` }}
-              onPointerEnter={() => setActive(s)} onPointerLeave={() => setActive(null)}
-              onFocus={() => setActive(s)} onBlur={() => setActive(null)}
-              aria-label={`${s.label} · ${formatByteCount(s.endByte - s.startByte)}`}>
-              {width >= 12 && <span className="cx-seg-label">{key}<span> {title}</span></span>}
-            </span>
-          )
-        })}
-        {hit > 0 && <span className="cx-overlay cx-overlay-hit" style={{ width: `${pct(hit, total)}%` }} />}
-        {end > hit && <span className="cx-overlay cx-overlay-miss"
-          style={{ left: `${pct(hit, total)}%`, width: `${pct(end - hit, total)}%` }} />}
-        {active && <span role="tooltip" className="cx-tooltip">
-          {active.label} · {formatByteCount(active.startByte)} – {formatByteCount(active.endByte)} · {formatByteCount(active.endByte - active.startByte)}
-        </span>}
-      </div>
-    </div>
-  )
+function formatCompactBytes(bytes: number): string {
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${Math.round(bytes)} B`
 }
 
+/** Clean single-track Linear 4.0 horizontal breakpoint bar (`BP1 / BP2 / BP3 / Tail`).
+ *  Eliminates the dual candy-cane striped tracks and dangling scissors badge. */
 export function PromptSegmentRuler({
-  current: rawCurrent, baseline: rawBaseline, commonPrefixBytes, fractureByte: at,
-  onFracture, label = '提示词分段标尺', children,
+  current: rawCurrent,
+  baseline: rawBaseline,
+  commonPrefixBytes,
+  fractureByte: at,
+  divergence,
+  diffOpen = false,
+  onToggleDiff,
+  onFracture,
+  label = '提示词分段标尺',
+  children,
 }: Props) {
+  const [active, setActive] = useState<CacheSegment | null>(null)
   const current = cacheBands(rawCurrent)
   const baseline = cacheBands(rawBaseline)
-  const total = Math.max(trackEnd(current), trackEnd(baseline))
+  const shown = current.length > 0 ? current : baseline
+  const end = trackEnd(shown)
+  const total = Math.max(end, trackEnd(baseline), 1)
+  const hit = Math.min(commonPrefixBytes, end)
   const position = pct(at ?? 0, total)
-  const legend = current.length > 0 ? current : baseline
+
   return (
-    <section className="cx-ruler" aria-label={label}>
-      {children}
-      <div className="cx-axis" aria-hidden="true">
-        <span>0 B</span>
-        {[25, 50, 75].map((tick) => <span key={tick} style={{ left: `${tick}%` }}>{tick}%</span>)}
-        <span>{formatByteCount(total)}</span>
-      </div>
-      <div className="cx-ruler-tracks">
-        {baseline.length > 0 && <Track name="上一次" segments={baseline} total={total} hitBytes={commonPrefixBytes} />}
-        <Track name="本次" segments={current} total={total} hitBytes={commonPrefixBytes} />
+    <div className="cx-ruler-wrap" role="region" aria-label={label}>
+      {/* Single clean segmented horizontal bar */}
+      <div className="cx-bar-outer">
+        <div
+          className="cx-bar"
+          role="img"
+          aria-label={`本次 Prompt 共 ${formatByteCount(end)}，共同前缀 ${formatByteCount(hit)}`}
+        >
+          {shown.map((s) => {
+            const width = pct(s.endByte - s.startByte, total)
+            const [shortKey] = s.label.split(' ')
+            return (
+              <span
+                key={s.id}
+                className={`cx-band cx-seg-${s.bp}`}
+                tabIndex={0}
+                style={{ left: `${pct(s.startByte, total)}%`, width: `${width}%` }}
+                onPointerEnter={() => setActive(s)}
+                onPointerLeave={() => setActive(null)}
+                onFocus={() => setActive(s)}
+                onBlur={() => setActive(null)}
+                aria-label={`${s.label} · ${formatByteCount(s.endByte - s.startByte)}`}
+              >
+                {width >= 16 ? (
+                  <span className="cx-band-lbl">{s.label}</span>
+                ) : width >= 7 ? (
+                  <span className="cx-band-lbl">{shortKey}</span>
+                ) : null}
+              </span>
+            )
+          })}
+
+          {hit > 0 && <span className="cx-hit-bar" style={{ width: `${pct(hit, total)}%` }} />}
+        </div>
+
         {at !== null && (
-          <div className="cx-fracture-lane">
-            <span className="cx-fracture-line" style={{ left: `${position}%` }} />
-            <button type="button" className="cx-fracture"
-              style={{ left: `clamp(0px, calc(${position}% - 50px), 100% - 100px)` }}
-              aria-label={`缓存断点：第 ${at} 字节，跳到差异`} onClick={onFracture}>
-              ✂ {formatByteCount(at)}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="cx-pin-btn"
+            style={{ left: `${position}%` }}
+            title={`缓存分歧点：第 ${formatByteCount(at)}（点击查看差异）`}
+            aria-label={`缓存断点：第 ${at} 字节，跳到差异`}
+            onClick={onFracture}
+          >
+            <span className="cx-pin-line" />
+            <span className="cx-pin-dot" />
+          </button>
+        )}
+
+        {active && (
+          <span role="tooltip" className="cx-tooltip obs-mono">
+            {active.label} · {formatByteCount(active.startByte)} – {formatByteCount(active.endByte)}（
+            {formatCompactBytes(active.endByte - active.startByte)}）
+          </span>
         )}
       </div>
-      <ul className="cx-scale-key">
-        <li className="cx-legend-hit"><i />命中缓存 {formatByteCount(commonPrefixBytes)}</li>
-        <li className="cx-legend-miss"><i />重算/写入 {formatByteCount(Math.max(0, trackEnd(current) - commonPrefixBytes))}</li>
-      </ul>
-      <ul className="cx-ruler-legend">
-        {legend.map((s) => {
-          const bytes = s.endByte - s.startByte
-          return (
-            <li key={s.id} className={`cx-legend-seg cx-seg-${s.bp}`}>
-              <span><i />{s.label}</span>
-              <strong>{formatByteCount(bytes)}</strong> {pct(bytes, trackEnd(legend)).toFixed(1)}%
+
+      {/* Compact single-line segment legend + inline divergence summary & toggle */}
+      <div className="cx-strip">
+        <ul className="cx-seg-pills">
+          {shown.map((s) => {
+            const bytes = s.endByte - s.startByte
+            const [shortKey, title] = s.label.split(' ')
+            return (
+              <li key={s.id} className={`cx-seg-pill cx-seg-${s.bp}`} title={`${s.label}：${formatByteCount(bytes)}`}>
+                <i aria-hidden="true" />
+                <span>{shortKey}</span>
+                {title && <span className="cx-seg-sub">{title}</span>}
+                <strong className="obs-mono">{formatCompactBytes(bytes)}</strong>
+              </li>
+            )
+          })}
+          {hit > 0 && (
+            <li className="cx-seg-pill cx-pill-hit">
+              <span>命中前缀</span>
+              <strong className="obs-mono">{formatCompactBytes(hit)}</strong>
             </li>
-          )
-        })}
-      </ul>
-    </section>
+          )}
+        </ul>
+
+        <div className="cx-strip-right">
+          {children}
+          {divergence && (
+            <div className="cx-div-summary">
+              <span className="cx-div-loc">
+                分歧字节 <strong className="obs-mono">{divergence.byteOffset.toLocaleString('en-US')}</strong>
+                {(divergence.segmentLabel || divergence.target) && (
+                  <span> · {divergence.segmentLabel || divergence.target}</span>
+                )}
+                <span className="obs-mono"> ({divergence.line}:{divergence.column})</span>
+              </span>
+              {onToggleDiff && (
+                <button
+                  type="button"
+                  className={`cx-diff-toggle${diffOpen ? ' open' : ''}`}
+                  aria-expanded={diffOpen}
+                  onClick={onToggleDiff}
+                >
+                  <span>{diffOpen ? '收起差异 Diff' : '查看差异 Diff'}</span>
+                  {diffOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   )
 }

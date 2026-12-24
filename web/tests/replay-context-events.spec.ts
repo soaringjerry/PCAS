@@ -241,7 +241,7 @@ async function open(page: Page) {
     requests.push(route.request().postDataJSON())
     return route.fulfill({ json: { kind: 'summary', version: 1, drawer: 'private', text: privateOriginal } })
   })
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await stage.getByRole('slider', { name: '回放进度' }).press('End')
   await expect(stage.locator('.sn-cell.hub')).toBeVisible()
@@ -371,7 +371,7 @@ test('a dense overview keeps every station and receipt selectable while progress
   }
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay?graph=1', (r) => r.fulfill({ json: raw }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await stage.getByRole('slider', { name: '回放进度' }).press('End')
   const cells = stage.locator('.sn-cell.memory')

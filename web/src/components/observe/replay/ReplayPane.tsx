@@ -12,6 +12,7 @@ import { completeReplay } from './completeReplay'
 import { useMemoryGraph } from './useMemoryGraph'
 import { isMemory, matchLabel } from './memoryMap'
 import { ReplayCanvas, type ReplayCameraHandle } from './ReplayCanvas'
+import { NorthStarFlow } from './NorthStarFlow'
 import { ReplaySpectrum } from '../cache/ReplaySpectrum'
 import { activeRoundAt, gapLabel, toolContext, verdictText } from './signal'
 import { ReplayControls } from './ReplayControls'
@@ -131,6 +132,11 @@ export function ReplayPane({
     }
   }, [fullscreen])
   const [lens, setLens] = useState<Lens | null>(null)
+  const [viewMode, setViewMode] = useState<'flow' | 'map'>(() =>
+    typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('replayView') === 'map'
+      ? 'map'
+      : 'flow',
+  )
   const [cameraCtrl, setCameraCtrl] = useState<ReplayCameraHandle | null>(null)
   const handleCameraChange = useCallback((next: ReplayCameraHandle) => {
     setCameraCtrl(next)
@@ -184,7 +190,25 @@ export function ReplayPane({
 
   const actions = (
     <div className="rp-actions">
-      {bundle && cameraCtrl && (
+      {bundle && (
+        <div className="rp-mode-switch" role="group" aria-label="回放视图模式">
+          <button
+            type="button"
+            aria-pressed={viewMode === 'flow'}
+            onClick={() => setViewMode('flow')}
+          >
+            架构流
+          </button>
+          <button
+            type="button"
+            aria-pressed={viewMode === 'map'}
+            onClick={() => setViewMode('map')}
+          >
+            星图
+          </button>
+        </div>
+      )}
+      {bundle && viewMode === 'map' && cameraCtrl && (
         <>
           <button type="button" className="rp-zoom" aria-label="缩小画布" title="缩小" onClick={cameraCtrl.zoomOut}>
             <Minus size={15} />
@@ -358,6 +382,139 @@ export function ReplayPane({
   // endpoint. Only use the turn response when the exact question is visible.
   const turn = !offline && bundle.query.text && bundle.query.text === conversation?.question ? conversation : null
   const title = bundle.query.text || bundle.summary.title
+  const overlays = (
+    <>
+      {list && (
+        <aside className="rp-inspector rp-list" aria-label={titles[list]}>
+          <div className="rp-inspector-head">
+            <strong>{titles[list]}</strong>
+            <button type="button" aria-label="关闭列表" onClick={close}>
+              <X size={16} />
+            </button>
+          </div>
+          {list === 'data' ? (
+            <>
+              <p>
+                {bundle.summary.model} · 调用耗时{' '}
+                {bundle.summary.durationMs ? formatReplayMs(bundle.summary.durationMs) : '未记录'}
+              </p>
+              {bundle.contextEvents?.length ? (
+                <p>记录了 {bundle.contextEvents.length} 次上下文变更。编号为执行顺序，目标层不代表已经送入。</p>
+              ) : (
+                <p>本次没有逐条上下文变更记录，按可核对的召回与写入证据回放。</p>
+              )}
+              <p>回放按事件顺序慢放。未记录联想来源时，只显示调用引用。各轮详情提供实测耗时。</p>
+              {recall.some((n) => n.logicalOrder) && (
+                <p>逐条点亮按阶段内的逻辑顺序播放。记录未提供每条记忆的独立耗时。</p>
+              )}
+              <p>
+                {graph?.nodes?.length
+                  ? '星图沿用当前知识图谱的坐标。没有精确匹配的引用单独定位。灰点包含未唤醒的记忆，彩色线路只显示本次记录。'
+                  : offline
+                    ? '离线回放仅展示包内记录，不读取知识图谱。'
+                    : '当前图谱不可用，只显示本次调用的记录。'}
+              </p>
+              {graph && <p>本次显示当前星图的 {graph.nodes.filter((n) => !n.hidden).length} 个节点。</p>}
+              {gaps.map((g) => (
+                <p key={g}>
+                  {g === 'no_baseline'
+                    ? '没有可对比的缓存基线，无法核对前缀复用。'
+                    : g === 'node_limit' && bundle.memoryDetails?.length && bundle.contextEvents?.length
+                      ? '摘要只保留了部分节点。星图按逐条上下文记录补充站点。'
+                      : g === 'node_limit' && bundle.memoryDetails?.length
+                        ? '在线回放补充了已记录的记忆。脱敏文件仍保留原有数量限制。'
+                        : gapLabel[g] || g}
+                </p>
+              ))}
+              <dl className="rp-facts">
+                {bundle.stages.map((s) => (
+                  <div key={s.key}>
+                    <dt>{STAGE_LABEL[s.key]}</dt>
+                    <dd>
+                      {s.status === 'skipped'
+                        ? '跳过'
+                        : s.status === 'partial'
+                          ? '记录不全'
+                          : s.timing === 'measured'
+                            ? '实测 ' + formatReplayMs(s.endMs - s.startMs)
+                            : '逻辑顺序'}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          ) : (
+            <>
+              {list === 'jev' && sieved.length > 0 && (
+                <p>
+                  保留 {kept} · 调原文 {count('open')} · 筛除 {count('dropped')}
+                </p>
+              )}
+              {list === 'jev' && (
+                <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 16 条。送入主脑按首轮提示词核对。</p>
+              )}
+              {list === 'jev' && !!groups.other.length && <p className="rp-provenance">{groups.text}</p>}
+              {list === 'jev' && frame.stage === 'rounds' && unconfirmed > 0 && (
+                <p>另有 {unconfirmed} 条没有筛选结论，也没有证据确认送入主脑。</p>
+              )}
+              {lists[list].length === 0 && (
+                <p>
+                  {list === 'jev' && groups.candidates && frame.stage === 'sieve'
+                    ? '尚未给出筛选结论。'
+                    : list === 'jev' && gaps.includes('unlinked_review')
+                      ? gapLabel.unlinked_review
+                      : '本次没有可核对的记录。'}
+                </p>
+              )}
+              {lists[list].map((n) => {
+                const meta =
+                  n.lane === 'self'
+                    ? n.attrs?.fromTool
+                      ? '工具读取'
+                      : n.attrs?.related
+                        ? '回看关联'
+                        : ''
+                    : n.kind === 'tool'
+                      ? toolContext(n, bundle).caption
+                      : verdictText(decisions.get(n.id))
+                return (
+                  <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
+                    <span>
+                      {n.alias && !canvasLabel(n).startsWith(n.alias) && <small>{n.alias} </small>}
+                      {canvasLabel(n)}
+                    </span>
+                    <em>{meta}</em>
+                  </button>
+                )
+              })}
+            </>
+          )}
+        </aside>
+      )}
+      {selected && (
+        <ReplayInspector
+          key={JSON.stringify([offline ? null : usageId, bundle.id, selected.id])}
+          graphMatch={offline ? undefined : matchLabel(selected, graph)}
+          bundle={bundle}
+          node={selected}
+          usageId={offline ? null : usageId}
+          frame={frame}
+          onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
+          onSelect={(id, scrollTop) => select(id, picked ? { ...picked, scrollTop } : undefined)}
+          onBack={picked?.previous ? () => setPicked(picked.previous ?? null) : undefined}
+          scrollTop={picked?.scrollTop}
+          onClose={close}
+        />
+      )}
+    </>
+  )
+  const cacheSpectrum = bundle.cacheXRay ? (
+    <ReplaySpectrum
+      report={bundle.cacheXRay}
+      activeRound={round}
+      onOpen={offline ? undefined : onOpenCacheXRay}
+    />
+  ) : undefined
   return (
     <div className="obs-wb-pane rp-pane">
       <div
@@ -457,161 +614,49 @@ export function ReplayPane({
           </div>
           {actions}
         </div>
-        <ReplayCanvas
-          key={bundle.id}
-          bundle={bundle}
-          frame={frame}
-          lens={lens}
-          setLens={(v) => {
-            if (v) clock.pause()
-            setLens(v)
-          }}
-          answer={turn?.answer}
-          expanded={expanded}
-          onExpand={() => setExpanded(!expanded)}
-          cache={
-            bundle.cacheXRay ? (
-              <ReplaySpectrum
-                report={bundle.cacheXRay}
-                activeRound={round}
-                onOpen={offline ? undefined : onOpenCacheXRay}
-              />
-            ) : undefined
-          }
-          playing={clock.playing}
-          graph={graph}
-          usageId={offline ? null : usageId}
-          selectedId={selected?.id ?? null}
-          onSelect={select}
-          onClearSelection={() => {
-            setPicked(null)
-            setList(null)
-          }}
-          onCameraChange={handleCameraChange}
-        >
-          {list && (
-            <aside className="rp-inspector rp-list" aria-label={titles[list]}>
-              <div className="rp-inspector-head">
-                <strong>{titles[list]}</strong>
-                <button type="button" aria-label="关闭列表" onClick={close}>
-                  <X size={16} />
-                </button>
-              </div>
-              {list === 'data' ? (
-                <>
-                  <p>
-                    {bundle.summary.model} · 调用耗时{' '}
-                    {bundle.summary.durationMs ? formatReplayMs(bundle.summary.durationMs) : '未记录'}
-                  </p>
-                  {bundle.contextEvents?.length ? (
-                    <p>记录了 {bundle.contextEvents.length} 次上下文变更。编号为执行顺序，目标层不代表已经送入。</p>
-                  ) : (
-                    <p>本次没有逐条上下文变更记录，按可核对的召回与写入证据回放。</p>
-                  )}
-                  <p>回放按事件顺序慢放。未记录联想来源时，只显示调用引用。各轮详情提供实测耗时。</p>
-                  {recall.some((n) => n.logicalOrder) && (
-                    <p>逐条点亮按阶段内的逻辑顺序播放。记录未提供每条记忆的独立耗时。</p>
-                  )}
-                  <p>
-                    {graph?.nodes?.length
-                      ? '星图沿用当前知识图谱的坐标。没有精确匹配的引用单独定位。灰点包含未唤醒的记忆，彩色线路只显示本次记录。'
-                      : offline
-                        ? '离线回放仅展示包内记录，不读取知识图谱。'
-                        : '当前图谱不可用，只显示本次调用的记录。'}
-                  </p>
-                  {graph && <p>本次显示当前星图的 {graph.nodes.filter((n) => !n.hidden).length} 个节点。</p>}
-                  {gaps.map((g) => (
-                    <p key={g}>
-                      {g === 'no_baseline'
-                        ? '没有可对比的缓存基线，无法核对前缀复用。'
-                        : g === 'node_limit' && bundle.memoryDetails?.length && bundle.contextEvents?.length
-                          ? '摘要只保留了部分节点。星图按逐条上下文记录补充站点。'
-                          : g === 'node_limit' && bundle.memoryDetails?.length
-                            ? '在线回放补充了已记录的记忆。脱敏文件仍保留原有数量限制。'
-                            : gapLabel[g] || g}
-                    </p>
-                  ))}
-                  <dl className="rp-facts">
-                    {bundle.stages.map((s) => (
-                      <div key={s.key}>
-                        <dt>{STAGE_LABEL[s.key]}</dt>
-                        <dd>
-                          {s.status === 'skipped'
-                            ? '跳过'
-                            : s.status === 'partial'
-                              ? '记录不全'
-                              : s.timing === 'measured'
-                                ? '实测 ' + formatReplayMs(s.endMs - s.startMs)
-                                : '逻辑顺序'}
-                        </dd>
-                      </div>
-                    ))}
-                  </dl>
-                </>
-              ) : (
-                <>
-                  {list === 'jev' && sieved.length > 0 && (
-                    <p>
-                      保留 {kept} · 调原文 {count('open')} · 筛除 {count('dropped')}
-                    </p>
-                  )}
-                  {list === 'jev' && (
-                    <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 16 条。送入主脑按首轮提示词核对。</p>
-                  )}
-                  {list === 'jev' && !!groups.other.length && <p className="rp-provenance">{groups.text}</p>}
-                  {list === 'jev' && frame.stage === 'rounds' && unconfirmed > 0 && (
-                    <p>另有 {unconfirmed} 条没有筛选结论，也没有证据确认送入主脑。</p>
-                  )}
-                  {lists[list].length === 0 && (
-                    <p>
-                      {list === 'jev' && groups.candidates && frame.stage === 'sieve'
-                        ? '尚未给出筛选结论。'
-                        : list === 'jev' && gaps.includes('unlinked_review')
-                          ? gapLabel.unlinked_review
-                          : '本次没有可核对的记录。'}
-                    </p>
-                  )}
-                  {lists[list].map((n) => {
-                    const meta =
-                      n.lane === 'self'
-                        ? n.attrs?.fromTool
-                          ? '工具读取'
-                          : n.attrs?.related
-                            ? '回看关联'
-                            : ''
-                        : n.kind === 'tool'
-                          ? toolContext(n, bundle).caption
-                          : verdictText(decisions.get(n.id))
-                    return (
-                      <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
-                        <span>
-                          {n.alias && !canvasLabel(n).startsWith(n.alias) && <small>{n.alias} </small>}
-                          {canvasLabel(n)}
-                        </span>
-                        <em>{meta}</em>
-                      </button>
-                    )
-                  })}
-                </>
-              )}
-            </aside>
-          )}
-          {selected && (
-            <ReplayInspector
-              key={JSON.stringify([offline ? null : usageId, bundle.id, selected.id])}
-              graphMatch={offline ? undefined : matchLabel(selected, graph)}
-              bundle={bundle}
-              node={selected}
-              usageId={offline ? null : usageId}
-              frame={frame}
-              onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
-              onSelect={(id, scrollTop) => select(id, picked ? { ...picked, scrollTop } : undefined)}
-              onBack={picked?.previous ? () => setPicked(picked.previous ?? null) : undefined}
-              scrollTop={picked?.scrollTop}
-              onClose={close}
-            />
-          )}
-        </ReplayCanvas>
+        {viewMode === 'flow' ? (
+          <NorthStarFlow
+            bundle={bundle}
+            frame={frame}
+            prepared={prepared}
+            playing={clock.playing}
+            selectedId={selected?.id ?? null}
+            answer={turn?.answer}
+            highlightDelivered={lens === 'input'}
+            cache={cacheSpectrum}
+            onSelect={select}
+            onOpenList={toggleList}
+          >
+            {overlays}
+          </NorthStarFlow>
+        ) : (
+          <ReplayCanvas
+            key={bundle.id}
+            bundle={bundle}
+            frame={frame}
+            lens={lens}
+            setLens={(v) => {
+              if (v) clock.pause()
+              setLens(v)
+            }}
+            answer={turn?.answer}
+            expanded={expanded}
+            onExpand={() => setExpanded(!expanded)}
+            cache={cacheSpectrum}
+            playing={clock.playing}
+            graph={graph}
+            usageId={offline ? null : usageId}
+            selectedId={selected?.id ?? null}
+            onSelect={select}
+            onClearSelection={() => {
+              setPicked(null)
+              setList(null)
+            }}
+            onCameraChange={handleCameraChange}
+          >
+            {overlays}
+          </ReplayCanvas>
+        )}
         {!bundle.cacheXRay && expanded && !!bundle.assembly?.segments.length && (
           <div className="rp-segments">
             组装 · 无缓存对照{' '}

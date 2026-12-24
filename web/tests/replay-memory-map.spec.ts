@@ -133,7 +133,7 @@ test('private anchors are ignored and a redacted export drops every graph identi
 async function expectSingleMap(stage: Locator) {
   await expect(stage.locator('.rp-canvas')).toHaveCount(1)
   await expect(stage.getByRole('group', { name: '记忆星图' })).toBeVisible()
-  await expect(stage.locator('button').filter({ hasText: /^(星图|线路)$/ })).toHaveCount(0)
+  await expect(stage.locator('button').filter({ hasText: /^线路$/ })).toHaveCount(0)
   await expect(stage.getByRole('group', { name: '图中信息量' })).toHaveCount(0)
   await expect(stage.getByRole('button', { name: /^(简洁|详细)$/ })).toHaveCount(0)
 }
@@ -165,7 +165,7 @@ async function open(page: Page) {
     graphReads.push(r.request().url())
     return r.fulfill({ json: graph })
   })
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await expect(stage).toBeVisible()
   await expectSingleMap(stage)
@@ -373,7 +373,7 @@ test('online replay lights every owner memory and locates clipped previews on th
     return r.fulfill({ json: { ...raw, nodes: [...raw.nodes, ...extra], memoryDetails: owner ? memoryDetails : undefined } })
   })
   await page.route('**/v1/workspace/knowledge/graph*', r => r.fulfill({ json: graph }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   const map = stage.getByRole('group', { name: '记忆星图' })
   const cells = map.locator('.sn-cell.memory')

@@ -51,7 +51,7 @@ function sample() {
 async function open(page: Page, replay: unknown = sample()) {
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay*', (r) => r.fulfill({ json: replay }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await expect(stage).toBeVisible()
   return stage
@@ -308,7 +308,7 @@ async function openRetrievalReplay(page: Page, recorded: boolean) {
   })
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay*', r => r.fulfill({ json: { ...b, edges } }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await stage.getByRole('slider', { name: '回放进度' }).press('End')
   return stage

@@ -64,11 +64,12 @@ test('Observe v4 Slow-Motion Replay, Cache X-Ray, Multi-Round Assembly, and Know
   await expect(wb).toContainText('第 1 轮')
   await expect(wb).toContainText('第 2 轮')
 
-  // 3. Switch to Slow-Motion Replay tab; verify vault secret never leaks, self_notes purple lane + ┤ 一跳即止 + Graph jump work!
+  // 3. Switch to Slow-Motion Replay tab; verify vault secret never leaks, then switch to Star Map to check self_notes lane + Graph jump!
   await wb.getByRole('tab', { name: '回放' }).click()
   const stage = wb.getByRole('region', { name: /慢动作回放/ })
   await expect(stage).toBeVisible()
   await expect(wb).not.toContainText(SECRET_LABEL)
+  await stage.getByRole('button', { name: '星图', exact: true }).click()
 
   // Inspect entity node -> shows bidirectional Knowledge Graph locator link!
   await stage.getByRole('button', { name: '节点：组会' }).click()

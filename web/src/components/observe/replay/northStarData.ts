@@ -84,6 +84,9 @@ export interface FlowRoundCard {
 
 export interface NorthStarViewModel {
   question: string
+  questionNodeId?: string
+  guardNodeId?: string
+  promptNodeId?: string
   redacted: boolean
   stageState: Record<ReplayStageKey, FlowStepState>
   retrieval: {
@@ -543,8 +546,15 @@ export function deriveNorthStarView(
           ? '状态未知'
           : rawStatus
 
+  const queryNode = bundle.nodes.find((n) => n.kind === 'query')
+  const guardNode = bundle.nodes.find((n) => n.kind === 'guard')
+  const promptNode = bundle.nodes.find((n) => n.kind === 'prompt')
+
   return {
     question: bundle.query.text || bundle.summary.title,
+    questionNodeId: queryNode?.id,
+    guardNodeId: guardNode?.id,
+    promptNodeId: promptNode?.id,
     redacted: Boolean(bundle.query.redacted),
     stageState,
     retrieval: {

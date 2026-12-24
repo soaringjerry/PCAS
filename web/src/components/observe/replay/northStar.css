@@ -210,9 +210,11 @@
   justify-content: center;
 }
 
-.ns-question-pill {
-  display: flex;
+.ns-viewport button.ns-question-pill {
+  display: inline-flex;
   align-items: center;
+  justify-content: flex-start;
+  text-align: left;
   gap: 10px;
   max-width: min(100%, 560px);
   padding: 9px 18px 9px 12px;
@@ -220,6 +222,14 @@
   background: var(--ns-surface);
   border: 1px solid var(--ns-rule-strong);
   box-shadow: var(--shadow-card);
+  cursor: pointer;
+  color: var(--label);
+}
+
+.ns-viewport button.ns-question-pill:hover,
+.ns-viewport button.ns-question-pill.is-selected {
+  border-color: color-mix(in srgb, var(--ns-blue) 45%, var(--ns-rule-strong));
+  background: var(--ns-surface);
 }
 
 .ns-question-icon {
@@ -282,6 +292,7 @@
 .ns-viewport button.ns-card {
   width: 100%;
   text-align: left;
+  justify-content: flex-start;
   background: var(--ns-surface);
   border: 1px solid var(--ns-rule);
   border-radius: var(--r);
@@ -930,12 +941,61 @@
   color: var(--label-2);
 }
 
-.ns-round-synth-note {
+.ns-viewport button.ns-card-head-btn {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ns-viewport button.ns-card-head-btn:hover {
+  background: transparent;
+}
+
+.ns-viewport button.ns-banner-btn {
+  padding: 2px 6px;
+  border-radius: var(--r-sm);
+  cursor: pointer;
+}
+
+.ns-viewport button.ns-round-head-btn {
+  width: 100%;
+  text-align: left;
+  justify-content: space-between;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ns-viewport button.ns-round-head-btn:hover {
+  background: transparent;
+}
+
+.ns-round-card.is-selected {
+  border-color: var(--ns-blue);
+  box-shadow: 0 0 0 2px var(--blue-soft), var(--shadow-xs);
+}
+
+.ns-viewport button.ns-round-synth-note {
+  width: 100%;
+  text-align: left;
+  justify-content: flex-start;
   font-size: 12px;
   color: var(--label-2);
   padding: 8px 10px;
   border-radius: var(--r-sm);
   background: var(--ns-recess);
+  cursor: pointer;
+}
+
+.ns-viewport button.ns-round-synth-note:hover {
+  background: var(--fill);
 }
 
 /* Bottom Terminal Node: PCAS Conclusion Card (Light + Dark native) */
@@ -944,10 +1004,12 @@
   justify-content: center;
 }
 
-.ns-final-pill {
+.ns-viewport button.ns-final-pill {
   width: 100%;
   display: flex;
   align-items: center;
+  justify-content: flex-start;
+  text-align: left;
   gap: 12px;
   padding: 13px 16px;
   border-radius: var(--r);
@@ -957,13 +1019,29 @@
   border-left: 3px solid var(--green);
   box-shadow: var(--shadow-card);
   opacity: 0.54;
-  transition: opacity 0.22s ease, border-color 0.2s ease;
+  cursor: pointer;
+  transition: opacity 0.22s ease, border-color 0.2s ease, background-color 0.16s ease;
 }
 
-.ns-final-pill.is-lit {
+.ns-viewport button.ns-final-pill:hover {
+  background: var(--ns-surface);
+  border-color: color-mix(in srgb, var(--green) 55%, var(--ns-rule-strong));
+}
+
+.ns-viewport button.ns-final-pill.is-lit {
   opacity: 1;
   border-color: color-mix(in srgb, var(--green) 36%, var(--ns-rule-strong));
   border-left-color: var(--green);
+}
+
+.rp-answer-full {
+  white-space: pre-wrap;
+  line-height: 1.55;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  color: var(--label);
 }
 
 .ns-final-pill > svg {

@@ -36,6 +36,25 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
   expect(await flow.locator('.ns-round-card').count()).toBeGreaterThanOrEqual(1)
   expect(await flow.locator('.ns-wire path').count()).toBeGreaterThanOrEqual(10)
 
+  // Every major card on the North Star flow opens a real inspector or detail drawer
+  for (const anchor of ['question', 'retrieval', 'graph', 'jev', 'prefix-dir', 'self', 'r1-infer', 'final']) {
+    const target = flow.locator(`[data-ns-anchor="${anchor}"]`)
+    const btn = (await target.evaluate((el) => el.tagName === 'BUTTON'))
+      ? target
+      : target.locator('button').first()
+    await expect(btn).toBeVisible()
+    await btn.click()
+    await expect(stage.locator('.rp-inspector')).toBeVisible()
+    await page.keyboard.press('Escape')
+  }
+
+  // Round card header (including synthesis-only last round) opens details
+  const roundHeaders = flow.locator('.ns-round-head-btn')
+  expect(await roundHeaders.count()).toBeGreaterThanOrEqual(2)
+  await roundHeaders.last().click()
+  await expect(stage.locator('.rp-inspector')).toBeVisible()
+  await page.keyboard.press('Escape')
+
   // Clicking a retrieval chip opens ReplayInspector
   const chip = flow.locator('.ns-num-chip').first()
   await expect(chip).toBeVisible()

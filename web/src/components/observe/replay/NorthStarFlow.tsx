@@ -40,6 +40,16 @@ function CategoryIcon({ category }: { category: SecondaryToolCategory }) {
   }
 }
 
+export type NorthStarListKey =
+  | 'retrieval'
+  | 'graph'
+  | 'jev'
+  | 'tools'
+  | 'self'
+  | 'assembly'
+  | 'answer'
+  | 'data'
+
 export function NorthStarFlow({
   bundle,
   frame,
@@ -51,6 +61,7 @@ export function NorthStarFlow({
   cache,
   onSelect,
   onOpenList,
+  onOpenRoundInAssembly,
   children,
 }: {
   bundle: ObserveReplayBundle
@@ -62,7 +73,8 @@ export function NorthStarFlow({
   highlightDelivered?: boolean
   cache?: ReactNode
   onSelect: (nodeId: string) => void
-  onOpenList: (key: 'jev' | 'tools' | 'self' | 'assembly' | 'data') => void
+  onOpenList: (key: NorthStarListKey) => void
+  onOpenRoundInAssembly?: (round: number) => void
   children?: ReactNode
 }) {
   const [boardEl, setBoardEl] = useState<HTMLDivElement | null>(null)
@@ -131,7 +143,17 @@ export function NorthStarFlow({
 
                 {/* User Question Pill */}
                 <div className="ns-question-row">
-                  <div data-ns-anchor="question" className={'ns-question-pill' + stateClass(st.origin)}>
+                  <button
+                    type="button"
+                    data-ns-anchor="question"
+                    className={
+                      'ns-question-pill' +
+                      stateClass(st.origin) +
+                      (vm.questionNodeId && selectedId === vm.questionNodeId ? ' is-selected' : '')
+                    }
+                    onClick={() => (vm.questionNodeId ? onSelect(vm.questionNodeId) : onOpenList('data'))}
+                    title="点击查看提问详情与上下文"
+                  >
                     <span className="ns-question-icon" aria-hidden="true">
                       <Sparkles size={15} />
                     </span>
@@ -139,14 +161,20 @@ export function NorthStarFlow({
                       <strong>用户问题</strong>
                       <span title={vm.question}>{vm.question}</span>
                     </div>
-                  </div>
+                  </button>
                 </div>
 
                 {/* Two-Column R1 Grid */}
                 <div className="ns-r1-grid">
                   {/* LEFT COLUMN: Retrieval -> Results -> Graph Core -> JEV */}
                   <div className="ns-col-left">
-                    <div data-ns-anchor="retrieval" className={'ns-card ns-card-retrieval' + stateClass(st.expand)}>
+                    <button
+                      type="button"
+                      data-ns-anchor="retrieval"
+                      className={'ns-card ns-card-retrieval' + stateClass(st.expand)}
+                      onClick={() => onOpenList('retrieval')}
+                      title="点击查看全部检索命中记忆"
+                    >
                       <div className="ns-card-head">
                         <span className="ns-icon-tile ns-tile-teal">
                           <AudioWaveform size={15} />
@@ -159,15 +187,20 @@ export function NorthStarFlow({
                           </div>
                         </div>
                       </div>
-                    </div>
+                    </button>
 
                     <div data-ns-anchor="results" className={'ns-card ns-card-results' + stateClass(st.expand)}>
-                      <div className="ns-results-head">
+                      <button
+                        type="button"
+                        className="ns-results-head ns-card-head-btn"
+                        onClick={() => onOpenList('retrieval')}
+                        title="点击查看全部检索结果明细"
+                      >
                         <strong>检索命中结果</strong>
                         <span>
                           {vm.retrieval.visibleCount}/{vm.retrieval.totalCount} 条点亮
                         </span>
-                      </div>
+                      </button>
                       {visibleChips.length > 0 ? (
                         <div className="ns-chip-strip" aria-label="检索命中记忆">
                           {visibleChips.map((chip) => (
@@ -195,7 +228,12 @@ export function NorthStarFlow({
                     </div>
 
                     <div data-ns-anchor="graph" className={'ns-card ns-card-graph' + stateClass(st.expand)}>
-                      <div className="ns-card-head ns-head-between">
+                      <button
+                        type="button"
+                        className="ns-card-head ns-head-between ns-card-head-btn"
+                        onClick={() => onOpenList('graph')}
+                        title="点击查看图谱联想展开的记忆列表"
+                      >
                         <div>
                           <div className="ns-card-title">图谱联想</div>
                           <div className="ns-card-sub">
@@ -205,7 +243,7 @@ export function NorthStarFlow({
                           </div>
                         </div>
                         <span className="ns-core-tag">Core</span>
-                      </div>
+                      </button>
                       <div className="ns-mini-graph-wrap">
                         {vm.graphCore.nodes.length > 0 ? (
                           <svg
@@ -260,7 +298,8 @@ export function NorthStarFlow({
                           <button
                             type="button"
                             className={'ns-privacy-pill' + stateClass(st.guard)}
-                            onClick={() => onOpenList('data')}
+                            onClick={() => (vm.guardNodeId ? onSelect(vm.guardNodeId) : onOpenList('data'))}
+                            title="点击查看隐私锁拦截明细"
                           >
                             <Lock size={12} />
                             隐私锁拦截 {vm.privacy.totalBlocked}
@@ -270,7 +309,12 @@ export function NorthStarFlow({
                     </div>
 
                     <div data-ns-anchor="jev" className={'ns-card ns-card-jev' + stateClass(st.sieve)}>
-                      <div className="ns-card-head ns-head-between">
+                      <button
+                        type="button"
+                        className="ns-card-head ns-head-between ns-card-head-btn"
+                        onClick={() => onOpenList('jev')}
+                        title="点击查看 JEV 筛选全部候选明细"
+                      >
                         <div className="ns-card-head">
                           <span className="ns-icon-tile ns-tile-emerald">
                             <Layers size={15} />
@@ -284,10 +328,8 @@ export function NorthStarFlow({
                             </div>
                           </div>
                         </div>
-                        <button type="button" className="ns-link-btn" onClick={() => onOpenList('jev')}>
-                          明细
-                        </button>
-                      </div>
+                        <span className="ns-link-btn">明细</span>
+                      </button>
                       <div className="ns-jev-stats">
                         {vm.jev.candidates > 0 ? (
                           <>
@@ -391,8 +433,13 @@ export function NorthStarFlow({
                       data-ns-anchor="r1-infer"
                       className={'ns-card ns-card-r1-infer' + stateClass(st.assemble)}
                       onClick={() =>
-                        vm.r1.roundNodeId ? onSelect(vm.r1.roundNodeId) : onOpenList('assembly')
+                        vm.r1.roundNodeId
+                          ? onSelect(vm.r1.roundNodeId)
+                          : vm.promptNodeId
+                            ? onSelect(vm.promptNodeId)
+                            : onOpenList('assembly')
                       }
+                      title="点击查看首轮推理与提示词组装详情"
                     >
                       <div className="ns-card-head">
                         <span className="ns-icon-tile ns-tile-blue">
@@ -415,13 +462,18 @@ export function NorthStarFlow({
               {vm.rn.hasRN && (
                 <section className="ns-rounds-stack" aria-label="多轮查证动态展开">
                   <div className="ns-rounds-banner">
-                    <div className="ns-rounds-banner-left">
+                    <button
+                      type="button"
+                      className="ns-rounds-banner-left ns-banner-btn"
+                      onClick={() => onOpenList('tools')}
+                      title="点击查看全部逐轮查证与工具清单"
+                    >
                       <span className="ns-badge-rn">多轮</span>
                       <strong>
                         {vm.rn.roundCount} 轮 · {vm.rn.totalCalls} 次工具
                         {vm.rn.totalOutputBytes > 0 ? ` · ${formatBytesCompact(vm.rn.totalOutputBytes)}` : ''}
                       </strong>
-                    </div>
+                    </button>
                   </div>
 
                   {vm.rn.rounds.map((rc, idx) => (
@@ -431,10 +483,20 @@ export function NorthStarFlow({
                       className={
                         'ns-round-card' +
                         stateClass(rc.state) +
-                        (rc.isSynthesisOnly ? ' is-synthesis' : '')
+                        (rc.isSynthesisOnly ? ' is-synthesis' : '') +
+                        (rc.nodeId && selectedId === rc.nodeId ? ' is-selected' : '')
                       }
                     >
-                      <div className="ns-round-head">
+                      <button
+                        type="button"
+                        className="ns-round-head ns-round-head-btn"
+                        onClick={() => {
+                          if (rc.nodeId) onSelect(rc.nodeId)
+                          else if (onOpenRoundInAssembly) onOpenRoundInAssembly(rc.round)
+                          else onOpenList('tools')
+                        }}
+                        title={`点击查看第 ${rc.round} 轮推理详情`}
+                      >
                         <div className="ns-round-title-group">
                           <span className="ns-round-pill">R{rc.round}</span>
                           <strong>{rc.title}</strong>
@@ -452,7 +514,7 @@ export function NorthStarFlow({
                           {rc.durationMs > 0 && <span>{formatReplayMs(rc.durationMs)}</span>}
                           {rc.cacheHitPct !== null && <b>缓存 {rc.cacheHitPct}%</b>}
                         </div>
-                      </div>
+                      </button>
 
                       {rc.tools.length > 0 ? (
                         <div className="ns-round-tools-grid">
@@ -466,8 +528,8 @@ export function NorthStarFlow({
                                 (t.selected ? ' is-selected' : '') +
                                 (t.error ? ' is-error' : '')
                               }
-                              disabled={!t.nodeId}
-                              onClick={() => t.nodeId && onSelect(t.nodeId)}
+                              onClick={() => (t.nodeId ? onSelect(t.nodeId) : onOpenList('tools'))}
+                              title={`点击查看「${t.label}」调用参数与返回结果`}
                             >
                               <div className="ns-tool-card-top">
                                 <span className="ns-tool-cat-badge">
@@ -487,9 +549,17 @@ export function NorthStarFlow({
                           ))}
                         </div>
                       ) : (
-                        <div className="ns-round-synth-note">
+                        <button
+                          type="button"
+                          className="ns-round-synth-note"
+                          onClick={() => {
+                            if (rc.nodeId) onSelect(rc.nodeId)
+                            else if (onOpenRoundInAssembly) onOpenRoundInAssembly(rc.round)
+                            else onOpenList('answer')
+                          }}
+                        >
                           本轮未再发起工具查询，基于前序回流证据完成最终综合推理。
-                        </div>
+                        </button>
                       )}
                     </article>
                   ))}
@@ -498,13 +568,19 @@ export function NorthStarFlow({
 
               {/* Bottom Terminal Node: Final Answer */}
               <div className="ns-final-row">
-                <div data-ns-anchor="final" className={'ns-final-pill' + (vm.finalAnswer.ready ? ' is-lit' : '')}>
+                <button
+                  type="button"
+                  data-ns-anchor="final"
+                  className={'ns-final-pill' + (vm.finalAnswer.ready ? ' is-lit' : '')}
+                  onClick={() => onOpenList('answer')}
+                  title="点击查看完整回答与送入主脑记忆明细"
+                >
                   <CheckCircle2 size={18} />
                   <div>
                     <strong>最终答案</strong>
                     <span>{vm.finalAnswer.preview || vm.finalAnswer.status}</span>
                   </div>
-                </div>
+                </button>
               </div>
             </div>
           </div>

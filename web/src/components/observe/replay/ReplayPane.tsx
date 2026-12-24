@@ -122,7 +122,9 @@ export function ReplayPane({
   const stageRef = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [list, setList] = useState<null | 'jev' | 'tools' | 'self' | 'assembly' | 'data'>(null)
+  const [list, setList] = useState<
+    null | 'retrieval' | 'graph' | 'jev' | 'tools' | 'self' | 'assembly' | 'answer' | 'data'
+  >(null)
   useEffect(() => {
     if (!fullscreen) return
     const overflow = document.body.style.overflow
@@ -320,18 +322,36 @@ export function ReplayPane({
     : undefined
   const tools = bundle.nodes.filter((n) => n.kind === 'tool' || n.attrs?.fromTool === 1)
   const self = bundle.nodes.filter((n) => n.lane === 'self')
+  const hopNodeIds = new Set<string>()
+  for (const e of bundle.edges) {
+    if (e.via === 'hop' && e.basis === 'recorded') hopNodeIds.add(e.to)
+  }
+  for (const ev of bundle.contextEvents ?? []) {
+    if (ev.source === 'graph_hop' && ev.memoryId) {
+      const m = bundle.nodes.find((n) => n.memoryId === ev.memoryId)
+      if (m) hopNodeIds.add(m.id)
+    }
+  }
+  const retrievalNodes = recall.filter((n) => n.memorySource !== 'tool' && n.lane !== 'self')
+  const graphNodes = retrievalNodes.filter((n) => hopNodeIds.has(n.id))
   const lists = {
+    retrieval: retrievalNodes,
+    graph: graphNodes.length > 0 ? graphNodes : retrievalNodes,
     jev: sieved,
     tools: bundle.nodes.filter((n) => n.kind === 'round' || tools.includes(n)),
     self,
     assembly: bundle.nodes.filter((n) => n.stage === 'assemble'),
+    answer: recall.filter((n) => delivered(bundle, frame, n)),
     data: [],
   }
   const titles = {
+    retrieval: '混合检索命中',
+    graph: '图谱联想展开',
     jev: 'JEV 筛选',
     tools: '逐轮查证',
     self: '自我记忆',
     assembly: '提示词组装',
+    answer: '最终答案',
     data: '记录与时间',
   }
   const count = (verdict: string) => sieved.filter((n) => decisions.get(n.id) === verdict).length
@@ -443,8 +463,79 @@ export function ReplayPane({
                 ))}
               </dl>
             </>
+          ) : list === 'answer' ? (
+            <>
+              <p>
+                {bundle.summary.model} · 耗时{' '}
+                {bundle.summary.durationMs ? formatReplayMs(bundle.summary.durationMs) : '未记录'}
+                {' · '}共送入 {sent.length} 条记忆
+              </p>
+              {turn?.answer ? (
+                <p className="rp-answer-full">{turn.answer}</p>
+              ) : (
+                <p>当前回放包未内联完整回复正文，可切换到上方「证据 / 原始输入输出」查看完整回答。</p>
+              )}
+              {!offline && onOpenRoundInAssembly && (
+                <button
+                  type="button"
+                  className="rp-item rp-round"
+                  onClick={() => onOpenRoundInAssembly(bundle.rounds?.length || rounds.length || 1)}
+                >
+                  <span>在提示词组装中查看终轮输入</span>
+                  <em>跳转</em>
+                </button>
+              )}
+              {sent.length > 0 && (
+                <>
+                  <p className="rp-provenance">本次确认送入主脑的记忆（点任意条目查看详情）：</p>
+                  {sent.map((n) => (
+                    <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
+                      <span>
+                        {n.alias && !canvasLabel(n).startsWith(n.alias) && <small>{n.alias} </small>}
+                        {canvasLabel(n)}
+                      </span>
+                      <em>{verdictText(decisions.get(n.id)) || '已送入'}</em>
+                    </button>
+                  ))}
+                </>
+              )}
+            </>
           ) : (
             <>
+              {list === 'retrieval' && (
+                <p>
+                  首轮共检索到 {retrievalNodes.length} 条记录，其中图谱关系跳 {graphNodes.length} 条。点任意一条查看原文与打分。
+                </p>
+              )}
+              {list === 'graph' && (
+                <p>
+                  {graphNodes.length > 0
+                    ? `沿实体关系展开 ${graphNodes.length} 条图谱联想记录，点任意一条查看关联路径与来源。`
+                    : '本轮无额外多跳关系扩展，以下为首轮直接命中的候选记录。'}
+                </p>
+              )}
+              {list === 'assembly' && bundle.assembly?.segments?.length ? (
+                <dl className="rp-facts">
+                  {bundle.assembly.segments.map((seg) => (
+                    <div key={seg.id}>
+                      <dt>{seg.label || seg.bp.toUpperCase()}</dt>
+                      <dd>{seg.bytes >= 1024 ? `${(seg.bytes / 1024).toFixed(1)} KB` : `${seg.bytes} B`}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : null}
+              {list === 'assembly' && !offline && onOpenCacheXRay && (
+                <button type="button" className="rp-item rp-round" onClick={onOpenCacheXRay}>
+                  <span>查看前缀缓存 X-Ray 对照</span>
+                  <em>打开</em>
+                </button>
+              )}
+              {list === 'assembly' && !offline && onOpenRoundInAssembly && (
+                <button type="button" className="rp-item rp-round" onClick={() => onOpenRoundInAssembly(1)}>
+                  <span>在提示词组装中查看首轮完整分段</span>
+                  <em>跳转</em>
+                </button>
+              )}
               {list === 'jev' && sieved.length > 0 && (
                 <p>
                   保留 {kept} · 调原文 {count('open')} · 筛除 {count('dropped')}
@@ -626,6 +717,7 @@ export function ReplayPane({
             cache={cacheSpectrum}
             onSelect={select}
             onOpenList={toggleList}
+            onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
           >
             {overlays}
           </NorthStarFlow>

@@ -20,6 +20,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
+	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 )
@@ -30,24 +31,25 @@ type VoiceTranscriber interface {
 }
 
 type Options struct {
-	MCP          MCPStore
-	GoogleSender *connectors.GoogleSenderManager
-	Butler       butler.Review
-	Patrol       butler.Patrol
-	Continuity   memory.Continuity
-	Connectors   connectors.API
-	Google       *connectors.GoogleGmailManager
-	Attachments  memory.Attachments
-	Writer       memory.Writer
-	Workspace    workspace.API
-	Voice        VoiceTranscriber
-	Editor       memory.Editor
-	Activity     memory.Activity
-	Models       *ai.Registry
-	Gateway      *modelcall.Gateway
-	SkinsDir     string
-	WebDir       string
-	PublicURL    string
+	MCP             MCPStore
+	EmbeddingShadow retrieval.ShadowStore
+	GoogleSender    *connectors.GoogleSenderManager
+	Butler          butler.Review
+	Patrol          butler.Patrol
+	Continuity      memory.Continuity
+	Connectors      connectors.API
+	Google          *connectors.GoogleGmailManager
+	Attachments     memory.Attachments
+	Writer          memory.Writer
+	Workspace       workspace.API
+	Voice           VoiceTranscriber
+	Editor          memory.Editor
+	Activity        memory.Activity
+	Models          *ai.Registry
+	Gateway         *modelcall.Gateway
+	SkinsDir        string
+	WebDir          string
+	PublicURL       string
 }
 
 func (s *Server) workspaceRoutes(mux *http.ServeMux) {

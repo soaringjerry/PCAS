@@ -162,6 +162,16 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 
 // CallEmbedding returns one vector for each text, in order.
 func (g *Gateway) CallEmbedding(ctx context.Context, request DirectRequest, texts []string) ([]memory.Embedding, error) {
+	if request.Provider.Protocol == "gemini" && request.Function == "query_embedding" {
+		if len(texts) != 1 {
+			return nil, memory.ErrInvalid
+		}
+		v, err := g.CallMultimodal(ctx, request, ai.EmbeddingInput{Modality: "text", Text: texts[0], Query: true})
+		if err != nil {
+			return nil, err
+		}
+		return []memory.Embedding{v}, nil
+	}
 	request.Operation, request.Inputs, request.Bytes = "embedding", len(texts), 0
 	var preview strings.Builder
 	for i, text := range texts {
@@ -247,4 +257,59 @@ func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, 
 		return usage, callErr
 	})
 	return text, usage, call, err
+}
+
+type multimodalProviders interface {
+	EmbedMultimodal(context.Context, ai.Provider, ai.EmbeddingInput) (memory.Embedding, ai.Result, error)
+	SubmitEmbeddingBatch(context.Context, ai.Provider, string, []string) (ai.EmbeddingBatch, ai.Result, error)
+	PollEmbeddingBatch(context.Context, ai.Provider, string, int) (ai.EmbeddingBatch, ai.Result, error)
+}
+
+func (g *Gateway) CallMultimodal(ctx context.Context, r DirectRequest, in ai.EmbeddingInput) (memory.Embedding, error) {
+	p, ok := g.direct.(multimodalProviders)
+	r.Operation, r.Inputs, r.Bytes = "embedding", 1, len(in.Data)+len(in.Text)
+	if r.Estimate == 0 {
+		r.Estimate = float64(r.Bytes) * r.Provider.InputPerMillion / 1e6
+	}
+	var v memory.Embedding
+	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
+		var usage ai.Result
+		var err error
+		v, usage, err = p.EmbedMultimodal(ctx, r.Provider, in)
+		return usage, err
+	})
+	if err != nil {
+		return memory.Embedding{}, err
+	}
+	return v, nil
+}
+
+func (g *Gateway) CallEmbeddingBatchSubmit(ctx context.Context, r DirectRequest, texts []string) (ai.EmbeddingBatch, error) {
+	p, ok := g.direct.(multimodalProviders)
+	r.Operation, r.Inputs = "embedding", len(texts)
+	for _, text := range texts {
+		r.Bytes += len(text)
+	}
+	r.Estimate = float64(r.Bytes) * r.Provider.InputPerMillion / 2e6
+	var batch ai.EmbeddingBatch
+	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
+		var usage ai.Result
+		var err error
+		batch, usage, err = p.SubmitEmbeddingBatch(ctx, r.Provider, string(r.ExecutionID), texts)
+		return usage, err
+	})
+	return batch, err
+}
+
+func (g *Gateway) CallEmbeddingBatchPoll(ctx context.Context, r DirectRequest, name string, count int) (ai.EmbeddingBatch, error) {
+	p, ok := g.direct.(multimodalProviders)
+	r.Operation, r.Inputs = "embedding", 1
+	var batch ai.EmbeddingBatch
+	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
+		var usage ai.Result
+		var err error
+		batch, usage, err = p.PollEmbeddingBatch(ctx, r.Provider, name, count)
+		return usage, err
+	})
+	return batch, err
 }

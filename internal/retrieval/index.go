@@ -41,10 +41,10 @@ type Indexer struct {
 // Process handles one embedding job. A paid call that failed is not submitted
 // again; a free call can use the queue's retry.
 func (s Indexer) Process(ctx context.Context, job worker.Job) error {
-	if s.Providers == nil || s.Providers.EmbeddingID() == "" {
-		return errors.Join(memory.ErrUnavailable, &worker.JobError{Code: "provider_not_configured"})
+	provider, ok, err := selectedEmbedding(ctx, s.Store, job.OwnerID, s.Providers)
+	if err != nil {
+		return err
 	}
-	provider, ok := s.Providers.Get(s.Providers.EmbeddingID())
 	if !ok {
 		return errors.Join(memory.ErrUnavailable, &worker.JobError{Code: "provider_not_configured"})
 	}

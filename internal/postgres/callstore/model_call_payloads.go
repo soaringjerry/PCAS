@@ -68,6 +68,7 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 	}
 
 	meta := map[string]any{
+		"instructionsTruncated": truncInst, "inputTruncated": truncIn,
 		"function":              r.Function,
 		"stage":                 r.Stage,
 		"provider":              provider.ID,
@@ -88,6 +89,18 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 	if len(r.PrivacyBlocks) > 0 {
 		meta["privacyBlocks"] = r.PrivacyBlocks
 	}
+	cache := r.CacheMetadata
+	if cache == nil {
+		cache = (&ai.Registry{}).CacheMetadata(ctx, provider, r.Instructions.Text(), modelInput, ai.GenerationMode{
+			Tools: r.Tools, Execute: r.Execute, Schema: r.Schema.Bytes(),
+			CachePrefixBytes: r.CachePrefixBytes, StaticPrefixBytes: r.StaticPrefixBytes,
+			HistoryPrefixBytes: r.HistoryPrefixBytes, PromptSections: r.PromptSections,
+			CacheKey: ai.PromptCacheKey(string(r.OwnerID), r.Instructions.Text()),
+		})
+	}
+	for key, value := range cache {
+		meta[key] = value
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO model_call_payloads(owner_id,call_id,instructions,model_input,prompt_json,schema_json,request_meta,truncated)
  VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8)
  ON CONFLICT (owner_id, call_id) DO UPDATE SET
@@ -102,13 +115,16 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 	return err
 }
 
-func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string, toolTraces ...ai.ToolTrace) error {
+func savePayloadOutcomeTx(ctx context.Context, tx pgx.Tx, ownerID, callID memory.ID, rawOutput, errorDetail string, searches []string, rounds []ai.RoundUsage, toolTraces ...ai.ToolTrace) error {
 	if callID == "" {
 		return nil
 	}
 	outText, truncOut := truncateUTF8(rawOutput, maxPayloadFieldBytes)
 	errText, truncErr := truncateUTF8(modelcall.SanitizeErrorDetail(errorDetail), 64*1024)
 	patch := map[string]any{}
+	if len(rounds) > 0 {
+		patch["roundUsages"] = rounds
+	}
 	if len(searches) > 0 {
 		patch["searches"] = searches
 	}

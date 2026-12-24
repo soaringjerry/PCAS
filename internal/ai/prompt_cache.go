@@ -62,13 +62,6 @@ func cachedTextBlock(text string) map[string]any {
 	}
 }
 
-func cacheableSystemContent(system string, defs []ToolDef) any {
-	if shouldCacheSystemBlock(system, defs) {
-		return []any{cachedTextBlock(system)}
-	}
-	return system
-}
-
 func openRouterUserContent(prompt string, cachePrefixBytes int, image *Image) any {
 	if image == nil {
 		return cacheableUserContent(prompt, cachePrefixBytes, nil)
@@ -94,7 +87,7 @@ func anthropicUserContent(prompt string, cachePrefixBytes int, image *Image) any
 }
 
 func cacheableUserContent(prompt string, split int, imageBlock map[string]any) any {
-	canSplit := split >= minCachePrefixBytes && split < len(prompt) && utf8.ValidString(prompt[:split])
+	canSplit := split > 0 && split < len(prompt) && utf8.ValidString(prompt[:split])
 	if !canSplit && imageBlock == nil {
 		return prompt
 	}
@@ -110,8 +103,8 @@ func cacheableUserContent(prompt string, split int, imageBlock map[string]any) a
 	return blocks
 }
 
-// A loop owns one moving breakpoint in addition to the system and user
-// prefix. Keep the previous map so advancing never scans assistant messages.
+// Anthropic can move one marker after the system, static and history markers.
+// Keep the previous map so advancing never scans assistant messages.
 type toolCacheBreakpoint struct {
 	previous  map[string]any
 	plainText string

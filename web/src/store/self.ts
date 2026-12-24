@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useContext, useState } from 'react'
 import type { CuriosityStatus, DreamStatus } from '../domain/self'
 import { api, APIError } from './api'
+import { StoreContext } from './context'
 import { useRead } from './studio'
 import { useToast } from './toast'
 
@@ -26,7 +27,8 @@ export function useSelfAction() {
 // Optional on Home. Each feed can succeed independently of the other.
 export function useDreamStatus() {
   const url = selfPath + '/dream/status'
-  const [read, refresh] = useRead(url, 0, () => api<DreamStatus>(url))
+  const rev = useContext(StoreContext)?.state.revision ?? 0
+  const [read, refresh] = useRead(url, rev, () => api<DreamStatus>(url))
   const status = read.phase === 'ready' ? read.value : null
   const [answered, setAnswered] = useState<string[]>([])
   const questions = (status?.clarifications ?? []).filter((q) => q.state === 'open' && !answered.includes(q.id))
@@ -39,7 +41,8 @@ export function useDreamStatus() {
 
 export function useCuriosityStatus(includeShown = false) {
   const url = selfPath + '/curiosity/status'
-  const [read, refresh] = useRead(url, 0, () => api<CuriosityStatus>(url))
+  const rev = useContext(StoreContext)?.state.revision ?? 0
+  const [read, refresh] = useRead(url, rev, () => api<CuriosityStatus>(url))
   const status = read.phase === 'ready' ? read.value : null
   const [answered, setAnswered] = useState<string[]>([])
   const nudges = (status?.pendingNudges ?? status?.nudges ?? []).filter((n) =>

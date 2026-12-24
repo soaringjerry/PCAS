@@ -17,7 +17,9 @@ import (
 var _ curiosity.Store = (*Self)(nil)
 
 func (s *Self) ScheduleCuriosity(ctx context.Context, now time.Time) (int, error) {
-	return schedule(ctx, s, "SELECT owner_id::text FROM owner_self_settings WHERE curiosity_enabled", pgx.RowTo[memory.ID], func(id memory.ID) (int, error) {
+	return schedule(ctx, s, `SELECT w.owner_id::text
+ FROM workspace_owners w LEFT JOIN owner_self_settings s USING(owner_id)
+ WHERE coalesce(s.curiosity_enabled,true)`, pgx.RowTo[memory.ID], func(id memory.ID) (int, error) {
 		return s.queueCuriosity(ctx, workerScope(id), "", now, false)
 	})
 }
@@ -52,6 +54,13 @@ func (s *Self) queueCuriosity(ctx context.Context, scope memory.Scope, topic str
 			return nil
 		}
 		if !manual {
+			var activeJob bool
+			if err := tx.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM memory_jobs
+				WHERE owner_id=$1 AND split_part(stage,':',1)=$2 AND state IN ('queued','leased')
+			)`, owner, curiosity.Stage).Scan(&activeJob); err != nil || activeJob {
+				return err
+			}
 			budget, err := budgetstore.CuriosityBudgetTx(ctx, tx, owner, now)
 			if err != nil {
 				return err
@@ -111,8 +120,10 @@ func (s *Self) LocalXHighlights(ctx context.Context, owner memory.ID) ([]string,
  JOIN record_versions r ON (r.owner_id,r.record_id,r.version)=(s.owner_id,s.id,s.version)
  WHERE s.owner_id=$1 AND s.connector='x' AND s.state='active' AND r.state='active'
  AND v.body LIKE '%https://x.com/i/status/%'
- AND NOT EXISTS(SELECT 1 FROM curiosity_runs c WHERE c.owner_id=s.owner_id AND c.status='done'
- AND position(c.fetched_urls->>0 in v.body)>0)
+ AND NOT EXISTS(
+   SELECT 1 FROM curiosity_runs c, jsonb_array_elements_text(c.fetched_urls) u
+   WHERE c.owner_id=s.owner_id AND c.status='done' AND u<>'' AND position(u in v.body)>0
+ )
  ORDER BY r.recorded_at DESC LIMIT 5`, owner)
 	if err != nil {
 		return nil, err

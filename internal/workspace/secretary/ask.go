@@ -43,7 +43,9 @@ type Asking struct {
 	ToolTraces []ai.ToolTrace
 	// ToolFindings stores a bounded read-only digest of tool outputs so
 	// self-check sees facts discovered during multi-turn investigation.
-	ToolFindings string
+	ToolFindings     string
+	OfferedTools     []ai.ToolDef
+	OfferedWebSearch bool
 	// Input is the model input.
 	Input string
 	// CachePrefixBytes is the byte length of the stable prefix in Input.

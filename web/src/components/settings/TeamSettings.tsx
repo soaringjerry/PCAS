@@ -75,7 +75,14 @@ function SkinSettings({ projects }: { projects: RoleProfile[] }) {
             </div>
             <div className="small">{skin.companionName} · {skin.companionTitle}</div>
             <p className="small muted">{skin.description}</p>
-            <Button size="sm" disabled={busy || skin.id === skinId} onClick={() => save({ skinId: skin.id, worldlineSkins: {} })}>
+            <Button size="sm" disabled={busy || skin.id === skinId} onClick={() => {
+              const allowed = new Set([
+                ...(skin.worldlinePresets ?? []).map((p) => p.key),
+                ...Object.keys(skin.worldlines ?? {}),
+              ])
+              const kept = Object.fromEntries(Object.entries(worldlineSkins).filter(([, k]) => allowed.has(k)))
+              void save({ skinId: skin.id, worldlineSkins: kept })
+            }}>
               {skin.id === skinId ? '已启用' : '启用'}
             </Button>
           </article>

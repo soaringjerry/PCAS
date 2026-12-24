@@ -423,7 +423,7 @@ func mergeEntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, merged, kept
 		return err
 	}
 	rows, err = tx.Query(ctx, `SELECT m.claim_id::text,m.claim_version,m.role,EXISTS(SELECT 1 FROM claim_mentions k WHERE (k.owner_id,k.claim_id,k.claim_version,k.role)=(m.owner_id,m.claim_id,m.claim_version,m.role) AND k.entity_id=$3)
- FROM claim_mentions m JOIN owner_claims c ON (c.owner_id,c.id)=(m.owner_id,m.claim_id) WHERE m.owner_id=$1 AND m.entity_id=$2 ORDER BY m.claim_id,m.claim_version,m.role`, string(owner), string(merged.ID), string(kept.ID))
+ FROM claim_mentions m JOIN claims c ON (c.owner_id,c.id)=(m.owner_id,m.claim_id) WHERE m.owner_id=$1 AND m.entity_id=$2 ORDER BY m.claim_id,m.claim_version,m.role`, string(owner), string(merged.ID), string(kept.ID))
 	if err != nil {
 		return err
 	}

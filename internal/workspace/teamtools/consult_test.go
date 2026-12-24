@@ -76,7 +76,7 @@ func TestConsultPointerDigestBoundsEveryAliasAndRejectsFuzzyProjects(t *testing.
 		cfg.Sent[key] = workspace.Memory{Text: strings.Repeat("证据", 1000)}
 		refs = append(refs, key)
 	}
-	digest, _ := NewSession(cfg).consultPointers(refs)
+	digest, _, _ := NewSession(cfg).consultPointers(refs)
 	if utf8.RuneCountInString(digest) > 1200 || !utf8.ValidString(digest) || strings.Contains(digest, "unrelated") || strings.Contains(digest, "invalid") {
 		t.Fatal("unsafe pointer resolution")
 	}
@@ -90,7 +90,7 @@ func TestConsultPointerDigestBoundsEveryAliasAndRejectsFuzzyProjects(t *testing.
 	for i := len(refs); i < len(repeated); i++ {
 		repeated[i] = "M1"
 	}
-	if got, _ := NewSession(cfg).consultPointers(repeated); got != digest {
+	if got, _, _ := NewSession(cfg).consultPointers(repeated); got != digest {
 		t.Fatal("duplicate pointers displaced usable references")
 	}
 }

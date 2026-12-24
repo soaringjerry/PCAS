@@ -22,6 +22,9 @@ const reasons: Record<string, string> = {
 const marks = { equal: '', add: '增', delete: '删', change: '改' }
 const fields: Record<string, string> = {
   entityType: '实体类型', value: '记忆内容', name: '名称', predicate: '属性',
+  disambiguation: '消歧信息', category: '分类', durable: '长期有效', memoryLayer: '记忆层',
+  retired: '退役状态', retiredReason: '退役原因', retiredBy: '后续记忆',
+  mood: '心情', recentSpark: '最近的灵感', bucketSummary: '心境摘要', concerns: '挂念', activeOpinions: '当前观点',
   title: '标题', status: '状态', due: '截止时间', scheduled: '安排时间', projectId: '所属项目',
   urgent: '紧急', estimatedHours: '预计小时', notes: '说明', body: '内容', goal: '目标', checklist: '子步骤',
 }
@@ -109,7 +112,10 @@ function Timeline({ target, versions, busy, restore }: {
       <input className="vh-range" type="range" aria-label="选择版本" min={1} max={latest} value={selected} onChange={(e) => select(+e.target.value)} />
       <div className="row small muted">
         <label>比较第 <input aria-label="比较起始版本" type="number" min={1} max={latest} value={from}
-          onChange={(e) => compare(Math.max(1, Math.min(latest, +e.target.value)))} /> 版</label>
+          onChange={(e) => {
+            const n = Number(e.target.value)
+            if (Number.isFinite(n) && n >= 1) compare(Math.max(1, Math.min(latest, Math.trunc(n))))
+          }} /> 版</label>
         <span>→ 第 {selected} 版</span>
         <button type="button" className="act-btn" onClick={() => compare(from === selected ? undefined : selected)}>{from === selected ? '看差异' : '看本版全文'}</button>
       </div>

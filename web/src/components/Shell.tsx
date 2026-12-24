@@ -164,7 +164,7 @@ export function Shell() {
       prefill,
       onPrefill,
       registerSlash,
-      agentFor: (id) => state.agents.find((a) => a.id === agentsMap[id] && a.enabled)?.id ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
+      agentFor: (id) => (id !== 'desk' ? state.agents.find((a) => a.id === agentsMap[id] && a.enabled)?.id : undefined) ?? state.agents.find((a) => a.enabled && a.default)?.id ?? state.agents.find((a) => a.enabled && a.available && a.protocol !== 'siwc')?.id ?? 'manual',
       setAgentFor: (id, agentId) => {
         const next = { ...agentsRef.current, [id]: agentId }
         agentsRef.current = next

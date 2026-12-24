@@ -224,7 +224,7 @@ export function ProjectItems({ projectId }: { projectId: string }) {
   const items = [...urgent, ...active.filter(mine)]
   const shelved = parked.filter(mine)
   const doneTasks = state.tasks
-    .filter((t) => t.projectId === projectId && t.status === 'done')
+    .filter((t) => t.projectId === projectId && (t.status === 'done' || t.status === 'cancelled'))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
 
   return (

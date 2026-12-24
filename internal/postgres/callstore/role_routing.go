@@ -124,11 +124,21 @@ func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) mod
 	}
 
 	// Prompt-cache stickiness: find the most recent successful provider for this role key
-	// within the last 24 hours.
+	// within the last 24 hours. Background jobs ignore interactive reader/specialist
+	// stages so a foreground Secretary/Deputy turn cannot pull background jobs onto
+	// an expensive foreground model.
+	isBg := false
+	if bp, ok := request.Policy.(interface{ IsBackgroundJob() bool }); ok && bp.IsBackgroundJob() {
+		isBg = true
+	}
+	stickyFilter := ""
+	if isBg {
+		stickyFilter = " AND stage NOT LIKE 'reader%' AND stage NOT LIKE 'specialist:%'"
+	}
 	var sticky string
 	err = a.Store.Pool.QueryRow(qCtx, `SELECT provider_id FROM model_calls
  WHERE owner_id=$1 AND outcome='returned' AND provider_id<>''
-   AND actual_mode->>'routingRole'=$2
+   AND actual_mode->>'routingRole'=$2`+stickyFilter+`
    AND created_at >= clock_timestamp() - interval '24 hours'
  ORDER BY created_at DESC, id DESC LIMIT 1`, owner, effectiveKey).Scan(&sticky)
 	if err == nil && sticky != "" {
@@ -139,7 +149,7 @@ func (a Journal) RoleRouting(ctx context.Context, request modelcall.Request) mod
 	if effectiveKey == baseKey && strings.TrimSpace(request.Function) != "" {
 		err = a.Store.Pool.QueryRow(qCtx, `SELECT provider_id FROM model_calls
  WHERE owner_id=$1 AND outcome='returned' AND provider_id<>''
-   AND function_name=$2
+   AND function_name=$2`+stickyFilter+`
    AND created_at >= clock_timestamp() - interval '24 hours'
  ORDER BY created_at DESC, id DESC LIMIT 1`, owner, request.Function).Scan(&sticky)
 		if err == nil && sticky != "" {

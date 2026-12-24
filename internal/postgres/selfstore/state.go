@@ -102,13 +102,26 @@ func (s *Self) ResetSelfMemory(ctx context.Context, scope memory.Scope, mode str
 		} else {
 			since = nil
 		}
-		tag, err := tx.Exec(ctx, `UPDATE memory_records SET state='withdrawn',updated_at=clock_timestamp()
+		rows, err := tx.Query(ctx, `UPDATE memory_records SET state='withdrawn',updated_at=clock_timestamp()
    WHERE owner_id=$1 AND memory_origin='system_self' AND state='active'
-   AND ($2::timestamptz IS NULL OR created_at >= $2)`, owner, since)
+   AND ($2::timestamptz IS NULL OR created_at >= $2) RETURNING id::text`, owner, since)
 		if err != nil {
 			return err
 		}
-		out.Withdrawn = tag.RowsAffected()
+		withdrawnIDs, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		out.Withdrawn = int64(len(withdrawnIDs))
+		if len(withdrawnIDs) > 0 {
+			if _, err = tx.Exec(ctx, `UPDATE record_versions SET state='withdrawn' WHERE owner_id=$1 AND record_id=ANY($2::uuid[])`, owner, withdrawnIDs); err != nil {
+				return err
+			}
+			if _, err = tx.Exec(ctx, `UPDATE memory_jobs SET state='done',error_code='withdrawn',lease_token=NULL,lease_until=NULL,updated_at=clock_timestamp()
+				WHERE owner_id=$1 AND record_id=ANY($2::uuid[]) AND state IN ('queued','leased')`, owner, withdrawnIDs); err != nil {
+				return err
+			}
+		}
 		if err = kernel.SetVersionMetaTx(ctx, tx, "user", "self_reset_"+mode, "", "", ""); err != nil {
 			return err
 		}

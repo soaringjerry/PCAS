@@ -100,14 +100,17 @@ type Request struct {
 	// the stable prefix from the dynamic tail for explicit block caching.
 	CachePrefixBytes int
 	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
-	// calling for interactive agent turns (Secretary & Deputy).
-	Tools       []ai.ToolDef
-	Execute     ai.ToolExecutor
-	OnProgress  ai.ToolProgressFunc
-	OnTextDelta ai.TextDeltaFunc
-	MaxRounds   int
-	Refs        []memory.Ref
-	Policy      Policy
+	// calling for interactive agent turns (Secretary & Deputy). When Execute is
+	// nil and Tools is non-empty (e.g. selfcheck), the tools catalog is sent
+	// passively with tool_choice="none" to preserve token-0 prompt caching.
+	Tools               []ai.ToolDef
+	FrozenWebSearchTool bool
+	Execute             ai.ToolExecutor
+	OnProgress          ai.ToolProgressFunc
+	OnTextDelta         ai.TextDeltaFunc
+	MaxRounds           int
+	Refs                []memory.Ref
+	Policy              Policy
 	// ModeFallback states that the caller validates the output itself.
 	// When the selected provider lacks schema or search, the gateway submits
 	// ordinary generation and names the missing capabilities in Unsupported.
@@ -340,6 +343,12 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 			shouldRoute = true
 		case isDefaultOrAuto && policy.AutoEnabled:
 			shouldRoute = true
+		case background && bp.IsBackgroundJob() && (isDefaultOrAuto || providerID == g.providers.ExtractionID()) && policy.BackgroundProvider != "" && policy.BackgroundProvider != "auto":
+			shouldRoute = true
+		case !background && (isDefaultOrAuto || providerID == g.providers.ExtractionID()) && request.Function == "secretary" && policy.SecretaryProvider != "" && policy.SecretaryProvider != "auto":
+			shouldRoute = true
+		case !background && (isDefaultOrAuto || providerID == g.providers.ExtractionID()) && request.Function == "deputy" && policy.DeputyProvider != "" && policy.DeputyProvider != "auto":
+			shouldRoute = true
 		// A cooldown can change ExtractionID between admission and retry.
 		case policy.AutoEnabled && (providerID == g.providers.ExtractionID() || cooling(providerID)):
 			shouldRoute = true
@@ -483,6 +492,29 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			if mode.Search {
 				mode.ToolDirectives.WebSearchTool = ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription)
 			}
+		} else if mode.Execute == nil && request.FrozenWebSearchTool {
+			if searchProv, ok := g.providers.(interface{ HasExternalWebSearch() bool }); ok && searchProv.HasExternalWebSearch() {
+				mode.Tools = []ai.ToolDef{ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription)}
+			}
+		}
+		if mode.Execute == nil && len(mode.Tools) > 0 {
+			if request.FrozenWebSearchTool {
+				if searchProv, ok := g.providers.(interface{ HasExternalWebSearch() bool }); ok && searchProv.HasExternalWebSearch() {
+					hasWeb := false
+					for _, t := range mode.Tools {
+						if t.Name == "web_search" {
+							hasWeb = true
+							break
+						}
+					}
+					if !hasWeb {
+						mode.Tools = append(append([]ai.ToolDef(nil), mode.Tools...), ai.WebSearchToolDef(webSearch.Description, webSearch.QueryDescription, webSearch.ReasonDescription))
+					}
+				}
+			}
+			if errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: mode.Tools}), ai.ErrUnsupportedCapability) {
+				mode.Tools = nil
+			}
 		}
 		invocation, err := g.journal.Prepare(ctx, request, provider)
 		if err != nil {
@@ -539,7 +571,10 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Cost = result.Cost
 		if callErr == nil {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {
-				rl.RecordCallSuccess(provider.ID)
+				cooldowns, _ := g.providers.(interface{ IsProviderCoolingDown(string) bool })
+				if isBackground || cooldowns == nil || !cooldowns.IsProviderCoolingDown(provider.ID) {
+					rl.RecordCallSuccess(provider.ID)
+				}
 			}
 		} else if code != "" {
 			saved.CallErrorCode, saved.RecoveryReason, saved.ErrorDetail = code, reason, detail

@@ -109,7 +109,7 @@ func (s *Session) Tools() []ai.ToolDef {
 				continue
 			}
 		case "self_read_diary":
-			if !selfDiary || !s.cfg.Scope.IsOwner {
+			if !selfDiary || !s.selfDiaryAllowed() {
 				continue
 			}
 		case "scout_web_search":

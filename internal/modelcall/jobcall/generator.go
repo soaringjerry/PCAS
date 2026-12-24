@@ -127,14 +127,19 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 			}
 			return nil, &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
 		}
-		if !g.Store.HourlyLimited(job.Stage) {
-			if failed.Code == "provider_unavailable" {
-				// The gateway settled this invocation before returning its failure.
+		if failed.Code == "provider_unavailable" {
+			// The gateway settled this invocation before returning its failure.
+			if failed.Reservation != "" {
 				if err := g.Store.ReleaseUnavailable(ctx, job, failed.Reservation); err != nil {
 					return nil, err
 				}
+			}
+			if !g.Store.HourlyLimited(job.Stage) {
 				return nil, &worker.JobError{Code: "provider_unavailable", Retry: true}
 			}
+			return nil, &worker.JobError{Code: "provider_unavailable", Until: time.Now().Add(g.Store.RetryDelay(job.Attempts))}
+		}
+		if !g.Store.HourlyLimited(job.Stage) {
 			return nil, &worker.JobError{Code: "model_call_failed", Retry: failed.ReservedCost == 0}
 		}
 		return nil, &worker.JobError{Code: "model_call_failed", Until: time.Now().Add(g.Store.RetryDelay(job.Attempts))}

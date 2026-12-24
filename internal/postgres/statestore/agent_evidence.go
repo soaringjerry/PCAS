@@ -15,11 +15,13 @@ import (
 // EvidenceAccess binds an agent to the destination of a turn or run.
 // The owner preview has no agent and never supplies a model input.
 type EvidenceAccess struct {
-	Scope  memory.Scope
-	Agent  workspace.Agent
-	Thing  *string
-	Skins  *skins.Loader
-	Reader interface {
+	Scope          memory.Scope
+	Agent          workspace.Agent
+	Thing          *string
+	FocusQuery     string
+	RecalledClaims []string
+	Skins          *skins.Loader
+	Reader         interface {
 		UseMemoriesTx(context.Context, pgx.Tx, memory.Scope, workspace.Agent, *string, []string) ([]workspace.Memory, error)
 	}
 }

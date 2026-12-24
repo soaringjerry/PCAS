@@ -621,7 +621,7 @@ SELECT c.id::text, c.execution_id::text
 FROM model_calls c
 WHERE c.owner_id=$1
   AND (
-    c.function_name='persona' OR c.stage LIKE 'persona%' OR c.stage LIKE 'memory.persona%'
+    c.function_name IN ('persona','dream_review') OR c.stage LIKE 'persona%' OR c.stage LIKE 'memory.persona%' OR c.stage LIKE 'dream.review%'
     OR (jsonb_typeof(c.input_manifest->'memoryRefs')='array'
       AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.input_manifest->'memoryRefs') ref WHERE ref->>'id'=ANY($2::text[])))
     OR EXISTS(SELECT 1 FROM sources s WHERE s.owner_id=$1 AND s.id=ANY($2::uuid[]) AND s.connector IN ('desk','capture','desk-incomplete') AND lower(s.external_id)=c.execution_id::text)

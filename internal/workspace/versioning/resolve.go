@@ -8,6 +8,10 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/itemcommand"
 )
 
+// DependentDemotedSummary records why a prerequisite task link was removed when
+// that prerequisite was restored back to an idea.
+const DependentDemotedSummary = "移除已退回想法的前置待办"
+
 // ResolveSnapshot accepts editable content only. Identity, provenance and
 // revision numbers always come from the live snapshot.
 func ResolveSnapshot(head VersionEntry, c ConflictRecord, choice, custom string) (json.RawMessage, error) {
@@ -44,6 +48,25 @@ func ResolveSnapshot(head VersionEntry, c ConflictRecord, choice, custom string)
 		}
 	case Claim:
 		if field != "value" && field != "predicate" || itemcommand.RequireText(text) != nil {
+			return nil, memory.ErrInvalid
+		}
+	case SelfState:
+		switch field {
+		case "mood", "recentSpark", "bucketSummary":
+			var current string
+			if json.Unmarshal(fields[field], &current) != nil || current != c.CurrentCandidate.Text {
+				return nil, memory.ErrConflict
+			}
+			fields[field], _ = json.Marshal(text)
+			return json.Marshal(fields)
+		case "concerns", "activeOpinions":
+			var raw json.RawMessage
+			if json.Unmarshal([]byte(text), &raw) != nil || len(raw) == 0 || raw[0] != '[' {
+				return nil, memory.ErrInvalid
+			}
+			fields[field] = raw
+			return json.Marshal(fields)
+		default:
 			return nil, memory.ErrInvalid
 		}
 	default:

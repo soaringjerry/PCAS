@@ -302,9 +302,9 @@ func Apply(ctx context.Context, u Unit, c workspace.Command, now time.Time) erro
 	}
 	if before.Kind != item.Kind {
 		switch {
-		case before.Notes == "" && item.Notes != "":
+		case item.Kind == "task" && before.Notes == "":
 			err = u.CopyFieldSources(ctx, item.ID, "body", "notes")
-		case before.Body == "" && item.Body != "":
+		case item.Kind == "idea" && before.Body == "":
 			err = u.CopyFieldSources(ctx, item.ID, "notes", "body")
 		}
 		if err != nil {

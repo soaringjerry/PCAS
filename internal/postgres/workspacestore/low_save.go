@@ -10,7 +10,9 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/selfstore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	sm "github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 func SaveDoc(ctx context.Context, tx pgx.Tx, scope memory.Scope, doc workspace.Doc) error {
@@ -19,8 +21,25 @@ func SaveDoc(ctx context.Context, tx pgx.Tx, scope memory.Scope, doc workspace.D
 		return err
 	}
 	if exists {
-		_, err := tx.Exec(ctx, "UPDATE work_documents SET document=$3 WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), doc.ID, kernel.JSON(doc))
-		return err
+		var prev workspace.Doc
+		hasPrev := false
+		if prevDoc, pErr := kernel.QueryDocument[workspace.Doc](ctx, tx, "SELECT document FROM work_documents WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), doc.ID); pErr == nil {
+			prev = prevDoc
+			hasPrev = true
+		}
+		if _, err := tx.Exec(ctx, "UPDATE work_documents SET document=$3 WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), doc.ID, kernel.JSON(doc)); err != nil {
+			return err
+		}
+		if hasPrev && doc.By == "user" && (prev.By == "secretary" || prev.By == "deputy" || prev.By == "ai") && actionlog.SmokeID(ctx) == "" {
+			var restoring string
+			_ = tx.QueryRow(ctx, "SELECT coalesce(current_setting('pcas.restore_document', true), '')").Scan(&restoring)
+			if restoring == "" {
+				if note, ok := sm.BuildDocumentTasteNote(doc.ID, doc.Title, prev.Body, doc.Body, memory.ID(doc.ThingID)); ok {
+					_ = selfstore.RecordFeedbackTasteTx(ctx, tx, scope.OwnerID, note)
+				}
+			}
+		}
+		return nil
 	}
 	_, err := tx.Exec(ctx, "INSERT INTO work_documents(owner_id,id,thing_id,document) VALUES($1,$2,$3,$4)", string(scope.OwnerID), doc.ID, doc.ThingID, kernel.JSON(doc))
 	return err

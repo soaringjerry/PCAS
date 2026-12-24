@@ -57,6 +57,7 @@ type DiaryEntry struct {
 type Opinion struct {
 	Topic  string `json:"topic"`
 	Stance string `json:"stance"`
+	Text   string `json:"text,omitempty"`
 }
 
 type Concern struct {
@@ -108,17 +109,44 @@ func ParseOutput(raw string, knownEntities map[string]string) (Output, error) {
 	if !ok {
 		return Output{}, memory.ErrInvalid
 	}
-	var out Output
+	var wire struct {
+		OwnerLedger *struct {
+			DailySummary   string          `json:"dailySummary"`
+			Contradictions []Contradiction `json:"contradictions"`
+		} `json:"ownerLedger"`
+		SelfLedger *struct {
+			DiaryEntries []DiaryEntry `json:"diaryEntries"`
+			StateCard    StateCard    `json:"stateCard"`
+		} `json:"selfLedger"`
+	}
 	dec := json.NewDecoder(strings.NewReader(cleaned))
 	dec.DisallowUnknownFields()
-	if !json.Valid([]byte(cleaned)) || dec.Decode(&out) != nil || out.OwnerLedger.Contradictions == nil || out.SelfLedger.DiaryEntries == nil {
+	if !json.Valid([]byte(cleaned)) || dec.Decode(&wire) != nil || wire.OwnerLedger == nil || wire.SelfLedger == nil {
 		return Output{}, memory.ErrInvalid
 	}
-	out.OwnerLedger.DailySummary = strings.TrimSpace(out.OwnerLedger.DailySummary)
+	var extra any
+	if dec.Decode(&extra) == nil {
+		return Output{}, memory.ErrInvalid
+	}
+	var out Output
+	out.OwnerLedger.DailySummary = strings.TrimSpace(wire.OwnerLedger.DailySummary)
+	out.OwnerLedger.Contradictions = wire.OwnerLedger.Contradictions
+	if out.OwnerLedger.Contradictions == nil {
+		out.OwnerLedger.Contradictions = []Contradiction{}
+	}
+	out.SelfLedger.DiaryEntries = wire.SelfLedger.DiaryEntries
+	if out.SelfLedger.DiaryEntries == nil {
+		out.SelfLedger.DiaryEntries = []DiaryEntry{}
+	}
+	out.SelfLedger.StateCard = wire.SelfLedger.StateCard
 	for _, q := range out.OwnerLedger.Contradictions {
 		if strings.TrimSpace(q.Question) == "" || strings.TrimSpace(q.Topic) == "" {
 			return Output{}, memory.ErrInvalid
 		}
+	}
+	knownLower := make(map[string]string, len(knownEntities))
+	for k := range knownEntities {
+		knownLower[strings.ToLower(strings.TrimSpace(k))] = k
 	}
 	self := &out.SelfLedger
 	for i := range self.DiaryEntries {
@@ -127,23 +155,47 @@ func ParseOutput(raw string, knownEntities map[string]string) (Output, error) {
 			return Output{}, memory.ErrInvalid
 		}
 		names := []string{}
+		seen := map[string]bool{}
 		for _, name := range e.MentionedEntities {
-			if _, ok := knownEntities[name]; ok {
-				names = append(names, name)
+			canonical, ok := knownEntities[name]
+			if ok {
+				_ = canonical
+				if !seen[name] {
+					seen[name] = true
+					names = append(names, name)
+				}
+				continue
+			}
+			if canonKey, ok := knownLower[strings.ToLower(strings.TrimSpace(name))]; ok && !seen[canonKey] {
+				seen[canonKey] = true
+				names = append(names, canonKey)
 			}
 		}
 		e.MentionedEntities = names
 	}
 	self.DiaryEntries = self.DiaryEntries[:min(3, len(self.DiaryEntries))]
 	c := &self.StateCard
-	if c.Concerns == nil || c.ActiveOpinions == nil {
-		return Output{}, memory.ErrInvalid
+	if c.Concerns == nil {
+		c.Concerns = []Concern{}
+	}
+	if c.ActiveOpinions == nil {
+		c.ActiveOpinions = []Opinion{}
 	}
 	c.Mood = clip(c.Mood, 120)
 	c.RecentSpark = clip(c.RecentSpark, 320)
 	c.BucketSummary = clip(c.BucketSummary, 400)
 	c.Concerns = c.Concerns[:min(4, len(c.Concerns))]
+	for i := range c.Concerns {
+		if c.Concerns[i].ProjectID != "" && !memory.ID(c.Concerns[i].ProjectID).Valid() {
+			c.Concerns[i].ProjectID = ""
+		}
+	}
 	c.ActiveOpinions = c.ActiveOpinions[:min(4, len(c.ActiveOpinions))]
+	for i := range c.ActiveOpinions {
+		if strings.TrimSpace(c.ActiveOpinions[i].Stance) == "" && strings.TrimSpace(c.ActiveOpinions[i].Text) != "" {
+			c.ActiveOpinions[i].Stance = strings.TrimSpace(c.ActiveOpinions[i].Text)
+		}
+	}
 	return out, nil
 }
 
@@ -157,13 +209,28 @@ type Edit struct {
 	Revision string `json:"revision"`
 }
 
+type XSignal struct {
+	Stream string `json:"stream,omitempty"`
+	Author string `json:"author,omitempty"`
+	Title  string `json:"title,omitempty"`
+	Text   string `json:"text"`
+}
+
+type MailSignal struct {
+	From    string `json:"from,omitempty"`
+	Subject string `json:"subject,omitempty"`
+	Snippet string `json:"snippet"`
+}
+
 type Input struct {
-	Date     string            `json:"reviewDate"`
-	Turns    []Turn            `json:"turns"`
-	Edits    []Edit            `json:"edits"`
-	Card     sm.StateCard      `json:"stateCard"`
-	Handover string            `json:"ownerHandover"`
-	Entities map[string]string `json:"knownEntities"`
+	Date           string            `json:"reviewDate"`
+	Turns          []Turn            `json:"turns"`
+	Edits          []Edit            `json:"edits"`
+	XSignals       []XSignal         `json:"xSignals,omitempty"`
+	MailHighlights []MailSignal      `json:"mailHighlights,omitempty"`
+	Card           sm.StateCard      `json:"stateCard"`
+	Handover       string            `json:"ownerHandover"`
+	Entities       map[string]string `json:"knownEntities"`
 }
 
 type Review struct {
@@ -202,7 +269,7 @@ func (s Service) Process(ctx context.Context, j worker.Job) error {
 		return err
 	}
 	r := Review{Date: in.Date, Status: "skipped"}
-	if len(in.Turns)+len(in.Edits) == 0 {
+	if len(in.Turns)+len(in.Edits)+len(in.XSignals)+len(in.MailHighlights) == 0 {
 		return s.Store.FinishDream(ctx, j, r)
 	}
 	data, err := json.Marshal(in)

@@ -145,6 +145,9 @@ func (s *State) SavePersona(ctx context.Context, owner memory.ID, row persona.Sn
 			return memory.ErrConflict
 		}
 		if job != nil {
+			if err := kernel.DiscardPaidResult(ctx, tx, *job); err != nil {
+				return err
+			}
 			return kernel.Acknowledge(ctx, tx, *job)
 		}
 		return nil
@@ -159,6 +162,9 @@ func (s *State) FinishPersonaJob(ctx context.Context, job worker.Job, discard bo
 		if discard {
 			return kernel.DiscardPaidResult(ctx, tx, job)
 		}
+		// Refresh built_at on unchanged-hash no-ops so EnqueuePersonaTx does not
+		// re-run a full dataset scan on every scheduler window.
+		_, _ = tx.Exec(ctx, "UPDATE owner_personas SET built_at=now(),updated_at=now() WHERE owner_id=$1 AND NOT stale", string(job.OwnerID))
 		return kernel.Acknowledge(ctx, tx, job)
 	})
 }

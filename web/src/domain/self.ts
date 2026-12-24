@@ -44,6 +44,12 @@ export const selfKindLabels = {
 export type SelfKind = keyof typeof selfKindLabels
 export const selfKinds = Object.keys(selfKindLabels) as SelfKind[]
 
+export interface SelfEntityTag {
+  id: string
+  name: string
+  kind?: string
+}
+
 export interface SelfMemory {
   id: string
   version: number
@@ -57,6 +63,7 @@ export interface SelfMemory {
   sanitized: boolean
   worldlineProjectId?: string
   entityIds?: string[]
+  entities?: SelfEntityTag[]
   createdAt: string
   updatedAt: string
 }
@@ -94,7 +101,7 @@ export interface DreamClarification {
 
 export interface DreamReview {
   reviewDate: string
-  status: 'running' | 'done' | 'skipped' | 'failed'
+  status: 'queued' | 'leased' | 'running' | 'done' | 'skipped' | 'failed' | 'blocked'
   diaryCount?: number
   selfClaimIds?: string[]
   contradictionCount?: number
@@ -128,7 +135,7 @@ export interface CuriosityRun {
   fetchedUrls?: string[]
   noteClaimId?: string
   cost: number
-  status: 'queued' | 'done' | 'skipped' | 'budget_exhausted' | 'failed'
+  status: 'queued' | 'leased' | 'running' | 'done' | 'skipped' | 'budget_exhausted' | 'failed' | 'blocked'
   errorCode?: string
   createdAt: string
 }

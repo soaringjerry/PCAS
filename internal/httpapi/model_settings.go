@@ -39,6 +39,22 @@ func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 		}
 		writeJSON(w, 200, s.options.Models.ConnectionStatus(r.PathValue("role")))
 	}))
+	mux.HandleFunc("DELETE /v1/models/openai/{role}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
+		if !scope.IsOwner {
+			s.fail(w, memory.ErrForbidden)
+			return
+		}
+		if s.options.Models == nil {
+			s.fail(w, memory.ErrUnavailable)
+			return
+		}
+		role := r.PathValue("role")
+		if err := s.options.Models.DeleteConnection(role); err != nil {
+			s.fail(w, err)
+			return
+		}
+		writeJSON(w, 200, s.options.Models.ConnectionStatus(role))
+	}))
 	mux.HandleFunc("POST /v1/models/embeddings/rebuild", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {
 			s.fail(w, memory.ErrForbidden)

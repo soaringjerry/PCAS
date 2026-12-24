@@ -154,8 +154,8 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		return out, err
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type,reason,
- event_from,event_to,event_precision,category,durable)
- SELECT owner_id,claim_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,event_from,event_to,event_precision,category,durable
+ event_from,event_to,event_precision,category,durable,memory_layer)
+ SELECT owner_id,claim_id,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,event_from,event_to,event_precision,category,durable,memory_layer
  FROM claim_revisions WHERE owner_id=$1 AND claim_id=$2 AND version=$13`, string(scope.OwnerID), string(out.ID), version, string(c.SubjectID), c.Predicate, c.Value, kernel.JSON(c.Scope), c.Nature, c.Acquisition, c.Confirmation, changeType, in.Reason, prior.Version); err != nil {
 		return out, err
 	}

@@ -429,7 +429,7 @@ export function staleDays(item: Task | Idea, now = Date.now()): number {
     case 'todo':
     case 'doing':
     case 'waiting':
-      if (item.due || item.scheduled || item.urgent) return 0
+      if (item.due || item.urgent || Date.parse(item.scheduled ?? '') > now) return 0
       break
     case 'active':
     case 'shelved':

@@ -30,16 +30,21 @@ type fakeToolsStore struct {
 	groupMem     map[string][]workspace.Memory
 	claimSources map[string][]SourceDetail
 	sources      map[string]SourceDetail
-	siblings     map[string][]SourceDetail
-	searchSrc    []SourceDetail
-	schedule     workspace.Schedule
-	signals      workspace.SignalTimeline
-	suggestions  []workspace.ProactiveSuggestion
-	projects     map[string]ProjectInspection
-	projectErr   error
-	existingExt  map[string]bool
-	ingested     []connectors.Record
-	roles        map[string]RoleConsultContext
+	turns        map[string]struct {
+		question string
+		answer   string
+		at       time.Time
+	}
+	siblings    map[string][]SourceDetail
+	searchSrc   []SourceDetail
+	schedule    workspace.Schedule
+	signals     workspace.SignalTimeline
+	suggestions []workspace.ProactiveSuggestion
+	projects    map[string]ProjectInspection
+	projectErr  error
+	existingExt map[string]bool
+	ingested    []connectors.Record
+	roles       map[string]RoleConsultContext
 }
 
 func (f *fakeToolsStore) ListMemoriesForAgent(_ context.Context, _ memory.Scope, _ workspace.Agent, _ *string, q workspace.MemoryQuery) ([]workspace.Memory, error) {
@@ -66,6 +71,14 @@ func (f *fakeToolsStore) ReadSourceForAgent(_ context.Context, _ memory.Scope, _
 		return SourceDetail{}, nil, memory.ErrNotFound
 	}
 	return src, f.siblings[sourceID], nil
+}
+
+func (f *fakeToolsStore) ReadTurnForAgent(_ context.Context, _ memory.Scope, _ workspace.Agent, _ *string, requestID string) (string, string, time.Time, error) {
+	turn, ok := f.turns[requestID]
+	if !ok {
+		return "", "", time.Time{}, memory.ErrNotFound
+	}
+	return turn.question, turn.answer, turn.at, nil
 }
 
 func (f *fakeToolsStore) SearchSourcesForAgent(_ context.Context, _ memory.Scope, _ workspace.Agent, _ *string, query, connector string, _ int) ([]SourceDetail, error) {

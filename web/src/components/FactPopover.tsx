@@ -85,7 +85,7 @@ export function FactPopover({
   const { state, dispatchUndoable } = useStore()
   const { prefill } = useShell()
   const narrow = useIsNarrow()
-  const [expectedItemVersion] = useState(thing.item.recordVersion)
+  const expectedItemVersion = thing.item.recordVersion
   const [subKind, setSubKind] = useState<FactEditorKind>(editor.kind)
 
   const sayToSecretary = (sentence: string) => {

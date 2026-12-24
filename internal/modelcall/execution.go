@@ -109,6 +109,31 @@ func CachePrefix(ctx context.Context) int {
 	return n
 }
 
+type passiveToolsKey struct{}
+type passiveToolsVal struct {
+	tools     []ai.ToolDef
+	webSearch bool
+}
+
+// WithPassiveTools attaches the parent call's tool catalog to ctx so child
+// stages (such as self-check) keep the identical token-0 tool prefix with
+// tool_choice="none" without executing tools.
+func WithPassiveTools(ctx context.Context, tools []ai.ToolDef, webSearch bool) context.Context {
+	if len(tools) == 0 && !webSearch {
+		return ctx
+	}
+	return context.WithValue(ctx, passiveToolsKey{}, passiveToolsVal{tools: append([]ai.ToolDef(nil), tools...), webSearch: webSearch})
+}
+
+// PassiveTools returns any passive tool catalog attached to ctx.
+func PassiveTools(ctx context.Context) ([]ai.ToolDef, bool) {
+	v, ok := ctx.Value(passiveToolsKey{}).(passiveToolsVal)
+	if !ok {
+		return nil, false
+	}
+	return v.tools, v.webSearch
+}
+
 type progressKey struct{}
 
 // WithProgress attaches a live multi-turn tool progress callback to ctx so

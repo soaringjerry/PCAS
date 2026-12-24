@@ -98,7 +98,13 @@ func EnqueueOrganizeTx(ctx context.Context, tx pgx.Tx, owner memory.ID, now time
 	if !eligible {
 		return false, nil
 	}
-	if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.organize:%' AND state IN('queued','leased'))", string(owner)).Scan(&pending); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT EXISTS(
+  SELECT 1 FROM memory_jobs j
+  WHERE j.owner_id=$1 AND j.stage LIKE 'memory.organize:%'
+    AND (j.state IN('queued','leased')
+      OR (j.state IN('blocked','failed') AND j.updated_at > $2
+        AND NOT EXISTS(SELECT 1 FROM owner_memory_records r WHERE r.owner_id=$1 AND r.kind='claim' AND r.updated_at > j.updated_at)))
+)`, string(owner), now.Add(-30*time.Minute)).Scan(&pending); err != nil {
 		return false, err
 	}
 	if pending {

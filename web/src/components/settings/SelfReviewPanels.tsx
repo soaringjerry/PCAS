@@ -13,7 +13,16 @@ interface Controls {
   refresh: () => void
 }
 
-const runLabels = { queued: '排队中', running: '进行中', done: '已完成', failed: '失败', skipped: '已跳过', budget_exhausted: '额度已用完' }
+const runLabels: Record<string, string> = {
+  queued: '排队中',
+  leased: '进行中',
+  running: '进行中',
+  done: '已完成',
+  failed: '失败',
+  blocked: '已暂停',
+  skipped: '已跳过',
+  budget_exhausted: '额度已用完',
+}
 
 // Manual runs can be queued. Refresh immediately and check for completion
 // for a short period without leaving background polling on the settings page.

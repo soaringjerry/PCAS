@@ -410,6 +410,55 @@
   min-width: 0;
 }
 
+.hub-command-deck {
+  padding: 14px 16px 16px;
+  border-top: 1px solid var(--sep);
+}
+
+.hub-deck-title {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.hub-role-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 11px 12px;
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  min-width: 0;
+}
+
+.hub-role-effective {
+  padding-top: 4px;
+  border-top: 1px dashed var(--sep);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.hub-switch-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.hub-inline-restrictions {
+  margin: 0 16px 14px;
+  padding: 12px 14px;
+  border-radius: var(--r);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+}
+
+@media (max-width: 640px) {
+  .hub-switch-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .hub-pool-list {
   display: flex;
   flex-direction: column;
@@ -686,6 +735,9 @@
 .self-entries {
   max-height: 420px;
   overflow-y: auto;
+  padding-bottom: 18px;
+  scroll-padding-bottom: 18px;
+  border-bottom: 1px solid var(--sep);
 }
 
 .companion-settings .btn[aria-pressed] {

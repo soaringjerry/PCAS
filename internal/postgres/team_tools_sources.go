@@ -2,6 +2,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
@@ -123,6 +124,40 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 		return teamtools.SourceDetail{}, nil, err
 	}
 	return primary, siblings, nil
+}
+
+func (t teamToolsStore) ReadTurnForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, requestID string) (string, string, time.Time, error) {
+	requestID = strings.ToLower(strings.TrimSpace(requestID))
+	if !memory.ID(requestID).Valid() {
+		return "", "", time.Time{}, memory.ErrInvalid
+	}
+	var q, a string
+	var at time.Time
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		blocked, err := blockedSensitiveConnectorsTx(ctx, tx, scope.OwnerID, agent)
+		if err != nil {
+			return err
+		}
+		for _, bc := range blocked {
+			if bc == "desk" || bc == "capture" {
+				return memory.ErrForbidden
+			}
+		}
+		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
+		return tx.QueryRow(ctx, `SELECT dt.question, dt.answer, dt.created_at
+ FROM desk_turns dt
+ WHERE dt.owner_id=$1 AND dt.request_id=$2::uuid
+   AND (dt.question<>'' OR dt.answer<>'')
+   AND (NOT EXISTS(SELECT 1 FROM owner_sources s WHERE s.owner_id=dt.owner_id AND lower(s.external_id)=dt.request_id::text AND s.connector IN ('desk','capture','desk-incomplete'))
+     OR EXISTS(SELECT 1 FROM owner_memory_records r JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
+       WHERE r.owner_id=$1 AND r.state='active' AND lower(s.external_id)=dt.request_id::text
+         AND s.connector IN ('desk','capture','desk-incomplete') AND `+vis+`))`,
+			string(scope.OwnerID), requestID, agent.ID, thing).Scan(&q, &a, &at)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", time.Time{}, memory.ErrNotFound
+	}
+	return q, a, at, err
 }
 
 func escapeLike(s string) string {

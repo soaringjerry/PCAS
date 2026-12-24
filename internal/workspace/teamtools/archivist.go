@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
@@ -20,12 +21,137 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 		Query string `json:"query"`
 	}
 	_ = json.Unmarshal(rawArgs, &args)
-	ref := strings.ToUpper(strings.TrimSpace(args.Ref))
-	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_read_evidence", Query: ref}
+	rawRef := strings.TrimSpace(args.Ref)
+	ref := strings.ToUpper(rawRef)
+	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_read_evidence", Query: rawRef}
 	if ref == "" {
 		trace.Error = "missing_ref"
-		trace.ErrorDetail = "缺少 ref 参数（需传 M* 或 S* 短别名）"
-		return marshalToolJSON(map[string]any{"error": "ref 参数不能为空，请传入如 M12 或 S3"}), trace
+		trace.ErrorDetail = "缺少 ref 参数（需传 M*、S* 或任务单指针）"
+		return marshalToolJSON(map[string]any{"error": "ref 参数不能为空，请传入如 M12、S3 或 req=<ID>"}), trace
+	}
+
+	// Support Deputy slim turn pointers: "req=<uuid>" or "[Turn#1 / req=<uuid>]".
+	if idx := strings.Index(strings.ToLower(rawRef), "req="); idx >= 0 {
+		reqPart := rawRef[idx+4:]
+		if cut := strings.IndexAny(reqPart, "] \t|)"); cut >= 0 {
+			reqPart = reqPart[:cut]
+		}
+		reqPart = strings.TrimSpace(reqPart)
+		q, a, at, err := s.cfg.Deps.Store.ReadTurnForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, reqPart)
+		if err != nil {
+			s.failTrace(ctx, &trace, "read_failed", err)
+			return marshalToolJSON(map[string]any{"error": "无法读取该关联对话（可能已删除或无权查看）"}), trace
+		}
+		trace.Count = 1
+		trace.Summary = "翻看了关联对话原话"
+		return marshalToolJSON(map[string]any{
+			"notice":   untrustedDataNotice,
+			"pointer":  "req=" + reqPart,
+			"at":       s.formatDate(at),
+			"question": clipRunes(hideUUIDs(q), MaxSourceReadRunes/2),
+			"answer":   clipRunes(hideUUIDs(a), MaxSourceReadRunes/2),
+		}), trace
+	}
+
+	// Support Deputy brief source citations: "source:<uuid>@<ver>" or "source:<uuid>".
+	if strings.HasPrefix(strings.ToLower(rawRef), "source:") {
+		spec := strings.TrimSpace(rawRef[len("source:"):])
+		if cut := strings.IndexAny(spec, " /]"); cut >= 0 {
+			spec = spec[:cut]
+		}
+		srcID, srcVer := spec, 0
+		if idPart, verPart, ok := strings.Cut(spec, "@"); ok {
+			srcID = idPart
+			fmt.Sscanf(verPart, "%d", &srcVer)
+		}
+		if memory.ID(srcID).Valid() {
+			primary, siblings, err := s.cfg.Deps.Store.ReadSourceForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, srcID, srcVer)
+			if err != nil {
+				s.failTrace(ctx, &trace, "read_failed", err)
+				return marshalToolJSON(map[string]any{"error": "无法读取该来源原文（可能已删除或无权查看）"}), trace
+			}
+			alias := s.registerSource(primary)
+			body, clipped := formatSourceBody(primary.Body, args.Query, MaxSourceReadRunes)
+			at := primary.RecordedAt
+			if primary.ExpressedAt != nil {
+				at = *primary.ExpressedAt
+			}
+			sibOut := make([]map[string]any, 0, len(siblings))
+			for _, sib := range siblings {
+				sa := s.registerSource(sib)
+				sat := sib.RecordedAt
+				if sib.ExpressedAt != nil {
+					sat = *sib.ExpressedAt
+				}
+				sibOut = append(sibOut, map[string]any{
+					"ref":     sa,
+					"role":    sib.Role,
+					"at":      s.formatDate(sat),
+					"excerpt": clipRunes(contextbuilder.FoldLongURLs(hideUUIDs(sib.Body)), 600),
+				})
+			}
+			trace.Count = 1
+			trace.Summary = fmt.Sprintf("翻看了原件《%s》", clipRunes(primary.Title, 24))
+			return marshalToolJSON(map[string]any{
+				"notice":    untrustedDataNotice,
+				"ref":       alias,
+				"connector": primary.Connector,
+				"title":     primary.Title,
+				"at":        s.formatDate(at),
+				"account":   primary.Branch,
+				"body":      body,
+				"clipped":   clipped,
+				"context":   sibOut,
+			}), trace
+		}
+	}
+
+	// Support Deputy brief memory citations: "<uuid>@<ver>" or "<uuid>".
+	{
+		spec := strings.Trim(rawRef, "[]")
+		if cut := strings.IndexAny(spec, " /"); cut >= 0 {
+			spec = spec[:cut]
+		}
+		claimID, claimVer := spec, 0
+		if idPart, verPart, ok := strings.Cut(spec, "@"); ok {
+			claimID = idPart
+			fmt.Sscanf(verPart, "%d", &claimVer)
+		}
+		if memory.ID(claimID).Valid() {
+			sources, err := s.cfg.Deps.Store.ClaimEvidenceSources(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, claimID, claimVer)
+			if err != nil {
+				s.failTrace(ctx, &trace, "read_failed", err)
+				return marshalToolJSON(map[string]any{"error": "读取记忆来源指针失败"}), trace
+			}
+			outSources := make([]map[string]any, 0, min(len(sources), 3))
+			perSourceBudget := MaxSourceReadRunes / max(1, min(len(sources), 3))
+			for i, src := range sources {
+				if i >= 3 {
+					break
+				}
+				alias := s.registerSource(src)
+				body, clipped := formatSourceBody(src.Body, args.Query, perSourceBudget)
+				at := src.RecordedAt
+				if src.ExpressedAt != nil {
+					at = *src.ExpressedAt
+				}
+				outSources = append(outSources, map[string]any{
+					"ref":       alias,
+					"connector": src.Connector,
+					"title":     src.Title,
+					"at":        s.formatDate(at),
+					"account":   src.Branch,
+					"body":      body,
+					"clipped":   clipped,
+				})
+			}
+			trace.Count = len(outSources)
+			trace.Summary = fmt.Sprintf("翻看了 %d 份关联原文", len(outSources))
+			return marshalToolJSON(map[string]any{
+				"notice":  untrustedDataNotice,
+				"sources": outSources,
+			}), trace
+		}
 	}
 
 	// Case 1: S* source alias -> read full source + thread siblings directly.
@@ -629,6 +755,29 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		}
 		if len(focusInsights) > 0 {
 			resp["activeInsights"] = focusInsights
+		}
+		if s.selfDiaryAllowed() {
+			if reader, ok := s.cfg.Deps.Store.(SelfDiaryReader); ok {
+				centerID := memory.ID(strings.TrimPrefix(strings.TrimPrefix(sub.CenterKey, "entity:"), "place:"))
+				if centerID.Valid() {
+					if notes, nErr := reader.SearchSelfMemories(ctx, s.cfg.Scope, selfmemory.Query{EntityID: centerID, Limit: 4}); nErr == nil && len(notes) > 0 {
+						leaf := make([]map[string]any, 0, len(notes))
+						for i, n := range notes {
+							row := map[string]any{
+								"alias": fmt.Sprintf("SELF%d", i+1),
+								"kind":  string(n.Kind),
+								"text":  clipRunes(hideUUIDs(n.Text), 240),
+								"date":  n.CreatedAt.In(s.cfg.Location).Format("2006-01-02"),
+							}
+							if strings.TrimSpace(n.Lesson) != "" {
+								row["lesson"] = clipRunes(hideUUIDs(n.Lesson), 140)
+							}
+							leaf = append(leaf, row)
+						}
+						resp["selfNotes"] = leaf
+					}
+				}
+			}
 		}
 		return marshalToolJSON(resp), trace
 

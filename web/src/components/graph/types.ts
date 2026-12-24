@@ -159,6 +159,12 @@ export interface NodeDossier {
   relatedNodes: { key: string; kind: string; name: string; sharedCount: number }[]
   typedRelations?: TypedRelationItem[]
   selectors?: SelectorBadge[]
+  selfNotes?: {
+    id: string
+    kind: string
+    text: string
+    createdAt?: string
+  }[]
   memories: {
     id: string
     text: string

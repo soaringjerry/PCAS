@@ -12,10 +12,12 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/selfstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workstore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/command"
+	sm "github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 // UndoActionTx reverses one action in the transaction tx. command.Undo
@@ -177,6 +179,11 @@ func (u undoUnit) RestoreRun(ctx context.Context, c command.Change, status strin
 func (u undoUnit) Undone(ctx context.Context, action command.Action) error {
 	if _, err := u.tx.Exec(ctx, "UPDATE action_log SET undone_at=now() WHERE owner_id=$1 AND id=$2", u.owner(), action.ID); err != nil {
 		return err
+	}
+	if (action.Source == "secretary" || action.Source == "deputy" || action.Source == "ai") && actionlog.SmokeID(ctx) == "" {
+		if note, ok := sm.BuildUndoTasteNote(action.ID, action.Summary); ok {
+			_ = selfstore.RecordFeedbackTasteTx(ctx, u.tx, u.scope.OwnerID, note)
+		}
 	}
 	changes := make([]actionlog.ActionChange, 0, len(action.Changes))
 	for _, c := range action.Changes {

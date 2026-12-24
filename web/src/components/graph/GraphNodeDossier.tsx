@@ -12,6 +12,7 @@ import {
   X,
 } from 'lucide-react'
 import { api } from '../../store/api'
+import { selfKindLabels, type SelfKind } from '../../domain/self'
 import { Button, Spinner, Tag } from '../ui'
 import type { KnowledgeTreeEntry } from '../KnowledgeRepoView'
 import { GraphDossierGovernance } from './GraphDossierGovernance'
@@ -326,6 +327,25 @@ export function GraphNodeDossier({
                       </button>
                     )
                   })}
+                </div>
+              </div>
+            )}
+
+            {activeDossier.selfNotes && activeDossier.selfNotes.length > 0 && (
+              <div>
+                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>
+                  她的私房记忆（{activeDossier.selfNotes.length} · 一跳叶子，不外连）
+                </div>
+                <div className="gkg-mem-list">
+                  {activeDossier.selfNotes.slice(0, 6).map((note) => (
+                    <div key={note.id} className="gkg-mem-card" style={{ cursor: 'default' }}>
+                      <span className="gkg-mem-text">{note.text}</span>
+                      <span className="gkg-mem-meta">
+                        <span>{selfKindLabels[note.kind as SelfKind] ?? note.kind}</span>
+                        {note.createdAt && <span>{note.createdAt.slice(0, 10)}</span>}
+                      </span>
+                    </div>
+                  ))}
                 </div>
               </div>
             )}

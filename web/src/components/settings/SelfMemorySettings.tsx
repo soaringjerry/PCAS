@@ -56,7 +56,7 @@ function CardEditor({ card, onClose, onSaved }: {
           <Button size="sm" variant="quiet" onClick={() => setOpinions(opinions.toSpliced(i, 1))}>移除观点</Button>
         </div>
       ))}
-      <div><Button size="sm" onClick={() => setOpinions([...opinions, { text: '' }])}>添加观点</Button></div>
+      <div><Button size="sm" onClick={() => setOpinions([...opinions, { topic: '', stance: '' }])}>添加观点</Button></div>
       <Field label="最近的灵感">
         <textarea className="textarea" value={recentSpark} maxLength={320} onChange={(e) => setSpark(e.target.value)} />
       </Field>
@@ -103,9 +103,10 @@ function MemoryEntry({ item }: { item: SelfMemory }) {
   const zone = useStore().state.settings.timezone
   return (
     <article className="self-entry stack-sm">
-      <div className="row">
+      <div className="row" style={{ flexWrap: 'wrap' }}>
         <Tag tone="accent">{selfKindLabels[item.kind]}</Tag>
         {item.kind === 'curiosity_note' && <Tag>{item.sanitized ? '已净化' : '未净化'}</Tag>}
+        {item.entities?.map((ent) => <Tag key={ent.id} tone="info">@{ent.name}</Tag>)}
         {item.createdAt && <time className="small muted" dateTime={item.createdAt}>{formatDateTime(item.createdAt, zone)}</time>}
       </div>
       <p>{item.text}</p>
@@ -189,7 +190,7 @@ function Memories({ revision, onReset }: { revision: number; onReset: () => void
   return (
     <section className="section stack-sm">
       <h2 className="section-title">她的第一人称记忆</h2>
-      <p className="companion-note">来源单独标记 · 与你的事实档案分开检索 · 不进入你的画像、交接单和关系图谱</p>
+      <p className="companion-note">来源单独标记 · 挂载在共享人物与项目节点下（一跳即止、不当跳板外连）· 不混入你的客观画像与交接单</p>
       <Sheet>
         <div className="sheet-pad stack-sm">
           <div className="row" role="group" aria-label="筛选自我记忆">

@@ -524,11 +524,23 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, re
 	consultCtx, cancel := context.WithTimeout(ctx, SpecialistConsultTimeout)
 	defer cancel()
 
+	var usedRefs []memory.Ref
+	for _, m := range memories {
+		if memory.ID(m.mem.ID).Valid() && m.mem.Version > 0 {
+			usedRefs = append(usedRefs, memory.Ref{ID: memory.ID(m.mem.ID), Version: m.mem.Version, Kind: memory.ClaimKind})
+		}
+	}
+	for _, src := range sources {
+		if memory.ID(src.src.ID).Valid() && src.src.Version > 0 {
+			usedRefs = append(usedRefs, memory.Ref{ID: memory.ID(src.src.ID), Version: src.src.Version, Kind: memory.SourceKind})
+		}
+	}
 	policy.AgentID = s.cfg.Agent.ID
 	policy.Usage = modelcall.Usage{
-		Purpose: "specialist",
-		TurnID:  s.cfg.TurnID,
-		RunID:   s.cfg.RunID,
+		Purpose:    "specialist",
+		TurnID:     s.cfg.TurnID,
+		RunID:      s.cfg.RunID,
+		MemoryRefs: usedRefs,
 	}
 	recordMap := map[string]any{
 		"role":            "archivist",
@@ -552,6 +564,7 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, re
 	req.ContextBuilderVersion = "specialist-deep-research-v1"
 	req.Prompt = record
 	req.ModelInput = modelInput
+	req.Refs = usedRefs
 	req.Policy = policy
 	// Single-shot synthesis ensures 100% compatibility with codex/ChatGPT subscription providers.
 	req.Tools = nil

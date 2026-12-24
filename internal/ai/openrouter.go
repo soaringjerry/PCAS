@@ -105,9 +105,14 @@ func isOpenRouterURL(raw string) bool {
 	return h == "openrouter.ai" || strings.HasSuffix(h, ".openrouter.ai")
 }
 
+func isAnthropicModel(model string) bool {
+	m := strings.ToLower(strings.TrimSpace(model))
+	return strings.HasPrefix(m, "anthropic/") || strings.HasPrefix(m, "claude")
+}
+
 func isOpenRouterCacheableModel(model string) bool {
 	m := strings.ToLower(strings.TrimSpace(model))
-	return strings.HasPrefix(m, "anthropic/") || strings.HasPrefix(m, "google/gemini")
+	return isAnthropicModel(m) || strings.HasPrefix(m, "google/gemini") || strings.HasPrefix(m, "gemini")
 }
 
 func openRouterMasterKey(settings connectionFile) string {

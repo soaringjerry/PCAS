@@ -57,7 +57,9 @@ func queueTx(ctx context.Context, tx pgx.Tx, owner, id memory.ID, stage, key str
  SELECT $1,owner_id,id,version,$4,$5 FROM owner_memory_records
  WHERE owner_id=$2 AND id=$3 AND state='active' AND NOT EXISTS(
  SELECT 1 FROM memory_jobs WHERE owner_id=$2 AND split_part(stage,':',1)=$6 AND state IN ('queued','leased'))
- ON CONFLICT DO NOTHING`, id, owner, anchor, stage+":"+key, kernel.HandoverPriority+1, stage)
+ ON CONFLICT(owner_id,record_id,record_version,stage) DO UPDATE SET
+  state='queued',attempts=0,error_code='',available_at=now(),lease_token=NULL,lease_until=NULL,updated_at=now()
+ WHERE memory_jobs.state IN ('done','blocked','failed')`, id, owner, anchor, stage+":"+key, kernel.HandoverPriority+1, stage)
 	return int(tag.RowsAffected()), err
 }
 

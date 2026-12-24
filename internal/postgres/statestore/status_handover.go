@@ -74,7 +74,13 @@ func (u handoverScheduleUnit) Written(ctx context.Context) (handover.Written, er
 	// Skip the full-library handover hash when a handover job is already queued
 	// or running; handover.Schedule returns immediately on Pending=true.
 	err := u.tx.QueryRow(ctx, `WITH p AS (
- SELECT EXISTS(SELECT 1 FROM memory_jobs WHERE owner_id=$1 AND stage LIKE 'memory.handover:%' AND state IN('queued','leased')) AS pending
+ SELECT EXISTS(
+   SELECT 1 FROM memory_jobs j
+   WHERE j.owner_id=$1 AND j.stage LIKE 'memory.handover:%'
+     AND (j.state IN('queued','leased')
+       OR (j.state IN('blocked','failed') AND j.updated_at > now() - interval '6 hours'
+         AND NOT EXISTS(SELECT 1 FROM owner_memory_records r WHERE r.owner_id=$1 AND r.kind='claim' AND r.updated_at > j.updated_at)))
+ ) AS pending
 )
 SELECT CASE WHEN p.pending THEN '' ELSE library_handover_hash($1) END,
  (SELECT input_hash FROM handovers WHERE owner_id=$1 AND rule>=$2),

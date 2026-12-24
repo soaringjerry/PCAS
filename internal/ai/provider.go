@@ -226,7 +226,11 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 		if seen["chatgpt-direct"] {
 			return nil, fmt.Errorf("chatgpt-direct is reserved for Sign in with ChatGPT")
 		}
-		r.Config.Providers = append(r.Config.Providers, Provider{ID: "chatgpt-direct", Name: "ChatGPT · 套餐授权", Protocol: "siwc", MaxOutput: 4096})
+		directModel := strings.TrimSpace(r.ChatGPT.ActiveModel())
+		if directModel == "" {
+			directModel = "gpt-6.1-sol"
+		}
+		r.Config.Providers = append(r.Config.Providers, Provider{ID: "chatgpt-direct", Name: "ChatGPT · 套餐授权", Protocol: "siwc", Model: directModel, MaxOutput: 4096})
 	}
 	for _, id := range []string{r.Config.Extraction, r.Config.Embedding, r.Config.Transcription} {
 		if id != "" {
@@ -293,12 +297,16 @@ func (r *Registry) ExtractionID() string {
 		return ""
 	}
 	if settings, err := r.readSettings(); err == nil {
-		if settings.Routing != nil && settings.Routing.AutoEnabled {
-			if dec := r.SelectProvider(SelectionRequest{Role: "background"}); dec.ProviderID != "" {
-				return dec.ProviderID
+		if settings.Routing != nil {
+			if settings.Routing.AutoEnabled {
+				if dec := r.SelectProvider(SelectionRequest{Role: "background"}); dec.ProviderID != "" {
+					return dec.ProviderID
+				}
+			} else if bg := strings.TrimSpace(settings.Routing.BackgroundProvider); bg != "" && bg != "auto" && r.Available(bg) {
+				return bg
 			}
 		}
-		if settings.Text != nil && settings.Text.Default {
+		if settings.Text != nil && settings.Text.Default && r.Available("openai-api") {
 			return "openai-api"
 		}
 	}
@@ -572,8 +580,12 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	path := "/chat/completions"
 	var sysMsgContent any = system
 	var userMsgContent any = prompt
+	passiveTools := mode.Tools
+	if mode.Execute != nil {
+		passiveTools = nil
+	}
 	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
-		sysMsgContent = cacheableSystemContent(system, nil)
+		sysMsgContent = cacheableSystemContent(system, passiveTools)
 		userMsgContent = openRouterUserContent(prompt, mode.CachePrefixBytes, image)
 	}
 	body := map[string]any{
@@ -581,6 +593,10 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 		"messages":              []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": userMsgContent}},
 		"max_completion_tokens": p.MaxOutput,
 		"stream":                false,
+	}
+	if len(passiveTools) > 0 && p.Protocol == "openai" {
+		body["tools"] = openAIChatToolDefs(passiveTools)
+		body["tool_choice"] = "none"
 	}
 	if isOR && p.Protocol == "openai" && mode.Search && p.Search {
 		lowModel := strings.ToLower(strings.TrimSpace(p.Model))
@@ -591,11 +607,19 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	if p.Protocol == "responses" {
 		path = "/responses"
 		body = map[string]any{"model": p.Model, "instructions": system, "input": prompt, "max_output_tokens": p.MaxOutput, "store": false}
+		if len(passiveTools) > 0 {
+			body["tools"] = openAIResponsesToolDefs(passiveTools)
+			body["tool_choice"] = "none"
+		}
 	}
 	if p.Protocol == "anthropic" {
 		path = "/messages"
-		sysField := cacheableSystemContent(system, nil)
+		sysField := cacheableSystemContent(system, passiveTools)
 		body = map[string]any{"model": p.Model, "system": sysField, "messages": []any{map[string]any{"role": "user", "content": anthropicUserContent(prompt, mode.CachePrefixBytes, image)}}, "max_tokens": p.MaxOutput}
+		if len(passiveTools) > 0 {
+			body["tools"] = anthropicToolDefs(passiveTools)
+			body["tool_choice"] = map[string]string{"type": "none"}
+		}
 	}
 	p.setPromptCacheKey(body, mode.CacheKey)
 	if image != nil {

@@ -19,7 +19,9 @@ var (
 const (
 	graphWeavePriority     = kernel.HandoverPriority + 2
 	graphDetectivePriority = kernel.HandoverPriority + 3
-	weaveMinInterval       = 3 * time.Minute
+	weaveMinInterval       = 30 * time.Minute
+	weaveDailyCap          = 12
+	graphBlockedCooldown   = 6 * time.Hour
 	detectiveMinInterval   = 12 * time.Hour
 )
 
@@ -37,8 +39,14 @@ func EnqueueGraphWeaveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(
   SELECT 1 FROM memory_jobs
   WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
-    AND (state IN ('queued','leased') OR (state = 'done' AND updated_at > $2))
-)`, string(owner), now.Add(-weaveMinInterval)).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
+    AND (state IN ('queued','leased')
+      OR (state = 'done' AND updated_at > $2)
+      OR (state IN ('blocked','failed') AND updated_at > $3))
+) OR (
+  SELECT count(*) FROM memory_jobs
+  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
+    AND created_at > $4
+) >= $5`, string(owner), now.Add(-weaveMinInterval), now.Add(-graphBlockedCooldown), now.Add(-24*time.Hour), weaveDailyCap).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
 		return 0, err
 	}
 
@@ -118,8 +126,18 @@ func EnqueueGraphDetectiveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, an
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(
   SELECT 1 FROM memory_jobs
   WHERE owner_id = $1 AND stage LIKE 'memory.graph_detective:%'
-    AND (state IN ('queued','leased') OR (state = 'done' AND updated_at > $2))
-)`, string(owner), now.Add(-detectiveMinInterval)).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
+    AND (state IN ('queued','leased')
+      OR (state = 'done' AND updated_at > $2)
+      OR (state IN ('blocked','failed') AND updated_at > $3))
+) OR EXISTS(
+  SELECT 1 FROM (
+    SELECT max(updated_at) AS last_done FROM memory_jobs
+    WHERE owner_id = $1 AND stage LIKE 'memory.graph_detective:%' AND state = 'done'
+  ) d
+  WHERE d.last_done IS NOT NULL
+    AND NOT EXISTS(SELECT 1 FROM owner_memory_records r WHERE r.owner_id = $1 AND r.kind IN ('source','claim','entity') AND r.updated_at > d.last_done)
+    AND NOT EXISTS(SELECT 1 FROM work_items w WHERE w.owner_id = $1 AND w.updated_at > d.last_done)
+)`, string(owner), now.Add(-detectiveMinInterval), now.Add(-graphBlockedCooldown)).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
 		return 0, err
 	}
 

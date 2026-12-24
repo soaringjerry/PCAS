@@ -573,6 +573,9 @@ func (s *State) SaveDetectiveJobInsights(ctx context.Context, job worker.Job, it
 		if _, _, err := saveDetectiveTx(ctx, tx, string(job.OwnerID), items); err != nil {
 			return err
 		}
+		if err := kernel.DiscardPaidResult(ctx, tx, job); err != nil {
+			return err
+		}
 		return kernel.Acknowledge(ctx, tx, job)
 	})
 }

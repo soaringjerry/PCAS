@@ -201,14 +201,13 @@ func (u rememberUnit) Create(ctx context.Context, in Statement, subject memory.I
 	}
 	value, _ := json.Marshal(in.Text)
 	scopeJSON, _ := json.Marshal(claim.Scope(in))
-	if _, err := u.tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type)
-		VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,'initial')`, u.owner(), string(id), string(subject), in.Predicate, value, scopeJSON, in.Nature, in.Acquisition, in.Confirmation); err != nil {
-		return ref, err
-	}
+	layer := "semantic"
 	if in.MemoryLayer == "episodic" || in.MemoryLayer == "reference" {
-		if _, err := u.tx.Exec(ctx, `UPDATE claim_revisions SET memory_layer=$3 WHERE owner_id=$1 AND claim_id=$2 AND version=1`, u.owner(), string(id), in.MemoryLayer); err != nil {
-			return ref, err
-		}
+		layer = in.MemoryLayer
+	}
+	if _, err := u.tx.Exec(ctx, `INSERT INTO claim_revisions(owner_id,claim_id,version,subject_id,predicate,value,scope,nature,acquisition,confirmation,change_type,memory_layer)
+		VALUES($1,$2,1,$3,$4,$5,$6,$7,$8,$9,'initial',$10)`, u.owner(), string(id), string(subject), in.Predicate, value, scopeJSON, in.Nature, in.Acquisition, in.Confirmation, layer); err != nil {
+		return ref, err
 	}
 	if err := supplementClaimTx(ctx, u.tx, u.scope.OwnerID, ref, in); err != nil {
 		return ref, err

@@ -6,13 +6,7 @@ import { parseReplayBundle } from '../src/components/observe/replay/types'
 import { roundReplay } from './support/observe-replay'
 import { mockTrace, USAGE_ID } from './support/observe-trace'
 
-const paths = {
-  plan: '定位实体',
-  stable: '常驻上下文',
-  proof: '权限凭据',
-  budget: '超出候选上限',
-  direct: '直接引用',
-}
+const paths = { plan: '定位实体', stable: '常驻上下文', proof: '权限凭据', budget: '超出候选上限', direct: '直接引用' }
 
 function fixture() {
   const b = roundReplay()
@@ -406,7 +400,7 @@ test('blue vector and green hop describe discovery, only confirmed first inputs 
     await expectConnected(arrow.locator('.sn-wire'), '.sn-cell.hub', '.sn-cell.memory[data-spot="' + id + '"]')
     const tip = arrow.locator('path[transform]')
     await expect(tip).toBeVisible()
-    // Admission is the neutral ink arrow, never a retrieval or review color.
+    // The coloured arrow and ring confirm delivery. The line retains its own provenance.
     const ink = await tip.evaluate((el) => getComputedStyle(el).stroke)
     await expect(ring).toHaveCSS('stroke', ink)
     const channels =
@@ -415,7 +409,17 @@ test('blue vector and green hop describe discovery, only confirmed first inputs 
         ?.slice(0, 3)
         .map(Number) ?? []
     expect(channels, ink).toHaveLength(3)
-    expect(Math.max(...channels) - Math.min(...channels), ink).toBeLessThan(45)
+    expect(Math.max(...channels) - Math.min(...channels), ink).toBeGreaterThan(70)
+    await expect(inputLegend.locator('svg')).toHaveCSS('color', ink)
+    const origin = id === 'e1' ? '.sn-key [data-key=vector] i' : '.sn-key [data-key=hop] i'
+    const signal = await stage.locator(origin).evaluate((el) => getComputedStyle(el).backgroundColor)
+    await expect(cell(id).locator('.sn-orb')).toHaveCSS('fill', signal)
+    const line =
+      id === 'e1'
+        ? signal
+        : await stage.locator('.sn-key [data-key=jev] svg').evaluate((el) => getComputedStyle(el).color)
+    await expect(arrow.locator('.sn-wire')).toHaveCSS('stroke', line)
+    expect(line).not.toBe(ink)
   }
 
   for (const [trigger, pressed] of [

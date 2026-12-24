@@ -134,7 +134,8 @@ async function expectSingleMap(stage: Locator) {
   await expect(stage.locator('.rp-canvas')).toHaveCount(1)
   await expect(stage.getByRole('group', { name: '记忆星图' })).toBeVisible()
   await expect(stage.locator('button').filter({ hasText: /^(星图|线路)$/ })).toHaveCount(0)
-  await expect(stage.getByRole('group', { name: '图中信息量' }).getByRole('button')).toHaveCount(2)
+  await expect(stage.getByRole('group', { name: '图中信息量' })).toHaveCount(0)
+  await expect(stage.getByRole('button', { name: /^(简洁|详细)$/ })).toHaveCount(0)
 }
 
 // The label grows around the dot, so a bounding box would move even if the

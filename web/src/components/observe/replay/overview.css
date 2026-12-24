@@ -16,11 +16,11 @@
   stroke-width: 3px;
 }
 .sn-field[data-overview='true'] .sn-cell.memory.faded .sn-orb {
-  stroke: var(--label-2);
-  stroke-width: 2px;
+  stroke: currentColor;
+  stroke-width: 2.5px;
 }
 .sn-field[data-overview='true'] .sn-cell.memory.faded[opacity='1'] {
-  opacity: 0.84;
+  opacity: 0.96;
 }
 .rp-stage .sn-options .sn-read {
   color: var(--blue);
@@ -28,9 +28,6 @@
   white-space: nowrap;
   margin-left: auto;
   padding: 5px 4px;
-}
-.sn-options .sn-read + .sn-density {
-  margin-left: 0;
 }
 @container (max-width: 740px) {
   .rp-stage .sn-options .sn-read {

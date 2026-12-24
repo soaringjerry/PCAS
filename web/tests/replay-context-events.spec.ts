@@ -248,19 +248,27 @@ async function open(page: Page) {
   return { stage, requests }
 }
 
-test('switch density on a single map without moving stations, exposing future outcomes or losing the answer', async ({
-  page,
-}) => {
+test('one map shows available details immediately and keeps stations stable when rewound', async ({ page }) => {
   const { stage } = await open(page)
   const cell = (id: string) => stage.locator('.sn-cell[data-spot="' + id + '"]')
-  const mode = stage.getByRole('group', { name: '图中信息量' })
   const chapter = stage.getByRole('list', { name: '回放章节' })
   const before = await cell('e2').getAttribute('transform')
-  await expect(mode.getByRole('button', { name: '简洁' })).toHaveAttribute('aria-pressed', 'true')
-  await expect(stage.locator('.sn-cell.memory .sn-extra')).toHaveCount(0)
+  await expect(stage.getByRole('group', { name: '图中信息量' })).toHaveCount(0)
+  await expect(stage.getByRole('button', { name: /^(简洁|详细)$/ })).toHaveCount(0)
+  await expect(stage.getByRole('button', { name: '放大画布' })).toBeVisible()
+  await expect(stage.getByRole('button', { name: '重置视图' })).toBeVisible()
+  await expect(cell('e2').locator('.sn-extra')).toBeVisible()
   await expect(cell('e2')).toContainText('L4b')
   await expect(cell('e1')).toContainText('L4a')
   await expect(cell('personal')).toContainText('BP2')
+  const summary = cell('personal').locator('.sn-orb')
+  const delivery = stage.locator('.sn-axon[data-route=assemble][data-from=personal] .sn-wire')
+  const cyan = await summary.evaluate((el) => getComputedStyle(el).fill)
+  await expect(delivery).toHaveCSS('stroke', cyan)
+  const shades = await stage.locator('.sn-axon[data-route=assemble] .sn-wire').evaluateAll((lines) =>
+    new Set(lines.map((line) => getComputedStyle(line).stroke)).size,
+  )
+  expect(shades).toBe(3)
   for (const [id, reason] of [
     ['d1', '记忆过时'],
     ['memory-5', '超预算'],
@@ -274,8 +282,6 @@ test('switch density on a single map without moving stations, exposing future ou
   await expect(cell('memory-10')).toContainText('未确认')
   await expect(stage.locator('.sn-cell.block')).toHaveCount(1)
   await expect(stage.locator('.sn-admitted-ring')).toHaveCount(3)
-  await mode.getByRole('button', { name: '详细' }).click()
-  await expect(cell('e2')).toHaveAttribute('transform', before!)
   await expect(cell('e2').locator('.sn-extra')).toContainText('翻阅原文')
   await expect(cell('memory-8').locator('.sn-extra')).toContainText('档案员')
   await expect(stage.locator('.sn-axon[data-route=append]')).toHaveCount(2)
@@ -285,6 +291,7 @@ test('switch density on a single map without moving stations, exposing future ou
   await expect(panel).toContainText('来自「组会」')
   await page.keyboard.press('Escape')
   await chapter.getByRole('button', { name: /^隐私/ }).click()
+  await expect(cell('e2')).toHaveAttribute('transform', before!)
   await expect(cell('e2')).toHaveAttribute('data-context-action', 'admit')
   await expect(stage.locator('.sn-admitted-ring, .sn-axon[data-route=assemble]')).toHaveCount(0)
   await expect(stage.locator('.sn-field')).not.toContainText(/记忆过时|超预算|翻阅原文/)
@@ -390,7 +397,8 @@ test('a dense overview keeps every station and receipt selectable while progress
   const target = stage.locator('.sn-cell.memory[data-spot="' + id + '"]')
   await target.locator('[data-node-id]').first().hover()
   await expect(target.locator('.sn-title')).toBeVisible()
-  await stage.getByRole('button', { name: '详细', exact: true }).click()
+  await expect(target.locator('.sn-extra')).toBeVisible()
+  await expect(stage.getByRole('button', { name: /^(简洁|详细)$/ })).toHaveCount(0)
   await stage.getByRole('button', { name: '放大看标签' }).click()
   await expect(titles).toHaveCount(165)
   await stage.getByRole('button', { name: '回到全图' }).click()

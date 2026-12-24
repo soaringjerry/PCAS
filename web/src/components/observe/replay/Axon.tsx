@@ -14,6 +14,7 @@ export function Axon({
   fromId,
   toId,
   via,
+  track,
   path,
   dim = false,
   opacity = 1,
@@ -30,6 +31,7 @@ export function Axon({
   fromId?: string
   toId?: string
   via?: string
+  track?: string
   path?: ReturnType<typeof rail>
   dim?: boolean
   opacity?: number
@@ -48,6 +50,7 @@ export function Axon({
       data-from={fromId}
       data-to={toId}
       data-via={via}
+      data-track={track}
       fill="none"
       opacity={route === 'source' ? opacity : undefined}
       style={route !== 'source' && opacity !== 1 ? { opacity } : undefined}
@@ -91,7 +94,13 @@ export function Axon({
             transform={arrow}
           />
         ) : (
-          <path d="M-3 -4 L1 0 L-3 4" transform={arrow} strokeWidth={2.25} strokeLinecap="round" strokeLinejoin="round" />
+          <path
+            d="M-3 -4 L1 0 L-3 4"
+            transform={arrow}
+            strokeWidth={2.25}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         ))}
       {active && (
         <>

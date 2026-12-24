@@ -224,8 +224,10 @@
   background: var(--bg);
 }
 
-.rp-stage[data-expanded='false'] .rp-actions :is(.rp-zoom, .rp-reset, i) {
-  display: none;
+@container (max-width:740px) {
+  .rp-stage[data-expanded='false'] .rp-actions :is(.rp-zoom, .rp-reset, i) {
+    display: none;
+  }
 }
 .rp-stage[data-expanded='true'] .sn-lens {
   flex-wrap: wrap;

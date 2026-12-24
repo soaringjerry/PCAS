@@ -40,8 +40,6 @@ interface Props {
   frame: ReplayFrame
   answer?: string
   cache?: ReactNode
-  detailed: boolean
-  onDetail: (v: boolean) => void
   expanded: boolean
   onExpand: () => void
   playing: boolean
@@ -177,8 +175,6 @@ const access = (fn: () => void) => ({
 
 export function ReplayCanvas({
   answer,
-  detailed,
-  onDetail,
   expanded,
   onExpand,
   cache,
@@ -333,7 +329,7 @@ export function ReplayCanvas({
     : []
   const found = matches.length ? matches[index % matches.length] : undefined
   const zoomPct = Math.round(camera.zoom * fit * 100)
-  const overview = needsOverview(layout.sites.length, fit * camera.zoom, detailed)
+  const overview = needsOverview(layout.sites.length, fit * camera.zoom)
   const highlight = selectedId || (needle && lens !== 'input') ? null : lens
   const names = inputs
     .slice(0, 2)
@@ -423,7 +419,7 @@ export function ReplayCanvas({
             if (needle) clearSearch()
           }}
         />
-        {needsOverview(layout.sites.length, fit, detailed) && (
+        {needsOverview(layout.sites.length, fit) && (
           <button
             className="sn-read"
             type="button"
@@ -433,13 +429,6 @@ export function ReplayCanvas({
             {overview ? '放大看标签' : '回到全图'}
           </button>
         )}
-        <div className="sn-density" role="group" aria-label="图中信息量">
-          {['简洁', '详细'].map((name, i) => (
-            <button key={name} type="button" aria-pressed={detailed === (i === 1)} onClick={() => onDetail(i === 1)}>
-              {name}
-            </button>
-          ))}
-        </div>
         {
           <div className="sn-find">
             <Search size={14} />
@@ -548,7 +537,6 @@ export function ReplayCanvas({
                     frame={frame}
                     playing={playing}
                     selectedId={selectedId}
-                    detailed={detailed}
                     scale={camera.zoom * fit}
                     showPlacement={highlight === 'jev' || highlight === 'input'}
                     foundId={found?.n.id}

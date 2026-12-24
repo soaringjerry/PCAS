@@ -1,25 +1,3 @@
-.sn-density {
-  display: inline-flex;
-  padding: 2px;
-  align-items: center;
-  gap: 2px;
-  background: var(--fill);
-  border-radius: 8px;
-  margin-left: auto;
-  flex: none;
-}
-.rp-stage .sn-density button {
-  padding: 4px 9px;
-  border-radius: 6px;
-  font: 500 12px/1.35 var(--sans);
-  color: var(--label-2);
-  white-space: nowrap;
-}
-.rp-stage .sn-density button[aria-pressed='true'] {
-  background: var(--bg);
-  box-shadow: 0 1px 3px #1924361a;
-  color: var(--label);
-}
 .sn-field .sn-cell.memory .sn-extra {
   fill: var(--label-2);
   font: 450 11.5px var(--sans);
@@ -34,9 +12,6 @@
 }
 .sn-field .memory.faded .sn-decision .lucide-check {
   display: none;
-}
-.sn-field .memory[data-context-source='summary_anchor'][data-route='reference'] {
-  color: var(--label-2);
 }
 .rp-context {
   display: grid;
@@ -76,19 +51,12 @@
   }
 }
 @container (max-width:740px) {
-  .sn-options .sn-density {
-    margin: 0;
-  }
   .sn-options .sn-find {
     flex: 1;
     min-width: 0;
   }
   .sn-options .sn-find input {
     min-width: 15px;
-  }
-  .rp-stage .sn-density button {
-    font-size: 11px;
-    padding: 4px 7px;
   }
   .sn-options .sn-find:focus-within:has(button) {
     width: 100%;

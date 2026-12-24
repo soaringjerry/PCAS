@@ -2,14 +2,34 @@
   --sn-vector: #1478ee;
   --sn-hop: #029987;
   --sn-agent: #df7d16;
-  --sn-jev: var(--label-2);
-  --sn-input: var(--label);
+  --sn-jev: #6756e9;
+  --sn-input: #344fb4;
+  --sn-summary: #058eaa;
+  --sn-retrieval: #4274ca;
+  --sn-plan: #108f80;
   --sn-ref: color-mix(in srgb, var(--label-2) 75%, var(--bg));
 }
 [data-theme='dark'] .rp-stage {
   --sn-hop: #47d4bb;
   --sn-vector: #48a0ff;
   --sn-agent: #ffb651;
+  --sn-jev: #b2a2ff;
+  --sn-input: #96acff;
+  --sn-summary: #34c2dd;
+  --sn-retrieval: #84b3ff;
+  --sn-plan: #5cd1bf;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .rp-stage {
+    --sn-hop: #47d4bb;
+    --sn-vector: #48a0ff;
+    --sn-agent: #ffb651;
+    --sn-jev: #b2a2ff;
+    --sn-input: #96acff;
+    --sn-summary: #34c2dd;
+    --sn-retrieval: #84b3ff;
+    --sn-plan: #5cd1bf;
+  }
 }
 .sn-field [data-route='vector'],
 .sn-key [data-key='vector'] {
@@ -32,6 +52,32 @@
 }
 .sn-field [data-route='reference'] {
   --route: var(--sn-ref);
+}
+/* Carry the discovery colour to the hub. The outer ring and solid
+   arrow confirm delivery independently of the route or JEV verdict. */
+.sn-field .sn-axon[data-route='assemble'][data-track='vector'] {
+  --route: var(--sn-vector);
+}
+.sn-field .sn-axon[data-route='assemble'][data-track='hop'] {
+  --route: var(--sn-hop);
+}
+.sn-field
+  :is([data-route='reference'], [data-route='assemble']):is([data-track='summary_anchor'], [data-track='stable']) {
+  --route: var(--sn-summary);
+}
+.sn-field :is([data-route='reference'], [data-route='assemble']):is([data-track='retrieval'], [data-track='direct']) {
+  --route: var(--sn-retrieval);
+}
+.sn-field [data-route='reference']:is([data-track='plan_entity'], [data-track='plan']) {
+  --route: var(--sn-plan);
+}
+.sn-field .sn-axon[data-route='assemble'][data-track='jev'],
+.sn-field .memory[data-verdict] .sn-decision svg {
+  color: var(--sn-jev);
+}
+.sn-field .sn-admitted-arrow {
+  fill: var(--sn-input);
+  stroke: var(--sn-input);
 }
 .sn-field [data-route='terminal'] {
   --route: var(--purple);
@@ -88,14 +134,14 @@
 .sn-field .agent .sn-decision {
   color: var(--label-2);
 }
-.sn-field[data-detail='true'] .memory .sn-title {
+.sn-field .memory .sn-title {
   font: 550 14px var(--sans);
 }
 .sn-field .sn-cell .sn-excerpt {
   font: 400 12px var(--sans);
   fill: var(--label-2);
 }
-.sn-field[data-detail='true'] .memory .sn-decision text {
+.sn-field .memory .sn-decision text {
   font-size: 12px;
 }
 .sn-field [data-found='true'] .sn-focus {
@@ -193,11 +239,6 @@
 }
 .sn-find button:disabled {
   opacity: 0.4;
-}
-@container (min-width:741px) {
-  .rp-stage[data-detail='true'] .rp-actions :is(.rp-zoom, .rp-reset, i) {
-    display: inline-flex;
-  }
 }
 @container (max-width:740px) {
   .sn-options {
@@ -395,7 +436,9 @@
   text-decoration: underline;
   text-underline-offset: 4px;
 }
-.rp-canvas[data-lens='input'] .sn-field :is(.sn-axon, .sn-cell):not(.hub, [data-route='assemble'], [data-delivery='sent']) {
+.rp-canvas[data-lens='input']
+  .sn-field
+  :is(.sn-axon, .sn-cell):not(.hub, [data-route='assemble'], [data-delivery='sent']) {
   opacity: 0.15;
 }
 @container (max-width:460px) {
@@ -427,10 +470,22 @@
 
 .rp-canvas:not([data-lens])
   .sn-field[data-hub='true'][data-focused='false']
-  .sn-axon:is([data-route='vector'], [data-route='hop'], [data-route='reference'])
+  .sn-axon:is([data-route='vector'], [data-route='hop'])
   .sn-wire {
+  stroke-width: 3;
+  opacity: 0.95;
+}
+.sn-field .memory[data-route='reference'][data-track='retrieval']:not(.faded) .sn-orb {
+  fill: color-mix(in srgb, currentColor 19%, var(--bg));
+  stroke: currentColor;
+}
+.sn-field .memory[data-route='reference'][data-track='plan_entity']:not(.faded) .sn-orb {
+  stroke: currentColor;
   stroke-width: 2;
-  opacity: 0.48;
+  fill: var(--bg);
+}
+.sn-field .memory.faded[data-verdict='dropped'] .sn-decision text {
+  fill: var(--sn-jev);
 }
 .sn-field .sn-cell[data-delivery='sent'] .sn-decision text {
   font-weight: 550;
@@ -464,4 +519,17 @@
 .rp-canvas[data-lens='vector'] .sn-axon[data-route='vector'] .sn-discovery-arrow,
 .rp-canvas[data-lens='hop'] .sn-axon[data-route='hop'] .sn-discovery-arrow {
   display: inline;
+}
+
+.sn-field[data-overview='true']
+  .sn-axon:is(
+    [data-route='vector'],
+    [data-route='hop'],
+    [data-route='assemble'],
+    [data-route='append'],
+    [data-route='source']
+  )
+  .sn-wire {
+  vector-effect: non-scaling-stroke;
+  stroke-width: 1.65px;
 }

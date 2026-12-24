@@ -39,12 +39,12 @@ func (f *directFixture) Vision(_ context.Context, _ string, instruction string, 
 	f.texts = []string{instruction}
 	return ai.Result{Text: f.text, InputTokens: 900, OutputTokens: 30, Cost: 0.002}, f.err
 }
-func (f *directFixture) TranscribeProviderUsage(_ context.Context, _ ai.Provider, audio io.Reader, _ string, _ bool) (string, *int64, error) {
+func (f *directFixture) TranscribeProviderUsage(_ context.Context, _ ai.Provider, audio io.Reader, _ string, _ bool) (ai.Result, error) {
 	f.calls++
 	f.events = append(f.events, "provider")
 	_, _ = io.Copy(io.Discard, audio)
 	ms := int64(1200)
-	return f.text, &ms, f.err
+	return ai.Result{Text: f.text, DurationMS: &ms}, f.err
 }
 func (f *directFixture) Begin(_ context.Context, r DirectRequest) (DirectCall, error) {
 	f.events, f.begun = append(f.events, "begin"), r

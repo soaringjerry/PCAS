@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -19,24 +20,26 @@ import (
 // SearchConfig persists one external web search provider in the private
 // server-side settings file. APIKey is never returned to browser clients.
 type SearchConfig struct {
-	ID       string `json:"id,omitempty"`
-	Provider string `json:"provider"` // tavily, parallel, brave, serper, exa, bocha, jina, searxng, custom
-	Name     string `json:"name,omitempty"`
-	BaseURL  string `json:"base_url"`
-	APIKey   string `json:"api_key,omitempty"`
-	Local    bool   `json:"local,omitempty"`
-	Enabled  bool   `json:"enabled"`
+	ID            string  `json:"id,omitempty"`
+	Provider      string  `json:"provider"` // tavily, parallel, brave, serper, exa, bocha, jina, searxng, custom
+	Name          string  `json:"name,omitempty"`
+	BaseURL       string  `json:"base_url"`
+	APIKey        string  `json:"api_key,omitempty"`
+	QueryPriceUSD float64 `json:"query_usd,omitempty"`
+	Local         bool    `json:"local,omitempty"`
+	Enabled       bool    `json:"enabled"`
 }
 
 // SearchProviderItem is the safe public view of one configured web search provider.
 type SearchProviderItem struct {
-	ID            string `json:"id"`
-	Provider      string `json:"provider"`
-	Name          string `json:"name"`
-	BaseURL       string `json:"base_url"`
-	Local         bool   `json:"local"`
-	Enabled       bool   `json:"enabled"`
-	KeyConfigured bool   `json:"key_configured"`
+	ID            string  `json:"id"`
+	Provider      string  `json:"provider"`
+	Name          string  `json:"name"`
+	BaseURL       string  `json:"base_url"`
+	QueryPriceUSD float64 `json:"query_usd,omitempty"`
+	Local         bool    `json:"local"`
+	Enabled       bool    `json:"enabled"`
+	KeyConfigured bool    `json:"key_configured"`
 }
 
 // SearchConfigStatus is the safe public view of all configured web search providers.
@@ -116,6 +119,9 @@ func validSearchConfig(c SearchConfig) bool {
 		return false
 	}
 	if len(c.ID) > 64 || len(c.Name) > 80 || len(c.APIKey) > 8192 || strings.ContainsAny(c.APIKey, "\r\n") {
+		return false
+	}
+	if c.QueryPriceUSD < 0 || math.IsNaN(c.QueryPriceUSD) || math.IsInf(c.QueryPriceUSD, 0) {
 		return false
 	}
 	u, err := url.Parse(c.BaseURL)
@@ -238,6 +244,7 @@ func toSearchStatus(editable bool, list []SearchConfig) SearchConfigStatus {
 			Provider:      s.Provider,
 			Name:          name,
 			BaseURL:       s.BaseURL,
+			QueryPriceUSD: s.QueryPriceUSD,
 			Local:         s.Local,
 			Enabled:       s.Enabled,
 			KeyConfigured: keyConfigured,
@@ -482,6 +489,31 @@ type SearchTarget struct{ config SearchConfig }
 // PublicGET restricts background discovery to the public read-only adapters.
 func (t SearchTarget) PublicGET() bool {
 	return !t.config.Local && (t.config.Provider == "brave" || t.config.Provider == "jina" || t.config.Provider == "searxng")
+}
+
+func defaultSearchQueryPrice(provider string) float64 {
+	switch provider {
+	case "exa", "parallel", "tavily", "brave", "bocha":
+		return 0.005
+	case "jina":
+		return 0.002
+	case "serper":
+		return 0.001
+	default:
+		return 0
+	}
+}
+
+// QueryPrice returns the estimated USD charge for one search request.
+// Local/self-hosted adapters default to 0 unless explicitly priced.
+func (t SearchTarget) QueryPrice() float64 {
+	if t.config.QueryPriceUSD > 0 {
+		return t.config.QueryPriceUSD
+	}
+	if t.config.Local {
+		return 0
+	}
+	return defaultSearchQueryPrice(t.config.Provider)
 }
 
 func (t SearchTarget) Provider() Provider {

@@ -8,12 +8,17 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
+
+// ErrBatchFailed marks an asynchronous embedding batch that terminated in a
+// failed state on the provider side so its submission charge can be reversed.
+var ErrBatchFailed = errors.New("batch_failed")
 
 // The provider request accepts at most this many inputs. A call with more
 // inputs submits several requests and records their total usage once.
@@ -43,11 +48,20 @@ type DirectRequest struct {
 	// UsageJob names a job in the usage record when that job's queue budget
 	// rules do not apply to this call.
 	UsageJob memory.ID
+	// Background marks background direct invocations that do not hold a single
+	// worker.Job lease (such as shadow batch backfill or curiosity discovery).
+	Background bool
 	// The gateway sets the operation and the input sizes for the journal.
 	Operation    string
 	Inputs       int
 	Bytes        int
 	InputPreview string
+}
+
+// IsBackground reports whether this direct call belongs to background traffic
+// and must obey background lane gating, pacing, and budget caps.
+func (r DirectRequest) IsBackground() bool {
+	return r.Job != nil || r.UsageJob != "" || r.Background
 }
 
 // DirectCall links the journal record to its budget reservation.
@@ -61,7 +75,7 @@ type DirectProviders interface {
 	Available(string) bool
 	EmbedProviderUsage(context.Context, ai.Provider, []string) ([]memory.Embedding, ai.Result, error)
 	Vision(context.Context, string, string, ai.Image) (ai.Result, error)
-	TranscribeProviderUsage(context.Context, ai.Provider, io.Reader, string, bool) (string, *int64, error)
+	TranscribeProviderUsage(context.Context, ai.Provider, io.Reader, string, bool) (ai.Result, error)
 }
 
 // DirectJournal records an invocation and its accounting.
@@ -104,7 +118,21 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if request.Operation != "web_search" && !g.direct.Available(request.Provider.ID) {
 		return DirectCall{}, ErrNotAvailable
 	}
-	if request.Job != nil && request.Operation != "web_search" {
+	isBackground := request.IsBackground()
+	if request.Operation != "web_search" {
+		if coordinator, ok := g.providers.(callCoordinator); ok {
+			if isBackground {
+				release, err := coordinator.AcquireBackgroundGate(ctx)
+				if err != nil {
+					return DirectCall{}, err
+				}
+				defer release()
+			} else {
+				defer coordinator.BeginInteractiveCall(ctx)()
+			}
+		}
+	}
+	if isBackground && request.Operation != "web_search" {
 		if rl, ok := g.providers.(rateLimitedProviders); ok {
 			cooldownUntil, err := rl.PrepareBackgroundCall(ctx, request.Provider)
 			if err != nil {
@@ -127,6 +155,14 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if callErr != nil && ai.IsRateLimited(callErr) {
 		usage.Cost = 0
 	}
+	if callErr == nil && replacement == "" {
+		if rl, ok := g.providers.(rateLimitedProviders); ok {
+			cooldowns, _ := g.providers.(interface{ IsProviderCoolingDown(string) bool })
+			if isBackground || request.Operation == "web_search" || cooldowns == nil || !cooldowns.IsProviderCoolingDown(request.Provider.ID) {
+				rl.RecordCallSuccess(request.Provider.ID)
+			}
+		}
+	}
 	if err := g.directJournal.Finish(ctx, request, call, usage, callErr); err != nil {
 		return call, &PersistenceError{Err: errors.Join(err, callErr)}
 	}
@@ -134,6 +170,9 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 		return call, &Failure{Code: replacement, InvocationID: call.InvocationID, Details: replacementDetails(replacement, detail), Reservation: call.Reservation}
 	}
 	if callErr != nil {
+		if errors.Is(callErr, ErrBatchFailed) {
+			return call, ErrBatchFailed
+		}
 		// The probe formatter needs the original provider diagnostic. It only
 		// returns allowlisted messages to the settings client.
 		if request.Function == "probe" && request.Operation != "web_search" {
@@ -233,9 +272,9 @@ func (g *Gateway) CallVision(ctx context.Context, request DirectRequest, image a
 }
 
 // CallTranscription transcribes audio of a known length with the configured
-// transcription provider. The provider reports text and no billing, so the
-// recorded cost is the audio length at the provider's price for one minute.
-// Token counts are estimates. A failed call that returned no text costs nothing.
+// transcription provider. When the provider reports exact billing (e.g. OpenRouter
+// usage.cost), that billed amount is recorded; otherwise cost is estimated from
+// audio length at AudioPerMinute. A failed call with no text records zero usage.
 func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, audio io.Reader, name string, seconds float64) (string, ai.Result, DirectCall, error) {
 	request.Operation, request.Inputs, request.Bytes = "transcription", 1, 0
 	request.InputPreview = fmt.Sprintf("[audio file=%s duration=%.1fs]", name, seconds)
@@ -245,14 +284,26 @@ func (g *Gateway) CallTranscription(ctx context.Context, request DirectRequest, 
 	var text string
 	var usage ai.Result
 	call, err := g.recorded(ctx, request, request.Provider.Transcription, func() (ai.Result, error) {
-		var callErr error
-		text, usage.DurationMS, callErr = g.direct.TranscribeProviderUsage(ctx, request.Provider, audio, name, request.Function == "probe")
-		usage.Text = text
-		usage.InputTokens, usage.OutputTokens = int(math.Ceil(seconds*50)), len([]rune(text))
-		usage.InputEstimated, usage.OutputEstimated = true, true
-		usage.Cost, usage.CostEstimated = seconds/60*request.Provider.AudioPerMinute, request.Provider.CostMode != "free"
+		res, callErr := g.direct.TranscribeProviderUsage(ctx, request.Provider, audio, name, request.Function == "probe")
+		text = res.Text
+		usage = res
 		if callErr != nil && strings.TrimSpace(text) == "" {
-			usage.Cost = 0
+			usage.InputTokens, usage.OutputTokens = 0, 0
+			usage.InputEstimated, usage.OutputEstimated = false, false
+			usage.Cost, usage.CostEstimated = 0, false
+			return usage, callErr
+		}
+		if usage.InputTokens == 0 {
+			usage.InputTokens = int(math.Ceil(seconds * 50))
+			usage.InputEstimated = true
+		}
+		if usage.OutputTokens == 0 {
+			usage.OutputTokens = len([]rune(text))
+			usage.OutputEstimated = true
+		}
+		if usage.Cost <= 0 {
+			usage.Cost = seconds / 60 * request.Provider.AudioPerMinute
+			usage.CostEstimated = request.Provider.CostMode != "free"
 		}
 		return usage, callErr
 	})
@@ -268,8 +319,16 @@ type multimodalProviders interface {
 func (g *Gateway) CallMultimodal(ctx context.Context, r DirectRequest, in ai.EmbeddingInput) (memory.Embedding, error) {
 	p, ok := g.direct.(multimodalProviders)
 	r.Operation, r.Inputs, r.Bytes = "embedding", 1, len(in.Data)+len(in.Text)
+	if in.Modality == "text" {
+		r.InputPreview = in.Text
+		if len(r.InputPreview) > 64*1024 {
+			r.InputPreview = r.InputPreview[:64*1024]
+		}
+	} else {
+		r.InputPreview = fmt.Sprintf("[multimodal modality=%s mime=%s bytes=%d]", in.Modality, in.MIMEType, len(in.Data))
+	}
 	if r.Estimate == 0 {
-		r.Estimate = float64(r.Bytes) * r.Provider.InputPerMillion / 1e6
+		r.Estimate = float64(ai.EstimateMultimodalTokens(in)) * r.Provider.InputPerMillion / 1e6
 	}
 	var v memory.Embedding
 	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
@@ -287,10 +346,13 @@ func (g *Gateway) CallMultimodal(ctx context.Context, r DirectRequest, in ai.Emb
 func (g *Gateway) CallEmbeddingBatchSubmit(ctx context.Context, r DirectRequest, texts []string) (ai.EmbeddingBatch, error) {
 	p, ok := g.direct.(multimodalProviders)
 	r.Operation, r.Inputs = "embedding", len(texts)
+	tokens := 0
 	for _, text := range texts {
 		r.Bytes += len(text)
+		tokens += utf8.RuneCountInString(text)
 	}
-	r.Estimate = float64(r.Bytes) * r.Provider.InputPerMillion / 2e6
+	r.InputPreview = fmt.Sprintf("[embedding batch submit count=%d bytes=%d]", len(texts), r.Bytes)
+	r.Estimate = float64(tokens) * r.Provider.InputPerMillion / 2e6
 	var batch ai.EmbeddingBatch
 	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
 		var usage ai.Result
@@ -304,12 +366,19 @@ func (g *Gateway) CallEmbeddingBatchSubmit(ctx context.Context, r DirectRequest,
 func (g *Gateway) CallEmbeddingBatchPoll(ctx context.Context, r DirectRequest, name string, count int) (ai.EmbeddingBatch, error) {
 	p, ok := g.direct.(multimodalProviders)
 	r.Operation, r.Inputs = "embedding", 1
+	r.InputPreview = fmt.Sprintf("[embedding batch poll name=%s count=%d]", name, count)
 	var batch ai.EmbeddingBatch
 	_, err := g.recorded(ctx, r, ok && r.Provider.Embedding && r.Provider.Protocol == "gemini", func() (ai.Result, error) {
 		var usage ai.Result
 		var err error
 		batch, usage, err = p.PollEmbeddingBatch(ctx, r.Provider, name, count)
+		if err == nil && batch.State == "failed" {
+			return usage, ErrBatchFailed
+		}
 		return usage, err
 	})
+	if errors.Is(err, ErrBatchFailed) {
+		return batch, nil
+	}
 	return batch, err
 }

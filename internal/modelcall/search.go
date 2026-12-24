@@ -3,6 +3,7 @@ package modelcall
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -62,6 +63,10 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 		return nil, err
 	}
 	if request.Function == "curiosity" {
+		request.Background = true
+		if request.ExecutionID.Valid() {
+			request.UsageJob = request.ExecutionID
+		}
 		var allowed []ai.SearchTarget
 		for _, target := range targets {
 			if target.PublicGET() {
@@ -73,18 +78,39 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 	if len(targets) == 0 {
 		return nil, memory.ErrUnavailable
 	}
+	if cooldowns, ok := g.providers.(interface{ IsProviderCoolingDown(string) bool }); ok {
+		var healthy, cooling []ai.SearchTarget
+		for _, target := range targets {
+			if cooldowns.IsProviderCoolingDown(target.Provider().ID) {
+				cooling = append(cooling, target)
+			} else {
+				healthy = append(healthy, target)
+			}
+		}
+		if len(healthy) > 0 {
+			targets = append(healthy, cooling...)
+		} else if request.Function == "curiosity" {
+			return nil, &RateLimitError{Until: time.Now().Add(time.Minute)}
+		}
+	}
 	invoke := func(ctx context.Context, target ai.SearchTarget) ([]ai.SearchHit, error) {
 		req := request
 		req.Operation, req.Stage = "web_search", "web_search:"+string(memory.NewID())
 		req.Inputs, req.Bytes, req.Provider = 1, len(query), target.Provider()
+		price := target.QueryPrice()
+		req.Estimate = price
+		req.InputPreview = fmt.Sprintf("[web_search provider=%s query=%s]", req.Provider.ID, query)
 		var hits []ai.SearchHit
 		_, err := g.recorded(ctx, req, true, func() (ai.Result, error) {
 			start := time.Now()
 			var callErr error
 			hits, callErr = providers.WebSearchProvider(ctx, target, query, maxResults)
 			ms := time.Since(start).Milliseconds()
-			// Search configurations have no per-query price.
-			return ai.Result{DurationMS: &ms, CostEstimated: true}, callErr
+			cost := price
+			if callErr != nil {
+				cost = 0
+			}
+			return ai.Result{DurationMS: &ms, Cost: cost, CostEstimated: cost > 0}, callErr
 		})
 		if err != nil {
 			return nil, err

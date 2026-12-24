@@ -110,9 +110,33 @@ func (r gatewayOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
 	return ai.Provider{}, false
 }
 
+type ontologyRefsKey struct{}
+
+func withOntologyRefs(ctx context.Context, entities []OntologyDigestEntity) context.Context {
+	refs := make([]memory.Ref, 0, len(entities))
+	seen := make(map[memory.ID]bool, len(entities))
+	for _, e := range entities {
+		id := memory.ID(e.EntityID)
+		if id.Valid() && !seen[id] {
+			seen[id] = true
+			refs = append(refs, memory.Ref{ID: id, Version: 1, Kind: memory.EntityKind})
+		}
+	}
+	if len(refs) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, ontologyRefsKey{}, refs)
+}
+
+func ontologyRefsFromContext(ctx context.Context) []memory.Ref {
+	refs, _ := ctx.Value(ontologyRefsKey{}).([]memory.Ref)
+	return refs
+}
+
 func (r gatewayOntologyModels) CallOntologyModel(ctx context.Context, scope memory.Scope, p ai.Provider, instructions prompts.Definition, digestJSON json.RawMessage) (*modelcall.PaidResult, error) {
 	execID := memory.NewID()
 	token := memory.NewID()
+	refs := ontologyRefsFromContext(ctx)
 	req := modelcall.Request{
 		OwnerID:               scope.OwnerID,
 		ExecutionID:           execID,
@@ -125,14 +149,16 @@ func (r gatewayOntologyModels) CallOntologyModel(ctx context.Context, scope memo
 		ContextBuilderVersion: "ontology-audit-v1",
 		Prompt:                digestJSON,
 		ModelInput:            string(digestJSON),
+		Refs:                  refs,
 		Policy: modelcall.InteractivePolicy{
 			Kind:    "ontology",
 			Token:   string(token),
 			Origin:  time.Now().UTC().Format(time.RFC3339Nano),
 			AgentID: p.ID,
 			Usage: modelcall.Usage{
-				Purpose: "organize",
-				Tier:    "light",
+				Purpose:    "organize",
+				Tier:       "light",
+				MemoryRefs: refs,
 			},
 		},
 	}
@@ -187,7 +213,7 @@ func RunOntologyAIAudit(
 
 	// 3. Single production AI call through modelcall.Gateway with registered prompt & full /observe journaling.
 	started := time.Now()
-	paid, err := models.CallOntologyModel(ctx, scope, provider, prompts.Must("ontology-audit"), digestBytes)
+	paid, err := models.CallOntologyModel(withOntologyRefs(ctx, digest.Entities), scope, provider, prompts.Must("ontology-audit"), digestBytes)
 	durMS := time.Since(started).Milliseconds()
 	if err != nil {
 		return out, err
@@ -449,7 +475,7 @@ func (out *OntologyUnknownSweepResult) scanUnknownsWithAI(ctx context.Context, s
 		if err != nil {
 			return err
 		}
-		paid, err := models.CallOntologyModel(ctx, scope, provider, prompts.Must("ontology-audit"), raw)
+		paid, err := models.CallOntologyModel(withOntologyRefs(ctx, entities), scope, provider, prompts.Must("ontology-audit"), raw)
 		if paid != nil {
 			out.InputTokens += paid.InputTokens
 			out.OutputTokens += paid.OutputTokens

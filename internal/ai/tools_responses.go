@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -27,10 +28,15 @@ func openAIResponsesToolDefs(defs []ToolDef) []any {
 
 func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
+	isOR := isOpenRouterURL(p.BaseURL)
 	inputItems := []any{
 		map[string]any{"role": "user", "content": prompt},
 	}
 	var total Result
+	orCostRounds := 0
+	defer func() {
+		outcome.applyOpenRouterRoundCost(isOR, orCostRounds)
+	}()
 	tools := openAIResponsesToolDefs(rt.defs)
 
 	synthesisRetry := false
@@ -58,7 +64,12 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		total.recordRound(p, round, Result{InputTokens: resp.Usage.Input, OutputTokens: resp.Usage.Output, CachedInputTokens: resp.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens}, body, false)
+		usage := Result{InputTokens: resp.Usage.Input, OutputTokens: resp.Usage.Output, CachedInputTokens: resp.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens}
+		if isOR && resp.Usage.Cost > 0 && !math.IsNaN(resp.Usage.Cost) && !math.IsInf(resp.Usage.Cost, 0) {
+			usage.Cost = resp.Usage.Cost
+			orCostRounds++
+		}
+		total.recordRound(p, round, usage, body, false)
 
 		var textParts []string
 		var batch []ToolCall

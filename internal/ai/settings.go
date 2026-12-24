@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -161,6 +162,9 @@ func (r *Registry) ConnectionStatus(role string) ConnectionStatus {
 func validConnection(c Connection, role string) bool {
 	u, err := url.Parse(c.BaseURL)
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	if connectors.BlockedHTTPHost(u.Hostname(), true) {
 		return false
 	}
 	if strings.TrimSpace(c.BaseURL) != c.BaseURL || strings.TrimSpace(c.Model) == "" || len(c.Model) > 200 || len(c.APIKey) > 8192 || strings.ContainsAny(c.APIKey, "\r\n") {

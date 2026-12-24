@@ -7,11 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"math"
-	"net"
-	"net/netip"
 	"net/url"
 	"strings"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -460,18 +459,10 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 
 func isBlockedCloudEndpoint(host string) bool {
 	h := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(host, ".")))
-	if h == "" || h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".internal") {
+	if strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") {
 		return true
 	}
-	if ip := net.ParseIP(h); ip != nil {
-		if addr, ok := netip.AddrFromSlice(ip); ok {
-			addr = addr.Unmap()
-			if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() || addr.IsMulticast() {
-				return true
-			}
-		}
-	}
-	return false
+	return connectors.BlockedHTTPHost(host, false)
 }
 
 // DeletePoolProvider removes a user-added pool provider by ID.

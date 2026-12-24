@@ -33,6 +33,12 @@ func (s *Budgets) ReserveModelCostID(ctx context.Context, owner memory.ID, cost 
 // ReserveInvocation checks unpriced external requests under the same owner
 // lock as priced calls. A zero estimate must not bypass an exhausted budget.
 func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost float64, j *worker.Job, requireHeadroom bool, receipts ...func(context.Context, pgx.Tx, string) error) (string, error) {
+	return s.ReserveDirectInvocation(ctx, owner, cost, j, "", j != nil, requireHeadroom, receipts...)
+}
+
+// ReserveDirectInvocation enforces background budget limits for background direct
+// calls even when j is nil (such as multi-page PDF vision or shadow batch backfill).
+func (s *Budgets) ReserveDirectInvocation(ctx context.Context, owner memory.ID, cost float64, j *worker.Job, directStage string, background, requireHeadroom bool, receipts ...func(context.Context, pgx.Tx, string) error) (string, error) {
 	var id string
 	if cost < 0 || math.IsNaN(cost) || math.IsInf(cost, 0) {
 		return "", memory.ErrInvalid
@@ -47,6 +53,7 @@ func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost f
 		}
 		stage := ""
 		if j != nil {
+			background = true
 			stage = kernel.BaseStage(j.Stage)
 			if stage == curiosity.Stage {
 				if err := s.CheckCuriosityTx(ctx, tx, owner, cost); err != nil {
@@ -62,6 +69,11 @@ func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost f
 			}
 			if err := s.HourlyLimit(ctx, tx, stage, reason); err != nil {
 				return err
+			}
+		} else if background {
+			stage = kernel.BaseStage(directStage)
+			if stage == "" {
+				stage = "background"
 			}
 		}
 		var jobID any
@@ -101,7 +113,7 @@ func (s *Budgets) ReserveInvocation(ctx context.Context, owner memory.ID, cost f
 			return err
 		}
 		overBudget := spent+cost > settings.DailyBudget || requireHeadroom && spent >= settings.DailyBudget
-		if !overBudget && j != nil && cost > 0 {
+		if !overBudget && background && cost > 0 {
 			limit := s.BackgroundLimit(stage, settings.DailyBudget)
 			// The owner lock serializes admission. Settlement replaces each
 			// reservation in place. Never add model_usage to this total.

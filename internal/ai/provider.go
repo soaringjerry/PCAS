@@ -778,9 +778,10 @@ func (r *Registry) EmbedProviderUsage(ctx context.Context, p Provider, texts []s
 	defer measureInvocation(ctx, &usage)()
 	var result struct {
 		Usage struct {
-			Input  int `json:"input_tokens"`
-			Prompt int `json:"prompt_tokens"`
-			Total  int `json:"total_tokens"`
+			Input  int     `json:"input_tokens"`
+			Prompt int     `json:"prompt_tokens"`
+			Total  int     `json:"total_tokens"`
+			Cost   float64 `json:"cost"`
 		} `json:"usage"`
 		Data []struct {
 			Index  int       `json:"index"`
@@ -798,8 +799,10 @@ func (r *Registry) EmbedProviderUsage(ctx context.Context, p Provider, texts []s
 		}
 		usage.InputEstimated = true
 	}
-	usage.Cost = float64(usage.InputTokens) * p.InputPerMillion / 1e6
-	usage.CostEstimated = usage.InputEstimated && p.InputPerMillion > 0
+	usage.Cost, usage.CostEstimated = float64(usage.InputTokens)*p.InputPerMillion/1e6, usage.InputEstimated && p.InputPerMillion > 0
+	if isOpenRouterURL(p.BaseURL) && result.Usage.Cost > 0 && !math.IsNaN(result.Usage.Cost) && !math.IsInf(result.Usage.Cost, 0) {
+		usage.Cost, usage.CostEstimated = result.Usage.Cost, false
+	}
 	if generationErr != nil {
 		return nil, usage, generationErr
 	}
@@ -834,8 +837,7 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 	}
 	method := http.MethodPost
 	if p.Protocol == "gemini" && body == nil {
-		method = http.MethodGet
-		data = nil
+		method, data = http.MethodGet, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, method, strings.TrimRight(p.BaseURL, "/")+path, bytes.NewReader(data))
 	if err != nil {
@@ -847,14 +849,15 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 		key = p.apiKey
 	}
 	if key != "" {
-		if p.Protocol == "gemini" {
+		switch p.Protocol {
+		case "gemini":
 			req.Header.Set("x-goog-api-key", key)
-		} else if p.Protocol == "anthropic" {
+		case "anthropic":
 			req.Header.Set("x-api-key", key)
 			if isOpenRouterURL(p.BaseURL) {
 				req.Header.Set("Authorization", "Bearer "+key)
 			}
-		} else {
+		default:
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
@@ -888,13 +891,8 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 }
 
 // Duration spans the channel invocation (including transport/startup and a
-// failed or canceled response), using Go's monotonic clock. Preflight
-// unavailable checks and nested adapter fallbacks do not create measurements.
+// failed or canceled response), using Go's monotonic clock.
 func measureInvocation(ctx context.Context, result *Result) func() {
 	started := time.Now()
-	return func() {
-		ms := time.Since(started).Milliseconds()
-		result.DurationMS = &ms
-		observeInvocation(ctx, ms)
-	}
+	return func() { ms := time.Since(started).Milliseconds(); result.DurationMS = &ms; observeInvocation(ctx, ms) }
 }

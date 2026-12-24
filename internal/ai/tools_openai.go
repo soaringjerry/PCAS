@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -42,12 +43,9 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 		map[string]any{"role": "user", "content": userMsg},
 	}
 	var total Result
-	var openRouterCostUSD float64
+	orCostRounds := 0
 	defer func() {
-		if openRouterCostUSD > 0 {
-			outcome.Cost = openRouterCostUSD
-			outcome.CostEstimated = false
-		}
+		outcome.applyOpenRouterRoundCost(isOR, orCostRounds)
 	}()
 	tools := openAIChatToolDefs(rt.defs)
 
@@ -77,9 +75,9 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
 		usage := Result{InputTokens: max(resp.Usage.Input, resp.Usage.Prompt), OutputTokens: max(resp.Usage.Output, resp.Usage.Completion), CachedInputTokens: max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens), CacheWriteTokens: max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)}
-		if isOR && resp.Usage.Cost > 0 {
+		if isOR && resp.Usage.Cost > 0 && !math.IsNaN(resp.Usage.Cost) && !math.IsInf(resp.Usage.Cost, 0) {
 			usage.Cost = resp.Usage.Cost
-			openRouterCostUSD += usage.Cost
+			orCostRounds++
 		}
 		total.recordRound(p, round, usage, body, breakpoint.previous != nil)
 

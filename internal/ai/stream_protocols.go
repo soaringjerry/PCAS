@@ -274,8 +274,9 @@ type responsesStreamResp struct {
 	} `json:"incomplete_details"`
 	Output []json.RawMessage `json:"output"`
 	Usage  struct {
-		Input              int `json:"input_tokens"`
-		Output             int `json:"output_tokens"`
+		Input              int     `json:"input_tokens"`
+		Output             int     `json:"output_tokens"`
+		Cost               float64 `json:"cost"`
 		InputTokensDetails struct {
 			CachedTokens     int `json:"cached_tokens"`
 			CacheWriteTokens int `json:"cache_write_tokens"`
@@ -404,10 +405,11 @@ type anthropicStreamResp struct {
 	StopReason string            `json:"stop_reason"`
 	Content    []json.RawMessage `json:"content"`
 	Usage      struct {
-		Input              int `json:"input_tokens"`
-		Output             int `json:"output_tokens"`
-		CacheReadInput     int `json:"cache_read_input_tokens"`
-		CacheCreationInput int `json:"cache_creation_input_tokens"`
+		Input              int     `json:"input_tokens"`
+		Output             int     `json:"output_tokens"`
+		Cost               float64 `json:"cost"`
+		CacheReadInput     int     `json:"cache_read_input_tokens"`
+		CacheCreationInput int     `json:"cache_creation_input_tokens"`
 	} `json:"usage"`
 }
 
@@ -463,10 +465,11 @@ func consumeAnthropicSSE(ctx context.Context, key string, reader io.Reader, roun
 			Message *struct {
 				StopReason string `json:"stop_reason"`
 				Usage      struct {
-					Input              int `json:"input_tokens"`
-					Output             int `json:"output_tokens"`
-					CacheReadInput     int `json:"cache_read_input_tokens"`
-					CacheCreationInput int `json:"cache_creation_input_tokens"`
+					Input              int     `json:"input_tokens"`
+					Output             int     `json:"output_tokens"`
+					Cost               float64 `json:"cost"`
+					CacheReadInput     int     `json:"cache_read_input_tokens"`
+					CacheCreationInput int     `json:"cache_creation_input_tokens"`
 				} `json:"usage"`
 			} `json:"message"`
 			ContentBlock map[string]any `json:"content_block"`
@@ -479,10 +482,11 @@ func consumeAnthropicSSE(ctx context.Context, key string, reader io.Reader, roun
 				StopReason  string `json:"stop_reason"`
 			} `json:"delta"`
 			Usage *struct {
-				Input              int `json:"input_tokens"`
-				Output             int `json:"output_tokens"`
-				CacheReadInput     int `json:"cache_read_input_tokens"`
-				CacheCreationInput int `json:"cache_creation_input_tokens"`
+				Input              int     `json:"input_tokens"`
+				Output             int     `json:"output_tokens"`
+				Cost               float64 `json:"cost"`
+				CacheReadInput     int     `json:"cache_read_input_tokens"`
+				CacheCreationInput int     `json:"cache_creation_input_tokens"`
 			} `json:"usage"`
 		}
 		if json.Unmarshal([]byte(trimmed), &ev) != nil {
@@ -503,6 +507,9 @@ func consumeAnthropicSSE(ctx context.Context, key string, reader io.Reader, roun
 				out.Usage.Output = max(out.Usage.Output, u.Output)
 				out.Usage.CacheReadInput = max(out.Usage.CacheReadInput, u.CacheReadInput)
 				out.Usage.CacheCreationInput = max(out.Usage.CacheCreationInput, u.CacheCreationInput)
+				if u.Cost > 0 {
+					out.Usage.Cost = u.Cost
+				}
 			}
 		case "content_block_start":
 			base := ev.ContentBlock
@@ -572,6 +579,9 @@ func consumeAnthropicSSE(ctx context.Context, key string, reader io.Reader, roun
 				}
 				if ev.Usage.CacheCreationInput > 0 {
 					out.Usage.CacheCreationInput = ev.Usage.CacheCreationInput
+				}
+				if ev.Usage.Cost > 0 {
+					out.Usage.Cost = ev.Usage.Cost
 				}
 			}
 		case "message_stop":
@@ -663,6 +673,7 @@ func (r *Registry) generateHTTPStreaming(ctx context.Context, p Provider, path s
 		}
 		usage.Input = resp.Usage.Input
 		usage.Output = resp.Usage.Output
+		usage.Cost = resp.Usage.Cost
 		usage.InputTokensDetails.CachedTokens = resp.Usage.InputTokensDetails.CachedTokens
 		if resp.IncompleteDetails != nil {
 			finishReason = strings.TrimSpace(resp.IncompleteDetails.Reason)
@@ -691,6 +702,7 @@ func (r *Registry) generateHTTPStreaming(ctx context.Context, p Provider, path s
 		}
 		usage.Input = resp.Usage.Input
 		usage.Output = resp.Usage.Output
+		usage.Cost = resp.Usage.Cost
 		finishReason = strings.TrimSpace(resp.StopReason)
 		var sb strings.Builder
 		for _, rawBlock := range resp.Content {

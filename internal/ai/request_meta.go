@@ -55,6 +55,22 @@ func (total *Result) recordRound(p Provider, round int, usage Result, body map[s
 	total.CacheWriteTokens += usage.CacheWriteTokens
 }
 
+// applyOpenRouterRoundCost adopts exact per-round OpenRouter usage.cost values
+// while retaining per-round estimated fallbacks for any round that omitted cost.
+func (r *Result) applyOpenRouterRoundCost(isOR bool, orCostRounds int) {
+	if !isOR || orCostRounds <= 0 || len(r.RoundUsages) == 0 {
+		return
+	}
+	var sum float64
+	for _, ru := range r.RoundUsages {
+		sum += ru.CostUSD
+	}
+	if sum > 0 {
+		r.Cost = sum
+		r.CostEstimated = orCostRounds < len(r.RoundUsages)
+	}
+}
+
 // CacheMetadata uses the same provider adapters and effective capabilities
 // as the first round. Each continuation records its own tool catalog.
 func (r *Registry) CacheMetadata(ctx context.Context, p Provider, system, prompt string, m GenerationMode) map[string]any {

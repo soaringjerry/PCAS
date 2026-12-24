@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -181,6 +182,15 @@ func (r *Registry) httpClient() *http.Client {
 	return defaultProviderClient
 }
 
+func (r *Registry) openRouterMetadataClient(timeout time.Duration) *http.Client {
+	// Keep custom injected transports (unit tests) intact; in production use
+	// GuardedHTTPClient for dial-time DNS/private-IP SSRF protection.
+	if r != nil && r.HTTP != nil && r.HTTP.Transport != nil {
+		return r.HTTP
+	}
+	return connectors.GuardedHTTPClient(timeout, false)
+}
+
 var defaultProviderClient = &http.Client{
 	Timeout: 30 * time.Second,
 	CheckRedirect: func(*http.Request, []*http.Request) error {
@@ -301,7 +311,7 @@ func (r *Registry) OpenRouterStatus(ctx context.Context, checkKey bool) OpenRout
 	}
 	req.Header.Set("Authorization", "Bearer "+key)
 	r.applyOpenRouterHeaders(req, out.BaseURL)
-	resp, err := r.httpClient().Do(req)
+	resp, err := r.openRouterMetadataClient(8 * time.Second).Do(req)
 	if err != nil {
 		out.KeyError = "无法连接 OpenRouter，请检查网络或代理设置"
 		return out
@@ -691,7 +701,7 @@ func (r *Registry) fetchOpenRouterCatalog(ctx context.Context, baseURL, endpoint
 		req.Header.Set("Authorization", "Bearer "+apiKey)
 	}
 	r.applyOpenRouterHeaders(req, baseURL)
-	resp, err := r.httpClient().Do(req)
+	resp, err := r.openRouterMetadataClient(12 * time.Second).Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("无法获取 OpenRouter 模型目录，请检查网络连接")
 	}

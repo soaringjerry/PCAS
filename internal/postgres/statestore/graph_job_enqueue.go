@@ -35,18 +35,20 @@ func EnqueueGraphWeaveTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor
 	if err := tx.QueryRow(ctx, "SELECT to_regclass('graph_weaver_state') IS NOT NULL").Scan(&installed); err != nil || !installed {
 		return 0, err
 	}
-	var pendingOrRecent bool
+	var pending bool
 	if err := tx.QueryRow(ctx, `SELECT EXISTS(
   SELECT 1 FROM memory_jobs
-  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
-    AND (state IN ('queued','leased')
-      OR (state = 'done' AND updated_at > $2)
-      OR (state IN ('blocked','failed') AND updated_at > $3))
-) OR (
-  SELECT count(*) FROM memory_jobs
-  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
-    AND created_at > $4
-) >= $5`, string(owner), now.Add(-weaveMinInterval), now.Add(-graphBlockedCooldown), now.Add(-24*time.Hour), weaveDailyCap).Scan(&pendingOrRecent); err != nil || pendingOrRecent {
+  WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%' AND state IN ('queued','leased')
+)`, string(owner)).Scan(&pending); err != nil || pending {
+		return 0, err
+	}
+	var recentOrCapped bool
+	if err := tx.QueryRow(ctx, `SELECT
+  coalesce(bool_or((state = 'done' AND updated_at > $2) OR (state IN ('blocked','failed') AND updated_at > $3)), false)
+  OR count(*) FILTER (WHERE created_at > $4) >= $5
+FROM memory_jobs
+WHERE owner_id = $1 AND stage LIKE 'memory.graph_weave:%'
+  AND (updated_at > $3 OR created_at > $4)`, string(owner), now.Add(-weaveMinInterval), now.Add(-graphBlockedCooldown), now.Add(-24*time.Hour), weaveDailyCap).Scan(&recentOrCapped); err != nil || recentOrCapped {
 		return 0, err
 	}
 

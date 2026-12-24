@@ -54,12 +54,18 @@ func EnqueueProjectHandoversTx(ctx context.Context, tx pgx.Tx, owner memory.ID, 
 	if err != nil || !installed {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT w.id::text,w.status='done',
+	rows, err := tx.Query(ctx, `WITH pending_jobs AS MATERIALIZED (
+ SELECT stage FROM memory_jobs
+ WHERE owner_id=$1 AND stage LIKE $2||':%' AND state IN('queued','leased')
+), recent_failed_jobs AS MATERIALIZED (
+ SELECT stage,updated_at FROM memory_jobs
+ WHERE owner_id=$1 AND stage LIKE $2||':%' AND state IN('blocked','failed') AND updated_at > $3
+)
+SELECT w.id::text,w.status='done',
  (SELECT count(*) FROM project_input_events e WHERE (e.owner_id,e.project_id)=(w.owner_id,w.id)),coalesce(h.input_events,-1),h.written_at,
- EXISTS(SELECT 1 FROM memory_jobs j WHERE j.owner_id=w.owner_id AND j.stage LIKE $2||':'||w.id::text||':%'
-   AND (j.state IN('queued','leased')
-     OR (j.state IN('blocked','failed') AND j.updated_at > $3
-       AND NOT EXISTS(SELECT 1 FROM project_input_events pe WHERE (pe.owner_id,pe.project_id)=(w.owner_id,w.id) AND pe.at > j.updated_at))))
+ EXISTS(SELECT 1 FROM pending_jobs j WHERE j.stage LIKE $2||':'||w.id::text||':%')
+ OR EXISTS(SELECT 1 FROM recent_failed_jobs j WHERE j.stage LIKE $2||':'||w.id::text||':%'
+   AND NOT EXISTS(SELECT 1 FROM project_input_events pe WHERE (pe.owner_id,pe.project_id)=(w.owner_id,w.id) AND pe.at > j.updated_at))
  FROM work_items w LEFT JOIN project_handovers h ON(h.owner_id,h.project_id)=(w.owner_id,w.id)
  WHERE w.owner_id=$1 AND w.kind='project'
  ORDER BY coalesce(h.written_at,w.created_at),w.id`, string(owner), ProjectHandoverStage, now.Add(-6*time.Hour))

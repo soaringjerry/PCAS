@@ -17,12 +17,18 @@ func EnqueueEffortTx(ctx context.Context, tx pgx.Tx, owner memory.ID, anchor mem
 	if err != nil || !installed {
 		return 0, err
 	}
-	rows, err := tx.Query(ctx, `SELECT p.id::text,
+	rows, err := tx.Query(ctx, `WITH pending_jobs AS MATERIALIZED (
+ SELECT stage FROM memory_jobs
+ WHERE owner_id=$1 AND stage LIKE $2||':%' AND state IN('queued','leased')
+), recent_failed_jobs AS MATERIALIZED (
+ SELECT stage,updated_at FROM memory_jobs
+ WHERE owner_id=$1 AND stage LIKE $2||':%' AND state IN('blocked','failed') AND updated_at > $3
+)
+SELECT p.id::text,
  EXISTS(SELECT 1 FROM work_items w WHERE w.owner_id=p.owner_id AND w.project_id=p.id AND w.kind='task' AND w.due_at IS NOT NULL AND (w.document->>'estimatedHours') IS NULL AND coalesce(w.document->>'effortSource','')<>'user'),
- EXISTS(SELECT 1 FROM memory_jobs j WHERE j.owner_id=p.owner_id AND j.stage LIKE $2||':'||p.id::text||':%'
-   AND (j.state IN('queued','leased')
-     OR (j.state IN('blocked','failed') AND j.updated_at > $3
-       AND NOT EXISTS(SELECT 1 FROM work_items w2 WHERE w2.owner_id=p.owner_id AND w2.project_id=p.id AND w2.updated_at > j.updated_at))))
+ EXISTS(SELECT 1 FROM pending_jobs j WHERE j.stage LIKE $2||':'||p.id::text||':%')
+ OR EXISTS(SELECT 1 FROM recent_failed_jobs j WHERE j.stage LIKE $2||':'||p.id::text||':%'
+   AND NOT EXISTS(SELECT 1 FROM work_items w2 WHERE w2.owner_id=p.owner_id AND w2.project_id=p.id AND w2.updated_at > j.updated_at))
  FROM work_items p WHERE p.owner_id=$1 AND p.kind='project' ORDER BY p.created_at,p.id`, string(owner), effort.Stage, now.Add(-6*time.Hour))
 	if err != nil {
 		return 0, err

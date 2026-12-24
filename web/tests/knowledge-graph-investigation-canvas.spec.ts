@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import type { State } from '../src/domain/types'
+import { graphNeighborhood } from '../src/components/graph/graphFocus'
 import { noSidewaysScroll } from './support/layout'
 
 const at = '2026-12-10T09:00:00Z'
@@ -352,6 +353,7 @@ test('关系图谱案板侦查：机构节点、零孤立连线、全库1-2跳�
     return route.fulfill({ status: 404, json: { error: 'unhandled', path: p } })
   })
 
+  await page.emulateMedia({ colorScheme: 'light' })
   await page.goto('/library?tab=repo&view=graph')
 
   // 1. Organization pill, Community 0 badge (P1-14), unknown entity pill, top detective lead strip & zero-orphan nodes
@@ -374,6 +376,35 @@ test('关系图谱案板侦查：机构节点、零孤立连线、全库1-2跳�
   await expect(drawer).toBeVisible()
   await expect(drawer).toContainText('alex@novavoice.example')
   await expect(drawer).toContainText('代表 NovaVoice 对接')
+
+  // Two-hop focus uses actual graph distance. The four unconnected nodes stay dim.
+  const distant = page.locator('.gkg-node[data-hop="2"]')
+  await expect(distant).toHaveCount(1)
+  await expect(distant.first()).toContainText('AcmeLabs')
+  await page.getByRole('button', { name: '二跳 1' }).click()
+  await expect(distant).toHaveCount(0)
+  await page.getByRole('button', { name: '二跳 1' }).click()
+  await expect(distant).toHaveCount(1)
+  await page.getByRole('button', { name: '放大图谱' }).click()
+  await expect(page.locator('.gkg-zoom-pct')).toHaveText('122%')
+  await page.getByRole('button', { name: '重置视角' }).click()
+  await expect(page.locator('.gkg-zoom-pct')).toHaveText('100%')
+  // System and PCAS preferences both reach a mounted graph. A local switch never writes the app theme.
+  const stage = page.locator('.gkg-stage')
+  await expect(stage).toHaveAttribute('data-stage', 'light')
+  await expect(stage).toHaveCSS('background-image', 'none')
+  await expect(stage.locator('radialGradient, filter')).toHaveCount(0)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(stage).toHaveAttribute('data-stage', 'dark')
+  await page.evaluate(() => { document.documentElement.dataset.theme = 'light' })
+  await expect(stage).toHaveAttribute('data-stage', 'light')
+  await page.getByRole('button', { name: '切换深色画布' }).click()
+  await expect(stage).toHaveAttribute('data-stage', 'dark')
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+  await page.getByRole('button', { name: '切换浅色画布' }).click()
+  await expect(stage).toHaveAttribute('data-stage', 'light')
+  await expect(drawer).toBeVisible()
+  await expect(page.locator('.gkg-node.selected')).toContainText('Alex Chen')
 
   // 2b. Click the inferred relation verb pill -> verify live /edge-evidence + one-click confirm
   await page.locator('.gkg-edge-pill-g', { hasText: '代表 NovaVoice 对接' }).click()
@@ -432,6 +463,33 @@ test('关系图谱案板侦查：机构节点、零孤立连线、全库1-2跳�
   // 6. Mobile 390px zero horizontal overflow
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page, 'knowledge graph v2 mobile 390px')
+  const options = page.getByRole('button', { name: '图谱选项' })
+  await expect(options).toHaveAttribute('aria-expanded', 'false')
+  await options.click()
+  await expect(page.getByRole('button', { name: /机构 1/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /查暗线/ })).toBeVisible()
+  await noSidewaysScroll(page, 'expanded graph controls at 390px')
+  await options.click()
 
+  await page.goto('/library?tab=repo&view=graph&q=Alex%20Chen&replayUsageId=sample-usage')
+  await expect(page.getByRole('link', { name: '返回回放' })).toHaveAttribute('href', '/observe/trace/sample-usage?tab=replay')
+  await expect(page.locator('.gkg-node.selected')).toContainText('Alex Chen')
+  await noSidewaysScroll(page, 'selected replay entity at 390px')
+  await drawer.getByRole('button', { name: '关闭节点档案' }).click()
+  await searchBox.fill('a')
+  await searchBox.press('ArrowDown')
+  await expect(page.getByRole('option', { selected: true })).toContainText('NovaVoice')
+  await searchBox.press('Escape')
+  await expect(page.getByRole('listbox')).toHaveCount(0)
   expect(errors).toEqual([])
+})
+
+test('network distance ignores repeated edges, cycles, and unrelated components', () => {
+  const links = [['a','b'], ['c','a'], ['b','c'], ['b','d'], ['d','b'], ['c','d'], ['d','e'], ['f','g']]
+    .map(([source, target], i) => ({ id: 'r-' + i, source, target, weight: 1 }))
+  const { near, outer, secondEdges } = graphNeighborhood('a', links)
+  expect([...near]).toEqual(['a', 'b', 'c'])
+  expect([...outer]).toEqual(['d'])
+  expect([...secondEdges]).toEqual(['r-3', 'r-4', 'r-5'])
+  expect(graphNeighborhood('', links).near.size).toEqual(0)
 })

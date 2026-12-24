@@ -215,6 +215,7 @@ func (s *Session) execArchivistReadEvidence(ctx context.Context, rawArgs json.Ra
 			s.failTrace(ctx, &trace, "read_failed", err)
 			return marshalToolJSON(map[string]any{"error": "读取记忆来源指针失败"}), trace
 		}
+		s.recordRead(memory.Ref{ID: memory.ID(mem.ID), Version: mem.Version, Kind: memory.ClaimKind})
 		if len(sources) == 0 {
 			trace.Summary = fmt.Sprintf("记忆 %s 无可用原文指针", ref)
 			return marshalToolJSON(map[string]any{
@@ -320,11 +321,13 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 		}
 	}
 
+	listedCount := len(combined)
+	var recalled memory.RecallResult
 	// 2. Hybrid semantic + lexical Recall when query is present and not strictly retired-only.
 	if query != "" && groupKey == "" && !args.IncludeRetired && s.cfg.Deps.Recall != nil && len(combined) < limit {
 		plan := memory.PlanQuery(query, time.Now(), s.cfg.Location)
 		res, rErr := s.cfg.Deps.Recall(ctx, memory.Scope{OwnerID: s.cfg.Scope.OwnerID, PrincipalID: s.cfg.Agent.ID, Team: true}, memory.RecallRequest{
-			Team:    &memory.TeamRecall{Text: query, Plan: plan, ThingID: s.cfg.Thing, Candidates: limit, RankFusion: true},
+			Team:    &memory.TeamRecall{Text: query, Plan: plan, ThingID: s.cfg.Thing, Candidates: limit, RankFusion: true, TraceLinks: true},
 			Query:   query,
 			Mode:    "remember",
 			Context: memory.WorkingContext{Objects: []memory.ID{}},
@@ -339,6 +342,7 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 			}
 			if len(ids) > 0 {
 				if extra, gErr := s.cfg.Deps.Store.GroupMemoriesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, "__ids__:"+strings.Join(ids, ","), "", limit); gErr == nil {
+					recalled = res
 					for _, m := range extra {
 						if !seen[m.ID] && len(combined) < limit {
 							seen[m.ID] = true
@@ -361,6 +365,9 @@ func (s *Session) execArchivistSearchMemories(ctx context.Context, rawArgs json.
 			"sourceTitle": memorySourceLabel(m),
 			"hint":        "可调用 archivist_read_evidence(ref=\"" + alias + "\") 查看完整原文",
 		})
+	}
+	if len(combined) == len(s.reads) {
+		s.recordRecallLinks(recalled, listedCount)
 	}
 	trace.Count = len(items)
 	if groupName != "" {
@@ -643,9 +650,12 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 		trace.Error = "graph_unavailable"
 		return marshalToolJSON(map[string]any{"error": "当前实例未启用关系图谱侦查接口"}), trace
 	}
-	// Record every version returned by the authorization read. Only the
-	// optional source previews have a display limit.
+	// Record every authorized backing version for this dispatch, independent
+	// of the shared dependency collector and the source preview limit.
 	trackEvidence := func(refs []memory.Ref) {
+		for _, ref := range refs {
+			s.recordRead(ref)
+		}
 		s.mu.Lock()
 		if s.cfg.Dependencies != nil {
 			for _, ref := range refs {

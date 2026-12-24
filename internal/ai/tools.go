@@ -49,17 +49,22 @@ type ToolCall struct {
 // ToolTrace records one executed tool invocation for live progress, compact
 // user collaboration summaries, and Observation Panel auditing.
 type ToolTrace struct {
-	Round           int    `json:"round"`
-	Role            string `json:"role,omitempty"`
-	Tool            string `json:"tool"`
-	Reason          string `json:"reason,omitempty"`
-	Summary         string `json:"summary,omitempty"`
-	Query           string `json:"query,omitempty"`
-	Count           int    `json:"count,omitempty"`
-	StartedOffsetMS int64  `json:"startedOffsetMs,omitempty"`
-	DurationMS      int64  `json:"durationMs,omitempty"`
-	Error           string `json:"error,omitempty"`
-	ErrorDetail     string `json:"errorDetail,omitempty"`
+	// Internal journal only. Nil means the executor did not provide a
+	// per-invocation source list. Never put references on the progress wire.
+	MemoryRefs      []memory.Ref        `json:"-"`
+	MemoryLinks     []memory.RecallLink `json:"-"`
+	DiaryRefs       []memory.Ref        `json:"-"` // self_read_diary only, never ordinary evidence
+	Round           int                 `json:"round"`
+	Role            string              `json:"role,omitempty"`
+	Tool            string              `json:"tool"`
+	Reason          string              `json:"reason,omitempty"`
+	Summary         string              `json:"summary,omitempty"`
+	Query           string              `json:"query,omitempty"`
+	Count           int                 `json:"count,omitempty"`
+	StartedOffsetMS int64               `json:"startedOffsetMs,omitempty"`
+	DurationMS      int64               `json:"durationMs,omitempty"`
+	Error           string              `json:"error,omitempty"`
+	ErrorDetail     string              `json:"errorDetail,omitempty"`
 }
 
 // ToolProgress notifies callers (Telegram, Web) in real time as a multi-turn
@@ -345,6 +350,9 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 	traces := make([]ToolTrace, len(calls))
 	allDuplicate := true
 	var dupMu sync.Mutex
+	rt.mu.Lock()
+	first := len(rt.traces) + 1
+	rt.mu.Unlock()
 
 	var wg sync.WaitGroup
 	for i, c := range calls {
@@ -380,7 +388,7 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 			if !rt.loopStart.IsZero() {
 				offsetMS = max(int64(0), started.Sub(rt.loopStart).Milliseconds())
 			}
-			out, tr := rt.runOne(ctx, call)
+			out, tr := rt.runOne(memory.WithProbe(ctx, round+1, first+idx, inferRoleFromToolName(call.Name)), call)
 			tr.Round = round + 1
 			if tr.Tool == "" {
 				tr.Tool = call.Name
@@ -441,10 +449,15 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 	}
 
 	if rt.onProgress != nil {
+		progress := append([]ToolTrace(nil), traces...)
+		for i := range progress {
+			progress[i].MemoryLinks = nil
+			progress[i].DiaryRefs = nil
+		}
 		rt.onProgress(ToolProgress{
 			Round: round + 1,
 			Phase: "done",
-			Calls: traces,
+			Calls: progress,
 		})
 	}
 	return outputs, traces

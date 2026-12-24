@@ -1,90 +1,74 @@
 import { useState, type ReactNode } from 'react'
-import { Lightbulb } from 'lucide-react'
-import { formatUsd, type CacheCause, type CacheVerdict } from './types'
+import { ChevronDown } from 'lucide-react'
+import { cents, rate } from './spectrum'
+import type { CacheCause, CacheVerdict } from './types'
 
-/** Linear 4.0 compact single-row diagnostic header — replaces the giant 104px SVG donut
- *  and multi-column stat wall with a crisp inline status pill, verdict sentence, and key savings. */
 export function CacheVerdictBanner({
   verdict,
   causes,
   rightSlot,
+  roundsSlot,
 }: {
   verdict: CacheVerdict
   causes: CacheCause[]
   rightSlot?: ReactNode
+  roundsSlot?: ReactNode
 }) {
   const [openCode, setOpenCode] = useState<string | null>(null)
   const open = causes.find((c) => c.code === openCode)
-  const defaultFix = causes.find((c) => c.fixHint)?.fixHint
-  const fix = open?.fixHint ?? defaultFix
-  const hit = Math.min(1, Math.max(0, verdict.hitRatio)) * 100
-  const pct = Math.round(hit)
-
+  const pct = rate(verdict.hitRatio)
+  // The server may already include the offset, USD price and first cause in its sentence.
+  // Those values have dedicated displays, with the full sentence retained in the title.
+  const title = verdict.text
+    .replace(/^前缀在第 \d+ 字节（.*?）处分歧 · /, '')
+    .replace(/ · 多花约 \$[\d.]+$/, '')
+  const summary = title.startsWith('跨轮缓存命中 ') || causes.some(c => c.label === title) ? '' : title
   return (
     <div className={`cx-head cx-tone-${verdict.tone}`} aria-label="缓存诊断结论">
       <div className="cx-head-main">
-        <div className="cx-head-left">
-          <span
-            className="cx-hit-pill"
-            role="meter"
-            aria-label="缓存命中率"
-            aria-valuenow={pct}
-            aria-valuemin={0}
-            aria-valuemax={100}
-          >
-            <i className="cx-hit-dot" aria-hidden="true" />
-            <span>缓存命中</span>
-            <strong className="obs-mono">{pct}%</strong>
-          </span>
-
-          <span className="cx-verdict-title">
-            {verdict.text || (pct > 0 ? `前缀缓存命中 ${pct}%` : '本次未命中前缀缓存')}
-          </span>
-
-          {causes.length > 0 && (
-            <span className="cx-causes" role="group" aria-label="可能原因">
-              {causes.map((c) => (
-                <button
-                  key={c.code || c.label}
-                  type="button"
-                  className={`cx-cause-chip${open === c ? ' active' : ''}`}
-                  aria-expanded={open === c}
-                  onClick={() => setOpenCode(open === c ? null : c.code)}
-                >
-                  <span>{c.label}</span>
-                  {c.confidence > 0 && <em className="obs-mono">{Math.round(c.confidence * 100)}%</em>}
-                </button>
-              ))}
-            </span>
-          )}
-        </div>
-
-        <div className="cx-head-right">
-          <span className="cx-inline-metrics obs-mono">
-            <span className="cx-metric-item">
-              <span>已省</span>
-              <strong className="cx-num-good">{formatUsd(verdict.savedUsd)}</strong>
-            </span>
-            {verdict.wastedUsd !== null && verdict.wastedUsd > 0 && (
-              <span className="cx-metric-item">
-                <span>多花</span>
-                <strong className="cx-num-bad">{formatUsd(verdict.wastedUsd)}</strong>
-              </span>
-            )}
-          </span>
+        <span
+          className="cx-hit"
+          role="meter"
+          aria-label="缓存命中率"
+          aria-valuenow={Math.min(100, Math.max(0, verdict.hitRatio * 100))}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuetext={pct}
+        >
+          缓存命中 <strong>{pct}</strong>
+        </span>
+        <span className="cx-metric">
+          {verdict.savedUsd < 0 ? '净节省' : '已省'}
+          <strong className={verdict.savedUsd < 0 ? 'cx-num-bad' : 'cx-num-good'}>{cents(verdict.savedUsd)}</strong>
+        </span>
+        <span className="cx-metric" title="按基线的命中率估算本次调用的额外缓存费用，单位为美分">
+          {verdict.wastedUsd == null ? '多花' : '约多花'}
+          <strong className={verdict.wastedUsd ? 'cx-num-bad' : ''}>{cents(verdict.wastedUsd)}</strong>
+        </span>
+        <div className="cx-switches">
+          {roundsSlot}
           {rightSlot}
         </div>
       </div>
-
-      {open && (open.detail || fix) && (
+      {(summary || causes.length > 0) && (
+        <div className="cx-reasons" title={verdict.text}>
+          {summary && <span>{summary}</span>}
+          {causes.map(c => c.detail || c.fixHint ? (
+            <button
+              key={c.code || c.label}
+              type="button"
+              className="cx-cause"
+              aria-expanded={open === c}
+              onClick={() => setOpenCode(open === c ? null : c.code)}
+            >
+              {c.label}<ChevronDown size={13} aria-hidden="true" />
+            </button>
+          ) : <span key={c.code || c.label}>{c.label}</span>)}
+        </div>
+      )}
+      {open && (
         <div className="cx-cause-drawer" role="note">
-          {open.detail && <span>{open.detail}</span>}
-          {fix && (
-            <span className="cx-fix-inline">
-              <Lightbulb size={13} aria-hidden="true" />
-              <span>{fix}</span>
-            </span>
-          )}
+          {open.detail} {open.fixHint}
         </div>
       )}
     </div>

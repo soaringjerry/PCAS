@@ -30,19 +30,12 @@ func OutsideVaultSQL(owner, id string) string {
 }
 
 // VaultIDsTx resolves evidence in the same snapshot as the subsequent read,
-// short-circuiting immediately when the owner's vault drawer is empty.
+// short-circuiting in a single round trip when the owner's vault drawer is empty.
 func VaultIDsTx(ctx context.Context, tx pgx.Tx, db *kernel.DB, owner memory.ID, agent string, ids []string) (map[memory.ID]bool, error) {
 	if CanReadVault(agent, db) || (ids != nil && len(ids) == 0) {
 		return nil, nil
 	}
-	var hasVault bool
-	if err := tx.QueryRow(ctx, `SELECT owner_has_vault_records($1::uuid)`, string(owner)).Scan(&hasVault); err != nil {
-		return nil, err
-	}
-	if !hasVault {
-		return nil, nil
-	}
-	rows, err := tx.Query(ctx, `SELECT DISTINCT id::text FROM owner_vault_refs WHERE owner_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2))`, string(owner), ids)
+	rows, err := tx.Query(ctx, `SELECT DISTINCT id::text FROM owner_vault_refs WHERE owner_has_vault_records($1::uuid) AND owner_id=$1 AND ($2::uuid[] IS NULL OR id=ANY($2))`, string(owner), ids)
 	if err != nil {
 		return nil, err
 	}
@@ -80,8 +73,9 @@ func FilterVaultRefs(ctx context.Context, refs []memory.Ref, blocked map[memory.
 	for _, ref := range refs {
 		if !blocked[memory.ID(strings.ToLower(string(ref.ID)))] {
 			filtered = append(filtered, ref)
+		} else {
+			modelcall.CountFilteredRef(ctx, ref)
 		}
 	}
-	modelcall.CountFiltered(ctx, len(refs)-len(filtered))
 	return filtered
 }

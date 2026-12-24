@@ -2,7 +2,9 @@
   "type": "choice",
   "instructions": "Evaluate candidate {{CANDIDATE_ID}} for answering the user query.",
   "criteria": {
-    "drop": "Unrelated or noisy for answering the user query.",
+    "low_rel": "Irrelevant or noisy.",
+    "outdated": "Obsolete or explicitly superseded, not an unresolved conflict.",
+    "dup": "Redundant with an earlier equally useful candidate.",
     "keep": "Relevant summary worth keeping as a pointer; original source text not needed.",
     "open": "Directly relevant and needs original source text expanded for exact details or numbers."
   }

@@ -44,8 +44,14 @@ type traceUsageCall struct {
 }
 
 type traceInvocation struct {
-	RecoveryReason string `json:"recoveryReason,omitempty"`
-	ErrorDetail    string `json:"errorDetail,omitempty"`
+	ReviewPaths    json.RawMessage `json:"-"`
+	InputMarks     json.RawMessage `json:"-"`
+	ToolRefs       json.RawMessage `json:"-"`
+	ToolLinks      json.RawMessage `json:"-"`
+	FilteredRefs   json.RawMessage `json:"-"`
+	RecallLinks    json.RawMessage `json:"-"` // Internal versioned references for replay only.
+	RecoveryReason string          `json:"recoveryReason,omitempty"`
+	ErrorDetail    string          `json:"errorDetail,omitempty"`
 
 	ID                  string          `json:"id"`
 	ExecutionID         string          `json:"executionId"`
@@ -221,16 +227,30 @@ func (s *Activity) withUsageCallTrace(ctx context.Context, scope memory.Scope, i
  CASE WHEN jsonb_typeof(c.input_manifest->'inputBytes')='number' THEN (c.input_manifest->>'inputBytes')::bigint END,
  c.input_manifest->>'coverage',
  coalesce(ARRAY(SELECT jsonb_array_elements_text(c.input_manifest->'gaps')), '{}'::text[]),
+ c.input_manifest->'recallLinks',
+ CASE WHEN c.stage='answer' AND c.input_manifest->'memoryRefs'=u.memory_refs
+      THEN c.input_manifest->'inputMarks' END,
+ CASE WHEN c.stage='answer' AND c.input_manifest->'memoryRefs'=u.memory_refs
+      THEN c.input_manifest->'reviewPaths' END,
+ CASE WHEN c.result_receipt ? 'toolRefs' THEN
+   CASE WHEN c.result_receipt->'billing'->'toolTraces'=p.request_meta->'toolTraces'
+        THEN c.result_receipt->'toolRefs' ELSE '[]'::jsonb END
+ END,
+ CASE WHEN c.result_receipt ? 'toolLinks' AND c.result_receipt->'billing'->'toolTraces'=p.request_meta->'toolTraces'
+      THEN c.result_receipt->'toolLinks' END,
+ CASE WHEN c.result_receipt->'privacy'->'events'=p.request_meta->'privacyBlocks'
+      THEN c.result_receipt->'privacy'->'refs' END,
  (p.call_id IS NOT NULL),
  CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN p.request_meta->'toolTraces' END,
  coalesce(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.request_meta->'searches')='array' THEN p.request_meta->'searches' ELSE '[]'::jsonb END)), '{}'::text[])
  FROM model_calls c
+ JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
  LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
  WHERE c.owner_id=$1 AND c.usage_id=$2 LIMIT 1`, string(scope.OwnerID), id).Scan(
 			&inv.ID, &inv.ExecutionID, &inv.RootExecutionID, &inv.Function, &inv.Stage,
 			&inv.Provider, &inv.Model, &inv.RoutingRole, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
 			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.RecoveryReason, &inv.ErrorDetail, &inv.UnsupportedFallback,
-			&inv.InputBytes, &coverage, &gaps, &inv.HasPayload, &inv.ToolTraces, &searches,
+			&inv.InputBytes, &coverage, &gaps, &inv.RecallLinks, &inv.InputMarks, &inv.ReviewPaths, &inv.ToolRefs, &inv.ToolLinks, &inv.FilteredRefs, &inv.HasPayload, &inv.ToolTraces, &searches,
 		)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err

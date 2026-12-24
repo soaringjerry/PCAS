@@ -17,31 +17,36 @@ RETURNS boolean LANGUAGE sql STABLE PARALLEL SAFE AS $$
   )
 $$;
 
+-- Match 084's two directions and owner-only endpoints. Start each lookup at
+-- the indexed vault roots so an empty drawer never scans the link tables.
 CREATE OR REPLACE VIEW owner_vault_refs AS
-WITH vault_roots AS (
+WITH vault_roots AS NOT MATERIALIZED (
   SELECT owner_id, id
   FROM owner_memory_records
   WHERE privacy_drawer = 'vault'
 )
 SELECT owner_id, id FROM vault_roots
-UNION
-SELECT e.owner_id, e.target_id AS id
+UNION ALL
+SELECT v.owner_id, linked.id
 FROM vault_roots v
-JOIN evidence e ON (e.owner_id, e.source_id) = (v.owner_id, v.id)
-UNION
-SELECT e.owner_id, e.source_id AS id
-FROM vault_roots v
-JOIN evidence e ON (e.owner_id, e.target_id) = (v.owner_id, v.id)
-UNION
-SELECT c.owner_id, c.id
-FROM vault_roots v
-JOIN chunks c ON (c.owner_id, c.source_id) = (v.owner_id, v.id)
-UNION
-SELECT sv.owner_id, sv.source_id AS id
-FROM vault_roots v
-JOIN source_versions sv ON (sv.owner_id, sv.derived_from_id) = (v.owner_id, v.id)
-UNION
-SELECT sv.owner_id, sv.derived_from_id AS id
-FROM vault_roots v
-JOIN source_versions sv ON (sv.owner_id, sv.source_id) = (v.owner_id, v.id)
-WHERE sv.derived_from_id IS NOT NULL;
+CROSS JOIN LATERAL (
+  SELECT e.target_id AS id FROM evidence e
+  WHERE (e.owner_id, e.source_id) = (v.owner_id, v.id)
+  UNION ALL
+  SELECT e.source_id FROM evidence e
+  WHERE (e.owner_id, e.target_id) = (v.owner_id, v.id)
+  UNION ALL
+  SELECT c.id FROM chunks c
+  WHERE (c.owner_id, c.source_id) = (v.owner_id, v.id)
+  UNION ALL
+  SELECT c.source_id FROM chunks c
+  WHERE (c.owner_id, c.id) = (v.owner_id, v.id)
+  UNION ALL
+  SELECT sv.source_id FROM source_versions sv
+  WHERE (sv.owner_id, sv.derived_from_id) = (v.owner_id, v.id)
+  UNION ALL
+  SELECT sv.derived_from_id FROM source_versions sv
+  WHERE (sv.owner_id, sv.source_id) = (v.owner_id, v.id)
+    AND sv.derived_from_id IS NOT NULL
+) linked
+JOIN owner_memory_records r ON (r.owner_id, r.id) = (v.owner_id, linked.id);

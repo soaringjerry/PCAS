@@ -1,11 +1,11 @@
+import { fitMap, frameNetwork, overlaps, graphNeighborhood, placeLabels, type MapSize } from './graphFocus'
 import { useMemo } from 'react'
 import {
   communityColor,
   computeBackboneEdges,
   computeLayout,
-  edgePairKey,
-  edgeUniqueKey,
   estimateTextWidth,
+  edgeUniqueKey,
   hasCommunityId,
 } from './layout'
 import type {
@@ -14,7 +14,6 @@ import type {
   KnowledgeGraphEdge,
   KnowledgePathData,
   KnowledgeSubgraphData,
-  LabelSpec,
   PositionedNode,
 } from './types'
 
@@ -31,6 +30,8 @@ interface UseGraphLayoutInput {
   pathResult: KnowledgePathData | null
   search: string
   zoom: number
+  size: MapSize
+  twoHops: boolean
 }
 
 export function useGraphLayout({
@@ -46,6 +47,8 @@ export function useGraphLayout({
   pathResult,
   search,
   zoom,
+  size,
+  twoHops,
 }: UseGraphLayoutInput) {
   const activeNodesRaw = useMemo(() => {
     if (subgraph) return subgraph.nodes ?? []
@@ -53,9 +56,12 @@ export function useGraphLayout({
   }, [subgraph, data])
 
   const activeEdgesRaw = useMemo(() => {
-    if (subgraph) return subgraph.edges ?? []
-    return data?.edges ?? []
-  }, [subgraph, data])
+    const edges = (subgraph ?? data)?.edges ?? []
+    if (!pathResult?.found) return edges
+    // A path can include links pruned from a dense overview.
+    const included = new Set(edges.map(edgeUniqueKey))
+    return edges.concat(pathResult.edges.filter(e => !included.has(edgeUniqueKey(e))))
+  }, [subgraph, data, pathResult])
 
   const activeMaxWeight = useMemo(() => {
     if (subgraph) return Math.max(1, ...(subgraph.edges ?? []).map((e) => e.weight))
@@ -65,19 +71,6 @@ export function useGraphLayout({
   const baseLayout = useMemo(() => {
     return computeLayout(activeNodesRaw, activeEdgesRaw, subgraph?.centerKey)
   }, [activeNodesRaw, activeEdgesRaw, subgraph?.centerKey])
-
-  const positioned = useMemo(() => {
-    return baseLayout.map((n) => {
-      const ov = dragOverrides[n.key]
-      return ov ? { ...n, x: ov.x, y: ov.y } : n
-    })
-  }, [baseLayout, dragOverrides])
-
-  const nodeByKey = useMemo(() => {
-    const m = new Map<string, PositionedNode>()
-    for (const n of positioned) m.set(n.key, n)
-    return m
-  }, [positioned])
 
   const baseKeySet = useMemo(() => new Set(baseLayout.map((n) => n.key)), [baseLayout])
 
@@ -91,10 +84,6 @@ export function useGraphLayout({
   }, [baseLayout, kindFilter, hideOrphans, collapseChildren, baseKeySet, selectedKey])
 
   const visibleKeySet = useMemo(() => new Set(baseVisibleNodes.map((n) => n.key)), [baseVisibleNodes])
-
-  const visibleNodes = useMemo(() => {
-    return positioned.filter((n) => visibleKeySet.has(n.key))
-  }, [positioned, visibleKeySet])
 
   const allVisibleEdges = useMemo(() => {
     return activeEdgesRaw.filter((e) => visibleKeySet.has(e.source) && visibleKeySet.has(e.target))
@@ -111,14 +100,41 @@ export function useGraphLayout({
     return s
   }, [pathResult])
 
-  const pathEdgePairs = useMemo(() => {
+  const pathEdgeKeys = useMemo(() => {
     const s = new Set<string>()
     if (!pathResult?.found) return s
-    for (const e of pathResult.edges) s.add(edgePairKey(e.source, e.target))
+    for (const e of pathResult.edges) s.add(edgeUniqueKey(e))
     return s
   }, [pathResult])
 
-  const focusKey = hoveredKey || selectedKey
+  const overview = useMemo(() => fitMap(baseLayout, size), [baseLayout, size])
+  const fitted = useMemo(() => {
+    if (pathNodeKeys.size) return frameNetwork(overview, pathNodeKeys, size)
+    if (!selectedKey) return overview
+    const local = graphNeighborhood(selectedKey, allVisibleEdges)
+    return frameNetwork(overview, new Set([...local.near, ...(twoHops ? local.outer : [])]), size)
+  }, [pathNodeKeys, selectedKey, overview, allVisibleEdges, size, twoHops])
+  const positioned = useMemo(() => {
+    return fitted.map((n) => {
+      const ov = dragOverrides[n.key]
+      return ov ? { ...n, x: ov.x, y: ov.y } : n
+    })
+  }, [fitted, dragOverrides])
+
+  const nodeByKey = useMemo(() => {
+    const m = new Map<string, PositionedNode>()
+    for (const n of positioned) m.set(n.key, n)
+    return m
+  }, [positioned])
+
+  const visibleNodes = useMemo(() => {
+    return positioned.filter((n) => visibleKeySet.has(n.key))
+  }, [positioned, visibleKeySet])
+
+  const focusKey = [selectedKey, hoveredKey, subgraph?.centerKey].find(k => k && visibleKeySet.has(k)) ?? ''
+  const { near: focusNeighbors, outer: secondNeighbors, secondEdges } = useMemo(
+    () => graphNeighborhood(focusKey, allVisibleEdges), [focusKey, allVisibleEdges])
+  const showSecond = Boolean(twoHops && (selectedKey || subgraph) && !pathResult?.found)
 
   const visibleEdges = useMemo(() => {
     if (showAllEdges || subgraph) return allVisibleEdges
@@ -134,27 +150,22 @@ export function useGraphLayout({
     for (const e of backboneEdges) push(e)
     if (focusKey) {
       for (const e of allVisibleEdges) {
-        if (e.source === focusKey || e.target === focusKey) push(e)
+        if (e.source === focusKey || e.target === focusKey || (showSecond && secondEdges.has(edgeUniqueKey(e)))) push(e)
       }
     }
     if (pathResult?.found) {
       for (const e of allVisibleEdges) {
-        if (pathEdgePairs.has(edgePairKey(e.source, e.target))) push(e)
+        if (pathEdgeKeys.has(edgeUniqueKey(e))) push(e)
       }
     }
     return out
-  }, [showAllEdges, subgraph, allVisibleEdges, backboneEdges, focusKey, pathResult, pathEdgePairs])
+  }, [showAllEdges, subgraph, allVisibleEdges, backboneEdges, focusKey, pathResult, pathEdgeKeys, showSecond, secondEdges])
 
-  const focusNeighbors = useMemo(() => {
-    const s = new Set<string>()
-    if (!focusKey) return s
-    s.add(focusKey)
-    for (const e of allVisibleEdges) {
-      if (e.source === focusKey) s.add(e.target)
-      if (e.target === focusKey) s.add(e.source)
-    }
-    return s
-  }, [focusKey, allVisibleEdges])
+  const visibleLabelMap = useMemo(
+    () => placeLabels(visibleNodes, focusKey, hoveredKey, pathNodeKeys, focusNeighbors,
+      showSecond ? secondNeighbors : new Set(), zoom, size),
+    [visibleNodes, hoveredKey, focusKey, focusNeighbors, pathNodeKeys, zoom, size, showSecond, secondNeighbors],
+  )
 
   const communityBadges = useMemo(() => {
     if (visibleNodes.length < 8) return []
@@ -167,104 +178,36 @@ export function useGraphLayout({
       groups.set(n.communityId, g)
     }
     const badges: CommunityBadge[] = []
+    const occupied = visibleNodes.flatMap(n => {
+      const label = visibleLabelMap.get(n.key)
+      const boxes = [{ x: n.x, y: n.y, w: n.r * 2 + 8, h: n.r * 2 + 8 }]
+      if (label) boxes.push({ x: n.x + label.x, y: n.y + label.y, w: estimateTextWidth(label.text, label.fontSize) + 7, h: label.fontSize * 1.4 })
+      return boxes
+    })
     for (const [id, g] of groups.entries()) {
       if (g.xs.length < 3) continue
       const ax = g.xs.reduce((a, b) => a + b, 0) / g.xs.length
       const minY = Math.min(...g.ys)
-      badges.push({
-        id,
-        name: g.name,
-        x: ax,
-        y: minY - 26,
-        color: communityColor(id),
-      })
+      const w = estimateTextWidth(g.name, 12) + 8
+      const point = [[0, -29], [0, -50], [-54, -30], [54, -30], [0, -70]]
+        .map(([dx, dy]) => ({ x: ax + dx, y: minY + dy, w, h: 18 }))
+        .find(b => b.x > w / 2 && b.x < size.width - w / 2 && b.y > 10 && !occupied.some(o => overlaps(b, o)))
+      if (point) {
+        occupied.push(point)
+        badges.push({ id, name: g.name, x: point.x, y: point.y, color: communityColor(id) })
+      }
     }
     return badges.slice(0, 7)
-  }, [visibleNodes])
-
-  const visibleLabelMap = useMemo(() => {
-    const placed: { x1: number; y1: number; x2: number; y2: number }[] = []
-    const shown = new Map<string, LabelSpec>()
-    const padX = 11 / Math.max(0.7, zoom)
-    const padY = 5 / Math.max(0.7, zoom)
-
-    const ranked = [...visibleNodes].sort((a, b) => {
-      const pA =
-        (a.key === selectedKey ? 1e9 : 0) +
-        (a.key === hoveredKey ? 5e8 : 0) +
-        (pathNodeKeys.has(a.key) ? 2e8 : 0) +
-        (subgraph?.centerKey === a.key ? 1.5e8 : 0) +
-        (focusKey && focusNeighbors.has(a.key) ? 1e7 : 0) +
-        a.count * (a.kind === 'area' ? 1.5 : a.kind === 'project' || a.kind === 'organization' ? 1.25 : 1)
-      const pB =
-        (b.key === selectedKey ? 1e9 : 0) +
-        (b.key === hoveredKey ? 5e8 : 0) +
-        (pathNodeKeys.has(b.key) ? 2e8 : 0) +
-        (subgraph?.centerKey === b.key ? 1.5e8 : 0) +
-        (focusKey && focusNeighbors.has(b.key) ? 1e7 : 0) +
-        b.count * (b.kind === 'area' ? 1.5 : b.kind === 'project' || b.kind === 'organization' ? 1.25 : 1)
-      return pB - pA
-    })
-
-    for (const n of ranked) {
-      const isPinned =
-        n.key === selectedKey ||
-        n.key === hoveredKey ||
-        pathNodeKeys.has(n.key) ||
-        subgraph?.centerKey === n.key
-      const isFocusNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
-      const maxIdleLabels =
-        subgraph || zoom >= 1.5 ? 130 : zoom >= 1.15 ? 68 : visibleNodes.length <= 60 ? 54 : 40
-      if (!isPinned && !isFocusNeighbor && shown.size >= maxIdleLabels) continue
-
-      const baseSize = 10.5 + (n.r - 5) * 0.24
-      const fontSize = Math.max(9.5, Math.min(13.5, baseSize / Math.pow(zoom, 0.45)))
-      const text = n.name.length > 13 && !isPinned ? n.name.slice(0, 12) + '…' : n.name
-      const w = estimateTextWidth(text, fontSize)
-      const h = fontSize * 1.22
-      const box = {
-        x1: n.x - w / 2 - padX,
-        y1: n.y + n.r + 3,
-        x2: n.x + w / 2 + padX,
-        y2: n.y + n.r + 3 + h + padY,
-      }
-
-      if (!isPinned) {
-        let collides = false
-        for (const p of placed) {
-          if (box.x1 < p.x2 && box.x2 > p.x1 && box.y1 < p.y2 && box.y2 > p.y1) {
-            collides = true
-            break
-          }
-        }
-        if (!collides) {
-          for (const other of visibleNodes) {
-            if (other.key === n.key) continue
-            const ox1 = other.x - other.r - 3
-            const ox2 = other.x + other.r + 3
-            const oy1 = other.y - other.r - 3
-            const oy2 = other.y + other.r + 3
-            if (box.x1 < ox2 && box.x2 > ox1 && box.y1 < oy2 && box.y2 > oy1) {
-              collides = true
-              break
-            }
-          }
-        }
-        if (collides) continue
-      }
-
-      placed.push(box)
-      shown.set(n.key, { text, fontSize })
-    }
-    return shown
-  }, [visibleNodes, selectedKey, hoveredKey, focusKey, focusNeighbors, pathNodeKeys, subgraph, zoom])
+  }, [visibleNodes, size, visibleLabelMap])
 
   const hoveredNode = hoveredKey ? nodeByKey.get(hoveredKey) ?? null : null
 
   const searchHits = useMemo(() => {
     const q = search.trim().toLowerCase()
     if (!q) return []
-    return positioned.filter((n) => n.name.toLowerCase().includes(q)).slice(0, 8)
+    return positioned.filter((n) => n.name.toLowerCase().includes(q))
+      .sort((a, b) => Number(b.name.toLowerCase() === q) - Number(a.name.toLowerCase() === q))
+      .slice(0, 8)
   }, [search, positioned])
 
   return {
@@ -274,9 +217,12 @@ export function useGraphLayout({
     visibleNodes,
     visibleEdges,
     pathNodeKeys,
-    pathEdgePairs,
+    pathEdgeKeys,
     focusKey,
     focusNeighbors,
+    secondNeighbors,
+    showSecond,
+    secondEdges,
     communityBadges,
     visibleLabelMap,
     hoveredNode,

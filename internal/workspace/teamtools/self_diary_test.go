@@ -47,6 +47,7 @@ func TestSelfReadDiaryUsesSelfAliasesAndNeverPollutesOwnerMaps(t *testing.T) {
 		entries: []selfmemory.SelfMemory{
 			{
 				ID:            memory.NewID(),
+				Version:       4,
 				Kind:          selfmemory.FeedbackTaste,
 				Text:          "主人更喜欢结论放第一句，不要写客套开场",
 				DraftExcerpt:  "您好，以下是我们的建议方案……",
@@ -88,6 +89,15 @@ func TestSelfReadDiaryUsesSelfAliasesAndNeverPollutesOwnerMaps(t *testing.T) {
 	})
 	if tr.Error != "" || tr.Count != 1 {
 		t.Fatalf("unexpected trace: %+v raw=%s", tr, raw)
+	}
+	expected := memory.Ref{ID: store.entries[0].ID, Version: 4, Kind: memory.ClaimKind}
+	if tr.MemoryRefs != nil || !slices.Equal(tr.DiaryRefs, []memory.Ref{expected}) {
+		t.Fatal("expected a separate versioned diary receipt")
+	}
+	wire, err := json.Marshal(tr)
+	public := string(wire) + raw + sess.FindingsContext()
+	if err != nil || strings.Contains(public, string(expected.ID)) || strings.Contains(public, "diaryRefs") {
+		t.Fatal("private diary receipt escaped tool trace", err)
 	}
 	if len(sent) != 0 || len(sources) != 0 {
 		t.Fatalf("self_read_diary must never pollute owner M*/S* maps: sent=%v sources=%v", sent, sources)

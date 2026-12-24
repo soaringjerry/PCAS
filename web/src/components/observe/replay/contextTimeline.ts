@@ -1,0 +1,129 @@
+import type { ContextEvent } from './contextEvents'
+import { contextActions, contextReasons } from './contextEvents'
+import type { ReplayFrame } from './replayFrame'
+import type { ObserveReplayBundle as Bundle, ReplayMemoryDetail, ReplayNode, ReplayStageKey } from './types'
+
+export type ContextStep = ContextEvent & { atMs: number }
+export const rejected = (e?: ContextEvent) =>
+  (e?.action === 'evict' && !e.retained) || (e?.action === 'block' && !e.retained && e.reason !== 'parent_denied')
+export const lastAdmission = (n: ReplayNode) =>
+  n.context?.findLast((e) => !e.toolIndex && (e.round ?? 1) <= 1 && !e.retained && e.reason !== 'parent_denied')
+export const reasonLabel = (e: ContextEvent) => (e.reason ? contextReasons[e.reason] : contextActions[e.action])
+export const currentContext = (n: ReplayNode, f: ReplayFrame) => n.context?.findLast((e) => e.atMs <= f.cursorMs)
+export const contextPath = (n: ReplayNode, f: ReplayFrame) => n.context?.filter((e) => e.atMs <= f.cursorMs) ?? []
+
+export const keptAfterReview = (n: ReplayNode) =>
+  n.context?.some((e) => e.actor === 'jev_sieve' && e.action === 'evict' && e.retained)
+
+// A target layer describes where an admitted candidate would go. It never
+// vouches for delivery. Keep the reader's own segment and inclusion evidence.
+export function contextInventory(b: Bundle) {
+  const inventory = b.memoryDetails ?? []
+  if (!b.contextEvents?.length) return inventory
+  const first = new Map<string, ContextEvent>()
+  for (const e of b.contextEvents) {
+    if (e.action === 'admit' && !first.has(e.memoryId)) first.set(e.memoryId, e)
+  }
+  return inventory.map((d): ReplayMemoryDetail => {
+    const event = first.get(d.id)
+    if (!event || d.status !== 'visible' || d.source === 'tool' || d.via || event.toolIndex) return d
+    if (event.source === 'vector_seed' && !event.parentId) return { ...d, via: 'vector' }
+    if (event.source === 'graph_hop' && event.parentId && (first.get(event.parentId)?.seq ?? -1) < event.seq)
+      return { ...d, via: 'hop', parentId: event.parentId }
+    return d
+  })
+}
+
+// Event sequence is measured. The playback offsets inside each stage are
+// illustrative and must never reveal a later review or a future tool read.
+export function applyContextTimeline(b: Bundle) {
+  if (!b.contextEvents?.length) return b
+  const memories = new Map(b.nodes.filter((n) => n.memoryId).map((n) => [n.memoryId!, n]))
+  const stages = new Map(b.stages.map((s) => [s.key, s]))
+  const decisions = new Map(b.jevDecisions.map((d) => [d.refNodeId ?? d.nodeId, d.nodeId]))
+  const reviews = new Map(b.events.filter((e) => e.type === 'sieve' && e.nodeId).map((e) => [e.nodeId!, e.atMs]))
+  const blocks = b.contextEvents.filter(
+    (e) => e.action === 'block' && e.drawer === 'vault' && e.reason === 'vault_blocked',
+  )
+  const guard = stages.get('guard')
+  let lock = b.nodes.find((n) => n.drawer === 'vault' && n.stage === 'guard')
+  if (blocks.length && guard && guard.status !== 'skipped') {
+    if (!lock && !b.nodes.some((n) => n.id === 'guard-vault')) {
+      lock = {
+        id: 'guard-vault',
+        label: '保险箱拦截',
+        drawer: 'vault',
+        lane: 'main',
+        kind: 'memory',
+        stage: 'guard',
+        atMs: guard.startMs,
+        logicalOrder: true,
+      }
+      b.nodes.push(lock)
+    }
+    if (lock)
+      lock.attrs = { ...lock.attrs, recordedCount: Math.max(blocks.length, Number(lock.attrs?.recordedCount) || 0) }
+  }
+  for (const e of b.contextEvents) {
+    let n = e.drawer === 'vault' ? (blocks.includes(e) ? lock : undefined) : memories.get(e.memoryId)
+    if (e.source === 'self_leaf' || e.drawer === 'system_self') {
+      const reads = b.nodes.filter(
+        (node) => node.lane === 'self' && node.attrs?.fromTool === 1 && node.attrs.round === e.round,
+      )
+      n =
+        reads.find((node) => e.toolIndex && node.attrs?.toolIndex === e.toolIndex) ??
+        (reads.length === 1 ? reads[0] : undefined)
+    }
+    if (!n) continue
+    const round = e.round ? b.nodes.find((x) => x.kind === 'round' && x.attrs?.round === e.round) : undefined
+    const tool =
+      round && e.toolIndex
+        ? b.nodes.find(
+            (x) =>
+              x.kind === 'tool' &&
+              x.attrs?.round === e.round &&
+              (x.attrs?.toolIndex === e.toolIndex || x.id === 'tool-' + e.round + '-' + e.toolIndex),
+          )
+        : undefined
+    const time = reviews.get(decisions.get(n.id) ?? n.id)
+    let key: ReplayStageKey = 'expand'
+    if (
+      n.lane === 'self' ||
+      n.memorySource === 'tool' ||
+      (e.round && e.round > 1) ||
+      e.toolIndex ||
+      e.source === 'agent_probe'
+    )
+      key = 'rounds'
+    else if (e.action === 'block' || e.actor === 'privacy_guard') key = 'guard'
+    else if (
+      e.action === 'upgrade' ||
+      e.actor === 'jev_sieve' ||
+      e.actor === 'reader' ||
+      e.source === 'jev_open' ||
+      (e.action === 'evict' && e.actor !== 'budget_trim')
+    )
+      key = 'sieve'
+    else if (e.actor === 'budget_trim') key = 'assemble'
+    const stage = stages.get(key)
+    if (!stage || stage.status === 'skipped') continue
+    let atMs = Math.max(n.atMs, stage.startMs, n.context?.at(-1)?.atMs ?? 0)
+    if (key === 'sieve') atMs = Math.max(atMs, time ?? stage.endMs - 1)
+    if (key === 'rounds') {
+      if (n.lane !== 'self' && ((e.round && !round) || (e.toolIndex && !tool))) continue
+      if (n.lane !== 'self') atMs = Math.max(atMs, tool?.atMs ?? round?.atMs ?? 0)
+    }
+    if (n.context === undefined) n.context = []
+    n.context.push({ ...e, atMs })
+    b.events.push({
+      type: 'context',
+      nodeId: n.id,
+      atMs,
+      stage: key,
+      logicalOrder: true,
+      label: contextActions[e.action],
+    })
+  }
+  b.events.sort((a, c) => a.atMs - c.atMs)
+  return b
+}

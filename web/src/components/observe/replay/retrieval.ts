@@ -1,0 +1,87 @@
+import { masked } from './contextEvents'
+import { delivered, inputComplete } from './delivery'
+import { reviewPath } from './review'
+import type { ReplayFrame } from './replayFrame'
+import type { ObserveReplayBundle, ReplayEdge } from './types'
+import { isMemory } from './memoryMap'
+
+export type RetrievalRoute = 'vector' | 'hop' | 'reference'
+type Retrieval = { edge: ReplayEdge; route: RetrievalRoute }
+const cache = new WeakMap<ObserveReplayBundle, Map<string, Retrieval>>()
+
+// A historical reference linked directly to the request has also been called
+// a "hop". Only a recorded discovery between two memory nodes is a graph hop.
+export function retrievals(b: ObserveReplayBundle) {
+  const hit = cache.get(b)
+  if (hit) return hit
+  const nodes = new Map(b.nodes.map((n) => [n.id, n]))
+  const links = new Map<string, Retrieval>()
+  const ambiguous = new Set<string>()
+  for (const edge of b.edges) {
+    if (edge.basis !== 'recorded' || edge.blocked || edge.from === edge.to) continue
+    const parent = nodes.get(edge.from),
+      child = nodes.get(edge.to)
+    if (!parent || !child || !isMemory(child) || parent.lane === 'self' || masked(parent)) continue
+    const route =
+      parent.stage === 'origin'
+        ? edge.via === 'vector'
+          ? 'vector'
+          : 'reference'
+        : isMemory(parent) && edge.via === 'hop'
+          ? 'hop'
+          : null
+    if (!route) continue
+    if (links.has(child.id)) ambiguous.add(child.id)
+    links.set(child.id, { edge, route })
+  }
+  for (const id of ambiguous) links.delete(id)
+  cache.set(b, links)
+  return links
+}
+export const routeLabel = { vector: '向量唤醒', hop: '结构联想', reference: '调用引用' }
+export const lensInfo = {
+  vector: { name: routeLabel.vector, description: '蓝线从问题出发，找到语义相近的记录。' },
+  hop: { name: routeLabel.hop, description: '绿线从已找到的记录出发，沿关系继续查找。' },
+  jev: {
+    name: 'JEV 筛选',
+    description: '对勾表示保留，书本表示请求原文，短横表示筛除。实际送入以指向主脑的箭头为准。',
+  },
+  input: { name: '送入主脑', description: '带外圈的点和指向主脑的实心箭头标出已核实的首轮输入。' },
+  agent: { name: 'Agent 查证', description: '橙圈标记来源，虚线标记联想。指向主脑的橙色箭头表示工具结果已回流。' },
+}
+
+// A discovery path identifies how a point was found. Count only the actual
+// destinations of its visible edges, never their descendants.
+export function routeStory(b: ObserveReplayBundle, f: ReplayFrame, route: 'vector' | 'hop') {
+  const paths = retrievals(b)
+  const hits = b.nodes.filter((n) => {
+    const path = paths.get(n.id)
+    return (
+      path?.route === route &&
+      f.visibleEdges.has(path.edge.id) &&
+      f.visibleNodes.has(n.id) &&
+      f.visibleNodes.has(path.edge.from)
+    )
+  })
+  const heading = (route === 'vector' ? '向量唤醒 · 语义匹配' : '结构联想 · 沿关系找到') + ' ' + hits.length + ' 条'
+  if (!inputComplete(b, f)) return { heading, text: lensInfo[route].description + '送入情况在首轮组装后确认。' }
+  const judged = new Map(b.jevDecisions.map((d) => [d.refNodeId ?? d.nodeId, d.nodeId]))
+  let planned = 0,
+    dropped = 0,
+    sent = 0
+  for (const n of hits) {
+    if (delivered(b, f, n)) sent++
+    else if (f.jev.get(judged.get(n.id) ?? n.id) === 'dropped') dropped++
+    else if (reviewPath(n, f) === 'plan') planned++
+  }
+  const unknown = hits.length - planned - dropped - sent
+  const text = [
+    planned && planned + ' 个定位实体',
+    dropped && dropped + ' 条被筛除',
+    unknown && unknown + ' 条送入未确认',
+    '确认送入主脑 ' + sent + ' 条',
+  ]
+    .filter(Boolean)
+    .join(' · ')
+  return { heading, text }
+}

@@ -2,14 +2,40 @@ package modelcall
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/prompts"
 )
+
+func TestPrivacyFilterEvidenceIsInternalAndBoundToTheCaptureTime(t *testing.T) {
+	ctx := WithPrivacyTracking(t.Context())
+	record := memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind, Version: 2}
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			CountFilteredRef(ctx, record)
+			_ = privacyEvents(ctx, "concurrent")
+		})
+	}
+	wg.Wait()
+	CountFilteredRef(ctx, memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind})
+	event := privacyEvents(ctx, "answer")[0]
+	CountFilteredRef(ctx, memory.Ref{ID: memory.NewID(), Kind: memory.SourceKind, Version: 1})
+	if event.Count != 13 || len(event.FilteredRefs) != 1 || event.FilteredRefs[0] != record ||
+		len(privacyEvents(ctx, "next")[0].FilteredRefs) != 2 {
+		t.Fatal(event)
+	}
+	raw, err := json.Marshal(event)
+	if err != nil || strings.Contains(string(raw), string(record.ID)) || strings.Contains(string(raw), "Refs") {
+		t.Fatal("filter evidence entered public event metadata", err)
+	}
+}
 
 type vaultGuard struct{ blocks []PrivacyBlockEvent }
 

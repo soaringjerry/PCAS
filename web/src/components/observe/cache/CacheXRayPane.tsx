@@ -1,22 +1,22 @@
 import { useRef, useState } from 'react'
-import { RotateCw, ScanLine } from 'lucide-react'
+import { ChevronDown, RotateCw, ScanLine } from 'lucide-react'
 import { useModelCallCacheXRay } from '../../../store/observe'
-import { Button, Spinner, Tag } from '../../ui'
+import { Button, Spinner } from '../../ui'
 import { BaselinePicker } from './BaselinePicker'
 import { CacheVerdictBanner } from './CacheVerdictBanner'
 import { CacheWaterfall } from './CacheWaterfall'
 import { DivergenceDiff } from './DivergenceDiff'
 import { PromptSegmentRuler } from './PromptSegmentRuler'
+import { shortBand, spectrum } from './spectrum'
+import { formatByteCount } from './types'
 
-/** Linear 4.0 Single-Card Prompt Cache X-Ray Instrument.
- *  When embedded in TraceWorkbench `组装`, collapses the diff drawer by default (~120px tall)
- *  so `Prompt 组装分层 (L1–L4)` stays immediately visible above the fold. */
-export function CacheXRayPane({ callId, embedded = false }: { callId: string | null; embedded?: boolean }) {
+export function CacheXRayPane({ callId, embedded = false, showDiffInitially = false }: { callId: string | null; embedded?: boolean; showDiffInitially?: boolean }) {
   const [choice, setChoice] = useState<{ callId: string | null; compareTo: string | null }>({
     callId,
     compareTo: null,
   })
-  const [diffOpen, setDiffOpen] = useState(!embedded)
+  const [roundsOpen, setRoundsOpen] = useState(!embedded)
+  const [diffOpen, setDiffOpen] = useState(!embedded || showDiffInitially)
   const compareTo = choice.callId === callId ? choice.compareTo : null
   const xray = useModelCallCacheXRay(callId, compareTo)
   const diffRef = useRef<HTMLElement>(null)
@@ -43,7 +43,10 @@ export function CacheXRayPane({ callId, embedded = false }: { callId: string | n
     report &&
     report.segments.current.length === 0 &&
     (report.status === 'payload_unavailable' || (!report.rounds.length && !report.verdict.text && !report.divergence))
-  if (xray.notFound || (embedded && emptyReport)) {
+  const resetBaseline = compareTo && (
+    <button type="button" className="cx-auto-reset" onClick={() => setChoice({ callId, compareTo: null })}>切回自动</button>
+  )
+  if (xray.notFound || (embedded && emptyReport && !compareTo && !report?.candidates.length)) {
     return (
       <div className={statusClass} role="status">
         <ScanLine size={14} aria-hidden="true" />
@@ -52,6 +55,7 @@ export function CacheXRayPane({ callId, embedded = false }: { callId: string | n
             ? '这次调用未发送或未保存 Prompt，无缓存 X 光数据'
             : '这次调用暂时没有缓存 X 光数据'}
         </span>
+        {resetBaseline}
       </div>
     )
   }
@@ -62,29 +66,37 @@ export function CacheXRayPane({ callId, embedded = false }: { callId: string | n
         <Button size="sm" icon={<RotateCw size={13} />} onClick={xray.reload}>
           重试
         </Button>
+        {resetBaseline}
       </div>
     )
   }
 
-  const fracture = report.divergence?.byteOffset ?? null
+  const { band, end, status, text, fracture, comparable } = spectrum(report)
+  const canToggleRounds = embedded && report.rounds.length > 1
+  const showRounds = (!embedded || canToggleRounds) && roundsOpen && report.rounds.length > 0
   const openAndFocusDiff = () => {
-    if (!report.divergence) return
+    if (!text) return
     setDiffOpen(true)
     window.requestAnimationFrame(() => {
       const el = diffRef.current
       if (!el) return
-      el.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      el.scrollIntoView({ block: 'nearest' })
       el.focus({ preventScroll: true })
     })
   }
 
   return (
     <div className={embedded ? 'cx-pane cx-embedded' : 'obs-wb-pane cx-pane'}>
-      <div className="cx-card">
+      <div className="cx-instrument">
         <CacheVerdictBanner
           key={report.baseline?.callId}
           verdict={report.verdict}
-          causes={report.causes}
+          causes={comparable ? report.causes : report.causes.filter(c => c.code !== 'unknown')}
+          roundsSlot={canToggleRounds && (
+            <button type="button" className="cx-round-toggle" aria-expanded={roundsOpen} onClick={() => setRoundsOpen(v => !v)}>
+              {report.rounds.length} 轮用量 <ChevronDown size={13} aria-hidden="true" />
+            </button>
+          )}
           rightSlot={
             <BaselinePicker
               baselineMode={report.baselineMode}
@@ -96,30 +108,29 @@ export function CacheXRayPane({ callId, embedded = false }: { callId: string | n
           }
         />
 
-        <PromptSegmentRuler
-          current={report.segments.current}
-          baseline={report.segments.baseline}
-          commonPrefixBytes={report.commonPrefixBytes}
-          fractureByte={report.baseline ? fracture : null}
-          divergence={report.divergence}
-          diffOpen={diffOpen}
-          onToggleDiff={() => setDiffOpen((v) => !v)}
-          onFracture={openAndFocusDiff}
-        >
-          {report.status === 'no_baseline' || !report.baseline ? (
-            <span className="obs-meta-text cx-note" role="status">首次调用（无上一轮对比基线）</span>
-          ) : (
-            <span className="cx-flags">
-              {report.toolsEqual === false && <Tag tone="danger">工具定义变化</Tag>}
-              {report.instructionsEqual === false && <Tag tone="danger">系统指令变化</Tag>}
+        <PromptSegmentRuler report={report} onFracture={openAndFocusDiff} />
+        <div className="cx-strip">
+          {text && fracture !== null ? (
+            <>
+              <button className="cx-diff-toggle" type="button" aria-expanded={diffOpen} onClick={() => setDiffOpen(v => !v)}>
+                <strong>{band && `${shortBand(band.bp)} · `}{formatByteCount(fracture)}</strong>
+                <span>第 {text.line} 行 {text.column} 列</span>
+                <span>{diffOpen ? '收起差异' : '查看差异'}</span>
+                <ChevronDown size={13} aria-hidden="true" />
+              </button>
+              {text.segmentLabel && <span>{text.segmentLabel} · 段内第 {text.sectionLine} 行</span>}
+            </>
+          ) : (comparable || !report.verdict.text) && <span role="status">{status}</span>}
+          {end > 0 && (
+            <span className="cx-length">
+              {comparable && <>共同前缀 <b>{formatByteCount(report.commonPrefixBytes)}</b> / </>}
+              {formatByteCount(end)}
             </span>
           )}
-        </PromptSegmentRuler>
-
-        {report.divergence && diffOpen && <DivergenceDiff ref={diffRef} divergence={report.divergence} />}
+        </div>
+        {text && diffOpen && <DivergenceDiff ref={diffRef} divergence={text} fracture={fracture} />}
+        {showRounds && <CacheWaterfall rounds={report.rounds} />}
       </div>
-
-      {!embedded && report.rounds.length > 0 && <CacheWaterfall rounds={report.rounds} />}
     </div>
   )
 }

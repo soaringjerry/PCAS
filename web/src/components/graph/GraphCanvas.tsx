@@ -1,3 +1,4 @@
+import { overlaps, type MapSize } from './graphFocus'
 import { memo, type PointerEvent, type RefObject } from 'react'
 import {
   ArrowLeft,
@@ -6,18 +7,17 @@ import {
   Maximize2,
   Minimize2,
   Minus,
+  Moon,
   Plus,
   RotateCcw,
   Sparkles,
+  Sun,
 } from 'lucide-react'
 import { Spinner } from '../ui'
 import { GraphEdgeSheet } from '../GraphEdgeSheet'
 import {
   KIND_META,
-  VB_H,
-  VB_W,
   curvedEdgeGeometry,
-  edgePairKey,
   edgeUniqueKey,
   estimateTextWidth,
   hashSeed,
@@ -42,10 +42,10 @@ const CommunityBadgeLayer = memo(function CommunityBadgeLayer({
   return (
     <>
       {badges.map((cb) => (
-        <g key={`comm-${cb.id}`} transform={`translate(${cb.x}, ${cb.y})`} opacity={focusKey ? 0.25 : 0.72}>
+        <g key={`comm-${cb.id}`} transform={`translate(${cb.x}, ${cb.y})`} opacity={focusKey ? 0 : 1}>
           <text
             textAnchor="middle"
-            fontSize={10.5}
+            fontSize={11.5}
             fontWeight={600}
             fill={cb.color}
             className="gkg-comm-label"
@@ -63,10 +63,12 @@ const EdgeLayer = memo(function EdgeLayer({
   nodeByKey,
   activeMaxWeight,
   showAllEdges,
-  subgraphActive,
+  visibleLabelMap,
+  secondEdges,
+  showSecond,
   focusKey,
   pathResultFound,
-  pathEdgePairs,
+  pathEdgeKeys,
   selectedEdgeKey,
   zoom,
   onSelectEdge,
@@ -75,14 +77,23 @@ const EdgeLayer = memo(function EdgeLayer({
   nodeByKey: Map<string, PositionedNode>
   activeMaxWeight: number
   showAllEdges: boolean
-  subgraphActive: boolean
+  visibleLabelMap: Map<string, LabelSpec>
+  secondEdges: Set<string>
+  showSecond: boolean
   focusKey: string
   pathResultFound: boolean
-  pathEdgePairs: Set<string>
+  pathEdgeKeys: Set<string>
   selectedEdgeKey: string
   zoom: number
   onSelectEdge: (edge: KnowledgeGraphEdge | null) => void
 }) {
+  const occupied = Array.from(nodeByKey.values()).flatMap(n => {
+    const boxes = [{ x: n.x, y: n.y, w: n.r * 2 + 6, h: n.r * 2 + 6 }]
+    const label = visibleLabelMap.get(n.key)
+    if (label) boxes.push({ x: n.x + label.x, y: n.y + label.y, w: estimateTextWidth(label.text, label.fontSize) + 6, h: label.fontSize * 1.4 })
+    return boxes
+  })
+  const labels: React.ReactNode[] = []
   return (
     <>
       {visibleEdges.map((edge) => {
@@ -90,10 +101,11 @@ const EdgeLayer = memo(function EdgeLayer({
         const b = nodeByKey.get(edge.target)
         if (!a || !b) return null
         const uniq = edgeUniqueKey(edge)
-        const isPathEdge = pathEdgePairs.has(edgePairKey(edge.source, edge.target))
+        const isPathEdge = pathEdgeKeys.has(uniq)
         const isEdgeSelected = selectedEdgeKey !== '' && selectedEdgeKey === uniq
-        const isLit = isPathEdge || isEdgeSelected || (focusKey !== '' && (edge.source === focusKey || edge.target === focusKey))
-        const isDim = (pathResultFound && !isPathEdge) || (!pathResultFound && focusKey !== '' && !isLit)
+        const isLit = isPathEdge || isEdgeSelected || (!pathResultFound && focusKey !== '' && (edge.source === focusKey || edge.target === focusKey))
+        const isOuter = showSecond && secondEdges.has(uniq)
+        const isDim = !isLit && !isOuter && (pathResultFound || Boolean(focusKey))
         const isHierarchy = edge.kind === 'hierarchy'
         const isRelation = edge.kind === 'relation'
         const isFact = isRelation && edge.epistemicTier === 'fact'
@@ -103,36 +115,13 @@ const EdgeLayer = memo(function EdgeLayer({
         const isConversation = edge.kind === 'conversation'
         const isDirectional = isRelation || isSelector || isHypothesis || isPathEdge
         const wRatio = Math.log1p(edge.weight) / Math.log1p(activeMaxWeight)
-        const baseWidth = isPathEdge
-          ? 2.8
-          : isFact
-            ? 2.05
-            : isRelation || isSelector
-              ? 1.85
-              : isHypothesis
-                ? 1.85
-                : isHierarchy
-                  ? 1.6
-                  : 0.75 + wRatio * 1.6
-        const strokeWidth = baseWidth / Math.sqrt(Math.max(0.65, zoom))
-        const opacity =
-          isPathEdge || isEdgeSelected
-            ? 0.96
-            : isLit
-              ? 0.88
-              : isHypothesis
-                ? 0.76
-                : isFact
-                  ? 0.78
-                  : isRelation || isSelector
-                    ? 0.66
-                    : isHierarchy
-                      ? 0.46
-                      : showAllEdges
-                        ? 0.12 + wRatio * 0.22
-                        : isConversation
-                          ? 0.16 + wRatio * 0.18
-                          : 0.2 + wRatio * 0.24
+        const baseWidth = isPathEdge ? 2.3 : isLit ? 1.8 : isDirectional ? 1.4 : .7 + wRatio * 1
+        const strokeWidth = baseWidth / Math.sqrt(Math.max(.65, zoom))
+        const opacity = isLit ? .9
+          : isDirectional ? .65
+          : isHierarchy ? .52
+          : showAllEdges ? .14 + wRatio * .21
+          : .22 + wRatio * .25
 
         const geom = curvedEdgeGeometry(
           a.x,
@@ -143,46 +132,66 @@ const EdgeLayer = memo(function EdgeLayer({
           hashSeed(uniq),
           isDirectional,
         )
-        const markerEnd = isPathEdge
-          ? 'url(#gkg-arrow-path)'
-          : isHypothesis
-            ? 'url(#gkg-arrow-hyp)'
-            : isSelector
-              ? 'url(#gkg-arrow-sel)'
-              : isFact
-                ? 'url(#gkg-arrow-fact)'
-                : isRelation
-                  ? 'url(#gkg-arrow-rel)'
-                  : undefined
+        const marker = isPathEdge ? 'path' : isHypothesis ? 'hypothesis' : isLit ? 'accent' : isFact || isSelector ? 'fact' : 'relation'
+        const markerEnd = isDirectional ? 'url(#gkg-arrow-' + marker + ')' : undefined
 
-        const showVerbPill =
-          Boolean(edge.label) &&
-          (isPathEdge || isEdgeSelected || isLit || subgraphActive || isHypothesis)
+        const labelSize = 11.5 / zoom ** .84
+        const label = (edge.label ?? '').slice(0, 24)
+        const box = { x: geom.lx, y: geom.ly, w: estimateTextWidth(label, labelSize) + 12 / zoom, h: labelSize * 1.75 }
+        const showVerbPill = label && (isEdgeSelected || (isLit && labels.length < 6 && !occupied.some(other => overlaps(box, other))))
+        if (showVerbPill) {
+          occupied.push(box)
+          labels.push(
+              <g key={uniq}
+                transform={`translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})`}
+                className="gkg-edge-pill-g"
+                role="button" tabIndex={0}
+                aria-label={a.name + ' · ' + edge.label + ' · ' + b.name}
+                onKeyDown={e => {
+                  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelectEdge(edge) }
+                }}
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  onSelectEdge(edge)
+                }}
+              >
+                <rect
+                  x={-box.w / 2}
+                  y={-box.h / 2}
+                  width={box.w}
+                  height={box.h}
+                  rx={4 / zoom}
+                  className={`gkg-edge-pill-bg${isHypothesis ? ' hypothesis' : isFact ? ' fact' : isSelector ? ' selector' : isPathEdge ? ' path' : ''}`}
+                />
+                <text
+                  textAnchor="middle"
+                  dominantBaseline="central"
+                  fontSize={labelSize}
+                  fontWeight={600}
+                  className={`gkg-edge-pill-txt${isHypothesis ? ' hypothesis' : ''}`}
+                >
+                  {label}
+                </text>
+              </g>
+          )
+        }
 
         return (
           <g key={uniq}>
             <path
               d={geom.d}
               fill="none"
-              className={`gkg-edge${isHierarchy ? ' hierarchy' : ''}${isRelation ? ' relation' : ''}${isFact ? ' fact' : ''}${isInferred ? ' inferred' : ''}${isSelector ? ' selector' : ''}${isHypothesis ? ' hypothesis' : ''}${isConversation ? ' conversation' : ''}${isPathEdge ? ' path-lit' : ''}${isLit ? ' lit' : isDim ? ' dim' : ''}`}
+              className={`gkg-edge${isHierarchy ? ' hierarchy' : ''}${isRelation ? ' relation' : ''}${isFact ? ' fact' : ''}${isInferred ? ' inferred' : ''}${isSelector ? ' selector' : ''}${isHypothesis ? ' hypothesis' : ''}${isConversation ? ' conversation' : ''}${isPathEdge ? ' path-lit' : ''}${isLit ? ' lit' : isOuter ? ' secondary' : isDim ? ' dim' : ''}`}
               strokeWidth={strokeWidth}
               strokeDasharray={isHypothesis ? '6 4' : isConversation ? '3 4' : undefined}
               markerEnd={markerEnd}
               opacity={opacity}
             />
-            {(isLit || isPathEdge) && (
-              <path
-                d={geom.d}
-                fill="none"
-                className={`gkg-edge-current${isPathEdge ? ' path' : isHypothesis ? ' hypothesis' : ''}`}
-                strokeWidth={Math.max(1.6, strokeWidth * 0.92)}
-              />
-            )}
             <path
               d={geom.d}
               fill="none"
               stroke="transparent"
-              strokeWidth={Math.max(10, 12 / Math.sqrt(Math.max(0.6, zoom)))}
+              strokeWidth={Math.max(8, 10 / Math.sqrt(Math.max(0.6, zoom)))}
               className="gkg-edge-hit"
               onClick={(ev) => {
                 ev.stopPropagation()
@@ -191,37 +200,10 @@ const EdgeLayer = memo(function EdgeLayer({
             >
               <title>{`${a.name} — ${edge.label || edge.relationType || '关联'} → ${b.name}`}</title>
             </path>
-            {showVerbPill && edge.label && (
-              <g
-                transform={`translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})`}
-                className="gkg-edge-pill-g"
-                onClick={(ev) => {
-                  ev.stopPropagation()
-                  onSelectEdge(edge)
-                }}
-              >
-                <rect
-                  x={-(estimateTextWidth(edge.label, 9.5) + 12) / 2}
-                  y={-9}
-                  width={estimateTextWidth(edge.label, 9.5) + 12}
-                  height={18}
-                  rx={9}
-                  className={`gkg-edge-pill-bg${isHypothesis ? ' hypothesis' : isFact ? ' fact' : isSelector ? ' selector' : isPathEdge ? ' path' : ''}`}
-                />
-                <text
-                  textAnchor="middle"
-                  dominantBaseline="central"
-                  fontSize={9.5}
-                  fontWeight={600}
-                  className={`gkg-edge-pill-txt${isHypothesis ? ' hypothesis' : ''}`}
-                >
-                  {edge.label}
-                </text>
-              </g>
-            )}
           </g>
         )
       })}
+      {labels}
     </>
   )
 })
@@ -232,6 +214,9 @@ const NodeLayer = memo(function NodeLayer({
   hoveredKey,
   focusKey,
   focusNeighbors,
+  showSecond,
+  secondNeighbors,
+  onFlyToNode,
   pathResultFound,
   pathNodeKeys,
   collapseChildren,
@@ -244,6 +229,9 @@ const NodeLayer = memo(function NodeLayer({
   hoveredKey: string
   focusKey: string
   focusNeighbors: Set<string>
+  showSecond: boolean
+  secondNeighbors: Set<string>
+  onFlyToNode: (key: string) => void
   pathResultFound: boolean
   pathNodeKeys: Set<string>
   collapseChildren: boolean
@@ -259,19 +247,31 @@ const NodeLayer = memo(function NodeLayer({
         const isHovered = n.key === hoveredKey
         const isPathNode = pathNodeKeys.has(n.key)
         const isNeighbor = focusKey !== '' && focusNeighbors.has(n.key)
-        const isDim =
-          (pathResultFound && !isPathNode) || (!pathResultFound && focusKey !== '' && !isNeighbor)
+        const outer = showSecond && secondNeighbors.has(n.key)
+        const isDim = !isHovered && !isSelected && ((pathResultFound && !isPathNode) || (!pathResultFound && focusKey !== '' && !isNeighbor && !outer))
+        const color = isPathNode ? 'var(--map-path)' : meta.color
         const labelSpec = visibleLabelMap.get(n.key)
         return (
           <g
             key={n.key}
-            className={`gkg-node${isSelected ? ' selected' : ''}${isDim ? ' dim' : ''}`}
+            className={`gkg-node${isSelected ? ' selected' : ''}${isDim ? ' dim' : outer ? ' secondary' : ''}`}
+            data-hop={n.key === focusKey ? 0 : isNeighbor ? 1 : outer ? 2 : undefined}
+            tabIndex={0}
+            role="button"
+            aria-pressed={isSelected}
+            aria-label={n.name + ' · ' + meta.label + ' · ' + n.count + ' 条记忆'}
+            onFocus={() => onHoverKey(n.key)}
+            onBlur={() => onHoverKey('')}
+            onKeyDown={e => {
+              if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onFlyToNode(n.key) }
+            }}
             transform={`translate(${n.x}, ${n.y})`}
             onPointerDown={(e) => onNodePointerDown(e, n)}
-            onMouseEnter={() => onHoverKey(n.key)}
+            onMouseEnter={e => { if (!e.buttons) onHoverKey(n.key) }}
             onMouseLeave={() => onHoverKey('')}
           >
             <title>{`${n.name}（${meta.label}${n.parentName ? ' · 属于 ' + n.parentName : ''} · ${n.count} 条记忆 · ${n.degree} 条关联）`}</title>
+            <circle r={Math.max(12, n.r + 3)} fill="transparent" />
             {n.hasAlert && (
               <circle
                 r={n.r + 5.2}
@@ -282,27 +282,10 @@ const NodeLayer = memo(function NodeLayer({
                 opacity={0.9}
               />
             )}
-            {(isSelected || isPathNode) && (
-              <circle
-                r={n.r + 9.5}
-                className={`gkg-node-orbit${isPathNode ? ' path' : ''}`}
-                stroke={isPathNode ? '#f59e0b' : meta.color}
-              />
+            {(isSelected || isHovered || isPathNode) && (
+              <circle r={n.r + (n.hasAlert ? 9 : 3)} fill="none" stroke={color} strokeWidth={1.5} />
             )}
-            {(isSelected || isHovered || isPathNode || n.r >= 10.5) && (
-              <circle
-                r={n.r + (isSelected || isPathNode ? 7 : isHovered ? 5.5 : 4.2)}
-                fill={isPathNode ? '#f59e0b' : meta.color}
-                opacity={isSelected || isPathNode ? 0.24 : isHovered ? 0.18 : 0.11}
-              />
-            )}
-            <circle
-              className="gkg-node-circle"
-              r={n.r}
-              fill={meta.color}
-              stroke={isSelected || isPathNode ? '#ffffff' : 'var(--elevated)'}
-              strokeWidth={isSelected || isPathNode ? 2.4 : 1.5}
-            />
+            <circle className="gkg-node-circle" r={n.r} fill={color} stroke="var(--map-surface)" strokeWidth={1.3} />
             {n.projectId && (
               <circle cx={n.r * 0.78} cy={-n.r * 0.78} r={2.7} fill="#22c55e" stroke="var(--elevated)" strokeWidth={1.1} />
             )}
@@ -317,7 +300,9 @@ const NodeLayer = memo(function NodeLayer({
             {labelSpec && (
               <text
                 className={`gkg-node-label${isSelected || isHovered || isPathNode ? ' emphasized' : ''}`}
-                y={n.r + labelSpec.fontSize + 3}
+                x={labelSpec.x}
+                y={labelSpec.y}
+                dominantBaseline="central"
                 textAnchor="middle"
                 fontSize={labelSpec.fontSize}
               >
@@ -332,7 +317,17 @@ const NodeLayer = memo(function NodeLayer({
 })
 
 interface GraphCanvasProps {
+  plotRef: RefObject<HTMLDivElement | null>
+  size: MapSize
+  secondNeighbors: Set<string>
+  secondEdges: Set<string>
+  showSecond: boolean
+  onToggleTwoHops: () => void
+  onClearSelection: () => void
+  onNudge: (x: number, y: number) => void
   svgRef: RefObject<SVGSVGElement | null>
+  darkStage: boolean
+  onToggleDarkStage: () => void
   data: KnowledgeGraphData | null
   subgraph: KnowledgeSubgraphData | null
   subgraphBusy: boolean
@@ -352,7 +347,7 @@ interface GraphCanvasProps {
   focusNeighbors: Set<string>
   pathResult: KnowledgePathData | null
   pathNodeKeys: Set<string>
-  pathEdgePairs: Set<string>
+  pathEdgeKeys: Set<string>
   selectedEdge: KnowledgeGraphEdge | null
   communityBadges: CommunityBadge[]
   visibleLabelMap: Map<string, LabelSpec>
@@ -383,7 +378,10 @@ interface GraphCanvasProps {
 }
 
 export function GraphCanvas({
+  plotRef, size, secondNeighbors, secondEdges, showSecond, onToggleTwoHops, onClearSelection, onNudge,
   svgRef,
+  darkStage,
+  onToggleDarkStage,
   data,
   subgraph,
   subgraphBusy,
@@ -403,7 +401,7 @@ export function GraphCanvas({
   focusNeighbors,
   pathResult,
   pathNodeKeys,
-  pathEdgePairs,
+  pathEdgeKeys,
   selectedEdge,
   communityBadges,
   visibleLabelMap,
@@ -437,6 +435,7 @@ export function GraphCanvas({
 
   return (
     <>
+      <div className="gkg-lens">
       {subgraph ? (
         <div className="gkg-subgraph-banner" role="status">
           <button type="button" className="gkg-pill active" onClick={onExitSubgraph}>
@@ -468,38 +467,25 @@ export function GraphCanvas({
         </div>
       ) : data ? (
         <div className="gkg-hud-stats">
-          <span>
-            <strong>{data.stats.totalMemories}</strong> 条结构化记忆
-          </span>
-          <span>
-            <strong>{visibleNodes.length}</strong> / {data.totalNodes} 节点
-          </span>
-          <span>
-            <strong>{visibleEdges.length}</strong> 条{showAllEdges ? '全部' : '主干'}连线
-          </span>
-          {((data.typedEdgeCount ?? 0) + (data.selectorEdgeCount ?? 0)) > 0 && (
-            <span>
-              实证关系 <strong>{(data.typedEdgeCount ?? 0) + (data.selectorEdgeCount ?? 0)}</strong>
-            </span>
+          {selectedKey && focusKey && !pathResultFound ? (
+            <>
+              <strong className="gkg-current-name">{nodeByKey.get(selectedKey)?.name}</strong>
+              <span>一跳 <strong>{Math.max(0, focusNeighbors.size - 1)}</strong></span>
+              <button type="button" aria-pressed={showSecond} className="gkg-toggle-outer"
+                title="切换当前图中的二度关联" onClick={onToggleTwoHops}>二跳 {secondNeighbors.size}</button>
+            </>
+          ) : (
+            <>
+              <span><strong>{visibleNodes.length}</strong> / {data.totalNodes} 节点</span>
+              <span><strong>{visibleEdges.length}</strong> 条{showAllEdges ? '连线' : '主干连线'}</span>
+              <span className="gkg-metric-extra"><strong>{data.stats.totalMemories}</strong> 条记忆</span>
+            </>
           )}
-          {(data.hypothesisEdgeCount ?? 0) > 0 && (
-            <span style={{ color: '#7c3aed' }}>
-              侦探暗线 <strong>{data.hypothesisEdgeCount}</strong>
-            </span>
-          )}
-          {(data.hierarchyEdgeCount ?? 0) > 0 && (
-            <span>
-              层级 <strong>{data.hierarchyEdgeCount}</strong>
-            </span>
-          )}
-          <span>
-            语义 <strong>{data.stats.semanticCount}</strong> · 情节 <strong>{data.stats.episodicCount}</strong>
-          </span>
         </div>
       ) : null}
 
       {subgraphError && (
-        <div className="gkg-hover-pill" style={{ borderColor: 'var(--red)', color: 'var(--red)' }}>
+        <div className="gkg-hover-pill" role="alert" style={{ borderColor: 'var(--red)', color: 'var(--red)' }}>
           {subgraphError}
         </div>
       )}
@@ -517,10 +503,11 @@ export function GraphCanvas({
         </div>
       )}
 
+      <div ref={plotRef} className="gkg-plot">
       {loading && !data ? (
         <div className="gkg-empty">
           <Spinner />
-          <span>正在从记忆核心实时编织全景知识图谱…</span>
+          <span>正在加载知识图谱…</span>
         </div>
       ) : error ? (
         <div className="gkg-empty">
@@ -536,7 +523,27 @@ export function GraphCanvas({
         <svg
           ref={svgRef}
           className="gkg-svg"
-          viewBox={`0 0 ${VB_W} ${VB_H}`}
+          viewBox={`0 0 ${size.width} ${size.height}`}
+          tabIndex={0}
+          onKeyDown={e => {
+            if (e.key === 'Escape' && (selectedEdge || selectedKey)) {
+              e.stopPropagation()
+              if (selectedEdge) onSelectEdge(null)
+              else onClearSelection()
+            }
+            if (e.ctrlKey || e.metaKey || e.altKey) return
+            switch (e.key) {
+              case 'ArrowLeft': onNudge(44, 0); break
+              case 'ArrowRight': onNudge(-44, 0); break
+              case 'ArrowUp': onNudge(0, 44); break
+              case 'ArrowDown': onNudge(0, -44); break
+              case '+': case '=': onZoomIn(); break
+              case '-': onZoomOut(); break
+              case '0': onResetCamera(); break
+              default: return
+            }
+            e.preventDefault()
+          }}
           preserveAspectRatio="xMidYMid meet"
           role="img"
           aria-label="全景交互知识图谱"
@@ -546,32 +553,16 @@ export function GraphCanvas({
           onPointerCancel={onPointerUp}
         >
           <defs>
-            <marker id="gkg-arrow-fact" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669" />
-            </marker>
-            <marker id="gkg-arrow-rel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb" />
-            </marker>
-            <marker id="gkg-arrow-sel" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#0d9488" />
-            </marker>
-            <marker id="gkg-arrow-hyp" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#7c3aed" />
-            </marker>
-            <marker id="gkg-arrow-path" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
-              <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
-            </marker>
-            <filter id="gkg-chip-glow" x="-30%" y="-30%" width="160%" height="160%">
-              <feGaussianBlur stdDeviation="2.2" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
+            {['accent', 'relation', 'fact', 'hypothesis', 'path'].map(key => (
+              <marker key={key} id={'gkg-arrow-' + key} viewBox="0 0 10 10" refX="8" refY="5"
+                markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill={'var(--map-' + key + ')'} />
+              </marker>
+            ))}
           </defs>
 
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-            {!subgraph && zoom <= 1.3 && (
+            {!subgraph && !pathResultFound && zoom <= 1.3 && (
               <CommunityBadgeLayer badges={communityBadges} focusKey={focusKey} />
             )}
 
@@ -580,10 +571,12 @@ export function GraphCanvas({
               nodeByKey={nodeByKey}
               activeMaxWeight={activeMaxWeight}
               showAllEdges={showAllEdges}
-              subgraphActive={Boolean(subgraph)}
+              visibleLabelMap={visibleLabelMap}
+              secondEdges={secondEdges}
+              showSecond={showSecond}
               focusKey={focusKey}
               pathResultFound={pathResultFound}
-              pathEdgePairs={pathEdgePairs}
+              pathEdgeKeys={pathEdgeKeys}
               selectedEdgeKey={selectedEdgeKey}
               zoom={zoom}
               onSelectEdge={onSelectEdge}
@@ -595,6 +588,9 @@ export function GraphCanvas({
               hoveredKey={hoveredKey}
               focusKey={focusKey}
               focusNeighbors={focusNeighbors}
+              onFlyToNode={onFlyToNode}
+              showSecond={showSecond}
+              secondNeighbors={secondNeighbors}
               pathResultFound={pathResultFound}
               pathNodeKeys={pathNodeKeys}
               collapseChildren={collapseChildren}
@@ -606,6 +602,7 @@ export function GraphCanvas({
         </svg>
       )}
 
+      </div>
       {selectedEdge && (
         <GraphEdgeSheet
           edge={selectedEdge}
@@ -636,6 +633,15 @@ export function GraphCanvas({
         </button>
         <button type="button" className="gkg-ctrl-btn" aria-label="重置视角" title="重置视角" onClick={onResetCamera}>
           <RotateCcw size={14} />
+        </button>
+        <button
+          type="button"
+          className="gkg-ctrl-btn"
+          aria-label={darkStage ? '切换浅色画布' : '切换深色画布'}
+          title={darkStage ? '切换浅色画布' : '切换深色画布'}
+          onClick={onToggleDarkStage}
+        >
+          {darkStage ? <Sun size={14} /> : <Moon size={14} />}
         </button>
         <button
           type="button"
@@ -671,7 +677,8 @@ export function GraphCanvas({
         </div>
       )}
 
-      <div className="gkg-hint">点击节点展开档案 · 点击连线看证据 · 展开全库案板看 1–2 跳关联</div>
+      <div className="gkg-hint">拖动节点或画布 · 点击连线查看证据</div>
+      </div>
     </>
   )
 }

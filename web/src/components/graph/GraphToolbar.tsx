@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router'
+import { useEffect, useMemo, useState, useId } from 'react'
 import {
   ArrowRight,
+  ArrowLeft,
+  X,
   Compass,
   Download,
   EyeOff,
@@ -9,6 +12,7 @@ import {
   Radar,
   Route,
   Search,
+  SlidersHorizontal,
   Sparkles,
   UserCheck,
   UserX,
@@ -25,6 +29,8 @@ import type {
 } from './types'
 
 interface GraphToolbarProps {
+  returnToReplay: string
+  searchReady: boolean
   data: KnowledgeGraphData | null
   subgraph: KnowledgeSubgraphData | null
   activeNodesRaw: KnowledgeGraphNode[]
@@ -60,6 +66,8 @@ interface GraphToolbarProps {
 }
 
 export function GraphToolbar({
+  returnToReplay,
+  searchReady,
   data,
   subgraph,
   activeNodesRaw,
@@ -93,6 +101,12 @@ export function GraphToolbar({
   onOpenInsights,
   onOpenCurator,
 }: GraphToolbarProps) {
+  const listId = useId()
+  const [optionsOpen, setOptionsOpen] = useState(false)
+  const [cursor, setCursor] = useState(0)
+  const [dismissed, setDismissed] = useState(false)
+  const index = Math.min(cursor, searchHits.length - 1)
+  const open = Boolean(search.trim()) && !dismissed
   const [pathQuery, setPathQuery] = useState('')
   const [pathRemoteState, setPathRemoteState] = useState<{ q: string; items: KnowledgeSearchHit[] }>({ q: '', items: [] })
   const [extraPathOptions, setExtraPathOptions] = useState<Record<string, { key: string; kind: string; name: string }>>({})
@@ -143,28 +157,60 @@ export function GraphToolbar({
 
   return (
     <>
-      <div className="gkg-toolbar">
+      <div className="gkg-toolbar" data-expanded={optionsOpen}>
+        <button type="button" className="gkg-pill gkg-options" aria-expanded={optionsOpen}
+          onClick={() => setOptionsOpen(v => !v)}>
+          <SlidersHorizontal size={14} />图谱选项
+          {(kindFilter !== 'all' || hideOrphans || collapseChildren) && <span className="gkg-dot" aria-label="已筛选" />}
+        </button>
         <div className="gkg-toolbar-left">
-          <div className="gkg-search-wrap">
+          {returnToReplay && <Link className="gkg-back-to-replay" to={returnToReplay}><ArrowLeft size={14} />返回回放</Link>}
+          <div className="gkg-search-wrap" onBlur={e => {
+            if (!e.currentTarget.contains(e.relatedTarget)) setDismissed(true)
+          }}>
             <Search size={14} className="gkg-search-icon" aria-hidden />
             <input
               className="gkg-search"
               aria-label="搜索图谱节点"
+              role="combobox"
+              autoComplete="off"
+              aria-expanded={open}
+              aria-controls={open ? listId : undefined}
+              aria-activedescendant={open && index >= 0 ? listId + '-' + index : undefined}
               value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
+              onFocus={() => setDismissed(false)}
+              onChange={(e) => { setDismissed(false); setCursor(0); onSearchChange(e.target.value) }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && searchHits.length > 0) {
-                  onFlyToNode(searchHits[0].key)
+                if (e.nativeEvent.isComposing) return
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  e.stopPropagation()
+                  if (open) setDismissed(true)
+                  else onSearchChange('')
+                } else if (e.key === 'Enter' && index >= 0) {
+                  onFlyToNode(searchHits[index].key)
+                  setCursor(0)
+                } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && index >= 0) {
+                  e.preventDefault()
+                  setDismissed(false)
+                  const next = (index + (e.key === 'ArrowDown' ? 1 : -1) + searchHits.length) % searchHits.length
+                  setCursor(next)
+                  document.getElementById(listId + '-' + next)?.scrollIntoView({ block: 'nearest' })
                 }
               }}
-              placeholder="全库定位节点：项目、机构、领域、人、地点…"
+              placeholder="搜索全库人物、项目、话题…"
             />
-            {searchHits.length > 0 && (
-              <div className="gkg-search-hits" role="listbox">
-                {searchHits.map((hit) => {
+            {search && <button className="gkg-clear-search" aria-label="清空图谱搜索" type="button"
+              onClick={() => { setCursor(0); onSearchChange('') }}><X size={14} /></button>}
+            {open && (
+              <div className="gkg-search-hits" role="listbox" id={listId}>
+                {!searchHits.length && <span role="status">{searchReady ? '没有找到匹配的节点' : '正在搜索全库…'}</span>}
+                {searchHits.map((hit, i) => {
                   const meta = KIND_META[hit.kind] ?? KIND_META.topic
                   return (
-                    <button key={hit.key} type="button" className="gkg-search-hit" onClick={() => onFlyToNode(hit.key)}>
+                    <button key={hit.key} id={listId + '-' + i} role="option" aria-selected={index === i}
+                      type="button" className="gkg-search-hit" onPointerDown={e => e.preventDefault()}
+                      onClick={() => { setCursor(0); onFlyToNode(hit.key) }}>
                       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
                         <span className="gkg-dot" style={{ background: meta.color }} />
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{hit.name}</span>
@@ -191,9 +237,11 @@ export function GraphToolbar({
             {(['area', 'project', 'organization', 'person', 'place', 'topic'] as const).map((k) => {
               const meta = KIND_META[k]
               const cnt = activeNodesRaw.filter((n) => n.kind === k).length
+              if (!cnt) return null
               return (
                 <button
                   key={k}
+                  aria-pressed={kindFilter === k}
                   type="button"
                   className={`gkg-pill${kindFilter === k ? ' active' : ''}`}
                   onClick={() => onKindFilterChange(kindFilter === k ? 'all' : k)}
@@ -212,6 +260,7 @@ export function GraphToolbar({
               {([50, 90, 150] as const).map((n) => (
                 <button
                   key={n}
+                  aria-pressed={limit === n}
                   type="button"
                   className={limit === n ? 'active' : ''}
                   onClick={() => onLimitChange(n)}
@@ -224,7 +273,7 @@ export function GraphToolbar({
           <button
             type="button"
             className={`gkg-pill${showAllEdges ? ' active' : ''}`}
-            title="默认展示显式关系边 + 主干脉络；点击可切换全部共现边"
+            title="保留显式关系，切换是否显示所有共现连线"
             onClick={onToggleShowAllEdges}
           >
             {showAllEdges ? '全部连线' : '主干脉络'}
@@ -235,7 +284,7 @@ export function GraphToolbar({
               className={`gkg-pill${!includeSelf ? ' active' : ''}`}
               title={
                 includeSelf
-                  ? '点击隐藏本人节点，防止所有实体都被吸向“本人”黑洞'
+                  ? '隐藏本人节点，突出其他节点之间的关系'
                   : `已隐藏本人中心节点（${data?.selfNodeName || '我'}），点击可重新显示`
               }
               onClick={onToggleIncludeSelf}
@@ -264,12 +313,14 @@ export function GraphToolbar({
               <EyeOff size={12} /> {hideOrphans ? '显示孤立' : `隐藏孤立 (${data?.orphanCount})`}
             </button>
           )}
+        </div>
+        <div className="gkg-toolbar-actions">
           <button
             type="button"
             className={`gkg-pill${pathBarOpen ? ' active' : ''}`}
-            onClick={onTogglePathBar}
+            onClick={() => { setOptionsOpen(false); onTogglePathBar() }}
           >
-            <Route size={13} /> 查暗线
+            <Route size={14} /> 查暗线
           </button>
           <button
             type="button"
@@ -297,8 +348,8 @@ export function GraphToolbar({
               <span className="gkg-badge">{data?.pendingProposalCount}</span>
             )}
           </button>
-          <a className="btn btn-sm" href="/v1/workspace/knowledge/export.zip" download="pcas-knowledge-repo.zip">
-            <Download size={13} /> 导出仓库
+          <a className="gkg-pill gkg-export" title="导出仓库" aria-label="导出仓库" href="/v1/workspace/knowledge/export.zip" download="pcas-knowledge-repo.zip">
+            <Download size={14} />
           </a>
         </div>
       </div>
@@ -390,7 +441,7 @@ export function GraphToolbar({
                   {pathResult.nodes.map((n, i) => (
                     <span key={n.key}>
                       {i > 0 && ' → '}
-                      <strong>{n.name}</strong>
+                      <button className="gkg-path-stop" type="button" onClick={() => onFlyToNode(n.key)}>{n.name}</button>
                     </span>
                   ))}
                 </span>

@@ -59,7 +59,16 @@ type Service struct {
 
 // DeskTurn conducts one turn of the owner with the secretary.
 func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request workspace.DeskTurnRequest) (workspace.DeskTurnResponse, error) {
+	// The store forks the caller's cancellation context from its durable
+	// transaction context. Both paths, including nested readers and retries,
+	// must use one set of admissions owned by this invocation.
+	gateway := memory.NewContextGateway()
+	ctx = memory.WithContextGateway(ctx, gateway)
 	return s.Store.Turn(ctx, scope, request, Steps{ReadAttachment: s.ReadAttachment, Conduct: func(ctx context.Context, unit Unit) (Conducted, error) {
+		ctx = memory.WithContextGateway(ctx, gateway)
+		if unit.Request != nil {
+			unit.Request = memory.WithContextGateway(unit.Request, gateway)
+		}
 		asker := Asker{Store: unit.Ask, Calls: s.Calls, Stages: s.Stages, Reader: s.Reader, Tools: s.Tools, Request: unit.Request, Scope: scope, Thing: unit.Thing, TurnID: unit.TurnID}
 		in := unit.Conducting
 		in.Limits, in.Recall = Limits{Model: ModelTimeout, HeavyReader: reader.Budget, Total: TurnTimeout}, s.Recall

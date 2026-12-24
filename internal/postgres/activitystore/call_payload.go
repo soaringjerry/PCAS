@@ -81,7 +81,7 @@ func (s *Activity) ModelCallPayload(ctx context.Context, scope memory.Scope, cal
  (to_jsonb(u)->>'cached_input_tokens')::int,(to_jsonb(u)->>'cache_write_tokens')::int,
  u.output_tokens,u.cost,(to_jsonb(u)->>'cache_savings')::double precision,
  (p.call_id IS NOT NULL) AS has_payload,
- p.truncated,p.instructions,p.model_input,p.prompt_json,p.schema_json,p.request_meta,p.raw_output,p.error_detail
+ p.truncated,p.instructions,p.model_input,p.prompt_json,p.schema_json,p.request_meta - 'contextEvents',p.raw_output,p.error_detail
  FROM model_calls c
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
  LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)

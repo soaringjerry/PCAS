@@ -1,29 +1,4 @@
 /* Relational Knowledge Graph v2 — Investigation Canvas, Typed Edges, Detective Insights */
-.gkg-edge.relation {
-  stroke: #2563eb;
-}
-
-.gkg-edge.relation.fact {
-  stroke: #059669;
-}
-
-.gkg-edge.relation.inferred {
-  stroke: #2563eb;
-}
-
-.gkg-edge.selector {
-  stroke: #0d9488;
-}
-
-.gkg-edge.hypothesis {
-  stroke: #7c3aed;
-}
-
-.gkg-edge.path-lit {
-  stroke: #f59e0b !important;
-  filter: drop-shadow(0 0 5px color-mix(in srgb, #f59e0b 55%, transparent));
-}
-
 .gkg-edge-hit {
   cursor: pointer;
 }
@@ -33,36 +8,23 @@
 }
 
 .gkg-edge-pill-bg {
-  fill: var(--elevated);
-  stroke: color-mix(in srgb, #2563eb 38%, var(--sep-strong));
-  stroke-width: 1px;
-}
-
-.gkg-edge-pill-bg.fact {
-  stroke: color-mix(in srgb, #059669 52%, var(--sep));
-}
-
-.gkg-edge-pill-bg.selector {
-  stroke: color-mix(in srgb, #0d9488 55%, var(--sep));
+  fill: var(--map-surface);
+  stroke: var(--map-rule);
+  stroke-width: 1;
 }
 
 .gkg-edge-pill-bg.hypothesis {
-  stroke: #7c3aed;
+  stroke: var(--map-hypothesis);
   stroke-dasharray: 3 2;
 }
 
-.gkg-edge-pill-bg.path {
-  stroke: #f59e0b;
-  stroke-width: 1.4px;
-}
-
 .gkg-edge-pill-txt {
-  fill: var(--label);
+  fill: var(--map-text);
   pointer-events: none;
 }
 
 .gkg-edge-pill-txt.hypothesis {
-  fill: #7c3aed;
+  fill: var(--purple);
 }
 
 .gkg-comm-label {

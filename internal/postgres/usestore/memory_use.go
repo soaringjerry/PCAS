@@ -85,13 +85,14 @@ func (s *Use) RetiredMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 }
 
 func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string, retired bool) ([]workspace.Memory, error) {
-	allowed, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(c.claim_id::text) FROM claim_revisions c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
+	claims, err := kernel.QueryDocuments[memory.Ref](ctx, tx, `SELECT jsonb_build_object('id',c.claim_id,'kind','claim','version',c.version) FROM claim_revisions c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
  WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) AND `+accessstore.TeamClaimVisibleSQL("c", "$4", "$3"), string(scope.OwnerID), ids, thing, agent.ID)
 	if err != nil {
 		return nil, err
 	}
-	if allowed == nil {
-		allowed = []string{}
+	allowed := make([]string, 0, len(claims))
+	for _, claim := range claims {
+		allowed = append(allowed, string(claim.ID))
 	}
 	vault, err := memoryread.VaultIDsTx(ctx, tx, s.DB, scope.OwnerID, agent.ID, allowed)
 	if err != nil {
@@ -99,12 +100,13 @@ func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 	}
 	if len(vault) > 0 {
 		visible := allowed[:0]
-		for _, id := range allowed {
-			if !vault[memory.ID(id)] {
-				visible = append(visible, id)
+		for _, claim := range claims {
+			if !vault[claim.ID] {
+				visible = append(visible, string(claim.ID))
+			} else {
+				modelcall.CountFilteredRef(ctx, claim)
 			}
 		}
-		modelcall.CountFiltered(ctx, len(allowed)-len(visible))
 		allowed = visible
 	}
 	ms, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, !retired, memoryread.MemoryReadOptions{UseCurrent: !retired, IDs: allowed, Query: workspace.MemoryQuery{Retired: retired}})

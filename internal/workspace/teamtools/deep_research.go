@@ -353,7 +353,7 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 		if qi < 2 && groupKey == "" && !includeRetired && s.cfg.Deps.Recall != nil && len(memories) < maxMemories {
 			plan := memory.PlanQuery(q, time.Now(), s.cfg.Location)
 			res, rErr := s.cfg.Deps.Recall(ctx, memory.Scope{OwnerID: s.cfg.Scope.OwnerID, PrincipalID: s.cfg.Agent.ID, Team: true}, memory.RecallRequest{
-				Team:    &memory.TeamRecall{Text: q, Plan: plan, ThingID: s.cfg.Thing, Candidates: 12, RankFusion: true},
+				Team:    &memory.TeamRecall{Text: q, Plan: plan, ThingID: s.cfg.Thing, Candidates: 12, RankFusion: true, TraceLinks: true},
 				Query:   q,
 				Mode:    "remember",
 				Context: memory.WorkingContext{Objects: []memory.ID{}},
@@ -377,9 +377,11 @@ func (s *Session) collectDeepResearchArchive(ctx context.Context, queries []stri
 				}
 				if len(ids) > 0 {
 					if extra, gErr := s.cfg.Deps.Store.GroupMemoriesForAgent(ctx, s.cfg.Scope, s.cfg.Agent, s.cfg.Thing, "__ids__:"+strings.Join(ids, ","), "", 12); gErr == nil {
+						start := len(s.reads)
 						for _, m := range extra {
 							addMemory(m)
 						}
+						s.recordRecallLinks(res, start)
 					}
 				}
 			}

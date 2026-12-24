@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 	"github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
@@ -35,18 +36,21 @@ type ReplayStageInfo struct {
 	EndMS      int64  `json:"endMs"`
 	DurationMS int64  `json:"durationMs"`
 	Status     string `json:"status"`
+	Timing     string `json:"timing"` // Duration only. Event offsets are logical.
 }
 
 type ReplayNode struct {
-	ID      string         `json:"id"`
-	Label   string         `json:"label"`
-	Kind    string         `json:"kind"`
-	Lane    string         `json:"lane"`
-	Stage   string         `json:"stage"`
-	Score   *float64       `json:"score,omitempty"`
-	Privacy string         `json:"privacy,omitempty"`
-	Sieve   string         `json:"sieve,omitempty"`
-	Attrs   map[string]int `json:"attrs,omitempty"`
+	ID       string         `json:"id"`
+	Label    string         `json:"label"`
+	Kind     string         `json:"kind"`
+	Lane     string         `json:"lane"`
+	Stage    string         `json:"stage"`
+	Score    *float64       `json:"score,omitempty"`
+	Privacy  string         `json:"privacy,omitempty"`
+	Sieve    string         `json:"sieve,omitempty"`
+	Attrs    map[string]int `json:"attrs,omitempty"`
+	Alias    string         `json:"alias,omitempty"`
+	GraphKey string         `json:"graphKey,omitempty"`
 }
 
 type ReplayBarrier struct {
@@ -59,12 +63,14 @@ type ReplayEdge struct {
 	From    string         `json:"from"`
 	To      string         `json:"to"`
 	Via     string         `json:"via"`
+	Basis   string         `json:"basis"`
 	Blocked *ReplayBarrier `json:"blocked,omitempty"`
 	Weight  *float64       `json:"weight,omitempty"`
 }
 
 type ReplayEvent struct {
 	T         int64  `json:"t"`
+	Stage     string `json:"stage"`
 	Kind      string `json:"kind"`
 	NodeID    string `json:"nodeId,omitempty"`
 	EdgeID    string `json:"edgeId,omitempty"`
@@ -74,11 +80,13 @@ type ReplayEvent struct {
 }
 
 type ReplayPrivacyBlock struct {
-	ID      string `json:"id"`
-	StageID string `json:"stageId"`
-	Drawer  string `json:"drawer"`
-	Reason  string `json:"reason"`
-	Count   int    `json:"count"`
+	ID            string `json:"id"`
+	StageID       string `json:"stageId"`
+	Drawer        string `json:"drawer"`
+	Reason        string `json:"reason"`
+	Count         int    `json:"count"`
+	RecordedCount int    `json:"recordedCount"`
+	CurrentCount  int    `json:"currentCount"`
 }
 
 type ReplaySelfNote struct {
@@ -87,20 +95,32 @@ type ReplaySelfNote struct {
 	Round     int    `json:"round"`
 	Kind      string `json:"kind"`
 	Hits      int    `json:"hits"`
+	Source    string `json:"source"`
+	HitsKnown bool   `json:"hitsKnown"`
 	entityKey string
 }
 
 type ReplayJEVDecision struct {
-	Alias    string `json:"alias"`
-	Decision string `json:"decision"`
-	Label    string `json:"label,omitempty"`
+	Alias     string `json:"alias"`
+	Decision  string `json:"decision"`
+	Label     string `json:"label,omitempty"`
+	RefNodeID string `json:"refNodeId,omitempty"`
+	SegmentID string `json:"segmentId,omitempty"`
 }
 
 type ObserveReplayBundle struct {
-	Schema    string `json:"schema"`
-	ID        string `json:"id"`
-	CreatedAt string `json:"createdAt"`
-	Query     struct {
+	ownerQuery    string
+	ContextEvents []ReplayContextEvent `json:"contextEvents,omitempty"`
+	ownerEvents   []ReplayContextEvent
+	// Keep workspace identities out of normal v1 serialization. Only the
+	// authenticated online view can opt in to a copy with live links.
+	graphKeys     map[string]string
+	details       []ReplayMemoryDetail
+	MemoryDetails []ReplayMemoryDetail `json:"memoryDetails,omitempty"`
+	Schema        string               `json:"schema"`
+	ID            string               `json:"id"`
+	CreatedAt     string               `json:"createdAt"`
+	Query         struct {
 		Text     string `json:"text"`
 		Redacted bool   `json:"redacted"`
 	} `json:"query"`
@@ -127,19 +147,39 @@ type ObserveReplayBundle struct {
 
 // ReplayInput excludes run output, action descriptions and blocked previews.
 type ReplayInput struct {
+	ContextEvents                            []memory.ContextEvent `json:"-"`
+	ContextReferences                        []ReplayReference     `json:"-"`
 	ID, Query                                string
 	At                                       time.Time
 	Summary                                  ReplaySummary
 	References                               []ReplayReference
+	ToolReferences                           []ReplayReference     `json:"-"`
+	ToolRefs                                 [][]memory.Ref        `json:"-"`
+	ToolLinks                                [][]memory.RecallLink `json:"-"`
+	RecallLinks                              []memory.RecallLink   `json:"-"`
 	Actions                                  int
 	PromptJSON, RequestMeta, ExecutionTiming json.RawMessage
 	CacheXRay                                *CacheXRayReport
 	Incomplete                               bool
+	// Only the positions of verified candidate lines cross the replay boundary.
+	candidateSegments map[string]string
+	inputMarks        map[memory.Ref][]replayInputMark
+	openSources       map[string]bool
+	reviewFallback    bool
+	missing           []ReplayReference
+	candidateAliases  []string
 }
 
 type ReplayReference struct {
+	ReviewPath                                     string `json:"-"`
 	Kind, Origin, Privacy, Label, Alias, EntityKey string
 	Score                                          *float64
+	GraphKey                                       string     `json:"-"`
+	DetailKey                                      string     `json:"-"`
+	RecallRef                                      memory.Ref `json:"-"`
+	Source                                         string     `json:"-"`
+	Unavailable                                    bool       `json:"-"`
+	preview                                        string
 }
 
 func (r ReplayReference) terminal() bool {
@@ -147,25 +187,16 @@ func (r ReplayReference) terminal() bool {
 }
 
 func replayLabel(text string) string {
-	text = contextbuilder.FoldLongURLs(contextbuilder.HideIdentifiers(text))
-	line := strings.Join(strings.Fields(storageNames.ReplaceAllString(text, "[redacted]")), " ")
-	if runes := []rune(line); len(runes) > 24 {
-		return string(runes[:23]) + "…"
-	}
-	return line
+	return replayText(text, 24)
 }
 
-// WithPreview never copies a protected record's text into a graph label.
-func (r ReplayReference) WithPreview(text string) ReplayReference {
-	switch {
-	case r.Privacy == "vault":
-		r.Label = "保险箱已拦截"
-	case r.terminal():
-		r.Label = ""
-	default:
-		r.Label = replayLabel(text)
+func replayText(text string, limit int) string {
+	text = contextbuilder.FoldLongURLs(contextbuilder.HideIdentifiers(text))
+	line := strings.Join(strings.Fields(storageNames.ReplaceAllString(text, "[redacted]")), " ")
+	if runes := []rune(line); len(runes) > limit {
+		return string(runes[:limit-1]) + "…"
 	}
-	return r
+	return line
 }
 
 type replayPrivacyBlockInput struct {
@@ -185,7 +216,42 @@ type replayMetadata struct {
 }
 
 var replayAlias = regexp.MustCompile(`^[MS][0-9]+$`)
+
+// A storage preview can end partway through an identifier.
+var clippedReplayID = regexp.MustCompile(`(?i)[0-9a-f]{8}-(?:[0-9a-f]{4}-){0,3}[0-9a-f]{0,12}$`)
 var storageNames = regexp.MustCompile(`(?i)model_calls|model_call_payloads|model_usage|desk_turns|execution_timings|action_log`)
+
+// LocateCandidates records only the segment containing a unique, complete
+// reader line in this turn's input. The same alias in history, an excerpt or
+// the user's request is not evidence that a pointer made it into the prompt.
+func (in *ReplayInput) LocateCandidates(call CacheCall, review *contextbuilder.JEVTrace) {
+	if in.CacheXRay == nil || review == nil || review.Fallback != "" {
+		return
+	}
+	in.candidateSegments = make(map[string]string)
+	in.openSources = make(map[string]bool)
+	for _, c := range review.Candidates {
+		if !replayAlias.MatchString(c.ID) || !strings.HasPrefix(c.Line, c.ID+" | ") {
+			continue
+		}
+		at := strings.Index(call.ModelInput, c.Line)
+		if at < 0 || at > 0 && call.ModelInput[at-1] != '\n' || strings.LastIndex(call.ModelInput, c.Line) != at {
+			continue
+		}
+		at += len(call.Instructions)
+		for _, s := range in.CacheXRay.Segments.Current {
+			if s.Role != "tail" || s.StartByte > at || s.EndByte < at+len(c.Line) {
+				continue
+			}
+			if s.ID == "dynamic" || strings.HasPrefix(s.ID, "vector") || strings.HasPrefix(s.ID, "sources") {
+				in.candidateSegments[c.ID] = s.ID
+				end := min(s.EndByte-len(call.Instructions), len(call.ModelInput))
+				in.openSources[c.ID] = originalFollows(call.ModelInput[:end], at+len(c.Line)-len(call.Instructions), c.ID)
+			}
+			break
+		}
+	}
+}
 
 // MarshalJSON also covers provider-defined names and labels inside the
 // embedded report. The fixed replacement cannot introduce JSON syntax.
@@ -225,13 +291,25 @@ func BuildReplayBundle(in ReplayInput) ObserveReplayBundle {
 	if invalidMeta {
 		b.gap("invalid_metadata")
 	}
+	if !invalidMeta && in.ToolRefs != nil {
+		for i := range meta.ToolTraces {
+			// A mismatched or incomplete journal is not a legacy read.
+			meta.ToolTraces[i].Query = ""
+			if len(in.ToolRefs) == len(meta.ToolTraces) {
+				meta.ToolTraces[i].refs = in.ToolRefs[i]
+				if len(in.ToolLinks) == len(in.ToolRefs) && in.ToolRefs[i] != nil && meta.ToolTraces[i].Round > 0 {
+					meta.ToolTraces[i].links = in.ToolLinks[i]
+				}
+			}
+		}
+	}
 	b.Rounds, meta.ToolTraces = meta.replayRounds()
-	b.collectBarriers(meta, in.References)
+	sensitive := b.contextBarriers(meta, &in)
 	b.Query.Text = in.Query
 	if b.Query.Text == "" && prompt.JEV != nil {
 		b.Query.Text = prompt.JEV.Query
 	}
-	if invalidMeta || b.Query.Text == "" || len(b.PrivacyBlocks) > 0 || storageNames.MatchString(b.Query.Text) {
+	if invalidMeta || sensitive || b.Query.Text == "" || len(b.PrivacyBlocks) > 0 || storageNames.MatchString(b.Query.Text) {
 		b.Query.Text = ""
 		b.Query.Redacted = true
 	}
@@ -239,7 +317,7 @@ func BuildReplayBundle(in ReplayInput) ObserveReplayBundle {
 		report := *in.CacheXRay
 		// A diff can quote the previous turn. Never include excerpts in a
 		// privacy-filtered export, even if the current request was already masked.
-		if report.Divergence != nil && (invalidMeta || len(b.PrivacyBlocks) > 0 || len(b.SelfNotes) > 0) {
+		if report.Divergence != nil && (invalidMeta || sensitive || len(b.PrivacyBlocks) > 0 || len(b.SelfNotes) > 0) {
 			d := *report.Divergence
 			d.Window.Curr, d.Window.Prev = []DiffLine{}, []DiffLine{}
 			report.Divergence = &d
@@ -259,8 +337,18 @@ func BuildReplayBundle(in ReplayInput) ObserveReplayBundle {
 		// No reliable classification for any previews.
 		in.References = nil
 	}
-	in.References = slices.Clone(in.References)
-	b.review(prompt.JEV, in.References)
+	b.review(prompt.JEV, in.References, in.candidateSegments)
+	in.reviewFallback = prompt.JEV != nil && prompt.JEV.Fallback != "" && prompt.JEV.Fallback != "skipped" && !slices.Contains(b.Coverage.Gaps, "invalid_review")
+	// A fallback can still have a recorded candidate list, but no verdicts
+	// or trustworthy mapping to the answer's references. Retain only aliases.
+	if prompt.JEV != nil && !invalidMeta && !slices.Contains(b.Coverage.Gaps, "invalid_review") &&
+		len(b.PrivacyBlocks) == 0 && len(b.SelfNotes) == 0 {
+		for _, c := range prompt.JEV.Candidates {
+			if replayAlias.MatchString(c.ID) && strings.HasPrefix(c.Line, c.ID+" | ") {
+				in.candidateAliases = append(in.candidateAliases, c.ID)
+			}
+		}
+	}
 	b.chapters(in.ExecutionTiming, prompt.JEV)
 	b.graph(in)
 	return b
@@ -274,7 +362,7 @@ func (b *ObserveReplayBundle) gap(code string) {
 }
 
 func (b *ObserveReplayBundle) collectBarriers(meta replayMetadata, refs []ReplayReference) {
-	counts := map[string]int{}
+	recorded, current := map[string]int{}, map[string]int{}
 	for _, block := range meta.PrivacyBlocks {
 		drawer := block.Drawer
 		if drawer != "vault" && drawer != "private" {
@@ -284,41 +372,57 @@ func (b *ObserveReplayBundle) collectBarriers(meta replayMetadata, refs []Replay
 			b.gap("unknown_privacy")
 			drawer = "private"
 		}
-		counts[drawer] += max(1, block.Count)
+		recorded[drawer] += max(1, block.Count)
 	}
-	note := func(kind string, round, hits int, entityKey string) {
+	note := func(kind, source string, round int, hits *int, entityKey string) {
 		if !selfmemory.SelfKind(kind).Valid() {
 			kind = selfmemory.OriginSystemSelf
 		}
-		b.SelfNotes = append(b.SelfNotes, ReplaySelfNote{
+		entry := ReplaySelfNote{
 			ID:        fmt.Sprintf("self-%d", len(b.SelfNotes)+1),
 			StageID:   "guard",
 			Round:     round,
 			Kind:      kind,
-			Hits:      max(0, hits),
+			Source:    source,
 			entityKey: entityKey,
-		})
+		}
+		if hits != nil && *hits >= 0 {
+			entry.Hits, entry.HitsKnown = *hits, true
+		}
+		if source == "tool" && slices.ContainsFunc(b.Rounds, func(r ReplayRoundInfo) bool { return r.Round == round }) {
+			entry.StageID = "rounds"
+		}
+		b.SelfNotes = append(b.SelfNotes, entry)
 	}
 	for _, tr := range meta.ToolTraces {
 		if tr.self() {
-			note(tr.Kind, tr.Round, tr.Count, "")
+			note(tr.Kind, "tool", tr.Round, tr.Count, "")
 		}
 	}
 	for _, ref := range refs {
 		if ref.Origin == selfmemory.OriginSystemSelf || ref.Kind == selfmemory.OriginSystemSelf {
-			note(ref.Kind, 0, 1, ref.EntityKey)
+			source := "reference"
+			if ref.EntityKey != "" {
+				source = "related"
+			}
+			note(ref.Kind, source, 0, nil, ref.EntityKey)
 		} else if ref.Privacy == "vault" || ref.Privacy == "private" {
-			counts[ref.Privacy]++
+			current[ref.Privacy]++
 		}
 	}
 	for _, drawer := range []string{"vault", "private"} {
-		if counts[drawer] > 0 {
-			b.PrivacyBlocks = append(b.PrivacyBlocks, ReplayPrivacyBlock{"guard-" + drawer, "guard", drawer, drawer, counts[drawer]})
+		if count := recorded[drawer] + current[drawer]; count > 0 {
+			// Preserve the v1 total. Current drawer classifications can change
+			// after the call and do not describe what was filtered at the time.
+			b.PrivacyBlocks = append(b.PrivacyBlocks, ReplayPrivacyBlock{
+				ID: "guard-" + drawer, StageID: "guard", Drawer: drawer, Reason: drawer, Count: count,
+				RecordedCount: recorded[drawer], CurrentCount: current[drawer],
+			})
 		}
 	}
 }
 
-func (b *ObserveReplayBundle) review(j *contextbuilder.JEVTrace, refs []ReplayReference) {
+func (b *ObserveReplayBundle) review(j *contextbuilder.JEVTrace, refs []ReplayReference, segments map[string]string) {
 	if j == nil || j.Fallback == "skipped" {
 		return
 	}
@@ -326,37 +430,17 @@ func (b *ObserveReplayBundle) review(j *contextbuilder.JEVTrace, refs []ReplayRe
 		b.gap("review_fallback")
 		return
 	}
-	// The journal stores references without aliases. Only match candidate
-	// descriptions against visible previews, never export raw review lines.
+	// A clipped preview is not an identity. Use only aliases verified against
+	// the reader journal. Keep an unlinked decision for a legacy trace.
 	labels := map[string]string{}
-	visible := map[string]int{}
 	blocked := map[string]bool{}
-	for i, ref := range refs {
-		if ref.terminal() {
+	for _, ref := range refs {
+		if ref.terminal() && !(ref.Privacy == "private" && ref.DetailKey != "") {
 			blocked[ref.Alias] = true
 			continue
 		}
-		if ref.Label == "" {
-			continue
-		}
-		label := replayLabel(ref.Label)
-		if _, exists := visible[label]; exists {
-			visible[label] = -1 // a clipped label cannot disambiguate these references
-		} else {
-			visible[label] = i
-		}
 		if replayAlias.MatchString(ref.Alias) {
-			labels[ref.Alias] = label
-		}
-	}
-	for _, c := range j.Candidates {
-		parts := strings.SplitN(c.Line, " | ", 4)
-		if len(parts) == 4 && parts[0] == c.ID && labels[c.ID] == "" && !blocked[c.ID] {
-			label := replayLabel(parts[3])
-			if i, ok := visible[label]; ok && i >= 0 && refs[i].Alias == "" && replayAlias.MatchString(c.ID) {
-				refs[i].Alias = c.ID
-				labels[c.ID] = label
-			}
+			labels[ref.Alias] = replayLabel(ref.Label)
 		}
 	}
 	// Open aliases also appear in keep. Emit one final decision per alias.
@@ -374,7 +458,14 @@ func (b *ObserveReplayBundle) review(j *contextbuilder.JEVTrace, refs []ReplayRe
 				continue
 			}
 			seen[alias] = true
-			b.JEVDecisions = append(b.JEVDecisions, ReplayJEVDecision{Alias: alias, Decision: group.decision, Label: labels[alias]})
+			if _, linked := labels[alias]; !linked && len(j.Candidates) > 0 {
+				b.gap("unlinked_review")
+			}
+			d := ReplayJEVDecision{Alias: alias, Decision: group.decision, Label: labels[alias]}
+			if d.Decision != "dropped" {
+				d.SegmentID = segments[alias]
+			}
+			b.JEVDecisions = append(b.JEVDecisions, d)
 		}
 	}
 }
@@ -415,22 +506,94 @@ func (b *ObserveReplayBundle) chapters(raw json.RawMessage, j *contextbuilder.JE
 	start := int64(0)
 	for i, s := range steps {
 		status := "complete"
-		if i == 3 && (j == nil || j.Fallback == "skipped") {
-			status = "skipped"
+		if i == 3 {
+			switch {
+			case j != nil && j.Fallback == "skipped":
+				status = "skipped"
+			case j == nil || j.Fallback != "":
+				status = "partial"
+			}
 		}
-		if i == 3 && j != nil && j.Fallback != "" && j.Fallback != "skipped" || i == 4 && len(b.Assembly.Segments) == 0 {
+		if i == 4 && len(b.Assembly.Segments) == 0 {
 			status = "partial"
 		}
-		b.Stages = append(b.Stages, ReplayStageInfo{s.id, s.label, start, ends[i], ends[i] - start, status})
+		timing := "logical"
+		if i == 3 && j != nil && j.DurationMS > 0 && j.DurationMS <= prepare {
+			timing = "measured"
+		}
+		b.Stages = append(b.Stages, ReplayStageInfo{s.id, s.label, start, ends[i], ends[i] - start, status, timing})
 		start = ends[i]
 	}
 }
 
+// Recover the recorded paths only when both exact versions are visible.
+// A graph relationship at replay time or a matching label proves no hop.
+func recordedRoutes(shown []ReplayReference, links []memory.RecallLink) ([]ReplayReference, map[memory.Ref]memory.RecallLink) {
+	if len(links) == 0 {
+		return shown, nil
+	}
+	visible := make(map[memory.Ref]*ReplayReference, len(shown))
+	for i := range shown {
+		r := &shown[i]
+		k := r.RecallRef
+		if (r.Privacy == "work" || r.Privacy == "public") && r.validGraphKey() &&
+			k.Version > 0 && string(k.Kind) == r.Kind && strings.HasSuffix(r.GraphKey, ":"+string(k.ID)) {
+			if _, duplicate := visible[k]; duplicate {
+				visible[k] = nil
+			} else {
+				visible[k] = r
+			}
+		}
+	}
+	allowed := func(k memory.Ref) bool { return visible[k] != nil }
+	routes := make(map[memory.Ref]memory.RecallLink, len(links))
+	seen := map[memory.Ref]bool{}
+	for _, l := range links {
+		if seen[l.To] {
+			delete(routes, l.To)
+			continue
+		}
+		seen[l.To] = true
+		if l.Visible(allowed) {
+			routes[l.To] = l
+		}
+	}
+	// Keep each path together before clipping. A child cannot displace its
+	// parent, and a cyclic journal cannot invent an arbitrary starting point.
+	ordered := make([]ReplayReference, 0, len(shown))
+	added := map[memory.Ref]bool{}
+	for _, r := range shown {
+		if routes[r.RecallRef].Via != "hop" {
+			continue
+		}
+		var path []memory.Ref
+		for k := r.RecallRef; !added[k]; k = routes[k].From {
+			if len(path) > len(routes) {
+				return shown, nil
+			}
+			path = append(path, k)
+			if routes[k].Via != "hop" {
+				break
+			}
+		}
+		for _, k := range slices.Backward(path) {
+			ordered = append(ordered, *visible[k])
+			added[k] = true
+		}
+	}
+	for _, r := range shown {
+		if !added[r.RecallRef] {
+			ordered = append(ordered, r)
+		}
+	}
+	return ordered, routes
+}
+
 // Prefer named entities and reviewed evidence, then ranked claims and
 // sources. Stable ties preserve the retrieval order.
-func (b *ObserveReplayBundle) expansion(refs []ReplayReference) []ReplayReference {
+func (b *ObserveReplayBundle) expansion(in ReplayInput) ([]ReplayReference, map[memory.Ref]memory.RecallLink) {
 	var shown []ReplayReference
-	for _, r := range refs {
+	for _, r := range in.References {
 		if !r.terminal() {
 			shown = append(shown, r)
 		}
@@ -464,12 +627,14 @@ func (b *ObserveReplayBundle) expansion(refs []ReplayReference) []ReplayReferenc
 		}
 		return 0
 	})
+	shown, routes := recordedRoutes(shown, in.RecallLinks)
 	const limit = 10
+	b.collectMemoryDetails(in, shown, routes, limit)
 	if len(shown) > limit {
 		b.Coverage.Omitted["nodes"] += len(shown) - limit
 		shown = shown[:limit]
 	}
-	return shown
+	return shown, routes
 }
 
 func (b *ObserveReplayBundle) graph(in ReplayInput) {
@@ -482,8 +647,8 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 		b.Nodes = append(b.Nodes, n)
 		events[stage] = append(events[stage], ReplayEvent{Kind: "node_on", NodeID: n.ID})
 	}
-	link := func(stage int, from, to, via, blocked string) string {
-		e := ReplayEdge{ID: "edge-" + from + "-" + to, From: from, To: to, Via: via}
+	link := func(stage int, from, to, via, basis, blocked string) string {
+		e := ReplayEdge{ID: "edge-" + from + "-" + to, From: from, To: to, Via: via, Basis: basis}
 		kind := "edge_run"
 		if blocked != "" {
 			e.Blocked = &ReplayBarrier{Reason: blocked}
@@ -509,11 +674,17 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 	add(0, ReplayNode{ID: "origin", Kind: "origin", Label: label, Attrs: attrs})
 	var expanded []string
 	entityNodes := map[string]string{}
-	for i, ref := range b.expansion(in.References) {
+	refNodes := map[string]string{}
+	shown, routes := b.expansion(in)
+	activated := map[memory.Ref]string{}
+	for i, ref := range shown {
 		n := ReplayNode{ID: fmt.Sprintf("ref-%d", i+1), Kind: "memory", Label: replayLabel(ref.Label), Score: ref.Score}
-		via := "vector"
+		if replayAlias.MatchString(ref.Alias) {
+			n.Alias = ref.Alias
+			refNodes[ref.Alias] = n.ID
+		}
 		if ref.Kind == "entity" {
-			n.Kind, via = "entity", "hop"
+			n.Kind = "entity"
 			if ref.EntityKey != "" {
 				entityNodes[ref.EntityKey] = n.ID
 			}
@@ -528,14 +699,22 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 			}
 		}
 		add(1, n)
-		link(1, "origin", n.ID, via, "")
+		parent, via := "origin", "hop"
+		if route, ok := routes[ref.RecallRef]; ok {
+			via = route.Via
+			if via == "hop" {
+				parent = activated[route.From]
+			}
+		}
+		link(1, parent, n.ID, via, "recorded", "")
+		activated[ref.RecallRef] = n.ID
 		expanded = append(expanded, n.ID)
 	}
 
-	gate := "隐私守门：通过"
+	gate := "隐私检查"
 	for _, p := range b.PrivacyBlocks {
 		if p.Drawer == "vault" {
-			gate = "隐私守门：保险箱隔离"
+			gate = "保险箱隔离"
 			break
 		}
 	}
@@ -544,16 +723,21 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 		expanded = []string{"origin"}
 	}
 	for _, id := range expanded {
-		link(2, id, "guard", "hop", "")
+		link(2, id, "guard", "hop", "logical", "")
 	}
 	// Withheld vault references and redacted private exports never copy raw text into the bundle.
 	for _, p := range b.PrivacyBlocks {
 		label := "私人记忆已脱敏"
 		if p.Drawer == "vault" {
-			label = "保险箱拦截"
+			label = "保险箱隔离"
+			if p.RecordedCount > 0 && p.CurrentCount == 0 {
+				label = "保险箱拦截"
+			}
 		}
-		add(2, ReplayNode{ID: p.ID, Kind: "memory", Label: fmt.Sprintf("%s (%d)", label, p.Count), Privacy: p.Drawer, Attrs: map[string]int{"count": p.Count}})
-		link(2, "origin", p.ID, "hop", p.Reason)
+		add(2, ReplayNode{ID: p.ID, Kind: "memory", Label: fmt.Sprintf("%s (%d)", label, p.Count), Privacy: p.Drawer, Attrs: map[string]int{
+			"count": p.Count, "recordedCount": p.RecordedCount, "currentCount": p.CurrentCount,
+		}})
+		link(2, "origin", p.ID, "hop", "logical", p.Reason)
 	}
 	// Reserve space for the four cache layers and at least one sieve node.
 	reserve := min(roundNodes, replayNodeLimit-len(b.Nodes)-5-min(len(b.SelfNotes), 1))
@@ -564,20 +748,30 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 		decisionBudget--
 	}
 	for _, note := range b.SelfNotes {
+		if note.StageID == "rounds" {
+			continue
+		}
 		if len(b.Nodes) >= decisionBudget-len(b.JEVDecisions) {
 			b.Coverage.Omitted["nodes"]++
 			continue
 		}
 		fromID := "origin"
-		if note.entityKey != "" && entityNodes[note.entityKey] != "" {
+		basis := "recorded"
+		if note.Source == "related" {
+			basis = "related"
+			if entityNodes[note.entityKey] == "" {
+				b.Coverage.Omitted["nodes"]++
+				continue
+			}
 			fromID = entityNodes[note.entityKey]
 		}
-		add(2, ReplayNode{ID: note.ID, Kind: "note", Label: selfNoteLabel(note.Kind), Lane: "self", Attrs: map[string]int{"hits": note.Hits}})
-		link(2, fromID, note.ID, "hop", "self_terminal")
+		add(2, note.node())
+		link(2, fromID, note.ID, "hop", basis, "self_terminal")
 	}
 
-	var kept []ReplayJEVDecision
-	for _, d := range b.JEVDecisions {
+	for i := range b.JEVDecisions {
+		d := &b.JEVDecisions[i]
+		d.RefNodeID = refNodes[d.Alias]
 		if len(b.Nodes) >= decisionBudget {
 			b.Coverage.Omitted["nodes"]++
 			continue
@@ -586,23 +780,28 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 		if d.Label != "" {
 			label += " · " + d.Label
 		}
-		add(3, ReplayNode{ID: d.Alias, Kind: "memory", Label: label, Sieve: d.Decision})
-		link(3, "guard", d.Alias, "vector", "")
-		events[3] = append(events[3], ReplayEvent{Kind: "sieve", NodeID: d.Alias, Verdict: d.Decision})
-		if d.Decision != "dropped" {
-			kept = append(kept, d)
+		add(3, ReplayNode{ID: d.Alias, Kind: "memory", Label: label, Sieve: d.Decision, Alias: d.Alias})
+		if d.RefNodeID != "" {
+			link(3, d.RefNodeID, d.Alias, "hop", "recorded", "")
+		} else {
+			link(3, "guard", d.Alias, "hop", "logical", "")
 		}
+		events[3] = append(events[3], ReplayEvent{Kind: "sieve", NodeID: d.Alias, Verdict: d.Decision})
 	}
-	from := "pass"
+	from := "guard"
 	if needsPass {
+		from = "pass"
 		label := "直通（免筛）"
 		if b.Stages[3].Status == "complete" {
 			label = "无保留证据"
+		} else if b.Stages[3].Status == "partial" {
+			label = "无筛选记录"
+			if slices.Contains(b.Coverage.Gaps, "review_fallback") {
+				label = "筛选回退"
+			}
 		}
 		add(3, ReplayNode{ID: from, Kind: "memory", Label: label})
-		link(3, "guard", from, "hop", "")
-	} else {
-		from = kept[0].Alias
+		link(3, "guard", from, "hop", "logical", "")
 	}
 
 	sizes := map[string]int{}
@@ -613,33 +812,21 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 			first[s.Role] = s.ID
 		}
 	}
-	layerEdges := map[string]string{}
 	for _, layer := range []struct{ id, label string }{
 		{"bp1", "BP1 系统与工具"}, {"bp2", "BP2 静态底本"}, {"bp3", "BP3 对话历史"}, {"tail", "Tail 本轮动态"},
 	} {
 		add(4, ReplayNode{ID: layer.id, Kind: "segment", Label: layer.label, Attrs: map[string]int{"bytes": sizes[layer.id]}})
-		layerEdges[layer.id] = link(4, from, layer.id, "assemble", "")
+		if sizes[layer.id] > 0 {
+			link(4, from, layer.id, "assemble", "logical", "")
+		}
 		events[4] = append(events[4], ReplayEvent{Kind: "assemble", NodeID: layer.id, SegmentID: first[layer.id]})
 	}
-	for i, d := range kept {
-		prefix := "vector"
-		if strings.HasPrefix(d.Alias, "S") {
-			prefix = "sources"
+	for _, d := range b.JEVDecisions {
+		if d.SegmentID == "" || !slices.ContainsFunc(b.Nodes, func(n ReplayNode) bool { return n.ID == d.Alias }) {
+			continue
 		}
-		packet := ReplayEvent{Kind: "assemble", NodeID: d.Alias, Verdict: d.Decision, SegmentID: first["tail"]}
-		target := "tail"
-		for _, s := range b.Assembly.Segments {
-			if strings.HasPrefix(s.ID, prefix) || s.ID == "dynamic" {
-				packet.SegmentID, target = s.ID, s.Role
-				break
-			}
-		}
-		if i == 0 {
-			packet.EdgeID = layerEdges[target]
-		} else {
-			packet.EdgeID = link(4, d.Alias, target, "assemble", "")
-		}
-		events[4] = append(events[4], packet)
+		edgeID := link(4, d.Alias, "tail", "assemble", "recorded", "")
+		events[4] = append(events[4], ReplayEvent{Kind: "assemble", NodeID: d.Alias, Verdict: d.Decision, SegmentID: d.SegmentID, EdgeID: edgeID})
 	}
 	b.roundGraph(add, link)
 	if count := b.Coverage.Omitted["nodes"]; count > 0 {
@@ -649,11 +836,28 @@ func (b *ObserveReplayBundle) graph(in ReplayInput) {
 	for i, group := range events {
 		stage := b.Stages[i]
 		for k, e := range group {
+			e.Stage = stage.ID
 			e.T = stage.StartMS + stage.DurationMS*int64(k)/int64(len(group))
 			e.DurMS = stage.DurationMS / int64(len(group))
 			b.Events = append(b.Events, e)
 		}
 	}
+}
+
+func (note ReplaySelfNote) node() ReplayNode {
+	label := selfNoteLabel(note.Kind)
+	switch note.Source {
+	case "tool":
+		label += " · 本轮调用"
+	case "related":
+		label += " · 当前关联"
+	default:
+		label += " · 已记录引用"
+	}
+	return ReplayNode{ID: note.ID, Kind: "note", Label: label, Lane: "self", Attrs: map[string]int{
+		"hits": note.Hits, "hitsKnown": replayFlag(note.HitsKnown), "round": note.Round,
+		"fromTool": replayFlag(note.Source == "tool"), "related": replayFlag(note.Source == "related"),
+	}}
 }
 
 func selfNoteLabel(kind string) string {

@@ -80,6 +80,7 @@ type WorkingContext struct {
 // TeamRecall contains trusted prompt hints, never accepted from the public API.
 type TeamRecall struct {
 	RankFusion bool
+	TraceLinks bool
 	Text       string
 	Plan       QueryPlan
 	ThingID    *string
@@ -118,7 +119,32 @@ type RecallExcerpt struct {
 	Readable    bool
 }
 
+// RecallLink records a first discovery during traversal, or a direct hit
+// on the vector predicate (which can also match other search criteria).
+// Only the invocation journal persists these versioned references.
+type RecallLink struct {
+	From Ref    `json:"from,omitzero"`
+	To   Ref    `json:"to"`
+	Via  string `json:"via"`
+}
+
+// Visible requires explicit, versioned endpoints. A vector hit comes
+// directly from the query and must never imply a memory-to-memory edge.
+func (l RecallLink) Visible(allowed func(Ref) bool) bool {
+	if !l.To.ID.Valid() || l.To.Version < 1 || !allowed(l.To) {
+		return false
+	}
+	switch l.Via {
+	case "vector":
+		return l.From == (Ref{})
+	case "hop":
+		return l.From.ID.Valid() && l.From.ID != l.To.ID && l.From.Version > 0 && allowed(l.From)
+	}
+	return false
+}
+
 type RecallResult struct {
+	Links       []RecallLink    `json:"-"`
 	Structured  []Ref           `json:"-"`
 	TimeRelaxed bool            `json:"-"`
 	Excerpts    []RecallExcerpt `json:"-"`

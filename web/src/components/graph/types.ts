@@ -193,6 +193,8 @@ export interface CommunityBadge {
 }
 
 export interface LabelSpec {
+  x: number
+  y: number
   text: string
   fontSize: number
 }

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowLeft, ArrowUpRight, ChevronLeft, ChevronRight, Download, Film, Layers, RotateCcw } from 'lucide-react'
 import { SourceSheet } from '../SourceSheet'
@@ -21,6 +21,7 @@ const CacheXRayPane = lazy(() => import('./cache/CacheXRayPane'))
  *    | 依据 (plain-language memory lead + refs + writeback undo + error guide)
  *    | 输入输出 | 完整 JSON | 回放 */
 export function TraceWorkbench(props: TraceWorkbenchProps) {
+  const [showCalls,setShowCalls]=useState(false)
   const {
     active, patchUI, story, siblings, siblingIndex, onStepSibling, onBack,
     busyAction, undoActionId, handleUndo, downloadJSON, sourceRef, setSourceRef,
@@ -155,11 +156,12 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
       </div>
 
       {/* Main 2-Column Workbench Body */}
-      <div className={`obs-wb-grid mobile-pane-${effectiveMobilePane}`}>
+      <div className={`obs-wb-grid ${effectiveTab==='replay'&&!showCalls?'rp-wide':''} mobile-pane-${effectiveMobilePane}`}>
         <div className="obs-wb-left"><TraceCallTree {...tree} /></div>
 
         <div className="obs-wb-right">
           <div className="obs-wb-tabs obs-desktop-only" role="tablist" aria-label="解剖详情页签">
+            {effectiveTab==='replay'&&<button type="button" className="obs-sub-tab rp-calls" aria-pressed={showCalls} onClick={()=>setShowCalls(!showCalls)}>{showCalls?<ChevronLeft size={14}/>:<ChevronRight size={14}/>}调用树</button>}
             {(
               [
                 { key: 'prompt', label: '组装', count: promptSections.length > 0 ? promptSections.length : undefined },
@@ -191,7 +193,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
                 {tree.resolvedCallId && (
                   <section className="cx-section" ref={cacheSection} tabIndex={-1} aria-label="缓存 X 光">
                     <Suspense fallback={<div className="row obs-meta-text" role="status"><Spinner /> 正在载入缓存诊断…</div>}>
-                      <CacheXRayPane callId={tree.resolvedCallId} embedded />
+                      <CacheXRayPane callId={tree.resolvedCallId} embedded showDiffInitially={active.focusCache} />
                     </Suspense>
                   </section>
                 )}
@@ -205,6 +207,9 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
               <Suspense fallback={<div className="obs-empty-callout" role="status"><Spinner /> 正在载入…</div>}>
                 <ReplayPane
                   usageId={tree.activeUsageId}
+                  conversation={tree.trace.data?.call?.id === tree.activeUsageId &&
+                    tree.trace.data?.call?.purpose === 'secretary.answer' &&
+                    tree.trace.data?.call.turnId === tree.trace.data?.turn?.id ? tree.trace.data?.turn : undefined}
                   onOpenRoundInAssembly={(round) => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusRound: round, query: '' })}
                   onOpenCacheXRay={() => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusCache: true })}
                 />

@@ -49,6 +49,9 @@ type inputCoverageReader interface {
 func (s *Server) usageRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/workspace/model-calls/{id}/cache-xray", s.authorize(s.cacheXRay))
 	mux.HandleFunc("GET /v1/workspace/usage/calls/{id}/replay", s.authorize(s.usageReplay))
+	mux.HandleFunc("GET /v1/workspace/usage/calls/{id}/replay/guard/{drawer}", s.authorize(s.usageReplayGuard))
+	mux.HandleFunc("GET /v1/workspace/usage/calls/{id}/replay/diary/{round}", s.authorize(s.usageReplayDiary))
+	mux.HandleFunc("POST /v1/workspace/usage/calls/{id}/replay/memory", s.authorize(s.usageReplayMemory))
 	mux.HandleFunc("GET /v1/workspace/usage", s.authorize(s.usageSummary))
 	mux.HandleFunc("GET /v1/workspace/usage/calls", s.authorize(s.usageCalls))
 	mux.HandleFunc("GET /v1/workspace/usage/calls/{id}", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {

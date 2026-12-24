@@ -112,6 +112,9 @@ func (s *Session) execShopkeeperInspect(ctx context.Context, rawArgs json.RawMes
 		})
 	}
 	trace.Count = len(taskViews) + len(insp.Docs)
+	for _, ref := range appendConsultHandoverRefs(nil, insp.Handover) {
+		s.recordRead(ref)
+	}
 	trace.Summary = fmt.Sprintf("向「%s」掌门调取了交接、%d 项待办与 %d 份文档", clipRunes(insp.Project.Title, 18), len(taskViews), len(insp.Docs))
 	return marshalToolJSON(map[string]any{
 		"notice":   untrustedDataNotice,

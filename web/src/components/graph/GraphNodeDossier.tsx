@@ -20,6 +20,7 @@ import { KIND_META, LAYER_LABELS, SELECTOR_LABELS } from './layout'
 import type { KnowledgeGraphNode, NodeDossier } from './types'
 
 interface GraphNodeDossierProps {
+  returnToReplay: string
   selectedKey: string
   activeDossier: NodeDossier | null
   dossierLoading: boolean
@@ -54,6 +55,7 @@ interface GraphNodeDossierProps {
 }
 
 export function GraphNodeDossier({
+  returnToReplay,
   selectedKey,
   activeDossier,
   dossierLoading,
@@ -132,7 +134,7 @@ export function GraphNodeDossier({
           </div>
         ) : (
           <>
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div className="gkg-node-actions">
               <Button
                 size="sm"
                 variant="primary"
@@ -140,13 +142,6 @@ export function GraphNodeDossier({
                 onClick={() => onExpandSubgraph(activeDossier.node.key, 2)}
               >
                 <Compass size={13} /> {subgraphBusy ? '展开中…' : '展开全库案板'}
-              </Button>
-              <Button
-                size="sm"
-                disabled={nodeWeaving}
-                onClick={() => onRunNodeWeave(activeDossier.node.key)}
-              >
-                <Brain size={13} /> {nodeWeaving ? 'AI 编织中…' : 'AI 编织此节点'}
               </Button>
               <Button size="sm" onClick={() => onStartOrRunPath(activeDossier.node.key)}>
                 <Route size={13} /> {pathFromKey && pathFromKey !== activeDossier.node.key ? '查到此点暗线' : '设为暗线起点'}
@@ -156,29 +151,41 @@ export function GraphNodeDossier({
                   打开工作室 <ArrowUpRight size={13} />
                 </Link>
               )}
-              <Button size="sm" onClick={() => onOpenRepoNode(activeDossier.node.key)}>
-                <FolderGit2 size={13} /> 目录树视图
-              </Button>
-              <Button size="sm" onClick={() => onFilterInList(activeDossier.node)}>
-                <ListFilter size={13} /> 记忆列表
-              </Button>
-              <Link className="btn btn-sm" to="/observe">
-                观察面板慢镜头 <ArrowUpRight size={13} />
-              </Link>
-              {activeDossier.node.entityId && <VersionHistoryButton kind="entity" id={activeDossier.node.entityId} onChanged={onRetry} />}
               {activeDossier.node.entityId && (
                 <Button size="sm" onClick={onToggleEdit}>
                   <SlidersHorizontal size={13} /> {editOpen ? '收起整理' : '整理此节点'}
                 </Button>
               )}
             </div>
+            <details>
+              <summary>更多操作</summary>
+              <div className="gkg-node-actions">
+                <Button
+                  size="sm"
+                  disabled={nodeWeaving}
+                  onClick={() => onRunNodeWeave(activeDossier.node.key)}
+                >
+                  <Brain size={13} /> {nodeWeaving ? 'AI 编织中…' : 'AI 编织此节点'}
+                </Button>
+                <Button size="sm" onClick={() => onOpenRepoNode(activeDossier.node.key)}>
+                  <FolderGit2 size={13} /> 目录树视图
+                </Button>
+                <Button size="sm" onClick={() => onFilterInList(activeDossier.node)}>
+                  <ListFilter size={13} /> 记忆列表
+                </Button>
+                {!returnToReplay && <Link className="btn btn-sm" to="/observe">
+                  观察面板 <ArrowUpRight size={13} />
+                </Link>}
+                {activeDossier.node.entityId && <VersionHistoryButton kind="entity" id={activeDossier.node.entityId} onChanged={onRetry} />}
+              </div>
+            </details>
 
             {govMsg && !editOpen && <div className="gkg-gov-msg">{govMsg}</div>}
 
             {(activeDossier.selectors?.length ?? 0) > 0 && (
               <div className="gkg-hier-box">
                 <div className="small muted" style={{ fontWeight: 600 }}>
-                  硬标识符（跨渠道关联指纹）
+                  跨渠道标识符
                 </div>
                 <div className="gkg-neighbors">
                   {activeDossier.selectors!.map((sel, i) => (
@@ -194,7 +201,7 @@ export function GraphNodeDossier({
             {(activeDossier.typedRelations?.length ?? 0) > 0 && (
               <div>
                 <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <Link2 size={12} /> 已识别关系边（{activeDossier.typedRelations!.length}）
+                  <Link2 size={12} /> 已识别关系（{activeDossier.typedRelations!.length}）
                 </div>
                 <div className="gkg-typed-rel-list">
                   {activeDossier.typedRelations!.slice(0, 12).map((rel, idx) => {
@@ -283,56 +290,59 @@ export function GraphNodeDossier({
               />
             )}
 
-            <div>
-              <div className="gkg-layer-bar">
-                <span className="gkg-layer-seg sem" style={{ width: `${(activeDossier.layerBreakdown.semantic / totalLayers) * 100}%` }} />
-                <span className="gkg-layer-seg epi" style={{ width: `${(activeDossier.layerBreakdown.episodic / totalLayers) * 100}%` }} />
-                <span className="gkg-layer-seg ref" style={{ width: `${(activeDossier.layerBreakdown.reference / totalLayers) * 100}%` }} />
-              </div>
-              <div style={{ display: 'flex', gap: 10, marginTop: 6, fontSize: 11.5, color: 'var(--label-2)' }}>
-                <span>语义 {activeDossier.layerBreakdown.semantic}</span>
-                <span>情节 {activeDossier.layerBreakdown.episodic}</span>
-                <span>参考 {activeDossier.layerBreakdown.reference}</span>
-              </div>
-            </div>
-
-            {activeDossier.monthlyActivity.length > 0 && (
+            <details className="gkg-context">
+              <summary>记忆分层与关联节点</summary>
               <div>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>近期活跃节律</div>
-                <div className="gkg-mini-bars">
-                  {activeDossier.monthlyActivity.map((m) => (
-                    <div key={m.month} className="gkg-mini-bar-col" title={`${m.month}：${m.count} 条`}>
-                      <div className="gkg-mini-bar" style={{ height: `${Math.max(10, (m.count / maxMonthCount) * 100)}%` }} />
-                    </div>
-                  ))}
+                <div className="gkg-layer-bar">
+                  <span className="gkg-layer-seg sem" style={{ width: `${(activeDossier.layerBreakdown.semantic / totalLayers) * 100}%` }} />
+                  <span className="gkg-layer-seg epi" style={{ width: `${(activeDossier.layerBreakdown.episodic / totalLayers) * 100}%` }} />
+                  <span className="gkg-layer-seg ref" style={{ width: `${(activeDossier.layerBreakdown.reference / totalLayers) * 100}%` }} />
+                </div>
+                <div style={{ display: 'flex', gap: 10, marginTop: 6, fontSize: 11.5, color: 'var(--label-2)' }}>
+                  <span>语义 {activeDossier.layerBreakdown.semantic}</span>
+                  <span>情节 {activeDossier.layerBreakdown.episodic}</span>
+                  <span>参考 {activeDossier.layerBreakdown.reference}</span>
                 </div>
               </div>
-            )}
 
-            {activeDossier.relatedNodes.length > 0 && (
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>
-                  强关联节点（点击飞跃或展开案板）
+              {activeDossier.monthlyActivity.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>近期活跃节律</div>
+                  <div className="gkg-mini-bars">
+                    {activeDossier.monthlyActivity.map((m) => (
+                      <div key={m.month} className="gkg-mini-bar-col" title={`${m.month}：${m.count} 条`}>
+                        <div className="gkg-mini-bar" style={{ height: `${Math.max(10, (m.count / maxMonthCount) * 100)}%` }} />
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="gkg-neighbors">
-                  {activeDossier.relatedNodes.slice(0, 12).map((rel) => {
-                    const rm = KIND_META[rel.kind] ?? KIND_META.topic
-                    return (
-                      <button
-                        key={rel.key}
-                        type="button"
-                        className="gkg-neighbor-btn"
-                        onClick={() => onFlyToNode(rel.key)}
-                      >
-                        <span className="gkg-dot" style={{ background: rm.color }} />
-                        {rel.name}
-                        <span style={{ color: 'var(--label-3)' }}>{rel.sharedCount}</span>
-                      </button>
-                    )
-                  })}
+              )}
+
+              {activeDossier.relatedNodes.length > 0 && (
+                <div>
+                  <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>
+                    强关联节点
+                  </div>
+                  <div className="gkg-neighbors">
+                    {activeDossier.relatedNodes.slice(0, 12).map((rel) => {
+                      const rm = KIND_META[rel.kind] ?? KIND_META.topic
+                      return (
+                        <button
+                          key={rel.key}
+                          type="button"
+                          className="gkg-neighbor-btn"
+                          onClick={() => onFlyToNode(rel.key)}
+                        >
+                          <span className="gkg-dot" style={{ background: rm.color }} />
+                          {rel.name}
+                          <span style={{ color: 'var(--label-3)' }}>{rel.sharedCount}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
                 </div>
-              </div>
-            )}
+              )}
+            </details>
 
             {activeDossier.selfNotes && activeDossier.selfNotes.length > 0 && (
               <div className="gkg-self-section">

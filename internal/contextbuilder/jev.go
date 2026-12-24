@@ -50,16 +50,17 @@ type JEVUsage struct {
 // JEVTrace separates validated decisions from failed or skipped judgments.
 // A fallback has no negative labels, even when no originals were opened.
 type JEVTrace struct {
-	Usage      *JEVUsage            `json:"usage,omitempty"`
-	Shadow     *JEVShadowComparison `json:"shadow,omitempty"`
-	Query      string               `json:"query"`
-	Candidates []JEVCandidate       `json:"candidates"`
-	Keep       []string             `json:"keep"`
-	Open       []string             `json:"open"`
-	Dropped    []string             `json:"dropped"`
-	Reason     string               `json:"_reason"`
-	DurationMS int64                `json:"duration_ms"`
-	Fallback   string               `json:"fallback"`
+	Usage       *JEVUsage            `json:"usage,omitempty"`
+	Shadow      *JEVShadowComparison `json:"shadow,omitempty"`
+	Query       string               `json:"query"`
+	Candidates  []JEVCandidate       `json:"candidates"`
+	Keep        []string             `json:"keep"`
+	Open        []string             `json:"open"`
+	Dropped     []string             `json:"dropped"`
+	DropReasons []string             `json:"drop,omitempty"`
+	Reason      string               `json:"_reason"`
+	DurationMS  int64                `json:"duration_ms"`
+	Fallback    string               `json:"fallback"`
 }
 
 // JEVShadowComparison never contains model text, queries or evidence.
@@ -198,11 +199,14 @@ func (t *JEVTrace) DecideLocal(raw string) {
 }
 
 func (t *JEVTrace) decide(raw string, strict bool) {
+	t.Keep, t.Open, t.Dropped = []string{}, []string{}, []string{}
+	t.Reason, t.Fallback, t.DropReasons = "", "", nil
 	var result struct {
 		Keep           []string        `json:"keep"`
 		Open           []string        `json:"open"`
 		Reason         string          `json:"reason"`
 		DecisionReason json.RawMessage `json:"_reason"`
+		Drop           json.RawMessage `json:"drop"`
 	}
 	raw = strings.TrimSpace(raw)
 	if strings.HasPrefix(raw, "```") && strings.HasSuffix(raw, "```") {
@@ -257,6 +261,13 @@ func (t *JEVTrace) decide(raw string, strict bool) {
 		}
 	}
 	t.Reason = jevClip(jevLine(result.Reason), 80)
+	// Per-item explanations must never change a validated selection.
+	if len(result.Drop) > 0 {
+		if json.Unmarshal(result.Drop, &t.DropReasons) != nil {
+			t.DropReasons = nil
+		}
+		t.DropReasons = t.CompactDropReasons()
+	}
 }
 
 // BudgetEvidence reserves each window's share for its anchor first. Keep

@@ -8,6 +8,7 @@ import (
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -140,6 +141,10 @@ func AddRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *t
 }
 
 func addRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool, clipped map[string]bool) string {
+	return addReadMarked(nil, sent, picked, loc, withTrust, clipped, nil)
+}
+
+func addReadMarked(g *memory.ContextGateway, sent map[string]workspace.Memory, picked []workspace.Memory, loc *time.Location, withTrust bool, clipped map[string]bool, written *inputWrites) string {
 	var out strings.Builder
 	for _, m := range picked {
 		alias := ""
@@ -149,16 +154,25 @@ func addRead(sent map[string]workspace.Memory, picked []workspace.Memory, loc *t
 				break
 			}
 		}
-		if alias == "" {
+		fresh := alias == ""
+		if fresh {
 			alias = contextbuilder.NextAlias("M", sent)
-			sent[alias] = m
 		} else if !clipped[alias] {
+			g.Evict(memory.ContextEvent{Ref: claim(alias, m).Ref, Alias: alias, Actor: "reader", Role: "reader", Reason: "duplicate", Note: "已提供完整记忆"})
 			continue
+		}
+		if !g.Admit(memory.ContextEvent{Ref: claim(alias, m).Ref, Alias: alias, Role: "reader", Source: "retrieval", Layer: "L4a", Drawer: m.PrivacyDrawer, Note: "重档选用"}) {
+			continue
+		}
+		if fresh {
+			sent[alias] = m
 		} else {
 			delete(clipped, alias)
 		}
 		if withTrust {
-			fmt.Fprintf(&out, "\n重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, HideIdentifiers(m.Text+contextbuilder.MemorySuffix(m, loc)))
+			line := fmt.Sprintf("重档读者补充 [%s / trust=%s] %s\n", alias, m.Trust, HideIdentifiers(m.Text+contextbuilder.MemorySuffix(m, loc)))
+			out.WriteString("\n" + line)
+			written.add(claim(alias, m).Ref, "other", line)
 		} else {
 			fmt.Fprintf(&out, "\n重读补充 [%s] %s\n", alias, HideIdentifiers(m.Text))
 		}

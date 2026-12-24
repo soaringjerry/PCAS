@@ -151,6 +151,9 @@ func (s *Session) execConsultSpecialist(ctx context.Context, rawArgs json.RawMes
 		return marshalToolJSON(map[string]any{"role": displayName, "error": "后台核查暂时失败，请直接基于已查资料作答"}), trace
 	}
 	trace.Count = 1
+	for _, ref := range usedRefs {
+		s.recordRead(ref)
+	}
 	trace.Summary = "已完成后台专项核查"
 	return marshalToolJSON(map[string]any{
 		"specialist": displayName,

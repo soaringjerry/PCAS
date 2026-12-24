@@ -50,10 +50,44 @@ func decisionBatch(model, prompt string) (ai.DecisionRequest, []string) {
 	return req, ids
 }
 
+// Each candidate still has one choice. Combine mutually exclusive reasons
+// into the same rejection probability used for ranking and provider probes.
+// A legacy three-way distribution has no per-item reason.
+func rejectionProbability(a ai.DecisionAnswer) (float64, bool) {
+	for _, p := range a.Probabilities {
+		if !(p >= 0 && p <= 1) {
+			return 0, false
+		}
+	}
+	if p, legacy := a.Probabilities["drop"]; legacy {
+		for _, label := range []string{"low_rel", "outdated", "dup"} {
+			if _, mixed := a.Probabilities[label]; mixed {
+				return 0, false
+			}
+		}
+		return p, a.Choice == "drop" || a.Choice == "keep" || a.Choice == "open"
+	}
+	var total float64
+	for _, label := range []string{"low_rel", "outdated", "dup"} {
+		p, ok := a.Probabilities[label]
+		if !ok {
+			return 0, false
+		}
+		total += p
+	}
+	switch a.Choice {
+	case "low_rel", "outdated", "dup", "keep", "open":
+		return min(total, 1), total <= 1.000001
+	}
+	return 0, false
+}
+
 // Rank in digest order on ties. Openings must be a subset of the six
 // retained labels, as required by the JEV validator.
 func rankDecisions(resp ai.DecisionResponse, ids []string) (string, error) {
 	keep, open := []string{}, []string{}
+	var dropped []string
+	scores := make(map[string]float64, len(ids))
 	if len(ids) == 0 {
 		if _, ok := resp.Answers["probe"]; !ok {
 			return "", memory.ErrInvalid
@@ -61,24 +95,22 @@ func rankDecisions(resp ai.DecisionResponse, ids []string) (string, error) {
 	}
 	for _, id := range ids {
 		a := resp.Answers[id]
-		drop, ok := a.Probabilities["drop"]
-		if !ok || (a.Choice != "keep" && a.Choice != "open" && a.Choice != "drop") {
+		drop, ok := rejectionProbability(a)
+		if !ok {
 			return "", memory.ErrInvalid
 		}
 		if _, ok := a.Probabilities["open"]; a.Choice == "open" && !ok {
 			return "", memory.ErrInvalid
 		}
-		for _, probability := range a.Probabilities {
-			if probability < 0 || probability > 1 {
-				return "", memory.ErrInvalid
-			}
-		}
-		if a.Choice != "drop" || drop <= 0.5 {
+		scores[id] = drop
+		if a.Choice == "keep" || a.Choice == "open" || drop <= 0.5 {
 			keep = append(keep, id)
+		} else if a.Choice != "drop" {
+			dropped = append(dropped, id+":"+a.Choice)
 		}
 	}
 	sort.SliceStable(keep, func(i, j int) bool {
-		return resp.Answers[keep[i]].Probabilities["drop"] < resp.Answers[keep[j]].Probabilities["drop"]
+		return scores[keep[i]] < scores[keep[j]]
 	})
 	keep = keep[:min(6, len(keep))]
 	for _, id := range keep {
@@ -95,7 +127,8 @@ func rankDecisions(resp ai.DecisionResponse, ids []string) (string, error) {
 		Keep   []string `json:"keep"`
 		Open   []string `json:"open"`
 		Reason string   `json:"_reason"`
-	}{keep, open, reason})
+		Drop   []string `json:"drop,omitempty"`
+	}{keep, open, reason, dropped})
 	return string(out), err
 }
 

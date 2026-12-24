@@ -11,17 +11,33 @@ import (
 // All three joins enforce the origin barrier, including for history and self seeds.
 // Similarity scores never become persistent semantic relationships.
 func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext) ([]memory.Relation, []memory.Ref, error) {
+	return GraphWithParentsTx(ctx, tx, scope, seeds, b, history, temporal, nil)
+}
+
+// GraphWithParentsTx optionally records the exact discovery direction. The
+// relation itself may point the other way. Visibility affects only this
+// projection, never which rows the original traversal visits.
+func GraphWithParentsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext, parents map[memory.Ref]memory.Ref) ([]memory.Relation, []memory.Ref, error) {
+	visible := "false"
+	if parents != nil {
+		visible = `r.privacy_drawer IN ('public','work') AND a.privacy_drawer IN ('public','work') AND z.privacy_drawer IN ('public','work')
+			AND (NOT owner_has_vault_records(l.owner_id) OR NOT EXISTS (
+				SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=l.owner_id AND v.id IN (l.id,l.from_id,l.to_id)))`
+	}
 	relations := []memory.Relation{}
 	added := []memory.Ref{}
 	frontier := []string{}
 	seen := map[memory.ID]bool{}
 	edges := map[memory.ID]bool{}
 	for _, ref := range seeds {
+		if !memory.GatewayFrom(ctx).CanExpand(ref) {
+			continue
+		}
 		frontier = append(frontier, string(ref.ID))
 		seen[ref.ID] = true
 	}
 	for hop := 0; hop < b.Hops && len(frontier) > 0 && len(relations) < b.Edges; hop++ {
-		rows, err := tx.Query(ctx, `SELECT l.id::text,l.version,l.from_id::text,l.from_version,a.kind,l.to_id::text,l.to_version,z.kind,l.relation_type,rv.recorded_at
+		rows, err := tx.Query(ctx, `SELECT l.id::text,l.version,l.from_id::text,l.from_version,a.kind,l.to_id::text,l.to_version,z.kind,l.relation_type,rv.recorded_at,`+visible+`
 		FROM relations l JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(l.owner_id,l.id,l.version)
 		JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(l.owner_id,l.id,l.version)
 		JOIN owner_memory_records a ON (a.owner_id,a.id)=(l.owner_id,l.from_id) JOIN owner_memory_records z ON (z.owner_id,z.id)=(l.owner_id,l.to_id)
@@ -49,7 +65,8 @@ func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.
 			r := memory.Relation{Evidence: []memory.ID{}}
 			r.Kind = memory.RelationKind
 			r.State = "active"
-			if err := rows.Scan(&r.ID, &r.Version, &r.From.ID, &r.From.Version, &r.From.Kind, &r.To.ID, &r.To.Version, &r.To.Kind, &r.Type, &r.RecordedAt); err != nil {
+			var record bool
+			if err := rows.Scan(&r.ID, &r.Version, &r.From.ID, &r.From.Version, &r.From.Kind, &r.To.ID, &r.To.Version, &r.To.Kind, &r.Type, &r.RecordedAt, &record); err != nil {
 				rows.Close()
 				return nil, nil, err
 			}
@@ -58,8 +75,15 @@ func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.
 			}
 			edges[r.ID] = true
 			relations = append(relations, r)
+			if record && seen[r.From.ID] != seen[r.To.ID] {
+				if seen[r.From.ID] {
+					parents[r.To] = r.From
+				} else {
+					parents[r.From] = r.To
+				}
+			}
 			for _, ref := range []memory.Ref{r.From, r.To} {
-				if !seen[ref.ID] {
+				if !seen[ref.ID] && memory.GatewayFrom(ctx).CanExpand(ref) {
 					seen[ref.ID] = true
 					added = append(added, ref)
 					frontier = append(frontier, string(ref.ID))

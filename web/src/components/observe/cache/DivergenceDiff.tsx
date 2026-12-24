@@ -79,20 +79,20 @@ function Line({ line }: { line: DiffLine }) {
   )
 }
 
-function unifiedDiffText(d: CacheDivergence): string {
+function unifiedDiffText(d: CacheDivergence, fracture: number | null): string {
   const { before, changed, after } = buildDiff(d)
   const sign = (l: DiffLine) => (l.kind === 'del' ? '-' : l.kind === 'add' ? '+' : ' ')
   return [
-    '--- 上一次',
+    '--- 基线',
     '+++ 本次',
-    `@@ ${d.segmentLabel || d.target} 第 ${d.line} 行 第 ${d.column} 列 (byte ${d.byteOffset}) @@`,
+    `@@ ${d.segmentLabel || d.target} 第 ${d.line} 行 第 ${d.column} 列 (byte ${fracture ?? d.byteOffset}) @@`,
     ...[...before, ...changed, ...after].map((l) => `${sign(l)}${l.text}`),
   ].join('\n')
 }
 
 /** 100% theme-native (light & dark adaptive) wrapped unified diff at the exact byte divergence. */
-export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDivergence }>(function DivergenceDiff(
-  { divergence: d },
+export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDivergence; fracture: number | null }>(function DivergenceDiff(
+  { divergence: d, fracture },
   ref,
 ) {
   const toast = useToast()
@@ -105,7 +105,7 @@ export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDiverge
 
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(unifiedDiffText(d))
+      await navigator.clipboard.writeText(unifiedDiffText(d, fracture))
       toast.show('已复制 unified diff')
     } catch {
       toast.show('复制失败，请手动选中复制')
@@ -116,8 +116,9 @@ export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDiverge
     <section className="cx-diff" aria-label="首个分叉位置差异" ref={ref} tabIndex={-1}>
       <div className="cx-diff-head">
         <dl className="cx-diff-pos">
-          <div><dt>字节</dt><dd className="obs-mono">{d.byteOffset.toLocaleString('en-US')}</dd></div>
-          <div><dt>字符</dt><dd className="obs-mono">{d.charOffset.toLocaleString('en-US')}</dd></div>
+          <div><dt>分歧字节</dt><dd className="obs-mono">{(fracture ?? d.byteOffset).toLocaleString('en-US')}</dd></div>
+          {fracture !== d.byteOffset && <div><dt>字符起始字节</dt><dd className="obs-mono">{d.byteOffset.toLocaleString('en-US')}</dd></div>}
+          <div><dt>字符偏移</dt><dd className="obs-mono">{d.charOffset.toLocaleString('en-US')}</dd></div>
           <div><dt>分段</dt><dd>{d.segmentLabel || d.target || '—'}</dd></div>
           <div><dt>段内行</dt><dd className="obs-mono">{d.sectionLine}</dd></div>
           <div><dt>行列</dt><dd className="obs-mono">{d.line}:{d.column}</dd></div>
@@ -144,7 +145,7 @@ export const DivergenceDiff = forwardRef<HTMLElement, { divergence: CacheDiverge
           </Button>
         </div>
       </div>
-      <div className="cx-diff-body obs-mono" role="group" aria-label="上一次与本次的差异">
+      <div className="cx-diff-body obs-mono" role="group" aria-label="基线与本次的差异">
         {!d.window.prev.length && !d.window.curr.length && <div className="cx-diff-gap">没有可显示的差异文本</div>}
         {hiddenBefore > 0 && <div className="cx-diff-gap">… 前面省略 {hiddenBefore} 行一致内容</div>}
         {shownBefore.map((l, i) => <Line key={`b${i}`} line={l} />)}

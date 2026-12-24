@@ -1,0 +1,40 @@
+.rp-controls .rp-chapters {
+  position: relative;
+  gap: 6px;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  scrollbar-width: none;
+  mask-image: linear-gradient(to right, var(--chapter-left, black), black 14px, black calc(100% - 14px), var(--chapter-right, black));
+}
+
+.rp-controls .rp-chapters[data-before] {
+  --chapter-left: transparent;
+}
+
+.rp-controls .rp-chapters[data-after] {
+  --chapter-right: transparent;
+}
+
+.rp-controls .rp-chapters li {
+  flex: none;
+}
+
+.rp-controls .rp-chapters .rp-chapter {
+  height: 25px;
+  padding-inline: 4px;
+  font-size: 12px;
+  outline-offset: -1px;
+}
+
+.rp-controls .rp-chapters [aria-current='step'] {
+  font-weight: 600;
+  color: var(--rp-accent);
+}
+
+@container (max-width: 680px) {
+  .rp-controls .rp-chapters .rp-chapter {
+    height: 32px;
+    min-width: 38px;
+    padding-inline: 6px;
+  }
+}

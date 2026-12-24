@@ -1,76 +1,32 @@
-import { useEffect, useMemo, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
-import { CheckCircle2, LockKeyhole, ShieldCheck, Sparkles, X } from 'lucide-react'
-import { estimateTextWidth } from '../../graph/layout'
-import { edgeCurve, layoutReplay, orientationFor, type ChipBox, type Orbit } from './layoutReplay'
-import type { ReplayFrame } from './replayFrame'
-import { canvasLabel, STAGE_LABEL, type JevVerdict, type ObserveReplayBundle, type ReplayNode } from './types'
+import { masked } from './contextEvents'
+import { toolMemories, toolReturns } from './evidence'
+import { delivered } from './delivery'
+import { useLayoutEffect, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import {
+  Search,
+  ChevronDown,
+  ChevronUp,
+  ArrowUpRight,
+  BookOpen,
+  ChevronRight,
+  SlidersHorizontal,
+  LockKeyhole,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
+import { Link } from 'react-router'
 import { useReplayCamera } from './useReplayCamera'
-import type { ReplaySpeed } from './useReplayClock'
+import { activeRoundAt, toolContext } from './signal'
+import { canvasLabel, type ObserveReplayBundle, type ReplayNode } from './types'
+import type { ReplayFrame } from './replayFrame'
+import { truncateName, type ReplayGraph } from './memoryMap'
 
-const BLOCK_LABEL = {
-  vault: '保险箱物理隔离',
-  private: '私人记忆脱敏放行',
-  self_terminal: '┤ 一跳即止（自我泳道）',
-} as const
-
-const VERDICT_META: Record<JevVerdict, { text: string; color: string }> = {
-  keep: { text: '保留', color: '#059669' },
-  open: { text: '翻原文', color: '#d97706' },
-  dropped: { text: '筛除', color: '#64748b' },
-}
-
-function moduleAccent(n: ReplayNode): string {
-  if (n.drawer === 'vault') return '#e11d48'
-  if (n.lane === 'self') return '#7c3aed'
-  if (n.drawer === 'private') return '#0d9488'
-  if (n.kind === 'round') return '#4f46e5'
-  if (n.kind === 'tool') return n.attrs?.error === 1 ? '#e11d48' : '#0284c7'
-  if (n.stage === 'origin') return '#2563eb'
-  if (n.stage === 'guard') return '#059669'
-  if (n.stage === 'assemble') {
-    if (n.id.startsWith('bp1')) return '#4f46e5'
-    if (n.id.startsWith('bp2')) return '#0284c7'
-    if (n.id.startsWith('bp3')) return '#0d9488'
-    return '#64748b'
-  }
-  if (n.kind === 'entity') return '#4f46e5'
-  if (n.kind === 'source') return '#0d9488'
-  return '#3b82f6'
-}
-
-function moduleBadgeText(n: ReplayNode, verdict?: JevVerdict): string {
-  if (verdict) return VERDICT_META[verdict].text
-  const bytes = n.attrs?.bytes
-  if (typeof bytes === 'number' && bytes > 0) {
-    return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`
-  }
-  if (n.kind === 'round') return n.attrs?.movingBreakpoint === 1 ? 'BP+' : `R${n.attrs?.round ?? ''}`
-  if (n.kind === 'tool') return n.attrs?.error === 1 ? '异常' : `${n.attrs?.count ?? 0} 条`
-  if (n.lane === 'self') return '┤ 叶子'
-  if (n.drawer === 'vault') return '已隔离'
-  if (n.drawer === 'private') return '已脱敏'
-  if (n.kind === 'entity') return '实体'
-  if (n.kind === 'source') return '原文'
-  return ''
-}
-
-function clipText(text: string, maxPx: number, fontSize = 12.5): string {
-  if (estimateTextWidth(text, fontSize) <= maxPx) return text
-  let acc = ''
-  for (const ch of text) {
-    if (estimateTextWidth(acc + ch + '…', fontSize) > maxPx) break
-    acc += ch
-  }
-  return acc + '…'
-}
-
-function onKeyActivate(e: KeyboardEvent, fn: () => void) {
-  if (e.key !== 'Enter' && e.key !== ' ') return
-  e.preventDefault()
-  e.stopPropagation()
-  fn()
-}
-
+import { SignalKey, type Lens } from './SignalKey'
+import { lensInfo, routeStory, retrievals } from './retrieval'
+import { skyLayout } from './skyLayout'
+import { rail } from './routes'
+import { Synapses } from './Synapses'
+import { storyAt } from './story'
 export interface ReplayCameraHandle {
   zoomPct: number
   zoomIn: () => void
@@ -78,433 +34,576 @@ export interface ReplayCameraHandle {
   reset: () => void
 }
 
-interface ReplayCanvasProps {
+interface Props {
   bundle: ObserveReplayBundle
   frame: ReplayFrame
+  answer?: string
+  cache?: ReactNode
+  detailed: boolean
+  onDetail: (v: boolean) => void
+  expanded: boolean
+  onExpand: () => void
   playing: boolean
-  speed: ReplaySpeed
   selectedId: string | null
   onSelect: (id: string) => void
-  onCameraChange?: (handle: ReplayCameraHandle) => void
+  onClearSelection: () => void
+  graph: ReplayGraph | null
+  usageId: string | null
+  onCameraChange: (ctrl: ReplayCameraHandle) => void
+  lens: Lens | null
+  setLens: (v: Lens | null) => void
   children?: ReactNode
 }
+type RailProps = Pick<Props, 'bundle' | 'frame' | 'onSelect' | 'selectedId'>
 
-function SiliconModule({
-  node,
-  box,
-  totalAssemblyBytes,
-  verdict,
-  dim,
-  selected,
-  hasLeftPin,
-  hasRightPin,
-  onSelect,
-  onHover,
-}: {
-  node: ReplayNode
-  box: ChipBox
-  totalAssemblyBytes: number
-  verdict?: JevVerdict
-  dim: boolean
-  selected: boolean
-  hasLeftPin: boolean
-  hasRightPin: boolean
-  onSelect: () => void
-  onHover: (id: string) => void
-}) {
-  const { x, y, w, h } = box
-  const left = -w / 2
-  const top = -h / 2
-  const accent = verdict ? VERDICT_META[verdict].color : moduleAccent(node)
-  const shown = canvasLabel(node)
-  const badge = moduleBadgeText(node, verdict)
-  const badgeW = badge ? Math.max(34, Math.round(estimateTextWidth(badge, 10) + 10)) : 0
-  const maxTitlePx = w - 28 - (badgeW ? badgeW + 6 : 0)
-  const title = clipText(shown, maxTitlePx, 12)
-  const isVault = node.drawer === 'vault'
-  const isPrivateMask = node.drawer === 'private'
-  const isOrigin = node.stage === 'origin'
-  const isGuard = node.id === 'guard'
-  const bytes = typeof node.attrs?.bytes === 'number' ? node.attrs.bytes : 0
-  const byteShare = node.stage === 'assemble' && totalAssemblyBytes > 0 ? Math.min(1, bytes / totalAssemblyBytes) : 0
-
-  const cls = [
-    'rp-chip',
-    `rp-chip-${node.stage}`,
-    node.lane === 'self' && 'rp-chip-self',
-    isVault && 'rp-chip-vault',
-    verdict && `rp-jev-${verdict}`,
-    selected && 'selected',
-    dim && 'dim',
-  ]
-    .filter(Boolean)
-    .join(' ')
-
+/** Safety decisions and tool calls are events, not additional memories. */
+function CallTrack({ bundle, frame, selectedId, onSelect }: RailProps) {
+  const track = useRef<HTMLDivElement>(null)
+  const notes = bundle.nodes.filter((n) => n.lane === 'self' || masked(n))
+  const turns = bundle.nodes.filter((n) => n.kind === 'round')
+  const active = activeRoundAt(
+    bundle,
+    frame.cursorMs,
+    bundle.nodes.find((n) => n.id === selectedId),
+  )
+  useEffect(() => {
+    const rail = track.current,
+      el = rail?.querySelector<HTMLElement>('[aria-current=step]')
+    if (!rail || !el || rail.scrollWidth <= rail.clientWidth) return
+    rail.scrollLeft = Math.max(0, el.offsetLeft - rail.clientWidth * 0.4)
+  }, [active])
+  const props = (n: ReplayNode) => ({
+    'aria-label': '节点：' + canvasLabel(n),
+    'data-node-id': n.id,
+    'aria-pressed': selectedId === n.id,
+    title: canvasLabel(n),
+    onClick: () => onSelect(n.id),
+    'data-reached': frame.visibleNodes.has(n.id),
+  })
+  if (!notes.length && !turns.length) return null
   return (
-    <g
-      className={cls}
-      transform={`translate(${x} ${y})`}
-      style={{ '--chip-accent': accent } as CSSProperties}
-      role="button"
-      tabIndex={0}
-      aria-label={`节点：${shown}`}
-      aria-pressed={selected}
-      data-node-id={node.id}
-      onMouseEnter={() => onHover(node.id)}
-      onMouseLeave={() => onHover('')}
-      onClick={onSelect}
-      onKeyDown={(e) => onKeyActivate(e, onSelect)}
-    >
-      <title>{shown}</title>
-
-      {/* Outer selection glow */}
-      {selected && <rect x={left - 3} y={top - 3} width={w + 6} height={h + 6} rx={12} className="rp-chip-focus" />}
-
-      {/* Module silicon body */}
-      <rect x={left} y={top} width={w} height={h} rx={9.5} className="rp-chip-body" />
-
-      {/* Left accent stripe */}
-      <rect x={left + 1} y={top + 6} width={3.2} height={h - 12} rx={1.6} fill={accent} opacity={0.92} />
-
-      {/* Proportional byte gauge inside BP1..Tail bus modules */}
-      {byteShare > 0 && (
-        <rect
-          x={left + 10}
-          y={top + h - 5.5}
-          width={Math.max(8, (w - 20) * byteShare)}
-          height={2.5}
-          rx={1.25}
-          fill={accent}
-          opacity={0.55}
-        />
+    <div className="rp-track" data-phase={frame.stage}>
+      {notes.length > 0 && (
+        <div className="rp-safeguards">
+          {notes.map((n) => {
+            const note = bundle.selfNotes.find((s) => s.id === n.id)
+            const vault = n.drawer === 'vault'
+            const recorded = vault && Number(n.attrs?.recordedCount) > 0
+            const label = vault
+              ? recorded
+                ? '保险箱拦截'
+                : n.attrs?.recordedCount === 0
+                  ? '回看隐藏'
+                  : '保险箱'
+              : n.drawer === 'private'
+                ? '私人脱敏'
+                : note?.source === 'related'
+                  ? '回看关联'
+                  : note?.source === 'tool'
+                    ? 'R' + note.round + ' 日记'
+                    : '自我记忆'
+            const Icon = vault ? LockKeyhole : n.drawer === 'private' ? ShieldCheck : BookOpen
+            return (
+              <button
+                key={n.id}
+                type="button"
+                {...props(n)}
+                className={recorded ? 'rp-blocked' : n.lane === 'self' ? 'rp-self' : ''}
+                data-flash={
+                  recorded &&
+                  frame.visibleNodes.has(n.id) &&
+                  frame.cursorMs - n.atMs < Math.min(frame.durationMs * 0.055, 200)
+                }
+              >
+                <Icon size={14} />
+                <span>{label}</span>
+              </button>
+            )
+          })}
+        </div>
       )}
-
-      {/* Left & Right metallic I/O solder pins */}
-      {hasLeftPin && <circle cx={left} cy={0} r={3.2} className="rp-pin" />}
-      {hasRightPin && <circle cx={w / 2} cy={0} r={3.2} className="rp-pin" />}
-
-      {/* Status glyph */}
-      <g transform={`translate(${left + 10} -7)`}>
-        {isVault ? (
-          <LockKeyhole size={13} color={accent} />
-        ) : isPrivateMask ? (
-          <ShieldCheck size={13} color={accent} />
-        ) : isGuard ? (
-          <CheckCircle2 size={13} color={accent} />
-        ) : isOrigin ? (
-          <Sparkles size={13} color={accent} />
-        ) : (
-          <circle cx={5} cy={7} r={3.4} fill={accent} />
-        )}
-      </g>
-
-      {/* Crisp module label */}
-      <text x={left + 26} y={badge && byteShare > 0 ? -1 : 1} dominantBaseline="central" className="rp-chip-title">
-        {title}
-      </text>
-
-      {/* Right micro-pill */}
-      {badge && (
-        <g transform={`translate(${w / 2 - badgeW - 7} -9)`} className="rp-chip-tag">
-          <rect width={badgeW} height={18} rx={5.5} />
-          <text x={badgeW / 2} y={9.5} textAnchor="middle" dominantBaseline="central">
-            {badge}
-          </text>
-        </g>
-      )}
-    </g>
+      <div className="rp-rounds" ref={track}>
+        {turns.map((n, i) => {
+          if (!frame.visibleNodes.has(n.id)) return null
+          const round = Number(n.attrs?.round)
+          const tools = bundle.nodes.filter((t) => t.kind === 'tool' && t.attrs?.round === round)
+          const output =
+            !tools.length &&
+            frame.cursorMs >= frame.durationMs &&
+            i === turns.length - 1 &&
+            bundle.summary.status === 'returned' &&
+            !bundle.coverage.missing.includes('incomplete_trace') &&
+            !bundle.selfNotes.some((t) => t.source === 'tool' && t.round === round)
+          return (
+            <span
+              className="rp-turn sn-round"
+              data-round={round}
+              key={n.id}
+              aria-current={active === round ? 'step' : undefined}
+            >
+              {i > 0 && <ChevronRight size={12} />}
+              <button type="button" {...props(n)}>
+                第 {round} 轮{output ? ' · 输出' : ''}
+              </button>
+              {tools
+                .filter((t) => frame.visibleNodes.has(t.id))
+                .map((t) => {
+                  const { role } = toolContext(t, bundle)
+                  return (
+                    <button key={t.id} type="button" {...props(t)} className="rp-probe">
+                      {role || t.label}
+                    </button>
+                  )
+                })}
+            </span>
+          )
+        })}
+      </div>
+    </div>
   )
 }
 
+const access = (fn: () => void) => ({
+  onClick: fn,
+  onKeyDown: (e: React.KeyboardEvent<SVGGElement>) => {
+    if (e.key === ' ' || e.key === 'Enter') {
+      e.preventDefault()
+      e.stopPropagation()
+      fn()
+    }
+  },
+})
+
 export function ReplayCanvas({
+  answer,
+  detailed,
+  onDetail,
+  expanded,
+  onExpand,
+  cache,
   bundle,
   frame,
   playing,
-  speed,
   selectedId,
   onSelect,
+  onClearSelection,
   onCameraChange,
+  lens,
+  setLens,
+  graph,
+  usageId,
   children,
-}: ReplayCanvasProps) {
-  const [hover, setHover] = useState('')
-  const [more, setMore] = useState<Orbit>()
-  const { width, camera, pan, zoom, reset, bindings } = useReplayCamera()
-  const orientation = orientationFor(width)
-  const layout = useMemo(() => layoutReplay(bundle, orientation, width), [bundle, orientation, width])
-  const zoomPct = Math.round(camera.zoom * 100)
-
-  useEffect(() => {
-    if (!onCameraChange) return
-    onCameraChange({
-      zoomPct,
-      zoomIn: () => zoom(1.18),
-      zoomOut: () => zoom(1 / 1.18),
-      reset,
-    })
-  }, [onCameraChange, reset, zoom, zoomPct])
-
-  const totalAssemblyBytes = useMemo(
-    () =>
-      bundle.nodes
-        .filter((n) => n.stage === 'assemble')
-        .reduce((sum, n) => sum + (typeof n.attrs?.bytes === 'number' ? n.attrs.bytes : 0), 0),
-    [bundle.nodes],
-  )
-
-  const focus = hover && frame.visibleNodes.has(hover) ? hover : selectedId
-  const { incomingSet, outgoingSet } = useMemo(() => {
-    const inc = new Set<string>()
-    const out = new Set<string>()
-    for (const e of bundle.edges) {
-      inc.add(e.to)
-      out.add(e.from)
-    }
-    return { incomingSet: inc, outgoingSet: out }
-  }, [bundle.edges])
-
-  const traced = useMemo(() => {
-    const paths = bundle.edges.flatMap((e) => {
-      const curve = edgeCurve(layout, e)
-      return curve ? [{ e, curve }] : []
-    })
-    const neighbors = new Set<string>(focus ? [focus] : [])
-    if (focus) {
-      for (const e of bundle.edges) {
-        if (!frame.visibleEdges.has(e.id)) continue
-        if (e.from === focus) neighbors.add(e.to)
-        if (e.to === focus) neighbors.add(e.from)
+}: Props) {
+  const { width, height, camera, center, pan, zoom, reset, bindings } = useReplayCamera()
+  const [idle, setIdle] = useState('')
+  const [preview, setPreview] = useState('')
+  const [query, setQuery] = useState('')
+  const [index, setIndex] = useState(0)
+  const portrait = width < 660
+  const { layout, scene } = useMemo(() => skyLayout(bundle, graph, width, height), [bundle, graph, width, height])
+  const inputs = lens === 'input' && !selectedId ? layout.sites.filter(({ n }) => delivered(bundle, frame, n)) : []
+  // Keep both ends of a focused route in the phone viewport without re-laying out the map.
+  const inputYs: number[] = []
+  const traceLens = lens === 'input' || lens === 'hop' || lens === 'vector'
+  if (portrait && !playing && !selectedId && traceLens) {
+    const points = new Set(inputs.map((p) => p.n.id))
+    if (lens !== 'input') {
+      const routes = retrievals(bundle)
+      for (const { n } of layout.sites) {
+        const link = routes.get(n.id)
+        if (link?.route !== lens || !frame.visibleNodes.has(n.id) || !frame.visibleEdges.has(link.edge.id)) continue
+        points.add(link.edge.from)
+        points.add(n.id)
       }
     }
-    return { paths, neighbors }
-  }, [bundle.edges, focus, frame.visibleEdges, layout])
-
-  const extras = (Object.entries(layout.clusters) as [Orbit, ChipBox][]).flatMap(([key, box]) => {
-    const hidden = layout.overflow[key]?.filter((n) => frame.visibleNodes.has(n.id)) ?? []
-    if (hidden.length === 0) return []
-    const label = key === 'self' ? '自我意识' : STAGE_LABEL[key]
-    return [{ key, box, label, nodes: hidden }]
-  })
-  const expanded = extras.find((item) => item.key === more)
-
-  const select = (id: string) => {
-    setMore(undefined)
-    onSelect(id)
+    if (points.size) {
+      inputYs.push(layout.hub.y)
+      const hub = layout.labels.get('hub')
+      if (hub) inputYs.push(hub.y - hub.height / 2, hub.y + hub.height / 2)
+    }
+    // Caption placement can extend well past its point on a crowded map.
+    for (const p of layout.sites) {
+      if (!points.has(p.n.id)) continue
+      inputYs.push(p.y)
+      const label = layout.labels.get(p.n.id)
+      if (label) inputYs.push(label.y - label.height / 2, label.y + label.height / 2)
+    }
   }
-
-  return (
-    <div
-      data-orientation={orientation}
-      className="rp-canvas"
-      style={{ '--rp-pulse-ms': `${Math.round(920 / speed)}ms` } as CSSProperties}
-      onKeyDown={(e) => {
-        const move: Record<string, [number, number]> = {
-          w: [0, 32],
-          a: [32, 0],
-          s: [0, -32],
-          d: [-32, 0],
-        }
-        const delta = move[e.key.toLowerCase()]
-        if (delta) {
-          e.preventDefault()
-          pan(...delta)
-        } else if (e.key === '+' || e.key === '=') {
-          e.preventDefault()
-          zoom(1.18)
-        } else if (e.key === '-') {
-          e.preventDefault()
-          zoom(1 / 1.18)
-        } else if (e.key === '0') {
-          e.preventDefault()
-          reset()
-        }
-      }}
-    >
-      <svg
-        {...bindings}
-        className="rp-svg"
-        viewBox={`0 0 ${layout.width} ${layout.height}`}
-        tabIndex={-1}
-        role="group"
-        aria-label="苹果芯片电流五列因果流向画布"
-        preserveAspectRatio="xMidYMid meet"
-      >
-        <g className="rp-camera" transform={`translate(${camera.x} ${camera.y}) scale(${camera.zoom})`}>
-          {/* Column architectural headers & hair-thin vertical die dividers */}
-          {orientation === 'horizontal' && (
-            <g className="rp-col-guides" aria-hidden="true">
-              {layout.columns.map((col, idx) => (
-                <g key={col.key}>
-                  {idx > 0 && (
-                    <line
-                      x1={col.x - col.width / 2}
-                      y1={14}
-                      x2={col.x - col.width / 2}
-                      y2={layout.height - 14}
-                      className="rp-col-divider"
-                    />
-                  )}
-                  <text x={col.x - col.width / 2 + 16} y={28} className="rp-col-header">
-                    {col.title}
-                  </text>
-                </g>
-              ))}
-            </g>
-          )}
-
-          {/* Dedicated bottom violet consciousness sub-rail */}
-          {layout.selfRail && (
-            <g className="rp-self-rail">
-              <rect
-                x={layout.selfRail.x}
-                y={layout.selfRail.y}
-                width={layout.selfRail.width}
-                height={layout.selfRail.height}
-                rx={12}
-                className="rp-self-rail-bg"
-              />
-              <text x={layout.selfRail.x + 14} y={layout.selfRail.y + 18} className="rp-self-rail-title">
-                system_self 自我意识轨道 · ┤ 一跳即止（绝不向外多跳或导出）
-              </text>
-            </g>
-          )}
-
-          {/* Pin-to-pin silicon bus traces + animated electric current packets */}
-          <g className="rp-traces">
-            {traced.paths.map(({ e, curve: { d, p1, angle } }) => {
-              if (!frame.visibleEdges.has(e.id)) return null
-              const isVaultBlock = e.blocked?.reason === 'vault'
-              const isPrivateMask = e.blocked?.reason === 'private'
-              const isSelfStop = e.blocked?.reason === 'self_terminal'
-              const isDropped = frame.jev.get(e.to) === 'dropped' || frame.jev.get(e.from) === 'dropped'
-              const isLit = Boolean(focus && (e.from === focus || e.to === focus))
-              const isDim = Boolean(focus && !isLit)
-              const hasCurrent =
-                !isDropped &&
-                !isVaultBlock &&
-                (isLit || (playing && frame.liveEdges.has(e.id)) || (!playing && !focus && !e.blocked))
-
-              const strokeColor = isVaultBlock
-                ? '#e11d48'
-                : isSelfStop
-                  ? '#7c3aed'
-                  : isPrivateMask
-                    ? '#0d9488'
-                    : isLit
-                      ? '#2563eb'
-                      : undefined
-
-              const cls = [
-                'rp-trace',
-                isLit && 'lit',
-                isDim && 'dim',
-                isDropped && 'faded',
-                isVaultBlock && 'vault-blocked',
-                isSelfStop && 'self-stop',
-              ]
-                .filter(Boolean)
-                .join(' ')
-
+  if (portrait && !playing && (lens === 'agent' || selectedId)) {
+    const selected = bundle.nodes.find((n) => n.id === selectedId)
+    const refs = new Set<string>()
+    layout.tools.forEach((tool, i) => {
+      if (!frame.visibleNodes.has(tool.id)) return
+      if (
+        selected &&
+        selected !== tool &&
+        !(
+          selected.kind === 'round' &&
+          (selected.attrs?.round === tool.attrs?.round || toolReturns(bundle, tool, frame).includes(selected))
+        )
+      )
+        return
+      inputYs.push(layout.hub.y, layout.probes[i].y)
+      for (const m of toolMemories(bundle, tool, frame)) refs.add(m.id)
+    })
+    for (const p of layout.sites) if (refs.has(p.n.id)) inputYs.push(p.y)
+  }
+  const low = Math.min(...inputYs)
+  const high = Math.max(...inputYs)
+  const focusY = inputYs.length ? (low + high) * 0.5 : undefined
+  const fitHeight = portrait
+    ? inputYs.length
+      ? Math.max(
+          lens === 'agent' || lens === 'hop' || lens === 'vector' ? 0.38 : 0.55,
+          height / (high - low + (traceLens ? 54 : 144)),
+        )
+      : 1
+    : height / layout.height
+  const fit = Math.min(1, width / layout.width, fitHeight)
+  const offsetX = (width - layout.width * fit) / 2
+  const mapHeight = portrait ? Math.max(height, Math.ceil(layout.height * fit), !graph ? 740 : 0) : height
+  const offsetY = Math.max(0, (mapHeight - layout.height * fit) / 2)
+  const viewport = useRef<HTMLDivElement>(null)
+  const visible = frame.visibleNodes
+  const selectedRef = bundle.jevDecisions.find((d) => d.nodeId === selectedId)?.refNodeId ?? selectedId
+  const current = layout.sites.find((p) => p.n.id === selectedRef)
+  const peek = !selectedId && !playing && scene.points.find((p) => !p.node && p.id === idle)
+  const hover = !playing && scene.points.find((p) => !p.node && p.id === preview)
+  const reveal = hover || peek
+  // The current graph may have thousands of quiet nodes. Its JSX and
+  // geometry do not depend on the per-frame cursor or camera transform.
+  const backdrop = useMemo(
+    () => (
+      <>
+        {' '}
+        <g className="sn-rest" fill="none" pointerEvents="none">
+          {scene.lines.map(({ from, to }, i) => (
+            <path
+              d={rail(from, to, i % 2 ? 1 : -1).line}
+              key={i}
+              stroke="currentColor"
+              strokeWidth={0.9}
+              opacity={reveal && (reveal === from || reveal === to) ? 0.92 : 0.22}
+            />
+          ))}
+        </g>
+        <g className="sn-rest">
+          {scene.points
+            .filter((p) => !p.node)
+            .map((p) => {
+              const name = p.context!.name
               return (
                 <g
-                  key={e.id}
-                  className={cls}
-                  data-edge-id={e.id}
-                  data-blocked={e.blocked?.reason}
-                  style={strokeColor ? ({ '--trace-color': strokeColor } as CSSProperties) : undefined}
-                  role={e.blocked ? 'img' : undefined}
-                  aria-label={e.blocked ? BLOCK_LABEL[e.blocked.reason] : undefined}
+                  key={p.id}
+                  transform={'translate(' + p.x + ' ' + p.y + ')'}
+                  role="button"
+                  tabIndex={0}
+                  className={'rp-idle' + (p.radius < 3.9 ? ' sn-far' : '')}
+                  aria-label={'星图背景：' + name}
+                  data-map-key={p.id}
+                  aria-pressed={peek === p}
+                  onPointerEnter={(e) => {
+                    if (e.pointerType !== 'touch') setPreview(p.id)
+                  }}
+                  onPointerLeave={() => setPreview('')}
+                  onFocus={() => setPreview(p.id)}
+                  onBlur={() => setPreview('')}
+                  {...access(() => {
+                    setPreview('')
+                    setIdle(p.id === idle ? '' : p.id)
+                  })}
                 >
-                  <path d={d} className="rp-trace-base" />
-                  {hasCurrent && (
-                    <path
-                      d={d}
-                      className={`rp-trace-current${isSelfStop ? ' violet' : isLit ? ' bright' : ''}`}
-                      pathLength={100}
-                    />
-                  )}
-                  {isSelfStop && (
-                    <g className="rp-terminal-cap" transform={`translate(${p1.x} ${p1.y}) rotate(${angle})`}>
-                      <line x1={-4} y1={-7} x2={-4} y2={7} />
-                      <line x1={0} y1={-9} x2={0} y2={9} />
-                    </g>
-                  )}
-                  {isVaultBlock && (
-                    <g className="rp-vault-breaker" transform={`translate(${p1.x} ${p1.y})`}>
-                      <circle r={8.5} />
-                      <line x1={-3.5} y1={-3.5} x2={3.5} y2={3.5} />
-                      <line x1={3.5} y1={-3.5} x2={-3.5} y2={3.5} />
-                    </g>
-                  )}
+                  <circle r={Math.max(p.radius + 5, 10)} fill="transparent" />
+                  <circle className="rp-seed" r={p.radius} />
                 </g>
               )
             })}
-          </g>
-
-          {/* Silicon chip modules */}
-          {bundle.nodes.map((n) => {
-            const box = layout.nodes[n.id]
-            if (!box || !frame.visibleNodes.has(n.id)) return null
-            return (
-              <SiliconModule
-                key={n.id}
-                node={n}
-                box={box}
-                totalAssemblyBytes={totalAssemblyBytes}
-                verdict={frame.jev.get(n.id)}
-                dim={Boolean(focus && !traced.neighbors.has(n.id))}
-                selected={selectedId === n.id}
-                hasLeftPin={n.stage !== 'origin' && incomingSet.has(n.id)}
-                hasRightPin={n.lane !== 'self' && n.drawer !== 'vault' && outgoingSet.has(n.id)}
-                onSelect={() => select(n.id)}
-                onHover={setHover}
-              />
-            )
-          })}
-
-          {/* Folded overflow module chips */}
-          {extras.map(({ key, box, label, nodes }) => {
-            const toggle = () => setMore(more === key ? undefined : key)
-            return (
-              <g
-                key={key}
-                className="rp-more-chip"
-                role="button"
-                tabIndex={0}
-                aria-expanded={more === key}
-                aria-label={`${label} +${nodes.length} 更多`}
-                transform={`translate(${box.x} ${box.y})`}
-                onClick={toggle}
-                onKeyDown={(e) => onKeyActivate(e, toggle)}
-              >
-                <rect x={-box.w / 2} y={-box.h / 2} width={box.w} height={box.h} rx={8} />
-                <text textAnchor="middle" dominantBaseline="central">
-                  {more === key ? '收起折叠项' : `+${nodes.length} 条其余${label}`}
-                </text>
-              </g>
-            )
-          })}
         </g>
-      </svg>
-
-      {expanded && !selectedId && (
-        <div className="rp-overflow" role="group" aria-label={expanded.label}>
-          <div className="rp-inspector-head">
-            <strong>
-              {expanded.label}（其余 {expanded.nodes.length} 条）
-            </strong>
-            <button type="button" className="obs-clear-btn" aria-label="关闭列表" onClick={() => setMore(undefined)}>
-              <X size={15} />
-            </button>
-          </div>
-          {expanded.nodes.map((n) => (
-            <button type="button" key={n.id} className="link-btn" onClick={() => select(n.id)}>
-              {canvasLabel(n)}
+      </>
+    ),
+    [scene, reveal, idle, peek],
+  )
+  const needle = query.trim().toLocaleLowerCase()
+  const matches = needle
+    ? layout.sites.filter(
+        ({ n }) =>
+          visible.has(n.id) && [n.alias, n.label, n.preview, n.id].some((t) => t?.toLocaleLowerCase().includes(needle)),
+      )
+    : []
+  const found = matches.length ? matches[index % matches.length] : undefined
+  const zoomPct = Math.round(camera.zoom * fit * 100)
+  const highlight = selectedId || (needle && lens !== 'input') ? null : lens
+  const names = inputs
+    .slice(0, 2)
+    .map(({ n }) => '「' + truncateName(canvasLabel(n), 150) + '」')
+    .join(' 和 ')
+  const pickedInputs = inputs.length
+    ? names + (inputs.length > 2 ? ' 等 ' + inputs.length + ' 条记忆' : '') + ' 已进入首轮提示词'
+    : '当前还没有可逐条确认的主脑输入'
+  const say =
+    highlight && !playing
+      ? highlight === 'input'
+        ? { heading: '送入主脑', text: pickedInputs, nodeId: undefined }
+        : highlight === 'vector' || highlight === 'hop'
+          ? { ...routeStory(bundle, frame, highlight), nodeId: undefined }
+          : { heading: lensInfo[highlight].name, text: lensInfo[highlight].description, nodeId: undefined }
+      : storyAt(bundle, frame, { answer, selectedId: selectedId ?? found?.n.id })
+  const pick = (id: string) => {
+    setIdle('')
+    setLens(null)
+    onSelect(id)
+  }
+  const clearSearch = () => {
+    setQuery('')
+    setIndex(0)
+    reset()
+  }
+  const advance = (step: number) => setIndex((i) => (matches.length ? (i + matches.length + step) % matches.length : 0))
+  useEffect(() => {
+    onCameraChange({ zoomPct, zoomIn: () => zoom(1.22), zoomOut: () => zoom(1 / 1.22), reset })
+  }, [zoomPct, onCameraChange, zoom, reset])
+  useLayoutEffect(() => {
+    if (!viewport.current) return
+    if (found || current) {
+      const site = current ?? found!
+      if (found || (fit < 0.65 && layout.sites.length > 16) || portrait)
+        center({ x: offsetX + site.x * fit, y: offsetY + site.y * fit }, 1 / fit)
+      return
+    }
+    reset()
+  }, [found, current, center, fit, offsetX, offsetY, portrait, reset, layout.sites.length])
+  const activeStep = frame.stage
+  useEffect(() => {
+    const el = viewport.current
+    if (!el || !portrait || current || found) return
+    if (focusY !== undefined) {
+      el.scrollTop = offsetY + focusY * fit - el.clientHeight / 2
+      return
+    }
+    const target =
+      activeStep === 'origin'
+        ? layout.input
+        : activeStep === 'guard'
+          ? layout.guard
+          : activeStep === 'rounds' || activeStep === 'assemble'
+            ? layout.hub
+            : undefined
+    if (target) el.scrollTop = Math.max(0, offsetY + target.y * fit - el.clientHeight * 0.48)
+  }, [portrait, activeStep, mapHeight, current, found, layout, offsetY, fit, focusY])
+  useEffect(() => {
+    const el = viewport.current
+    if (!el || !portrait || !playing || camera.zoom !== 1 || found) return
+    const key = frame.event?.nodeId
+    const ref = bundle.jevDecisions.find((d) => d.nodeId === key)?.refNodeId ?? key
+    const probe = bundle.nodes
+      .filter((n) => n.kind === 'tool' && n.lane === 'main' && n.drawer !== 'private' && n.drawer !== 'vault')
+      .findIndex((n) => n.id === key)
+    const recent =
+      probe >= 0
+        ? layout.probes[probe]
+        : activeStep === 'guard'
+          ? layout.guard
+          : layout.sites.find((p) => p.n.id === ref)
+    if (recent) {
+      const y = offsetY + recent.y * fit
+      if (y < el.scrollTop + 35 || y > el.scrollTop + el.clientHeight - 90)
+        el.scrollTop = Math.max(y - el.clientHeight / 2, 0)
+    }
+  }, [frame.event, bundle, activeStep, layout, portrait, playing, camera.zoom, found, offsetY, fit])
+  return (
+    <>
+      <div className="sn-options">
+        <SignalKey
+          lens={highlight}
+          onChange={(v) => {
+            onClearSelection()
+            setLens(v)
+            if (needle) clearSearch()
+          }}
+        />
+        <div className="sn-density" role="group" aria-label="图中信息量">
+          {['简洁', '详细'].map((name, i) => (
+            <button key={name} type="button" aria-pressed={detailed === (i === 1)} onClick={() => onDetail(i === 1)}>
+              {name}
             </button>
           ))}
         </div>
-      )}
-
-      {children}
-    </div>
+        {
+          <div className="sn-find">
+            <Search size={14} />
+            <input
+              type="text"
+              placeholder="定位已亮记忆"
+              aria-label="图内定位记忆"
+              value={query}
+              onChange={(e) => {
+                onClearSelection()
+                setQuery(e.target.value)
+                setIndex(0)
+                setLens(null)
+              }}
+              onKeyDown={(e) => {
+                e.stopPropagation()
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  advance(e.shiftKey ? -1 : 1)
+                }
+                if (e.key === 'Escape') clearSearch()
+              }}
+            />
+            {needle && (
+              <>
+                <span aria-live="polite">
+                  {found ? 1 + (index % matches.length) : 0}/{matches.length}
+                </span>
+                <button type="button" aria-label="上一个匹配" onClick={() => advance(-1)} disabled={matches.length < 2}>
+                  <ChevronUp size={13} />
+                </button>
+                <button type="button" aria-label="下一个匹配" onClick={() => advance(1)} disabled={matches.length < 2}>
+                  <ChevronDown size={13} />
+                </button>
+                <button type="button" aria-label="清空定位" onClick={clearSearch}>
+                  <X size={13} />
+                </button>
+              </>
+            )}
+          </div>
+        }
+      </div>
+      <div
+        className="rp-canvas"
+        data-lens={highlight ?? undefined}
+        data-orientation={portrait ? 'vertical' : 'horizontal'}
+        data-dock={current && current.x > layout.width * 0.6 ? 'left' : 'right'}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && lens && !selectedId) {
+            setLens(null)
+            e.stopPropagation()
+            return
+          }
+          if (e.key === 'Escape' && idle) {
+            setIdle('')
+            setPreview('')
+            e.stopPropagation()
+            return
+          }
+          if (e.metaKey || e.ctrlKey || e.altKey) return
+          const delta: Record<string, [number, number]> = { w: [0, 35], a: [35, 0], s: [0, -35], d: [-35, 0] }
+          if (delta[e.key]) pan(...delta[e.key])
+          else if (e.key === '+' || e.key === '=') zoom(1.22)
+          else if (e.key === '-') zoom(1 / 1.22)
+          else if (e.key === '0') reset()
+        }}
+      >
+        <div className="sn-scene">
+          <div className="rp-view" ref={viewport} data-zoomed={camera.zoom !== 1}>
+            <svg
+              className="rp-svg"
+              {...bindings}
+              role="group"
+              aria-label="记忆星图"
+              tabIndex={-1}
+              viewBox={'0 0 ' + width + ' ' + mapHeight}
+              style={portrait ? { height: mapHeight } : undefined}
+              onClick={(e) => {
+                if (!(e.target as Element).closest('[role=button]')) {
+                  setIdle('')
+                  setLens(null)
+                }
+              }}
+            >
+              <g transform={'translate(' + camera.x + ' ' + camera.y + ') scale(' + camera.zoom + ')'}>
+                <g transform={'translate(' + offsetX + ' ' + offsetY + ') scale(' + fit + ')'}>
+                  {backdrop}
+                  <g className="sn-rest">
+                    {layout.sites
+                      .filter((p) => !visible.has(p.n.id))
+                      .map((p) => (
+                        <circle
+                          key={'rest-' + p.n.id}
+                          data-rest-id={p.n.id}
+                          cx={p.x}
+                          cy={p.y}
+                          fill="currentColor"
+                          r={p.size * 0.28}
+                          pointerEvents="none"
+                        />
+                      ))}
+                  </g>
+                  <Synapses
+                    scene={scene}
+                    bundle={bundle}
+                    frame={frame}
+                    playing={playing}
+                    selectedId={selectedId}
+                    detailed={detailed}
+                    showPlacement={highlight === 'jev' || highlight === 'input'}
+                    foundId={found?.n.id}
+                    onSelect={pick}
+                    width={width}
+                    layout={layout}
+                  />
+                  {reveal && (
+                    <text
+                      className="rp-map-name"
+                      x={Math.max(66, Math.min(layout.width - 66, reveal.x))}
+                      y={reveal.y < 38 ? reveal.y + 22 : reveal.y - 13}
+                    >
+                      {truncateName(reveal.context!.name, 115, 13)}
+                    </text>
+                  )}
+                </g>
+              </g>
+            </svg>
+          </div>
+          {peek && usageId && (
+            <div className="rp-glance" role="group" aria-label="星图背景详情">
+              <span>
+                <strong>{peek.context!.name}</strong> · 当前星图，未在本次回放中点亮
+              </span>
+              <Link
+                to={
+                  '/library?tab=repo&view=graph&q=' +
+                  encodeURIComponent(peek.context!.name) +
+                  '&replayUsageId=' +
+                  encodeURIComponent(usageId)
+                }
+              >
+                查看图谱 <ArrowUpRight size={13} />
+              </Link>
+              <button type="button" aria-label="关闭星图背景详情" onClick={() => setIdle('')}>
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {children}
+        </div>
+        <div className="sn-phrase" aria-live={playing ? 'off' : 'polite'}>
+          <small>{say.heading}</small>
+          {say.nodeId ? (
+            <button type="button" title={say.text} onClick={() => pick(say.nodeId!)}>
+              <strong>{say.text}</strong>
+            </button>
+          ) : (
+            <strong>{say.text}</strong>
+          )}
+        </div>
+        <div className="sn-lens" data-many={!!bundle.rounds?.length}>
+          <CallTrack bundle={bundle} frame={frame} selectedId={selectedId} onSelect={pick} />
+          <button
+            type="button"
+            className="sn-details"
+            aria-expanded={expanded}
+            onClick={onExpand}
+            aria-label={expanded ? '收起调试信息' : '展开调试信息'}
+            title={expanded ? '收起调试信息' : '展开调试信息'}
+          >
+            <SlidersHorizontal size={14} />
+            {expanded ? '收起' : '调试'}
+          </button>
+          {cache}
+        </div>
+      </div>
+    </>
   )
 }

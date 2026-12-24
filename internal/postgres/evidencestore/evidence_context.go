@@ -70,7 +70,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		var allowed bool
 		err := row.Scan(&p.ID, &p.Version, &p.Text, &p.Role, &p.ExpressedAt, &p.RecordedAt, &p.title, &p.conversation, &p.branch, &p.external, &p.permitted, &p.currentVersion, &allowed)
 		if err == nil && !allowed {
-			modelcall.CountFiltered(ctx, 1)
+			modelcall.CountFilteredRef(ctx, p.Ref)
 			p.permitted = false
 		}
 		p.at = p.RecordedAt
@@ -122,7 +122,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 				}
 				// A reply may quote its parent. Reject the window along with its proof.
 				if !allowed {
-					modelcall.CountFiltered(ctx, 1)
+					modelcall.CountFilteredRef(ctx, ref)
 					return memory.ConversationResult{}, memory.ErrForbidden
 				}
 				out.ProofRefs = append(out.ProofRefs, ref)
@@ -265,9 +265,13 @@ func EvidenceContextsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, prin
 			return nil, nil, err
 		}
 		if len(blocked) > 0 {
-			visible := slices.DeleteFunc(slices.Clone(claims), func(c EvidenceContextClaim) bool { return blocked[c.Ref.ID] })
-			modelcall.CountFiltered(ctx, len(claims)-len(visible))
-			claims = visible
+			claims = slices.DeleteFunc(slices.Clone(claims), func(c EvidenceContextClaim) bool {
+				if blocked[c.Ref.ID] {
+					modelcall.CountFilteredRef(ctx, c.Ref)
+					return true
+				}
+				return false
+			})
 		}
 	}
 	if enabled, _ := ctx.Value(UseEvidenceBatchKey{}).(bool); enabled {

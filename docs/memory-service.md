@@ -698,6 +698,22 @@ Start-date calculation uses four work hours per day and excludes weekends.
 The user estimate is kept. See [Effort](../internal/postgres/effort.go).
 These implementation values can change through an approved behavior change.
 
+### Privacy drawers and local MCP
+
+[Migration 084](../internal/postgres/migrations/084_privacy_drawers_and_mcp_keys.sql) assigns every owner memory record a `sensitivity_score` (`0..1`), `privacy_drawer` (`public`, `work`, `private`, `vault`), and `privacy_manual` override flag.
+Non-local cloud calls and outgoing Butler replies pre-filter `owner_vault_refs` and fail closed with `ErrVaultCloudBlocked` if a `vault` reference reaches the gateway; workers park blocked jobs without retry loops until the record moves out of `vault`.
+
+Owner-managed MCP keys (`GET`/`POST` `/v1/workspace/mcp-keys`, `POST /v1/workspace/mcp-keys/{id}/revoke`) scope local stdio (`pcas mcp`) and loopback HTTP (`POST /mcp`) sessions to granted drawers (defaulting to `public` + `work`, never exposing `system_self`), and record all MCP writes in `object_versions` (`actor = 'mcp'`).
+
+### Multimodal `halfvec(3072)` shadow embeddings
+
+[Migration 085](../internal/postgres/migrations/085_multimodal_halfvec_embeddings.sql) stores 3072-dimensional `halfvec(3072)` vectors (`embeddings_half` with HNSW `halfvec_cosine_ops`) alongside legacy `embeddings` during shadow backfills (`GET /v1/models/embeddings/shadow`, `POST /v1/models/embeddings/shadow/start`, `POST /v1/models/embeddings/shadow/cutover`).
+Gemini Embedding 2 separates modalities strictly: text requests send `RETRIEVAL_DOCUMENT` (with optional `title`) or `RETRIEVAL_QUERY`, while binary `image`/`audio`/`pdf` parts never carry text headers.
+
+### Observe v4 Cache X-Ray and replay bundles
+
+Owner-only endpoints `GET /v1/workspace/model-calls/{id}/cache-xray` (`pcas.cache-xray/v1`) and `GET /v1/workspace/usage/calls/{id}/replay` (`coyume.replay/v1`) compare prompt breakpoint segments (`BP1`, `BP2`, `BP3`, `Tail`) against scoped baselines and produce DB-agnostic slow-motion replay bundles with redacted `vault`/`private` previews, 1-hop terminal `system_self` leaf edges, and multi-round tool-loop transcripts.
+
 ## 5 Validation Limits
 
 CI includes unit tests, PostgreSQL integration tests, and browser checks.

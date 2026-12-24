@@ -11,13 +11,13 @@ import (
 // All three joins enforce the origin barrier, including for history and self seeds.
 // Similarity scores never become persistent semantic relationships.
 func GraphTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext) ([]memory.Relation, []memory.Ref, error) {
-	return GraphWithParentsTx(ctx, tx, scope, seeds, b, history, temporal, nil)
+	return GraphWithParentsTx(ctx, tx, scope, seeds, b, history, temporal, nil, nil)
 }
 
 // GraphWithParentsTx optionally records the exact discovery direction. The
 // relation itself may point the other way. Visibility affects only this
 // projection, never which rows the original traversal visits.
-func GraphWithParentsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext, parents map[memory.Ref]memory.Ref) ([]memory.Relation, []memory.Ref, error) {
+func GraphWithParentsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seeds []memory.Ref, b memory.Budget, history bool, temporal memory.WorkingContext, parents map[memory.Ref]memory.Ref, blocked map[memory.ID]bool) ([]memory.Relation, []memory.Ref, error) {
 	visible := "false"
 	if parents != nil {
 		visible = `r.privacy_drawer IN ('public','work') AND a.privacy_drawer IN ('public','work') AND z.privacy_drawer IN ('public','work')
@@ -96,5 +96,5 @@ func GraphWithParentsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, seed
 			return nil, nil, err
 		}
 	}
-	return relations, added, nil
+	return expandEntityRelationsTx(ctx, tx, scope, seeds, b, history, temporal, parents, blocked, seen, edges, relations, added)
 }

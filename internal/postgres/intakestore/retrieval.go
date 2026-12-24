@@ -424,7 +424,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	if trace {
 		parents = make(map[memory.Ref]memory.Ref)
 	}
-	relations, related, err := memorystore.GraphWithParentsTx(ctx, tx, scope, out.Memories, b, in.Mode == memory.History, in.Context, parents)
+	relations, related, err := memorystore.GraphWithParentsTx(ctx, tx, scope, out.Memories, b, in.Mode == memory.History, in.Context, parents, vault)
 	if err != nil {
 		return err
 	}
@@ -439,6 +439,14 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		}
 		out.Evidence = append(out.Evidence, ev...)
 	}
+	// On populated team accounts, direct vector/lexical recall often fills
+	// b.Candidates completely. Reserve a small additive allowance for graph-hop
+	// discoveries on standard team budgets (>= 8) while keeping strict candidate
+	// ceilings on smaller or non-team queries.
+	graphCap := b.Candidates
+	if scope.Team && b.Hops > 0 && b.Candidates >= 8 {
+		graphCap = b.Candidates + min(6, b.Edges)
+	}
 	full := false
 	for _, ref := range memoryread.FilterVaultRefs(ctx, related, vault) {
 		if !admitGraphHit(ctx, ref, parents[ref], relations) {
@@ -448,7 +456,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			trimHit(ctx, ref, "over_budget", "graph")
 			continue
 		}
-		if len(out.Memories) >= b.Candidates {
+		if len(out.Memories) >= graphCap {
 			out.Coverage.Gaps = append(out.Coverage.Gaps, retrieval.GapRelationBudget)
 			full = true
 			trimHit(ctx, ref, "over_budget", "graph")

@@ -122,7 +122,7 @@ test('the inspector connects JEV and memory to the exact tool, its sources and i
 }) => {
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay*', (r) => r.fulfill({ json: fixture() }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   const detail = stage.getByRole('complementary', { name: '节点详情' })
   await stage.getByRole('slider', { name: '回放进度' }).press('End')
@@ -208,7 +208,7 @@ async function openOriginals(page: Page) {
       return r.fulfill({ json: { drawer: 'vault', kind: 'claim', version: 4, text: locked } })
     return r.fulfill({ status: 403, json: { message: secret } })
   })
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   const detail = stage.getByRole('complementary', { name: '节点详情' })
   await stage.getByRole('slider', { name: '回放进度' }).press('End')

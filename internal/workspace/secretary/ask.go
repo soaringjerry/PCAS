@@ -44,6 +44,7 @@ type Asking struct {
 	// ToolFindings stores a bounded read-only digest of tool outputs so
 	// self-check sees facts discovered during multi-turn investigation.
 	ToolFindings     string
+	JEV              *contextbuilder.JEVTrace
 	OfferedTools     []ai.ToolDef
 	OfferedWebSearch bool
 	// Input is the model input.

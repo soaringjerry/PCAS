@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
+	"github.com/soaringjerry/PCAS/internal/workspace/effort"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 	"github.com/soaringjerry/PCAS/internal/workspace/persona"
 )
@@ -87,12 +88,13 @@ func (s *Store) ScheduleStatus(ctx context.Context, now time.Time) (int, error) 
 			{
 				stage: workspacestore.ProjectHandoverStage,
 				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
-					n1, e := workspacestore.EnqueueProjectHandoversTx(ctx, tx, owner, anchor, now)
-					if e != nil {
-						return n1, e
-					}
-					n2, e := workspacestore.EnqueueEffortTx(ctx, tx, owner, anchor, now)
-					return n1 + n2, e
+					return workspacestore.EnqueueProjectHandoversTx(ctx, tx, owner, anchor, now)
+				},
+			},
+			{
+				stage: effort.Stage,
+				run: func(ctx context.Context, tx pgx.Tx) (int, error) {
+					return workspacestore.EnqueueEffortTx(ctx, tx, owner, anchor, now)
 				},
 			},
 		}

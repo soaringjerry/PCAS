@@ -51,7 +51,7 @@ function read(raw: unknown, owner: boolean) {
 async function open(page: Page, replay: unknown = fixture()) {
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay*', (route) => route.fulfill({ json: replay }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const stage = page.getByRole('region', { name: /慢动作回放/ })
   await expect(stage).toBeVisible()
   return stage
@@ -722,7 +722,7 @@ test('directory evidence is independently selectable and cannot count as a graph
   }
   await mockTrace(page, { replay: 0, xray: [], all: [] })
   await page.route('**/v1/workspace/usage/calls/*/replay*', (r) => r.fulfill({ json: raw }))
-  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay')
+  await page.goto('/observe/trace/' + USAGE_ID + '?tab=replay&replayView=map')
   const region = page.getByRole('region', { name: /慢动作回放/ })
   const slider = region.getByRole('slider', { name: '回放进度' })
   await slider.press('End')

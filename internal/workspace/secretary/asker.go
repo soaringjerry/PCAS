@@ -253,6 +253,7 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 		RawPrompt string                   `json:"rawPrompt"`
 		JEV       *contextbuilder.JEVTrace `json:"jev,omitempty"`
 	}{state.Input, m.jev})
+	attachJEV(state, m.jev)
 	request.Prompt, request.ModelInput = record, state.Input
 	request.CachePrefixBytes = state.CachePrefixBytes
 	request.Refs = uniqueRefs(state.Dependencies)

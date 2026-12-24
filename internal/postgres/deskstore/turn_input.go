@@ -111,13 +111,17 @@ func (u *inputUnit) ActiveProjects(ctx context.Context, limit int) ([]workspace.
 	if err := u.cacheItems(ctx, projects); err != nil {
 		return nil, err
 	}
-	goals, err := workspacestore.ProjectGoalEvidenceTx(ctx, u.tx, u.scope.OwnerID)
+	goals, err := workspacestore.ProjectGoalEvidenceTx(ctx, u.tx, u.scope.OwnerID, memoryread.CanReadVault(u.agent, u.store.DB))
 	if err != nil {
 		return nil, err
 	}
 	for i := range projects {
 		p := &projects[i]
 		excerpt := ""
+		if u.visible[p.ID].Withheld {
+			p.Goal = ""
+			continue
+		}
 		if p.Creation != nil && p.Creation.Source != nil {
 			excerpt = p.Creation.Source.Excerpt
 		}
@@ -162,7 +166,7 @@ func (u *inputUnit) cacheItems(ctx context.Context, items []workspace.Item) erro
 		}
 		fresh = append(fresh, item)
 	}
-	results, err := accessstore.SanitizeItemsBatchTx(ctx, u.tx, u.scope, u.agent, fresh)
+	results, err := accessstore.SanitizeItemsBatchTx(ctx, u.tx, u.scope, u.agent, fresh, u.store.DB)
 	if err != nil {
 		return err
 	}
@@ -223,10 +227,12 @@ func (u *inputUnit) Item(ctx context.Context, id string) (workspace.Item, error)
 func (u *inputUnit) Sanitize(ctx context.Context, agent string, item workspace.Item) (workspace.Item, []memory.Ref, error) {
 	if v, ok := u.visible[item.ID]; ok && agent == u.agent {
 		clean := v.Item
-		clean.Goal = item.Goal
+		if !v.Withheld {
+			clean.Goal = item.Goal
+		}
 		return clean, v.References(item), nil
 	}
-	return accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, item)
+	return accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, item, u.store.DB)
 }
 
 func (u *inputUnit) OpenTasksByProject(ctx context.Context) (map[string]int, error) {
@@ -288,7 +294,7 @@ func (u *inputUnit) Documents(ctx context.Context, thing *string) ([]workspace.D
 	rows, err := u.tx.Query(ctx, `SELECT d.document, ARRAY(
  SELECT version FROM document_versions v WHERE v.owner_id=d.owner_id AND v.document_id=d.id ORDER BY version DESC)
  FROM work_documents d JOIN work_items w ON(w.owner_id,w.id)=(d.owner_id,d.thing_id)
- WHERE d.owner_id=$1 AND ($2::uuid IS NULL OR w.id=$2 OR w.project_id=$2 OR w.project_id=(SELECT CASE WHEN kind='project' THEN id ELSE project_id END FROM work_items WHERE owner_id=$1 AND id=$2)) ORDER BY d.document->>'updatedAt' DESC,d.id`, u.owner(), thing)
+ WHERE d.owner_id=$1 AND `+accessstore.DocumentVisibleSQL(u.agent, u.store.DB)+` AND ($2::uuid IS NULL OR w.id=$2 OR w.project_id=$2 OR w.project_id=(SELECT CASE WHEN kind='project' THEN id ELSE project_id END FROM work_items WHERE owner_id=$1 AND id=$2)) ORDER BY d.document->>'updatedAt' DESC,d.id`, u.owner(), thing)
 	if err != nil {
 		return nil, err
 	}
@@ -379,14 +385,14 @@ func (u *inputUnit) HistoryRequests(ctx context.Context, conversation string) ([
 }
 
 func (u *inputUnit) Sources(ctx context.Context, agent string, thing *string, excerpts []memory.RecallExcerpt, historyRequests []string, segments, characters int) ([]memory.RecallExcerpt, error) {
-	return intakestore.TeamSourceExcerptsTx(ctx, u.tx, u.scope, agent, thing, excerpts, historyRequests, segments, characters)
+	return intakestore.TeamSourceExcerptsTx(ctx, u.tx, u.scope, agent, thing, excerpts, historyRequests, segments, characters, u.store.DB)
 }
 
 func (u *inputUnit) Evidence(ctx context.Context, agent string, thing *string, claims []contextbuilder.Claim, batch bool) ([]contextbuilder.EvidenceGroup, []string, error) {
 	if batch {
 		ctx = context.WithValue(ctx, evidencestore.UseEvidenceBatchKey{}, true)
 	}
-	return evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, thing, claims)
+	return evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, thing, claims, u.store.DB)
 }
 
 func (u *inputUnit) UseMemories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
@@ -401,6 +407,7 @@ func (u *inputUnit) ContextAnchor(ctx context.Context, projectID string, agent w
 		}
 	}
 	access := statestore.EvidenceAccess{
+		DB:             u.store.DB,
 		Scope:          u.scope,
 		Agent:          agent,
 		Thing:          thing,

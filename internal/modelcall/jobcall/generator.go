@@ -82,6 +82,9 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 		Schema: g.Schema, ModeFallback: g.ModeFallback,
 		Prompt: record, ModelInput: modelInput, Refs: refs, Policy: job,
 	})
+	if errors.Is(err, modelcall.ErrVaultCloudBlocked) {
+		return nil, &worker.JobError{Code: modelcall.ErrVaultCloudBlocked.Error(), Retry: false}
+	}
 	if errors.Is(err, ai.ErrInteractiveBusy) {
 		return nil, &worker.JobError{Code: ai.ErrInteractiveBusy.Error(), Until: time.Now().Add(10 * time.Second), NoAttempt: true}
 	}

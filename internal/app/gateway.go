@@ -15,7 +15,7 @@ func Gateway(db Store) *modelcall.Gateway {
 		providers = models
 	}
 	records := db.CallRecords()
-	gateway := modelcall.New(providers, records, records, records)
+	gateway := modelcall.New(providers, records, records, records).WithPrivacyGuard(db.Calls)
 	if models != nil {
 		gateway.WithDirectCalls(models, db.DirectCallRecords())
 	}

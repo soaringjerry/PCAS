@@ -184,9 +184,14 @@ export interface MemoryMention {
   role: 'person' | 'place' | 'organization' | 'thing'
 }
 
+export type PrivacyDrawer = 'public' | 'work' | 'private' | 'vault'
+
 export interface Memory {
   /** On a card of what is asked of the assistant: the kind of task this one applies to; absent when it always applies. */
   appliesTo?: string
+  sensitivityScore?: number
+  privacyDrawer?: PrivacyDrawer
+  privacyManual?: boolean
 	trust?: MemoryTrust
 	retired?: MemoryRetired
 	retiredBy?: ID

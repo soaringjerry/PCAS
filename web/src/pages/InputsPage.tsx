@@ -15,10 +15,12 @@ import {
   Send,
   Settings2,
   Sliders,
+  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react'
 import { ButlerDrawer } from '../components/inputs/ButlerDrawer'
+import { MCPKeysDrawer, type MCPKeyView } from '../components/inputs/MCPKeysDrawer'
 import { useButler } from '../components/inputs/useButler'
 import { CalendarDrawer } from '../components/inputs/CalendarDrawer'
 import { ChannelItemsSheet } from '../components/inputs/ChannelItemsSheet'
@@ -57,7 +59,7 @@ const STATUS_LABELS: Record<string, string> = {
   error: '异常',
 }
 
-type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbox' | 'butler' | 'calendar' | 'sensors'
+type InputsPanel = '' | 'x-settings' | 'x-feed' | 'gmail-settings' | 'gmail-inbox' | 'butler' | 'calendar' | 'sensors' | 'mcp'
 
 /**
  * Clean Channel List & Drawer Hub for external inputs (/inputs).
@@ -77,6 +79,7 @@ export function InputsPage() {
   const [conflictCount, setConflictCount] = useState(0)
   const [geofenceCount, setGeofenceCount] = useState(0)
   const [latestSignalAt, setLatestSignalAt] = useState('')
+  const [mcpKeyCount, setMcpKeyCount] = useState(0)
   const [connBusy, setConnBusy] = useState(false)
   const [inspectConn, setInspectConn] = useState<ConnectionItem | null>(null)
   const [modalConn, setModalConn] = useState<{ open: boolean; editing: ConnectionItem | null }>({ open: false, editing: null })
@@ -86,11 +89,12 @@ export function InputsPage() {
   const [connTestResults, setConnTestResults] = useState<Record<string, ConnectorTestResult>>({})
 
   const refreshOverview = useCallback(async () => {
-    const [connRes, calRes, geoRes, sigRes] = await Promise.allSettled([
+    const [connRes, calRes, geoRes, sigRes, mcpRes] = await Promise.allSettled([
       api<ConnectionItem[]>('/v1/connectors'),
       api<CalendarView>('/v1/workspace/calendar?days=14'),
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<SignalTimeline>('/v1/signals?limit=1'),
+      api<{ keys?: MCPKeyView[] }>('/v1/workspace/mcp-keys'),
     ])
     if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
     if (calRes.status === 'fulfilled' && calRes.value) {
@@ -102,6 +106,9 @@ export function InputsPage() {
     }
     if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
       setLatestSignalAt(sigRes.value.items[0].occurredAt)
+    }
+    if (mcpRes.status === 'fulfilled' && Array.isArray(mcpRes.value?.keys)) {
+      setMcpKeyCount(mcpRes.value.keys.filter((k) => !k.revokedAt).length)
     }
   }, [])
 
@@ -116,7 +123,8 @@ export function InputsPage() {
       api<CalendarView>('/v1/workspace/calendar?days=14'),
       api<{ items: GeofenceEntry[] }>('/v1/places/geofences'),
       api<SignalTimeline>('/v1/signals?limit=1'),
-    ]).then(([connRes, calRes, geoRes, sigRes]) => {
+      api<{ keys?: MCPKeyView[] }>('/v1/workspace/mcp-keys'),
+    ]).then(([connRes, calRes, geoRes, sigRes, mcpRes]) => {
       if (!alive) return
       if (connRes.status === 'fulfilled' && Array.isArray(connRes.value)) setConnections(connRes.value)
       if (calRes.status === 'fulfilled' && calRes.value) {
@@ -128,6 +136,9 @@ export function InputsPage() {
       }
       if (sigRes.status === 'fulfilled' && sigRes.value?.items?.[0]?.occurredAt) {
         setLatestSignalAt(sigRes.value.items[0].occurredAt)
+      }
+      if (mcpRes.status === 'fulfilled' && Array.isArray(mcpRes.value?.keys)) {
+        setMcpKeyCount(mcpRes.value.keys.filter((k) => !k.revokedAt).length)
       }
     })
     return () => {
@@ -165,7 +176,7 @@ export function InputsPage() {
   }, [rawPanel, openImport, setParams])
 
   const activePanel: InputsPanel =
-    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'butler' || rawPanel === 'calendar' || rawPanel === 'sensors'
+    rawPanel === 'x-settings' || rawPanel === 'x-feed' || rawPanel === 'gmail-settings' || rawPanel === 'gmail-inbox' || rawPanel === 'butler' || rawPanel === 'calendar' || rawPanel === 'sensors' || rawPanel === 'mcp'
       ? rawPanel
       : ''
 
@@ -472,7 +483,30 @@ export function InputsPage() {
           </div>
         </article>
 
-        {/* 4. Companion & Models Shortcuts */}
+        {/* 4. Local Coding Terminal MCP Service */}
+        <article className="in-channel-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge"><Terminal size={16} /></span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h2 className="in-channel-name">写代码工具 (MCP)</h2>
+                <Tag tone={mcpKeyCount > 0 ? 'success' : 'neutral'}>
+                  {mcpKeyCount > 0 ? `已签发 ${mcpKeyCount} 把钥匙` : '本机就绪'}
+                </Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">
+                按隐私抽屉签发本地终端钥匙（默认仅开放公开 + 工作），外部写操作全留版本可撤回。
+              </p>
+            </div>
+          </div>
+          <div className="in-channel-actions">
+            <Button size="sm" variant={mcpKeyCount > 0 ? 'default' : 'primary'} onClick={() => openPanel('mcp')}>
+              管理 MCP 钥匙
+            </Button>
+          </div>
+        </article>
+
+        {/* 5. Companion & Models Shortcuts */}
         <article className="in-channel-card">
           <div className="in-channel-top">
             <span className="in-icon-badge"><MessageCircle size={16} /></span>
@@ -638,6 +672,9 @@ export function InputsPage() {
       )}
       {activePanel === 'sensors' && (
         <SensorsDrawer onChanged={() => void refreshOverview()} onClose={() => openPanel('')} />
+      )}
+      {activePanel === 'mcp' && (
+        <MCPKeysDrawer onChanged={setMcpKeyCount} onClose={() => openPanel('')} />
       )}
       {inspectConn && (
         <ChannelItemsSheet connection={inspectConn} onClose={() => setInspectConn(null)} />

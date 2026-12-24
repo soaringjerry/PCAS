@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Outlet, useLocation } from 'react-router'
-import { Activity, BookOpen, Search, Settings } from 'lucide-react'
+import { Activity, BookOpen, Eye, EyeOff, Search, Settings } from 'lucide-react'
 import type { RosterResponse, Situation } from '../domain/team'
 import { findThing, thingTitle } from '../domain/things'
 import { canonicalize } from '../routes/canonical'
@@ -48,6 +48,22 @@ export function Shell() {
   const [importOpen, setImportOpen] = useState(false)
   const [roster, setRoster] = useState<RosterResponse | null>(null)
   const [situation, setSituation] = useState<Situation | null>(null)
+  const [privacyBlur, setPrivacyBlur] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('pcas.privacyBlur') === '1'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    if (privacyBlur) document.documentElement.dataset.privacyBlur = 'on'
+    else delete document.documentElement.dataset.privacyBlur
+    try {
+      localStorage.setItem('pcas.privacyBlur', privacyBlur ? '1' : '0')
+    } catch {
+      // Optional convenience.
+    }
+  }, [privacyBlur])
   const prefillListeners = useRef(new Set<(key: string, text: string) => void>())
   const slashHandlers = useRef<Array<() => void>>([])
 
@@ -223,6 +239,16 @@ export function Shell() {
               <span className="label">设置</span>
             </Link>
           </nav>
+          <button
+            type="button"
+            className={`bar-btn bar-privacy-toggle${privacyBlur ? ' active' : ''}`}
+            aria-label="防社死隐私模糊"
+            aria-pressed={privacyBlur}
+            title={privacyBlur ? '防社死模糊已开启（悬停可临时查看，点击关闭）' : '一键模糊私人与保险箱敏感内容'}
+            onClick={() => setPrivacyBlur((v) => !v)}
+          >
+            {privacyBlur ? <EyeOff size={15} /> : <Eye size={15} />}
+          </button>
         </header>
         <main className="main">
           {canonicalTarget ? <Navigate to={canonicalTarget} replace /> : <Outlet />}

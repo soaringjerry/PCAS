@@ -22,6 +22,8 @@ const embeddingBatch = 32
 // DirectRequest identifies an invocation that needs no paid-result recovery.
 // The journal keeps the provider, the sizes, the outcome, and the accounting.
 type DirectRequest struct {
+	RequireLocal    bool
+	PrivacyBlocks   []PrivacyBlockEvent
 	OwnerID         memory.ID
 	ExecutionID     memory.ID
 	RootExecutionID memory.ID
@@ -85,6 +87,14 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if request.OwnerID == "" || request.ExecutionID == "" || request.RootExecutionID == "" || request.Function == "" || request.Stage == "" || request.Provider.ID == "" || request.Provider.Model == "" || request.Inputs == 0 || request.Estimate < 0 || math.IsNaN(request.Estimate) || math.IsInf(request.Estimate, 0) {
 		return DirectCall{}, memory.ErrInvalid
 	}
+	required, err := g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
+	if err != nil {
+		return DirectCall{}, err
+	}
+	if required && (request.Operation == "web_search" || !request.Provider.IsLocalOrLAN()) {
+		return DirectCall{}, g.blocked(ctx, request)
+	}
+	request.PrivacyBlocks = append(request.PrivacyBlocks, privacyEvents(ctx, request.Stage)...)
 	if g.direct == nil || g.directJournal == nil {
 		return DirectCall{}, ErrNotConfigured
 	}
@@ -206,7 +216,7 @@ func (g *Gateway) CallVision(ctx context.Context, request DirectRequest, image a
 	var result ai.Result
 	call, err := g.recorded(ctx, request, request.Provider.SupportsVision(), func() (ai.Result, error) {
 		var callErr error
-		result, callErr = g.direct.Vision(ctx, request.Provider.ID, request.Instructions.Text(), image)
+		result, callErr = g.direct.Vision(ai.WithVisionProvider(ctx, request.Provider), request.Provider.ID, request.Instructions.Text(), image)
 		return result, callErr
 	})
 	return result, call, err

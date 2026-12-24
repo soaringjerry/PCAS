@@ -165,7 +165,7 @@ func (t teamToolsStore) ReadGraphSubgraph(ctx context.Context, scope memory.Scop
 		keptNodes = append(keptNodes, n)
 		allowedKeys[n.Key] = true
 	}
-	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, sub.Edges, allowedKeys, f)
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{DB: t.store.DB, Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, sub.Edges, allowedKeys, f)
 	if err != nil {
 		return workspace.KnowledgeSubgraph{}, err
 	}
@@ -217,7 +217,7 @@ func (t teamToolsStore) ReadGraphPath(ctx context.Context, scope memory.Scope, a
 		}
 		allowedKeys[n.Key] = true
 	}
-	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, res.Edges, allowedKeys, f)
+	keptEdges, err := t.filterGraphEdgesForAgent(ctx, statestore.EvidenceAccess{DB: t.store.DB, Scope: scope, Agent: agent, Thing: thing, Reader: t.store}, res.Edges, allowedKeys, f)
 	if err != nil {
 		return workspace.KnowledgePathResult{}, err
 	}
@@ -239,7 +239,7 @@ func (t teamToolsStore) ListGraphInsights(ctx context.Context, scope memory.Scop
 	if err != nil {
 		return nil, err
 	}
-	access := statestore.EvidenceAccess{Scope: scope, Agent: agent, Thing: thing, Reader: t.store}
+	access := statestore.EvidenceAccess{DB: t.store.DB, Scope: scope, Agent: agent, Thing: thing, Reader: t.store}
 	var out []graphintel.Insight
 	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly, IsoLevel: pgx.RepeatableRead}, func(tx pgx.Tx) error {
 		var err error
@@ -259,7 +259,7 @@ func (t teamToolsStore) LoadChannelOverviewForAgent(ctx context.Context, scope m
 		if err != nil {
 			return err
 		}
-		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{AgentID: agent.ID, Agent: &agent, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
+		return statestore.PersonaRecordsTx(ctx, tx, scope.OwnerID, f, statestore.PersonaQuery{DB: t.store.DB, AgentID: agent.ID, Agent: &agent, Thing: thing, Channel: channel, SubKinds: kinds, Limit: 1000}, &ds)
 	})
 	return ds, err
 }
@@ -274,7 +274,7 @@ func (t teamToolsStore) ReadPersonaForAgent(ctx context.Context, scope memory.Sc
 		if err != nil {
 			return err
 		}
-		q := statestore.PersonaQuery{AgentID: agent.ID, Agent: &agent, Thing: thing, Limit: statestore.PersonaSampleLimit}
+		q := statestore.PersonaQuery{DB: t.store.DB, AgentID: agent.ID, Agent: &agent, Thing: thing, Limit: statestore.PersonaSampleLimit}
 		row, err := statestore.ReadPersonaTx(ctx, tx, scope.OwnerID, f, q)
 		if err != nil {
 			return err

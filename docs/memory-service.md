@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
+The latest migration is [`083_privacy_drawers_and_mcp_keys.sql`](../internal/postgres/migrations/083_privacy_drawers_and_mcp_keys.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -77,6 +77,8 @@ Chunks link to their parent source version. Episodes link to one member source v
 The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.
 The workspace section includes recent items. The history section shows previous questions, answers and receipts.
 The trace uses the recorded byte offset to mark the cache boundary. Provider usage reports actual cache hits.
+Cache X-Ray reports `payload_unavailable` if either call lacks both instructions and model input. It skips the prefix comparison.
+The `组装` tab explains privacy blocks and links to `依据`. If the payload request fails, the tab offers a retry.
 The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
@@ -218,6 +220,67 @@ Full route methods and optional interfaces are in the [HTTP package](../internal
 Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
+
+### Privacy drawers
+
+Each memory has a `sensitivityScore` between 0 and 1, a `privacyDrawer`, and a `privacyManual` flag.
+The default drawers are `public` below 0.20, `work` from 0.20, `private` from 0.55 and `vault` from 0.85.
+The rules use local pattern matching. They can miss sensitive content.
+Mentions of passwords, passphrases, payment cards, bank accounts and passports score 0.72 (`private` by default).
+Discussion of a vault, API key or access token alone does not trigger vault protection.
+
+The service assigns 0.96 and `vault` for these signals.
+
+- Explicit markers such as `[vault]`, `#vault`, `strictly confidential` and recovery phrase labels.
+- Private key headers, recognized token formats, and credential assignments with at least four characters in the value.
+  The check excludes common placeholders and status messages such as "password is required".
+- US Social Security numbers with hyphens and 18-character Chinese resident IDs with a date pattern.
+- Account, card and government ID labels followed on the same line by a code with at least four digits.
+- Unlabeled payment card numbers with 13 to 19 digits, a recognized issuer prefix and a valid Luhn checksum.
+- Medical diagnosis phrases. General system diagnostics do not trigger vault protection.
+
+The number checks ignore URLs and UUIDs.
+The owner can set `sensitivity.drawerThresholds` with `workMin`, `privateMin` and `vaultMin` in increasing order.
+Personal data and recognized secrets retain their minimum protection.
+The memory policy response includes `drawerThresholds` and `drawerCounts` for active owner records, including sources.
+
+Use the `drawer` query parameter to filter the memory list.
+Send the `setMemoryPrivacyDrawer` command with `requestId`, the memory `id`, and `drawer` to move a record.
+The move sets `privacyManual` and writes a `memory_privacy` entry to `object_versions`.
+Later automatic scoring preserves the move. Linked evidence keeps its own restrictions.
+A background job blocked by `vault_cloud_blocked` waits without automatic retries.
+When the owner moves the record outside the vault, the service queues those jobs again and resets their attempt counts.
+
+For cloud agents, the secretary and deputy omit earlier exchanges and evidence that depend on vault records.
+Team source searches also exclude vault records. The owner can still read the saved exchanges.
+
+The gateway checks record references before submitting a new call.
+A vault reference requires a local or LAN HTTP model and disables search and tool callbacks.
+The gateway records `vault_cloud_blocked` before any reservation if the provider is remote.
+For a blocked call, the gateway saves only `request_meta.privacyBlocks` in the payload row.
+The response can therefore set `hasPayload` to `true` even when the gateway sent no request and saved no prompt text.
+Butler rejects outgoing vault material with `vault_outbound_blocked`.
+
+### Local MCP access
+
+Only the owner can manage keys under `/v1/workspace/mcp-keys`.
+Use POST with `name`, a nonempty `allowedDrawers` array and optional `allowWrite` (default false).
+Save the returned `token` immediately. GET lists key metadata. DELETE with `/{id}` revokes a key.
+The database stores a SHA-256 digest and a short display prefix.
+
+Send JSON-RPC 2.0 requests to `POST /mcp` with the MCP key as a Bearer token.
+The endpoint accepts loopback peers by default. Set `PCAS_MCP_ALLOW_NON_LOOPBACK=1` only for an intended network deployment.
+Keep reverse proxies from forwarding external requests to a loopback listener.
+For stdio, run `pcas mcp` with `PCAS_MCP_KEY` or `--key` and the migrated database in `PCAS_DATABASE_URL`.
+Set `PCAS_MCP_URL` to proxy the frames to a PCAS endpoint instead.
+The server accepts protocol versions `2025-03-26` and `2024-11-05`.
+
+- `recall_memories` and `search_memories` match owner and external memory text within the key's drawers.
+- `list_projects`, `get_project_context` and `list_tasks` require the work drawer. The server omits handover sentences when it cannot verify their evidence.
+- Write keys add `create_task`, `update_task_status`, `toggle_checklist_item`, `append_task_note` and `save_memory`.
+  Task changes check the current version. A requested memory drawer cannot lower automatic protection.
+  Each applied write returns an `actionId` for the owner's `undoAction` command.
+  Undo of a saved memory withdraws its unchanged claim and source. Object history retains the MCP actor.
 
 ### Assistant memory
 

@@ -49,6 +49,9 @@ func (u *commandUnit) UndoAction(ctx context.Context, id string) error {
 }
 
 func (u *commandUnit) MemoryCommand(ctx context.Context, c workspace.Command) error {
+	if c.Type == "saveMCPMemory" {
+		return u.saveMCPMemory(ctx, c)
+	}
 	if c.Type == "editMemory" && (c.BaseVersion != 0 || c.ExpectedClaimVersion != 0) {
 		if !memory.ID(c.ID).Valid() {
 			return memory.ErrInvalid
@@ -146,6 +149,9 @@ func (u *commandUnit) MergeOrRecordConflict(ctx context.Context, base versioning
 }
 
 func (u *commandUnit) SaveAction(ctx context.Context, item workspace.Item, summary string) error {
+	if u.meta.Actor == "mcp" {
+		summary = u.meta.Reason
+	}
 	if summary != "" {
 		if err := kernel.SetVersionMetaTx(ctx, u.tx, u.meta.Actor, summary, u.meta.TriggerQuote, u.meta.TriggerSourceID, u.meta.TriggerTurnID); err != nil {
 			return err

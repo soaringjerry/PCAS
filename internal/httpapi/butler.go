@@ -153,6 +153,8 @@ func (s *Server) butlerActions(w http.ResponseWriter, r *http.Request, scope mem
 	}
 	a, err := review.Act(r.Context(), scope, butler.Key{ID: id, Token: in.Token, Revision: in.Revision}, op, in.Body)
 	switch {
+	case errors.Is(err, butler.ErrVaultOutboundBlocked):
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": butler.ErrVaultOutboundBlocked.Error()})
 	case errors.Is(err, connectors.ErrGoogleNotConnected):
 		writeJSON(w, 409, map[string]string{"error": "gmail_send_authorization_required", "authUrlEndpoint": senderBase + "/auth-url"})
 	case errors.Is(err, connectors.ErrSendUncertain):

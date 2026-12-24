@@ -4,16 +4,16 @@ import { CircleAlert, Trash2 } from 'lucide-react'
 import { Checkbox, Chip } from '../components/controls'
 import { EventTime, Fade, FromLine, Groups, Mentions, ProjectLink, SaidAt, TrustMark } from '../components/Marks'
 import { ConfirmModal, SideSheet } from '../components/Overlay'
-import { Button, Spinner, Tag } from '../components/ui'
+import { Button, Seg, Spinner, Tag } from '../components/ui'
 import { memoryKindLabel } from '../domain/labels'
 import { formatAgo } from '../domain/time'
-import type { Memory, MemoryGroup, MemoryMention } from '../domain/types'
+import type { Memory, MemoryGroup, MemoryMention, PrivacyDrawer } from '../domain/types'
 import { useStore } from '../store/context'
 import { useMemory, useMergedInto } from '../store/memories'
 import { useToast } from '../store/toast'
 import { hasEventTime, categoryOf } from './libraryMemory'
 
-const actor = { user: '你', ai: 'AI', import: '导入', system: '系统' } as const
+const actor: Record<string, string> = { user: '你', ai: 'AI', import: '导入', system: '系统', mcp: 'MCP 终端', secretary: '秘书', deputy: '副手' }
 
 export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGroup, onDeleted, onOpen, onRestored, showMerged = false }: {
   memory: Memory
@@ -146,6 +146,39 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
             )}
           </dl>
         )}
+
+        <div className="stack-sm">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <h3 className="sheet-subtitle" style={{ margin: 0 }}>隐私锁抽屉</h3>
+            <div className="row small muted" style={{ gap: 6 }}>
+              {typeof memory.sensitivityScore === 'number' && (
+                <span>敏感分 {memory.sensitivityScore.toFixed(2)}</span>
+              )}
+              {memory.privacyManual && <Tag tone="info">手动锁定</Tag>}
+              {memory.privacyManual && (
+                <VersionHistoryButton kind="memory_privacy" id={memory.id} onChanged={() => undefined} />
+              )}
+            </div>
+          </div>
+          <Seg<PrivacyDrawer>
+            label="隐私抽屉"
+            value={memory.privacyDrawer ?? 'work'}
+            onChange={(drawer) => {
+              void dispatch({ type: 'setMemoryPrivacyDrawer', id: memory.id, drawer }).then((ok) => {
+                if (ok) toast.show(`已移入「${{ public: '公开', work: '工作', private: '私人', vault: '保险箱' }[drawer]}」抽屉`)
+              })
+            }}
+            items={[
+              { value: 'public', label: '公开' },
+              { value: 'work', label: '工作' },
+              { value: 'private', label: '私人' },
+              { value: 'vault', label: '保险箱' },
+            ]}
+          />
+          {memory.privacyDrawer === 'vault' && (
+            <p className="tiny muted">保险箱内容严禁发往公网云端 API 或写进外发邮件，仅限本地/内网模型或离线手动交接使用。</p>
+          )}
+        </div>
 
         <div className="stack-sm">
           <h3 className="sheet-subtitle">谁能看到</h3>

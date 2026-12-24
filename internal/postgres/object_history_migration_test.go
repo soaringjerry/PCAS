@@ -100,7 +100,12 @@ func TestMigrationSeedsOnlyLiveObjectVersions(t *testing.T) {
 func legacyMemoryFixture(t *testing.T, s *Store) func() {
 	t.Helper()
 	if _, err := s.Pool.Exec(t.Context(), `
- ALTER TABLE memory_records ADD COLUMN memory_origin text;
+ ALTER TABLE memory_records ADD COLUMN memory_origin text,
+ ADD COLUMN sensitivity_score double precision NOT NULL DEFAULT 0.25,
+ ADD COLUMN privacy_drawer text NOT NULL DEFAULT 'work',
+ ADD COLUMN privacy_manual boolean NOT NULL DEFAULT false;
+ CREATE VIEW owner_privacy_links AS SELECT owner_id,target_id AS id,source_id AS linked_id FROM evidence;
+ CREATE VIEW owner_vault_refs AS SELECT owner_id,id FROM memory_records WHERE privacy_drawer='vault';
  CREATE VIEW owner_memory_records AS SELECT * FROM memory_records;
  CREATE VIEW self_memory_records AS SELECT * FROM memory_records WHERE false;
  CREATE VIEW owner_memory_text AS SELECT * FROM memory_text;
@@ -112,8 +117,8 @@ func legacyMemoryFixture(t *testing.T, s *Store) func() {
 	return func() {
 		t.Helper()
 		if _, err := s.Pool.Exec(t.Context(), `
-  DROP VIEW owner_sources,owner_memory_text,self_memory_records,owner_memory_records,owner_claims,owner_claim_revisions;
-  ALTER TABLE memory_records DROP COLUMN memory_origin;`); err != nil {
+  DROP VIEW owner_privacy_links,owner_vault_refs,owner_sources,owner_memory_text,self_memory_records,owner_memory_records,owner_claims,owner_claim_revisions;
+  ALTER TABLE memory_records DROP COLUMN memory_origin,DROP COLUMN sensitivity_score,DROP COLUMN privacy_drawer,DROP COLUMN privacy_manual;`); err != nil {
 			t.Fatal(err)
 		}
 	}

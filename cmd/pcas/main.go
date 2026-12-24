@@ -66,11 +66,14 @@ func runAfter(ctx context.Context, delay time.Duration, run func()) {
 }
 
 func run(ctx context.Context, args []string, logger *slog.Logger) error {
+	if len(args) > 0 && args[0] == "mcp" {
+		return mcpCommand(ctx, args[1:])
+	}
 	if len(args) > 0 && (args[0] == "chatgpt-login" || args[0] == "chatgpt-import" || args[0] == "chatgpt-verify") {
 		return chatgptCommand(ctx, args)
 	}
 	if len(args) != 1 || (args[0] != "serve" && args[0] != "worker" && args[0] != "migrate") {
-		return fmt.Errorf("usage: pcas {serve|worker|migrate}")
+		return fmt.Errorf("usage: pcas {serve|worker|migrate|mcp}")
 	}
 	command := args[0]
 	cfg, err := config.Load(command)
@@ -244,7 +247,7 @@ func run(ctx context.Context, args []string, logger *slog.Logger) error {
 	memSvc := memory.NewService(db)
 	sender := connectors.NewGoogleSenderManager("")
 	review := butler.Review{Store: db, Sender: sender}
-	apiOpts := httpapi.Options{SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
+	apiOpts := httpapi.Options{MCP: app.MCP(composed), SkinsDir: skinsDir, GoogleSender: sender, Butler: review, Patrol: app.Butler(composed), Continuity: db, Connectors: db, Google: googleMgr, Attachments: db, Writer: db, Workspace: app.NewWorkspace(notifier, application), Voice: app.Voice(composed), Editor: db, Activity: db, Models: models, Gateway: app.Gateway(composed), WebDir: webDir, PublicURL: cfg.PublicURL}
 	api := httpapi.New(memSvc, application, httpapi.NewSessions(credentials, cfg.PublicURL), db.Ping, logger, apiOpts)
 	workCtx, stopWorkers := context.WithCancel(ctx)
 	defer stopWorkers()

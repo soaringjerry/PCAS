@@ -460,7 +460,7 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 		}
 		q := PersonaQuery{}
 		if a.Reader != nil {
-			q = PersonaQuery{AgentID: a.Agent.ID, Agent: &a.Agent, Thing: a.Thing}
+			q = PersonaQuery{DB: a.DB, AgentID: a.Agent.ID, Agent: &a.Agent, Thing: a.Thing}
 		}
 		row, err := ReadPersonaTx(ctx, sp, ownerID, f, q)
 		if err != nil || !row.Ready || row.Stale || row.Mirror == nil {

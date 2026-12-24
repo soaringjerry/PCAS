@@ -50,9 +50,20 @@ func (r *Registry) VisionProvider() (Provider, bool) {
 func (p Provider) ReserveVision(prompt string, image Image) float64 {
 	return p.Reserve(prompt + image.DataURL())
 }
+
+type visionProviderKey struct{}
+
+// WithVisionProvider pins the destination checked before budget reservation.
+func WithVisionProvider(ctx context.Context, p Provider) context.Context {
+	return context.WithValue(ctx, visionProviderKey{}, p)
+}
+
 func (r *Registry) Vision(ctx context.Context, id, instruction string, image Image) (Result, error) {
-	p, ok := r.Get(id)
-	if !ok || !p.SupportsVision() {
+	p, ok := ctx.Value(visionProviderKey{}).(Provider)
+	if !ok {
+		p, ok = r.Get(id)
+	}
+	if !ok || p.ID != id || !p.SupportsVision() {
 		return Result{}, ErrVisionUnsupported
 	}
 	if !r.providerAvailable(p) {
@@ -66,7 +77,7 @@ func (r *Registry) Vision(ctx context.Context, id, instruction string, image Ima
 	default:
 		return Result{}, ErrVisionUnsupported
 	}
-	return r.generate(ctx, id, "", instruction, &image)
+	return r.generateProvider(ctx, p, "", instruction, &image)
 }
 func visionContent(prompt string, image Image, responses bool) []any {
 	textType, imageType := "text", "image_url"

@@ -44,11 +44,11 @@ func (u *requestUnit) Agent(ctx context.Context, id string) (workspace.Agent, er
 }
 
 func (u *requestUnit) Sanitize(ctx context.Context, agent string, item workspace.Item) (workspace.Item, []memory.Ref, error) {
-	return accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, item)
+	return accessstore.SanitizeItemTx(ctx, u.tx, u.scope, agent, item, u.store.DB)
 }
 
 func (u *requestUnit) History(ctx context.Context, c workspace.Command, item workspace.Item) ([]deputy.Turn, error) {
-	return readRunHistoryTx(ctx, u.tx, u.scope, c, item)
+	return u.store.readRunHistoryTx(ctx, u.tx, u.scope, c, item)
 }
 
 func (u *requestUnit) Memories(ctx context.Context, agent string) ([]workspace.Memory, error) {
@@ -58,7 +58,7 @@ func (u *requestUnit) Memories(ctx context.Context, agent string) ([]workspace.M
 func (u *requestUnit) Smoke(ctx context.Context) string { return actionlog.SmokeID(ctx) }
 
 func (u *requestUnit) Documents(ctx context.Context, item workspace.Item, agent string) ([]workspace.Doc, []memory.Ref, error) {
-	return currentRunDocsTx(ctx, u.tx, u.scope, item, agent)
+	return u.store.currentRunDocsTx(ctx, u.tx, u.scope, item, agent)
 }
 
 func (u *requestUnit) Document(ctx context.Context, id string) (workspace.Doc, error) {
@@ -96,14 +96,14 @@ func (u *requestUnit) FinishUse(ctx context.Context, agent workspace.Agent, item
 }
 
 func (u *requestUnit) Sources(ctx context.Context, agent, item string, excerpts []memory.RecallExcerpt, historyRequests []string, segments, characters int) ([]memory.RecallExcerpt, error) {
-	return intakestore.TeamSourceExcerptsTx(ctx, u.tx, u.scope, agent, &item, excerpts, historyRequests, segments, characters)
+	return intakestore.TeamSourceExcerptsTx(ctx, u.tx, u.scope, agent, &item, excerpts, historyRequests, segments, characters, u.store.DB)
 }
 
 func (u *requestUnit) Evidence(ctx context.Context, agent, item string, claims []contextbuilder.Claim, batch bool) ([]contextbuilder.EvidenceGroup, []string, error) {
 	if batch {
 		ctx = context.WithValue(ctx, evidencestore.UseEvidenceBatchKey{}, true)
 	}
-	return evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, &item, claims)
+	return evidencestore.EvidenceContextsTx(ctx, u.tx, u.scope, agent, &item, claims, u.store.DB)
 }
 
 func (u *requestUnit) Overflow(ctx context.Context, reason string, count int) error {
@@ -139,6 +139,6 @@ func (u *requestUnit) Insert(ctx context.Context, run workspace.Run, status stri
 }
 
 func (u *requestUnit) ContextAnchor(ctx context.Context, projectID string, agent workspace.Agent, thing *string) (roles.ContextAnchor, error) {
-	access := statestore.EvidenceAccess{Scope: u.scope, Agent: agent, Thing: thing, Skins: u.store.Skins, Reader: u.store}
+	access := statestore.EvidenceAccess{DB: u.store.DB, Scope: u.scope, Agent: agent, Thing: thing, Skins: u.store.Skins, Reader: u.store}
 	return access.ReadContextAnchorTx(ctx, u.tx, "deputy", projectID)
 }

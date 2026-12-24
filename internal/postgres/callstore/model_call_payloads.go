@@ -85,6 +85,9 @@ func upsertPreparedPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.Request
 		"inputBytes":            len(modelInput),
 		"cachePrefixBytes":      r.CachePrefixBytes,
 	}
+	if len(r.PrivacyBlocks) > 0 {
+		meta["privacyBlocks"] = r.PrivacyBlocks
+	}
 	_, err := tx.Exec(ctx, `INSERT INTO model_call_payloads(owner_id,call_id,instructions,model_input,prompt_json,schema_json,request_meta,truncated)
  VALUES($1,$2,$3,$4,$5::jsonb,$6::jsonb,$7::jsonb,$8)
  ON CONFLICT (owner_id, call_id) DO UPDATE SET
@@ -136,6 +139,9 @@ func upsertDirectPayloadTx(ctx context.Context, tx pgx.Tx, r modelcall.DirectReq
 		"inputs":     r.Inputs,
 		"bytes":      r.Bytes,
 		"refsCount":  len(r.Refs),
+	}
+	if len(r.PrivacyBlocks) > 0 {
+		meta["privacyBlocks"] = r.PrivacyBlocks
 	}
 	_, err := tx.Exec(ctx, `INSERT INTO model_call_payloads(owner_id,call_id,instructions,model_input,request_meta,truncated)
  VALUES($1,$2,$3,$4,$5::jsonb,$6)

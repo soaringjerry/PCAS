@@ -118,7 +118,9 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 	} // lease recovery handles shutdown
 	code, retry := "processing_failed", true
 	var failure *JobError
-	if errors.As(err, &failure) {
+	if errors.Is(err, memory.ErrVaultCloudBlocked) {
+		code, retry = memory.ErrVaultCloudBlocked.Error(), false
+	} else if errors.As(err, &failure) {
 		code, retry = failure.Code, failure.Retry
 		if !failure.Until.IsZero() {
 			queue, ok := w.queue.(deferredQueue)

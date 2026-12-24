@@ -132,6 +132,7 @@ type Result struct {
 	Searches          []string
 	ToolTraces        []ToolTrace
 	RoundUsages       []RoundUsage
+	RoundTranscripts  []RoundTranscript
 	Cost              float64
 	CacheSavings      float64
 	InputTokens       int

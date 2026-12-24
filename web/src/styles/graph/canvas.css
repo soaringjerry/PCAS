@@ -227,7 +227,110 @@
 
 .gkg-edge.lit {
   stroke: var(--blue);
-  opacity: 0.86 !important;
+  opacity: 0.9 !important;
+  filter: url(#gkg-chip-glow);
+}
+
+.gkg-edge.path-lit {
+  stroke: #f59e0b;
+  opacity: 0.96 !important;
+  filter: url(#gkg-chip-glow);
+}
+
+@keyframes gkg-current-flow {
+  from {
+    stroke-dashoffset: 36;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.gkg-edge-current {
+  stroke: color-mix(in srgb, #38bdf8 85%, #ffffff);
+  stroke-linecap: round;
+  stroke-dasharray: 9 27;
+  pointer-events: none;
+  opacity: 0.92;
+  animation: gkg-current-flow 1.3s linear infinite;
+}
+
+.gkg-edge-current.path {
+  stroke: #fde047;
+  stroke-dasharray: 11 25;
+  animation-duration: 1.05s;
+}
+
+.gkg-edge-current.hypothesis {
+  stroke: #c084fc;
+}
+
+@keyframes gkg-orbit-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.gkg-node-orbit {
+  fill: none;
+  stroke-width: 1.35;
+  stroke-dasharray: 5 4;
+  opacity: 0.68;
+  pointer-events: none;
+  animation: gkg-orbit-spin 11s linear infinite;
+}
+
+.gkg-node-orbit.path {
+  stroke-width: 1.7;
+  opacity: 0.85;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gkg-edge-current,
+  .gkg-node-orbit {
+    animation: none;
+  }
+}
+
+.gkg-self-section {
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, #8b5cf6 6%, var(--elevated-2));
+  border: 1px solid color-mix(in srgb, #8b5cf6 24%, var(--sep));
+}
+
+.gkg-self-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #7c3aed;
+}
+
+.gkg-self-terminal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, #8b5cf6 14%, var(--elevated));
+  color: #7c3aed;
+}
+
+.gkg-self-card {
+  border-left: 2.5px solid #8b5cf6 !important;
+}
+
+.gkg-self-kind {
+  color: #7c3aed;
+  font-weight: 600;
 }
 
 .gkg-edge.dim {

@@ -1,6 +1,20 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router'
-import { AlertTriangle, ArrowUpRight, CheckCircle2, Database, FileText, GitBranch, Undo2 } from 'lucide-react'
+import {
+  AlertTriangle,
+  ArrowUpRight,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  FileText,
+  Film,
+  GitBranch,
+  Search,
+  Sparkles,
+  Undo2,
+  X,
+} from 'lucide-react'
 import { formatHitPct, formatUSD } from '../../domain/team'
 import { findThing, thingTitle } from '../../domain/things'
 import { formatTimestamp } from '../../domain/time'
@@ -28,35 +42,112 @@ import { Button, Spinner, Tag } from '../ui'
 import { refKey } from './traceWorkbenchHelpers'
 import type { TraceWorkbenchModel } from './useTraceWorkbench'
 
+function extractAnswerSignals(answer: string): string[] {
+  if (!answer) return []
+  const signals = new Set<string>()
+  for (const m of answer.matchAll(/https?:\/\/[^\s)\]<>"']+/gi)) {
+    signals.add(m[0].toLowerCase())
+    const statusMatch = m[0].match(/status\/(\d{10,})/i)
+    if (statusMatch) signals.add(statusMatch[1])
+  }
+  for (const m of answer.matchAll(/@([A-Za-z0-9_]{3,})/g)) {
+    signals.add('@' + m[1].toLowerCase())
+    signals.add(m[1].toLowerCase())
+  }
+  for (const m of answer.matchAll(/「([^」]{3,32})」|“([^”]{3,32})”/g)) {
+    const phrase = (m[1] || m[2] || '').trim().toLowerCase()
+    if (phrase.length >= 3) signals.add(phrase)
+  }
+  for (const m of answer.matchAll(/[A-Za-z][A-Za-z0-9_-]{3,}/g)) {
+    const tok = m[0].toLowerCase()
+    if (!['https', 'http', 'status', 'pcas'].includes(tok)) signals.add(tok)
+  }
+  return [...signals]
+}
+
+type EvidenceRefItem = TraceWorkbenchModel['evidence']['refs'][number]
+
+function isXPostRef(ref: EvidenceRefItem): boolean {
+  const t = (ref.text || '').toLowerCase()
+  return t.includes('x.com/') || t.includes('twitter.com/') || /@[a-z0-9_]{3,}/.test(t) || t.includes('推文') || t.includes('点赞')
+}
+
+function isMailRef(ref: EvidenceRefItem): boolean {
+  const t = (ref.text || '').toLowerCase()
+  return t.includes('subject:') || t.includes('发件人') || t.includes('收件人') || t.includes('邮件') || /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/.test(t)
+}
+
 export function TraceEvidencePane({
   active, patchUI, story, onTraceExec, state, tz, busyAction, handleUndo, setSourceRef,
   activeUsageId, trace, traceCall, payload, inv, toolTraces, toolRounds, cachePrefixBytes,
   refs, guidance, answerText, triggerText, execIdToTrace,
 }: TraceWorkbenchModel['evidence']) {
-  // Grounded evidence & dependencies.
   const depSet = useMemo(
     () => new Set(Array.isArray(trace.data?.turn?.dependencyKeys) ? trace.data.turn.dependencyKeys : []),
     [trace.data],
   )
-  const directRefs = useMemo(() => refs.filter((r) => depSet.has(refKey(r))), [depSet, refs])
+  const rawDirectRefs = useMemo(() => refs.filter((r) => depSet.has(refKey(r))), [depSet, refs])
+
+  // Detect bulk turns where dependencies dumped all retrieved refs (e.g. 239 == 239)
+  // and narrow to refs whose URLs, @handles, or quoted terms actually appear in the answer.
+  const isBulkUnnarrowed = refs.length > 3 && rawDirectRefs.length === refs.length
+  const answerHitSet = useMemo(() => {
+    const out = new Set<string>()
+    if (!answerText) return out
+    const signals = extractAnswerSignals(answerText)
+    if (signals.length === 0) return out
+    for (const r of refs) {
+      const hay = (r.text || '').toLowerCase()
+      if (!hay) continue
+      if (signals.some((sig) => hay.includes(sig))) {
+        out.add(refKey(r))
+      }
+    }
+    return out
+  }, [answerText, refs])
+
+  const effectiveDirectSet = useMemo(() => {
+    if (isBulkUnnarrowed) return answerHitSet
+    if (depSet.size > 0) return depSet
+    return answerHitSet
+  }, [answerHitSet, depSet, isBulkUnnarrowed])
+
+  const directRefs = useMemo(
+    () => refs.filter((r) => effectiveDirectSet.has(refKey(r))),
+    [effectiveDirectSet, refs],
+  )
   const sourceRefs = useMemo(
     () => refs.filter((r) => r.kind === 'source' || r.kind === 'chunk' || (r.kind === 'episode' && Boolean(r.sourceId))),
     [refs],
   )
+  const xRefs = useMemo(() => refs.filter(isXPostRef), [refs])
+  const mailRefs = useMemo(() => refs.filter(isMailRef), [refs])
+
+  const evidenceQuery = (active.evidenceQuery || '').trim().toLowerCase()
   const filteredRefs = useMemo(() => {
-    const base =
+    const byTab =
       active.refFilter === 'direct'
         ? directRefs
         : active.refFilter === 'claim'
           ? refs.filter((r) => r.kind !== 'source')
           : active.refFilter === 'source'
             ? sourceRefs
-            : refs
-    if (depSet.size === 0 || active.refFilter === 'direct') return base
-    return [...base].sort((a, b) => Number(depSet.has(refKey(b))) - Number(depSet.has(refKey(a))))
-  }, [active.refFilter, depSet, directRefs, refs, sourceRefs])
+            : active.refFilter === 'x'
+              ? xRefs
+              : active.refFilter === 'mail'
+                ? mailRefs
+                : refs
+    const searched = evidenceQuery
+      ? byTab.filter((r) => (r.text || '').toLowerCase().includes(evidenceQuery) || r.id.toLowerCase().includes(evidenceQuery))
+      : byTab
+    if (effectiveDirectSet.size === 0 || active.refFilter === 'direct') return searched
+    return [...searched].sort((a, b) => Number(effectiveDirectSet.has(refKey(b))) - Number(effectiveDirectSet.has(refKey(a))))
+  }, [active.refFilter, directRefs, effectiveDirectSet, evidenceQuery, mailRefs, refs, sourceRefs, xRefs])
+
   const activeRefs = useMemo(() => filteredRefs.filter((r) => !r.deleted), [filteredRefs])
   const deletedRefs = useMemo(() => filteredRefs.filter((r) => r.deleted), [filteredRefs])
+  const longAnswer = Boolean(answerText && (answerText.length > 520 || answerText.split('\n').length > 10))
+  const showDirectChip = directRefs.length > 0 && directRefs.length < refs.length
 
   return (
     <div className="obs-wb-pane stack">
@@ -98,43 +189,43 @@ export function TraceEvidencePane({
         <div className="obs-qa-prose stack">
           {triggerText && (
             <div className="obs-prose-block">
-              <div className="obs-prose-label">触发输入</div>
+              <div className="obs-prose-head">
+                <span className="obs-prose-label">触发输入</span>
+                {traceCall?.tier && (
+                  <span className="obs-plan-pill tier">
+                    召回深度 {recallDepthLabel(traceCall.tier) || traceCall.tier}
+                  </span>
+                )}
+              </div>
               <p className="obs-prose-text">「{triggerText}」</p>
-              {(traceCall?.tier || (trace.data?.planGroups && trace.data.planGroups.length > 0)) && (() => {
-                const groups = trace.data?.planGroups ?? []
-                const shownGroups = active.showAllPlanGroups ? groups : groups.slice(0, 6)
+              {trace.data?.planGroups && trace.data.planGroups.length > 0 && (() => {
+                const groups = trace.data.planGroups
+                const shownGroups = active.showAllPlanGroups ? groups : groups.slice(0, 8)
                 const hiddenGroups = groups.length - shownGroups.length
                 return (
-                  <div className="obs-row-meta" style={{ marginTop: 6 }}>
-                    {[
-                      traceCall?.tier ? `召回深度 ${recallDepthLabel(traceCall.tier) || traceCall.tier}` : '',
-                      ...shownGroups.map((g) => planGroupLabel(g)),
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
+                  <div className="obs-plan-pills" aria-label="激活检索分组">
+                    {shownGroups.map((g) => (
+                      <span key={g.key} className={`obs-plan-pill${g.kind === 'entity' ? ' entity' : ''}`}>
+                        {planGroupLabel(g)}
+                      </span>
+                    ))}
                     {hiddenGroups > 0 && (
-                      <>
-                        {' · '}
-                        <button
-                          type="button"
-                          className="obs-text-link"
-                          onClick={() => patchUI({ showAllPlanGroups: true })}
-                        >
-                          另 {hiddenGroups} 个分组
-                        </button>
-                      </>
+                      <button
+                        type="button"
+                        className="obs-plan-more"
+                        onClick={() => patchUI({ showAllPlanGroups: true })}
+                      >
+                        +{hiddenGroups} 个分组
+                      </button>
                     )}
-                    {active.showAllPlanGroups && groups.length > 6 && (
-                      <>
-                        {' · '}
-                        <button
-                          type="button"
-                          className="obs-text-link"
-                          onClick={() => patchUI({ showAllPlanGroups: false })}
-                        >
-                          收起
-                        </button>
-                      </>
+                    {active.showAllPlanGroups && groups.length > 8 && (
+                      <button
+                        type="button"
+                        className="obs-plan-more"
+                        onClick={() => patchUI({ showAllPlanGroups: false })}
+                      >
+                        收起
+                      </button>
                     )}
                   </div>
                 )
@@ -143,8 +234,24 @@ export function TraceEvidencePane({
           )}
           {answerText && (
             <div className="obs-prose-block answer">
-              <div className="obs-prose-label">输出答复</div>
-              <div className="obs-prose-text">
+              <div className="obs-prose-head">
+                <span className="obs-prose-label">输出答复</span>
+                {longAnswer && (
+                  <button
+                    type="button"
+                    className="obs-text-link obs-collapse-btn"
+                    aria-expanded={active.answerExpanded}
+                    onClick={() => patchUI({ answerExpanded: !active.answerExpanded })}
+                  >
+                    {active.answerExpanded ? (
+                      <>收起长文 <ChevronUp size={13} /></>
+                    ) : (
+                      <>展开全文 <ChevronDown size={13} /></>
+                    )}
+                  </button>
+                )}
+              </div>
+              <div className={`obs-prose-text obs-prose-markdown${longAnswer && !active.answerExpanded ? ' collapsed' : ''}`}>
                 <Markdown text={answerText} />
               </div>
             </div>
@@ -152,89 +259,172 @@ export function TraceEvidencePane({
         </div>
       )}
 
-      {/* Plain-language Memory Grounding Section */}
+      {/* Linear 4.0 Causal Funnel & Memory Grounding Section */}
       <section className="obs-evidence-section stack-sm" aria-label="记忆与原文依据">
         {refs.length > 0 ? (
           <>
-            <p className="obs-evidence-lead">
-              <Database size={16} />
-              <span>
-                {directRefs.length > 0 ? (
-                  <>
-                    这次它翻了你 <strong>{refs.length}</strong> 条记忆和资料，真正用来回答的是这{' '}
-                    <strong>{directRefs.length}</strong> 条：
-                  </>
-                ) : (
-                  <>
-                    这次它向模型带入了 <strong>{refs.length}</strong> 条记忆和资料作为参考：
-                  </>
-                )}
-              </span>
-            </p>
-            {sourceRefs.length > 0 && (
-              <p className="obs-meta-text" style={{ margin: 0 }}>
-                其中 {sourceRefs.length} 条引用关联原文，点击「看原文」可核对原始记录。
+            <div className="obs-ev-header">
+              <p className="obs-evidence-lead">
+                <Database size={16} />
+                <span>
+                  {!isBulkUnnarrowed && directRefs.length > 0 ? (
+                    <>
+                      这次它翻了你 <strong>{refs.length}</strong> 条记忆和资料，真正用来回答的是这{' '}
+                      <strong>{directRefs.length}</strong> 条：
+                    </>
+                  ) : directRefs.length > 0 && directRefs.length < refs.length ? (
+                    <>
+                      本轮装入 <strong>{refs.length}</strong> 条候选上下文，答复正文直接命中{' '}
+                      <strong>{directRefs.length}</strong> 条核心依据：
+                    </>
+                  ) : (
+                    <>
+                      这次它向模型装入了 <strong>{refs.length}</strong> 条记忆与原文上下文作为参考：
+                    </>
+                  )}
+                </span>
               </p>
+
+              {activeUsageId && (
+                <button
+                  type="button"
+                  className="obs-ev-replay-jump"
+                  onClick={() => patchUI({ tab: 'replay', mobilePane: 'replay' })}
+                >
+                  <Film size={13} />
+                  <span>慢镜头星图回放</span>
+                </button>
+              )}
+            </div>
+
+            {refs.length > 1 && (
+              <div className="obs-ev-funnel" aria-label="依据漏斗统计">
+                <span className="obs-ev-stage">
+                  <span className="obs-ev-stage-k">召回装入</span>
+                  <strong className="obs-mono">{refs.length}</strong>
+                </span>
+                <span className="obs-ev-arrow" aria-hidden>→</span>
+                <span className="obs-ev-stage">
+                  <span className="obs-ev-stage-k">关联原文</span>
+                  <strong className="obs-mono">{sourceRefs.length}</strong>
+                </span>
+                <span className="obs-ev-arrow" aria-hidden>→</span>
+                <span className={`obs-ev-stage${directRefs.length > 0 ? ' hit' : ''}`}>
+                  <span className="obs-ev-stage-k">{isBulkUnnarrowed ? '正文命中' : '直接用到'}</span>
+                  <strong className="obs-mono">{directRefs.length}</strong>
+                </span>
+              </div>
             )}
 
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              <Chip on={active.refFilter === 'all'} onToggle={() => patchUI({ refFilter: 'all' })}>
-                全部（{refs.length}）
-              </Chip>
-              {directRefs.length > 0 && (
-                <Chip on={active.refFilter === 'direct'} onToggle={() => patchUI({ refFilter: 'direct' })}>
-                  真正用到（{directRefs.length}）
+            <div className="obs-ev-toolbar">
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <Chip on={active.refFilter === 'all'} onToggle={() => patchUI({ refFilter: 'all' })}>
+                  全部（{refs.length}）
                 </Chip>
+                {showDirectChip && (
+                  <Chip on={active.refFilter === 'direct'} onToggle={() => patchUI({ refFilter: 'direct' })}>
+                    {isBulkUnnarrowed ? `★ 答复命中（${directRefs.length}）` : `真正用到（${directRefs.length}）`}
+                  </Chip>
+                )}
+                {xRefs.length > 0 && xRefs.length < refs.length && (
+                  <Chip on={active.refFilter === 'x'} onToggle={() => patchUI({ refFilter: 'x' })}>
+                    𝕏 帖子（{xRefs.length}）
+                  </Chip>
+                )}
+                {mailRefs.length > 0 && mailRefs.length < refs.length && (
+                  <Chip on={active.refFilter === 'mail'} onToggle={() => patchUI({ refFilter: 'mail' })}>
+                    邮件（{mailRefs.length}）
+                  </Chip>
+                )}
+                <Chip on={active.refFilter === 'claim'} onToggle={() => patchUI({ refFilter: 'claim' })}>
+                  记忆
+                </Chip>
+                <Chip on={active.refFilter === 'source'} onToggle={() => patchUI({ refFilter: 'source' })}>
+                  原文{sourceRefs.length > 0 ? `（${sourceRefs.length}）` : ''}
+                </Chip>
+              </div>
+
+              {refs.length > 4 && (
+                <div className="obs-ev-search-wrap">
+                  <Search size={13} className="obs-ev-search-icon" aria-hidden />
+                  <input
+                    type="search"
+                    className="obs-ev-search"
+                    aria-label="搜索本次依据"
+                    value={active.evidenceQuery || ''}
+                    onChange={(e) => patchUI({ evidenceQuery: e.target.value, showAllActiveRefs: true })}
+                    placeholder="搜关键词、@账号、链接…"
+                  />
+                  {active.evidenceQuery && (
+                    <button
+                      type="button"
+                      className="obs-ev-search-clear"
+                      aria-label="清空依据搜索"
+                      onClick={() => patchUI({ evidenceQuery: '' })}
+                    >
+                      <X size={12} />
+                    </button>
+                  )}
+                </div>
               )}
-              <Chip on={active.refFilter === 'claim'} onToggle={() => patchUI({ refFilter: 'claim' })}>
-                记忆
-              </Chip>
-              <Chip on={active.refFilter === 'source'} onToggle={() => patchUI({ refFilter: 'source' })}>
-                原文
-              </Chip>
             </div>
 
             <div className="obs-refs-list">
-              {(active.showAllActiveRefs ? activeRefs : activeRefs.slice(0, 10)).map((ref) => {
-                const isDirect = depSet.has(refKey(ref))
-                const source =
-                  ref.kind === 'source'
-                    ? { id: ref.id, version: ref.version }
-                    : (ref.kind === 'chunk' || ref.kind === 'episode') && ref.sourceId
-                      ? { id: ref.sourceId, version: ref.sourceVersion ?? 1 }
-                      : null
-                return (
-                  <div key={refKey(ref)} className={`obs-ref-row${isDirect ? ' direct' : ''}`}>
-                    <div className="grow stack-sm" style={{ gap: 4 }}>
-                      <div className="obs-row-meta">
-                        {isDirect && <strong className="obs-direct-mark">直接用到 · </strong>}
-                        <span>{refKindLabel(ref.kind)}</span>
-                        <span>· v{ref.version}</span>
+              {activeRefs.length === 0 && evidenceQuery ? (
+                <div className="obs-meta-text" style={{ padding: '12px 4px' }}>
+                  没有匹配「{active.evidenceQuery}」的依据条目。
+                </div>
+              ) : (
+                (active.showAllActiveRefs || Boolean(evidenceQuery) ? activeRefs : activeRefs.slice(0, 12)).map((ref) => {
+                  const isDirect = effectiveDirectSet.has(refKey(ref))
+                  const isX = isXPostRef(ref)
+                  const isMail = !isX && isMailRef(ref)
+                  const source =
+                    ref.kind === 'source'
+                      ? { id: ref.id, version: ref.version }
+                      : (ref.kind === 'chunk' || ref.kind === 'episode') && ref.sourceId
+                        ? { id: ref.sourceId, version: ref.sourceVersion ?? 1 }
+                        : null
+                  return (
+                    <div key={refKey(ref)} className={`obs-ref-row${isDirect ? ' direct' : ''}`}>
+                      <div className="grow stack-sm" style={{ gap: 4, minWidth: 0 }}>
+                        <div className="obs-ref-meta-line">
+                          {isDirect && (
+                            <span className="obs-direct-pill">
+                              <Sparkles size={10} />
+                              <span>直接用到</span>
+                            </span>
+                          )}
+                          {isX && <span className="obs-channel-pill">𝕏</span>}
+                          {isMail && <span className="obs-channel-pill">邮件</span>}
+                          <span className="obs-row-meta">{refKindLabel(ref.kind)}</span>
+                          <span className="obs-row-meta obs-mono">v{ref.version}</span>
+                        </div>
+                        <div className="obs-ref-body">{ref.text || '（无预览文本）'}</div>
                       </div>
-                      <div className="obs-ref-body">{ref.text || '（无预览文本）'}</div>
+                      <div className="obs-ref-action">
+                        {source ? (
+                          <button type="button" className="obs-action-link" onClick={() => setSourceRef(source)}>
+                            <FileText size={13} /> <span>看原文</span>
+                          </button>
+                        ) : ref.kind === 'claim' ? (
+                          <Link className="obs-action-link" to={`/library?m=${encodeURIComponent(ref.id)}`}>
+                            <span>看记忆</span> <ArrowUpRight size={13} />
+                          </Link>
+                        ) : null}
+                      </div>
                     </div>
-                    <div className="obs-ref-action">
-                      {source ? (
-                        <button type="button" className="obs-action-link" onClick={() => setSourceRef(source)}>
-                          <FileText size={13} /> <span>看原文</span>
-                        </button>
-                      ) : ref.kind === 'claim' ? (
-                        <Link className="obs-action-link" to={`/library?m=${encodeURIComponent(ref.id)}`}>
-                          <span>看记忆</span> <ArrowUpRight size={13} />
-                        </Link>
-                      ) : null}
-                    </div>
-                  </div>
-                )
-              })}
+                  )
+                })
+              )}
 
-              {activeRefs.length > 10 && (
+              {!evidenceQuery && activeRefs.length > 12 && (
                 <button
                   type="button"
-                  className="obs-text-link"
+                  className="obs-text-link obs-expand-refs-btn"
                   onClick={() => patchUI({ showAllActiveRefs: !active.showAllActiveRefs })}
                 >
-                  {active.showAllActiveRefs ? '收起部分引用' : `展开其余 ${activeRefs.length - 10} 条引用`}
+                  {active.showAllActiveRefs ? '收起部分引用' : `展开其余 ${activeRefs.length - 12} 条上下文引用`}
                 </button>
               )}
 

@@ -591,7 +591,7 @@ func (a Journal) saveInteractiveTx(persist context.Context, tx pgx.Tx, r modelca
 		if errDetail == "" {
 			errDetail = paid.CallErrorCode
 		}
-		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.RoundUsages, paid.ToolTraces...)
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, paid.InvocationID, paid.Output, errDetail, paid.Searches, paid.RoundUsages, paid.RoundTranscripts, paid.ToolTraces)
 	}
 	_, err = tx.Exec(persist, `DELETE FROM model_call_payloads WHERE owner_id=$1 AND call_id=$2`, string(r.OwnerID), string(paid.InvocationID))
 	return err

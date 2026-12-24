@@ -42,7 +42,9 @@ export function GlobalKnowledgeGraph({
   const [insightsOpen, setInsightsOpen] = useState(false)
   const [topLead, setTopLead] = useState<GraphInsight | null>(null)
   const [leadBusy, setLeadBusy] = useState(false)
-  const [search, setSearch] = useState('')
+  const [search, setSearch] = useState(() =>
+    typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('q') ?? '') : '',
+  )
   const [remoteSearchState, setRemoteSearchState] = useState<{ q: string; items: KnowledgeSearchHit[] }>({ q: '', items: [] })
   const [hoveredKey, setHoveredKey] = useState<string>('')
   const [selectedEdge, setSelectedEdge] = useState<KnowledgeGraphEdge | null>(null)

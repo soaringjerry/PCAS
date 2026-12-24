@@ -713,19 +713,101 @@
 .obs-prose-block.answer {
   border-left: 3px solid var(--blue);
 }
+.obs-prose-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
 .obs-prose-label {
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--label-2);
-  margin-bottom: var(--sp-1);
+  letter-spacing: 0.01em;
 }
+
 .obs-prose-text {
   margin: 0;
   font-size: var(--text-md);
-  line-height: 1.6;
+  line-height: 1.65;
   color: var(--label);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+.obs-prose-markdown {
+  white-space: normal;
+}
+.obs-prose-markdown p {
+  margin: 0 0 10px;
+}
+.obs-prose-markdown p:last-child {
+  margin-bottom: 0;
+}
+.obs-prose-markdown.collapsed {
+  position: relative;
+  max-height: 300px;
+  overflow: hidden;
+}
+.obs-prose-markdown.collapsed::after {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 56px;
+  background: linear-gradient(to bottom, transparent, var(--elevated));
+  pointer-events: none;
+}
+
+.obs-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-xs);
+}
+
+.obs-plan-pills {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.obs-plan-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  font-weight: 500;
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  color: var(--label-2);
+}
+.obs-plan-pill.entity {
+  background: color-mix(in srgb, var(--blue) 7%, var(--elevated));
+  border-color: color-mix(in srgb, var(--blue) 22%, var(--sep));
+  color: var(--label);
+}
+.obs-plan-pill.tier {
+  background: var(--fill);
+  font-weight: 600;
+}
+
+.obs-plan-more {
+  border: 1px dashed var(--sep-strong);
+  background: transparent;
+  color: var(--label-2);
+  border-radius: var(--r-pill);
+  font-size: 11.5px;
+  padding: 2px 9px;
+  cursor: pointer;
+}
+.obs-plan-more:hover {
+  color: var(--label);
+  background: var(--fill);
 }
 
 .obs-evidence-section {
@@ -733,6 +815,14 @@
   border-radius: var(--r);
   border: 1px solid var(--sep);
   background: var(--elevated);
+}
+
+.obs-ev-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  flex-wrap: wrap;
 }
 
 .obs-evidence-lead {
@@ -745,6 +835,101 @@
   color: var(--label);
 }
 
+.obs-ev-replay-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 11px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--blue) 28%, var(--sep));
+  background: color-mix(in srgb, var(--blue) 8%, var(--elevated));
+  color: var(--blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease;
+}
+.obs-ev-replay-jump:hover {
+  background: color-mix(in srgb, var(--blue) 14%, var(--elevated));
+}
+
+.obs-ev-funnel {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 7px 12px;
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  width: fit-content;
+}
+
+.obs-ev-stage {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--label-2);
+}
+.obs-ev-stage strong {
+  color: var(--label);
+  font-size: 13px;
+}
+.obs-ev-stage.hit strong {
+  color: var(--green);
+}
+.obs-ev-arrow {
+  color: var(--label-3);
+  font-size: 12px;
+}
+
+.obs-ev-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.obs-ev-search-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 210px;
+  flex: 0 1 250px;
+}
+.obs-ev-search-icon {
+  position: absolute;
+  left: 10px;
+  color: var(--label-3);
+  pointer-events: none;
+}
+.obs-ev-search {
+  width: 100%;
+  padding: 5px 26px 5px 28px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--sep);
+  background: var(--elevated-2);
+  color: var(--label);
+  font-size: 12.5px;
+}
+.obs-ev-search:focus {
+  outline: none;
+  border-color: var(--blue);
+  background: var(--bg);
+}
+.obs-ev-search-clear {
+  position: absolute;
+  right: 7px;
+  border: 0;
+  background: transparent;
+  color: var(--label-3);
+  padding: 2px;
+  cursor: pointer;
+  display: inline-flex;
+}
+
 .obs-sub-heading {
   margin: 0;
   font-size: var(--text-md);
@@ -754,7 +939,7 @@
 .obs-refs-list {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  gap: 6px;
 }
 
 .obs-ref-row {
@@ -762,22 +947,58 @@
   align-items: flex-start;
   justify-content: space-between;
   gap: var(--sp-3);
-  padding: var(--sp-3);
+  padding: 10px 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--sep);
   background: var(--elevated-2);
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+.obs-ref-row:hover {
+  border-color: var(--sep-strong);
+  background: var(--elevated);
 }
 .obs-ref-row.direct {
-  border-left: 3px solid var(--green);
-  background: var(--elevated);
+  border-color: color-mix(in srgb, var(--green) 36%, var(--sep));
+  background: color-mix(in srgb, var(--green) 4%, var(--elevated));
 }
 .obs-ref-row.deleted {
   opacity: 0.72;
 }
 
-.obs-direct-mark {
-  color: var(--green);
+.obs-ref-meta-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.obs-direct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 1px 7px;
+  border-radius: var(--r-pill);
+  font-size: 11px;
   font-weight: 600;
+  color: var(--green);
+  background: color-mix(in srgb, var(--green) 12%, var(--elevated));
+  border: 1px solid color-mix(in srgb, var(--green) 28%, transparent);
+}
+
+.obs-channel-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--label-2);
+  background: var(--fill);
+}
+
+.obs-expand-refs-btn {
+  align-self: flex-start;
+  padding: 4px 2px;
 }
 
 .obs-ref-body {

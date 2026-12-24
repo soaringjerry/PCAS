@@ -169,17 +169,18 @@ func (r Request) RequiredCapabilities() []string {
 // PaidResult retains the original input and billing identity on every retry.
 // Legacy receipts can lack InvocationID; do not invent historical metadata.
 type PaidResult struct {
-	InvocationID      memory.ID       `json:"invocationId,omitempty"`
-	CallErrorCode     string          `json:"callErrorCode,omitempty"`
-	RecoveryReason    string          `json:"recoveryReason,omitempty"`
-	ErrorDetail       string          `json:"-"`
-	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
-	RetryUntil        time.Time       `json:"-"`
-	NotApplicable     bool            `json:"notApplicable,omitempty"`
-	ReservedCost      float64         `json:"reservedCost,omitempty"`
-	Searches          []string        `json:"searches,omitempty"`
-	RoundUsages       []ai.RoundUsage `json:"roundUsages,omitempty"`
-	ToolTraces        []ai.ToolTrace  `json:"toolTraces,omitempty"`
+	InvocationID      memory.ID            `json:"invocationId,omitempty"`
+	CallErrorCode     string               `json:"callErrorCode,omitempty"`
+	RecoveryReason    string               `json:"recoveryReason,omitempty"`
+	ErrorDetail       string               `json:"-"`
+	FailureDetails    *FailureDetails      `json:"failureDetails,omitempty"`
+	RetryUntil        time.Time            `json:"-"`
+	NotApplicable     bool                 `json:"notApplicable,omitempty"`
+	ReservedCost      float64              `json:"reservedCost,omitempty"`
+	Searches          []string             `json:"searches,omitempty"`
+	RoundTranscripts  []ai.RoundTranscript `json:"roundTranscripts,omitempty"`
+	RoundUsages       []ai.RoundUsage      `json:"roundUsages,omitempty"`
+	ToolTraces        []ai.ToolTrace       `json:"toolTraces,omitempty"`
 	DurationMS        *int64
 	Prompt            json.RawMessage
 	Output            string
@@ -599,6 +600,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
 		saved.RoundUsages = result.RoundUsages
+		saved.RoundTranscripts = result.RoundTranscripts
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated

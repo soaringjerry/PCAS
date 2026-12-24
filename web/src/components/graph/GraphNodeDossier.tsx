@@ -162,6 +162,9 @@ export function GraphNodeDossier({
               <Button size="sm" onClick={() => onFilterInList(activeDossier.node)}>
                 <ListFilter size={13} /> 记忆列表
               </Button>
+              <Link className="btn btn-sm" to="/observe">
+                观察面板慢镜头 <ArrowUpRight size={13} />
+              </Link>
               {activeDossier.node.entityId && <VersionHistoryButton kind="entity" id={activeDossier.node.entityId} onChanged={onRetry} />}
               {activeDossier.node.entityId && (
                 <Button size="sm" onClick={onToggleEdit}>
@@ -332,16 +335,17 @@ export function GraphNodeDossier({
             )}
 
             {activeDossier.selfNotes && activeDossier.selfNotes.length > 0 && (
-              <div>
-                <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--label-2)', marginBottom: 6 }}>
-                  她的私房记忆（{activeDossier.selfNotes.length} · 一跳叶子，不外连）
+              <div className="gkg-self-section">
+                <div className="gkg-self-head">
+                  <span>她的私房记忆（{activeDossier.selfNotes.length}）</span>
+                  <span className="gkg-self-terminal-badge">┤ 一跳即止 · 不外连</span>
                 </div>
                 <div className="gkg-mem-list">
                   {activeDossier.selfNotes.slice(0, 6).map((note) => (
-                    <div key={note.id} className="gkg-mem-card" style={{ cursor: 'default' }}>
+                    <div key={note.id} className="gkg-mem-card gkg-self-card" style={{ cursor: 'default' }}>
                       <span className="gkg-mem-text">{note.text}</span>
                       <span className="gkg-mem-meta">
-                        <span>{selfKindLabels[note.kind as SelfKind] ?? note.kind}</span>
+                        <span className="gkg-self-kind">{selfKindLabels[note.kind as SelfKind] ?? note.kind}</span>
                         {note.createdAt && <span>{note.createdAt.slice(0, 10)}</span>}
                       </span>
                     </div>

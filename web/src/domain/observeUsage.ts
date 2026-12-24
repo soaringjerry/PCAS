@@ -1,3 +1,5 @@
+import type { RoundTranscriptItem, RoundUsageItem } from '../api/types'
+
 export interface UsageDurationStat {
   measuredCalls?: number
   median: number | null
@@ -245,7 +247,11 @@ export interface ModelCallPayload {
   modelInput: string
   promptJson?: unknown
   schemaJson?: unknown
-  requestMeta?: Record<string, unknown>
+  requestMeta?: Record<string, unknown> & {
+    roundTranscripts?: RoundTranscriptItem[]
+    roundUsages?: RoundUsageItem[]
+    toolTraces?: ToolTraceItem[]
+  }
   rawOutput: string
   errorDetail: string
 }

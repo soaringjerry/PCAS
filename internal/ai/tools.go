@@ -217,6 +217,7 @@ type toolLoopRuntime struct {
 	stagnantRounds  int
 	totalToolCalls  int
 	cumulativeBytes int
+	transcriptBytes int
 }
 
 func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
@@ -317,7 +318,7 @@ func traceMadeProgress(tr ToolTrace) bool {
 	}
 }
 
-func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) []string {
+func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) ([]string, []ToolTrace) {
 	if len(calls) > MaxToolsPerRound {
 		calls = calls[:MaxToolsPerRound]
 	}
@@ -446,7 +447,7 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 			Calls: traces,
 		})
 	}
-	return outputs
+	return outputs, traces
 }
 
 func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output string, trace ToolTrace) {

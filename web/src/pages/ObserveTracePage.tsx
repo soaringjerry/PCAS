@@ -1,17 +1,19 @@
 import { useCallback, useMemo } from 'react'
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ArrowLeft } from 'lucide-react'
-import { TraceWorkbench, type WorkbenchTab } from '../components/observe/TraceWorkbench'
+import { TraceWorkbench } from '../components/observe/TraceWorkbench'
 import type { TraceNavState } from '../components/observe/ObserveTodayView'
 import { Button, Empty, Sheet, Spinner } from '../components/ui'
 import { useUsageCallById, useUsageCallsByRun } from '../store/observe'
 import '../styles/observe.css'
 
-const VALID_TABS: Record<string, WorkbenchTab> = {
+const VALID_TABS: Record<string, NonNullable<TraceNavState['initialTab']>> = {
   prompt: 'prompt',
   evidence: 'evidence',
   raw: 'raw',
   json: 'json',
+  replay: 'replay',
+  cache: 'cache',
 }
 
 export function ObserveTracePage() {
@@ -25,7 +27,7 @@ export function ObserveTracePage() {
   const callId = params.get('call') || ''
   const runId = params.get('run') || ''
   const tabParam = params.get('tab') || ''
-  const initialTab: WorkbenchTab | undefined = VALID_TABS[tabParam] ?? navState?.initialTab
+  const initialTab = VALID_TABS[tabParam] ?? navState?.initialTab
   const fromParam = params.get('from') || ''
   const backTo = navState?.backTo || (fromParam.startsWith('/') ? fromParam : '/observe')
 
@@ -180,6 +182,7 @@ export function ObserveTracePage() {
   return (
     <div className="page observe obs-trace-page">
       <TraceWorkbench
+        key={initialTab}
         story={navState?.story ?? null}
         usageId={usageId || null}
         callId={callId || null}

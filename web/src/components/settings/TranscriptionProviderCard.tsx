@@ -3,7 +3,8 @@ import { Check, CheckCircle2, FlaskConical, Globe, KeyRound, Mic, Search, Server
 import type { OpenRouterCatalogItem, OpenRouterCatalogResult, TranscriptionConfigStatus, TranscriptionTestResult } from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
-import { Button, Fold, Spinner, Switch, Tag } from '../ui'
+import { Button, Spinner, Switch, Tag } from '../ui'
+import { DAppChannelCard } from './DAppChannelCard'
 
 interface ASRPreset {
   key: string
@@ -337,13 +338,22 @@ export function TranscriptionProviderCard({
   }
 
   const summary = status?.available
-    ? `已启用 · ${status.model}${status.cost_mode === 'free' ? ' · 免费' : ` · $${status.audio_usd_per_minute}/分钟`}`
+    ? `${status.model}${status.cost_mode === 'free' ? ' · 免费' : ` · $${status.audio_usd_per_minute}/分钟`}`
     : status?.configured && !status.enabled
       ? `已停用 · ${status.model}`
-      : '未配置 · 支持 Web 麦克风、Telegram 语音与音频附件'
+      : '支持 Web 麦克风、Telegram 语音与音频附件'
 
   return (
-    <Fold title="语音识别（ASR）" summary={summary} tone={status?.available ? 'ok' : undefined}>
+    <DAppChannelCard
+      icon={<Mic size={16} />}
+      title="语音识别（ASR）"
+      statusLabel={status?.available ? '已启用' : status?.configured ? '已停用' : '待配置'}
+      statusTone={status?.available ? 'success' : 'neutral'}
+      summary={summary}
+      actionLabel="语音设置"
+      triggerAriaLabel={`语音识别（ASR） · ${summary}`}
+      sheetTitle="语音识别（ASR）"
+    >
       <form className="stack-sm conn-form" onSubmit={(e) => void save(e)}>
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
           <h3 className="fold-name" style={{ margin: 0 }}>
@@ -622,6 +632,6 @@ export function TranscriptionProviderCard({
           )}
         </div>
       </form>
-    </Fold>
+    </DAppChannelCard>
   )
 }

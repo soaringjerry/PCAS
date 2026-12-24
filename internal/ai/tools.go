@@ -217,6 +217,7 @@ type toolLoopRuntime struct {
 	stagnantRounds  int
 	totalToolCalls  int
 	cumulativeBytes int
+	transcriptBytes int
 }
 
 func (r *Registry) newToolLoopRuntime(mode GenerationMode) *toolLoopRuntime {
@@ -317,7 +318,7 @@ func traceMadeProgress(tr ToolTrace) bool {
 	}
 }
 
-func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) []string {
+func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble string, calls []ToolCall) ([]string, []ToolTrace) {
 	if len(calls) > MaxToolsPerRound {
 		calls = calls[:MaxToolsPerRound]
 	}
@@ -446,7 +447,7 @@ func (rt *toolLoopRuntime) executeBatch(ctx context.Context, round int, preamble
 			Calls: traces,
 		})
 	}
-	return outputs
+	return outputs, traces
 }
 
 func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output string, trace ToolTrace) {
@@ -484,7 +485,11 @@ func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, pr
 		return r.generateProviderWithCache(ctx, p, system, prompt, nil, mode)
 	}
 	// Keep cache hints on the single-shot fallback without re-enabling tools or search.
-	cache := GenerationMode{CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes}
+	cache := GenerationMode{
+		CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes,
+		StaticPrefixBytes: mode.StaticPrefixBytes, HistoryPrefixBytes: mode.HistoryPrefixBytes,
+		HistoryTurnOffsets: mode.HistoryTurnOffsets, PromptSections: mode.PromptSections,
+	}
 	switch p.Protocol {
 	case "anthropic":
 		return r.generateAnthropicWithTools(ctx, p, system, prompt, cache, rt)

@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react'
-import { CheckCircle2, FlaskConical, XCircle } from 'lucide-react'
+import { CheckCircle2, FlaskConical, Sparkles, XCircle } from 'lucide-react'
 import type { DecisionStatus, DecisionTestResult } from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
-import { Button, Fold, Switch, Tag } from '../ui'
+import { Button, Switch, Tag } from '../ui'
+import { DAppChannelCard } from './DAppChannelCard'
 
 const presets = [
   'typesafe/jev-1.14',
@@ -103,9 +104,18 @@ export function DecisionProviderCard({ refreshSignal, onChanged }: { refreshSign
     }
   }
 
-  const summary = status.available ? `已启用 · ${status.model}` : !status.automatic && !status.enabled ? '已停用' : '配置 OpenRouter 密钥后默认启用'
+  const summary = status.available ? `${status.model}` : !status.automatic && !status.enabled ? '已停用' : '配置 OpenRouter 密钥后默认启用'
   return (
-    <Fold title="证据筛选（JEV 决策模型）" summary={summary} tone={status.available ? 'ok' : undefined}>
+    <DAppChannelCard
+      icon={<Sparkles size={16} />}
+      title="证据快筛（JEV）"
+      statusLabel={status.available ? '已启用' : '未启用'}
+      statusTone={status.available ? 'success' : 'neutral'}
+      summary={summary}
+      actionLabel="快筛设置"
+      triggerAriaLabel={`证据筛选（JEV 决策模型） · ${summary}`}
+      sheetTitle="证据筛选（JEV 决策模型）"
+    >
       <form className="stack-sm conn-form" onSubmit={(e) => void save(e)}>
         <div className="spread small">
           <strong>启用 OpenRouter System One 决策模型</strong>
@@ -177,6 +187,6 @@ export function DecisionProviderCard({ refreshSignal, onChanged }: { refreshSign
           </div>
         )}
       </form>
-    </Fold>
+    </DAppChannelCard>
   )
 }

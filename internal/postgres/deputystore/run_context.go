@@ -10,6 +10,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/intakestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/deputy"
@@ -60,14 +61,14 @@ func (s *Deputy) PrepareRunContext(ctx context.Context, scope memory.Scope, c wo
 			return err
 		}
 		ready = u.Ready
-		history, err = readRunHistoryTx(ctx, tx, scope, c, item)
+		history, err = s.readRunHistoryTx(ctx, tx, scope, c, item)
 		if err != nil {
 			return err
 		}
 		var requested *workspace.Item
 		var docs []workspace.Doc
 		if c.Type == "requestRun" {
-			item, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, c.AgentID, item)
+			item, _, err = accessstore.SanitizeItemTx(ctx, tx, scope, c.AgentID, item, s.DB)
 			if err != nil {
 				return err
 			}
@@ -76,7 +77,7 @@ func (s *Deputy) PrepareRunContext(ctx context.Context, scope memory.Scope, c wo
 				projectID = item.ID
 			}
 			requested = &item
-			docs, _, err = currentRunDocsTx(ctx, tx, scope, item, c.AgentID)
+			docs, _, err = s.currentRunDocsTx(ctx, tx, scope, item, c.AgentID)
 			if err != nil {
 				return err
 			}
@@ -103,7 +104,7 @@ func (s *Deputy) PrepareRunContext(ctx context.Context, scope memory.Scope, c wo
 
 // Documents are read again inside runCommandTx. A prepared retrieval snapshot
 // must never override the owner's current writing or the destination's grants.
-func currentRunDocsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace.Item, agent string) ([]workspace.Doc, []memory.Ref, error) {
+func (s *Deputy) currentRunDocsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, item workspace.Item, agent string) ([]workspace.Doc, []memory.Ref, error) {
 	project := item.ProjectID
 	if item.Kind == "project" {
 		project = item.ID
@@ -127,6 +128,13 @@ func currentRunDocsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, item w
 			if accessstore.VerifyRunForItemTx(ctx, tx, scope, run, &item) != nil {
 				continue
 			}
+			vault, err := memoryread.VaultRefsTx(ctx, tx, s.DB, scope.OwnerID, agent, run.ContextVersions)
+			if err != nil {
+				return nil, nil, err
+			}
+			if len(memoryread.FilterVaultRefs(ctx, run.ContextVersions, vault)) != len(run.ContextVersions) {
+				continue
+			}
 			refs = append(refs, run.ContextVersions...)
 		}
 		permitted = append(permitted, doc)
@@ -137,7 +145,7 @@ func currentRunDocsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, item w
 // Automatic history is constrained to the server-selected conversation. Manual
 // IDs retain their existing owner/agent boundary. Re-read under the owner lock
 // so an earlier prepared snapshot cannot resurrect an erased answer.
-func readRunHistoryTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c workspace.Command, item workspace.Item) ([]deputy.Turn, error) {
+func (s *Deputy) readRunHistoryTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c workspace.Command, item workspace.Item) ([]deputy.Turn, error) {
 	automatic, auto := ctx.Value(kernel.DelegateHistoryKey{}).(intakestore.DelegateHistoryContext)
 	history := []deputy.Turn{}
 	for _, id := range c.DeskTurnIDs {
@@ -160,6 +168,13 @@ func readRunHistoryTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c work
 			return nil, memory.ErrNotFound
 		}
 		if turn.Question == "" && turn.Answer == "" {
+			continue
+		}
+		vault, err := memoryread.VaultRefsTx(ctx, tx, s.DB, scope.OwnerID, c.AgentID, turn.Refs)
+		if err != nil {
+			return nil, err
+		}
+		if len(memoryread.FilterVaultRefs(ctx, turn.Refs, vault)) != len(turn.Refs) {
 			continue
 		}
 		turn.Outdated = accessstore.VerifyRunForItemTx(ctx, tx, scope, workspace.Run{AgentID: c.AgentID, ContextVersions: turn.Refs}, &item) != nil

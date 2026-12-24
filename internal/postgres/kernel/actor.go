@@ -15,7 +15,7 @@ func WithActor(ctx context.Context, actor string) context.Context {
 func ActorFromContext(ctx context.Context) string {
 	actor, _ := ctx.Value(actorKey{}).(string)
 	switch actor {
-	case "user", "secretary", "assistant", "system":
+	case "user", "secretary", "assistant", "system", "mcp", "deputy", "ai", "import":
 		return actor
 	default:
 		return "user"

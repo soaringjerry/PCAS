@@ -52,7 +52,7 @@ func topicProjectSharedTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (*top
 	if err != nil {
 		return nil, err
 	}
-	goals, err := ProjectGoalEvidenceTx(ctx, tx, owner)
+	goals, err := ProjectGoalEvidenceTx(ctx, tx, owner, true)
 	if err != nil {
 		return nil, err
 	}

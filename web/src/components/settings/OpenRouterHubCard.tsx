@@ -9,7 +9,8 @@ import type {
 } from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
-import { Button, Fold, Spinner, Tag } from '../ui'
+import { Button, Spinner, Tag } from '../ui'
+import { DAppChannelCard } from './DAppChannelCard'
 
 type CatalogKind = 'chat' | 'transcription' | 'embedding'
 
@@ -324,7 +325,16 @@ export function OpenRouterHubCard({
     : '一把 Key 接管全球 475+ 对话/视觉/推理、42+ 向量、36+ 语音识别模型'
 
   return (
-    <Fold title="OpenRouter 全量接入中心" summary={summary} tone={status?.configured ? 'ok' : undefined}>
+    <DAppChannelCard
+      icon={<KeyRound size={16} />}
+      title="OpenRouter 聚合目录"
+      statusLabel={status?.configured ? '已连接' : '待配置'}
+      statusTone={status?.configured ? 'success' : 'neutral'}
+      summary={summary}
+      actionLabel="密钥与模型目录"
+      triggerAriaLabel={`OpenRouter 全量接入中心 · ${summary}`}
+      sheetTitle="OpenRouter 全量接入中心"
+    >
       <div className="stack-sm">
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
           <h3 className="fold-name" style={{ margin: 0 }}>
@@ -593,6 +603,6 @@ export function OpenRouterHubCard({
           </p>
         )}
       </div>
-    </Fold>
+    </DAppChannelCard>
   )
 }

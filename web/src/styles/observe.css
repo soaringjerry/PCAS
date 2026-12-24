@@ -2,4 +2,6 @@
 @import './observe-trace-workbench.css';
 @import './observe-memory-rules.css';
 @import './observe-health-charts.css';
+@import './observe-replay.css';
+@import './observe-cache-xray.css';
 @import './observe-responsive.css';

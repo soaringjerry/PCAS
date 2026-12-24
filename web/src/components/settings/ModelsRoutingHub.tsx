@@ -1,13 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { Plus } from 'lucide-react'
+import { ArrowUpRight, Coins, Plus } from 'lucide-react'
 import type {
   OpenRouterStatus,
   PoolProviderView,
   PoolStatus,
   ProviderTestResult,
   RoutingPolicy,
-  SelectionDecision,
 } from '../../domain/inputs'
 import { spentToday } from '../../domain/lines'
 import { defaultMemoryPolicy, type MemoryPolicy, type ModelTrustTier } from '../../domain/memoryPolicy'
@@ -20,7 +19,7 @@ import { useToast } from '../../store/toast'
 import { ChatGPTConnection } from '../ChatGPTConnection'
 import { OpenAIConnection } from '../OpenAIConnection'
 import { Stepper } from '../controls'
-import { Button, Progress, SaveMark, Sheet, Tag, type SaveState } from '../ui'
+import { Button, Progress, SaveMark, Tag, type SaveState } from '../ui'
 import { DecisionProviderCard } from './DecisionProviderCard'
 import { ModelProviderSheet } from './ModelProviderSheet'
 import { ModelRoutingControlCard } from './ModelRoutingControlCard'
@@ -28,6 +27,7 @@ import { OpenRouterHubCard } from './OpenRouterHubCard'
 import { SearchProviderCard } from './SearchProviderCard'
 import { TranscriptionProviderCard } from './TranscriptionProviderCard'
 import { UnifiedProviderRow } from './UnifiedProviderRow'
+import '../../styles/inputs.css'
 
 const money = (n: number) => (n === 0 ? '$0' : formatCost(n))
 
@@ -54,21 +54,22 @@ function BudgetCard() {
   const spent = spentToday(state)
   const breakdown = state.budgetBreakdown
   return (
-    <div className="budget">
-      <div className="setting">
-        <div className="setting-text">
-          <div className="ink">
-            每日模型额度上限
+    <article className="in-channel-card mhub-dapp-card budget">
+      <div className="in-channel-top">
+        <span className="in-icon-badge" aria-hidden="true">
+          <Coins size={16} />
+        </span>
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+            <h3 className="in-channel-name">每日预算</h3>
+            <Tag tone="neutral">
+              {money(spent)} / ${s.dailyBudget}
+            </Tag>
             <SaveMark state={mark} />
           </div>
-          <div className="small muted">今天已用和已预留 {money(spent)}，按你填的单价估算，不是供应商账单。</div>
-          {breakdown && (breakdown.total > 0 || breakdown.cacheSavings > 0) && (
-            <div className="tiny muted">
-              按量 API {money(breakdown.apiSettled)} · 订阅折算 {money(breakdown.subscriptionEst)}
-              {breakdown.held > 0 ? ` · 预留未结算 ${money(breakdown.held)}` : ''}
-              {breakdown.cacheSavings > 0 ? ` · 缓存省 ${money(breakdown.cacheSavings)}` : ''}
-            </div>
-          )}
+          <p className="tiny muted in-channel-meta">
+            今天已用和已预留 {money(spent)}，按你填的单价估算，不是供应商账单。
+          </p>
         </div>
         <Stepper
           label="每日额度"
@@ -77,23 +78,33 @@ function BudgetCard() {
           onChange={(v) => void run(() => dispatch({ type: 'updateSettings', patch: { dailyBudget: v } }))}
         />
       </div>
-      <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
-      <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-        <p className="tiny muted">
-          每天 0 点（{s.timezone ?? 'UTC'}）重置。按量 API 与订阅通道折算值均计入此保护上限，防止后台任务刷爆额度。
-        </p>
-        <Link className="tiny" to="/observe?tab=usage">
-          查看花费趋势与调用明细 →
+
+      <div className="stack-sm" style={{ gap: 6 }}>
+        <Progress value={s.dailyBudget > 0 ? Math.min(1, spent / s.dailyBudget) : 0} />
+        {breakdown && (breakdown.total > 0 || breakdown.cacheSavings > 0) && (
+          <div className="tiny muted">
+            按量 API {money(breakdown.apiSettled)} · 订阅折算 {money(breakdown.subscriptionEst)}
+            {breakdown.held > 0 ? ` · 预留未结算 ${money(breakdown.held)}` : ''}
+            {breakdown.cacheSavings > 0 ? ` · 缓存省 ${money(breakdown.cacheSavings)}` : ''}
+          </div>
+        )}
+        <div className="tiny muted">
+          每天 0 点（{s.timezone ?? 'UTC'}）重置；按量 API 与订阅通道折算值均计入此保护上限。
+        </div>
+      </div>
+
+      <div className="in-channel-actions">
+        <Link className="btn btn-quiet btn-sm" to="/observe?tab=usage">
+          花费趋势与调用明细 <ArrowUpRight size={12} />
         </Link>
       </div>
-    </div>
+    </article>
   )
 }
 
 /**
- * Single unified hub for ALL models, subscriptions, custom providers,
- * top-level 4-role model selectors, inline per-model memory/trust restrictions,
- * and clearly separated auxiliary capabilities (Embedding / ASR / Decision / Web Search).
+ * Clean 2-Column DApp Card & SideSheet Hub for Models & Budget (/settings?tab=models),
+ * matching the visual rhythm and drawer ergonomics of /inputs.
  */
 export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPool?: boolean }) {
   void _expandPool
@@ -116,6 +127,7 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
   const [modalitySignal, setModalitySignal] = useState(0)
   const [openRouterConfigured, setOpenRouterConfigured] = useState(false)
   const [expandedRestrictions, setExpandedRestrictions] = useState<Record<string, boolean>>({})
+  const [showStandby, setShowStandby] = useState(false)
 
   const anyRestrictionOpen = useMemo(
     () => Object.values(expandedRestrictions).some(Boolean),
@@ -167,8 +179,6 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
 
   const [sliderPct, setSliderPct] = useState<number>(80)
   const sliderTimer = useRef<number>(undefined)
-  const [simHighBudget, setSimHighBudget] = useState(false)
-  const [simDecision, setSimDecision] = useState<SelectionDecision | null>(null)
 
   const loadPool = useCallback(async () => {
     setPoolLoading(true)
@@ -228,28 +238,13 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
     }
   }, [modalitySignal, pool])
 
-  useEffect(() => {
-    if (!simHighBudget) return
-    let alive = true
-    api<SelectionDecision>('/v1/models/routing/preview', { role: 'deputy', budget_utilization: 0.88 })
-      .then((d) => {
-        if (alive) setSimDecision(d)
-      })
-      .catch(() => {
-        if (alive) setSimDecision(null)
-      })
-    return () => {
-      alive = false
-    }
-  }, [simHighBudget, pool])
-
   const saveRouting = useCallback(
     async (next: RoutingPolicy) => {
       try {
         const updated = await api<PoolStatus>('/v1/models/routing', next, 'PUT')
         setPool(updated)
         setSliderPct(updated.routing.budget_downgrade_pct)
-        toast.show('场景模型与自动调度策略已更新')
+        toast.show('场景分工与调度策略已更新')
         void refresh()
       } catch (e) {
         toast.show(e instanceof Error ? e.message : '保存路由策略失败')
@@ -338,52 +333,67 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
     visibleAgents.filter((a) => a.enabled && a.available && a.channel !== 'manual').length +
     customProviders.filter((p) => p.enabled && p.available).length
 
+  const { primaryAgents, standbyAgents } = useMemo(() => {
+    if (usableCount === 0) return { primaryAgents: visibleAgents, standbyAgents: [] }
+    const primary = visibleAgents.filter((a) => a.enabled || Boolean(poolById.get(a.id)?.managed))
+    const standby = visibleAgents.filter((a) => !a.enabled && !poolById.get(a.id)?.managed)
+    return { primaryAgents: primary, standbyAgents: standby }
+  }, [usableCount, visibleAgents, poolById])
+
+  const shownAgents = showStandby ? [...primaryAgents, ...standbyAgents] : primaryAgents
   const canAddProvider = pool?.editable !== false
 
   return (
-    <div className="stack">
-      {/* Zone 1: Top Command Deck — Daily Budget + 4-Role Model Selectors Directly Visible */}
-      <Sheet>
+    <div className="stack mhub-root">
+      {/* Zone 1: Clean 2-Column Overview Cards (Daily Budget + 4-Scene Assignment) */}
+      <section className="in-channel-grid mhub-overview-grid" aria-label="预算与场景分工">
         <BudgetCard />
         <ModelRoutingControlCard
           pool={pool}
           poolLoading={poolLoading}
           poolError={poolError}
           sliderPct={sliderPct}
-          simHighBudget={simHighBudget}
-          simDecision={simDecision}
           customTierRoles={customTierRoles}
           onRetry={() => void loadPool()}
           onSaveRouting={(next) => void saveRouting(next)}
           onSliderChange={onSliderChange}
-          onToggleSimHighBudget={setSimHighBudget}
         />
-      </Sheet>
+      </section>
 
-      {/* Zone 2: Unified Dialogue Model Pool & Inline Restrictions */}
+      {/* Zone 2: Clean 2-Column Dialogue Model Cards */}
       <section className="stack-sm">
         <div className="spread set-head-row">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
             <div className="set-sub" style={{ margin: 0 }}>
-              对话模型池与权限限制
+              对话模型
             </div>
             <Tag tone={usableCount > 0 ? 'success' : 'warning'}>
               {usableCount > 0 ? `${usableCount} 个已就绪` : '待接入'}
             </Tag>
           </div>
-          {canAddProvider && (
-            <Button size="sm" variant="primary" onClick={() => setDrawer('add')}>
-              <Plus size={14} /> 添加模型供应商
-            </Button>
-          )}
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            {standbyAgents.length > 0 && (
+              <Button size="sm" variant="quiet" onClick={() => setShowStandby((v) => !v)}>
+                {showStandby ? '隐藏已停用备用项' : `已停用备用项 (${standbyAgents.length})`}
+              </Button>
+            )}
+            {canAddProvider && (
+              <Button size="sm" variant="primary" onClick={() => setDrawer('add')}>
+                <Plus size={14} /> 添加模型供应商
+              </Button>
+            )}
+          </div>
         </div>
 
-        {(visibleAgents.length > 0 || customProviders.length > 0) && (
-          <Sheet>
-            {usableCount === 0 && (
-              <p className="set-next">还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。</p>
-            )}
-            {visibleAgents.map((agent) => {
+        {usableCount === 0 && (
+          <p className="set-next mhub-empty-banner">
+            还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。
+          </p>
+        )}
+
+        {(shownAgents.length > 0 || customProviders.length > 0) && (
+          <div className="in-channel-grid mhub-models-grid">
+            {shownAgents.map((agent) => {
               const meta = poolById.get(agent.id)
               const expanded = Boolean(expandedRestrictions[agent.id])
               return (
@@ -423,17 +433,17 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                 onDelete={() => void deletePoolProvider(provider)}
               />
             ))}
-          </Sheet>
+          </div>
         )}
       </section>
 
-      {/* Zone 3: Subscription Accounts & Aggregated Gateway Onboarding */}
+      {/* Zone 3: Clean 2-Column Account & Auxiliary Capability DApp Cards */}
       <section className="stack-sm">
-        <div className="set-sub">订阅账号与聚合密钥通道（ChatGPT 订阅 · OpenRouter 目录）</div>
-        <Sheet>
-          {visibleAgents.length === 0 && customProviders.length === 0 && (
-            <p className="set-next">还没有模型。点上方「添加模型供应商」，或连接下方任意通道即可开始。</p>
-          )}
+        <div className="set-sub" style={{ margin: '0 4px' }}>
+          账号授权与专项能力
+        </div>
+        <div className="in-channel-grid mhub-cap-grid">
+          <ChatGPTConnection />
           <OpenRouterHubCard
             refreshSignal={modalitySignal}
             existingProviderIds={existingProviderIds}
@@ -448,14 +458,6 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
               void refresh()
             }}
           />
-          <ChatGPTConnection />
-        </Sheet>
-      </section>
-
-      {/* Zone 4: Non-Chat Auxiliary Capabilities (Vector / Speech / Fast Screening / Web Search) */}
-      <section className="stack-sm">
-        <div className="set-sub">专项能力接口（语义向量 · 语音输入 · 证据快筛 · 联网搜索）</div>
-        <Sheet>
           <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
           <TranscriptionProviderCard
             refreshSignal={modalitySignal}
@@ -466,7 +468,7 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
           />
           <DecisionProviderCard refreshSignal={modalitySignal} onChanged={() => setModalitySignal((n) => n + 1)} />
           <SearchProviderCard />
-        </Sheet>
+        </div>
       </section>
 
       {drawer && (

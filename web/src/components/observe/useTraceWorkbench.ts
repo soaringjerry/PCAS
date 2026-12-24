@@ -17,14 +17,15 @@ import { parsePromptSections, type ObserveStoryItem, type PromptSection } from '
 import { useStore } from '../../store/context'
 import { useModelCallPayload, useUsageCallTrace } from '../../store/observe'
 import { useToast } from '../../store/toast'
-import type { TraceSiblingRef } from './ObserveTodayView'
+import type { TraceNavState, TraceSiblingRef } from './ObserveTodayView'
+import { buildAssemblyRounds } from './assemblyRounds'
 import { tryPrettyJSON, groupToolRounds } from './traceWorkbenchHelpers'
 
-export type WorkbenchTab = 'prompt' | 'evidence' | 'raw' | 'json'
-export type MobilePane = 'tree' | 'prompt' | 'evidence' | 'raw'
+export type WorkbenchTab = Exclude<TraceNavState['initialTab'], 'cache' | undefined>
+export type MobilePane = 'tree' | Exclude<WorkbenchTab, 'json'>
 type PromptSort = 'pos' | 'cost'
 type RawPane = 'input' | 'system' | 'output' | 'schema'
-type RefFilter = 'all' | 'direct' | 'claim' | 'source'
+type RefFilter = 'all' | 'direct' | 'claim' | 'source' | 'x' | 'mail'
 
 export interface TraceWorkbenchProps {
   story?: ObserveStoryItem | null
@@ -33,7 +34,7 @@ export interface TraceWorkbenchProps {
   standaloneCall?: UsageCall | null
   runCalls?: UsageCall[]
   runId?: string | null
-  initialTab?: WorkbenchTab
+  initialTab?: TraceNavState['initialTab']
   siblings?: TraceSiblingRef[]
   siblingIndex?: number
   onStepSibling?: (delta: -1 | 1) => void
@@ -63,10 +64,12 @@ export function useTraceWorkbench({
     story?.id ??
     (usageId ? `usage:${usageId}` : callId ? `call:${callId}` : standaloneCall ? `sc:${standaloneCall.id}` : runId ? `run:${runId}` : 'empty')
 
-  const [ui, setUi] = useState<{
+  const initialUI: {
     key: string
     tab: WorkbenchTab | null
     mobilePane: MobilePane
+    focusCache: boolean
+    focusRound: number | null
     selectedCallId: string | null
     selectedUsageId: string | null
     promptSort: PromptSort
@@ -76,13 +79,17 @@ export function useTraceWorkbench({
     rawPane: RawPane
     prettyJSON: boolean
     refFilter: RefFilter
+    evidenceQuery: string
+    answerExpanded: boolean
     showAllActiveRefs: boolean
     showDeletedRefs: boolean
     showAllPlanGroups: boolean
-  }>({
+  } = {
     key: entityKey,
-    tab: initialTab ?? null,
-    mobilePane: 'prompt',
+    tab: initialTab === 'cache' ? 'prompt' : initialTab ?? null,
+    mobilePane: initialTab === 'replay' ? 'replay' : 'prompt',
+    focusRound: null,
+    focusCache: initialTab === 'cache',
     selectedCallId: null,
     selectedUsageId: null,
     promptSort: 'pos',
@@ -92,36 +99,20 @@ export function useTraceWorkbench({
     rawPane: 'input',
     prettyJSON: true,
     refFilter: 'all',
+    evidenceQuery: '',
+    answerExpanded: false,
     showAllActiveRefs: false,
     showDeletedRefs: false,
     showAllPlanGroups: false,
-  })
-
-  const active =
-    ui.key === entityKey
-      ? ui
-      : {
-          key: entityKey,
-          tab: initialTab ?? null,
-          mobilePane: 'prompt' as MobilePane,
-          selectedCallId: null,
-          selectedUsageId: null,
-          promptSort: 'pos' as PromptSort,
-          query: '',
-          expandedLayers: null,
-          expandedFullCode: {},
-          rawPane: 'input' as RawPane,
-          prettyJSON: true,
-          refFilter: 'all' as RefFilter,
-          showAllActiveRefs: false,
-          showDeletedRefs: false,
-          showAllPlanGroups: false,
-        }
+  }
+  const [ui, setUi] = useState(initialUI)
+  const active = ui.key === entityKey ? ui : initialUI
 
   const patchUI = (patch: Partial<typeof ui>) => {
     setUi((prev) => {
       const base = prev.key === entityKey ? prev : active
-      return { ...base, ...patch, key: entityKey }
+      // A cache jump applies only to the navigation that requested it.
+      return { ...base, focusCache: false, focusRound: null, ...patch, key: entityKey }
     })
   }
 
@@ -178,17 +169,18 @@ export function useTraceWorkbench({
 
   const toolTraces = useMemo<ToolTraceItem[]>(() => {
     const metaTraces = Array.isArray(payload.data?.requestMeta?.toolTraces)
-      ? (payload.data!.requestMeta!.toolTraces as ToolTraceItem[])
+      ? payload.data.requestMeta.toolTraces
       : []
     if (metaTraces.length > 0) return metaTraces
-    if (inv?.toolTraces && inv.toolTraces.length > 0) return inv.toolTraces
+    if (inv?.toolTraces?.length && inv.id === resolvedCallId) return inv.toolTraces
     const cur = chain.find((c) => c.id === resolvedCallId && c.toolTraces?.length)
     if (cur?.toolTraces) return cur.toolTraces
-    const any = chain.find((c) => c.toolTraces && c.toolTraces.length > 0)
-    return any?.toolTraces ?? []
+    return []
   }, [chain, inv, payload.data, resolvedCallId])
 
   const toolRounds = useMemo(() => groupToolRounds(toolTraces), [toolTraces])
+
+  const assemblyRounds = useMemo(() => buildAssemblyRounds(payload.data, toolRounds), [payload.data, toolRounds])
 
   const cachePrefixBytes =
     typeof payload.data?.requestMeta?.cachePrefixBytes === 'number'
@@ -400,11 +392,10 @@ export function useTraceWorkbench({
   const answerText = trace.data?.turn?.answer || trace.data?.run?.outputPreview || story?.order?.summary || ''
   const triggerText = trace.data?.turn?.question || trace.data?.run?.prompt || ''
 
-  // Default to 'prompt' when payload is available; gracefully land on 'evidence' when a historical call has no saved payload.
+  // Keep privacy explanations and retry controls visible in the prompt pane.
   const noPromptAvailable =
     (!resolvedCallId && trace.phase !== 'loading') ||
-    payload.phase === 'failed' ||
-    (payload.phase === 'ready' && !payload.data?.hasPayload)
+    (payload.phase === 'ready' && !payload.data?.hasPayload && payload.data?.errorCode !== 'vault_cloud_blocked')
   const effectiveTab: WorkbenchTab = active.tab ?? (noPromptAvailable ? 'evidence' : 'prompt')
   const effectiveMobilePane: MobilePane =
     active.mobilePane === 'prompt' && noPromptAvailable && active.tab === null
@@ -442,7 +433,7 @@ export function useTraceWorkbench({
       chain, timing, inv, payload, toolTraces,
     },
     prompt: {
-      ...code, resolvedCallId, payload, promptSections, schemaJSONStr,
+      ...code, resolvedCallId, payload, promptSections, schemaJSONStr, assemblyRounds,
       cachePrefixBytes, activeCachedTokens, activeCacheSavings, activeCacheHitPct,
     },
     evidence: {

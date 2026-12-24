@@ -86,6 +86,7 @@ func New(sources memory.Sources, retriever memory.Retriever, auth Authenticator,
 	s.roleAndSituationRoutes(mux)
 	s.ordersAndDossierRoutes(mux)
 	s.memoryPolicyRoutes(mux)
+	s.mcpRoutes(mux)
 	return guardSkinPaths(mux)
 }
 
@@ -309,6 +310,8 @@ func (s *Server) fail(w http.ResponseWriter, err error) {
 		status, code = http.StatusNotFound, "not_found"
 	case errors.Is(err, memory.ErrConflict):
 		status, code = http.StatusConflict, "version_conflict"
+	case errors.Is(err, modelcall.ErrVaultCloudBlocked):
+		status, code = http.StatusForbidden, modelcall.ErrVaultCloudBlocked.Error()
 	case errors.Is(err, memory.ErrForbidden):
 		status, code = http.StatusForbidden, "forbidden"
 	case errors.Is(err, memory.ErrBlocked):

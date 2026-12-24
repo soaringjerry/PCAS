@@ -80,6 +80,8 @@ type Policy interface{ CallPolicy() }
 
 // Request separates execution identity from an individual paid invocation.
 type Request struct {
+	RequireLocal          bool
+	PrivacyBlocks         []PrivacyBlockEvent
 	OwnerID               memory.ID
 	ExecutionID           memory.ID
 	RootExecutionID       memory.ID
@@ -95,10 +97,15 @@ type Request struct {
 	Prompt json.RawMessage
 	// ModelInput is the text that the provider receives. When it is empty the
 	// provider receives Prompt.
-	ModelInput string
+	ModelInput    string
+	CacheMetadata map[string]any
 	// CachePrefixBytes is the optional byte offset in ModelInput separating
 	// the stable prefix from the dynamic tail for explicit block caching.
-	CachePrefixBytes int
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+	PromptSections     []ai.PromptSectionSpan
 	// Tools, Execute, OnProgress, and MaxRounds enable multi-turn function
 	// calling for interactive agent turns (Secretary & Deputy). When Execute is
 	// nil and Tools is non-empty (e.g. selfcheck), the tools catalog is sent
@@ -162,16 +169,18 @@ func (r Request) RequiredCapabilities() []string {
 // PaidResult retains the original input and billing identity on every retry.
 // Legacy receipts can lack InvocationID; do not invent historical metadata.
 type PaidResult struct {
-	InvocationID      memory.ID       `json:"invocationId,omitempty"`
-	CallErrorCode     string          `json:"callErrorCode,omitempty"`
-	RecoveryReason    string          `json:"recoveryReason,omitempty"`
-	ErrorDetail       string          `json:"-"`
-	FailureDetails    *FailureDetails `json:"failureDetails,omitempty"`
-	RetryUntil        time.Time       `json:"-"`
-	NotApplicable     bool            `json:"notApplicable,omitempty"`
-	ReservedCost      float64         `json:"reservedCost,omitempty"`
-	Searches          []string        `json:"searches,omitempty"`
-	ToolTraces        []ai.ToolTrace  `json:"toolTraces,omitempty"`
+	InvocationID      memory.ID            `json:"invocationId,omitempty"`
+	CallErrorCode     string               `json:"callErrorCode,omitempty"`
+	RecoveryReason    string               `json:"recoveryReason,omitempty"`
+	ErrorDetail       string               `json:"-"`
+	FailureDetails    *FailureDetails      `json:"failureDetails,omitempty"`
+	RetryUntil        time.Time            `json:"-"`
+	NotApplicable     bool                 `json:"notApplicable,omitempty"`
+	ReservedCost      float64              `json:"reservedCost,omitempty"`
+	Searches          []string             `json:"searches,omitempty"`
+	RoundTranscripts  []ai.RoundTranscript `json:"roundTranscripts,omitempty"`
+	RoundUsages       []ai.RoundUsage      `json:"roundUsages,omitempty"`
+	ToolTraces        []ai.ToolTrace       `json:"toolTraces,omitempty"`
 	DurationMS        *int64
 	Prompt            json.RawMessage
 	Output            string
@@ -227,6 +236,7 @@ type Journal interface {
 }
 
 type Gateway struct {
+	privacy       PrivacyGuard
 	providers     Providers
 	accounting    Accounting
 	results       Results
@@ -337,7 +347,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 		routine := background && bp.IsBackgroundJob() && ai.RoutineBackground(request.Function) && (hint.RoleKey == "" || hint.RoleKey == "archivist")
 		shouldRoute := routine && (isDefaultOrAuto || providerID == g.providers.ExtractionID())
 		switch {
-		case providerID == "auto":
+		case providerID == "auto" || (request.RequireLocal && providerID == ""):
 			shouldRoute = true
 		case hasRoleOverride:
 			shouldRoute = true
@@ -378,6 +388,7 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 				PreferredTier:     hint.PreferredTier,
 				StickyProviderID:  hint.StickyProviderID,
 				RequireSearch:     request.Search,
+				RequireLocal:      request.RequireLocal,
 				BudgetUtilization: util,
 			}); dec.ProviderID != "" {
 				providerID = dec.ProviderID
@@ -435,10 +446,21 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				defer coordinator.BeginInteractiveCall(ctx)()
 			}
 		}
+		request.RequireLocal, err = g.localRequired(ctx, request.OwnerID, request.Refs, request.RequireLocal)
+		if err != nil {
+			return nil, err
+		}
+		if request.RequireLocal {
+			request.restrictLocal()
+		}
+		request.PrivacyBlocks = append(request.PrivacyBlocks, privacyEvents(ctx, request.Stage)...)
 		// Resolve after waiting so the route sees the preceding call's 429.
 		provider, err := g.resolveProvider(ctx, &request)
 		if err != nil {
 			return nil, err
+		}
+		if request.RequireLocal && !provider.IsLocalOrLAN() {
+			return nil, g.blocked(ctx, request.directIdentity(provider))
 		}
 		if isBackground {
 			if rl, ok := g.providers.(rateLimitedProviders); ok {
@@ -462,14 +484,18 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			}
 		}
 		mode := ai.GenerationMode{
-			Search:           request.Search,
-			Schema:           request.Schema.Bytes(),
-			CachePrefixBytes: request.CachePrefixBytes,
-			Tools:            request.Tools,
-			Execute:          request.Execute,
-			OnProgress:       progressFn,
-			OnTextDelta:      request.OnTextDelta,
-			MaxRounds:        request.MaxRounds,
+			Search:             request.Search,
+			Schema:             request.Schema.Bytes(),
+			CachePrefixBytes:   request.CachePrefixBytes,
+			StaticPrefixBytes:  request.StaticPrefixBytes,
+			HistoryPrefixBytes: request.HistoryPrefixBytes,
+			HistoryTurnOffsets: request.HistoryTurnOffsets,
+			PromptSections:     request.PromptSections,
+			Tools:              request.Tools,
+			Execute:            request.Execute,
+			OnProgress:         progressFn,
+			OnTextDelta:        request.OnTextDelta,
+			MaxRounds:          request.MaxRounds,
 		}
 		request.Unsupported = nil
 		if request.ModeFallback {
@@ -515,6 +541,14 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			if errors.Is(g.providers.CheckGeneration(provider, ai.GenerationMode{Tools: mode.Tools}), ai.ErrUnsupportedCapability) {
 				mode.Tools = nil
 			}
+		}
+		mode.CacheKey = ai.PromptCacheKey(string(request.OwnerID), request.Instructions.Text())
+		if registry, ok := g.providers.(*ai.Registry); ok {
+			input := request.ModelInput
+			if input == "" {
+				input = string(request.Prompt)
+			}
+			request.CacheMetadata = registry.CacheMetadata(ctx, provider, request.Instructions.Text(), input, mode)
 		}
 		invocation, err := g.journal.Prepare(ctx, request, provider)
 		if err != nil {
@@ -565,6 +599,8 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 		saved.Output, saved.DurationMS = result.Text, result.DurationMS
 		saved.Searches = result.Searches
 		saved.ToolTraces = result.ToolTraces
+		saved.RoundUsages = result.RoundUsages
+		saved.RoundTranscripts = result.RoundTranscripts
 		saved.InputTokens, saved.OutputTokens = result.InputTokens, result.OutputTokens
 		saved.CachedInputTokens, saved.CacheWriteTokens, saved.CacheSavings = result.CachedInputTokens, result.CacheWriteTokens, result.CacheSavings
 		saved.InputEstimated, saved.OutputEstimated, saved.CostEstimated = result.InputEstimated, result.OutputEstimated, result.CostEstimated

@@ -20,6 +20,24 @@ import (
 // MemoryCommandTx applies a memory command of the owner. claim.Edit
 // decides; editUnit reads and writes.
 func (s *Intake) MemoryCommandTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c workspace.Command) error {
+	if c.Type == "setMemoryPrivacyDrawer" {
+		if err := kernel.SetVersionMetaTx(ctx, tx, "user", "setMemoryPrivacyDrawer", "", "", ""); err != nil {
+			return err
+		}
+		tag, err := tx.Exec(ctx, `UPDATE owner_memory_records SET privacy_manual=true,privacy_drawer=$3,updated_at=now()
+WHERE owner_id=$1 AND id=$2 AND state='active'`, string(scope.OwnerID), c.ID, c.Drawer)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 1 {
+			return memory.ErrNotFound
+		}
+		if c.Drawer != "vault" {
+			_, err = tx.Exec(ctx, `UPDATE memory_jobs SET state='queued',error_code='',attempts=0,available_at=now(),updated_at=now()
+ WHERE owner_id=$1 AND record_id=$2 AND state='blocked' AND error_code=$3`, string(scope.OwnerID), c.ID, memory.ErrVaultCloudBlocked.Error())
+		}
+		return err
+	}
 	return claim.Edit(ctx, editUnit{store: s, tx: tx, scope: scope}, c, time.Now())
 }
 
@@ -170,7 +188,7 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		return out, err
 	}
 
-	if _, err := tx.Exec(ctx, "UPDATE memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), string(out.ID), version); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE owner_memory_records SET version=$3,updated_at=now() WHERE owner_id=$1 AND id=$2", string(scope.OwnerID), string(out.ID), version); err != nil {
 		return out, err
 	}
 	// Retain original evidence and append the user's correction as a new source.
@@ -196,6 +214,9 @@ func (s *Intake) correctTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, i
 		if tag.RowsAffected() == 0 {
 			return out, memory.ErrNotFound
 		}
+	}
+	if err := sourcestore.ScoreRecordsTx(ctx, tx, scope.OwnerID, []string{string(out.ID)}); err != nil {
+		return out, err
 	}
 	if err := claimstore.MarkCorrectedTx(ctx, tx, string(scope.OwnerID), string(out.ID)); err != nil {
 		return out, err

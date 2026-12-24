@@ -157,6 +157,17 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+			if file.Name() == "082_drop_wave3_0_leftovers.sql" {
+				var curSchema string
+				if err := tx.QueryRow(ctx, "SELECT coalesce(current_schema(),'')").Scan(&curSchema); err != nil {
+					return err
+				}
+				if curSchema != "" && curSchema != "public" {
+					if _, err := tx.Exec(ctx, "SET LOCAL search_path = "+pgx.Identifier{curSchema}.Sanitize()+", pg_catalog"); err != nil {
+						return err
+					}
+				}
+			}
 			if _, err := tx.Exec(ctx, string(body)); err != nil {
 				return err
 			}

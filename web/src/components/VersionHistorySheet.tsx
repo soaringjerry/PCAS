@@ -11,8 +11,8 @@ import { SideSheet } from './Overlay'
 import { Button, Tag } from './ui'
 import '../styles/version-history.css'
 
-const actors = { user: '你', secretary: '秘书', deputy: '副手', ai: 'AI', system: '系统', import: '导入' }
-const objects = { work_item: '事项', project_handover: '项目交接', global_handover: '交接说明', claim: '记忆', entity: '实体', self_state: '心情与挂念' }
+const actors = { user: '你', secretary: '秘书', deputy: '副手', ai: 'AI', system: '系统', import: '导入', mcp: 'MCP 终端' }
+const objects = { work_item: '事项', project_handover: '项目交接', global_handover: '交接说明', claim: '记忆', entity: '实体', self_state: '心情与挂念', memory_privacy: '隐私锁抽屉' }
 const reasons: Record<string, string> = {
   self_state_update: '编辑小卡', self_reset_since: '撤回近期记忆', self_reset_all: '清空自我记忆',
   baseline: '初始记录', handover_refresh: '刷新交接', insert: '新建', update: '更新',
@@ -27,6 +27,7 @@ const fields: Record<string, string> = {
   mood: '心情', recentSpark: '最近的灵感', bucketSummary: '心境摘要', concerns: '挂念', activeOpinions: '当前观点',
   title: '标题', status: '状态', due: '截止时间', scheduled: '安排时间', projectId: '所属项目',
   urgent: '紧急', estimatedHours: '预计小时', notes: '说明', body: '内容', goal: '目标', checklist: '子步骤',
+  privacyDrawer: '所属抽屉', privacyManual: '手动锁定', sensitivityScore: '敏感度打分',
 }
 
 function Origin({ meta }: { meta: Attribution }) {

@@ -64,6 +64,9 @@
     "memory.graph_detective": "图谱暗线侦探"
   },
   "reasons": {
+    "vault_cloud_blocked": "保险库内容禁止发送到云端",
+    "vault_outbound_blocked": "保险库内容禁止通过邮件发送",
+    "vault_filtered": "已过滤保险库内容",
     "turn_superseded": "已让行合并至后续追问",
     "soft_timeout_fallback": "超时自动降级（未影响主流程）",
     "preparation_timeout": "调用前准备超时",

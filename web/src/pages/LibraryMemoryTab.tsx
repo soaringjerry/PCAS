@@ -8,7 +8,7 @@ import { EventTime, Fade, Groups, Mentions, ProjectLink, SaidAt, TrustMark } fro
 import { SideSheet } from '../components/Overlay'
 import { Button, Empty, Seg, Sheet, Spinner, Tag } from '../components/ui'
 import { memoryKindLabel, memoryTrustLabel, trustOf } from '../domain/labels'
-import type { MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust } from '../domain/types'
+import type { MemoryFacet, MemoryGroup, MemoryGroupEntry, MemoryKind, MemoryMention, MemoryTrust, PrivacyDrawer } from '../domain/types'
 import { useStore } from '../store/context'
 import { useShell } from '../store/shell'
 import {
@@ -24,7 +24,13 @@ import { hasEventTime, categoryOf } from './libraryMemory'
 import { MemorySheet, RetiredNote, RestoreButton } from './MemorySheet'
 
 const natures = Object.keys(memoryKindLabel) as MemoryKind[]
-const trusts = (Object.keys(memoryTrustLabel) as MemoryTrust[]).map((value) => ({ value, label: memoryTrustLabel[value] }))
+const trusts = (Object.keys(memoryTrustLabel) as MemoryTrust[]).map((value) => ({ value: value, label: memoryTrustLabel[value] }))
+const drawers: Array<{ value: PrivacyDrawer; label: string }> = [
+  { value: 'public', label: '公开' },
+  { value: 'work', label: '工作' },
+  { value: 'private', label: '私人' },
+  { value: 'vault', label: '保险箱' },
+]
 /** The rows of the directory, in the order they are offered. */
 const groupRows: { kind: MemoryGroupEntry['kind']; label: string }[] = [
   { kind: 'self', label: '你本人' },
@@ -101,6 +107,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const group = params.get('group') ?? ''
   const nature = natures.find((n) => n === params.get('nature')) ?? ''
   const trust = trusts.find((t) => t.value === params.get('trust'))?.value ?? ''
+  const drawer = drawers.find((d) => d.value === params.get('drawer'))?.value ?? ''
   // The memories that were replaced or merged away are a view of their own.
   const retired = params.get('retired') === '1'
   // Groups from the directory, by key: the memories under every one of them.
@@ -139,12 +146,12 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   // The server lists one group and takes nothing else with it. One group and
   // no other filter is read a page at a time; anything more is worked out
   // here, over everything under the groups.
-  const narrowedHere = inGroups && (within.length > 1 || Boolean(q || entity || nature || trust))
+  const narrowedHere = inGroups && (within.length > 1 || Boolean(q || entity || nature || trust || drawer))
   const paged = useMemoryList(retired
-    ? { q, entity: '', group: '', nature: '', within: '', epistemic: '', trust: '', retired: '1' }
+    ? { q, entity: '', group: '', nature: '', within: '', epistemic: '', trust: '', drawer: '', retired: '1' }
     : inGroups
-      ? { q: '', entity: '', group: '', nature: '', within: within[0], epistemic: '', trust: '', retired: '' }
-      : { q, entity, group, nature, within: '', epistemic: '', trust, retired: '' }, !narrowedHere)
+      ? { q: '', entity: '', group: '', nature: '', within: within[0], epistemic: '', trust: '', drawer: '', retired: '' }
+      : { q, entity, group, nature, within: '', epistemic: '', trust, drawer, retired: '' }, !narrowedHere)
   const whole = useWholeGroups(within, narrowedHere)
   const words = q.toLowerCase()
   const narrowed = narrowedHere
@@ -152,6 +159,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
       (!words || m.text.toLowerCase().includes(words))
       && (!nature || m.kind === nature)
       && (!trust || trustOf(m) === trust)
+      && (!drawer || (m.privacyDrawer ?? 'work') === drawer)
       && (!entity || (m.mentions ?? []).some((x) => x.entityId === entity)))
     : []
   const list: MemoryList = narrowedHere
@@ -163,7 +171,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const [recalling, setRecalling] = useState(false)
   const [source, setSource] = useState<{ id: string; version: number; excerpt: string }>()
   const { organize } = useStore().state
-  const filtered = retired ? Boolean(q) : Boolean(inGroups || q || entity || group || nature || trust)
+  const filtered = retired ? Boolean(q) : Boolean(inGroups || q || entity || group || nature || trust || drawer)
   const setWithin = (keys: string[], patch: Record<string, null> = {}) =>
     setParams((now) => {
       const next = new URLSearchParams(now)
@@ -172,7 +180,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
       for (const name of ['m', 'group', ...Object.keys(patch)]) next.delete(name)
       return next
     })
-  const clearAll = () => { window.clearTimeout(typing.current); setWithin([], { q: null, entity: null, nature: null, trust: null }) }
+  const clearAll = () => { window.clearTimeout(typing.current); setWithin([], { q: null, entity: null, nature: null, trust: null, drawer: null }) }
   const pick = (entityId: string) => change({ entity: entityId === entity ? null : entityId, m: null })
   const pickGroup = (entityId: string) => change({ in: null, group: entityId === group ? null : entityId, m: null })
   const pickWithin = (key: string) => setWithin(within.includes(key) ? within.filter((k) => k !== key) : [...within, key])
@@ -270,6 +278,12 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
               onChange={(v) => change({ trust: v === 'all' ? null : v })}
               items={[{ value: 'all', label: '都看' }, ...trusts]}
             />
+            <Seg
+              label="隐私抽屉"
+              value={drawer || 'all'}
+              onChange={(v) => change({ drawer: v === 'all' ? null : v })}
+              items={[{ value: 'all', label: '全抽屉' }, ...drawers]}
+            />
           </div>
         )}
         {!retired && (
@@ -358,7 +372,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
         ) : (
           <div className="list">
             {list.items.map((m) => (
-              <div key={m.id} className="mem-entry" style={{ opacity: 0.5 + m.exposure * 0.5 }} onClick={() => change({ m: m.id })}>
+              <div key={m.id} className="mem-entry" data-privacy-drawer={m.privacyDrawer ?? 'work'} style={{ opacity: 0.5 + m.exposure * 0.5 }} onClick={() => change({ m: m.id })}>
                 <div className="grow">
                   {/* The click is handled by the row; the button gives the keyboard the same way in. */}
                   <button type="button" className={`mem-text${trustOf(m) === 'inferred' ? ' guess' : ''}`}>{m.text}</button>
@@ -376,6 +390,8 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
                   <div className="meta">
                     {/* Once sorted, its type stands in for the older, coarser nature. */}
                     {categoryOf(m) ? <Tag>{categoryOf(m)}</Tag> : <span>{memoryKindLabel[m.kind]}</span>}
+                    {m.privacyDrawer === 'vault' && <Tag tone="danger">保险箱</Tag>}
+                    {m.privacyDrawer === 'private' && <Tag tone="warning">私人</Tag>}
                     <TrustMark memory={m} />
                     {(m.mergedFrom ?? 0) > 0 && (
                       <button type="button" className="link-btn" onClick={(e) => { e.stopPropagation(); change({ m: m.id, merged: '1' }) }}>

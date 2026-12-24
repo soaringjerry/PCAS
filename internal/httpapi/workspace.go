@@ -20,6 +20,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/connectors"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
+	"github.com/soaringjerry/PCAS/internal/retrieval"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
 )
@@ -30,23 +31,25 @@ type VoiceTranscriber interface {
 }
 
 type Options struct {
-	GoogleSender *connectors.GoogleSenderManager
-	Butler       butler.Review
-	Patrol       butler.Patrol
-	Continuity   memory.Continuity
-	Connectors   connectors.API
-	Google       *connectors.GoogleGmailManager
-	Attachments  memory.Attachments
-	Writer       memory.Writer
-	Workspace    workspace.API
-	Voice        VoiceTranscriber
-	Editor       memory.Editor
-	Activity     memory.Activity
-	Models       *ai.Registry
-	Gateway      *modelcall.Gateway
-	SkinsDir     string
-	WebDir       string
-	PublicURL    string
+	MCP             MCPStore
+	EmbeddingShadow retrieval.ShadowStore
+	GoogleSender    *connectors.GoogleSenderManager
+	Butler          butler.Review
+	Patrol          butler.Patrol
+	Continuity      memory.Continuity
+	Connectors      connectors.API
+	Google          *connectors.GoogleGmailManager
+	Attachments     memory.Attachments
+	Writer          memory.Writer
+	Workspace       workspace.API
+	Voice           VoiceTranscriber
+	Editor          memory.Editor
+	Activity        memory.Activity
+	Models          *ai.Registry
+	Gateway         *modelcall.Gateway
+	SkinsDir        string
+	WebDir          string
+	PublicURL       string
 }
 
 func (s *Server) workspaceRoutes(mux *http.ServeMux) {
@@ -96,7 +99,7 @@ func (s *Server) workspaceRoutes(mux *http.ServeMux) {
 				return
 			}
 			values := r.URL.Query()
-			q := workspace.MemoryQuery{Q: values.Get("q"), Entity: values.Get("entity"), Nature: values.Get("nature"), Group: values.Get("group"), Category: values.Get("category"), From: values.Get("from"), To: values.Get("to"), Project: values.Get("project"), Epistemic: values.Get("epistemic"), Agent: values.Get("agent"), Cursor: values.Get("cursor")}
+			q := workspace.MemoryQuery{Drawer: values.Get("drawer"), Q: values.Get("q"), Entity: values.Get("entity"), Nature: values.Get("nature"), Group: values.Get("group"), Category: values.Get("category"), From: values.Get("from"), To: values.Get("to"), Project: values.Get("project"), Epistemic: values.Get("epistemic"), Agent: values.Get("agent"), Cursor: values.Get("cursor")}
 			q.Retired = values.Get("retired") == "1"
 			q.Trust = values.Get("trust")
 			q.RetiredBy = values.Get("retiredBy")

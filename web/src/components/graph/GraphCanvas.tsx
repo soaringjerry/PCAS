@@ -170,6 +170,14 @@ const EdgeLayer = memo(function EdgeLayer({
               markerEnd={markerEnd}
               opacity={opacity}
             />
+            {(isLit || isPathEdge) && (
+              <path
+                d={geom.d}
+                fill="none"
+                className={`gkg-edge-current${isPathEdge ? ' path' : isHypothesis ? ' hypothesis' : ''}`}
+                strokeWidth={Math.max(1.6, strokeWidth * 0.92)}
+              />
+            )}
             <path
               d={geom.d}
               fill="none"
@@ -272,6 +280,13 @@ const NodeLayer = memo(function NodeLayer({
                 strokeWidth={1.8}
                 strokeDasharray="3.5 2.5"
                 opacity={0.9}
+              />
+            )}
+            {(isSelected || isPathNode) && (
+              <circle
+                r={n.r + 9.5}
+                className={`gkg-node-orbit${isPathNode ? ' path' : ''}`}
+                stroke={isPathNode ? '#f59e0b' : meta.color}
               />
             )}
             {(isSelected || isHovered || isPathNode || n.r >= 10.5) && (
@@ -546,6 +561,13 @@ export function GraphCanvas({
             <marker id="gkg-arrow-path" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
               <path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" />
             </marker>
+            <filter id="gkg-chip-glow" x="-30%" y="-30%" width="160%" height="160%">
+              <feGaussianBlur stdDeviation="2.2" result="blur" />
+              <feMerge>
+                <feMergeNode in="blur" />
+                <feMergeNode in="SourceGraphic" />
+              </feMerge>
+            </filter>
           </defs>
 
           <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>

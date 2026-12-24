@@ -1,10 +1,10 @@
 import { api } from './api'
 import { useRead } from './studio'
 
-export type ObjectKind = 'work_item' | 'global_handover' | 'project_handover' | 'claim' | 'entity' | 'self_state'
+export type ObjectKind = 'work_item' | 'global_handover' | 'project_handover' | 'claim' | 'entity' | 'self_state' | 'memory_privacy'
 export type VersionTarget = { kind: ObjectKind; id: string }
 export type Attribution = {
-  actor: 'user' | 'secretary' | 'deputy' | 'system' | 'import' | 'ai'
+  actor: 'user' | 'secretary' | 'deputy' | 'system' | 'import' | 'ai' | 'mcp'
   reason: string
   triggerQuote?: string
 }

@@ -162,7 +162,15 @@ func (a indexStore) Missing(ctx context.Context, j worker.Job, model string) ([]
 	for i, ref := range refs {
 		ids[i] = string(ref.ID)
 	}
-	rows, err := s.Pool.Query(ctx, "SELECT record_id::text,record_version FROM embeddings WHERE owner_id=$1 AND model=$2 AND record_id=ANY($3::uuid[])", string(j.OwnerID), model, ids)
+	active, err := s.ActiveEmbedding(ctx, j.OwnerID)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	table := "embeddings"
+	if active == model && active != "" {
+		table = "embeddings_half"
+	}
+	rows, err := s.Pool.Query(ctx, "SELECT record_id::text,record_version FROM "+table+" WHERE owner_id=$1 AND model=$2 AND record_id=ANY($3::uuid[])", string(j.OwnerID), model, ids)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -214,8 +222,22 @@ func (a indexStore) Save(ctx context.Context, j worker.Job, refs []memory.Ref, v
 		if err != nil {
 			return err
 		}
+		var active string
+		err = tx.QueryRow(ctx, `SELECT active_model FROM owner_embedding_state WHERE owner_id=$1 FOR SHARE`, string(j.OwnerID)).Scan(&active)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
 		for i, ref := range refs {
 			v := vectors[i]
+			if active != "" {
+				if v.Model != active || len(v.Values) != 3072 {
+					return memory.ErrConflict
+				}
+				if _, err := tx.Exec(ctx, insertHalf, string(j.OwnerID), string(ref.ID), ref.Version, v.Model, string(kernel.JSON(v.Values))); err != nil {
+					return err
+				}
+				continue
+			}
 			if _, err := tx.Exec(ctx, "INSERT INTO embeddings(owner_id,record_id,record_version,model,dimensions,embedding) VALUES($1,$2,$3,$4,$5,$6::vector) ON CONFLICT(owner_id,record_id,record_version,model) DO UPDATE SET embedding=excluded.embedding,dimensions=excluded.dimensions", string(j.OwnerID), string(ref.ID), ref.Version, v.Model, len(v.Values), string(kernel.JSON(v.Values))); err != nil {
 				return err
 			}

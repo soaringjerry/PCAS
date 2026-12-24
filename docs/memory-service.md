@@ -2,7 +2,7 @@
 
 Current implementation reference. Updated 2026-12-17.
 
-The latest migration is [`081_memory_origin_and_self_core.sql`](../internal/postgres/migrations/081_memory_origin_and_self_core.sql).
+The latest migration is [`085_multimodal_halfvec_embeddings.sql`](../internal/postgres/migrations/085_multimodal_halfvec_embeddings.sql).
 
 The Go service stores memory, knowledge ontology, signals, calendar, and workspace state in PostgreSQL + pgvector.
 The browser stores drafts and interface preferences, not the authoritative fact database.
@@ -18,7 +18,7 @@ The [Memory Architecture](memory-architecture.md) gives behavior requirements.
 | Application wiring, gateway composition, and boundary tests | [Application](../internal/app/application.go), [Responses](../internal/app/responses.go), and [Boundaries](../internal/app/boundaries_test.go). |
 | HTTP authentication, workspace, roles, orders, dossier, memory policy, knowledge, and Phase 5 routes | [HTTP server](../internal/httpapi/server.go), [Roles & Situation](../internal/httpapi/roles.go), [Orders & Dossier](../internal/httpapi/orders_dossier.go), [Memory Policy](../internal/httpapi/memory_policy.go), [Library & Ontology](../internal/httpapi/library.go), [Phase 5](../internal/httpapi/phase5.go), [Google OAuth](../internal/httpapi/google_oauth.go), and [Model Pool](../internal/httpapi/model_settings.go). |
 | Phase 6 HTTP handlers | [Owner Persona Mirror](../internal/httpapi/persona.go), [Butler actions](../internal/httpapi/butler.go) and [X sync](../internal/httpapi/x_oauth.go). |
-| PostgreSQL persistence and migrations (`001`–`081`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
+| PostgreSQL persistence and migrations (`001`–`082`) | [Database](../internal/postgres/database.go), [migrations](../internal/postgres/migrations/), [role routing](../internal/postgres/callstore/role_routing.go), [handover input](../internal/postgres/statestore/status_handover.go) and [persona storage](../internal/postgres/statestore/persona_store.go). |
 | Named roles, playbooks, orders, shops, 6-element dossiers, and rule-level memory policy | [Roles & Situation](../internal/workspace/roles/), [Orders & Shops](../internal/workspace/orders/), [Task Dossier](../internal/workspace/dossier/), and [Memory Policy](../internal/workspace/memorypolicy/). |
 | Retrieval and vector indexing | [Retrieval domain](../internal/retrieval/) and [query hints](../internal/memory/query_plan.go). |
 | Secretary, deputy and team tools | The [Secretary](../internal/workspace/secretary/) and [Deputy](../internal/workspace/deputy/) use [team tools](../internal/workspace/teamtools/) with [access checks](../internal/postgres/team_tools_store.go). The [schema](../internal/workspace/teamtools/schema.go) requires a `reason` for each tool. Graph access, web access and specialist consultation determine which tools a session offers. |
@@ -77,9 +77,27 @@ Chunks link to their parent source version. Episodes link to one member source v
 The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.
 The workspace section includes recent items. The history section shows previous questions, answers and receipts.
 The trace uses the recorded byte offset to mark the cache boundary. Provider usage reports actual cache hits.
+Cache X-Ray reports `payload_unavailable` if either call lacks both instructions and model input. It skips the prefix comparison.
+The `组装` tab explains privacy blocks and links to `依据`. If the payload request fails, the tab offers a retry.
 The Trace Workbench includes linked episodes in the `原文` filter. Select `看原文` to open the linked version.
 `GET /v1/workspace/background` scopes `lastFailure` to the same one-hour window as stage counts.
 The [first live readings](evaluations/2026-10-11-activity-baseline.md) give measured counts for two days.
+
+### Embedding backfill
+
+Migration 082 requires pgvector 0.7 or later. Schedule time for the initial HNSW index build.
+Keep the existing embedding provider as the default during a shadow backfill.
+Configure a separate provider with `protocol` set to `gemini`, `embedding` set to `true`, a model, a key environment variable and pricing.
+Starting a backfill sends current indexed text to this provider through the worker.
+The worker submits at most 96 revisions per batch to bound inline response size.
+The gateway estimates batch costs at half the configured input rate.
+Use a provider that accepts `taskType` on text requests.
+Google documents that the stable [Gemini Embedding 2 model](https://ai.google.dev/gemini-api/docs/embeddings#task-types-embeddings-2) does not support this field.
+
+The owner can start another pass for new or failed revisions after pending jobs finish.
+Check unresolved submissions with the provider before starting another pass.
+Cutover requires complete coverage of current legacy revisions for the selected model.
+Rollback retains both stores. Use the rebuild route for revisions created while the other store was active.
 
 ### Background Call Evidence
 
@@ -209,6 +227,9 @@ Connector tokens can write only to their connector.
 | `GET /v1/workspace/knowledge/insights`, `POST .../insights/{id}/feedback`, `POST .../insights/{id}/act`, `POST .../weave`, `POST .../detective/run` | Inspect criminological/behavioral detective insights (`active`/`confirmed`/`resolved`/`dismissed`), confirm/dismiss/resolve/reopen insights, promote an insight directly into a workspace task, and trigger guarded on-demand AI graph weaving or detective scans through `modelcall.Gateway` (returning `409` if in-flight, `429` if rate-limited, `503` if model unconfigured). |
 | `GET /v1/workspace/knowledge/audit`, `POST .../audit/ai`, `POST .../curate`, `POST .../proposals/{id}/{apply\|dismiss\|undo}` | Run 0-LLM or single-call production AI semantic ontology audits and apply/undo reversible graph curations. |
 | `POST /v1/workspace/knowledge/audit/unknowns` | Preview or apply [unknown entity cleanup](#unknown-entity-cleanup). Only the owner can run this operation. |
+| `GET /v1/models/embeddings/shadow` | Read the active store, model, vector counts, current coverage and batch status. Only the owner can use these three routes. |
+| `POST /v1/models/embeddings/shadow/start` | Queue missing current revisions for asynchronous embedding. Supply `{"providerId":"shadow"}` to select a configured Gemini embedding provider. |
+| `POST /v1/models/embeddings/shadow/cutover` | Send `{"target":"halfvec3072"}` after coverage is complete. Send `{"target":"legacy"}` to restore the default provider and legacy vectors. |
 | `GET /v1/models`, `GET/POST /v1/models/openai`, `POST /v1/models/embeddings/rebuild`, `GET/POST /v1/models/pool`, `DELETE /v1/models/pool/{id}`, `POST /v1/models/pool/{id}/test`, `PUT /v1/models/routing`, `POST /v1/models/routing/preview`, `GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test` | Inspect models, configure built-in/custom pool providers (cleaning up `workspace_agents` via `CleanupDeletedAgent` on delete), run live model connectivity probes, configure/preview budget-aware automatic routing, rebuild embeddings, and manage/test multiple concurrent external web search providers wired into live `web_search` tool calling. |
 | `/v1/chatgpt/account`, `/login`, `/logout`, `/limits`, `/models` | Manage the Codex channel. |
 | `/v1/chatgpt/direct/account`, `/login`, `/callback`, `/select`, `/logout` | Manage the optional direct channel. |
@@ -218,6 +239,67 @@ Full route methods and optional interfaces are in the [HTTP package](../internal
 Command types are in [Frontend Actions](../web/src/store/actions.ts).
 `expectedRevision` is not a universal lock for each command. Examine the command's actual validation path.
 Legacy `/v1/desk/answer`, `/v1/desk/route`, and `/v1/models/decision` were removed on 2026-10-10. The secretary uses `/v1/desk/turn`.
+
+### Privacy drawers
+
+Each memory has a `sensitivityScore` between 0 and 1, a `privacyDrawer`, and a `privacyManual` flag.
+The default drawers are `public` below 0.20, `work` from 0.20, `private` from 0.55 and `vault` from 0.85.
+The rules use local pattern matching. They can miss sensitive content.
+Mentions of passwords, passphrases, payment cards, bank accounts and passports score 0.72 (`private` by default).
+Discussion of a vault, API key or access token alone does not trigger vault protection.
+
+The service assigns 0.96 and `vault` for these signals.
+
+- Explicit markers such as `[vault]`, `#vault`, `strictly confidential` and recovery phrase labels.
+- Private key headers, recognized token formats, and credential assignments with at least four characters in the value.
+  The check excludes common placeholders and status messages such as "password is required".
+- US Social Security numbers with hyphens and 18-character Chinese resident IDs with a date pattern.
+- Account, card and government ID labels followed on the same line by a code with at least four digits.
+- Unlabeled payment card numbers with 13 to 19 digits, a recognized issuer prefix and a valid Luhn checksum.
+- Medical diagnosis phrases. General system diagnostics do not trigger vault protection.
+
+The number checks ignore URLs and UUIDs.
+The owner can set `sensitivity.drawerThresholds` with `workMin`, `privateMin` and `vaultMin` in increasing order.
+Personal data and recognized secrets retain their minimum protection.
+The memory policy response includes `drawerThresholds` and `drawerCounts` for active owner records, including sources.
+
+Use the `drawer` query parameter to filter the memory list.
+Send the `setMemoryPrivacyDrawer` command with `requestId`, the memory `id`, and `drawer` to move a record.
+The move sets `privacyManual` and writes a `memory_privacy` entry to `object_versions`.
+Later automatic scoring preserves the move. Linked evidence keeps its own restrictions.
+A background job blocked by `vault_cloud_blocked` waits without automatic retries.
+When the owner moves the record outside the vault, the service queues those jobs again and resets their attempt counts.
+
+For cloud agents, the secretary and deputy omit earlier exchanges and evidence that depend on vault records.
+Team source searches also exclude vault records. The owner can still read the saved exchanges.
+
+The gateway checks record references before submitting a new call.
+A vault reference requires a local or LAN HTTP model and disables search and tool callbacks.
+The gateway records `vault_cloud_blocked` before any reservation if the provider is remote.
+For a blocked call, the gateway saves only `request_meta.privacyBlocks` in the payload row.
+The response can therefore set `hasPayload` to `true` even when the gateway sent no request and saved no prompt text.
+Butler rejects outgoing vault material with `vault_outbound_blocked`.
+
+### Local MCP access
+
+Only the owner can manage keys under `/v1/workspace/mcp-keys`.
+Use POST with `name`, a nonempty `allowedDrawers` array and optional `allowWrite` (default false).
+Save the returned `token` immediately. GET lists key metadata. DELETE with `/{id}` revokes a key.
+The database stores a SHA-256 digest and a short display prefix.
+
+Send JSON-RPC 2.0 requests to `POST /mcp` with the MCP key as a Bearer token.
+The endpoint accepts loopback peers by default. Set `PCAS_MCP_ALLOW_NON_LOOPBACK=1` only for an intended network deployment.
+Keep reverse proxies from forwarding external requests to a loopback listener.
+For stdio, run `pcas mcp` with `PCAS_MCP_KEY` or `--key` and the migrated database in `PCAS_DATABASE_URL`.
+Set `PCAS_MCP_URL` to proxy the frames to a PCAS endpoint instead.
+The server accepts protocol versions `2025-03-26` and `2024-11-05`.
+
+- `recall_memories` and `search_memories` match owner and external memory text within the key's drawers.
+- `list_projects`, `get_project_context` and `list_tasks` require the work drawer. The server omits handover sentences when it cannot verify their evidence.
+- Write keys add `create_task`, `update_task_status`, `toggle_checklist_item`, `append_task_note` and `save_memory`.
+  Task changes check the current version. A requested memory drawer cannot lower automatic protection.
+  Each applied write returns an `actionId` for the owner's `undoAction` command.
+  Undo of a saved memory withdraws its unchanged claim and source. Object history retains the MCP actor.
 
 ### Assistant memory
 
@@ -615,6 +697,22 @@ See [Topic Projects](../internal/postgres/workspacestore/topic_projects.go) and 
 Start-date calculation uses four work hours per day and excludes weekends.
 The user estimate is kept. See [Effort](../internal/postgres/effort.go).
 These implementation values can change through an approved behavior change.
+
+### Privacy drawers and local MCP
+
+[Migration 084](../internal/postgres/migrations/084_privacy_drawers_and_mcp_keys.sql) assigns every owner memory record a `sensitivity_score` (`0..1`), `privacy_drawer` (`public`, `work`, `private`, `vault`), and `privacy_manual` override flag.
+Non-local cloud calls and outgoing Butler replies pre-filter `owner_vault_refs` and fail closed with `ErrVaultCloudBlocked` if a `vault` reference reaches the gateway; workers park blocked jobs without retry loops until the record moves out of `vault`.
+
+Owner-managed MCP keys (`GET`/`POST` `/v1/workspace/mcp-keys`, `POST /v1/workspace/mcp-keys/{id}/revoke`) scope local stdio (`pcas mcp`) and loopback HTTP (`POST /mcp`) sessions to granted drawers (defaulting to `public` + `work`, never exposing `system_self`), and record all MCP writes in `object_versions` (`actor = 'mcp'`).
+
+### Multimodal `halfvec(3072)` shadow embeddings
+
+[Migration 085](../internal/postgres/migrations/085_multimodal_halfvec_embeddings.sql) stores 3072-dimensional `halfvec(3072)` vectors (`embeddings_half` with HNSW `halfvec_cosine_ops`) alongside legacy `embeddings` during shadow backfills (`GET /v1/models/embeddings/shadow`, `POST /v1/models/embeddings/shadow/start`, `POST /v1/models/embeddings/shadow/cutover`).
+Gemini Embedding 2 separates modalities strictly: text requests send `RETRIEVAL_DOCUMENT` (with optional `title`) or `RETRIEVAL_QUERY`, while binary `image`/`audio`/`pdf` parts never carry text headers.
+
+### Observe v4 Cache X-Ray and replay bundles
+
+Owner-only endpoints `GET /v1/workspace/model-calls/{id}/cache-xray` (`pcas.cache-xray/v1`) and `GET /v1/workspace/usage/calls/{id}/replay` (`coyume.replay/v1`) compare prompt breakpoint segments (`BP1`, `BP2`, `BP3`, `Tail`) against scoped baselines and produce DB-agnostic slow-motion replay bundles with redacted `vault`/`private` previews, 1-hop terminal `system_self` leaf edges, and multi-round tool-loop transcripts.
 
 ## 5 Validation Limits
 

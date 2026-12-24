@@ -24,7 +24,8 @@ const butlerSelect = `SELECT id::text,kind,state,revision,callback_token,dedup_k
 
 // A pending card becomes obsolete when the source changes, its deadline
 // closes, or the same account imports a newer message in that thread.
-const currentButlerInput = ` (b.source_id IS NULL OR EXISTS(
+const vaultButlerInput = `EXISTS(SELECT 1 FROM owner_vault_refs v WHERE v.owner_id=b.owner_id AND v.id IN (b.source_id,b.claim_id))`
+const currentButlerInput = " NOT " + vaultButlerInput + ` AND (b.source_id IS NULL OR EXISTS(
  SELECT 1 FROM owner_memory_records r JOIN record_versions v
  ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN source_contexts sc ON (sc.owner_id,sc.source_id,sc.source_version)=(r.owner_id,r.id,r.version)
@@ -40,7 +41,7 @@ const currentButlerInput = ` (b.source_id IS NULL OR EXISTS(
  ))))
  AND (b.deadline_id IS NULL OR EXISTS(
  SELECT 1 FROM deadlines d JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(d.owner_id,d.claim_id,d.claim_version)
- JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
+ JOIN owner_claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
  JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  WHERE (d.owner_id,d.id,d.at)=(b.owner_id,b.deadline_id,b.expires_or_due_at)
  AND r.state='active' AND cl.retired='' AND claim_source_is_current(r.owner_id,r.id,r.version,now())
@@ -97,6 +98,15 @@ func (s *Store) ChangeButler(ctx context.Context, scope memory.Scope, k butler.K
 			a, err = scanButler(tx.QueryRow(ctx, butlerSelect+` AND callback_token=$2 AND (state=$3 OR (`+currentButlerInput+`)) FOR UPDATE OF b`, owner, k.Token, butler.Sending))
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
+			if k.Token != "" {
+				var blocked bool
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM butler_actions b WHERE owner_id=$1 AND callback_token=$2 AND `+vaultButlerInput+")", owner, k.Token).Scan(&blocked); err != nil {
+					return err
+				}
+				if blocked {
+					return butler.ErrVaultOutboundBlocked
+				}
+			}
 			return memory.ErrConflict
 		}
 		if err != nil {

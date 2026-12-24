@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/statestore"
 	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
@@ -244,12 +245,18 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 				inputs[i].IdeaID, inputs[i].Notes = "", ""
 			}
 		}
-		sanitized, err := accessstore.SanitizeItemsBatchTx(ctx, tx, scope, agent.ID, inputs)
+		sanitized, err := accessstore.SanitizeItemsBatchTx(ctx, tx, scope, agent.ID, inputs, t.store.DB)
 		if err != nil {
 			return err
 		}
 		visible := make([]string, 0, len(items))
 		for i, item := range items {
+			if sanitized[i].Withheld {
+				if item.ID == projectID {
+					return memory.ErrForbidden
+				}
+				continue
+			}
 			clean := sanitized[i].Item
 			clean.IdeaID = item.IdeaID
 			clean.ProjectHandover = nil
@@ -277,7 +284,7 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 				return err
 			}
 			if h.WrittenAt != nil {
-				allowed, err := handoverVisibleTx(ctx, tx, scope, agent, visible, h)
+				allowed, err := t.handoverVisibleTx(ctx, tx, scope, agent, visible, h)
 				if err != nil {
 					return err
 				}
@@ -287,8 +294,8 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 			}
 		}
 		rows, err := tx.Query(ctx, `SELECT id::text, coalesce(document->>'title',''), coalesce((document->>'version')::int, 1), left(coalesce(document->>'body',''), 1200)
- FROM work_documents
- WHERE owner_id=$1 AND thing_id=ANY($2::uuid[])
+ FROM work_documents d
+ WHERE owner_id=$1 AND thing_id=ANY($2::uuid[]) AND `+accessstore.DocumentVisibleSQL(agent.ID, t.store.DB)+`
  ORDER BY coalesce(document->>'updatedAt','') DESC, id DESC LIMIT 10`, string(scope.OwnerID), visible)
 		if err != nil {
 			return err
@@ -305,7 +312,7 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 			return err
 		}
 
-		vis := accessstore.TeamSourceVisibleSQL("$1", "f.source_id", "$3", "$2")
+		vis := t.sourceVisibleSQL(agent.ID, "$3", "$2")
 		ids, err := kernel.QueryDocuments[string](ctx, tx, `SELECT to_jsonb(f.source_id::text)
  FROM project_files f JOIN owner_memory_records r ON (r.owner_id,r.id)=(f.owner_id,f.source_id)
  JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
@@ -330,7 +337,7 @@ func (t teamToolsStore) InspectProjectForAgent(ctx context.Context, scope memory
 	return out, nil
 }
 
-func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, visible []string, h workspace.ProjectHandover) (bool, error) {
+func (t teamToolsStore) handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, visible []string, h workspace.ProjectHandover) (bool, error) {
 	var refs []memory.Ref
 	for _, line := range slices.Concat(h.Conclusion, h.Blockers, h.NextSteps) {
 		for _, e := range line.Evidence {
@@ -346,7 +353,7 @@ func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent
 				refs = append(refs, memory.Ref{ID: memory.ID(e.ID), Version: e.Version, Kind: memory.ClaimKind})
 			case "documentVersion":
 				var ok bool
-				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_documents WHERE owner_id=$1 AND id=$2 AND thing_id=ANY($3::uuid[]) AND greatest(coalesce((document->>'version')::int,1),1)=$4)`, scope.OwnerID, e.ID, visible, e.Version).Scan(&ok); err != nil || !ok {
+				if err := tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM work_documents d WHERE owner_id=$1 AND id=$2 AND thing_id=ANY($3::uuid[]) AND `+accessstore.DocumentVisibleSQL(agent.ID, t.store.DB)+` AND greatest(coalesce((document->>'version')::int,1),1)=$4)`, scope.OwnerID, e.ID, visible, e.Version).Scan(&ok); err != nil || !ok {
 					return false, err
 				}
 			case "run":
@@ -355,6 +362,10 @@ func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent
 					return false, nil
 				}
 				if err != nil {
+					return false, err
+				}
+				vault, err := memoryread.VaultRefsTx(ctx, tx, t.store.DB, scope.OwnerID, agent.ID, run.ContextVersions)
+				if err != nil || len(vault) > 0 {
 					return false, err
 				}
 				run.AgentID = agent.ID
@@ -372,6 +383,10 @@ func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent
 	if len(refs) == 0 {
 		return true, nil
 	}
+	vault, err := memoryread.VaultRefsTx(ctx, tx, t.store.DB, scope.OwnerID, agent.ID, refs)
+	if err != nil || len(vault) > 0 {
+		return false, err
+	}
 	allowed, err := accessstore.VerifyReferenceSetsTx(ctx, tx, scope, agent.ID, h.ProjectID, [][]memory.Ref{refs})
 	if errors.Is(err, memory.ErrNotFound) {
 		return false, nil
@@ -382,33 +397,7 @@ func handoverVisibleTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent
 func checkItemEvidenceTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, clean workspace.Item, refs []memory.Ref, filter statestore.GraphSensitivityFilter) error {
 	// The batch sanitizer already verified adopted artifact dependencies.
 	// Direct item provenance needs a separate grant and exclusion check.
-	var provenance []memory.Ref
-	addSource := func(id string) {
-		if id != "" {
-			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.SourceKind})
-		}
-	}
-	if clean.Creation != nil {
-		for _, id := range clean.Creation.MemoryIDs {
-			provenance = append(provenance, memory.Ref{ID: memory.ID(id), Kind: memory.ClaimKind})
-		}
-		if clean.Creation.Source != nil {
-			addSource(clean.Creation.Source.SourceID)
-		}
-	}
-	for _, source := range clean.Sources {
-		addSource(source.SourceID)
-	}
-	for _, revisions := range [][]workspace.Revision{clean.History, clean.Evolution} {
-		for _, revision := range revisions {
-			addSource(revision.SourceID)
-		}
-	}
-	for _, condition := range clean.Conditions {
-		if condition.MetBy != nil {
-			addSource(condition.MetBy.SourceID)
-		}
-	}
+	provenance := accessstore.ItemProvenance(clean)
 	if len(provenance) > 0 {
 		for _, ref := range provenance {
 			if !ref.ID.Valid() {

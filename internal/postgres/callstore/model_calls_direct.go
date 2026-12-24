@@ -110,7 +110,7 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 		if err != nil {
 			return err
 		}
-		return savePayloadOutcomeTx(persist, tx, r.OwnerID, call.InvocationID, usage.Text, errDetail, nil)
+		return savePayloadOutcomeTx(persist, tx, r.OwnerID, call.InvocationID, usage.Text, errDetail, nil, usage.RoundUsages, usage.RoundTranscripts, usage.ToolTraces)
 	})
 }
 

@@ -61,6 +61,32 @@ select {
   border-radius: 6px;
 }
 
+.bar-privacy-toggle {
+  margin-left: 4px;
+  padding: 6px 8px;
+}
+
+html[data-privacy-blur='on'] [data-privacy-drawer='private'] .mem-text,
+html[data-privacy-blur='on'] [data-privacy-drawer='vault'] .mem-text,
+html[data-privacy-blur='on'] [data-privacy-sensitive='true'],
+html[data-privacy-blur='on'] .persona-detail,
+html[data-privacy-blur='on'] .self-entry p {
+  filter: blur(6px);
+  transition: filter 0.16s ease;
+  user-select: none;
+}
+
+html[data-privacy-blur='on'] [data-privacy-drawer='private']:hover .mem-text,
+html[data-privacy-blur='on'] [data-privacy-drawer='vault']:hover .mem-text,
+html[data-privacy-blur='on'] [data-privacy-drawer='private']:focus-within .mem-text,
+html[data-privacy-blur='on'] [data-privacy-drawer='vault']:focus-within .mem-text,
+html[data-privacy-blur='on'] [data-privacy-sensitive='true']:hover,
+html[data-privacy-blur='on'] .persona-detail:hover,
+html[data-privacy-blur='on'] .self-entry:hover p {
+  filter: none;
+  user-select: auto;
+}
+
 kbd {
   padding: 0 5px;
   border-radius: 4px;

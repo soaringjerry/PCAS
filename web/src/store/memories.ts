@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { memoriesFor } from '../domain/agent'
-import type { Agent, AssistantRequirement, Epistemic, Memory, MemoryFacets, MemoryGroupEntry, MemoryKind, MemoryPage, MemoryTrust, State } from '../domain/types'
+import type { Agent, AssistantRequirement, Epistemic, Memory, MemoryFacets, MemoryGroupEntry, MemoryKind, MemoryPage, MemoryTrust, PrivacyDrawer, State } from '../domain/types'
 import { api, APIError } from './api'
 import { useStore } from './context'
 
@@ -26,6 +26,8 @@ export interface MemoryFilter {
   trust: MemoryTrust | ''
   /** `1`: the memories that were replaced or merged away, instead of the current ones. */
   retired: '1' | ''
+  /** Optional privacy drawer filter (public, work, private, vault). */
+  drawer?: PrivacyDrawer | ''
 }
 
 /** Everything the list can be narrowed by; `project` and `agent` are for the places that ask about one of them. */
@@ -77,7 +79,7 @@ function listPath(filter: MemoryQuery, cursor?: string, limit = PAGE): string {
     if (cursor) query.set('cursor', cursor)
     return `/v1/workspace/memory-groups/${encodeURIComponent(filter.within)}/memories?${query}`
   }
-  for (const name of ['q', 'entity', 'group', 'nature', 'epistemic', 'trust', 'retired', 'retiredBy', 'project', 'agent'] as const) {
+  for (const name of ['q', 'entity', 'group', 'nature', 'epistemic', 'trust', 'drawer', 'retired', 'retiredBy', 'project', 'agent'] as const) {
     const value = filter[name]
     if (value) query.set(name, value)
   }
@@ -133,8 +135,8 @@ export interface MemoryList {
 export function useMemoryList(filter: MemoryFilter, wanted = true): MemoryList {
   const { state } = useStore()
   const changed = useMemoryChange()
-  const { q, entity, group, nature, within, epistemic, trust, retired } = filter
-  const key = `${q}\n${entity}\n${group}\n${nature}\n${within}\n${epistemic}\n${trust}\n${retired}`
+  const { q, entity, group, nature, within, epistemic, trust, retired, drawer = '' } = filter
+  const key = `${q}\n${entity}\n${group}\n${nature}\n${within}\n${epistemic}\n${trust}\n${retired}\n${drawer}`
   const [data, setData] = useState(nothing)
   const [attempt, setAttempt] = useState(0)
   const reading = useRef('')
@@ -142,12 +144,12 @@ export function useMemoryList(filter: MemoryFilter, wanted = true): MemoryList {
   useEffect(() => {
     if (!wanted) return
     let alive = true
-    api<Partial<MemoryPage>>(listPath({ q, entity, group, nature, within, epistemic, trust, retired }))
+    api<Partial<MemoryPage>>(listPath({ q, entity, group, nature, within, epistemic, trust, drawer, retired }))
       .then((page) => { if (alive) setData((prev) => refreshed(prev, key, page)) })
       // A failed re-read keeps what is already shown; only a first read has nothing to fall back on.
       .catch((e: unknown) => { if (alive) setData((prev) => prev.key === key && prev.phase === 'ready' ? prev : { ...nothing, key, phase: 'failed', problem: readProblem(e) }) })
     return () => { alive = false }
-  }, [wanted, key, q, entity, group, nature, within, epistemic, trust, retired, changed, attempt])
+  }, [wanted, key, q, entity, group, nature, within, epistemic, trust, drawer, retired, changed, attempt])
 
   const current = wanted && data.key === key ? data : undefined
   const cursor = current?.phase === 'ready' ? current.next : ''
@@ -156,7 +158,7 @@ export function useMemoryList(filter: MemoryFilter, wanted = true): MemoryList {
     if (!cursor || reading.current === token) return
     reading.current = token
     setData((prev) => prev.key === key ? { ...prev, more: 'loading', moreProblem: '' } : prev)
-    api<Partial<MemoryPage>>(listPath({ q, entity, group, nature, within, epistemic, trust, retired }, cursor))
+    api<Partial<MemoryPage>>(listPath({ q, entity, group, nature, within, epistemic, trust, drawer, retired }, cursor))
       .then((page) => setData((prev) => {
         // The list moved on while this page was on its way.
         if (prev.key !== key || prev.next !== cursor) return prev
@@ -165,7 +167,7 @@ export function useMemoryList(filter: MemoryFilter, wanted = true): MemoryList {
       }))
       .catch((e: unknown) => setData((prev) => prev.key === key && prev.next === cursor ? { ...prev, more: 'failed', moreProblem: readProblem(e) } : prev))
       .finally(() => { if (reading.current === token) reading.current = '' })
-  }, [key, q, entity, group, nature, within, epistemic, trust, retired, cursor])
+  }, [key, q, entity, group, nature, within, epistemic, trust, drawer, retired, cursor])
 
   const retry = useCallback(() => { setData(nothing); setAttempt((n) => n + 1) }, [])
   const remove = useCallback((id: string) => setData((prev) => prev.items.some((m) => m.id === id) ? { ...prev, items: prev.items.filter((m) => m.id !== id), total: Math.max(0, prev.total - 1) } : prev), [])

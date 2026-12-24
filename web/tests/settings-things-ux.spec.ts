@@ -267,8 +267,8 @@ test('settings open with the grouped nav and everyday fields, and keep keys and 
   await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
   await expect(page.getByRole('spinbutton')).toHaveCount(0)
   for (const gone of ['Chat Completions', 'Base URL', 'Webhook', 'Jev', '由 Jev 判断去向', '曝光']) await expect(page.getByText(gone)).toHaveCount(0)
-  // The rows that hold them still say where each one stands.
-  await expect(page.getByRole('button', { name: /^按量计费接口/ })).toContainText('已填密钥 · gpt-fake · 向量还没填')
+  // The DApp cards that hold them still say where each one stands.
+  await expect(page.getByRole('button', { name: /^按量计费接口/ })).toHaveAccessibleName(/已填密钥 · gpt-fake · 向量还没填/)
   expect(m.commands).toEqual([])
   expect(m.errors).toEqual([])
 })
@@ -283,7 +283,7 @@ test('first use flags missing reminder channel or model in grouped nav and takes
   await modelsLink.click()
   await expect(page).toHaveURL(/\/settings\?tab=models/)
   await expect(page.getByText('还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。')).toBeVisible()
-  await expect(page.getByText('已启用，但它的连接还没配置好，在下方展开账号或接口完成连接')).toBeVisible()
+  await expect(page.getByText('待在下方账号或密钥卡片完成连接')).toBeVisible()
   expect(m.commands).toEqual([])
 })
 
@@ -367,16 +367,17 @@ test('the budget and the daily count save where they are changed', async ({ page
   expect(m.commands).toHaveLength(2)
 })
 
-test('a model row keeps its switch in sight, summarizes memory scope with a link to observation panel, and edits memory scope there without side effects', async ({ page }) => {
+test('a model card keeps its switch in sight, opens its permission drawer cleanly, and links to the observation panel', async ({ page }) => {
   const m = await mock(page)
   await page.route((url) => url.pathname === '/v1/workspace/memories', (route) => route.fulfill({ json: { items: [], total: 0, next: '' } }))
   await page.goto('/settings?tab=models')
   const row = page.locator('.agent-row').filter({ hasText: 'gpt-fake' })
-  await expect(row).toContainText('已启用，秘书和副手可以把事交给它')
-  await expect(row).toContainText('能看 事实、偏好')
-  // Memory permission editor is no longer duplicated in Settings; link goes to Observation Panel.
+  await expect(row).toContainText('已就绪')
   await expect(row.getByRole('switch', { name: '包含推测' })).toHaveCount(0)
-  const adjustLink = row.getByRole('link', { name: '去观察面板调整' })
+  await row.getByRole('button', { name: '权限与限制' }).click()
+  const permSheet = page.getByRole('dialog')
+  await expect(permSheet).toContainText('能看 事实、偏好')
+  const adjustLink = permSheet.getByRole('link', { name: /去观察面板调整/ })
   await expect(adjustLink).toHaveAttribute('href', '/observe?tab=memory')
   expect(m.commands).toEqual([])
   await adjustLink.click()
@@ -392,10 +393,12 @@ test('a model row keeps its switch in sight, summarizes memory scope with a link
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { memoryKinds: ['fact', 'preference', 'decision'] } })
   expect(Object.keys((m.commands.at(-1) as Extract<Command, { type: 'updateAgent' }>).patch)).toEqual(['memoryKinds'])
   await page.goto('/settings?tab=models')
-  await expect(row).toContainText('能看 事实、偏好、决定')
+  await row.getByRole('button', { name: '权限与限制' }).click()
+  await expect(page.getByRole('dialog')).toContainText('能看 事实、偏好、决定')
+  await page.keyboard.press('Escape')
   await row.getByRole('switch', { name: '启用 gpt-fake' }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { enabled: false } })
-  await expect(row).toContainText('已停用，秘书和副手不会用它')
+  await expect(row).toContainText('已停用')
   expect(m.state.agents[0].includeInferred).toBe(false)
   expect(m.commands).toHaveLength(2)
 })
@@ -544,6 +547,7 @@ test('adding, editing, and removing a model provider works through the single un
   // Remove one leaves the other active.
   await page.getByRole('button', { name: '移除搜索 博查 Bocha' }).click()
   await expect(page.getByText('外部联网搜索池（已启用 1 / 1）')).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // Embedding quick presets fill Base URL & model in one click.
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
@@ -554,15 +558,15 @@ test('adding, editing, and removing a model provider works through the single un
   expect(m.errors).toEqual([])
 })
 
-test('connecting another app and the ChatGPT rows open in place, as the real-backend specs use them', async ({ page }) => {
+test('connecting another app and the ChatGPT drawer open cleanly, as the real-backend specs use them', async ({ page }) => {
   const m = await mock(page, workspace(), { chatgpt: true })
   await page.goto('/settings?tab=models')
   await page.getByRole('button', { name: /^ChatGPT 订阅（官方授权）/ }).click()
-  await page.getByRole('button', { name: /^ChatGPT 订阅（Codex 登录）/ }).click()
   await expect(page.getByRole('heading', { name: 'ChatGPT 订阅', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeEnabled()
   await expect(page.getByRole('link', { name: '管理 ChatGPT 用量与应用权限' })).toHaveAttribute('href', 'https://chatgpt.com/settings/usage')
   await expect(page.getByRole('heading', { name: 'Codex App Server', exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
 
   // External connectors & file imports live solely in /inputs, linked directly from Settings sidebar.
   await expect(page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '接入' })).toHaveAttribute('href', '/inputs')

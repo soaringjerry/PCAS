@@ -68,11 +68,24 @@ func (s *Commands) ExecuteWith(ctx context.Context, scope memory.Scope, in works
 		if err := tx.QueryRow(ctx, "SELECT revision FROM workspace_owners WHERE owner_id=$1 FOR UPDATE", string(scope.OwnerID)).Scan(&revision); err != nil {
 			return err
 		}
+		mcp := kernel.ActorFromContext(ctx) == "mcp"
+		if mcp {
+			write, ok := ctx.Value(mcpContextKey{}).(*MCPWrite)
+			if !ok || write.Check == nil {
+				return memory.ErrForbidden
+			}
+			if err := write.Check(ctx, tx); err != nil {
+				return err
+			}
+		}
 		var prior []byte
 		err := tx.QueryRow(ctx, "SELECT request_hash FROM workspace_commands WHERE owner_id=$1 AND request_id=$2", string(scope.OwnerID), in.RequestID).Scan(&prior)
 		if err == nil {
 			if !bytes.Equal(prior, hash[:]) {
 				return memory.ErrConflict
+			}
+			if mcp {
+				return nil
 			}
 			out, err = s.SnapshotTx(ctx, tx, scope)
 			return err
@@ -96,7 +109,11 @@ func (s *Commands) ExecuteWith(ctx context.Context, scope memory.Scope, in works
 			}
 		}
 		if recordAction {
-			ctx = actionlog.WithActionLog(ctx, in.RequestID, "command", "", workspacestore.CommandSummary(ctx, tx, scope, in))
+			summary := in.Summary
+			if !mcp {
+				summary = workspacestore.CommandSummary(ctx, tx, scope, in)
+			}
+			ctx = actionlog.WithActionLog(ctx, in.RequestID, "command", "", summary)
 			if in.Type == "undoAction" {
 				ctx = workspacestore.WithUndoOf(ctx, in.ID)
 			}
@@ -115,6 +132,9 @@ func (s *Commands) ExecuteWith(ctx context.Context, scope memory.Scope, in works
 		}
 		if _, err = tx.Exec(ctx, "INSERT INTO workspace_commands(owner_id,request_id,request_hash,revision) VALUES($1,$2,$3,$4)", string(scope.OwnerID), in.RequestID, hash[:], revision+1); err != nil {
 			return err
+		}
+		if mcp {
+			return nil
 		}
 		out, err = s.SnapshotTx(ctx, tx, scope)
 		return err

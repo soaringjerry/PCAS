@@ -38,11 +38,15 @@ func (r Recaller) Recall(ctx context.Context, scope memory.Scope, in memory.Reca
 // the query text and the vector are not saved. A call whose record could not
 // be written ends the recall.
 func (r Recaller) Embed(ctx context.Context, scope memory.Scope, query string) ([]float32, string, string, error) {
-	if r.Providers == nil || r.Providers.EmbeddingID() == "" {
+	provider, ok, err := selectedEmbedding(ctx, r.Store, scope.OwnerID, r.Providers)
+	if err != nil {
+		return nil, "", "", err
+	}
+	if !ok && (r.Providers == nil || r.Providers.EmbeddingID() == "") {
 		return nil, "", "未配置语义索引；模糊措辞的覆盖尚不完整", nil
 	}
 	embeddingID := r.Providers.EmbeddingID()
-	provider, ok := r.Providers.Get(embeddingID)
+
 	if !ok {
 		slog.WarnContext(ctx, "query embedding provider missing", "provider", embeddingID)
 		return nil, "", "语义检索暂不可用，已使用原文与属性检索", nil
@@ -55,7 +59,10 @@ func (r Recaller) Embed(ctx context.Context, scope memory.Scope, query string) (
 	if parent, ok := modelcall.Execution(ctx); ok && parent.OwnerID == scope.OwnerID {
 		request.RootExecutionID, request.CausationID = parent.RootExecutionID, parent.ExecutionID
 	}
-	embeddings, err := r.Calls.CallEmbedding(ctx, request, []string{provider.EmbeddingQueryPrefix + query})
+	if provider.Protocol != "gemini" {
+		query = provider.EmbeddingQueryPrefix + query
+	}
+	embeddings, err := r.Calls.CallEmbedding(ctx, request, []string{query})
 	var persistence *modelcall.PersistenceError
 	if errors.As(err, &persistence) {
 		slog.ErrorContext(ctx, "query embedding persistence failed", "provider", provider.ID, "model", provider.Model, "execution_id", string(request.ExecutionID), "root_execution_id", string(request.RootExecutionID), "error", err)

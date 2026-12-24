@@ -1,4 +1,4 @@
-import type { Agent, CandidateKind, Doc, MemoryKind, Project, SampleState, Settings, Task, TaskStatus } from '../domain/types'
+import type { Agent, CandidateKind, Doc, MemoryKind, PrivacyDrawer, Project, SampleState, Settings, Task, TaskStatus } from '../domain/types'
 
 export type Action =
   | { type: 'delegateTask'; id: string; title: string; prompt: string; agentId: string; deskTurnIds?: string[] }
@@ -37,6 +37,7 @@ export type Action =
   | { type: 'pinMemory'; id: string }
   | { type: 'restoreMemory'; id: string }
   | { type: 'setMemoryVisibility'; id: string; agentIds: string[] }
+  | { type: 'setMemoryPrivacyDrawer'; id: string; drawer: PrivacyDrawer }
   | { type: 'pasteRunResult'; id: string; output: string }
   | { type: 'adoptRun'; id: string; as: 'doc' | 'subtasks' | 'progress'; text: string }
   | { type: 'discardRun'; id: string }

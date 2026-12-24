@@ -28,7 +28,7 @@ export function ContextEvidence({ bundle, node, frame, onSelect }: EvidenceProps
         return (
           <div className="rp-context-step" key={e.seq}>
             <b>
-              #{e.seq}　{what.join(' · ')}
+              #{e.seq} · {what.join(' · ')}
             </b>
             {!!who.length && <small>{who.join(' · ')}</small>}
             {parent && (

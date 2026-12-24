@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -93,6 +94,17 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if request.Operation != "web_search" && !g.direct.Available(request.Provider.ID) {
 		return DirectCall{}, ErrNotAvailable
 	}
+	if request.Job != nil && request.Operation != "web_search" {
+		if rl, ok := g.providers.(rateLimitedProviders); ok {
+			cooldownUntil, err := rl.PrepareBackgroundCall(ctx, request.Provider)
+			if err != nil {
+				return DirectCall{}, err
+			}
+			if !cooldownUntil.IsZero() {
+				return DirectCall{}, &RateLimitError{Until: cooldownUntil}
+			}
+		}
+	}
 	call, err := g.directJournal.Begin(ctx, request)
 	if err != nil {
 		return DirectCall{}, err
@@ -101,6 +113,9 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	replacement, _, detail := Replacement(ctx, callErr)
 	if replacement != "" {
 		usage = ReplacementUsage(usage)
+	}
+	if callErr != nil && ai.IsRateLimited(callErr) {
+		usage.Cost = 0
 	}
 	if err := g.directJournal.Finish(ctx, request, call, usage, callErr); err != nil {
 		return call, &PersistenceError{Err: errors.Join(err, callErr)}
@@ -113,6 +128,15 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 		// returns allowlisted messages to the settings client.
 		if request.Function == "probe" && request.Operation != "web_search" {
 			return call, callErr
+		}
+		if ai.IsRateLimited(callErr) {
+			until := time.Now().Add(time.Minute)
+			if rl, ok := g.providers.(rateLimitedProviders); ok {
+				until = rl.RecordRateLimit(ctx, request.Provider, callErr)
+			} else if retryAfter := ai.RetryAfterDuration(callErr); retryAfter > 0 {
+				until = time.Now().Add(retryAfter)
+			}
+			return call, &Failure{Code: ErrRateLimited.Error(), InvocationID: call.InvocationID, Details: failureDetails(callErr), Reservation: call.Reservation, RetryUntil: until}
 		}
 		code := "model_call_failed"
 		if errors.Is(callErr, memory.ErrUnavailable) {

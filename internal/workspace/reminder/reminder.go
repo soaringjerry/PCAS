@@ -242,7 +242,8 @@ func Suppressed(current, restored workspace.Item, now time.Time) []workspace.Tri
 	if restored.Kind != "task" || !restored.OpenWork() {
 		return out
 	}
-	if current.Kind == "task" && current.Status != "done" && current.Status != "archived" {
+	archived := current.Status == "archived" || (current.Status == "cancelled" && len(current.History) > 0 && current.History[len(current.History)-1].Summary == "归档关闭")
+	if current.Kind == "task" && current.Status != "done" && !archived {
 		return out
 	}
 	for _, trigger := range restored.Triggers {

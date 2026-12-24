@@ -345,7 +345,7 @@ func TestSelfResetWithdrawsOnlyScopedNotesAndRestoresCardHistory(t *testing.T) {
 func TestSelfSettingsDefaultsValidationAndOwnerIsolation(t *testing.T) {
 	s, scope, ctx := testStore(t), owner(), t.Context()
 	cfg, err := s.GetSelfSettings(ctx, scope)
-	if err != nil || cfg.DreamHour != 3 || !cfg.DreamEnabled || cfg.MoodTailEnabled || cfg.CuriosityEnabled {
+	if err != nil || cfg.DreamHour != 3 || !cfg.DreamEnabled || cfg.MoodTailEnabled || !cfg.CuriosityEnabled {
 		t.Fatal(cfg, err)
 	}
 	cfg.DreamHour = 19

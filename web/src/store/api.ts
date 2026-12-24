@@ -24,6 +24,7 @@ const messages: Record<string, string> = {
   already_running: '当前已有同类后台分析任务正在进行中，请稍候片刻再试。',
   rate_limited: '操作频率达到上限，请稍后再试。',
   provider_unavailable: '当前未配置可用的生产 AI 模型，请先在「接入 / 设置」中配置。',
+  curiosity_disabled: '请先开启好奇心沙盒开关后再试。',
 }
 export async function api<T>(path: string, body?: unknown, method?: string, init?: { signal?: AbortSignal }): Promise<T> {
   const response = await fetch(path, {

@@ -225,6 +225,27 @@ func (r *Registry) SaveConnection(role string, c Connection) error {
 	return r.writeSettings(settings)
 }
 
+func (r *Registry) DeleteConnection(role string) error {
+	if r == nil || r.SettingsPath == "" {
+		return memory.ErrUnavailable
+	}
+	if role != "text" && role != "embedding" {
+		return memory.ErrInvalid
+	}
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	settings, err := r.readSettings()
+	if err != nil {
+		return err
+	}
+	if role == "text" {
+		settings.Text = nil
+	} else {
+		settings.Embedding = nil
+	}
+	return r.writeSettings(settings)
+}
+
 // writeSettings replaces the file atomically; callers hold settingsMu.
 func (r *Registry) writeSettings(settings connectionFile) error {
 	return writePrivateJSON(r.SettingsPath, settings)

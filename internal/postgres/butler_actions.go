@@ -9,8 +9,10 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/actionlog"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
+	"github.com/soaringjerry/PCAS/internal/postgres/selfstore"
 	"github.com/soaringjerry/PCAS/internal/worker"
 	"github.com/soaringjerry/PCAS/internal/workspace/butler"
+	sm "github.com/soaringjerry/PCAS/internal/workspace/selfmemory"
 )
 
 const butlerSelect = `SELECT id::text,kind,state,revision,callback_token,dedup_key,
@@ -100,6 +102,9 @@ func (s *Store) ChangeButler(ctx context.Context, scope memory.Scope, k butler.K
 		if err != nil {
 			return err
 		}
+		beforeBody := a.Body
+		beforeRewrite := a.Rewrite
+		beforeState := a.State
 		item, err := change(&a)
 		if err != nil {
 			return err
@@ -107,6 +112,17 @@ func (s *Store) ChangeButler(ctx context.Context, scope memory.Scope, k butler.K
 		if a.Rewrite != "" {
 			if err := kernel.Enqueue(ctx, tx, scope.OwnerID, memory.ID(a.SourceID), a.SourceVersion, a.RewriteStage()); err != nil {
 				return err
+			}
+		}
+		if (a.Rewrite != "" && a.Rewrite != beforeRewrite) ||
+			(a.State == butler.Approved && a.Body != beforeBody) ||
+			(beforeState == butler.Awaiting && a.State == butler.Ignored) {
+			rewriteNote := ""
+			if a.Rewrite != beforeRewrite {
+				rewriteNote = a.Rewrite
+			}
+			if note, ok := sm.BuildButlerTasteNote(a.ID, a.Subject, beforeBody, a.Body, rewriteNote, string(a.State)); ok {
+				_ = selfstore.RecordFeedbackTasteTx(ctx, tx, scope.OwnerID, note)
 			}
 		}
 		if item != nil {

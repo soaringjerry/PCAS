@@ -194,8 +194,22 @@ func (s Service) Process(ctx context.Context, job worker.Job) error {
 			}
 		}
 		input, refs, err = r.Input(project)
-		if err != nil || current.WrittenAt == nil {
+		if err != nil {
 			return err
+		}
+		if len(input.Parts) == 0 {
+			hash, _, err := unchanged(input, "", -1)
+			if err != nil {
+				return err
+			}
+			if err := r.MarkCurrent(project, hash, input.Events); err != nil {
+				return err
+			}
+			done = true
+			return r.Acknowledge()
+		}
+		if current.WrittenAt == nil {
+			return nil
 		}
 		previous, events, err := r.WrittenInput(project)
 		if err != nil {

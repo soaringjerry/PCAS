@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // Edits use half-open coordinates in the common ancestor. Insertions occupy a
@@ -26,7 +27,7 @@ func edits(base, branch []string) []edit {
 			out = append(out, edit{pos, pos + 1, nil})
 			pos++
 		case "add":
-			if n := len(out); n > 0 && out[n-1].start == pos {
+			if n := len(out); n > 0 && out[n-1].start == pos && out[n-1].end == pos {
 				out[n-1].replacement = append(out[n-1].replacement, d.After)
 			} else {
 				out = append(out, edit{pos, pos, []string{d.After}})
@@ -42,8 +43,13 @@ func sentences(s string) []string {
 	var out []string
 	start := 0
 	for i, r := range s {
-		end := i + len(string(r))
-		if strings.ContainsRune("。！？!?；", r) || r == '.' && (end == len(s) || unicode.IsSpace(rune(s[end]))) {
+		end := i + utf8.RuneLen(r)
+		nextSpace := end == len(s)
+		if !nextSpace {
+			nr, _ := utf8.DecodeRuneInString(s[end:])
+			nextSpace = unicode.IsSpace(nr)
+		}
+		if strings.ContainsRune("。！？!?；", r) || (r == '.' && nextSpace) {
 			out = append(out, s[start:end])
 			start = end
 		}
@@ -83,11 +89,15 @@ func mergeParts(base, current, incoming []string, sep, path string) MergeResult 
 				}
 			}
 		}
-		out = append(out, base[pos:next.start]...)
+		if pos < next.start {
+			out = append(out, base[pos:next.start]...)
+		}
 		out = append(out, next.replacement...)
-		pos = next.end
+		pos = max(pos, next.end)
 	}
-	out = append(out, base[pos:]...)
+	if pos < len(base) {
+		out = append(out, base[pos:]...)
+	}
 	return MergeResult{strings.Join(out, sep), len(conflicts) > 0, conflicts}
 }
 

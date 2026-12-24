@@ -92,13 +92,22 @@ func (s *Server) selfMemoryRoutes(mux *http.ServeMux) {
 		result(w, out, err)
 	})
 	register("PUT "+base+"settings", func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
-		in := sm.DefaultSettings()
+		in, err := api.GetSelfSettings(r.Context(), scope)
+		if err != nil {
+			in = sm.DefaultSettings()
+		}
 		if !decode(w, r, &in) {
 			return
 		}
 		if !in.Valid() {
 			s.fail(w, memory.ErrInvalid)
 			return
+		}
+		if s.skins != nil {
+			if _, ok := s.skins.Get(in.ActiveSkinID); !ok {
+				s.fail(w, memory.ErrInvalid)
+				return
+			}
 		}
 		out, err := api.UpsertSelfSettings(r.Context(), scope, in)
 		result(w, out, err)

@@ -270,7 +270,7 @@ func (s Service) run(ctx context.Context, owner memory.ID, job *worker.Job) erro
 		output, model = paid.Output, paid.Model
 	}
 	mirror, used, ok := ParseMirrorOutput(output, input.Aliases)
-	if !ok || len(mirror.WorkingAdviceForTeam) < 3 || len(mirror.WorkingAdviceForTeam) > 5 {
+	if !ok || len(mirror.WorkingAdviceForTeam) == 0 {
 		if job != nil {
 			if err := s.Store.FinishPersonaJob(ctx, *job, true); err != nil {
 				return err
@@ -278,6 +278,9 @@ func (s Service) run(ctx context.Context, owner memory.ID, job *worker.Job) erro
 			return &worker.JobError{Code: "persona_output_invalid", Retry: true}
 		}
 		return memory.ErrInvalid
+	}
+	if len(mirror.WorkingAdviceForTeam) > 5 {
+		mirror.WorkingAdviceForTeam = mirror.WorkingAdviceForTeam[:5]
 	}
 	row := Snapshot{PersonaView: PersonaView{Ready: true, BuiltAt: &now, Model: model, Mirror: &mirror, Stats: input.Stats}, Refs: used, InputHash: hash}
 	return s.Store.SavePersona(ctx, owner, row, job)

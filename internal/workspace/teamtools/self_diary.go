@@ -20,6 +20,16 @@ type SelfDiaryReader interface {
 	GetStateCard(ctx context.Context, scope memory.Scope) (selfmemory.StateCard, error)
 }
 
+func (s *Session) selfDiaryAllowed() bool {
+	if s == nil || !s.cfg.Scope.IsOwner {
+		return false
+	}
+	if s.cfg.Agent.MemoryInitialized && len(s.cfg.Agent.MemoryKinds) == 0 {
+		return false
+	}
+	return true
+}
+
 func (s *Session) execSelfReadDiary(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {
 	var args struct {
 		Query  string `json:"query"`
@@ -60,10 +70,10 @@ func (s *Session) execSelfReadDiary(ctx context.Context, rawArgs json.RawMessage
 		trace.ErrorDetail = "当前存储未启用自我记忆查询"
 		return marshalToolJSON(map[string]any{"error": "当前未启用自我日记查询"}), trace
 	}
-	if !s.cfg.Scope.IsOwner {
+	if !s.selfDiaryAllowed() {
 		trace.Error = "forbidden"
-		trace.ErrorDetail = "仅限主人会话翻阅个人日记"
-		return marshalToolJSON(map[string]any{"error": "仅限主人会话翻阅个人日记"}), trace
+		trace.ErrorDetail = "当前会话或受限模型无权翻阅个人日记"
+		return marshalToolJSON(map[string]any{"error": "当前会话或受限模型无权翻阅个人日记"}), trace
 	}
 
 	entries, err := reader.SearchSelfMemories(ctx, s.cfg.Scope, selfmemory.Query{

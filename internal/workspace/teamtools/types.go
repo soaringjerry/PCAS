@@ -139,6 +139,7 @@ type Store interface {
 	GroupMemoriesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, groupKey, query string, limit int) ([]workspace.Memory, error)
 	ClaimEvidenceSources(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, claimID string, claimVersion int) ([]SourceDetail, error)
 	ReadSourceForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, sourceID string, version int) (SourceDetail, []SourceDetail, error)
+	ReadTurnForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, requestID string) (question, answer string, at time.Time, err error)
 	SearchSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector string, limit int) ([]SourceDetail, error)
 	ScanSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector, from, to string, limit int) (SourceScanResult, error)
 	ListScheduleWindow(ctx context.Context, scope memory.Scope, q workspace.ScheduleQuery) (workspace.Schedule, error)

@@ -142,19 +142,21 @@ func (i Item) IsStale(now time.Time) bool {
 	if err != nil || now.Sub(updated) < StaleAfter || !i.OpenWork() || i.Status == "awakened" {
 		return false
 	}
-	if i.Kind == "task" && (i.Due != "" || i.Scheduled != "" || i.Urgent) {
-		return false
-	}
 	future := func(value string) bool {
 		at, err := time.Parse(time.RFC3339, value)
 		return err == nil && at.After(now)
 	}
+	if i.Kind == "task" && (i.Due != "" || future(i.Scheduled) || i.Urgent) {
+		return false
+	}
 	if future(i.Due) || future(i.Scheduled) || i.Wake != nil && future(i.Wake.SnoozedUntil) {
 		return false
 	}
-	for _, c := range i.Conditions {
-		if c.Kind == "time" && !c.Met && future(c.DueAt) {
-			return false
+	if i.Kind == "idea" {
+		for _, c := range i.Conditions {
+			if c.Kind == "time" && !c.Met && future(c.DueAt) {
+				return false
+			}
 		}
 	}
 	for _, t := range i.Triggers {

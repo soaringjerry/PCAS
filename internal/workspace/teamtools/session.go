@@ -438,6 +438,28 @@ func clipRunes(s string, maxRunes int) string {
 	return string(r[:maxRunes]) + "…"
 }
 
+func shrinkJSONValue(v any, maxSlice, maxRunes int) any {
+	switch x := v.(type) {
+	case string:
+		return clipRunes(x, maxRunes)
+	case []any:
+		limit := min(len(x), maxSlice)
+		out := make([]any, limit)
+		for i := 0; i < limit; i++ {
+			out[i] = shrinkJSONValue(x[i], maxSlice, maxRunes)
+		}
+		return out
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = shrinkJSONValue(val, maxSlice, maxRunes)
+		}
+		return out
+	default:
+		return v
+	}
+}
+
 func marshalToolJSON(v any) string {
 	b, err := json.Marshal(v)
 	if err != nil {
@@ -446,7 +468,25 @@ func marshalToolJSON(v any) string {
 	if len(b) <= MaxToolOutputBytes {
 		return string(b)
 	}
-	return clipRunes(string(b), MaxToolOutputBytes/2)
+	var generic any
+	if json.Unmarshal(b, &generic) == nil {
+		for _, budget := range []struct{ slice, runes int }{
+			{16, 600}, {10, 320}, {6, 180}, {4, 96}, {2, 48}, {1, 24},
+		} {
+			shrunk := shrinkJSONValue(generic, budget.slice, budget.runes)
+			if m, ok := shrunk.(map[string]any); ok {
+				m["clipped"] = true
+			}
+			if candidate, err := json.Marshal(shrunk); err == nil && len(candidate) <= MaxToolOutputBytes {
+				return string(candidate)
+			}
+		}
+	}
+	fallback, _ := json.Marshal(map[string]any{
+		"clipped": true,
+		"preview": clipRunes(string(b), MaxToolOutputBytes/4),
+	})
+	return string(fallback)
 }
 
 func memorySourceLabel(m workspace.Memory) string {

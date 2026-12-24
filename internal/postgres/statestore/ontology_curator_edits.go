@@ -141,7 +141,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 
 	// The statement snapshot sees the target roles before the insert.
 	mRows, err := tx.Query(ctx, `WITH moved AS (
- DELETE FROM claim_mentions WHERE owner_id=$1 AND entity_id=$2 AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1)
+ DELETE FROM claim_mentions WHERE owner_id=$1 AND entity_id=$2
  RETURNING owner_id,claim_id,claim_version,role
 ), added AS (
  INSERT INTO claim_mentions(owner_id,claim_id,claim_version,entity_id,role)
@@ -334,7 +334,7 @@ WHERE r.owner_id = $1 AND r.id = $2::uuid AND r.state = 'active'
 		return snap, memory.ErrInvalid
 	}
 
-	mRows, err := tx.Query(ctx, `SELECT claim_id::text, claim_version, role FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid AND claim_id IN (SELECT id FROM owner_claims WHERE owner_id=$1)`, owner, entityID)
+	mRows, err := tx.Query(ctx, `SELECT claim_id::text, claim_version, role FROM claim_mentions WHERE owner_id = $1 AND entity_id = $2::uuid`, owner, entityID)
 	if err != nil {
 		return snap, err
 	}

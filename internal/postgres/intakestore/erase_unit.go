@@ -47,7 +47,7 @@ func (u eraseUnit) Sources(ctx context.Context, ids []string) ([]string, error) 
 
 const closureLinks = `SELECT source_id AS parent,id AS child FROM chunks WHERE owner_id=$1 UNION SELECT source_id,target_id FROM evidence WHERE owner_id=$1
 		UNION SELECT dependency_id,view_id FROM derived_dependencies WHERE owner_id=$1 UNION SELECT from_id,id FROM relations WHERE owner_id=$1 UNION SELECT to_id,id FROM relations WHERE owner_id=$1
-		UNION SELECT subject_id,claim_id FROM claim_revisions WHERE owner_id=$1
+		UNION SELECT subject_id,claim_id FROM owner_claim_revisions WHERE owner_id=$1
  UNION SELECT c.id,s.id FROM claims c JOIN sources s ON s.owner_id=c.owner_id AND s.connector IN ('corrections','memory-input') AND s.external_id=c.id::text WHERE c.owner_id=$1
  UNION SELECT (disambiguation->>'source_id')::uuid,entity_id FROM entity_versions WHERE owner_id=$1 AND disambiguation ? 'source_id'
  UNION SELECT archive_id,source_id FROM archive_entries WHERE owner_id=$1
@@ -80,15 +80,15 @@ func (u eraseUnit) RedactArchives(ctx context.Context, ids []string) error {
 
 func (u eraseUnit) LoneSubjects(ctx context.Context, ids []string) ([]string, error) {
 	return u.strings(ctx, `WITH candidates(entity_id) AS (
-        SELECT subject_id FROM claim_revisions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[])
+        SELECT subject_id FROM owner_claim_revisions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[])
         UNION SELECT entity_id FROM claim_mentions WHERE owner_id=$1 AND claim_id=ANY($2::uuid[]))
         SELECT DISTINCT e.id::text FROM candidates x JOIN owner_memory_records e ON e.owner_id=$1 AND e.id=x.entity_id
         JOIN entity_versions ev ON(ev.owner_id,ev.entity_id,ev.version)=(e.owner_id,e.id,e.version)
         JOIN record_versions created ON(created.owner_id,created.record_id,created.version)=(e.owner_id,e.id,1)
         WHERE ev.entity_type<>'self' AND (created.actor='ai' OR EXISTS(
-            SELECT 1 FROM claim_revisions erased WHERE erased.owner_id=e.owner_id AND erased.subject_id=e.id AND erased.claim_id=ANY($2::uuid[])))
-        AND NOT EXISTS(SELECT 1 FROM claim_revisions kept WHERE kept.owner_id=e.owner_id AND kept.subject_id=e.id AND NOT(kept.claim_id=ANY($2::uuid[])))
-        AND NOT EXISTS(SELECT 1 FROM claim_mentions kept WHERE kept.owner_id=e.owner_id AND kept.entity_id=e.id AND NOT(kept.claim_id=ANY($2::uuid[])))`, ids)
+            SELECT 1 FROM owner_claim_revisions erased WHERE erased.owner_id=e.owner_id AND erased.subject_id=e.id AND erased.claim_id=ANY($2::uuid[])))
+        AND NOT EXISTS(SELECT 1 FROM owner_claim_revisions kept JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(kept.owner_id,kept.claim_id) WHERE kept.owner_id=e.owner_id AND kept.subject_id=e.id AND mr.state='active' AND NOT(kept.claim_id=ANY($2::uuid[])))
+        AND NOT EXISTS(SELECT 1 FROM claim_mentions kept JOIN owner_memory_records mr ON (mr.owner_id,mr.id)=(kept.owner_id,kept.claim_id) WHERE kept.owner_id=e.owner_id AND kept.entity_id=e.id AND mr.state='active' AND NOT(kept.claim_id=ANY($2::uuid[])))`, ids)
 }
 
 func (u eraseUnit) KeepAnswers(ctx context.Context, ids []string) error {

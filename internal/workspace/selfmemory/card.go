@@ -92,9 +92,32 @@ func RenderBucketSummary(card StateCard) string {
 }
 
 func FormatSelfTailBox(card StateCard) string {
+	return FormatSelfTailWithNotes(card, nil)
+}
+
+func FormatSelfTailWithNotes(card StateCard, entityNotes []string) string {
 	summary := strings.TrimSpace(card.BucketSummary)
-	if summary == "" {
+	var cleanNotes []string
+	for _, n := range entityNotes {
+		if t := strings.TrimSpace(n); t != "" {
+			cleanNotes = append(cleanNotes, t)
+		}
+	}
+	if summary == "" && len(cleanNotes) == 0 {
 		return ""
 	}
-	return SelfMemoryBoxHeading + "\n" + summary
+	var b strings.Builder
+	b.WriteString(SelfMemoryBoxHeading)
+	if summary != "" {
+		b.WriteString("\n")
+		b.WriteString(summary)
+	}
+	if len(cleanNotes) > 0 {
+		b.WriteString("\n顺着当前聊到的人与事，我想起几条自己的私房记忆（一跳即止，仅供我自己参考语气与默契，不可当作主人客观事实引用）：")
+		for _, n := range cleanNotes {
+			b.WriteString("\n- ")
+			b.WriteString(n)
+		}
+	}
+	return b.String()
 }

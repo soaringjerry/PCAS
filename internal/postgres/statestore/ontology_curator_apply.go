@@ -364,11 +364,15 @@ func (s *State) RetypeEntity(ctx context.Context, scope memory.Scope, entityID s
 		}
 		if req.BaseVersion != 0 || req.ExpectedEntityType != "" {
 			meta := versioning.VersionMeta{Actor: "user", Reason: workspace.OntologyManualRetypeReason(req.EntityType)}
-			_, write, err := versionstore.MergeRecordTx(ctx, tx, scope, versioning.Entity, entityID, req.BaseVersion, 0, req.ExpectedEntityType, req.EntityType, meta)
+			resolvedText, write, err := versionstore.MergeRecordTx(ctx, tx, scope, versioning.Entity, entityID, req.BaseVersion, 0, req.ExpectedEntityType, req.EntityType, meta)
 			if err != nil {
 				return err
 			}
 			if !write {
+				if resolvedText == req.EntityType {
+					// Convergent concurrent edit: live entity already has the requested type.
+					return nil
+				}
 				unchanged = true
 				_, err = tx.Exec(ctx, "UPDATE workspace_owners SET revision=revision+1 WHERE owner_id=$1", owner)
 				return err

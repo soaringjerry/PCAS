@@ -86,12 +86,16 @@ func Patch(dst any, patch json.RawMessage, keys ...string) error {
 	return nil
 }
 
-func stopReminders(item *workspace.Item) {
-	item.RemindersOn = false
+func deactivateTriggers(item *workspace.Item) {
 	item.Wake = nil
 	for i := range item.Triggers {
 		item.Triggers[i].Active = false
 	}
+}
+
+func stopReminders(item *workspace.Item) {
+	item.RemindersOn = false
+	deactivateTriggers(item)
 }
 
 // Apply changes the item by one command and returns the summary for the
@@ -202,6 +206,7 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 	case "ideaContinue":
 		item.Status = "active"
 		item.Wake = nil
+		item.RemindersOn = true
 		summary = "继续考虑"
 	case "ideaPromote":
 		if !item.OpenWork() {
@@ -211,6 +216,8 @@ func Apply(ctx context.Context, item *workspace.Item, c workspace.Command, fx Ef
 			item.Notes = item.Body
 		}
 		item.Kind, item.Status, item.Wake = "task", "todo", nil
+		item.Conditions = nil
+		item.RemindersOn = true
 		summary = "转为待办"
 	case "taskDemoteToIdea":
 		if !item.OpenWork() {

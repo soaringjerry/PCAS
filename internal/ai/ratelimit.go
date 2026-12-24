@@ -282,6 +282,11 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 				st.cooldownUntil = until
 			}
 			lim.mu.Unlock()
+			lim.updateShared(func(s sharedLimits) {
+				if until.After(s.Cooldowns[p.ID]) {
+					s.Cooldowns[p.ID] = until
+				}
+			})
 			slog.InfoContext(ctx, "background calls paused to preserve subscription quota headroom",
 				"provider", p.ID,
 				"primary_used_pct", snap.primaryUsedPct,

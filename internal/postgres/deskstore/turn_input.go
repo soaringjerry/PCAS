@@ -35,6 +35,7 @@ type inputUnit struct {
 	versions map[string][]int
 
 	ranked        []workspace.Memory
+	question      string
 	readable      map[memory.Ref]bool
 	readableThing string
 }
@@ -42,6 +43,7 @@ type inputUnit struct {
 var _ secretary.InputUnit = (*inputUnit)(nil)
 
 func (u *inputUnit) compose(ctx context.Context, req workspace.DeskTurnRequest, c *secretary.Context, search secretary.Recall) (string, map[string]workspace.Memory, error) {
+	u.question = req.Text
 	var ids []string
 	for _, turn := range c.History {
 		if turn.Text == "" {
@@ -392,6 +394,20 @@ func (u *inputUnit) UseMemories(ctx context.Context, agent workspace.Agent, thin
 }
 
 func (u *inputUnit) ContextAnchor(ctx context.Context, projectID string, agent workspace.Agent, thing *string) (roles.ContextAnchor, error) {
-	access := statestore.EvidenceAccess{Scope: u.scope, Agent: agent, Thing: thing, Skins: u.store.Skins, Reader: u.store}
+	var claimIDs []string
+	for _, m := range u.ranked[:min(8, len(u.ranked))] {
+		if memory.ID(m.ID).Valid() {
+			claimIDs = append(claimIDs, m.ID)
+		}
+	}
+	access := statestore.EvidenceAccess{
+		Scope:          u.scope,
+		Agent:          agent,
+		Thing:          thing,
+		FocusQuery:     u.question,
+		RecalledClaims: claimIDs,
+		Skins:          u.store.Skins,
+		Reader:         u.store,
+	}
 	return access.ReadContextAnchorTx(ctx, u.tx, "secretary", projectID)
 }

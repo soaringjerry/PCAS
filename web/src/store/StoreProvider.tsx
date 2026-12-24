@@ -29,6 +29,7 @@ export function StoreProvider({ children }: { children: ReactNode }) {
   const stateRef = useRef<State | null>(null)
   const etag = useRef<string | undefined>(undefined)
   const polling = useRef(false)
+  const refreshQueued = useRef(false)
   const toastSeq = useRef(0)
   const queue = useRef<Promise<unknown>>(Promise.resolve())
   const pending = useRef(0)
@@ -48,12 +49,18 @@ export function StoreProvider({ children }: { children: ReactNode }) {
     setError(e instanceof Error ? e.message : '网络连接中断，请重试')
   }, [])
   const refresh = useCallback(async () => {
-    if (polling.current) return
+    if (polling.current) {
+      refreshQueued.current = true
+      return
+    }
     polling.current = true
     try {
-      // Only a poll over a state already on screen may be answered with "unchanged".
-      const read = await readWorkspace<State>(stateRef.current ? etag.current : undefined)
-      if (read) accept(read.state, read.etag)
+      do {
+        refreshQueued.current = false
+        // Only a poll over a state already on screen may be answered with "unchanged".
+        const read = await readWorkspace<State>(stateRef.current ? etag.current : undefined)
+        if (read) accept(read.state, read.etag)
+      } while (refreshQueued.current && alive.current)
     } catch (e) { fail(e) }
     finally {
       polling.current = false

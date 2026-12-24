@@ -108,6 +108,16 @@ function ConnectionForm({
     } catch (e) { setError(e instanceof Error ? e.message : '保存失败') }
     finally { setBusy(false) }
   }
+  async function clearConnection() {
+    setBusy(true); setError(''); setNotice('')
+    try {
+      await api(`/v1/models/openai/${role}`, undefined, 'DELETE')
+      setKey('')
+      setNotice(embedding ? '已清除向量接入。' : '已清除内置文本 API 接入。')
+      await onSaved(); await refreshWorkspace()
+    } catch (e) { setError(e instanceof Error ? e.message : '清除失败') }
+    finally { setBusy(false) }
+  }
   async function rebuild() {
     setBusy(true); setError(''); setNotice('')
     try {
@@ -195,9 +205,14 @@ function ConnectionForm({
       {error && <p className="form-error" role="alert">{error}</p>}
       {notice && <p className="callout" role="status">{notice}</p>}
       {!editable && <p className="callout">服务端需配置 PCAS_MODEL_SETTINGS_FILE 后才能在此保存接入信息。</p>}
-      <div className="row">
+      <div className="row" style={{ flexWrap: 'wrap' }}>
         <Button type="submit" variant="primary" size="sm" disabled={!editable || busy}>{busy ? '处理中…' : `保存${label}接入`}</Button>
         {embedding && <Button type="button" size="sm" disabled={!draft.key_configured || busy} onClick={() => void rebuild()}>补建现有资料向量</Button>}
+        {draft.key_configured && (
+          <Button type="button" variant="quiet" size="sm" disabled={!editable || busy} onClick={() => void clearConnection()}>
+            清除{label}接入
+          </Button>
+        )}
       </div>
     </form>
 }

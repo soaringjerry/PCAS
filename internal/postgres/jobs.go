@@ -149,6 +149,15 @@ func (s *Store) Defer(ctx context.Context, job worker.Job, code string, until ti
 			return err
 		}
 	}
+	if noAttempt && code == "interactive_busy" {
+		// Hold sibling queued LLM jobs briefly while the owner's foreground turn
+		// is active so the worker does not churn through every queued job.
+		if _, err := s.Pool.Exec(ctx, `UPDATE memory_jobs SET available_at=$2::timestamptz,updated_at=now()
+			WHERE owner_id=$1 AND state='queued' AND available_at<$2
+			  AND NOT (`+claimIndexStages+` OR stage IN ('source.chunk','source.parse'))`, string(job.OwnerID), until); err != nil {
+			return err
+		}
+	}
 	if noAttempt && (strings.HasSuffix(code, "_hourly_limit") || strings.HasSuffix(code, "_daily_limit")) {
 		// A stage limit applies to every job of the stage. Without this, each
 		// waiting job is taken and deferred in turn at every window: the live

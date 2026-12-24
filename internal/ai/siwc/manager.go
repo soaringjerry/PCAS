@@ -143,6 +143,23 @@ func (m *Manager) DefaultReady() bool {
 	status, err := m.Status(context.Background())
 	return err == nil && status.DefaultReady
 }
+func (m *Manager) ActiveModel() string {
+	status, err := m.Status(context.Background())
+	if err != nil {
+		return ""
+	}
+	for _, a := range status.Accounts {
+		if a.ClientID == status.Active {
+			if m := strings.TrimSpace(a.Model); m != "" {
+				return m
+			}
+			if a.PlanEnabled && !a.Paused {
+				return "gpt-6.1-sol"
+			}
+		}
+	}
+	return ""
+}
 
 // Begin binds the exact loopback callback before returning the authorization URL.
 // It never puts access/refresh tokens in browser responses. Retained ID hints are

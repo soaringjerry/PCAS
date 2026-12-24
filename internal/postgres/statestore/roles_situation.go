@@ -452,7 +452,7 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 				return err
 			}
 		}
-		if err := a.worldlineAndSelfTailTx(ctx, sp, roleKey, projectID, &out); err != nil {
+		if err := a.worldlineAndSelfTailTx(ctx, sp, roleKey, projectID, f, &out); err != nil {
 			return err
 		}
 		if roleKey != "secretary" && roleKey != "deputy" {
@@ -568,7 +568,7 @@ func (a EvidenceAccess) detectiveCuesTx(ctx context.Context, tx pgx.Tx, f GraphS
 	return nil
 }
 
-func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string, out *roles.ContextAnchor) error {
+func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, roleKey, projectID string, f GraphSensitivityFilter, out *roles.ContextAnchor) error {
 	if roleKey != "secretary" && roleKey != "deputy" {
 		return nil
 	}
@@ -576,38 +576,197 @@ func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, r
 	var skinID string
 	var worldlines map[string]string
 	var moodTailEnabled bool
+	hasSettings := true
 	err := tx.QueryRow(ctx, `SELECT active_skin_id, worldline_skins, mood_tail_enabled FROM owner_self_settings WHERE owner_id=$1`, owner).Scan(&skinID, &worldlines, &moodTailEnabled)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	}
-	var pgErr *pgconn.PgError
-	if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	pack := skins.Default()
-	if a.Skins != nil {
-		if found, ok := a.Skins.Get(skinID); ok {
-			pack = found
+		hasSettings = false
+	} else {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "42P01" {
+			return nil
+		}
+		if err != nil {
+			return err
 		}
 	}
 	var projectName string
 	if memory.ID(projectID).Valid() {
 		_ = tx.QueryRow(ctx, `SELECT title FROM work_items WHERE owner_id=$1 AND id=$2::uuid AND kind='project'`, owner, projectID).Scan(&projectName)
 	}
-	w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
-	out.Worldline = &w
-	if moodTailEnabled && roleKey == "secretary" {
-		var bucketSummary string
-		if sErr := tx.QueryRow(ctx, `SELECT bucket_summary FROM self_state_cards WHERE owner_id=$1`, owner).Scan(&bucketSummary); sErr == nil {
-			out.SelfMoodTail = selfmemory.FormatSelfTailBox(selfmemory.StateCard{BucketSummary: bucketSummary})
+	if hasSettings {
+		if worldlines == nil {
+			worldlines = map[string]string{}
+		}
+		pack := skins.Default()
+		if a.Skins != nil {
+			if found, ok := a.Skins.Get(skinID); ok {
+				pack = found
+			}
+		}
+		w := skins.ResolveWorldline(pack, projectID, projectName, worldlines[projectID])
+		out.Worldline = &w
+	}
+
+	// Zero-memory restricted agents never receive self-memory tail notes.
+	if a.Reader != nil && a.Agent.MemoryInitialized && len(a.Agent.MemoryKinds) == 0 {
+		return nil
+	}
+
+	var card selfmemory.StateCard
+	if hasSettings && moodTailEnabled && roleKey == "secretary" {
+		sErr := tx.QueryRow(ctx, `SELECT mood, concerns, active_opinions, recent_spark, bucket_summary, bucket_frozen_at FROM self_state_cards WHERE owner_id=$1`, owner).
+			Scan(&card.Mood, &card.Concerns, &card.ActiveOpinions, &card.RecentSpark, &card.BucketSummary, &card.BucketFrozenAt)
+		if sErr == nil {
+			settings, tzErr := kernel.QueryDocument[workspace.Settings](ctx, tx, "SELECT settings FROM workspace_owners WHERE owner_id=$1", owner)
+			loc := time.UTC
+			if tzErr == nil {
+				loc = settings.Location()
+			}
+			now := time.Now().UTC()
+			if selfmemory.ShouldRefreshBucket(card.BucketFrozenAt, now, loc) {
+				if refreshed := selfmemory.RenderBucketSummary(card); refreshed != "" {
+					card.BucketSummary = refreshed
+				}
+			}
 		} else if !errors.Is(sErr, pgx.ErrNoRows) {
 			return sErr
 		}
 	}
+
+	// 1-hop terminal leaf lookup on shared graph entities discussed in this turn/project.
+	leafNotes, err := a.oneHopSelfEntityNotesTx(ctx, tx, owner, projectID, projectName, f)
+	if err != nil {
+		return err
+	}
+	out.SelfMoodTail = selfmemory.FormatSelfTailWithNotes(card, leafNotes)
 	return nil
+}
+
+func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, owner, projectID, projectName string, f GraphSensitivityFilter) ([]string, error) {
+	if !memory.ID(projectID).Valid() && strings.TrimSpace(a.FocusQuery) == "" && len(a.RecalledClaims) == 0 {
+		return nil, nil
+	}
+	entityIDs := []string{}
+	seenEntity := map[string]bool{}
+	addEntity := func(id string) {
+		if memory.ID(id).Valid() && !seenEntity[id] && !f.EntityBlocked(id) {
+			seenEntity[id] = true
+			entityIDs = append(entityIDs, id)
+		}
+	}
+	if memory.ID(projectID).Valid() {
+		var pid string
+		if tx.QueryRow(ctx, `SELECT r.id::text FROM owner_memory_records r
+			JOIN entity_versions e ON (e.owner_id,e.entity_id,e.version)=(r.owner_id,r.id,r.version)
+			WHERE r.owner_id=$1 AND r.kind='entity' AND r.state='active' AND e.entity_type='project'
+			  AND (e.disambiguation->>'work_item_id'=$2 OR ($3<>'' AND lower(e.name)=lower($3)))
+			  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
+			LIMIT 1`, owner, projectID, projectName).Scan(&pid) == nil {
+			addEntity(pid)
+		}
+	}
+	if len(a.RecalledClaims) > 0 {
+		rows, err := tx.Query(ctx, `SELECT DISTINCT eid::text FROM (
+			SELECT c.subject_id AS eid FROM owner_claim_revisions c WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[])
+			UNION
+			SELECT m.entity_id AS eid FROM claim_mentions m WHERE m.owner_id=$1 AND m.claim_id=ANY($2::uuid[])
+		) u
+		JOIN owner_memory_records r ON (r.owner_id,r.id)=($1,u.eid) AND r.state='active'
+		JOIN entity_versions e ON (e.owner_id,e.entity_id,e.version)=(r.owner_id,r.id,r.version) AND e.entity_type<>'self'
+		LIMIT 12`, owner, a.RecalledClaims)
+		if err == nil {
+			for rows.Next() {
+				var eid string
+				if rows.Scan(&eid) == nil {
+					addEntity(eid)
+				}
+			}
+			rows.Close()
+		}
+	}
+	if q := strings.TrimSpace(a.FocusQuery); q != "" && len(entityIDs) < 12 {
+		rows, err := tx.Query(ctx, `SELECT r.id::text, e.name, coalesce(ARRAY(
+			SELECT al.alias FROM aliases al WHERE (al.owner_id,al.entity_id,al.entity_version)=(r.owner_id,r.id,r.version)
+		), ARRAY[]::text[])
+		FROM owner_memory_records r
+		JOIN entity_versions e ON (e.owner_id,e.entity_id,e.version)=(r.owner_id,r.id,r.version)
+		WHERE r.owner_id=$1 AND r.kind='entity' AND r.state='active' AND e.entity_type<>'self'
+		  AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)
+		  AND EXISTS(SELECT 1 FROM claim_mentions cm JOIN self_memory_records sr ON (sr.owner_id,sr.id,sr.version)=(cm.owner_id,cm.claim_id,cm.claim_version) WHERE cm.owner_id=$1 AND cm.entity_id=r.id AND sr.state='active')
+		ORDER BY r.updated_at DESC LIMIT 80`, owner)
+		if err == nil {
+			for rows.Next() {
+				var eid, name string
+				var aliases []string
+				if rows.Scan(&eid, &name, &aliases) != nil {
+					continue
+				}
+				hit := selfmemory.MatchEntityTerm(q, name)
+				if !hit {
+					for _, al := range aliases {
+						if selfmemory.MatchEntityTerm(q, al) {
+							hit = true
+							break
+						}
+					}
+				}
+				if hit {
+					addEntity(eid)
+					if len(entityIDs) >= 12 {
+						break
+					}
+				}
+			}
+			rows.Close()
+		}
+	}
+	if len(entityIDs) == 0 && !memory.ID(projectID).Valid() {
+		return nil, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT c.scope->>'self_kind', left(c.value #>> '{}', 220), left(coalesce(c.scope->>'lesson',''), 140),
+		coalesce((
+			SELECT string_agg(DISTINCT ev.name, ' / ' ORDER BY ev.name)
+			FROM claim_mentions m
+			JOIN owner_memory_records er ON (er.owner_id,er.id)=(m.owner_id,m.entity_id) AND er.state='active'
+			JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
+			WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version)
+			  AND (cardinality($2::uuid[])=0 OR m.entity_id=ANY($2::uuid[]))
+		), '')
+	FROM self_memory_records r
+	JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
+	JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
+	JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+	WHERE r.owner_id=$1 AND r.state='active' AND rv.state='active' AND cl.retired=''
+	  AND (
+	    (cardinality($2::uuid[])>0 AND EXISTS(
+	      SELECT 1 FROM claim_mentions m
+	      WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version) AND m.entity_id=ANY($2::uuid[])
+	    ))
+	    OR ($3<>'' AND c.scope->>'worldline_project_id'=$3)
+	  )
+	ORDER BY r.created_at DESC, r.id DESC LIMIT 3`, owner, entityIDs, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var notes []string
+	for rows.Next() {
+		var kind, body, lesson, names string
+		if err := rows.Scan(&kind, &body, &lesson, &names); err != nil {
+			continue
+		}
+		line := strings.TrimSpace(body)
+		if lesson != "" && !strings.Contains(line, lesson) {
+			line += " (" + strings.TrimSpace(lesson) + ")"
+		}
+		if names != "" {
+			line = "[" + names + "] " + line
+		} else if kind != "" {
+			line = "[" + kind + "] " + line
+		}
+		notes = append(notes, line)
+	}
+	return notes, rows.Err()
 }
 
 // ReadContextAnchorRaw fetches owner situational pins, latest geofence place, and

@@ -330,6 +330,10 @@ func (s *Workspace) Export(ctx context.Context, scope memory.Scope, training, co
             SELECT e.target_id FROM evidence e JOIN sources s
               ON (s.owner_id,s.id)=(e.owner_id,e.source_id)
             WHERE e.owner_id=$1 AND s.connector='x'
+            UNION
+            SELECT id FROM self_memory_records WHERE owner_id=$1
+            UNION
+            SELECT id FROM owner_memory_records WHERE owner_id=$1 AND memory_origin<>'owner'
         )
         SELECT t.document || jsonb_build_object('stale',t.stale,'state',t.state)
         FROM training_samples t

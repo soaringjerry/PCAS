@@ -163,6 +163,9 @@ func (s *State) ApplyWeaveJobResult(ctx context.Context, job worker.Job, cluster
 		if _, _, err := applyWeaveTx(ctx, tx, string(job.OwnerID), cluster, rels, curations, ruleVersion); err != nil {
 			return err
 		}
+		if err := kernel.DiscardPaidResult(ctx, tx, job); err != nil {
+			return err
+		}
 		return kernel.Acknowledge(ctx, tx, job)
 	})
 }
@@ -172,12 +175,19 @@ func (s *State) FinishEmptyWeaveJob(ctx context.Context, job worker.Job) error {
 		if err := kernel.LockJob(ctx, tx, job); err != nil {
 			return err
 		}
-		// Advance watermarks for already-checked entities whose claim updated_at bumped without changing
-		// their content hash so EnqueueGraphWeaveTx does not re-queue empty no-op jobs every 3 minutes.
+		// Advance watermarks for both tracked and newly filtered active entities so
+		// EnqueueGraphWeaveTx does not re-queue empty no-op jobs on every tick.
 		if _, err := tx.Exec(ctx, `
-UPDATE graph_weaver_state
-SET woven_at = now(), rule_version = GREATEST(rule_version, $2)
-WHERE owner_id = $1`, string(job.OwnerID), graphintel.WeaveRuleVersion); err != nil {
+INSERT INTO graph_weaver_state(owner_id, entity_id, rule_version, woven_at)
+SELECT er.owner_id, er.id, $2, now()
+FROM owner_memory_records er
+WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
+ON CONFLICT (owner_id, entity_id) DO UPDATE
+SET woven_at = now(), rule_version = GREATEST(graph_weaver_state.rule_version, EXCLUDED.rule_version)`,
+			string(job.OwnerID), graphintel.WeaveRuleVersion); err != nil {
+			return err
+		}
+		if err := kernel.DiscardPaidResult(ctx, tx, job); err != nil {
 			return err
 		}
 		return kernel.Acknowledge(ctx, tx, job)

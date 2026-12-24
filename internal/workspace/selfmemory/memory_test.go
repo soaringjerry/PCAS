@@ -30,7 +30,7 @@ func TestSelfMemoryValidation(t *testing.T) {
 		}
 	}
 	cfg := DefaultSettings()
-	if !cfg.Valid() || !cfg.DreamEnabled || cfg.MoodTailEnabled || cfg.CuriosityEnabled || cfg.CuriosityDailyBudget != 0.05 {
+	if !cfg.Valid() || !cfg.DreamEnabled || cfg.MoodTailEnabled || !cfg.CuriosityEnabled || cfg.CuriosityDailyBudget != 0.05 {
 		t.Fatal(cfg)
 	}
 	cfg.CuriosityDailyBudget = 2.1

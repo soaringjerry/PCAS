@@ -94,7 +94,7 @@ func normalizeRoutingRole(raw string) string {
 		return "secretary"
 	case "deputy":
 		return "deputy"
-	case "background", "ontology", "handover", "datereview", "graph_weave", "graph_detective", "persona", "archivist", "scout", "butler", "auditor", "selfcheck", "dream_review", "curiosity":
+	case "background", "ontology", "handover", "project_handover", "effort", "entity_compare", "entity_candidates", "datereview", "graph_weave", "graph_detective", "persona", "archivist", "scout", "butler", "auditor", "selfcheck", "dream_review", "curiosity":
 		return "background"
 	case "private":
 		return "private"
@@ -310,10 +310,22 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 
 	// 5. Prompt-cache stickiness: reuse this role's recent provider when it is still
 	// healthy in the capability-filtered pool and matches any configured preferredTier.
+	// Never allow a warm foreground reader/specialist cache to anchor background jobs
+	// onto an expensive pay-per-token balanced/reasoning model when a local, free,
+	// subscription, or fast candidate is available.
 	if stickyID := strings.TrimSpace(req.StickyProviderID); stickyID != "" && stickyID != "auto" {
 		if p, ok := findByID(pool, stickyID); ok {
 			stickyTier := inferProviderTier(p)
-			if preferredTier == "" || stickyTier == preferredTier {
+			allowSticky := preferredTier == "" || stickyTier == preferredTier
+			if allowSticky && role == "background" && preferredTier == "" && providerCostScore(p) > 0.01 && stickyTier != "fast" {
+				for _, cand := range pool {
+					if providerCostScore(cand) <= 0.01 || inferProviderTier(cand) == "fast" {
+						allowSticky = false
+						break
+					}
+				}
+			}
+			if allowSticky {
 				reason := fmt.Sprintf("同角色缓存粘性：沿用上次命中的 %s 档模型，保持 Prompt 缓存热命中", stickyTier)
 				if preferredTier != "" {
 					reason = fmt.Sprintf("按角色岗位档位（%s）并保持缓存粘性，持续复用 Prompt 缓存前缀", preferredTier)

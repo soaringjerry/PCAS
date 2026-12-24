@@ -53,8 +53,30 @@ func (s *Self) queueDream(ctx context.Context, scope memory.Scope, now time.Time
 			return err
 		}
 		date, due, _ := dream.ScheduleDecision(now, loc.String(), cfg.DreamHour, last, string(owner))
-		if date == last || !manual && !due {
+		if date == last {
+			if !manual {
+				return nil
+			}
+			var retryable bool
+			if err = tx.QueryRow(ctx, `SELECT EXISTS(
+				SELECT 1 FROM dream_reviews d
+				WHERE d.owner_id=$1 AND d.review_date=$2
+				  AND (
+				    d.status IN ('skipped','failed')
+				    OR (d.status='running' AND NOT EXISTS(
+				      SELECT 1 FROM memory_jobs j
+				      WHERE j.owner_id=d.owner_id AND j.stage=$3 AND j.state IN ('queued','leased')
+				    ))
+				  )
+			)`, owner, date, dream.Stage+":"+date).Scan(&retryable); err != nil || !retryable {
+				return err
+			}
+		} else if !manual && !due {
 			return nil
+		}
+		var alreadyQueued bool
+		if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM memory_jobs WHERE owner_id=$1 AND stage=$2 AND state IN ('queued','leased'))", owner, dream.Stage+":"+date).Scan(&alreadyQueued); err != nil || alreadyQueued {
+			return err
 		}
 		n, err = queueTx(ctx, tx, owner, memory.NewID(), dream.Stage, date)
 		return err
@@ -62,9 +84,41 @@ func (s *Self) queueDream(ctx context.Context, scope memory.Scope, now time.Time
 	return n, err
 }
 
-const dreamTurns = `SELECT json_build_object('question',left(question,1200),'answer',left(answer,1500))
- FROM desk_turns WHERE owner_id=$1 AND created_at >= $2 AND created_at < $3
- ORDER BY created_at DESC,id DESC LIMIT 60`
+const dreamTurns = `SELECT json_build_object('question',left(t.question,1200),'answer',left(t.answer,1500))
+ FROM desk_turns t WHERE t.owner_id=$1 AND t.created_at >= $2 AND t.created_at < $3
+ AND (btrim(t.question)<>'' OR btrim(t.answer)<>'')
+ AND NOT EXISTS(SELECT 1 FROM desk_smoke_requests sr WHERE sr.owner_id=t.owner_id AND sr.request_id=t.id)
+ ORDER BY t.created_at DESC,t.id DESC LIMIT 60`
+
+const dreamXSignals = `SELECT json_build_object(
+ 'stream',coalesce(c.branch,'x'),
+ 'author',coalesce(c.role,''),
+ 'title',left(coalesce(v.title,''),160),
+ 'text',left(v.body,520)
+)
+ FROM owner_sources s
+ JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(s.owner_id,s.id,s.version)
+ JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(s.owner_id,s.id,s.version)
+ LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(s.owner_id,s.id,s.version)
+ WHERE s.owner_id=$1 AND s.connector='x' AND s.state='active' AND rv.state='active'
+   AND rv.recorded_at >= $2 AND rv.recorded_at < $3
+ ORDER BY coalesce(rv.expressed_at, rv.recorded_at) DESC, s.id DESC LIMIT 12`
+
+const dreamMailHighlights = `SELECT json_build_object(
+ 'from',left(coalesce(c.role,''),160),
+ 'subject',left(coalesce(v.title,''),200),
+ 'snippet',left(v.body,520)
+)
+ FROM owner_sources s
+ JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(s.owner_id,s.id,s.version)
+ JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(s.owner_id,s.id,s.version)
+ LEFT JOIN source_contexts c ON (c.owner_id,c.source_id,c.source_version)=(s.owner_id,s.id,s.version)
+ WHERE s.owner_id=$1 AND s.connector IN ('gmail','google_gmail','email') AND s.state='active' AND rv.state='active'
+   AND rv.recorded_at >= $2 AND rv.recorded_at < $3
+   AND lower(coalesce(c.role,'')) NOT LIKE '%no-reply%'
+   AND lower(coalesce(c.role,'')) NOT LIKE '%noreply%'
+   AND lower(coalesce(c.role,'')) NOT LIKE '%newsletter%'
+ ORDER BY coalesce(rv.expressed_at, rv.recorded_at) DESC, s.id DESC LIMIT 10`
 
 const dreamEdits = `WITH pairs AS (
  SELECT u.created_at, a.snapshot::text draft,u.snapshot::text revision
@@ -102,8 +156,8 @@ func (s *Self) DreamInput(ctx context.Context, j worker.Job) (dream.Input, error
 		owner := j.OwnerID
 		var end time.Time
 		err := tx.QueryRow(ctx, `INSERT INTO dream_reviews(owner_id,review_date,status,started_at)
- VALUES($1,$2,'running',$3) ON CONFLICT(owner_id,review_date) DO UPDATE SET status='running'
- WHERE dream_reviews.status='running' RETURNING started_at`, owner, in.Date, s.BusinessNow()).Scan(&end)
+ VALUES($1,$2,'running',$3) ON CONFLICT(owner_id,review_date) DO UPDATE SET status='running',started_at=EXCLUDED.started_at,error_code=''
+ WHERE dream_reviews.status IN ('running','skipped','failed') RETURNING started_at`, owner, in.Date, s.BusinessNow()).Scan(&end)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -124,7 +178,15 @@ func (s *Self) DreamInput(ctx context.Context, j worker.Job) (dream.Input, error
 			return err
 		}
 		in.Edits, err = kernel.QueryDocuments[dream.Edit](ctx, tx, dreamEdits, owner, start, end)
-		if err != nil || len(in.Turns)+len(in.Edits) == 0 {
+		if err != nil {
+			return err
+		}
+		in.XSignals, err = kernel.QueryDocuments[dream.XSignal](ctx, tx, dreamXSignals, owner, start, end)
+		if err != nil {
+			return err
+		}
+		in.MailHighlights, err = kernel.QueryDocuments[dream.MailSignal](ctx, tx, dreamMailHighlights, owner, start, end)
+		if err != nil || len(in.Turns)+len(in.Edits)+len(in.XSignals)+len(in.MailHighlights) == 0 {
 			return err
 		}
 		in.Card, err = readCard(ctx, tx, owner)
@@ -201,9 +263,27 @@ func (s *Self) ListDreamStatus(ctx context.Context, scope memory.Scope) (dream.S
 	if err := kernel.RequireOwner(scope); err != nil {
 		return out, err
 	}
-	err := s.Pool.QueryRow(ctx, `SELECT d.review_date::text,d.status,d.error_code,coalesce(v.body,''),
- coalesce(jsonb_array_length(d.self_claim_ids),0),d.contradiction_count FROM dream_reviews d
+	err := s.Pool.QueryRow(ctx, `SELECT d.review_date::text,
+ CASE
+   WHEN d.status='running' AND j.state IN ('failed','blocked') THEN j.state
+   WHEN d.status='running' AND j.state IS NULL THEN 'failed'
+   ELSE d.status
+ END,
+ CASE
+   WHEN d.status='running' AND d.error_code='' AND j.state IN ('failed','blocked') THEN coalesce(nullif(j.error_code,''), j.state)
+   WHEN d.status='running' AND d.error_code='' AND j.state IS NULL THEN 'job_missing'
+   ELSE d.error_code
+ END,
+ coalesce(v.body,''),
+ coalesce(jsonb_array_length(d.self_claim_ids),0),d.contradiction_count
+ FROM dream_reviews d
  LEFT JOIN derived_views v ON (v.owner_id,v.id,v.version)=(d.owner_id,d.owner_summary_ref,1)
+ LEFT JOIN LATERAL (
+   SELECT state, error_code FROM memory_jobs j
+   WHERE j.owner_id=d.owner_id AND j.stage=('dream.review:' || d.review_date::text)
+   ORDER BY CASE WHEN j.state IN ('queued','leased') THEN 0 ELSE 1 END, j.updated_at DESC
+   LIMIT 1
+ ) j ON TRUE
  WHERE d.owner_id=$1 ORDER BY d.review_date DESC LIMIT 1`, scope.OwnerID).Scan(&out.ReviewDate, &out.Status, &out.ErrorCode, &out.DailySummary, &out.DiaryCount, &out.ContradictionCount)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return out, err

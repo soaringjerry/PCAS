@@ -41,6 +41,10 @@ func (c Caller) Call(ctx, persist context.Context, scope memory.Scope, agent, st
 	request.ContextBuilderVersion = "memory-use-v1"
 	record, _ := json.Marshal(map[string]string{"rawPrompt": prompt})
 	request.Prompt, request.ModelInput = record, prompt
+	request.Tools, request.FrozenWebSearchTool, request.Execute, request.Search = nil, false, nil, false
+	if tools, web := modelcall.PassiveTools(ctx); len(tools) > 0 || web {
+		request.Tools, request.FrozenWebSearchTool = tools, web
+	}
 	if prefix := modelcall.CachePrefix(ctx); prefix > 0 && prefix < len(prompt) {
 		request.CachePrefixBytes = prefix
 	}

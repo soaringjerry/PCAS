@@ -249,6 +249,17 @@ func routingPolicyFromSettings(settings connectionFile) RoutingPolicy {
 
 func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 	out := append([]Provider(nil), r.Config.Providers...)
+	if r.ChatGPT != nil {
+		for i := range out {
+			if out[i].Protocol == "siwc" {
+				if m := strings.TrimSpace(r.ChatGPT.ActiveModel()); m != "" {
+					out[i].Model = m
+				} else if strings.TrimSpace(out[i].Model) == "" {
+					out[i].Model = "gpt-6.1-sol"
+				}
+			}
+		}
+	}
 	for _, entry := range []struct {
 		role       string
 		connection *Connection

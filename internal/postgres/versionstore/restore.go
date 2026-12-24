@@ -7,6 +7,8 @@ import (
 	"fmt"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/interpretation/comparison"
+	"github.com/soaringjerry/PCAS/internal/interpretation/organize"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/postgres/claimstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
@@ -71,9 +73,59 @@ func applyTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, entry v.Version
 			}
 			edited.ID, edited.Kind, edited.CreatedAt = live.ID, kind, live.CreatedAt
 			edited.History, edited.Sources, edited.Evolution = live.History, live.Sources, live.Evolution
-			if live.Kind == "task" && edited.Kind == "idea" {
-				if err = itemstore.RemoveItemDependency(ctx, tx, scope.OwnerID, live.ID); err != nil {
+			if edited.ProjectID != "" {
+				var projExists bool
+				if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM work_items WHERE owner_id=$1 AND id=$2 AND kind='project')", owner, edited.ProjectID).Scan(&projExists); err != nil {
 					return out, err
+				}
+				if !projExists {
+					edited.ProjectID = ""
+				}
+			}
+			if len(edited.DependsOn) > 0 {
+				validDeps := make([]string, 0, len(edited.DependsOn))
+				for _, depID := range edited.DependsOn {
+					var depOK bool
+					if err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM work_items WHERE owner_id=$1 AND id=$2 AND kind='task')", owner, depID).Scan(&depOK); err != nil {
+						return out, err
+					}
+					if depOK && depID != live.ID {
+						validDeps = append(validDeps, depID)
+					}
+				}
+				edited.DependsOn = validDeps
+			}
+			if live.Kind == "task" && edited.Kind == "idea" {
+				depRows, err := kernel.QueryDocuments[workspace.Item](ctx, tx, "SELECT document FROM work_items WHERE owner_id=$1 AND kind='task' AND document->'dependsOn' ? $2 FOR UPDATE", owner, live.ID)
+				if err != nil {
+					return out, err
+				}
+				if len(depRows) > 0 {
+					if err = kernel.SetVersionMetaTx(ctx, tx, "user", v.DependentDemotedSummary, "", "", ""); err != nil {
+						return out, err
+					}
+					stamp := kernel.Stamp()
+					for _, dep := range depRows {
+						nextDeps := make([]string, 0, len(dep.DependsOn))
+						for _, d := range dep.DependsOn {
+							if d != live.ID {
+								nextDeps = append(nextDeps, d)
+							}
+						}
+						dep.DependsOn = nextDeps
+						dep.Version++
+						dep.UpdatedAt = stamp
+						dep.History = append(dep.History, workspace.Revision{At: stamp, By: "user", Summary: v.DependentDemotedSummary})
+						if err = itemstore.SaveItem(ctx, tx, scope, dep); err != nil {
+							return out, err
+						}
+					}
+					if err = kernel.SetVersionMetaTx(ctx, tx, "user", reason, "", "", ""); err != nil {
+						return out, err
+					}
+					if _, err = tx.Exec(ctx, "SELECT set_config('pcas.force_object_version',$1,true)", id); err != nil {
+						return out, err
+					}
 				}
 			}
 		}
@@ -125,9 +177,20 @@ func restoreRecord(ctx context.Context, tx pgx.Tx, scope memory.Scope, e v.Versi
 		if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended($1,0))", owner+":entities"); err != nil {
 			return err
 		}
+		var merged bool
+		if err := tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM entity_merges WHERE owner_id=$1 AND merged_id=$2 AND undone_at IS NULL)", owner, id).Scan(&merged); err != nil {
+			return err
+		}
+		if merged {
+			return memory.ErrConflict
+		}
 	}
 	var next int
-	if err := tx.QueryRow(ctx, `SELECT version+1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next); err != nil {
+	err := tx.QueryRow(ctx, `SELECT version+1 FROM owner_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next)
+	if errors.Is(err, pgx.ErrNoRows) && e.ObjectKind == v.Claim {
+		err = tx.QueryRow(ctx, `SELECT version+1 FROM self_memory_records WHERE owner_id=$1 AND id=$2 AND kind=$3 AND state='active' FOR UPDATE`, owner, id, e.ObjectKind).Scan(&next)
+	}
+	if err != nil {
 		return err
 	}
 	args := []any{owner, id, next, target.RecordVersion}
@@ -180,6 +243,20 @@ func restoreRecord(ctx context.Context, tx pgx.Tx, scope memory.Scope, e v.Versi
 		}
 		if err := claimstore.MarkCorrectedTx(ctx, tx, owner, id); err != nil {
 			return err
+		}
+		var restoredRetired string
+		_ = tx.QueryRow(ctx, "SELECT coalesce($1::jsonb->>'retired','')", e.Snapshot).Scan(&restoredRetired)
+		if restoredRetired == "" {
+			markerID := string(memory.NewID())
+			for _, stage := range []string{
+				fmt.Sprintf("%s:%d:restored:%s", comparison.Stage, comparison.RuleVersion, markerID),
+				fmt.Sprintf("%s:%d:restored:%s", organize.Stage, organize.RuleVersion, markerID),
+			} {
+				if _, err := tx.Exec(ctx, `INSERT INTO background_markers(owner_id,record_id,record_version,stage)
+					VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, owner, id, next, stage); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	if _, err := tx.Exec(ctx, `INSERT INTO evidence(owner_id,id,source_id,source_version,target_id,target_version,locator,acquisition,stance)

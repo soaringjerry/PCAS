@@ -74,6 +74,9 @@ func Parse(text string, trusts []string) (string, bool) {
 			return "", false
 		}
 		body := strings.TrimSpace(section.Body)
+		if utf8.RuneCountInString(body) >= 2800 {
+			return "", false
+		}
 		grounded := len(section.Refs) > 0
 		for _, n := range section.Refs {
 			if n < 1 || n > len(trusts) || trusts[n-1] == "inferred" {

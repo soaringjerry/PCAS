@@ -115,3 +115,20 @@ func TestEmbeddingJobKeepsNonblankInputsPairedWithTheirReferences(t *testing.T) 
 		t.Fatalf("inputs %q, refs %v, vectors %v", provider.inputs, store.savedRefs, store.vectors)
 	}
 }
+
+func TestEmbeddingJobDefersOnRateLimitInsteadOfBlockingPaidJob(t *testing.T) {
+	job := worker.Job{ID: memory.NewID(), OwnerID: memory.NewID(), Stage: "memory.embed"}
+	ref := memory.Ref{ID: memory.NewID(), Version: 1}
+	store := &fakeIndex{refs: []memory.Ref{ref}, texts: []string{"paid text"}}
+	provider := fakeDirectProviders{available: true, err: &ai.ProviderError{HTTPStatus: 429}}
+	index := Indexer{
+		Store:     store,
+		Providers: embeddingProviderRegistry{provider: ai.Provider{ID: "e", Model: "m", Embedding: true, InputPerMillion: 1}},
+		Calls:     (&modelcall.Gateway{}).WithDirectCalls(provider, fakeDirectJournal{}),
+	}
+	err := index.Process(t.Context(), job)
+	var jobErr *worker.JobError
+	if !errors.As(err, &jobErr) || jobErr.Code != modelcall.ErrRateLimited.Error() || !jobErr.NoAttempt || jobErr.Until.IsZero() {
+		t.Fatalf("expected deferred JobError with NoAttempt and Until on 429, got %+v (err=%v)", jobErr, err)
+	}
+}

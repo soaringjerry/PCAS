@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 )
@@ -26,12 +27,17 @@ func anthropicToolDefs(defs []ToolDef) []any {
 
 func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
+	isOR := isOpenRouterURL(p.BaseURL)
 	sysField, userField, _ := p.cacheContents(system, prompt, rt.defs, cache, nil)
 	var breakpoint toolCacheBreakpoint
 	messages := []any{
 		map[string]any{"role": "user", "content": userField},
 	}
 	var total Result
+	orCostRounds := 0
+	defer func() {
+		outcome.applyOpenRouterRoundCost(isOR, orCostRounds)
+	}()
 	tools := anthropicToolDefs(rt.defs)
 
 	synthesisRetry := false
@@ -59,7 +65,12 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 		}
 		cached := max(0, resp.Usage.CacheReadInput)
 		cacheWrite := max(0, resp.Usage.CacheCreationInput)
-		total.recordRound(p, round, Result{InputTokens: max(0, resp.Usage.Input) + cached + cacheWrite, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, OutputTokens: max(0, resp.Usage.Output)}, body, breakpoint.previous != nil)
+		usage := Result{InputTokens: max(0, resp.Usage.Input) + cached + cacheWrite, CachedInputTokens: cached, CacheWriteTokens: cacheWrite, OutputTokens: max(0, resp.Usage.Output)}
+		if isOR && resp.Usage.Cost > 0 && !math.IsNaN(resp.Usage.Cost) && !math.IsInf(resp.Usage.Cost, 0) {
+			usage.Cost = resp.Usage.Cost
+			orCostRounds++
+		}
+		total.recordRound(p, round, usage, body, breakpoint.previous != nil)
 
 		var textParts []string
 		var assistantBlocks []any

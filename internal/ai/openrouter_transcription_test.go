@@ -540,7 +540,7 @@ func TestOpenRouterMasterKeyRotationUpdatesChildrenAndASRSilenceAndZDRDiagnostic
 	statusCode = 400
 	respBody = `{"error":{"message":"HTTP 400: ASR_RESPONSE_HAVE_NO_WORDS","code":400}}`
 	p, _ := r.Get(r.TranscriptionID())
-	if _, _, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true); err != nil {
+	if _, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true); err != nil {
 		t.Fatalf("expected OK probe on ASR_RESPONSE_HAVE_NO_WORDS, got %v", err)
 	}
 	if lastAuth != "Bearer sk-or-v1-new-workspace-key" {
@@ -554,7 +554,7 @@ func TestOpenRouterMasterKeyRotationUpdatesChildrenAndASRSilenceAndZDRDiagnostic
 	// OpenRouter ZDR/Guardrail 404 surfaces actionable Chinese guidance without leaking secrets.
 	statusCode = 404
 	respBody = `{"error":{"message":"ZDR violation (guardrail): 1 endpoint excluded; sk-or-v1-new-workspace-key","code":404}}`
-	_, _, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true)
+	_, err := r.TranscribeProviderUsage(t.Context(), p, bytes.NewReader(SyntheticProbeWAV()), "probe.wav", true)
 	if message := FormatProviderTestError(err); err == nil || !strings.Contains(message, "ZDR") || strings.Contains(message, "sk-or-v1") {
 		t.Fatalf("expected safe ZDR diagnostic, got %v", err)
 	}

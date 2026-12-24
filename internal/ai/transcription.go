@@ -583,7 +583,7 @@ func normalizeTranscriptionHint(raw string) string {
 	return joined
 }
 
-func (r *Registry) submitTranscription(ctx context.Context, p Provider, data []byte, name, format string, allowEmpty bool) (text string, statusCode int, err error) {
+func (r *Registry) submitTranscription(ctx context.Context, p Provider, data []byte, name, format string, allowEmpty bool) (res Result, statusCode int, err error) {
 	hint := transcriptionHintFromContext(ctx)
 	if isOpenRouterURL(p.BaseURL) {
 		return r.submitOpenRouterTranscription(ctx, p, data, format, hint, allowEmpty)
@@ -591,7 +591,7 @@ func (r *Registry) submitTranscription(ctx context.Context, p Provider, data []b
 	return r.submitMultipartTranscription(ctx, p, data, name, format, hint, allowEmpty)
 }
 
-func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider, data []byte, format, hint string, allowEmpty bool) (string, int, error) {
+func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider, data []byte, format, hint string, allowEmpty bool) (Result, int, error) {
 	payload := map[string]any{
 		"model": p.Model,
 		"input_audio": map[string]string{
@@ -607,67 +607,67 @@ func (r *Registry) submitOpenRouterTranscription(ctx context.Context, p Provider
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+"/audio/transcriptions", bytes.NewReader(encoded))
 	if err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if key := r.providerAPIKey(p); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
 	r.applyOpenRouterHeaders(req, p.BaseURL)
-	return r.executeTranscriptionRequest(req, allowEmpty)
+	return r.executeTranscriptionRequest(req, p, allowEmpty)
 }
 
-func (r *Registry) submitMultipartTranscription(ctx context.Context, p Provider, data []byte, name, format, hint string, allowEmpty bool) (string, int, error) {
+func (r *Registry) submitMultipartTranscription(ctx context.Context, p Provider, data []byte, name, format, hint string, allowEmpty bool) (Result, int, error) {
 	var body bytes.Buffer
 	form := multipart.NewWriter(&body)
 	part, err := form.CreateFormFile("file", normalizedAudioFilename(name, format))
 	if err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	if _, err := part.Write(data); err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	if err := form.WriteField("model", p.Model); err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	if lang := strings.TrimSpace(p.Language); lang != "" {
 		if err := form.WriteField("language", lang); err != nil {
-			return "", 0, err
+			return Result{}, 0, err
 		}
 	}
 	if hint != "" {
 		if err := form.WriteField("prompt", hint); err != nil {
-			return "", 0, err
+			return Result{}, 0, err
 		}
 	}
 	if err := form.Close(); err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(p.BaseURL, "/")+"/audio/transcriptions", &body)
 	if err != nil {
-		return "", 0, err
+		return Result{}, 0, err
 	}
 	req.Header.Set("Content-Type", form.FormDataContentType())
 	if key := r.providerAPIKey(p); key != "" {
 		req.Header.Set("Authorization", "Bearer "+key)
 	}
-	return r.executeTranscriptionRequest(req, allowEmpty)
+	return r.executeTranscriptionRequest(req, p, allowEmpty)
 }
 
-func (r *Registry) executeTranscriptionRequest(req *http.Request, allowEmpty bool) (string, int, error) {
+func (r *Registry) executeTranscriptionRequest(req *http.Request, p Provider, allowEmpty bool) (Result, int, error) {
 	response, err := r.httpClient().Do(req)
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return "", 0, context.DeadlineExceeded
+			return Result{}, 0, context.DeadlineExceeded
 		}
 		if errors.Is(err, context.Canceled) {
-			return "", 0, context.Canceled
+			return Result{}, 0, context.Canceled
 		}
-		return "", 0, fmt.Errorf("transcription provider unreachable")
+		return Result{}, 0, &ProviderError{Protocol: p.TranscriptionProtocol(), OutcomeUnknown: true, Cause: err}
 	}
 	defer response.Body.Close()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
@@ -679,32 +679,53 @@ func (r *Registry) executeTranscriptionRequest(req *http.Request, allowEmpty boo
 			// when audio contains only silence or non-speech noise.
 			if response.StatusCode == http.StatusBadRequest && strings.Contains(upper, "ASR_RESPONSE_HAVE_NO_WORDS") {
 				if allowEmpty {
-					return "", response.StatusCode, nil
+					return Result{}, response.StatusCode, nil
 				}
-				return "", response.StatusCode, errEmptyTranscription
+				return Result{}, response.StatusCode, errEmptyTranscription
 			}
 			if (response.StatusCode == http.StatusNotFound || response.StatusCode == http.StatusForbidden) &&
 				(strings.Contains(lower, "zdr") || strings.Contains(lower, "guardrail") || strings.Contains(lower, "data policy")) {
-				return "", response.StatusCode, errOpenRouterGuardrail
+				return Result{}, response.StatusCode, errOpenRouterGuardrail
 			}
 		}
-		return "", response.StatusCode, &ProviderError{HTTPStatus: response.StatusCode}
+		var retryAfter time.Duration
+		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusServiceUnavailable {
+			retryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
+		}
+		return Result{}, response.StatusCode, &ProviderError{Protocol: p.TranscriptionProtocol(), HTTPStatus: response.StatusCode, RetryAfter: retryAfter}
 	}
 	rawBytes, err := io.ReadAll(io.LimitReader(response.Body, 2<<20))
 	if err != nil {
-		return "", response.StatusCode, fmt.Errorf("invalid transcription response")
+		return Result{}, response.StatusCode, &ProviderError{Protocol: p.TranscriptionProtocol(), OutcomeUnknown: true, Cause: err}
 	}
 	var result struct {
-		Text *string `json:"text"`
+		Text  *string `json:"text"`
+		Usage *struct {
+			Seconds          float64 `json:"seconds"`
+			PromptTokens     int     `json:"prompt_tokens"`
+			CompletionTokens int     `json:"completion_tokens"`
+			InputTokens      int     `json:"input_tokens"`
+			OutputTokens     int     `json:"output_tokens"`
+			Cost             float64 `json:"cost"`
+		} `json:"usage"`
 	}
 	if err := json.Unmarshal(rawBytes, &result); err != nil || result.Text == nil {
-		return "", response.StatusCode, fmt.Errorf("invalid transcription response")
+		return Result{}, response.StatusCode, fmt.Errorf("invalid transcription response")
+	}
+	out := Result{Text: *result.Text}
+	if result.Usage != nil {
+		out.InputTokens = max(result.Usage.InputTokens, result.Usage.PromptTokens)
+		out.OutputTokens = max(result.Usage.OutputTokens, result.Usage.CompletionTokens)
+		if isOpenRouterURL(p.BaseURL) && result.Usage.Cost > 0 && !math.IsNaN(result.Usage.Cost) && !math.IsInf(result.Usage.Cost, 0) {
+			out.Cost = result.Usage.Cost
+			out.CostEstimated = false
+		}
 	}
 	trimmed := strings.TrimSpace(*result.Text)
 	if trimmed == "" && !allowEmpty {
-		return "", response.StatusCode, errEmptyTranscription
+		return out, response.StatusCode, errEmptyTranscription
 	}
-	return *result.Text, response.StatusCode, nil
+	return out, response.StatusCode, nil
 }
 
 func parseProviderErrorMessage(raw []byte) string {
@@ -733,43 +754,44 @@ func (r *Registry) TranscribeUsage(ctx context.Context, file io.Reader, name str
 	if !ok {
 		return "", nil, memory.ErrUnavailable
 	}
-	return r.TranscribeProviderUsage(ctx, p, file, name, false)
+	res, err := r.TranscribeProviderUsage(ctx, p, file, name, false)
+	return res.Text, res.DurationMS, err
 }
 
-// TranscribeProviderUsage keeps the selected provider and audio rate together.
+// TranscribeProviderUsage keeps the selected provider, transcript, and any
+// provider-reported billing (such as OpenRouter usage.cost) together.
 // Only the synthetic silence probe accepts a successful empty transcript.
-func (r *Registry) TranscribeProviderUsage(ctx context.Context, p Provider, file io.Reader, name string, probe bool) (text string, durationMS *int64, callErr error) {
+func (r *Registry) TranscribeProviderUsage(ctx context.Context, p Provider, file io.Reader, name string, probe bool) (outcome Result, callErr error) {
 	if !r.providerAvailable(p) || !p.Transcription {
-		return "", nil, memory.ErrUnavailable
+		return Result{}, memory.ErrUnavailable
 	}
-	started := time.Now()
-	defer func() { ms := time.Since(started).Milliseconds(); durationMS = &ms; observeInvocation(ctx, ms) }()
+	defer measureInvocation(ctx, &outcome)()
 
 	data, err := io.ReadAll(io.LimitReader(file, maxAudioBytes+1))
 	if err != nil {
-		return "", durationMS, err
+		return Result{}, err
 	}
 	if len(data) == 0 || len(data) > maxAudioBytes {
-		return "", durationMS, memory.ErrInvalid
+		return Result{}, memory.ErrInvalid
 	}
 
 	format := sniffAudioFormat(name, data)
 	if probe {
-		text, _, err = r.submitTranscription(withoutTranscriptionHint(ctx), p, data, name, format, true)
-		return text, durationMS, err
+		res, _, err := r.submitTranscription(withoutTranscriptionHint(ctx), p, data, name, format, true)
+		return res, err
 	}
 	activeCtx := ctx
-	text, status, err := r.submitTranscription(activeCtx, p, data, name, format, false)
+	res, status, err := r.submitTranscription(activeCtx, p, data, name, format, false)
 	// If an upstream ASR endpoint rejects the optional prompt hint with 400/422,
 	// immediately retry without the hint so compatibility never regresses.
 	if err != nil && !errors.Is(err, errEmptyTranscription) && transcriptionHintFromContext(activeCtx) != "" && (status == http.StatusBadRequest || status == http.StatusUnprocessableEntity) {
 		noHintCtx := withoutTranscriptionHint(activeCtx)
-		if retryText, retryStatus, retryErr := r.submitTranscription(noHintCtx, p, data, name, format, false); retryErr == nil {
-			return retryText, durationMS, nil
+		if retryRes, retryStatus, retryErr := r.submitTranscription(noHintCtx, p, data, name, format, false); retryErr == nil {
+			return retryRes, nil
 		} else {
 			activeCtx = noHintCtx
 			status = retryStatus
-			err = retryErr
+			res, err = retryRes, retryErr
 		}
 	}
 	// Some upstream ASR engines (e.g. Alibaba/DashScope behind OpenRouter) reject
@@ -777,27 +799,20 @@ func (r *Registry) TranscribeProviderUsage(ctx context.Context, p Provider, file
 	// PCM WAV via ffmpeg and retry once when available.
 	if err != nil && !errors.Is(err, errEmptyTranscription) && format != "wav" && (status == http.StatusBadRequest || status == http.StatusUnsupportedMediaType || status == http.StatusUnprocessableEntity) {
 		if wavData, convErr := transcodeAudioToWAV(activeCtx, data, format); convErr == nil {
-			if retryText, retryStatus, retryErr := r.submitTranscription(activeCtx, p, wavData, "audio.wav", "wav", false); retryErr == nil {
-				return retryText, durationMS, nil
+			if retryRes, retryStatus, retryErr := r.submitTranscription(activeCtx, p, wavData, "audio.wav", "wav", false); retryErr == nil {
+				return retryRes, nil
 			} else if !errors.Is(retryErr, errEmptyTranscription) && transcriptionHintFromContext(activeCtx) != "" && (retryStatus == http.StatusBadRequest || retryStatus == http.StatusUnprocessableEntity) {
-				if plainText, _, plainErr := r.submitTranscription(withoutTranscriptionHint(activeCtx), p, wavData, "audio.wav", "wav", false); plainErr == nil {
-					return plainText, durationMS, nil
+				if plainRes, _, plainErr := r.submitTranscription(withoutTranscriptionHint(activeCtx), p, wavData, "audio.wav", "wav", false); plainErr == nil {
+					return plainRes, nil
 				} else {
-					err = plainErr
+					res, err = plainRes, plainErr
 				}
 			} else {
-				err = retryErr
+				res, err = retryRes, retryErr
 			}
 		}
 	}
-	if err != nil {
-		var pe *ProviderError
-		if errors.As(err, &pe) && pe.HTTPStatus > 0 {
-			return "", durationMS, fmt.Errorf("transcription provider HTTP %d", pe.HTTPStatus)
-		}
-		return "", durationMS, err
-	}
-	return text, durationMS, nil
+	return res, err
 }
 
 // SyntheticProbeWAV synthesizes a tiny valid 0.5-second 16kHz mono 16-bit PCM WAV

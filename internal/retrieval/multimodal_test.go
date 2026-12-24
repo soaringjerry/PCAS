@@ -25,7 +25,7 @@ func (f *batchFixture) ActiveEmbedding(context.Context, memory.ID) (string, erro
 }
 func (f *batchFixture) ClaimEmbeddingBatch(context.Context) (*ShadowBatch, error) { return &f.job, nil }
 func (f *batchFixture) SaveEmbeddingBatch(_ context.Context, j ShadowBatch, result ai.EmbeddingBatch, code string) error {
-	f.job.Name, f.job.State = result.Name, result.State
+	f.job.Name, f.job.State, f.job.ErrorCode = result.Name, result.State, code
 	f.vectors = result.Vectors
 	return nil
 }
@@ -79,5 +79,32 @@ func TestShadowWorkerPinsModelAndQueriesOnlyAfterCutover(t *testing.T) {
 	values, model, gap, err := r.Embed(ctx, memory.Scope{OwnerID: owner}, "query")
 	if err != nil || gap != "" || model != store.active || len(values) != 3072 || count != 3 {
 		t.Fatal(err, gap, count)
+	}
+}
+
+type alwaysVaultGuard struct{}
+
+func (alwaysVaultGuard) HasVaultRefs(context.Context, memory.ID, []memory.Ref) (bool, error) {
+	return true, nil
+}
+
+func TestShadowWorkerStopsVaultPollRetryStorm(t *testing.T) {
+	ctx := t.Context()
+	owner := memory.NewID()
+	store := &batchFixture{job: ShadowBatch{
+		ID: memory.NewID(), OwnerID: owner, Model: "shadow:example",
+		Name: "batches/already-submitted", State: "running",
+		Refs: []memory.Ref{{ID: memory.NewID(), Version: 1}},
+	}}
+	reg := &ai.Registry{Config: ai.Configuration{Providers: []ai.Provider{
+		{ID: "shadow", Model: "example", Embedding: true, Protocol: "gemini", BaseURL: "https://example.org/v1beta"},
+	}}}
+	gateway := (&modelcall.Gateway{}).WithPrivacyGuard(alwaysVaultGuard{}).WithDirectCalls(reg, fakeDirectJournal{})
+	service := ShadowService{Store: store, Models: reg, Gateway: gateway}
+	if err := service.ProcessOne(ctx); err != nil {
+		t.Fatalf("expected vault-blocked poll to persist failed state cleanly without error, got %v", err)
+	}
+	if store.job.State != "failed" || store.job.ErrorCode != modelcall.ErrVaultCloudBlocked.Error() {
+		t.Fatalf("expected state=failed errorCode=vault_cloud_blocked, got %+v", store.job)
 	}
 }

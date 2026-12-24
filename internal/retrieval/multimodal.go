@@ -2,6 +2,7 @@ package retrieval
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strings"
 	"time"
@@ -143,7 +144,7 @@ func (s ShadowService) ProcessOne(ctx context.Context) error {
 	if !ok {
 		return s.Store.SaveEmbeddingBatch(ctx, *job, ai.EmbeddingBatch{State: "failed"}, "provider_unavailable")
 	}
-	req := modelcall.DirectRequest{OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID, Function: "embedding", Stage: "memory.embed", Provider: p, Refs: job.Refs}
+	req := modelcall.DirectRequest{OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID, Function: "embedding", Stage: "memory.embed", Provider: p, Refs: job.Refs, Background: true}
 	var result ai.EmbeddingBatch
 	if job.Name == "" {
 		if len(job.Texts) == 0 {
@@ -157,12 +158,32 @@ func (s ShadowService) ProcessOne(ctx context.Context) error {
 	}
 	code := ""
 	if err != nil {
-		if job.Name != "" && result.State == "" {
+		if errors.Is(err, modelcall.ErrVaultCloudBlocked) {
+			result.State = "failed"
+			result.Vectors = nil
+			code = modelcall.ErrVaultCloudBlocked.Error()
+		} else if errors.Is(err, modelcall.ErrRateLimited) || errors.Is(err, ai.ErrInteractiveBusy) {
+			if job.Name != "" {
+				return err
+			}
+			// Pre-submission throttling never sent a batch; return to queued so it runs after cooldown.
+			var rateLimited *modelcall.RateLimitError
+			if errors.As(err, &rateLimited) || errors.Is(err, ai.ErrInteractiveBusy) {
+				result.State = "queued"
+				result.Vectors = nil
+				code = ""
+			} else {
+				result.State = "failed"
+				result.Vectors = nil
+				code = modelcall.ErrRateLimited.Error()
+			}
+		} else if job.Name != "" && result.State == "" {
 			return err
+		} else {
+			result.State = "failed"
+			result.Vectors = nil
+			code = "model_call_failed"
 		}
-		result.State = "failed"
-		result.Vectors = nil
-		code = "model_call_failed"
 	} else if result.State == "failed" {
 		code = "batch_failed"
 	}

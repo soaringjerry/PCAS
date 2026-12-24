@@ -28,7 +28,7 @@ func (a DirectCalls) Begin(ctx context.Context, r modelcall.DirectRequest) (mode
 		promptName, promptHash = r.Instructions.Name(), r.Instructions.Hash()
 	}
 	var err error
-	call.Reservation, err = a.Store.ReserveInvocation(ctx, r.OwnerID, r.Estimate, r.Job, r.Operation == "web_search" || r.Function == "probe", func(ctx context.Context, tx pgx.Tx, reservation string) error {
+	call.Reservation, err = a.Store.ReserveDirectInvocation(ctx, r.OwnerID, r.Estimate, r.Job, r.Stage, r.IsBackground(), r.Operation == "web_search" || r.Function == "probe", func(ctx context.Context, tx pgx.Tx, reservation string) error {
 		if r.Function == "curiosity" {
 			if err := a.Store.CheckCuriosityTx(ctx, tx, r.OwnerID, r.Estimate); err != nil {
 				return err
@@ -60,13 +60,18 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 	} else if callErr != nil {
 		errDetail = modelcall.SanitizeErrorDetail(callErr.Error())
 		outcome, code = "failed", "model_call_failed"
-		if errors.Is(callErr, memory.ErrUnavailable) {
+		if errors.Is(callErr, modelcall.ErrBatchFailed) {
+			code = modelcall.ErrBatchFailed.Error()
+		} else if errors.Is(callErr, memory.ErrUnavailable) {
 			code = "provider_unavailable"
 		}
 		if ai.IsRateLimited(callErr) {
 			code = modelcall.ErrRateLimited.Error()
 		} else if modelcall.OutcomeUnknown(callErr) {
 			outcome, code = "unknown", modelcall.ErrOutcomeUnknown.Error()
+			if usage.Cost == 0 && r.Estimate > 0 {
+				accounting = "held"
+			}
 		}
 	}
 	return pgx.BeginFunc(persist, a.Store.Pool, func(tx pgx.Tx) error {
@@ -97,8 +102,22 @@ func (a DirectCalls) Finish(ctx context.Context, r modelcall.DirectRequest, call
 					return err
 				}
 			}
-			if _, err := tx.Exec(persist, "UPDATE background_usage SET reserved_cost=$3 WHERE owner_id=$1 AND id=$2", string(r.OwnerID), call.Reservation, usage.Cost); err != nil {
+			settledCost := usage.Cost
+			if outcome == "unknown" && settledCost == 0 && r.Estimate > 0 {
+				settledCost = r.Estimate
+			}
+			if _, err := tx.Exec(persist, "UPDATE background_usage SET reserved_cost=$3 WHERE owner_id=$1 AND id=$2", string(r.OwnerID), call.Reservation, settledCost); err != nil {
 				return err
+			}
+			if errors.Is(callErr, modelcall.ErrBatchFailed) && r.RootExecutionID.Valid() && r.RootExecutionID != r.ExecutionID {
+				// Reverse the failed batch submission's estimated billing so a failed
+				// remote Gemini batch does not permanently consume daily budget.
+				if _, err := tx.Exec(persist, `UPDATE background_usage SET reserved_cost=0 WHERE owner_id=$1 AND id IN (SELECT reservation_id FROM model_calls WHERE owner_id=$1 AND execution_id=$2 AND root_execution_id=$2 AND reservation_id IS NOT NULL)`, string(r.OwnerID), string(r.RootExecutionID)); err != nil {
+					return err
+				}
+				if _, err := tx.Exec(persist, `UPDATE model_usage SET cost=0 WHERE owner_id=$1 AND id IN (SELECT usage_id FROM model_calls WHERE owner_id=$1 AND execution_id=$2 AND root_execution_id=$2 AND usage_id IS NOT NULL)`, string(r.OwnerID), string(r.RootExecutionID)); err != nil {
+					return err
+				}
 			}
 		}
 		tag, err := tx.Exec(persist, `UPDATE model_calls SET outcome=$3,error_code=$4,accounting_state=$5,usage_id=$6,reservation_id=$7,

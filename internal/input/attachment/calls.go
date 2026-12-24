@@ -132,7 +132,9 @@ func (a modelCalls) ReadImage(ctx context.Context, component string, image ai.Im
 	// that failed submitted nothing.
 	stage := "budget"
 	var failure *modelcall.Failure
-	if errors.As(err, &failure) {
+	if errors.Is(err, modelcall.ErrVaultCloudBlocked) {
+		stage = "privacy"
+	} else if errors.As(err, &failure) {
 		stage = "model"
 	}
 	return "", &Fallback{Stage: stage, Kind: a.reader.ErrorType(stage, err)}

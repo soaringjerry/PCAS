@@ -254,6 +254,10 @@ JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_i
 WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.state = 'active'
   AND ev.entity_type IN ('area', 'project', 'person', 'place', 'topic', 'organization', 'unknown')
   AND NOT EXISTS (
+    SELECT 1 FROM owner_vault_refs v
+    WHERE v.owner_id = er.owner_id AND v.id = er.id
+  )
+  AND NOT EXISTS (
     SELECT 1 FROM entity_merges m
     WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL
   )`, owner)
@@ -307,6 +311,10 @@ WITH current_claims AS MATERIALIZED (
   JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
     AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+    AND NOT EXISTS (
+      SELECT 1 FROM owner_vault_refs v
+      WHERE v.owner_id = r.owner_id AND v.id = r.id
+    )
 ),
 claim_src AS MATERIALIZED (
   SELECT DISTINCT ON (c.claim_id) c.claim_id,

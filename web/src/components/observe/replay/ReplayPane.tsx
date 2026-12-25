@@ -1,4 +1,5 @@
-import { pathSummary, reviewPath, reviewStart } from './review'
+import { pathSummary, reviewStart } from './review'
+import { summarizePreJevExclusions } from './contextTimeline'
 import type { Lens } from './SignalKey'
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Info, X, Download, FileJson, Maximize2, Minimize2, Minus, Plus, RotateCw, Undo2 } from 'lucide-react'
@@ -343,9 +344,11 @@ export function ReplayPane({
   const self = bundle.nodes.filter((n) => n.lane === 'self')
   const hasContextEvents = (bundle.contextEvents?.length ?? 0) > 0
   const hopNodeIds = new Set<string>()
+  const vectorNodeIds = new Set<string>()
   const dynamicCtxIds = new Set<string>()
   if (!hasContextEvents) {
     for (const e of bundle.edges) {
+      if (e.via === 'vector') vectorNodeIds.add(e.to)
       if (e.via === 'hop' && e.basis === 'recorded') {
         const target = bundle.nodes.find((n) => n.id === e.to)
         if (target && target.memorySource !== 'plan' && target.kind !== 'entity') hopNodeIds.add(e.to)
@@ -359,7 +362,10 @@ export function ReplayPane({
     if (ev.source === 'graph_hop') {
       hopNodeIds.add(m.id)
       dynamicCtxIds.add(m.id)
-    } else if (ev.source === 'vector_seed' || ev.source === 'retrieval' || ev.source === 'jev_open') {
+    } else if (ev.source === 'vector_seed') {
+      vectorNodeIds.add(m.id)
+      dynamicCtxIds.add(m.id)
+    } else if (ev.source === 'retrieval' || ev.source === 'jev_open') {
       dynamicCtxIds.add(m.id)
     }
   }
@@ -373,6 +379,7 @@ export function ReplayPane({
     return n.stage === 'expand'
   })
   const graphNodes = retrievalNodes.filter((n) => hopNodeIds.has(n.id))
+  const vectorRetrievalCount = retrievalNodes.filter((n) => vectorNodeIds.has(n.id)).length
   const lists: Record<NorthStarListKey, typeof bundle.nodes> = {
     retrieval: retrievalNodes,
     graph: graphNodes,
@@ -406,12 +413,13 @@ export function ReplayPane({
   const dynamicSent = sent.filter((n) => n.memorySource !== 'reference' && !(n.reviewPath && staticPaths.has(n.reviewPath)))
   const initial = recall.filter((n) => n.memorySource !== 'tool' && frame.visibleNodes.has(n.id))
   const groups = pathSummary(initial, frame)
-  const unconfirmed = initial.filter(
-    (n) =>
-      !reviewPath(n, frame) &&
-      !delivered(bundle, frame, n) &&
-      !frame.jev.has(bundle.jevDecisions.find((d) => d.refNodeId === n.id)?.nodeId ?? n.id),
-  ).length
+  const jevCheckedIds = new Set<string>()
+  for (const n of initial) {
+    const decisionKey = bundle.jevDecisions.find((d) => d.refNodeId === n.id)?.nodeId ?? n.id
+    if (frame.jev.has(decisionKey)) jevCheckedIds.add(n.id)
+  }
+  const exclusions = summarizePreJevExclusions(initial, frame, jevCheckedIds, (n) => Boolean(delivered(bundle, frame, n)))
+  const unconfirmed = exclusions.unconfirmed
   const select = (id: string, previous?: InspectorPick) => {
     const target = bundle.nodes.find((n) => n.id === id)
     if (!target) return
@@ -560,7 +568,10 @@ export function ReplayPane({
             <>
               {list === 'retrieval' && (
                 <p>
-                  首轮共检索到 {retrievalNodes.length} 条记录，其中图谱关系跳 {graphNodes.length} 条。点任意一条查看原文与打分。
+                  首轮混合检索共召回 {retrievalNodes.length} 条（含向量 {vectorRetrievalCount} 条 · 图谱关系跳{' '}
+                  {graphNodes.length} 条）
+                  {exclusions.trimmed > 0 ? `；其中 ${exclusions.trimmed} 条在送审前因预算或重复被裁剪` : ''}
+                  。点任意一条查看原文与打分。
                 </p>
               )}
               {list === 'graph' && (
@@ -601,6 +612,7 @@ export function ReplayPane({
                 <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 32 条。送入主脑按首轮提示词核对。</p>
               )}
               {list === 'jev' && !!groups.other.length && <p className="rp-provenance">{groups.text}</p>}
+              {list === 'jev' && exclusions.summaryText && <p className="rp-provenance">{exclusions.summaryText}</p>}
               {list === 'jev' && frame.stage === 'rounds' && unconfirmed > 0 && (
                 <p>另有 {unconfirmed} 条没有筛选结论，也没有证据确认送入主脑。</p>
               )}
@@ -623,7 +635,7 @@ export function ReplayPane({
                         : ''
                     : n.kind === 'tool'
                       ? toolContext(n, bundle).caption
-                      : verdictText(decisionVerdict(n))
+                      : verdictText(decisionVerdict(n)) || exclusions.reasonByNode.get(n.id) || ''
                 return (
                   <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
                     <span>

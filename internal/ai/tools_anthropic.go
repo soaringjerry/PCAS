@@ -51,8 +51,13 @@ func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, s
 			"messages":   messages,
 			"max_tokens": p.MaxOutput,
 		}
-		if offerTools {
+		if len(tools) > 0 {
+			// Keep the tool catalog attached on non-tool finalization turns to
+			// preserve the token-0 prompt-cache prefix; forbid tool use explicitly.
 			body["tools"] = tools
+			if !offerTools {
+				body["tool_choice"] = map[string]string{"type": "none"}
+			}
 		}
 		var resp anthropicStreamResp
 		if err := r.callAnthropic(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {

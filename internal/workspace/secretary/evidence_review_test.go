@@ -23,13 +23,15 @@ import (
 
 type reviewUnit struct {
 	InputUnit
-	anchor    roles.ContextAnchor
-	proofRefs []memory.Ref
-	requested []string
-	use       contextbuilder.UseContext
-	memories  []workspace.Memory
-	excerpts  []memory.RecallExcerpt
-	opened    []contextbuilder.Claim
+	anchor          roles.ContextAnchor
+	proofRefs       []memory.Ref
+	requested       []string
+	use             contextbuilder.UseContext
+	memories        []workspace.Memory
+	excerpts        []memory.RecallExcerpt
+	opened          []contextbuilder.Claim
+	sourceSegments  int
+	sourceCharLimit int
 }
 
 func (u *reviewUnit) Owner() memory.ID                                            { return "owner" }
@@ -50,7 +52,9 @@ func (u *reviewUnit) ContextAnchor(context.Context, string, workspace.Agent, *st
 	a.Pin.FocusPin = "现场任务"
 	return a, nil
 }
-func (u *reviewUnit) Sources(context.Context, string, *string, []memory.RecallExcerpt, []string, int, int) ([]memory.RecallExcerpt, error) {
+func (u *reviewUnit) Sources(_ context.Context, _ string, _ *string, _ []memory.RecallExcerpt, _ []string, segments, characters int) ([]memory.RecallExcerpt, error) {
+	u.sourceSegments = segments
+	u.sourceCharLimit = characters
 	return u.excerpts, nil
 }
 func (u *reviewUnit) Evidence(_ context.Context, _ string, _ *string, claims []contextbuilder.Claim, _ bool) ([]contextbuilder.EvidenceGroup, []string, error) {
@@ -340,5 +344,26 @@ func TestReviewDoesNotAuthorizeDroppedOrUnreviewedAliases(t *testing.T) {
 	}
 	if len(c.Dependencies) != 3 || slices.Contains(c.Dependencies, u.excerpts[0].Ref) || slices.Contains(c.Dependencies, claim("", u.memories[0]).Ref) {
 		t.Fatal(c.Dependencies)
+	}
+}
+
+func TestEvidenceReviewUsesExpandedSourceExcerptBudgetForJEV(t *testing.T) {
+	u := reviewFixture()
+	a := asker(&fakeAsk{answer: `{"keep":["M1"],"open":[],"reason":"核对账单"}`})
+	_, _, _ = u.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, a.judgeEvidence)
+	if u.sourceSegments != jevSourceSegments || u.sourceCharLimit != jevSourceCharacters {
+		t.Fatalf("expected JEV source budget (%d, %d), got (%d, %d)", jevSourceSegments, jevSourceCharacters, u.sourceSegments, u.sourceCharLimit)
+	}
+
+	uDirect := reviewFixture()
+	_, _, _ = uDirect.compose(t, workspace.DeskTurnRequest{Text: "核对账单"}, nil)
+	if uDirect.sourceSegments != sourceSegments || uDirect.sourceCharLimit != contextbuilder.JEVRunes {
+		t.Fatalf("expected direct non-JEV source budget (%d, %d), got (%d, %d)", sourceSegments, contextbuilder.JEVRunes, uDirect.sourceSegments, uDirect.sourceCharLimit)
+	}
+
+	uSmoke := reviewFixture()
+	_, _, _ = uSmoke.compose(t, workspace.DeskTurnRequest{Text: "核对账单", SmokeID: "smoke"}, a.judgeEvidence)
+	if uSmoke.sourceSegments != sourceSegments || uSmoke.sourceCharLimit != sourceCharacters {
+		t.Fatalf("expected skipped-review source budget (%d, %d), got (%d, %d)", sourceSegments, sourceCharacters, uSmoke.sourceSegments, uSmoke.sourceCharLimit)
 	}
 }

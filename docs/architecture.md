@@ -270,6 +270,7 @@ The secretary measures section boundaries in bytes after masking identifiers.
 The static boundary precedes conversation history. The history boundary includes each retained turn and its visible receipts.
 Anthropic can cache the system, static context, retained history and latest tool result.
 OpenRouter Gemini uses one static marker. Official OpenAI requests use implicit caching and an owner-scoped routing key.
+Multi-round tool loops keep the tool catalog attached on non-tool finalization and synthesis-retry rounds and set `tool_choice` to `"none"` (or `{"type":"none"}` on Anthropic) so the token-0 prefix stays cacheable while `toolsOffered` still records `false`.
 The call journal stores effective tool hashes, section ranges, cache markers and per-round usage in request metadata version 2.
 A marker records a request. Only provider usage confirms a cache hit.
 

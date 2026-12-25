@@ -52,8 +52,13 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			"store":             false,
 		}
 		p.setPromptCacheKey(body, cache.CacheKey)
-		if offerTools {
+		if len(tools) > 0 {
+			// Keep the tool catalog attached on non-tool finalization turns to
+			// preserve the token-0 prompt-cache prefix; forbid tool use via tool_choice.
 			body["tools"] = tools
+			if !offerTools {
+				body["tool_choice"] = "none"
+			}
 		}
 		var resp responsesStreamResp
 		if err := r.callResponses(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {

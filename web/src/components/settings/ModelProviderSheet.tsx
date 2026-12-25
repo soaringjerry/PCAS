@@ -49,15 +49,20 @@ export function ModelProviderSheet({
 }) {
   const toast = useToast()
   const isEdit = Boolean(editing)
+  const isBuiltInSubEdit = isEdit && (editing?.id === 'chatgpt' || editing?.id === 'chatgpt-direct')
   const existingSet = useMemo(() => new Set(existingIds.map((x) => x.toLowerCase())), [existingIds])
 
   const initialAcc = editing?.account_id
     ? editing.account_id
-    : initialAccountId
-      ? initialAccountId
-      : isEdit
-        ? ''
-        : (accounts.find((a) => a.available)?.id ?? accounts[0]?.id ?? '')
+    : editing?.protocol === 'codex'
+      ? 'codex'
+      : editing?.protocol === 'siwc'
+        ? 'siwc'
+        : initialAccountId
+          ? initialAccountId
+          : isEdit
+            ? ''
+            : (accounts.find((a) => a.available)?.id ?? accounts[0]?.id ?? '')
 
   const [accountId, setAccountId] = useState<string>(initialAcc)
   const selectedAccount = useMemo(
@@ -182,9 +187,11 @@ export function ModelProviderSheet({
 
   const pickDiscovered = (item: DiscoveredModel) => {
     setModel(item.id)
-    const shortName = item.name.replace(/^[^:]+:\s*/, '').slice(0, 56) || item.id
-    const prefix = selectedAccount ? `${selectedAccount.name} · ` : ''
-    setName(`${prefix}${shortName}`.slice(0, 72))
+    if (!isEdit || !name.trim()) {
+      const shortName = item.name.replace(/^[^:]+:\s*/, '').slice(0, 56) || item.id
+      const prefix = selectedAccount ? `${selectedAccount.name} · ` : ''
+      setName(`${prefix}${shortName}`.slice(0, 72))
+    }
     if (item.protocol) setProtocol(item.protocol)
     else if (selectedAccount?.kind === 'gemini' && effectiveModality === 'embedding') setProtocol('gemini')
     if (item.tier === 'local' || item.tier === 'fast' || item.tier === 'balanced' || item.tier === 'reasoning') {
@@ -269,8 +276,12 @@ export function ModelProviderSheet({
       return
     }
 
-    const parsedIn = isFree || isSubscriptionAccount ? 0 : Number(inputPrice)
-    const parsedOut = isFree || isSubscriptionAccount || effectiveModality !== 'chat' ? 0 : Number(outputPrice)
+    const parsedIn = isSubscriptionAccount ? (editing?.input_usd_per_million ?? 0) : isFree ? 0 : Number(inputPrice)
+    const parsedOut = isSubscriptionAccount
+      ? (editing?.output_usd_per_million ?? 0)
+      : isFree || effectiveModality !== 'chat'
+        ? 0
+        : Number(outputPrice)
     const parsedAudio = isFree || effectiveModality !== 'transcription' ? 0 : Number(audioPrice)
     if (Number.isNaN(parsedIn) || parsedIn < 0 || Number.isNaN(parsedOut) || parsedOut < 0 || Number.isNaN(parsedAudio) || parsedAudio < 0) {
       setError('单价不能为负数')
@@ -326,7 +337,7 @@ export function ModelProviderSheet({
         {/* Step 1: Choose Tier-3 Supplier / Subscription */}
         <div className="stack-sm">
           <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-            <strong className="small">1. 选择所属供应商 / 订阅</strong>
+            <strong className="small">1. {isBuiltInSubEdit ? '所属订阅通道' : '选择所属供应商 / 订阅'}</strong>
             {onOpenAddAccount && !isEdit && (
               <button
                 type="button"
@@ -340,33 +351,36 @@ export function ModelProviderSheet({
               </button>
             )}
           </div>
-          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="选择所属供应商">
-            {accounts.map((acc) => {
-              const active = accountId === acc.id
-              return (
-                <button
-                  key={acc.id}
-                  type="button"
-                  className={`provider-model-chip${active ? ' on' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => selectAccount(acc.id)}
-                >
-                  {acc.name}
-                  {!acc.available ? '（未连接）' : ''}
-                </button>
-              )
-            })}
-            <button
-              type="button"
-              className={`provider-model-chip${accountId === '' ? ' on' : ''}`}
-              aria-pressed={accountId === ''}
-              onClick={() => selectAccount('')}
-            >
-              独立配置（自定义 Key）
-            </button>
-          </div>
+          {!isBuiltInSubEdit && (
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="选择所属供应商">
+              {accounts.map((acc) => {
+                const active = accountId === acc.id
+                return (
+                  <button
+                    key={acc.id}
+                    type="button"
+                    className={`provider-model-chip${active ? ' on' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => selectAccount(acc.id)}
+                  >
+                    {acc.name}
+                    {!acc.available ? '（未连接）' : ''}
+                  </button>
+                )
+              })}
+              <button
+                type="button"
+                className={`provider-model-chip${accountId === '' ? ' on' : ''}`}
+                aria-pressed={accountId === ''}
+                onClick={() => selectAccount('')}
+              >
+                独立配置（自定义 Key）
+              </button>
+            </div>
+          )}
           {selectedAccount ? (
             <div className="tiny muted">
+              {isBuiltInSubEdit ? `${selectedAccount.name} · ` : ''}
               {ACCOUNT_KIND_LABELS[selectedAccount.kind] ?? selectedAccount.kind}
               {selectedAccount.base_url ? ` · ${selectedAccount.base_url}` : ''}
               {selectedAccount.available ? ' · 自动共享该供应商凭据，无需重填密钥' : ' · 提示：请确保已在第三级完成该供应商的连接'}
@@ -570,7 +584,7 @@ export function ModelProviderSheet({
 
           {effectiveModality === 'chat' && (
             <div className="hub-form-grid">
-              {isEdit && (
+              {isEdit && !isBuiltInSubEdit && (
               <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
                 <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
                 <span>启用此模型</span>
@@ -696,7 +710,7 @@ export function ModelProviderSheet({
           )}
 
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
-            {isEdit && (
+            {isEdit && !isBuiltInSubEdit && (
               <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
                 <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
                 <span>启用此模型</span>

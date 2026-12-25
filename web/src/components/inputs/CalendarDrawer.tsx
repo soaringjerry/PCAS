@@ -42,11 +42,13 @@ export function CalendarDrawer({
     }
   }, [days])
 
+  const isGoogleConnected = Boolean(gm.google?.connected)
+  const { gSyncCal, loadGoogleCalendars } = gm
   useEffect(() => {
-    if (gm.google?.connected && gm.gSyncCal) {
-      void gm.loadGoogleCalendars()
+    if (isGoogleConnected && gSyncCal) {
+      void loadGoogleCalendars()
     }
-  }, [gm])
+  }, [isGoogleConnected, gSyncCal, loadGoogleCalendars])
 
   return (
     <SideSheet

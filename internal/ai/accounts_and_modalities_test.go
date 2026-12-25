@@ -531,3 +531,48 @@ func TestStandaloneTier2ModelAutoRegistersIntoTier3Accounts(t *testing.T) {
 		t.Fatalf("deepseek Tier-3 account should remain with 1 model after deleting deepseek-r1: %+v", accs.Accounts)
 	}
 }
+
+func TestEditBuiltInChatGPTAndSIWCModelsDirectlyViaPool(t *testing.T) {
+	r := newTestSettingsRegistry(t, &Codex{})
+	r.Config.Providers = []Provider{
+		{ID: "chatgpt", Name: "ChatGPT 订阅", Protocol: "codex", Model: "gpt-6.1-sol", InputPerMillion: 9, OutputPerMillion: 36, Vision: true, Search: true, CostMode: "subscription"},
+		{ID: "chatgpt-direct", Name: "ChatGPT · 套餐授权", Protocol: "siwc", Model: "gpt-6.1-sol", Vision: true, CostMode: "subscription"},
+	}
+
+	// Edit built-in Codex slot in-place from gpt-6.1-sol to gpt-6.3-astra.
+	status, err := r.SavePoolProvider(PoolProvider{
+		ID:      "chatgpt",
+		Name:    "ChatGPT 订阅",
+		Model:   "gpt-6.3-astra",
+		Tier:    "reasoning",
+		Enabled: true,
+	})
+	if err != nil {
+		t.Fatalf("SavePoolProvider built-in chatgpt: %v", err)
+	}
+	codexP, ok := r.Get("chatgpt")
+	if !ok || codexP.Model != "gpt-6.3-astra" || codexP.Protocol != "codex" || codexP.InputPerMillion != 9 || codexP.OutputPerMillion != 36 {
+		t.Fatalf("unexpected edited built-in chatgpt provider: ok=%v p=%+v", ok, codexP)
+	}
+	foundBuiltIn := false
+	for _, m := range status.Catalog {
+		if m.ID == "chatgpt" && m.Model == "gpt-6.3-astra" && m.BuiltIn && m.AccountID == AccountCodex {
+			foundBuiltIn = true
+		}
+	}
+	if !foundBuiltIn {
+		t.Fatalf("expected chatgpt catalog entry with model=gpt-6.3-astra and built_in=true: %+v", status.Catalog)
+	}
+
+	// Edit built-in SIWC slot in-place from gpt-6.1-sol to gpt-6.3-astra (even when r.ChatGPT is nil in unit test, check with pool override).
+	// When r.ChatGPT is nil, resolveAccount(siwc) returns false so verify behavior with a non-nil siwc check via settings.
+	r.Config.Providers[1].Protocol = "siwc"
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:      "chatgpt-direct",
+		Name:    "ChatGPT · 套餐授权",
+		Model:   "gpt-6.3-astra",
+		Enabled: true,
+	}); !errors.Is(err, memory.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid when siwc manager is disabled, got %v", err)
+	}
+}

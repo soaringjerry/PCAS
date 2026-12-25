@@ -174,6 +174,7 @@ export interface PoolProviderView {
   available: boolean
   key_configured: boolean
   managed: boolean
+  built_in?: boolean
 }
 
 export function providerInputPrice(p: { input_usd_per_million?: number; input_cny_per_million?: number }): number {

@@ -524,6 +524,9 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
             {filteredAgents.map((agent) => {
               const meta = poolById.get(agent.id)
               const expanded = Boolean(expandedRestrictions[agent.id])
+              const canEditRow =
+                canEdit && Boolean(meta && (meta.managed || meta.protocol === 'codex' || meta.protocol === 'siwc'))
+              const canDeleteRow = canEdit && Boolean(meta && meta.managed && !meta.built_in)
               return (
                 <UnifiedProviderRow
                   key={agent.id}
@@ -542,8 +545,8 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                   onTest={() =>
                     void testProvider(agent.id, meta?.name || agent.name, meta?.model || '', agent.protocol || '')
                   }
-                  onEdit={meta?.managed ? () => setModelDrawer({ editing: meta }) : undefined}
-                  onDelete={meta?.managed ? () => void deletePoolProvider(meta) : undefined}
+                  onEdit={canEditRow && meta ? () => setModelDrawer({ editing: meta }) : undefined}
+                  onDelete={canDeleteRow && meta ? () => void deletePoolProvider(meta) : undefined}
                 />
               )
             })}
@@ -557,8 +560,8 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                 testResult={testResults[provider.id]}
                 onToggleExpand={() => {}}
                 onTest={() => void testProvider(provider.id, provider.name, provider.model, provider.protocol)}
-                onEdit={provider.managed ? () => setModelDrawer({ editing: provider }) : undefined}
-                onDelete={provider.managed ? () => void deletePoolProvider(provider) : undefined}
+                onEdit={canEdit && (provider.managed || provider.protocol === 'codex' || provider.protocol === 'siwc') ? () => setModelDrawer({ editing: provider }) : undefined}
+                onDelete={canEdit && provider.managed && !provider.built_in ? () => void deletePoolProvider(provider) : undefined}
               />
             ))}
           </div>

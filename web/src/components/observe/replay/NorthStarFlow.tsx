@@ -131,7 +131,12 @@ export function NorthStarFlow({
                 rnRounds: vm.rn.rounds,
                 finalReady: vm.finalAnswer.ready,
                 selfActive: vm.prefix.selfMode !== 'none',
-                candidatesLabel: vm.jev.candidates > 0 ? `送审 ${vm.jev.candidates} 条` : '直连',
+                candidatesLabel:
+                  vm.jev.candidates > 0
+                    ? vm.jev.trimmedBeforeJev > 0
+                      ? `送审 ${vm.jev.candidates} · 前置裁剪 ${vm.jev.trimmedBeforeJev}`
+                      : `送审 ${vm.jev.candidates} 条`
+                    : '直连',
                 deliveredLabel: vm.r1.dynamicDeliveredCount > 0 ? `送入 ${vm.r1.dynamicDeliveredCount} 条` : '无新增',
                 playing,
               }}
@@ -186,8 +191,15 @@ export function NorthStarFlow({
                         <div>
                           <div className="ns-card-title">混合检索</div>
                           <div className="ns-card-sub">
-                            命中 {vm.retrieval.totalCount} 条
-                            {vm.retrieval.vectorCount > 0 ? ` · 向量 ${vm.retrieval.vectorCount} 条` : ''}
+                            共召回 {vm.retrieval.totalCount} 条
+                            {vm.retrieval.vectorCount > 0 || vm.graphCore.hopCount > 0
+                              ? `（含${[
+                                  vm.retrieval.vectorCount > 0 ? `向量 ${vm.retrieval.vectorCount}` : '',
+                                  vm.graphCore.hopCount > 0 ? `图谱跳 ${vm.graphCore.hopCount}` : '',
+                                ]
+                                  .filter(Boolean)
+                                  .join(' · ')}）`
+                              : ''}
                           </div>
                         </div>
                       </div>
@@ -295,7 +307,7 @@ export function NorthStarFlow({
                       <div className="ns-card-foot">
                         <span>
                           {vm.graphCore.hopCount > 0
-                            ? `沿关系展开 ${vm.graphCore.hopCount} 条图谱联想`
+                            ? `沿关系展开 ${vm.graphCore.hopCount} 条图谱联想（计入上方总召回）`
                             : '本轮无多跳关系扩展（仅直接命中）'}
                         </span>
                         {vm.privacy.blocks.length > 0 && (
@@ -327,7 +339,9 @@ export function NorthStarFlow({
                             <div className="ns-card-title">JEV 筛选</div>
                             <div className="ns-card-sub">
                               {vm.jev.candidates > 0
-                                ? `审阅 ${vm.jev.candidates} 条`
+                                ? vm.jev.trimmedBeforeJev > 0
+                                  ? `审阅 ${vm.jev.candidates} 条 · 前置裁剪 ${vm.jev.trimmedBeforeJev} 条`
+                                  : `审阅 ${vm.jev.candidates} 条`
                                 : '本轮跳过筛选'}
                             </div>
                           </div>

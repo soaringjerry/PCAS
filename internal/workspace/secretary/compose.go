@@ -28,12 +28,14 @@ const (
 )
 
 // Source excerpts of a turn: at most this many segments and characters.
-// When JEV reviews candidates (up to 32 total), pull up to 12 excerpts so JEV
-// sees both claims and sources without bloating the direct non-JEV prompt.
+// When JEV reviews candidates (up to 32 total), pull up to 12 excerpts (~600
+// runes each -> 7,200 runes) so JEV sees full candidate summaries instead of
+// choking at 4 excerpts; opened verbatim originals still obey contextbuilder.JEVRunes.
 const (
-	sourceSegments    = 6
-	jevSourceSegments = 12
-	sourceCharacters  = 2400
+	sourceSegments      = 6
+	jevSourceSegments   = 12
+	sourceCharacters    = 2400
+	jevSourceCharacters = 7200
 )
 
 // recallQueryBytes is the size of the recall query of a turn: the earlier
@@ -395,6 +397,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	characters := sourceCharacters
 	if !skipReview && c.Judge != nil {
 		segments = jevSourceSegments
+		characters = jevSourceCharacters
 	} else if !skipReview && c.Judge == nil {
 		characters = contextbuilder.JEVRunes
 	}

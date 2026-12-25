@@ -133,10 +133,10 @@ Context depth uses the cost of an error, task scope, user needs, and available t
 The implemented light, medium, and heavy modes permit different retrieval and review budgets.
 The service records the mode, groups read, omitted content, and failed reads.
 
-For turns that support evidence tools, the [JEV reader](../internal/contextbuilder/jev.go) (`reader:jev`) screens pointers before the secretary opens source originals.
-The reader receives a masked query and candidate summaries. Stable rules and deadlines remain available outside the review.
+For turns that support evidence tools, the [JEV reader](../internal/contextbuilder/jev.go) (`reader:jev`) screens up to 32 permanent pointer candidates (`M<n>` for claims, `S<n>` for sources; `memory_records.short_id` via migration `087_permanent_short_pointer_ids.sql`) before the secretary opens source originals.
+The reader receives a masked query and candidate summaries (drawing up to 12 recalled source excerpts within a 7,200-rune pre-review cap so vector-matched sources reach candidate review). Stable rules and deadlines remain available outside the review.
 With a shared OpenRouter key, the gateway defaults to `typesafe/jev-1.14` through the [OpenRouter Decisions API](memory-service.md#openrouter-decisions).
-To bound the initial context, the secretary validates the selected pointers and opens at most two originals.
+To bound the initial context, the secretary validates the selected pointers, keeps up to six summaries, and opens at most two originals within the shared 1,400-rune verbatim budget.
 If the review fails, the secretary retains candidate summaries without opening originals.
 
 For ordinary text turns without tool support, the secretary supplies bounded excerpts directly.

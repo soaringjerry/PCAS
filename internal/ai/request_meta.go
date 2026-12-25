@@ -32,6 +32,20 @@ func toolFingerprint(tools []any) (string, int) {
 	return contentHash(data), len(data)
 }
 
+func toolChoiceDisabled(choice any) bool {
+	switch v := choice.(type) {
+	case string:
+		return v == "none"
+	case map[string]string:
+		return v["type"] == "none"
+	case map[string]any:
+		t, _ := v["type"].(string)
+		return t == "none"
+	default:
+		return false
+	}
+}
+
 func (total *Result) recordRound(p Provider, round int, usage Result, body map[string]any, moving bool) {
 	tools, _ := body["tools"].([]any)
 	hash, _ := toolFingerprint(tools)
@@ -46,7 +60,7 @@ func (total *Result) recordRound(p Provider, round int, usage Result, body map[s
 		OutputTokens:      usage.OutputTokens,
 		CostUSD:           usage.Cost,
 		ToolsHash:         hash,
-		ToolsOffered:      len(tools) > 0,
+		ToolsOffered:      len(tools) > 0 && !toolChoiceDisabled(body["tool_choice"]),
 		MovingBreakpoint:  moving,
 	})
 	total.InputTokens += usage.InputTokens

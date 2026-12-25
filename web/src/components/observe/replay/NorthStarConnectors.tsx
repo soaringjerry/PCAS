@@ -44,6 +44,7 @@ interface WireLabel {
   color: 'green' | 'blue' | 'orange' | 'purple'
   lit: boolean
   vertical?: boolean
+  anchor?: 'start' | 'middle' | 'end'
 }
 
 function measureAnchors(root: HTMLElement): { w: number; h: number; boxes: Record<string, Box> } {
@@ -198,11 +199,12 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
     })
     labels.push({
       id: 'lbl-cands',
-      x: grp.cx + 38,
+      x: grp.cx + 12,
       y: (grp.bottom + jev.top) / 2,
       text: st.candidatesLabel,
       color: 'green',
       lit: litSieve,
+      anchor: 'start',
     })
   }
   if (jev && r1) {
@@ -555,7 +557,7 @@ export function NorthStarConnectors({
             key={lbl.id}
             x={lbl.x}
             y={lbl.y}
-            textAnchor="middle"
+            textAnchor={lbl.anchor ?? 'middle'}
             dominantBaseline="central"
             className={`ns-wlbl-text ns-wlbl-${lbl.color}` + (lbl.lit ? ' is-lit' : '')}
           >

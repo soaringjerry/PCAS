@@ -1,3 +1,4 @@
+import { summarizePreJevExclusions } from './contextTimeline'
 import { delivered } from './delivery'
 import { isMemory } from './memoryMap'
 import type { PreparedReplay, ReplayFrame } from './replayFrame'
@@ -113,6 +114,8 @@ export interface NorthStarViewModel {
     kept: number
     opened: number
     dropped: number
+    trimmedBeforeJev: number
+    trimmedSummary: string
     items: FlowMemoryChip[]
   }
   prefix: {
@@ -473,6 +476,25 @@ export function deriveNorthStarView(
     })
   }
 
+  // Count recalled items explicitly trimmed or blocked before reaching JEV so
+  // the funnel explains the exact delta between total recall and JEV review.
+  const jevRefIds = new Set<string>()
+  for (const d of bundle.jevDecisions) {
+    jevRefIds.add(d.nodeId)
+    if (d.refNodeId) jevRefIds.add(d.refNodeId)
+  }
+  const preJev =
+    stageState.sieve !== 'idle'
+      ? summarizePreJevExclusions(
+          retrievalPool,
+          frame,
+          jevRefIds,
+          (n) => Boolean(delivered(bundle, frame, n)),
+          { includeBudgetPath: true, ignoreCursor: true },
+        )
+      : null
+  const trimmedBeforeJev = preJev ? preJev.trimmed + preJev.blocked : 0
+
   let promptBytes = 0
   let directoryBytes = 0
   let contextBytes = 0
@@ -688,6 +710,8 @@ export function deriveNorthStarView(
       kept,
       opened,
       dropped,
+      trimmedBeforeJev,
+      trimmedSummary: preJev?.summaryText ?? '',
       items: visibleJevItems,
     },
     prefix: {

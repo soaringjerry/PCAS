@@ -2,6 +2,7 @@ import { boundTools } from './evidence'
 import type { ContextEvent } from './contextEvents'
 import { contextActions, contextReasons } from './contextEvents'
 import type { ReplayFrame } from './replayFrame'
+import { reviewPath } from './review'
 import type { ObserveReplayBundle as Bundle, ReplayMemoryDetail, ReplayNode, ReplayStageKey } from './types'
 
 export type ContextStep = ContextEvent & { atMs: number }
@@ -15,6 +16,97 @@ export const contextPath = (n: ReplayNode, f: ReplayFrame) => n.context?.filter(
 
 export const keptAfterReview = (n: ReplayNode) =>
   n.context?.some((e) => e.actor === 'jev_sieve' && e.action === 'evict' && e.retained)
+
+export interface PreJevExclusionSummary {
+  trimmed: number
+  overBudget: number
+  duplicate: number
+  outdated: number
+  unavailable: number
+  blocked: number
+  unconfirmed: number
+  reasonByNode: Map<string, string>
+  summaryText: string
+}
+
+/**
+ * Summarize recalled nodes that neither entered JEV nor were delivered to the
+ * main brain, separating recorded pre-JEV budget trims and privacy blocks from
+ * genuinely unconfirmed references.
+ */
+export function summarizePreJevExclusions(
+  nodes: ReplayNode[],
+  frame: ReplayFrame,
+  jevNodeIds: ReadonlySet<string>,
+  isDelivered: (n: ReplayNode) => boolean,
+  options?: { includeBudgetPath?: boolean; ignoreCursor?: boolean },
+): PreJevExclusionSummary {
+  const out: PreJevExclusionSummary = {
+    trimmed: 0,
+    overBudget: 0,
+    duplicate: 0,
+    outdated: 0,
+    unavailable: 0,
+    blocked: 0,
+    unconfirmed: 0,
+    reasonByNode: new Map<string, string>(),
+    summaryText: '',
+  }
+  const seen = new Set<string>()
+  for (const n of nodes) {
+    if (seen.has(n.id)) continue
+    seen.add(n.id)
+    if (isDelivered(n) || jevNodeIds.has(n.id)) continue
+    const path = reviewPath(n, frame)
+    const rej = n.context?.findLast((e) => (options?.ignoreCursor || e.atMs <= frame.cursorMs) && rejected(e))
+    if (rej) {
+      if (rej.actor === 'budget_trim') {
+        if (!path || (options?.includeBudgetPath && path === 'budget')) {
+          out.trimmed++
+          if (rej.reason === 'over_budget') out.overBudget++
+          else if (rej.reason === 'duplicate') out.duplicate++
+          else if (rej.reason === 'outdated') out.outdated++
+          else if (rej.reason === 'source_unavailable') out.unavailable++
+          out.reasonByNode.set(n.id, `前置裁剪 · ${reasonLabel(rej)}`)
+        }
+      } else if (rej.actor === 'privacy_guard') {
+        if (!path) {
+          out.blocked++
+          out.reasonByNode.set(n.id, `前置拦截 · ${reasonLabel(rej)}`)
+        }
+      }
+      continue
+    }
+    if (path === 'budget' && options?.includeBudgetPath) {
+      out.trimmed++
+      out.overBudget++
+      out.reasonByNode.set(n.id, '前置裁剪 · 超出候选上限')
+      continue
+    }
+    if (!path) {
+      out.unconfirmed++
+    }
+  }
+  const segments: string[] = []
+  if (out.trimmed > 0) {
+    const details = [
+      out.overBudget > 0 ? `超预算 ${out.overBudget}` : '',
+      out.duplicate > 0 ? `重复 ${out.duplicate}` : '',
+      out.outdated > 0 ? `过时 ${out.outdated}` : '',
+      out.unavailable > 0 ? `不可用 ${out.unavailable}` : '',
+    ].filter(Boolean)
+    segments.push(
+      details.length > 0
+        ? `前置裁剪 ${out.trimmed} 条，未进入 JEV 审阅（${details.join(' · ')}）。`
+        : `前置裁剪 ${out.trimmed} 条，未进入 JEV 审阅。`,
+    )
+  }
+  if (out.blocked > 0) {
+    segments.push(`权限或隐私前置拦截 ${out.blocked} 条。`)
+  }
+  out.summaryText = segments.join(' ')
+  return out
+}
 
 // A target layer describes where an admitted candidate would go. It never
 // vouches for delivery. Keep the reader's own segment and inclusion evidence.

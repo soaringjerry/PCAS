@@ -263,13 +263,13 @@ func Load(path string, codex *Codex, direct ...*siwc.Manager) (*Registry, error)
 }
 func (r *Registry) Get(id string) (Provider, bool) {
 	if r != nil {
-		if id == decisionID {
-			return r.DecisionProvider()
-		}
 		for _, p := range r.Providers() {
 			if p.ID == id {
 				return p, true
 			}
+		}
+		if id == decisionID {
+			return r.DecisionProvider()
 		}
 	}
 	return Provider{}, false
@@ -289,13 +289,13 @@ func (r *Registry) providerAvailable(p Provider) bool {
 	if p.Protocol == "siwc" {
 		return r.ChatGPT != nil && r.ChatGPT.Available()
 	}
-	if p.managed {
-		if p.Local {
-			return true
-		}
-		return p.apiKey != ""
+	if p.Protocol == "codex" {
+		return r.Codex != nil
 	}
-	return (p.Protocol == "codex" && r.Codex != nil) || (p.Protocol != "codex" && (p.KeyEnv == "" || os.Getenv(p.KeyEnv) != ""))
+	if p.managed {
+		return p.Local || p.apiKey != ""
+	}
+	return p.KeyEnv == "" || os.Getenv(p.KeyEnv) != ""
 }
 
 // Keep legacy provider IDs intact. Only the implicit subscription default moves

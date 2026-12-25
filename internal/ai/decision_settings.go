@@ -91,6 +91,19 @@ func (r *Registry) DecisionProvider() (Provider, bool) {
 	if err != nil {
 		return Provider{}, false
 	}
+	if settings.Routing != nil {
+		switch id := strings.TrimSpace(settings.Routing.DecisionProvider); id {
+		case "off":
+			return Provider{}, false
+		case "", "auto", decisionID:
+		default:
+			for _, p := range r.providersFromSettings(settings) {
+				if p.ID == id && p.Protocol == DecisionProtocol && !p.Disabled && r.providerAvailable(p) {
+					return p, true
+				}
+			}
+		}
+	}
 	p, status := decisionFromSettings(settings)
 	if !status.Available {
 		return Provider{}, false

@@ -22,7 +22,17 @@ const presets = [
 const choices = { drop: '舍弃', keep: '保留', open: '展开原文' } as const
 const endpoint = '/v1/models/decision'
 
-export function DecisionProviderCard({ refreshSignal, onChanged }: { refreshSignal: number; onChanged: () => void }) {
+export function DecisionProviderCard({
+  refreshSignal,
+  onChanged,
+  open,
+  onOpenChange,
+}: {
+  refreshSignal: number
+  onChanged: () => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
+}) {
   const toast = useToast()
   const [status, setStatus] = useState<DecisionStatus>()
   const [draft, setDraft] = useState<Partial<DecisionStatus>>({})
@@ -115,6 +125,8 @@ export function DecisionProviderCard({ refreshSignal, onChanged }: { refreshSign
       actionLabel="快筛设置"
       triggerAriaLabel={`证据筛选（JEV 决策模型） · ${summary}`}
       sheetTitle="证据筛选（JEV 决策模型）"
+      open={open}
+      onOpenChange={onOpenChange}
     >
       <form className="stack-sm conn-form" onSubmit={(e) => void save(e)}>
         <div className="spread small">

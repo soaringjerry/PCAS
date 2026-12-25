@@ -31,6 +31,7 @@ import { formatXInterval, useXConnection } from '../components/inputs/useXConnec
 import { SensorsDrawer } from '../components/inputs/SensorsDrawer'
 import { useGoogleConnection } from '../components/inputs/useGoogleConnection'
 import { ConfirmModal } from '../components/Overlay'
+import { SearchProviderCard } from '../components/settings/SearchProviderCard'
 import { SettingsShell } from '../components/settings/SettingsShell'
 import { Button, Tag } from '../components/ui'
 import type { CalendarView, ConnectionItem, ConnectorTestResult, GeofenceEntry, SignalTimeline } from '../domain/inputs'
@@ -506,7 +507,10 @@ export function InputsPage() {
           </div>
         </article>
 
-        {/* 5. Companion & Models Shortcuts */}
+        {/* 5. Web Search Engines Pool (moved from Models page to keep Models pure) */}
+        <SearchProviderCard />
+
+        {/* 6. Companion & Models Shortcuts */}
         <article className="in-channel-card">
           <div className="in-channel-top">
             <span className="in-icon-badge"><MessageCircle size={16} /></span>

@@ -77,6 +77,7 @@ test.beforeEach(async ({ page }) => {
       return route.fulfill({ json: { items: [{ entityId: 'geo-1', name: '主图书馆', lat: -33.91, lng: 151.23, radiusM: 180 }] } })
     }
     if (p === '/v1/signals') return route.fulfill({ json: { counts: {}, total: 0, items: [] } })
+    if (p === '/v1/models/search') return route.fulfill({ json: { editable: true, provider: 'tavily', name: 'Tavily', base_url: 'https://api.tavily.com/search', local: false, enabled: false, key_configured: false, providers: [] } })
     if (p === '/v1/workspace/roles' || p === '/v1/workspace/situation') return route.fulfill({ status: 404, json: {} })
     return route.fulfill({ json: {} })
   })
@@ -96,23 +97,27 @@ test('inputs shows clean channel status cards and opens single-purpose drawers f
   await page.getByRole('button', { name: /查看邮件/ }).click()
   await expect(page.getByRole('dialog')).toContainText('CS101 作业通知')
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // Gmail settings drawer opens cleanly
   await page.getByRole('button', { name: '同步设置' }).click()
   await expect(page.getByRole('dialog')).toContainText('同步范围与过滤规则')
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // Calendar drawer opens with multi-calendar picker and events
   await page.getByRole('button', { name: '查看日历与选择' }).click()
   await expect(page.getByRole('dialog')).toContainText('主日历')
   await expect(page.getByRole('dialog')).toContainText('组会')
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   // Sensors drawer opens with geofences (no voice memo button inside sensors)
   await page.getByRole('button', { name: '管理地点与信号' }).click()
   await expect(page.getByRole('dialog')).toContainText('主图书馆')
   await expect(page.getByRole('dialog')).not.toContainText('语音备忘')
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
 
   await page.setViewportSize({ width: 390, height: 844 })
   await noSidewaysScroll(page, 'inputs channel cards 390px')

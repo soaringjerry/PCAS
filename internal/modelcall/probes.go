@@ -59,6 +59,10 @@ func (g *Gateway) ProbeProvider(ctx context.Context, ownerID memory.ID, provider
 	prompt := prompts.Must("probe-connectivity-user").Text()
 	if p.Embedding {
 		req := probeRequest(ownerID, p, "embedding", prompt)
+		if p.Protocol == "gemini" {
+			_, err := g.CallMultimodal(ctx, req, ai.EmbeddingInput{Modality: "text", Text: prompt, Query: true})
+			return probeResult(p, start, "", err), nil
+		}
 		_, err := g.CallEmbedding(ctx, req, []string{prompt})
 		return probeResult(p, start, "", err), nil
 	}

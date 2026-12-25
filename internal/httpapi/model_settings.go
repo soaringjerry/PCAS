@@ -13,6 +13,7 @@ import (
 
 func (s *Server) modelSettingsRoutes(mux *http.ServeMux) {
 	s.embeddingShadowRoutes(mux)
+	s.modelAccountRoutes(mux)
 	mux.HandleFunc("GET /v1/models/openai", s.authorize(func(w http.ResponseWriter, r *http.Request, scope memory.Scope) {
 		if !scope.IsOwner {
 			s.fail(w, memory.ErrForbidden)

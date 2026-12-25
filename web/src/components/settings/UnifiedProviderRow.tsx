@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { CheckCircle2, Cpu, FlaskConical, Hand, Pencil, Server, Shield, Sparkles, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, Cpu, Database, FlaskConical, Hand, Mic, Pencil, Server, Shield, Sparkles, Trash2, XCircle } from 'lucide-react'
 import {
   providerInputPrice,
   providerOutputPrice,
@@ -14,6 +14,7 @@ import { useStore } from '../../store/context'
 import { Chip } from '../controls'
 import { SideSheet } from '../Overlay'
 import { Button, SaveMark, Switch, Tag, type SaveState } from '../ui'
+import { MODALITY_LABELS } from './accountPresets'
 
 const channelText = { mcp: 'MCP', api: '按量', manual: '手动' } as const
 
@@ -42,13 +43,23 @@ function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void
 }
 
 function priceLabel(p: PoolProviderView): string {
+  const mod = p.modality || 'chat'
+  if (p.cost_mode === 'subscription') {
+    const inPrice = providerInputPrice(p)
+    const outPrice = providerOutputPrice(p)
+    return inPrice > 0 ? `折算 $${inPrice}/$${outPrice} /1M` : '订阅额度'
+  }
+  if (mod === 'transcription') {
+    if (p.cost_mode === 'free' || (p.local && (p.audio_usd_per_minute ?? 0) === 0)) return '免费'
+    return `$${p.audio_usd_per_minute ?? 0}/分`
+  }
   const inPrice = providerInputPrice(p)
   const outPrice = providerOutputPrice(p)
-  if (p.cost_mode === 'subscription') {
-    return inPrice > 0 ? `折算 $${inPrice}/$${outPrice} /1M` : '订阅制'
-  }
   if (p.cost_mode === 'free' || (p.local && inPrice + outPrice === 0)) {
     return '免费'
+  }
+  if (mod === 'embedding' || mod === 'decision') {
+    return `$${inPrice} /1M`
   }
   return `$${inPrice}/$${outPrice} /1M`
 }
@@ -60,7 +71,7 @@ function ProviderTestFeedback({ result }: { result?: ProviderTestResult }) {
       {result.ok ? <CheckCircle2 size={13} aria-hidden /> : <XCircle size={13} aria-hidden />}
       <span>
         {result.ok
-          ? `连通正常 · ${result.latency_ms}ms${result.reply_preview ? ` · 回复：${result.reply_preview}` : ''}`
+          ? `连通正常 · ${result.latency_ms}ms${result.reply_preview ? ` · ${result.reply_preview}` : ''}`
           : `${result.error || '连通测试失败'}${result.latency_ms > 0 ? `（${result.latency_ms}ms）` : ''}`}
       </span>
     </div>
@@ -103,6 +114,7 @@ export function UnifiedProviderRow({
 
   const id = agent?.id ?? meta?.id ?? ''
   const displayName = meta?.name || agent?.name || id
+  const modality = meta?.modality || 'chat'
   const enabled = agent ? agent.enabled : Boolean(meta?.enabled)
   const available = agent ? agent.available : Boolean(meta?.available)
   const isManual = agent?.channel === 'manual'
@@ -127,16 +139,12 @@ export function UnifiedProviderRow({
 
   const channelBadge = meta?.local
     ? '本地'
-    : agent
-      ? agent.protocol === 'codex' || agent.protocol === 'siwc'
-        ? '订阅'
-        : meta?.cost_mode === 'free'
-          ? '免费'
-          : channelText[agent.channel]
-      : meta?.cost_mode === 'subscription'
-        ? '订阅'
-        : meta?.cost_mode === 'free'
-          ? '免费'
+    : meta?.protocol === 'codex' || meta?.protocol === 'siwc' || agent?.protocol === 'codex' || agent?.protocol === 'siwc'
+      ? '订阅'
+      : meta?.cost_mode === 'free'
+        ? '免费'
+        : agent
+          ? channelText[agent.channel]
           : '按量'
 
   const badgeTone = !enabled
@@ -147,15 +155,37 @@ export function UnifiedProviderRow({
         ? 'info'
         : 'success'
 
-  const conciseMeta = !enabled
-    ? [meta?.model, '已停用'].filter(Boolean).join(' · ')
-    : isManual
-      ? '手动复制粘贴离线交接'
-      : !available
-        ? '待在下方账号或密钥卡片完成连接'
-        : [meta?.model, meta ? priceLabel(meta) : '已就绪'].filter(Boolean).join(' · ')
+  const metaParts: string[] = []
+  if (!enabled) {
+    if (meta?.model) metaParts.push(meta.model)
+    metaParts.push('已停用')
+  } else if (isManual) {
+    metaParts.push('手动复制粘贴离线交接')
+  } else if (!available) {
+    metaParts.push('待在下方供应商完成连接')
+  } else {
+    if (meta?.model) metaParts.push(meta.model)
+    if (meta?.dimensions) metaParts.push(`${meta.dimensions}d`)
+    if (meta) metaParts.push(priceLabel(meta))
+    else metaParts.push('已就绪')
+  }
+  const conciseMeta = metaParts.join(' · ')
 
-  const icon = isManual ? <Hand size={16} /> : meta?.local ? <Server size={16} /> : isManaged ? <Sparkles size={16} /> : <Cpu size={16} />
+  const icon = isManual ? (
+    <Hand size={16} />
+  ) : modality === 'embedding' ? (
+    <Database size={16} />
+  ) : modality === 'transcription' ? (
+    <Mic size={16} />
+  ) : modality === 'decision' ? (
+    <Sparkles size={16} />
+  ) : meta?.local ? (
+    <Server size={16} />
+  ) : isManaged ? (
+    <Sparkles size={16} />
+  ) : (
+    <Cpu size={16} />
+  )
 
   return (
     <>
@@ -167,7 +197,9 @@ export function UnifiedProviderRow({
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
               <h3 className="in-channel-name">{displayName}</h3>
+              {!isManual && <Tag tone="neutral">{MODALITY_LABELS[modality] ?? modality}</Tag>}
               <Tag tone={badgeTone}>{!enabled ? '已停用' : !available && !isManual ? '未就绪' : channelBadge}</Tag>
+              {meta?.account_name && <Tag tone="neutral">{meta.account_name}</Tag>}
               <SaveMark state={mark} />
             </div>
             <p className={`tiny in-channel-meta ${enabled && !available && !isManual ? 'warn-text' : 'muted'}`}>

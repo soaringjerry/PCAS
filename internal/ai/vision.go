@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -30,10 +31,17 @@ func (p Provider) SupportsVision() bool {
 	return false
 }
 
-// VisionProvider follows the existing text default, then configured order.
+// VisionProvider follows the explicit vision pin, then the text default, then configured order.
 func (r *Registry) VisionProvider() (Provider, bool) {
 	if r == nil {
 		return Provider{}, false
+	}
+	if settings, err := r.readSettings(); err == nil && settings.Routing != nil {
+		if id := strings.TrimSpace(settings.Routing.VisionProvider); id != "" && id != "auto" {
+			if p, ok := r.Get(id); ok && p.SupportsVision() && r.providerAvailable(p) {
+				return p, true
+			}
+		}
 	}
 	if p, ok := r.Get(r.ExtractionID()); ok && p.SupportsVision() && r.providerAvailable(p) {
 		return p, true

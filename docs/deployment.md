@@ -72,7 +72,7 @@ Subscription login does not configure vector or audio APIs.
 ## 3 API Models, Embeddings, and Web Search
 
 Manage all subscription, pay-per-use API, local Ollama/free, embedding, and external web search providers from `/settings?tab=models` (legacy `/inputs?tab=models` redirects there automatically).
-Use the single `+ 添加模型供应商` drawer (`ModelProviderSheet`) with 22 built-in LLM presets (domestic, international, search-native, aggregators, and local engines) or custom OpenAI/Anthropic parameters, and verify credentials immediately with the inline `测试连通` probe (`POST /v1/models/pool/{id}/test`).
+Configure Tier-3 provider accounts & subscriptions under `/settings?tab=models` (`+ 添加供应商` / `POST /v1/models/accounts`), add models of any modality (`chat`, `embedding`, `transcription`, `decision`) from live discovered model lists or manual IDs (`+ 添加模型` / `ModelProviderSheet`), assign them in Tier 1 (with protected embedding switch confirmation in `EmbeddingGuardSheet`), and verify connectivity with inline `测试连通` (`POST /v1/models/pool/{id}/test`).
 If the protocol uses a `/v1` path, include that path in the text URL.
 Select the default text provider separately from the embedding provider (7 built-in embedding presets are available under the embedding fold).
 Configured prices are inputs to budget estimates and daily budget protection; they are not provider quotations.
@@ -83,7 +83,7 @@ Native deployments use `PCAS_MODEL_SETTINGS_FILE`.
 The API and worker read updated settings without a service restart.
 A blank key keeps the previous key only when the provider address is unchanged.
 
-Multiple external web search providers can be configured and enabled simultaneously under `/settings?tab=models` (`GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test`, implemented in [search_provider.go](../internal/ai/search_provider.go) and [search_tool.go](../internal/ai/search_tool.go)): Tavily, Parallel Search (`POST https://api.parallel.ai/v1/search`), Bocha, Brave Search, Serper, Exa (with `contents.highlights`/`text` extraction), Jina Search, local SearXNG, and custom endpoints.
+Multiple external web search providers can be configured and enabled simultaneously under `/inputs` (`GET/PUT /v1/models/search`, `POST /v1/models/search/providers`, `DELETE /v1/models/search/providers/{id}`, `POST /v1/models/search/providers/{id}/test`, `POST /v1/models/search/test`, implemented in [search_provider.go](../internal/ai/search_provider.go) and [search_tool.go](../internal/ai/search_tool.go)): Tavily, Parallel Search (`POST https://api.parallel.ai/v1/search`), Bocha, Brave Search, Serper, Exa (with `contents.highlights`/`text` extraction), Jina Search, local SearXNG, and custom endpoints.
 When multiple search providers are enabled, PCAS fans out across the top two in parallel (deduplicating by URL) and falls back sequentially across remaining providers, exposing the search pool as a native `web_search` tool to OpenAI/Gemini, Responses, and Anthropic secretary and deputy turns.
 Cloud search endpoints pass through SSRF protections; local SearXNG targets loopback/private hosts explicitly.
 

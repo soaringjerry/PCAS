@@ -137,9 +137,13 @@ function isOpenRouterEndpoint(raw: string): boolean {
 export function TranscriptionProviderCard({
   refreshSignal = 0,
   onChanged,
+  open,
+  onOpenChange,
 }: {
   refreshSignal?: number
   onChanged?: () => void
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }) {
   const toast = useToast()
   const [status, setStatus] = useState<TranscriptionConfigStatus | null>(null)
@@ -353,6 +357,8 @@ export function TranscriptionProviderCard({
       actionLabel="语音设置"
       triggerAriaLabel={`语音识别（ASR） · ${summary}`}
       sheetTitle="语音识别（ASR）"
+      open={open}
+      onOpenChange={onOpenChange}
     >
       <form className="stack-sm conn-form" onSubmit={(e) => void save(e)}>
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>

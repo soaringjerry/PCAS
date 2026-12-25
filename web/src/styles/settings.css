@@ -827,3 +827,70 @@
 .companion-note meter {
   width: 100%;
 }
+
+/* ---------- 3-Tier Model Hub ---------- */
+
+.mhub-tier {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mhub-tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.mhub-tier-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 8px;
+  border-radius: var(--r-pill);
+  background: var(--blue-soft);
+  color: var(--blue);
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.mhub-overview-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.mhub-routing-full {
+  gap: 12px;
+}
+
+.mhub-embed-locked {
+  gap: 6px;
+}
+
+.mhub-embed-lock-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border: 1px solid color-mix(in srgb, var(--orange) 35%, var(--sep));
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--orange) 6%, var(--elevated-2));
+}
+
+.callout-warn {
+  border-color: color-mix(in srgb, var(--orange) 42%, var(--sep));
+  background: var(--orange-soft);
+  color: var(--label);
+}
+
+.mhub-filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+

@@ -1,9 +1,9 @@
 import { formatTimestamp } from '../domain/time'
 import { useCallback, useEffect, useState } from 'react'
 import { api } from '../store/api'
-import { CircleAlert, Copy, ExternalLink, RotateCw, Settings2, Sparkles } from 'lucide-react'
+import { CircleAlert, Copy, ExternalLink, Plus, RotateCw, Settings2, Sparkles } from 'lucide-react'
 import { SideSheet } from './Overlay'
-import { Button, Progress, Tag } from './ui'
+import { Button, Progress, Switch, Tag } from './ui'
 import { Select } from './controls'
 import { useStore } from '../store/context'
 
@@ -27,6 +27,8 @@ function CodexSection({
   account,
   login,
   limits,
+  allowCodexCredits,
+  onToggleCodexCredits,
   busy,
   error,
   onRefresh,
@@ -36,6 +38,8 @@ function CodexSection({
   account: Account['account']
   login: Login | null
   limits: Limits | null
+  allowCodexCredits?: boolean
+  onToggleCodexCredits?: (allow: boolean) => void
   busy: boolean
   error: string
   onRefresh: () => void
@@ -102,6 +106,19 @@ function CodexSection({
           </span>
         </div>
       )}
+      {onToggleCodexCredits && (
+        <div className="hub-switch-row" style={{ marginTop: 4 }}>
+          <Switch
+            label="订阅窗口用满后允许后台使用 ChatGPT 积分"
+            checked={Boolean(allowCodexCredits)}
+            onChange={(v) => onToggleCodexCredits(v)}
+          />
+          <div>
+            <strong className="small">额度用满后允许后台使用 ChatGPT 积分</strong>
+            <div className="tiny muted">5 小时/7 天窗口满额且仍有积分余额时，允许后台任务继续使用积分。</div>
+          </div>
+        </div>
+      )}
       {connected && !limits && <p className="small muted">暂时无法读取剩余额度。</p>}
       {login && (
         <div className="device-login" role="status">
@@ -136,7 +153,17 @@ function CodexSection({
   )
 }
 
-export function ChatGPTConnection() {
+export function ChatGPTConnection({
+  allowCodexCredits,
+  onToggleCodexCredits,
+  modelsCount,
+  onAddModel,
+}: {
+  allowCodexCredits?: boolean
+  onToggleCodexCredits?: (allow: boolean) => void
+  modelsCount?: number
+  onAddModel?: (accountId: 'codex' | 'siwc') => void
+} = {}) {
   const { refresh: refreshWorkspace } = useStore()
   const [sheetOpen, setSheetOpen] = useState(false)
 
@@ -289,13 +316,14 @@ export function ChatGPTConnection() {
     ? [
         email || 'ChatGPT 账户',
         usedPct !== undefined ? `额度已用 ${usedPct}%` : null,
+        modelsCount !== undefined && modelsCount > 0 ? `已挂 ${modelsCount} 个模型` : null,
         directConnected && !activeDirect?.plan_enabled ? '待开启套餐授权' : null,
       ]
         .filter(Boolean)
         .join(' · ')
     : codexEnabled === false && !directEnabled
       ? '服务端尚未启用订阅入口'
-      : '连接官方套餐授权或 Codex 登录，免按量 API 计费'
+      : '连接官方套餐授权或 Codex 登录，名下可自由添加多个模型'
 
   const statusTone = anyConnected
     ? directConnected && (!activeDirect?.plan_enabled || activeDirect?.paused)
@@ -345,6 +373,16 @@ export function ChatGPTConnection() {
           >
             <Settings2 size={12} /> Codex 登录
           </Button>
+          {onAddModel && (codexEnabled || directEnabled) && (
+            <Button
+              type="button"
+              size="sm"
+              variant="quiet"
+              onClick={() => onAddModel(codexConnected || codexEnabled ? 'codex' : 'siwc')}
+            >
+              <Plus size={12} /> 添加模型
+            </Button>
+          )}
         </div>
       </article>
 
@@ -568,6 +606,8 @@ export function ChatGPTConnection() {
               account={codexAccount}
               login={codexLogin}
               limits={codexLimits}
+              allowCodexCredits={allowCodexCredits}
+              onToggleCodexCredits={onToggleCodexCredits}
               busy={codexBusy}
               error={codexError}
               onRefresh={() => void refreshCodex()}

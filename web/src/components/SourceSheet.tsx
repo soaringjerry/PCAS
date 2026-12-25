@@ -1,12 +1,16 @@
 import { useStore } from '../store/context'
+import { useToast } from '../store/toast'
 import { formatTimestamp } from '../domain/time'
+import type { PrivacyDrawer } from '../domain/types'
 import { MemorySummary } from './MemorySummary'
 import { ConversationContext } from './ConversationContext'
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CircleAlert, Download, FileText } from 'lucide-react'
 import { api } from '../store/api'
 import { SideSheet } from './Overlay'
-import { Spinner, Tag } from './ui'
+import { Seg, Spinner, Tag } from './ui'
+
+const DRAWER_LABELS: Record<PrivacyDrawer, string> = { public: '公开', work: '工作', private: '私人', vault: '保险箱' }
 
 // How a text that was read out of an original came to be, in plain words.
 const READ_BY: Record<string, string> = { vision: '模型读图', transcript: '录音转写', ocr: '图片识别', extracted: '文件提取' }
@@ -33,23 +37,35 @@ function Words({ text, excerpt }: { text: string; excerpt?: string }) {
   return <pre ref={box} className="source-text source-words" tabIndex={0}>{parts ? <>{parts[0]}<mark>{parts[1]}</mark>{parts[2]}</> : text}</pre>
 }
 
-interface SourceResult { context?: { conversation?: string }; derived: { id: string; version: number }[]; source: { id: string; version: number; title: string; text: string; recorded_at: string; has_attachment: boolean; attachment_missing: boolean; representation: string }; processing: { id: string; stage: string; state: string; error_code?: string; method?: string }[] }
+interface SourceResult { context?: { conversation?: string }; derived: { id: string; version: number }[]; source: { id: string; version: number; title: string; text: string; recorded_at: string; has_attachment: boolean; attachment_missing: boolean; representation: string; privacy_drawer?: PrivacyDrawer; privacy_manual?: boolean; sensitivity_score?: number }; processing: { id: string; stage: string; state: string; error_code?: string; method?: string }[] }
 /**
  * The library opens a record with its version, processing state and summary.
  * Opened from a conversation (`conversation` given), it shows what was said and
  * little else: the text first, at the passage the card quoted when it has one.
  */
 export function SourceSheet({ id, version, onClose, conversation }: { id: string; version?: number; onClose: () => void; conversation?: { excerpt?: string; requireConversation?: boolean } }) {
-  const { state } = useStore()
+  const { state, dispatch } = useStore()
+  const toast = useToast()
   const [data, setData] = useState<SourceResult | null>(null)
   const [error, setError] = useState('')
   const [derived, setDerived] = useState<{ id: string; version: number } | null>(null)
-  useEffect(() => {
+  const load = useCallback(() => {
     let alive = true
     api<SourceResult>(`/v1/memory/sources/${encodeURIComponent(id)}${version ? `?version=${version}` : ''}`)
-      .then((data) => { if (alive) setData(data) }).catch((e: Error) => { if (alive) setError(e.message) })
+      .then((res) => { if (alive) setData(res) }).catch((e: Error) => { if (alive) setError(e.message) })
     return () => { alive = false }
   }, [id, version])
+  useEffect(() => load(), [load])
+  const handleDrawerChange = (drawer: PrivacyDrawer) => {
+    if (!data) return
+    const wasVault = data.source.privacy_drawer === 'vault'
+    void dispatch({ type: 'setMemoryPrivacyDrawer', id: data.source.id, drawer }).then((ok) => {
+      if (!ok) return
+      setData((cur) => cur ? { ...cur, source: { ...cur.source, privacy_drawer: drawer, privacy_manual: true } } : cur)
+      toast.show(wasVault && drawer !== 'vault' ? `已移入「${DRAWER_LABELS[drawer]}」抽屉，并重新排队处理` : `已移入「${DRAWER_LABELS[drawer]}」抽屉`)
+      load()
+    })
+  }
   const methods = [...new Set(data?.processing.map((job) => job.method).filter((method): method is string => !!method) ?? [])]
   const pending = data?.processing.filter((job) => job.state !== 'done') ?? []
   if (conversation && (!conversation.requireConversation || data?.context?.conversation)) {
@@ -74,6 +90,33 @@ export function SourceSheet({ id, version, onClose, conversation }: { id: string
     {error && <p className="form-error" role="alert"><CircleAlert size={14} />{error}</p>}
     {!data && !error && <p className="row muted"><Spinner />读取中…</p>}
     {data && <div className="stack">
+      {data.source.privacy_drawer && (
+        <div className="stack-sm">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <h3 className="sheet-subtitle" style={{ margin: 0 }}>隐私锁抽屉</h3>
+            <div className="row small muted" style={{ gap: 6 }}>
+              {typeof data.source.sensitivity_score === 'number' && (
+                <span>敏感分 {data.source.sensitivity_score.toFixed(2)}</span>
+              )}
+              {data.source.privacy_manual && <Tag tone="info">手动锁定</Tag>}
+            </div>
+          </div>
+          <Seg<PrivacyDrawer>
+            label="来源隐私抽屉"
+            value={data.source.privacy_drawer}
+            onChange={handleDrawerChange}
+            items={[
+              { value: 'public', label: '公开' },
+              { value: 'work', label: '工作' },
+              { value: 'private', label: '私人' },
+              { value: 'vault', label: '保险箱' },
+            ]}
+          />
+          {data.source.privacy_drawer === 'vault' && (
+            <p className="tiny muted">保险箱内容严禁发往云端模型，仅限本地模型处理；如需改由云端处理，切回「私人」或「工作」抽屉后系统会自动重新排队。</p>
+          )}
+        </div>
+      )}
       {methods.length > 0 && <p className="note">读取方式：{methods.map((method) => READ_BY[method] ?? method).join('、')}</p>}
       {(pending.length > 0 || data.source.attachment_missing || data.source.representation !== 'original') && <div className="stack-sm">
         {pending.length > 0 && <div className="row">{pending.map((job) => <Tag key={job.id} tone={job.error_code ? 'danger' : 'info'}>{job.stage}：{job.state}{job.error_code ? `（${job.error_code}）` : ''}</Tag>)}</div>}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { ArrowUpRight, CheckCheck, RotateCw, X } from 'lucide-react'
+import { ArrowUpRight, CheckCheck, FileText, RotateCw, Unlock, X } from 'lucide-react'
+import type { Job } from '../../domain/types'
 import { jobStatusLabel, sourceStatusLabel, triggerLabel } from '../../domain/labels'
 import {
   connectorLabel,
@@ -242,6 +243,16 @@ export function ObserveHealthUsageTab({
     coverage.reload()
   }
 
+  const handleReleaseVault = async (job: Job) => {
+    if (!job.recordId) return
+    setRetryingId(job.id)
+    const ok = await dispatch({ type: 'setMemoryPrivacyDrawer', id: job.recordId, drawer: 'private' })
+    setRetryingId(null)
+    if (ok) toast.show('已移出保险箱至「私人」抽屉并重新排队处理')
+    health.reload()
+    coverage.reload()
+  }
+
   const handleDismiss = async (jobId: string) => {
     setDismissingId(jobId)
     const ok = await dispatch({ type: 'dismissJob', id: jobId })
@@ -251,13 +262,16 @@ export function ObserveHealthUsageTab({
     coverage.reload()
   }
 
+  const retryableJobs = failedJobs.filter((j) => j.errorCode !== 'vault_cloud_blocked')
+
   const handleRetryAll = async () => {
+    if (retryableJobs.length === 0) return
     setRetryingAll(true)
-    for (const j of failedJobs) {
+    for (const j of retryableJobs) {
       await dispatch({ type: 'retryJob', id: j.id })
     }
     setRetryingAll(false)
-    toast.show(`已将 ${failedJobs.length} 项失败任务重新排队`)
+    toast.show(`已将 ${retryableJobs.length} 项失败任务重新排队`)
     health.reload()
     coverage.reload()
   }
@@ -399,14 +413,14 @@ export function ObserveHealthUsageTab({
           aside={
             failedCount > 0 ? (
               <div className="row" style={{ gap: 8 }}>
-                {failedCount > 1 && (
+                {retryableJobs.length > 0 && failedCount > 1 && (
                   <Button
                     size="sm"
                     disabled={retryingAll || dismissingAll || retryingId !== null || dismissingId !== null}
                     icon={<RotateCw size={13} className={retryingAll ? 'obs-spin' : undefined} />}
                     onClick={() => void handleRetryAll()}
                   >
-                    {retryingAll ? '重试中…' : `全部重试（${failedCount}）`}
+                    {retryingAll ? '重试中…' : `全部重试（${retryableJobs.length}）`}
                   </Button>
                 )}
                 <Button
@@ -443,15 +457,38 @@ export function ObserveHealthUsageTab({
                     {job.status === 'failed' && (
                       <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
                         {job.recovery && <span className="obs-meta-text">建议：{job.recovery}</span>}
-                        <Button
-                          size="sm"
-                          variant="primary"
-                          disabled={retryingId === job.id || dismissingId === job.id}
-                          icon={<RotateCw size={13} />}
-                          onClick={() => void handleRetry(job.id)}
-                        >
-                          {retryingId === job.id ? '正在重试…' : '重试'}
-                        </Button>
+                        {job.errorCode === 'vault_cloud_blocked' && job.recordId ? (
+                          <>
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={retryingId === job.id || dismissingId === job.id}
+                              icon={<Unlock size={13} />}
+                              onClick={() => void handleReleaseVault(job)}
+                            >
+                              {retryingId === job.id ? '处理中…' : '移到私人并重跑'}
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="quiet"
+                              disabled={retryingId === job.id || dismissingId === job.id}
+                              icon={<FileText size={13} />}
+                              onClick={() => setSourceId(job.recordId!)}
+                            >
+                              查看原文
+                            </Button>
+                          </>
+                        ) : (
+                          <Button
+                            size="sm"
+                            variant="primary"
+                            disabled={retryingId === job.id || dismissingId === job.id}
+                            icon={<RotateCw size={13} />}
+                            onClick={() => void handleRetry(job.id)}
+                          >
+                            {retryingId === job.id ? '正在重试…' : '重试'}
+                          </Button>
+                        )}
                         <Button
                           size="sm"
                           variant="quiet"
@@ -814,7 +851,7 @@ export function ObserveHealthUsageTab({
         )}
       </section>
 
-      {sourceId && <SourceSheet id={sourceId} onClose={() => setSourceId(null)} />}
+      {sourceId && <SourceSheet id={sourceId} onClose={() => { setSourceId(null); health.reload(); coverage.reload() }} />}
     </div>
   )
 }

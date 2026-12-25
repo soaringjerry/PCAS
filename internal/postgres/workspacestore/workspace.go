@@ -196,7 +196,7 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	if out.Sources, err = memorystore.SourceGroupsTx(ctx, tx, scope); err != nil {
 		return out, err
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id::text,j.stage,j.state,j.error_code,j.created_at,j.available_at,
+	rows, err := tx.Query(ctx, `SELECT j.id::text,j.record_id::text,j.stage,j.state,j.error_code,j.created_at,j.available_at,
 		coalesce((SELECT v.title FROM source_versions v WHERE (v.owner_id,v.source_id,v.version)=(j.owner_id,j.record_id,j.record_version)),'')
 		FROM memory_jobs j WHERE j.owner_id=$1
 		ORDER BY CASE WHEN j.state IN ('failed','blocked') THEN 0 WHEN j.state IN ('leased','queued') THEN 1 ELSE 2 END, j.updated_at DESC, j.created_at DESC LIMIT 500`, string(scope.OwnerID))
@@ -204,13 +204,17 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 		return out, err
 	}
 	for rows.Next() {
-		var id, stage, state, code, source string
+		var id, recordID, stage, state, code, source string
 		var at, next time.Time
-		if err = rows.Scan(&id, &stage, &state, &code, &at, &next, &source); err != nil {
+		if err = rows.Scan(&id, &recordID, &stage, &state, &code, &at, &next, &source); err != nil {
 			rows.Close()
 			return out, err
 		}
-		out.Jobs = append(out.Jobs, activity.Job(id, stage, state, code, source, at, next))
+		job := activity.Job(id, stage, state, code, source, at, next)
+		if state == "blocked" || state == "failed" {
+			job.RecordID, job.ErrorCode = recordID, code
+		}
+		out.Jobs = append(out.Jobs, job)
 	}
 	err = rows.Err()
 	rows.Close()

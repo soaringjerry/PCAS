@@ -1,7 +1,6 @@
 package secretary
 
 import (
-	"fmt"
 	"slices"
 	"strings"
 
@@ -183,7 +182,7 @@ func routeCandidates(g *memory.ContextGateway, trace *contextbuilder.JEVTrace, c
 		check(c.Ref, c.Label)
 	}
 	for i, e := range excerpts {
-		check(e.Ref, fmt.Sprintf("S%d", i+1))
+		check(e.Ref, contextbuilder.ExcerptAlias(e, i))
 	}
 }
 

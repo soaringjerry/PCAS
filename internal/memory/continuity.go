@@ -15,6 +15,7 @@ type ConversationRequest struct {
 
 type ConversationMessage struct {
 	Ref
+	ShortID     int64      `json:"shortId,omitempty"`
 	Text        string     `json:"text"`
 	Role        string     `json:"role"`
 	ExpressedAt *time.Time `json:"expressed_at,omitempty"`

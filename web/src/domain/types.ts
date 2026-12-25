@@ -13,6 +13,8 @@ export type Actor = 'user' | 'ai' | 'import' | 'system'
 
 /** Points back to the raw material a record came from. */
 export interface SourceRef {
+  shortId?: number
+  shortCode?: string
   version?: number
   sourceId: ID
   label: string
@@ -209,6 +211,8 @@ export interface Memory {
 	acquisition?: 'direct' | 'reported' | 'inferred' | 'execution'
   halfLifeDays?: number
   reinforcementLimit?: number
+  shortId?: number
+  shortCode?: string
   recordVersion: number
   pinned: boolean
   id: ID

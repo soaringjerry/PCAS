@@ -28,9 +28,12 @@ const (
 )
 
 // Source excerpts of a turn: at most this many segments and characters.
+// When JEV reviews candidates (up to 32 total), pull up to 12 excerpts so JEV
+// sees both claims and sources without bloating the direct non-JEV prompt.
 const (
-	sourceSegments   = 6
-	sourceCharacters = 2400
+	sourceSegments    = 6
+	jevSourceSegments = 12
+	sourceCharacters  = 2400
 )
 
 // recallQueryBytes is the size of the recall query of a turn: the earlier
@@ -334,11 +337,13 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		return "", nil, err
 	}
 	budget := memory.Budget{Candidates: 15, Tokens: 4000, Edges: 15, Hops: 1}
+	teamCandidates := 20
 	if c.Use.Ready {
-		budget.Candidates, budget.Tokens = 20, 6000
+		budget.Candidates, budget.Tokens = 24, 6000
+		teamCandidates = 24
 	}
 	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
-	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: 20, RankFusion: c.Use.Ready, TraceLinks: true}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
+	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: teamCandidates, RankFusion: c.Use.Ready, TraceLinks: true}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
 	if err != nil {
 		return "", nil, err
 	}
@@ -386,11 +391,14 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		return "", nil, err
 	}
 	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
+	segments := sourceSegments
 	characters := sourceCharacters
-	if !skipReview && c.Judge == nil {
+	if !skipReview && c.Judge != nil {
+		segments = jevSourceSegments
+	} else if !skipReview && c.Judge == nil {
 		characters = contextbuilder.JEVRunes
 	}
-	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, sourceSegments, characters)
+	excerpts, err := u.Sources(ctx, c.Agent.ID, req.ThingID, recalled.Excerpts, historyRequests, segments, characters)
 	if err != nil {
 		return "", nil, err
 	}
@@ -481,7 +489,7 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	} else {
 		// Direct excerpts share the original-text budget with conversation windows.
 		for i, e := range excerpts {
-			g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: fmt.Sprintf("S%d", i+1), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"})
+			g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: contextbuilder.ExcerptAlias(e, i), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"})
 		}
 		excerptText, excerptRefs := renderExcerpts(excerpts, loc, c.Sources, &shown.written)
 		prompt.WriteString(excerptText)

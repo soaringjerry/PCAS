@@ -80,7 +80,12 @@ func MemoryWhere(scope memory.Scope, currentOnly bool, opts MemoryReadOptions) (
 		add("EXISTS(SELECT 1 FROM claims retired WHERE retired.owner_id=r.owner_id AND retired.id=r.id AND retired.retired_by=$%d::uuid)", q.RetiredBy)
 	}
 	if q.Q != "" {
-		add("strpos(lower(c.value #>> '{}'),lower($%d))>0", q.Q)
+		if ptrKind, shortID, ok := memory.ParsePointer(q.Q); ok && ptrKind == memory.ClaimKind {
+			args = append(args, shortID, q.Q)
+			clauses = append(clauses, fmt.Sprintf("(r.short_id=$%d OR strpos(lower(c.value #>> '{}'),lower($%d))>0)", len(args)-1, len(args)))
+		} else {
+			add("strpos(lower(c.value #>> '{}'),lower($%d))>0", q.Q)
+		}
 	}
 	if q.Entity != "" {
 		add("EXISTS(SELECT 1 FROM claim_mentions cm WHERE (cm.owner_id,cm.claim_id,cm.claim_version)=(c.owner_id,c.claim_id,c.version) AND cm.entity_id=$%d::uuid)", q.Entity)
@@ -154,7 +159,7 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + MemoryEventColumns() + "," + mentionsAvailable + `,
  coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce(c.scope->>'deadline_completed','false')='true' AND coalesce(c.scope->>'deadline_completed_version','')=c.version::text,
- coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'memory_layer','semantic'),r.sensitivity_score,r.privacy_drawer,r.privacy_manual,coalesce(r.short_id,0)` + MemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if currentOnly && opts.UseCurrent && opts.IDs != nil {
 		// Ready cards and completion checks supply bounded identities. Resolve
 		// their applicable versions once, then hydrate only that scoped set.
@@ -190,10 +195,11 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var precision, layer string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.Completed, &layer, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual, &m.ShortID); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		m.ShortCode = memory.FormatPointer(memory.ClaimKind, m.ShortID)
 		opts.Legacy = !hasMentions
 		m.Epistemic = "inferred"
 		if m.Confirmation == "confirmed" {
@@ -252,9 +258,10 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 	}
 	// Evidence is needed by both workspace cards and model callers. Preserve the
 	// source deduplication while showing the quoted location, including long-message tails.
-	rows, err = tx.Query(ctx, `SELECT DISTINCT ON(e.target_id::text,v.source_id::text,v.version) e.target_id::text,v.source_id::text,v.version,v.title,substring(v.body FROM greatest(0,coalesce((e.locator->>'start_rune')::int,0))+1 FOR 400),rv.recorded_at
+	rows, err = tx.Query(ctx, `SELECT DISTINCT ON(e.target_id::text,v.source_id::text,v.version) e.target_id::text,v.source_id::text,v.version,v.title,substring(v.body FROM greatest(0,coalesce((e.locator->>'start_rune')::int,0))+1 FOR 400),rv.recorded_at,coalesce(sr.short_id,0)
  FROM evidence e JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(e.owner_id,e.source_id,e.source_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
+ LEFT JOIN owner_memory_records sr ON(sr.owner_id,sr.id)=(v.owner_id,v.source_id)
  WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND `+sourceVisible+` AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$4))
  ORDER BY e.target_id::text,v.source_id::text,v.version,coalesce((e.locator->>'start_rune')::int,0)`, string(scope.OwnerID), ids, scope.IsOwner, scope.PrincipalID)
 	if err != nil {
@@ -264,10 +271,11 @@ func (s *Reader) ReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 		var id string
 		var ref workspace.SourceRef
 		var at time.Time
-		if err := rows.Scan(&id, &ref.SourceID, &ref.Version, &ref.Label, &ref.Excerpt, &at); err != nil {
+		if err := rows.Scan(&id, &ref.SourceID, &ref.Version, &ref.Label, &ref.Excerpt, &at, &ref.ShortID); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		ref.ShortCode = memory.FormatPointer(memory.SourceKind, ref.ShortID)
 		ref.At = at.UTC().Format(time.RFC3339Nano)
 		i := indices[id]
 		result[i].Sources = append(result[i].Sources, ref)

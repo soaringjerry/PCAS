@@ -113,7 +113,7 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 	query := `SELECT r.id::text,c.version,c.nature,c.value #>> '{}',c.confirmation,c.acquisition,coalesce(c.scope->>'project_id',''),
  coalesce(a.last_effective_use_at,r.created_at),coalesce(a.stability,1),coalesce(a.half_life_seconds,2592000),coalesce(a.pinned,false),coalesce(a.reinforcement_limit,8),
  rv.expressed_at,` + memoryread.MemoryEventColumns() + "," + mentionsAvailable + `,
- coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce((to_jsonb(r)->>'sensitivity_score')::double precision,0),coalesce(to_jsonb(r)->>'privacy_drawer',''),coalesce((to_jsonb(r)->>'privacy_manual')::boolean,false)` + p2LegacyMemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
+ coalesce(to_jsonb(c)->>'category','unknown'),(to_jsonb(c)->>'durable')::boolean,coalesce((to_jsonb(r)->>'sensitivity_score')::double precision,0),coalesce(to_jsonb(r)->>'privacy_drawer',''),coalesce((to_jsonb(r)->>'privacy_manual')::boolean,false),coalesce((to_jsonb(r)->>'short_id')::bigint,0)` + p2LegacyMemoryJoins + where + ` ORDER BY r.updated_at DESC,r.id`
 	if opts.Limit > 0 {
 		args = append(args, opts.Limit)
 		query += fmt.Sprintf(" LIMIT $%d", len(args))
@@ -131,10 +131,11 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 		var precision string
 		var hasMentions bool
 		var stability, halfLife float64
-		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual); err != nil {
+		if err := rows.Scan(&m.ID, &m.Version, &m.Kind, &m.Text, &m.Confirmation, &m.Acquisition, &m.ProjectID, &last, &stability, &halfLife, &m.Pinned, &m.ReinforcementLimit, &expressed, &from, &to, &precision, &hasMentions, &m.Category, &m.Durable, &m.SensitivityScore, &m.PrivacyDrawer, &m.PrivacyManual, &m.ShortID); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		m.ShortCode = memory.FormatPointer(memory.ClaimKind, m.ShortID)
 		opts.Legacy = !hasMentions
 		m.Epistemic = "inferred"
 		if m.Confirmation == "confirmed" {
@@ -179,9 +180,10 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 	}
 	// Evidence is needed by both workspace cards and model callers. Preserve the
 	// source deduplication while showing the quoted location, including long-message tails.
-	rows, err = tx.Query(ctx, `SELECT DISTINCT ON(e.target_id::text,v.source_id::text,v.version) e.target_id::text,v.source_id::text,v.version,v.title,substring(v.body FROM greatest(0,coalesce((e.locator->>'start_rune')::int,0))+1 FOR 400),rv.recorded_at
+	rows, err = tx.Query(ctx, `SELECT DISTINCT ON(e.target_id::text,v.source_id::text,v.version) e.target_id::text,v.source_id::text,v.version,v.title,substring(v.body FROM greatest(0,coalesce((e.locator->>'start_rune')::int,0))+1 FOR 400),rv.recorded_at,coalesce((to_jsonb(sr)->>'short_id')::bigint,0)
  FROM evidence e JOIN source_versions v ON(v.owner_id,v.source_id,v.version)=(e.owner_id,e.source_id,e.source_version)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
+ LEFT JOIN memory_records sr ON(sr.owner_id,sr.id)=(v.owner_id,v.source_id)
  WHERE e.owner_id=$1 AND e.target_id=ANY($2::uuid[]) AND ($3 OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=v.owner_id AND g.record_id=v.source_id AND g.principal_id=$4))
  ORDER BY e.target_id::text,v.source_id::text,v.version,coalesce((e.locator->>'start_rune')::int,0)`, string(scope.OwnerID), ids, scope.IsOwner, scope.PrincipalID)
 	if err != nil {
@@ -191,10 +193,11 @@ func (s *Store) p2LegacyReadMemoriesTx(ctx context.Context, tx pgx.Tx, scope mem
 		var id string
 		var ref workspace.SourceRef
 		var at time.Time
-		if err := rows.Scan(&id, &ref.SourceID, &ref.Version, &ref.Label, &ref.Excerpt, &at); err != nil {
+		if err := rows.Scan(&id, &ref.SourceID, &ref.Version, &ref.Label, &ref.Excerpt, &at, &ref.ShortID); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		ref.ShortCode = memory.FormatPointer(memory.SourceKind, ref.ShortID)
 		ref.At = at.UTC().Format(time.RFC3339Nano)
 		i := indices[id]
 		result[i].Sources = append(result[i].Sources, ref)
@@ -427,7 +430,7 @@ func (s *Store) p2LegacyRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
 	// as a scan per row, made this take a minute or more over tens of
 	// thousands of records.
 	querySQL := `WITH linked AS (SELECT m.member_id FROM episode_members m JOIN memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
- SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,
+ SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,coalesce((to_jsonb(r)->>'short_id')::bigint,0) AS short_id,
 		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
 		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
          +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
@@ -455,7 +458,7 @@ func (s *Store) p2LegacyRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
  )`
 	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
-         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable
+         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.short_id
  FROM picked p
  JOIN LATERAL (SELECT m.body FROM memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
@@ -480,7 +483,7 @@ func (s *Store) p2LegacyRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable"
+	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,short_id"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
 	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, intakestore.EmbeddingDimensions(vector), b.Candidates + 1, offset, tokens, scope.Team}
 	if len(structured) > 0 {
@@ -519,7 +522,7 @@ func (s *Store) p2LegacyRecallTx(ctx context.Context, tx pgx.Tx, scope memory.Sc
 		var role, branch string
 		var gaps []string
 		var excerpt memory.RecallExcerpt
-		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable); err != nil {
+		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &excerpt.ShortID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -1019,7 +1022,7 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 			}
 		}
 		seen[m.ID] = true
-		alias := fmt.Sprintf("M%d", len(sent)+1)
+		alias := contextbuilder.PreferredAlias("M", m.ShortID, sent)
 		sent[alias] = m
 		contextClaims = append(contextClaims, evidencestore.EvidenceContextClaim{Label: alias, Ref: memory.Ref{ID: memory.ID(m.ID), Version: m.Version, Kind: memory.ClaimKind}, Text: m.Text})
 		fmt.Fprintf(&prompt, "[%s / %s / trust=%s / confirmation=%s / acquisition=%s] %s\n", alias, m.Epistemic, m.Trust, m.Confirmation, m.Acquisition, m.Text+contextbuilder.MemorySuffix(m, loc))
@@ -1040,7 +1043,7 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 	}
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	for i, excerpt := range excerpts {
-		alias := fmt.Sprintf("S%d", i+1)
+		alias := contextbuilder.ExcerptAlias(excerpt, i)
 		at, label := contextbuilder.ExcerptTime(excerpt)
 		role := excerpt.Role
 		switch role {
@@ -1059,7 +1062,7 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 		// The prompt's UUID redaction must also be reflected in its cited text.
 		excerpt.Text = deskUUID.ReplaceAllString(excerpt.Text, "（标识已隐藏）")
 		fmt.Fprintf(&prompt, "[%s / %s / %s %s%s] %s\n", alias, excerpt.Title, label, at.In(loc).Format("2006-01-02"), role, excerpt.Text)
-		c.Sources[alias] = workspace.DeskSourceItem{Kind: "source", MemoryID: string(excerpt.ID), Version: excerpt.Version, Text: excerpt.Text, SourceID: string(excerpt.ID), SourceVersion: excerpt.Version, At: deskstore.StringPointer(at.Format(time.RFC3339))}
+		c.Sources[alias] = workspace.DeskSourceItem{ShortID: excerpt.ShortID, ShortCode: memory.FormatPointer(memory.SourceKind, excerpt.ShortID), Kind: "source", MemoryID: string(excerpt.ID), Version: excerpt.Version, Text: excerpt.Text, SourceID: string(excerpt.ID), SourceVersion: excerpt.Version, At: deskstore.StringPointer(at.Format(time.RFC3339))}
 		c.Dependencies = append(c.Dependencies, excerpt.Ref)
 	}
 	if len(excerpts) == 0 {
@@ -1076,13 +1079,13 @@ func (s *Store) p2LegacySecretaryPrompt(ctx context.Context, tx pgx.Tx, scope me
 		c.Dependencies = append(c.Dependencies, group.Window.ProofRefs...)
 		fmt.Fprintf(&prompt, "%s 的原对话片段：\n", group.Label)
 		for _, message := range group.Window.Messages {
-			alias := fmt.Sprintf("S%d", len(c.Sources)+1)
+			alias := contextbuilder.PreferredAlias("S", message.ShortID, c.Sources)
 			prompt.WriteString(contextbuilder.MessageLine(alias, message, loc))
 			at := message.RecordedAt
 			if message.ExpressedAt != nil {
 				at = *message.ExpressedAt
 			}
-			c.Sources[alias] = workspace.DeskSourceItem{Kind: "source", MemoryID: string(message.ID), Version: message.Version, Text: message.Text, SourceID: string(message.ID), SourceVersion: message.Version, At: deskstore.StringPointer(at.Format(time.RFC3339))}
+			c.Sources[alias] = workspace.DeskSourceItem{ShortID: message.ShortID, ShortCode: memory.FormatPointer(memory.SourceKind, message.ShortID), Kind: "source", MemoryID: string(message.ID), Version: message.Version, Text: message.Text, SourceID: string(message.ID), SourceVersion: message.Version, At: deskstore.StringPointer(at.Format(time.RFC3339))}
 			c.Dependencies = append(c.Dependencies, message.Ref)
 		}
 		contextbuilder.WriteGaps(&prompt, group.Label, group.Window.Gaps)

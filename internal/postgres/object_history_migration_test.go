@@ -103,7 +103,8 @@ func legacyMemoryFixture(t *testing.T, s *Store) func() {
  ALTER TABLE memory_records ADD COLUMN memory_origin text,
  ADD COLUMN sensitivity_score double precision NOT NULL DEFAULT 0.25,
  ADD COLUMN privacy_drawer text NOT NULL DEFAULT 'work',
- ADD COLUMN privacy_manual boolean NOT NULL DEFAULT false;
+ ADD COLUMN privacy_manual boolean NOT NULL DEFAULT false,
+ ADD COLUMN short_id bigint;
  CREATE TABLE embeddings_half (owner_id uuid, record_id uuid, record_version integer, model text);
  CREATE TABLE owner_embedding_state (owner_id uuid PRIMARY KEY, active_vector_store text NOT NULL DEFAULT 'legacy', active_model text NOT NULL DEFAULT '', shadow_model text NOT NULL DEFAULT '');
  CREATE FUNCTION owner_has_vault_records(p_owner uuid) RETURNS boolean LANGUAGE sql STABLE AS $$ SELECT EXISTS(SELECT 1 FROM memory_records WHERE owner_id=p_owner AND privacy_drawer='vault') $$;
@@ -112,9 +113,9 @@ func legacyMemoryFixture(t *testing.T, s *Store) func() {
  CREATE VIEW owner_memory_records AS SELECT * FROM memory_records;
  CREATE VIEW self_memory_records AS SELECT * FROM memory_records WHERE false;
  CREATE VIEW owner_memory_text AS SELECT * FROM memory_text;
- CREATE VIEW owner_sources AS SELECT s.*,r.memory_origin,r.version,r.state,r.sensitivity_score,r.privacy_drawer,r.privacy_manual FROM sources s JOIN memory_records r USING(owner_id,id);
+ CREATE VIEW owner_sources AS SELECT s.*,r.memory_origin,r.version,r.state,r.sensitivity_score,r.privacy_drawer,r.privacy_manual,r.short_id FROM sources s JOIN memory_records r USING(owner_id,id);
  CREATE VIEW owner_claim_revisions AS SELECT * FROM claim_revisions;
- CREATE VIEW owner_claims AS SELECT * FROM claims;`); err != nil {
+ CREATE VIEW owner_claims AS SELECT c.*,r.memory_origin,r.version,r.state,r.short_id FROM claims c JOIN memory_records r USING(owner_id,id);`); err != nil {
 		t.Fatal(err)
 	}
 	return func() {
@@ -123,7 +124,7 @@ func legacyMemoryFixture(t *testing.T, s *Store) func() {
   DROP VIEW owner_privacy_links,owner_vault_refs,owner_sources,owner_memory_text,self_memory_records,owner_memory_records,owner_claims,owner_claim_revisions;
   DROP FUNCTION owner_has_vault_records(uuid);
   DROP TABLE embeddings_half,owner_embedding_state;
-  ALTER TABLE memory_records DROP COLUMN memory_origin,DROP COLUMN sensitivity_score,DROP COLUMN privacy_drawer,DROP COLUMN privacy_manual;`); err != nil {
+  ALTER TABLE memory_records DROP COLUMN memory_origin,DROP COLUMN sensitivity_score,DROP COLUMN privacy_drawer,DROP COLUMN privacy_manual,DROP COLUMN short_id;`); err != nil {
 			t.Fatal(err)
 		}
 	}

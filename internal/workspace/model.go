@@ -32,11 +32,13 @@ var ErrExpired = errors.New("action expired")
 var ErrBudget = errors.New("daily budget exceeded")
 
 type SourceRef struct {
-	SourceID string `json:"sourceId"`
-	Version  int    `json:"version,omitempty"`
-	Label    string `json:"label"`
-	Excerpt  string `json:"excerpt,omitempty"`
-	At       string `json:"at"`
+	ShortID   int64  `json:"shortId,omitempty"`
+	ShortCode string `json:"shortCode,omitempty"`
+	SourceID  string `json:"sourceId"`
+	Version   int    `json:"version,omitempty"`
+	Label     string `json:"label"`
+	Excerpt   string `json:"excerpt,omitempty"`
+	At        string `json:"at"`
 }
 type Revision struct {
 	SourceID string `json:"sourceId,omitempty"`
@@ -219,6 +221,8 @@ type Memory struct {
 	Mentions           []MemoryMention `json:"mentions"`
 	HalfLifeDays       float64         `json:"halfLifeDays"`
 	ReinforcementLimit float64         `json:"reinforcementLimit"`
+	ShortID            int64           `json:"shortId,omitempty"`
+	ShortCode          string          `json:"shortCode,omitempty"`
 	ID                 string          `json:"id"`
 	Version            int             `json:"recordVersion"`
 	Kind               string          `json:"kind"`
@@ -249,6 +253,9 @@ func (m Memory) MarshalJSON() ([]byte, error) {
 	}
 	if m.Trust == "" {
 		m.Trust = "stated"
+	}
+	if m.ShortCode == "" && m.ShortID > 0 {
+		m.ShortCode = memory.FormatPointer(memory.ClaimKind, m.ShortID)
 	}
 	m.ContextDependent = memory.ContextDependent(m.Text)
 	return json.Marshal(wire(m))

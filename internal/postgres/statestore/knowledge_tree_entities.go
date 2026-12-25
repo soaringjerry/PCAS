@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -17,7 +18,7 @@ func loadKnowledgeTreeEntitiesTx(
 ) error {
 	// 6. Places from claim_mentions (role='place') joined with entity_places geo metadata.
 	plRows, err := tx.Query(ctx, `
-SELECT er.id::text, ev.name, count(DISTINCT r.id), max(coalesce(rv.expressed_at, r.updated_at)),
+SELECT er.id::text, coalesce(er.short_id, 0), ev.name, count(DISTINCT r.id), max(coalesce(rv.expressed_at, r.updated_at)),
   ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
 FROM claim_mentions cm
 JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
@@ -28,28 +29,31 @@ JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_i
 LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
 WHERE cm.owner_id = $1 AND cm.role = 'place' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = '' AND er.state = 'active'
   AND claim_source_is_current(r.owner_id, r.id, r.version, now())
-GROUP BY er.id, ev.name, ep.geo_lat, ep.geo_lng, ep.geo_radius_m, ep.address
+GROUP BY er.id, er.short_id, ev.name, ep.geo_lat, ep.geo_lng, ep.geo_radius_m, ep.address
 ORDER BY count(DISTINCT r.id) DESC, ev.name`, owner)
 	if err != nil {
 		return err
 	}
 	for plRows.Next() {
 		var eid, name, addr string
+		var shortID int64
 		var cnt int
 		var latest *time.Time
 		var lat, lng *float64
 		var rad *int
-		if err := plRows.Scan(&eid, &name, &cnt, &latest, &lat, &lng, &rad, &addr); err != nil {
+		if err := plRows.Scan(&eid, &shortID, &name, &cnt, &latest, &lat, &lng, &rad, &addr); err != nil {
 			plRows.Close()
 			return err
 		}
 		entry := workspace.KnowledgeTreeEntry{
-			Key:      "place:" + eid,
-			Kind:     "place",
-			Name:     name,
-			Path:     "places/" + name + ".md",
-			EntityID: eid,
-			Count:    cnt,
+			ShortID:   shortID,
+			ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+			Key:       "place:" + eid,
+			Kind:      "place",
+			Name:      name,
+			Path:      "places/" + name + ".md",
+			EntityID:  eid,
+			Count:     cnt,
 		}
 		if latest != nil {
 			entry.LatestAt = latest.UTC().Format(time.RFC3339)
@@ -88,31 +92,34 @@ org_hits AS (
   FROM current_claims c
   WHERE c.subject_id IS NOT NULL
 )
-SELECT er.id::text, ev.name, count(DISTINCT h.claim_id), max(h.ts)
+SELECT er.id::text, coalesce(er.short_id, 0), ev.name, count(DISTINCT h.claim_id), max(h.ts)
 FROM org_hits h
 JOIN owner_memory_records er ON (er.owner_id, er.id) = ($1, h.entity_id) AND er.state = 'active'
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
 WHERE ev.entity_type = 'organization'
-GROUP BY er.id, ev.name
+GROUP BY er.id, er.short_id, ev.name
 ORDER BY count(DISTINCT h.claim_id) DESC, ev.name`, owner)
 	if err != nil {
 		return err
 	}
 	for orgRows.Next() {
 		var eid, name string
+		var shortID int64
 		var cnt int
 		var latest *time.Time
-		if err := orgRows.Scan(&eid, &name, &cnt, &latest); err != nil {
+		if err := orgRows.Scan(&eid, &shortID, &name, &cnt, &latest); err != nil {
 			orgRows.Close()
 			return err
 		}
 		entry := workspace.KnowledgeTreeEntry{
-			Key:      "entity:" + eid,
-			Kind:     "organization",
-			Name:     name,
-			Path:     "organizations/" + name + ".md",
-			EntityID: eid,
-			Count:    cnt,
+			ShortID:   shortID,
+			ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+			Key:       "entity:" + eid,
+			Kind:      "organization",
+			Name:      name,
+			Path:      "organizations/" + name + ".md",
+			EntityID:  eid,
+			Count:     cnt,
 		}
 		if latest != nil {
 			entry.LatestAt = latest.UTC().Format(time.RFC3339)

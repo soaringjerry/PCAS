@@ -83,7 +83,7 @@ func RenderMemories(in Memories) RenderedMemories {
 					}
 				}
 				if alias == "" {
-					alias = fmt.Sprintf("M%d", len(r.Sent)+1)
+					alias = contextbuilder.PreferredAlias("M", m.ShortID, r.Sent)
 					e := memory.ContextEvent{Ref: claim(alias, m).Ref, Alias: alias, Source: "retrieval", Layer: "L4a", Drawer: m.PrivacyDrawer}
 					if dst == &stable {
 						e.Source, e.Layer = "summary_anchor", "BP2"
@@ -132,7 +132,7 @@ func RenderMemories(in Memories) RenderedMemories {
 			denyMemory(g, ref)
 			continue
 		}
-		alias := fmt.Sprintf("M%d", len(r.Sent)+1)
+		alias := contextbuilder.PreferredAlias("M", m.ShortID, r.Sent)
 		if !g.Admit(memory.ContextEvent{Ref: ref, Alias: alias, Source: "retrieval", Layer: "L4a", Drawer: m.PrivacyDrawer}) {
 			continue
 		}
@@ -155,9 +155,10 @@ func RenderMemories(in Memories) RenderedMemories {
 	return r
 }
 
-func sourceItem(ref memory.Ref, text string, at time.Time, connector, label string) workspace.DeskSourceItem {
+func sourceItem(ref memory.Ref, shortID int64, text string, at time.Time, connector, label string) workspace.DeskSourceItem {
 	stamp := at.Format(time.RFC3339)
 	return workspace.DeskSourceItem{
+		ShortID: shortID, ShortCode: memory.FormatPointer(memory.SourceKind, shortID),
 		Kind: "source", MemoryID: string(ref.ID), Version: ref.Version, Text: text,
 		SourceID: string(ref.ID), SourceVersion: ref.Version, At: &stamp,
 		Connector: connector, Label: label,
@@ -178,7 +179,7 @@ func renderExcerpts(excerpts []memory.RecallExcerpt, loc *time.Location, sources
 	deps := []memory.Ref{}
 	fmt.Fprintln(&out, excerptHeading)
 	for i, excerpt := range excerpts {
-		alias := fmt.Sprintf("S%d", i+1)
+		alias := contextbuilder.ExcerptAlias(excerpt, i)
 		at, label := contextbuilder.ExcerptTime(excerpt)
 		role := excerpt.Role
 		switch role {
@@ -201,7 +202,7 @@ func renderExcerpts(excerpts []memory.RecallExcerpt, loc *time.Location, sources
 		if strings.TrimSpace(excerpt.Text) != "" {
 			written.add(excerpt.Ref, "source", line)
 		}
-		sources[alias] = sourceItem(excerpt.Ref, excerpt.Text, at, excerpt.Connector, excerpt.Title)
+		sources[alias] = sourceItem(excerpt.Ref, excerpt.ShortID, excerpt.Text, at, excerpt.Connector, excerpt.Title)
 		deps = append(deps, excerpt.Ref)
 	}
 	if len(excerpts) == 0 {
@@ -226,7 +227,7 @@ func renderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 		deps = append(deps, group.Window.ProofRefs...)
 		fmt.Fprintf(&out, "%s 的原对话片段：\n", group.Label)
 		for _, message := range group.Window.Messages {
-			alias := contextbuilder.NextAlias("S", sources)
+			alias := contextbuilder.PreferredAlias("S", message.ShortID, sources)
 			line := contextbuilder.MessageLine(alias, message, loc)
 			out.WriteString(line)
 			if written != nil && hasEvidenceText(message.Text) {
@@ -253,7 +254,7 @@ func renderEvidence(groups []contextbuilder.EvidenceGroup, gaps []string, loc *t
 			if message.Anchor {
 				title = group.Window.Title
 			}
-			sources[alias] = sourceItem(message.Ref, HideIdentifiers(message.Text), at, "", title)
+			sources[alias] = sourceItem(message.Ref, message.ShortID, HideIdentifiers(message.Text), at, "", title)
 			deps = append(deps, message.Ref)
 		}
 		contextbuilder.WriteGaps(&out, group.Label, group.Window.Gaps)
@@ -283,11 +284,11 @@ func (c *Context) renderPointers(g *memory.ContextGateway, out *strings.Builder,
 	c.Use.Dependencies = uniqueRefs(shown.Dependencies)
 	for i, e := range excerpts {
 		at, _ := contextbuilder.ExcerptTime(e)
-		alias := fmt.Sprintf("S%d", i+1)
+		alias := contextbuilder.ExcerptAlias(e, i)
 		if !visible[alias] {
 			continue
 		}
-		c.Sources[alias] = sourceItem(e.Ref, contextbuilder.FoldLongURLs(HideIdentifiers(e.Text)), at, e.Connector, e.Title)
+		c.Sources[alias] = sourceItem(e.Ref, e.ShortID, contextbuilder.FoldLongURLs(HideIdentifiers(e.Text)), at, e.Connector, e.Title)
 		c.Dependencies = append(c.Dependencies, e.Ref)
 	}
 	remaining := contextbuilder.JEVRunes

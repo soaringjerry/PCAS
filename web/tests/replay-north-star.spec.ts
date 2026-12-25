@@ -116,17 +116,17 @@ test('Observe v4 North Star counts alias-keyed JEV decisions, excludes static BP
       ...base.nodes,
       { id: 'ref-l1', kind: 'claim', label: '长期规则 L1', stage: 'expand', lane: 'main', atMs: 120, memorySource: 'reference', reviewPath: 'stable' },
       { id: 'ref-l2', kind: 'claim', label: '交接规则 L2a', stage: 'expand', lane: 'main', atMs: 130, memorySource: 'reference', reviewPath: 'handover' },
-      { id: 'S1', kind: 'source', label: '原文候选 S1', alias: 'S1', stage: 'sieve', lane: 'main', atMs: 420, memorySource: 'candidate' },
-      { id: 'M1', kind: 'claim', label: '记忆候选 M1', alias: 'M1', stage: 'sieve', lane: 'main', atMs: 430, memorySource: 'candidate' },
-      { id: 'M2', kind: 'claim', label: '筛除候选 M2', alias: 'M2', stage: 'sieve', lane: 'main', atMs: 440, memorySource: 'candidate' },
+      { id: 'S28652', kind: 'source', label: '原文候选 S28652', alias: 'S28652', stage: 'sieve', lane: 'main', atMs: 420, memorySource: 'candidate' },
+      { id: 'M10240', kind: 'claim', label: '记忆候选 M10240', alias: 'M10240', stage: 'sieve', lane: 'main', atMs: 430, memorySource: 'candidate' },
+      { id: 'M10241', kind: 'claim', label: '筛除候选 M10241', alias: 'M10241', stage: 'sieve', lane: 'main', atMs: 440, memorySource: 'candidate' },
     ],
     jevDecisions: [
-      { nodeId: 'S1', verdict: 'open', reason: '需要查看原文' },
-      { nodeId: 'M1', verdict: 'keep', reason: '直接相关' },
-      { nodeId: 'M2', verdict: 'dropped', reason: '无关' },
+      { nodeId: 'S28652', verdict: 'open', reason: '需要查看原文' },
+      { nodeId: 'M10240', verdict: 'keep', reason: '直接相关' },
+      { nodeId: 'M10241', verdict: 'dropped', reason: '无关' },
     ],
     contextEvents: [
-      { seq: 1, stage: 'recall', source: 'vector_seed', memoryId: 'S1', target: 'l4' },
+      { seq: 1, stage: 'recall', source: 'vector_seed', memoryId: 'S28652', target: 'l4' },
     ],
   }
   const livePayload = {
@@ -176,12 +176,14 @@ test('Observe v4 North Star counts alias-keyed JEV decisions, excludes static BP
   const flow = page.getByRole('region', { name: '记忆检索与多轮推理北极星视图' })
   await expect(flow).toBeVisible()
 
-  // JEV card must reflect real alias-keyed counts (1 keep, 1 open, 1 dropped), never 0/0/0
+  // JEV card must reflect real alias-keyed counts (1 keep, 1 open, 1 dropped) and 6-char permanent pointer IDs
   const jevCard = flow.locator('[data-ns-anchor="jev"]')
   await expect(jevCard).toContainText('审阅 3 条')
   await expect(jevCard).toContainText('保留 1')
   await expect(jevCard).toContainText('调原文 1')
   await expect(jevCard).toContainText('筛除 1')
+  await expect(jevCard).toContainText('S28652')
+  await expect(jevCard).toContainText('M10240')
 
   // Graph card must honestly say 0 hops when contextEvents has no graph_hop
   await expect(flow.locator('[data-ns-anchor="graph"]')).toContainText('本轮无多跳扩展')

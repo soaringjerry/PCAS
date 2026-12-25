@@ -58,7 +58,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	if excludeVault {
 		visible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
 	}
-	columns := `r.id::text,rv.version,v.body,coalesce(c.role,''),rv.expressed_at,rv.recorded_at,v.title,coalesce(c.conversation_key,''),coalesce(c.branch,''),s.external_id,` + permitted + `,r.version,` + visible
+	columns := `r.id::text,rv.version,coalesce(r.short_id,0),v.body,coalesce(c.role,''),rv.expressed_at,rv.recorded_at,v.title,coalesce(c.conversation_key,''),coalesce(c.branch,''),s.external_id,` + permitted + `,r.version,` + visible
 	from := ` FROM owner_memory_records r JOIN sources s ON(s.owner_id,s.id)=(r.owner_id,r.id)
  JOIN source_versions v ON(v.owner_id,v.source_id)=(r.owner_id,r.id)
  JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(v.owner_id,v.source_id,v.version)
@@ -68,7 +68,7 @@ func conversationWindowTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		var p conversationPoint
 		p.Kind = memory.SourceKind
 		var allowed bool
-		err := row.Scan(&p.ID, &p.Version, &p.Text, &p.Role, &p.ExpressedAt, &p.RecordedAt, &p.title, &p.conversation, &p.branch, &p.external, &p.permitted, &p.currentVersion, &allowed)
+		err := row.Scan(&p.ID, &p.Version, &p.ShortID, &p.Text, &p.Role, &p.ExpressedAt, &p.RecordedAt, &p.title, &p.conversation, &p.branch, &p.external, &p.permitted, &p.currentVersion, &allowed)
 		if err == nil && !allowed {
 			modelcall.CountFilteredRef(ctx, p.Ref)
 			p.permitted = false

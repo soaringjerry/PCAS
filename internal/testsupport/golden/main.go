@@ -19,6 +19,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -33,6 +34,37 @@ type rule struct {
 	Status  int    `json:"status"`
 	Once    bool   `json:"once"`
 }
+
+var (
+	firstSourcePattern = regexp.MustCompile(`(?m)^(?:\[)?(S\d+)(?:\s*[|/\]])`)
+	firstMemoryPattern = regexp.MustCompile(`(?m)^(?:\[)?(M\d+)(?:\s*[|/\]])`)
+)
+
+// expandPromptAliases lets fixture rules cite the permanent short pointer ID
+// actually presented in the model prompt (e.g. S47, M12) rather than assuming
+// ephemeral S1/M1 numbering across shared test databases.
+func expandPromptAliases(content, fullPrompt string) string {
+	if strings.Contains(content, "{{first_source}}") {
+		section := fullPrompt
+		if _, after, ok := strings.Cut(fullPrompt, "相关原话"); ok {
+			section = after
+		}
+		if match := firstSourcePattern.FindStringSubmatch(section); len(match) == 2 {
+			content = strings.ReplaceAll(content, "{{first_source}}", match[1])
+		}
+	}
+	if strings.Contains(content, "{{first_memory}}") {
+		section := fullPrompt
+		if _, after, ok := strings.Cut(fullPrompt, "召回的记忆"); ok {
+			section = after
+		}
+		if match := firstMemoryPattern.FindStringSubmatch(section); len(match) == 2 {
+			content = strings.ReplaceAll(content, "{{first_memory}}", match[1])
+		}
+	}
+	return content
+}
+
 type fixture struct {
 	sync.Mutex
 	Rules   []rule           `json:"rules"`
@@ -125,13 +157,16 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		system, prompt := "", ""
+		var promptParts []string
 		for _, m := range in.Messages {
 			if m.Role == "system" {
 				system = m.Content
 			} else {
 				prompt = m.Content
+				promptParts = append(promptParts, m.Content)
 			}
 		}
+		fullPrompt := strings.Join(promptParts, "\n")
 		kind := "assistant"
 		if strings.Contains(system, "唯一前台声音") {
 			kind = "secretary"
@@ -222,6 +257,7 @@ func (f *fixture) serve(w http.ResponseWriter, r *http.Request) {
 			respond(w, map[string]any{"error": map[string]string{"message": "fixture upstream timeout", "code": "fixture_error"}})
 			return
 		}
+		selected.Content = expandPromptAliases(selected.Content, fullPrompt)
 		respond(w, map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": selected.Content}}}, "usage": map[string]int{"prompt_tokens": 100, "completion_tokens": 20}})
 		return
 	}

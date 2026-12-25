@@ -142,6 +142,11 @@ func TestGatewayLabelsCandidateLimitWithoutNegativeDecision(t *testing.T) {
 		m.ID = fmt.Sprintf("bill%d", len(u.memories))
 		u.memories = append(u.memories, m)
 	}
+	for len(u.excerpts) < 15 {
+		e := u.excerpts[0]
+		e.Ref.ID = memory.ID(fmt.Sprintf("src%d", len(u.excerpts)))
+		u.excerpts = append(u.excerpts, e)
+	}
 	g := memory.NewContextGateway()
 	composeGateway(t, g, u, func(_ context.Context, _ string, trace contextbuilder.JEVTrace) contextbuilder.JEVTrace {
 		trace.Fallback = "skipped"

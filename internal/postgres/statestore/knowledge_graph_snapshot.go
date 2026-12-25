@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 	"github.com/soaringjerry/PCAS/internal/workspace/graphintel"
 )
@@ -331,6 +332,7 @@ claim_src AS MATERIALIZED (
 ),
 links AS (
   SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
+    coalesce(er.short_id, 0) AS short_id,
     ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
@@ -340,6 +342,7 @@ links AS (
   WHERE ev.entity_type IN ('project', 'area', 'organization', 'person', 'topic')
   UNION
   SELECT c.claim_id, 'entity:' || er.id::text AS key, ev.entity_type AS kind, er.id::text AS entity_id,
+    coalesce(er.short_id, 0) AS short_id,
     ev.name, coalesce(ev.disambiguation->>'work_item_id', '') AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
@@ -348,6 +351,7 @@ links AS (
   WHERE c.subject_id IS NOT NULL AND ev.entity_type IN ('project', 'area', 'organization', 'person', 'topic')
   UNION
   SELECT c.claim_id, 'place:' || er.id::text AS key, 'place' AS kind, er.id::text AS entity_id,
+    coalesce(er.short_id, 0) AS short_id,
     ev.name, '' AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
@@ -357,6 +361,7 @@ links AS (
   WHERE cm.role = 'place' OR ev.entity_type = 'place'
   UNION
   SELECT c.claim_id, 'place:' || er.id::text AS key, 'place' AS kind, er.id::text AS entity_id,
+    coalesce(er.short_id, 0) AS short_id,
     ev.name, '' AS work_item_id,
     coalesce(ev.disambiguation->>'hidden_in_graph', 'false') = 'true' AS hidden, c.ts
   FROM current_claims c
@@ -364,7 +369,7 @@ links AS (
   JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = ($1, er.id, er.version)
   WHERE c.subject_id IS NOT NULL AND ev.entity_type = 'place'
 )
-SELECT l.claim_id::text, l.key, l.kind, l.entity_id, l.name, l.work_item_id, l.hidden, l.ts,
+SELECT l.claim_id::text, l.key, l.kind, l.entity_id, l.short_id, l.name, l.work_item_id, l.hidden, l.ts,
   coalesce(cs.conv_key, ''), coalesce(cs.connector, '')
 FROM links l
 LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
@@ -385,9 +390,10 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 
 	for rows.Next() {
 		var cid, key, kind, eid, name, workItemID, convKey, connector string
+		var shortID int64
 		var hidden bool
 		var ts time.Time
-		if err := rows.Scan(&cid, &key, &kind, &eid, &name, &workItemID, &hidden, &ts, &convKey, &connector); err != nil {
+		if err := rows.Scan(&cid, &key, &kind, &eid, &shortID, &name, &workItemID, &hidden, &ts, &convKey, &connector); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -403,12 +409,14 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 		acc := rawNodes[key]
 		if acc == nil {
 			n := workspace.KnowledgeGraphNode{
-				Key:      key,
-				Kind:     kind,
-				Name:     name,
-				EntityID: eid,
-				HasAlert: snap.alertEntityIDs[eid],
-				Woven:    snap.wovenEntityIDs[eid],
+				ShortID:   shortID,
+				ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+				Key:       key,
+				Kind:      kind,
+				Name:      name,
+				EntityID:  eid,
+				HasAlert:  snap.alertEntityIDs[eid],
+				Woven:     snap.wovenEntityIDs[eid],
 			}
 			if kind == "project" {
 				if workItemID != "" {

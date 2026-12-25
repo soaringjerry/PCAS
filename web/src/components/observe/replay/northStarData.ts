@@ -462,7 +462,7 @@ export function deriveNorthStarView(
       id: clickId,
       index: jevIdx,
       label: target ? canvasLabel(target) : d.nodeId,
-      alias: target?.alias ?? (d.nodeId.length <= 5 ? d.nodeId : undefined),
+      alias: target?.alias ?? (/^[MSEG]\d+$/i.test(d.nodeId) ? d.nodeId : undefined),
       isVector: target ? vectorIds.has(target.id) : false,
       isHop: target ? realHopIds.has(target.id) : false,
       visible: revealed,

@@ -183,7 +183,7 @@ ORDER BY a.alias`, owner)
 
 	// 4. Groups from status_current_members (self, project, person, area, topic) + latest timestamp & linked work_item_id.
 	gRows, err := tx.Query(ctx, `
-SELECT m.key, m.kind, m.name, coalesce(m.entity_id::text, ''), count(*),
+SELECT m.key, m.kind, m.name, coalesce(m.entity_id::text, ''), coalesce(er.short_id, 0), count(*),
   max(coalesce(rv.expressed_at, r.updated_at)),
   coalesce(ev.disambiguation->>'work_item_id', '')
 FROM status_current_members m
@@ -192,7 +192,7 @@ JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (m.owner_id
 LEFT JOIN owner_memory_records er ON m.entity_id IS NOT NULL AND (er.owner_id, er.id) = (m.owner_id, m.entity_id)
 LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 WHERE m.owner_id = $1
-GROUP BY m.key, m.kind, m.name, m.entity_id, ev.disambiguation->>'work_item_id'
+GROUP BY m.key, m.kind, m.name, m.entity_id, er.short_id, ev.disambiguation->>'work_item_id'
 ORDER BY count(*) DESC, m.name`, owner)
 	if err != nil {
 		return out, err
@@ -203,9 +203,12 @@ ORDER BY count(*) DESC, m.name`, owner)
 		var e workspace.KnowledgeTreeEntry
 		var latest *time.Time
 		var workItemID string
-		if err := gRows.Scan(&e.Key, &e.Kind, &e.Name, &e.EntityID, &e.Count, &latest, &workItemID); err != nil {
+		if err := gRows.Scan(&e.Key, &e.Kind, &e.Name, &e.EntityID, &e.ShortID, &e.Count, &latest, &workItemID); err != nil {
 			gRows.Close()
 			return out, err
+		}
+		if e.ShortID > 0 {
+			e.ShortCode = memory.FormatPointer(memory.EntityKind, e.ShortID)
 		}
 		if latest != nil {
 			e.LatestAt = latest.UTC().Format(time.RFC3339)

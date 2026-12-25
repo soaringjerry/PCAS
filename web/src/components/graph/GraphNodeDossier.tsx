@@ -97,6 +97,9 @@ export function GraphNodeDossier({
               <>
                 <span className="gkg-dot" style={{ background: (KIND_META[activeDossier.node.kind] ?? KIND_META.topic).color }} />
                 {activeDossier.node.name}
+                {activeDossier.node.shortCode && (
+                  <span className="obs-mono small muted">{activeDossier.node.shortCode}</span>
+                )}
                 <Tag tone="info">{(KIND_META[activeDossier.node.kind] ?? KIND_META.topic).label}</Tag>
               </>
             ) : dossierError && dossierError.key === selectedKey ? (

@@ -41,7 +41,7 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
 			return err
 		}
 		rows, err := tx.Query(ctx, `SELECT DISTINCT ON (s.id)
- s.id::text, v.version, s.connector, v.title, v.body,
+ s.id::text, v.version, coalesce(r.short_id,0), s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
  FROM evidence e
@@ -62,7 +62,7 @@ func (t teamToolsStore) ClaimEvidenceSources(ctx context.Context, scope memory.S
 		defer rows.Close()
 		for rows.Next() {
 			var d teamtools.SourceDetail
-			if err := rows.Scan(&d.ID, &d.Version, &d.Connector, &d.Title, &d.Body, &d.Role, &d.Branch, &d.ConversationKey, &d.ExpressedAt, &d.RecordedAt); err != nil {
+			if err := rows.Scan(&d.ID, &d.Version, &d.ShortID, &d.Connector, &d.Title, &d.Body, &d.Role, &d.Branch, &d.ConversationKey, &d.ExpressedAt, &d.RecordedAt); err != nil {
 				return err
 			}
 			out = append(out, d)
@@ -84,7 +84,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 		if err != nil {
 			return err
 		}
-		err = tx.QueryRow(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
+		err = tx.QueryRow(ctx, `SELECT s.id::text, v.version, coalesce(r.short_id,0), s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
  FROM owner_memory_records r
@@ -96,7 +96,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
    AND v.version=CASE WHEN $3=0 THEN r.version ELSE $3 END
    AND (cardinality($6::text[]) = 0 OR NOT (s.connector = ANY($6::text[])))
    AND `+vis, string(scope.OwnerID), sourceID, version, agent.ID, thing, blocked).Scan(
-			&primary.ID, &primary.Version, &primary.Connector, &primary.Title, &primary.Body,
+			&primary.ID, &primary.Version, &primary.ShortID, &primary.Connector, &primary.Title, &primary.Body,
 			&primary.Role, &primary.Branch, &primary.ConversationKey, &primary.ExpressedAt, &primary.RecordedAt)
 		if err == pgx.ErrNoRows {
 			return memory.ErrNotFound
@@ -105,7 +105,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 			return err
 		}
 		if primary.ConversationKey != "" && primary.Branch != "historical" {
-			rows, sErr := tx.Query(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
+			rows, sErr := tx.Query(ctx, `SELECT s.id::text, v.version, coalesce(r.short_id,0), s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at
  FROM source_contexts c
@@ -125,7 +125,7 @@ func (t teamToolsStore) ReadSourceForAgent(ctx context.Context, scope memory.Sco
 			defer rows.Close()
 			for rows.Next() {
 				var sib teamtools.SourceDetail
-				if err := rows.Scan(&sib.ID, &sib.Version, &sib.Connector, &sib.Title, &sib.Body, &sib.Role, &sib.Branch, &sib.ConversationKey, &sib.ExpressedAt, &sib.RecordedAt); err != nil {
+				if err := rows.Scan(&sib.ID, &sib.Version, &sib.ShortID, &sib.Connector, &sib.Title, &sib.Body, &sib.Role, &sib.Branch, &sib.ConversationKey, &sib.ExpressedAt, &sib.RecordedAt); err != nil {
 					return err
 				}
 				siblings = append(siblings, sib)
@@ -178,7 +178,58 @@ func escapeLike(s string) string {
 	return strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(s)
 }
 
+func (t teamToolsStore) ResolveMemoryByShortID(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, shortID int64) (workspace.Memory, error) {
+	if shortID <= 0 {
+		return workspace.Memory{}, memory.ErrInvalid
+	}
+	var claimID string
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT r.id::text FROM owner_memory_records r
+ WHERE r.owner_id=$1 AND r.kind='claim' AND r.short_id=$2 AND r.state='active'`, string(scope.OwnerID), shortID).Scan(&claimID)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return workspace.Memory{}, memory.ErrNotFound
+	}
+	if err != nil {
+		return workspace.Memory{}, err
+	}
+	ms, err := t.GroupMemoriesForAgent(ctx, scope, agent, thing, "__ids__:"+claimID, "", 1)
+	if err != nil {
+		return workspace.Memory{}, err
+	}
+	if len(ms) == 0 {
+		return workspace.Memory{}, memory.ErrNotFound
+	}
+	return ms[0], nil
+}
+
+func (t teamToolsStore) ResolveSourceByShortID(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, shortID int64) (teamtools.SourceDetail, []teamtools.SourceDetail, error) {
+	if shortID <= 0 {
+		return teamtools.SourceDetail{}, nil, memory.ErrInvalid
+	}
+	var sourceID string
+	err := pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT r.id::text FROM owner_memory_records r
+ WHERE r.owner_id=$1 AND r.kind='source' AND r.short_id=$2 AND r.state='active'`, string(scope.OwnerID), shortID).Scan(&sourceID)
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return teamtools.SourceDetail{}, nil, memory.ErrNotFound
+	}
+	if err != nil {
+		return teamtools.SourceDetail{}, nil, err
+	}
+	return t.ReadSourceForAgent(ctx, scope, agent, thing, sourceID, 0)
+}
+
 func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.Scope, agent workspace.Agent, thing *string, query, connector string, limit int) ([]teamtools.SourceDetail, error) {
+	if ptrKind, shortID, ok := memory.ParsePointer(query); ok && ptrKind == memory.SourceKind {
+		if primary, _, err := t.ResolveSourceByShortID(ctx, scope, agent, thing, shortID); err == nil {
+			if connector == "" || primary.Connector == connector {
+				return []teamtools.SourceDetail{primary}, nil
+			}
+			return []teamtools.SourceDetail{}, nil
+		}
+	}
 	if limit <= 0 || limit > 20 {
 		limit = 8
 	}
@@ -196,7 +247,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 		if err != nil {
 			return err
 		}
-		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
+		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, coalesce(r.short_id,0), s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at,
  CASE WHEN cardinality($5::text[]) = 0 THEN 0
@@ -222,7 +273,7 @@ func (t teamToolsStore) SearchSourcesForAgent(ctx context.Context, scope memory.
 		for rows.Next() {
 			var d teamtools.SourceDetail
 			var score int
-			if err := rows.Scan(&d.ID, &d.Version, &d.Connector, &d.Title, &d.Body, &d.Role, &d.Branch, &d.ConversationKey, &d.ExpressedAt, &d.RecordedAt, &score); err != nil {
+			if err := rows.Scan(&d.ID, &d.Version, &d.ShortID, &d.Connector, &d.Title, &d.Body, &d.Role, &d.Branch, &d.ConversationKey, &d.ExpressedAt, &d.RecordedAt, &score); err != nil {
 				return err
 			}
 			out = append(out, d)
@@ -352,7 +403,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 		}
 
 		// 2. Bounded compact rows ranked by match coverage and recency.
-		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, s.connector, v.title, v.body,
+		rows, err := tx.Query(ctx, `SELECT s.id::text, v.version, coalesce(r.short_id,0), s.connector, v.title, v.body,
  coalesce(c.role,''), coalesce(c.branch,''), coalesce(c.conversation_key,''),
  rv.expressed_at, rv.recorded_at,
  CASE WHEN cardinality($5::text[]) = 0 THEN 0
@@ -372,7 +423,7 @@ func (t teamToolsStore) ScanSourcesForAgent(ctx context.Context, scope memory.Sc
 		defer rows.Close()
 		for rows.Next() {
 			var hit teamtools.SourceScanHit
-			if err := rows.Scan(&hit.ID, &hit.Version, &hit.Connector, &hit.Title, &hit.Body, &hit.Role, &hit.Branch, &hit.ConversationKey, &hit.ExpressedAt, &hit.RecordedAt, &hit.MatchScore); err != nil {
+			if err := rows.Scan(&hit.ID, &hit.Version, &hit.ShortID, &hit.Connector, &hit.Title, &hit.Body, &hit.Role, &hit.Branch, &hit.ConversationKey, &hit.ExpressedAt, &hit.RecordedAt, &hit.MatchScore); err != nil {
 				return err
 			}
 			out.Items = append(out.Items, hit)

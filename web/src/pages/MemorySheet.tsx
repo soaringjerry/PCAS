@@ -56,6 +56,7 @@ export function MemorySheet({ memory, entity, group, onClose, onPick, onPickGrou
       onClose={onClose}
       top={
         <>
+          {memory.shortCode && <Tag>{memory.shortCode}</Tag>}
           <TrustMark memory={memory} />
           {memory.epistemic === 'confirmed' && <Tag tone="success">已确认</Tag>}
           <ProjectLink id={memory.projectId} />

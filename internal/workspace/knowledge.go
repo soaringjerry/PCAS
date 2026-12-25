@@ -79,6 +79,8 @@ type PlaceGeo struct {
 }
 
 type KnowledgeTreeEntry struct {
+	ShortID   int64                `json:"shortId,omitempty"`
+	ShortCode string               `json:"shortCode,omitempty"`
 	Key       string               `json:"key"`
 	Kind      string               `json:"kind"` // self, project, organization, person, area, topic, place
 	Name      string               `json:"name"`
@@ -141,6 +143,8 @@ type KnowledgeSelectorBadge struct {
 }
 
 type KnowledgeMemoryItem struct {
+	ShortID     int64    `json:"shortId,omitempty"`
+	ShortCode   string   `json:"shortCode,omitempty"`
 	ID          string   `json:"id"`
 	Text        string   `json:"text"`
 	Kind        string   `json:"kind"`
@@ -184,6 +188,8 @@ type KnowledgeCommunity struct {
 
 // KnowledgeGraphNode is one entity node in the global interactive knowledge graph.
 type KnowledgeGraphNode struct {
+	ShortID       int64   `json:"shortId,omitempty"`
+	ShortCode     string  `json:"shortCode,omitempty"`
 	Key           string  `json:"key"`
 	Kind          string  `json:"kind"` // project, area, organization, person, place, topic
 	Name          string  `json:"name"`

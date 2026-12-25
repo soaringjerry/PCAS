@@ -1,6 +1,8 @@
 import type { KnowledgeTreeEntry } from '../KnowledgeRepoView'
 
 export interface KnowledgeGraphNode {
+  shortId?: number
+  shortCode?: string
   key: string
   kind: 'project' | 'area' | 'organization' | 'person' | 'place' | 'topic'
   name: string

@@ -18,14 +18,14 @@ func TestJEVReviewsBoundedMaskedSummariesFromBothRankings(t *testing.T) {
 	at := time.Date(2026, 12, 3, 23, 30, 0, 0, time.UTC)
 	var claims []Claim
 	sent := map[string]workspace.Memory{}
-	for i := 4; i <= 23; i++ {
+	for i := 4; i <= 39; i++ {
 		id := fmt.Sprintf("M%d", i)
 		claims = append(claims, Claim{Label: id, Ref: memory.Ref{ID: uuid, Version: 1, Kind: memory.ClaimKind}})
 		sent[id] = workspace.Memory{ExpressedAt: at.Format(time.RFC3339), Trust: "stated", Text: "金额\n" + uuid + strings.Repeat("字", 200)}
 	}
 	excerpts := []memory.RecallExcerpt{{Ref: source(uuid), Connector: "gmail", Title: "账单\n" + uuid, Text: "未展开的原文", ExpressedAt: &at}}
 	trace := NewJEVTrace("核对\n"+uuid, claims, sent, excerpts, time.FixedZone("UTC+8", 8*3600))
-	if len(trace.Candidates) != 16 || trace.Candidates[0].ID != "M4" || trace.Candidates[1].ID != "S1" {
+	if len(trace.Candidates) != 32 || trace.Candidates[0].ID != "M4" || trace.Candidates[1].ID != "S1" {
 		t.Fatalf("unexpected review order: %+v", trace.Candidates)
 	}
 	for _, c := range trace.Candidates {
@@ -34,7 +34,7 @@ func TestJEVReviewsBoundedMaskedSummariesFromBothRankings(t *testing.T) {
 		}
 	}
 	trace.Decide(`{"keep":["M4","M4","M1","S1","M5","M6","M7","M8","M9"],"open":["S3","M9","M4","M4","S1","M5"],"reason":"` + uuid + strings.Repeat("合", 100) + `"}`)
-	if !slices.Equal(trace.Keep, []string{"M4", "S1", "M5", "M6", "M7", "M8"}) || !slices.Equal(trace.Open, []string{"M4", "S1"}) || len(trace.Dropped) != 10 || trace.Dropped[0] != "M9" || utf8.RuneCountInString(trace.Reason) != 80 {
+	if !slices.Equal(trace.Keep, []string{"M4", "S1", "M5", "M6", "M7", "M8"}) || !slices.Equal(trace.Open, []string{"M4", "S1"}) || len(trace.Dropped) != 26 || trace.Dropped[0] != "M9" || utf8.RuneCountInString(trace.Reason) != 80 {
 		t.Fatal(trace)
 	}
 	record, err := json.Marshal(trace)
@@ -103,5 +103,22 @@ func TestDecisionReasonSurvivesEvidenceValidation(t *testing.T) {
 	local.DecideLocal(labels)
 	if trace.Fallback != "" || trace.Reason != "check" || !slices.Equal(trace.Open, []string{"M1"}) || local.Fallback != "invalid_output" {
 		t.Fatal(trace, local)
+	}
+}
+
+func TestJEVUsesPermanentShortPointerIDsWhenPresent(t *testing.T) {
+	at := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+	claims := []Claim{{Label: "M1024", Ref: memory.Ref{ID: "c1", Version: 1, Kind: memory.ClaimKind}}}
+	sent := map[string]workspace.Memory{
+		"M1024": {ID: "c1", ShortID: 1024, ExpressedAt: at.Format(time.RFC3339), Trust: "confirmed", Text: "永久编号记忆"},
+	}
+	excerpts := []memory.RecallExcerpt{{Ref: source("s1"), ShortID: 4821, Connector: "gmail", Title: "航班确认单", Text: "正文", ExpressedAt: &at}}
+	trace := NewJEVTrace("航班", claims, sent, excerpts, time.UTC)
+	if len(trace.Candidates) != 2 || trace.Candidates[0].ID != "M1024" || trace.Candidates[1].ID != "S4821" {
+		t.Fatalf("expected permanent pointer IDs M1024/S4821, got %+v", trace.Candidates)
+	}
+	trace.Decide(`{"keep":["M1024","S4821"],"open":["S4821"],"reason":"确认航班"}`)
+	if trace.Fallback != "" || !slices.Equal(trace.Keep, []string{"M1024", "S4821"}) || !slices.Equal(trace.Open, []string{"S4821"}) {
+		t.Fatalf("unexpected JEV decision: %+v", trace)
 	}
 }

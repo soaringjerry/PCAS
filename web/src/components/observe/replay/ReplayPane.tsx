@@ -598,7 +598,7 @@ export function ReplayPane({
                 </p>
               )}
               {list === 'jev' && (
-                <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 16 条。送入主脑按首轮提示词核对。</p>
+                <p>系统交替选取动态记忆和原文片段，最多交给 JEV 审阅 32 条。送入主脑按首轮提示词核对。</p>
               )}
               {list === 'jev' && !!groups.other.length && <p className="rp-provenance">{groups.text}</p>}
               {list === 'jev' && frame.stage === 'rounds' && unconfirmed > 0 && (

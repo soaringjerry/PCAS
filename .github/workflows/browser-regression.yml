@@ -26,6 +26,7 @@ jobs:
           POSTGRES_DB: pcas_test
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=1g
           --health-cmd "pg_isready -U pcas -d pcas_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -74,9 +75,43 @@ jobs:
           echo "Browser service did not start. Inspect the service log locally."
           exit 1
       # The specs below mock /v1/** inside isolated Playwright BrowserContexts;
-      # running 3 workers concurrently cuts runtime ~2.5x and verifies context isolation.
-      - run: python3 ../scripts/ci_test.py npx playwright test --workers=3 tests/secretary.spec.ts tests/home-schedule-and-work-pool.spec.ts tests/version-history.spec.ts tests/wave2-consciousness.spec.ts tests/secretary-attachments.spec.ts tests/fixes.spec.ts tests/notify.spec.ts tests/buttons.spec.ts tests/timezone.spec.ts tests/settings-things-ux.spec.ts tests/usability-acceptance.spec.ts tests/phase2-batch1.spec.ts tests/phase2-batch2.spec.ts tests/phase2-batch3.spec.ts tests/phase2-batch4.spec.ts tests/evidence-context.spec.ts tests/phase2_5-batch1.spec.ts tests/phase2_6-now.spec.ts tests/phase2_5-trust.spec.ts tests/studio.spec.ts tests/studio-plan-files.spec.ts tests/observation-panel.spec.ts tests/legacy-links-land-on-current-views.spec.ts tests/slash-key-focuses-the-page-input.spec.ts tests/home-projects-merge-health-and-shopkeeper.spec.ts tests/thing-case-file-opens-on-demand-without-cost.spec.ts tests/home-full-schedule-and-handover-sheet.spec.ts tests/library-directory-switches-list-and-graph.spec.ts tests/knowledge-graph-investigation-canvas.spec.ts tests/settings-training-data-include-exclude-export.spec.ts tests/inputs-channel-cards-open-their-drawers.spec.ts tests/secretary-voice-memo-fills-the-current-input.spec.ts tests/import-opens-from-library-palette-and-inputs.spec.ts tests/team-playbook-keeps-people-first-and-tier-in-advanced.spec.ts tests/situation-sheet-folds-cache-details.spec.ts tests/settings-groups-replace-overview-tiles.spec.ts tests/observe-delegation-and-payload-inspection.spec.ts tests/observe-xray-prompt-assembly-and-memory-rules.spec.ts tests/openrouter-and-voice-transcription.spec.ts tests/library-dual-cortex-persona-and-handover.spec.ts tests/persona-inline-citations-and-dapp-models.spec.ts tests/privacy-blur-drawers-and-mcp-keys.spec.ts tests/observe-v4-replay-cache-and-linear-evidence.spec.ts tests/replay-layout-and-cache-bands.spec.ts tests/cache-prefix-spectrum.spec.ts tests/replay-microscope.spec.ts tests/replay-routing.spec.ts tests/replay-memory-map.spec.ts tests/replay-source-evidence.spec.ts tests/replay-context-events.spec.ts tests/replay-north-star.spec.ts
+      # running 4 workers concurrently saturates the 4-vCPU runner and verifies context isolation.
+      - run: python3 ../scripts/ci_test.py npx playwright test --workers=4 tests/secretary.spec.ts tests/home-schedule-and-work-pool.spec.ts tests/version-history.spec.ts tests/wave2-consciousness.spec.ts tests/secretary-attachments.spec.ts tests/fixes.spec.ts tests/notify.spec.ts tests/buttons.spec.ts tests/timezone.spec.ts tests/settings-things-ux.spec.ts tests/usability-acceptance.spec.ts tests/phase2-batch1.spec.ts tests/phase2-batch2.spec.ts tests/phase2-batch3.spec.ts tests/phase2-batch4.spec.ts tests/evidence-context.spec.ts tests/phase2_5-batch1.spec.ts tests/phase2_6-now.spec.ts tests/phase2_5-trust.spec.ts tests/studio.spec.ts tests/studio-plan-files.spec.ts tests/observation-panel.spec.ts tests/legacy-links-land-on-current-views.spec.ts tests/slash-key-focuses-the-page-input.spec.ts tests/home-projects-merge-health-and-shopkeeper.spec.ts tests/thing-case-file-opens-on-demand-without-cost.spec.ts tests/home-full-schedule-and-handover-sheet.spec.ts tests/library-directory-switches-list-and-graph.spec.ts tests/knowledge-graph-investigation-canvas.spec.ts tests/settings-training-data-include-exclude-export.spec.ts tests/inputs-channel-cards-open-their-drawers.spec.ts tests/secretary-voice-memo-fills-the-current-input.spec.ts tests/import-opens-from-library-palette-and-inputs.spec.ts tests/team-playbook-keeps-people-first-and-tier-in-advanced.spec.ts tests/situation-sheet-folds-cache-details.spec.ts tests/settings-groups-replace-overview-tiles.spec.ts tests/observe-delegation-and-payload-inspection.spec.ts tests/observe-xray-prompt-assembly-and-memory-rules.spec.ts tests/openrouter-and-voice-transcription.spec.ts tests/library-dual-cortex-persona-and-handover.spec.ts tests/persona-inline-citations-and-dapp-models.spec.ts tests/privacy-blur-drawers-and-mcp-keys.spec.ts tests/observe-v4-replay-cache-and-linear-evidence.spec.ts tests/replay-layout-and-cache-bands.spec.ts tests/cache-prefix-spectrum.spec.ts tests/replay-microscope.spec.ts tests/replay-routing.spec.ts tests/replay-memory-map.spec.ts tests/replay-source-evidence.spec.ts tests/replay-context-events.spec.ts tests/replay-north-star.spec.ts
         working-directory: web
+
+  browser-backend-auxiliary:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+      - run: |
+          npm ci && npm run build
+          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+            npx playwright install-deps chromium
+          else
+            npx playwright install --with-deps chromium
+          fi
+        working-directory: web
+      - run: |
+          mkdir -p bin
+          go build -o bin/pcas ./cmd/pcas
+          go build -o bin/fixture ./internal/testsupport/golden
+          go build -o bin/b1-capture ./web/tests/support/phase2-capture
       - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch3-backend.spec.ts --retries=0
       - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-about-backend.spec.ts --retries=0
       - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-trust-backend.spec.ts --retries=0
@@ -121,23 +156,67 @@ jobs:
           go build -o bin/fixture ./internal/testsupport/golden
           go build -o bin/b1-capture ./web/tests/support/phase2-capture
       # Own tmpfs database, real serve + worker, and deterministic external services.
-      # The runner cleans up only its recorded PIDs and its own container/volumes.
-      - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
-      - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/phase2-batch2
-      - if: ${{ matrix.round == 1 }}
-        run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_IMPORT_CHUNK_SIZE=1 python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch4-backend.spec.ts --retries=0
+      # G9 waits 155s for a real model timeout while G6 waits 60s for a real reminder;
+      # running G9 in its own isolated real-backend instance alongside the remaining
+      # specs cuts wall-clock runtime ~2x with identical coverage.
+      - run: |
+          set -euo pipefail
+          (
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18097 \
+            PCAS_CHATGPT_CALLBACK_PORT=14559 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=g9 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/golden.spec.ts --grep "^G9 " --output=test-results/golden-g9 --reporter=list
+          ) &
+          pid_g9=$!
+
+          (
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18098 \
+            PCAS_CHATGPT_CALLBACK_PORT=14560 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=main \
+            PCAS_GOLDEN_GREP_INVERT="^G9 " \
+            PCAS_GOLDEN_OUTPUT_DIR=test-results/golden-main \
+            PCAS_GOLDEN_JSON_NAME=test-results/golden-main.json \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
+
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18098 \
+            PCAS_CHATGPT_CALLBACK_PORT=14560 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=batch2 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/phase2-batch2
+
+            if [[ "${{ matrix.round }}" == "1" ]]; then
+              PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+              PCAS_GOLDEN_PORT=18098 \
+              PCAS_CHATGPT_CALLBACK_PORT=14560 \
+              PCAS_REAL_BACKEND_LOG_SUBDIR=batch4 \
+              PCAS_IMPORT_CHUNK_SIZE=1 \
+              python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+                npx playwright test tests/phase2-batch4-backend.spec.ts --retries=0
+            fi
+          ) &
+          pid_main=$!
+
+          status=0
+          wait "$pid_g9" || status=1
+          wait "$pid_main" || status=1
+          exit "$status"
 
   # Keep one stable check; unsuccessful or skipped rounds must fail this gate.
   browser-real-backend:
-    needs: browser-real-backend-round
+    needs: [browser-real-backend-round, browser-backend-auxiliary]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
-      - name: Require every real-backend round to succeed
+      - name: Require every real-backend job to succeed
         env:
           ROUND_RESULT: ${{ needs.browser-real-backend-round.result }}
+          AUX_RESULT: ${{ needs.browser-backend-auxiliary.result }}
         run: |
-          if [[ "$ROUND_RESULT" != success ]]; then
-            echo "Real-backend rounds did not all succeed: $ROUND_RESULT"
+          if [[ "$ROUND_RESULT" != success || "$AUX_RESULT" != success ]]; then
+            echo "Real-backend checks did not all succeed: round=$ROUND_RESULT aux=$AUX_RESULT"
             exit 1
           fi

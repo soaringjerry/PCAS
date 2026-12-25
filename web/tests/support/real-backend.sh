@@ -22,8 +22,9 @@ cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
   for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
   if [[ -n "$container_id" ]]; then docker rm -fv "$container_id" >/dev/null 2>&1 || true; fi
-  mkdir -p "$root/web/test-results/services"
-  cp "$run_dir"/*.log "$root/web/test-results/services/" 2>/dev/null || true
+  log_dir="$root/web/test-results/services${PCAS_REAL_BACKEND_LOG_SUBDIR:+/$PCAS_REAL_BACKEND_LOG_SUBDIR}"
+  mkdir -p "$log_dir"
+  cp "$run_dir"/*.log "$log_dir/" 2>/dev/null || true
   rm -rf "$run_dir"
   exit "$status"
 }
@@ -36,7 +37,7 @@ unset OPENAI_API_KEY ANTHROPIC_API_KEY PCAS_MODEL_API_KEY TYPESAFE_API_KEY
 unset PCAS_CODEX_BINARY PCAS_CODEX_HOME PCAS_AGENT_TOKENS_FILE PCAS_INBOX_DIR
 export PCAS_CHATGPT_DIRECT_ENABLED=${PCAS_CHATGPT_DIRECT_ENABLED:-true}
 export PCAS_CHATGPT_DIR="$run_dir/chatgpt"
-export PCAS_CHATGPT_CALLBACK_PORT=14559
+export PCAS_CHATGPT_CALLBACK_PORT="${PCAS_CHATGPT_CALLBACK_PORT:-14559}"
 export PCAS_MODEL_SETTINGS_FILE="$run_dir/settings.json"
 export PCAS_NOTIFY_SETTINGS_FILE="$run_dir/notify.json"
 export PCAS_BLOB_DIR="$run_dir/blobs"
@@ -49,7 +50,8 @@ export PCAS_TEST_BASE_URL="http://$PCAS_HTTP_ADDR"
 export PCAS_PUBLIC_URL="$PCAS_TEST_BASE_URL"
 
 container_id=$(docker run -d --name "$container" --tmpfs /var/lib/postgresql/data:rw,size=1g \
-  -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 pgvector/pgvector:0.8.2-pg16-bookworm)
+  -e POSTGRES_PASSWORD=test -p 127.0.0.1::5432 pgvector/pgvector:0.8.2-pg16-bookworm \
+  postgres -c fsync=off -c synchronous_commit=off -c full_page_writes=off)
 printf '%s\n' "$container_id" > "$run_dir/container.id"
 for i in {1..30}; do
   if docker exec "$container" pg_isready -U postgres >/dev/null 2>&1; then break; fi
@@ -97,8 +99,15 @@ else
     PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/timezone.json npx playwright test tests/timezone-backend.spec.ts \
       --output=test-results/timezone --reporter=list,json || status=1
   fi
-  PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/golden.json npx playwright test tests/golden.spec.ts \
-    --repeat-each="$golden_repeats" --output=test-results/golden --reporter=list,json || status=1
+  golden_args=(--repeat-each="$golden_repeats" --output="${PCAS_GOLDEN_OUTPUT_DIR:-test-results/golden}" --reporter=list,json)
+  if [[ -n "${PCAS_GOLDEN_GREP:-}" ]]; then
+    golden_args+=(--grep "$PCAS_GOLDEN_GREP")
+  fi
+  if [[ -n "${PCAS_GOLDEN_GREP_INVERT:-}" ]]; then
+    golden_args+=(--grep-invert "$PCAS_GOLDEN_GREP_INVERT")
+  fi
+  PLAYWRIGHT_JSON_OUTPUT_NAME="${PCAS_GOLDEN_JSON_NAME:-test-results/golden.json}" npx playwright test tests/golden.spec.ts \
+    "${golden_args[@]}" || status=1
   if "$run_auxiliary"; then
     PLAYWRIGHT_JSON_OUTPUT_NAME=test-results/legacy.json npx playwright test tests/backend.spec.ts \
       tests/continuity.spec.ts tests/chatgpt-direct.spec.ts tests/model-api.spec.ts tests/phase2-batch1-backend.spec.ts \

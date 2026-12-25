@@ -3,13 +3,10 @@ package postgres_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
-	"strings"
 	"testing"
 	"time"
 
@@ -39,56 +36,17 @@ func phase25B1NewFixture(t *testing.T) *phase25B1Fixture {
 
 func phase25B1NewFixtureTimeout(t *testing.T, timeout time.Duration) *phase25B1Fixture {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	t.Cleanup(cancel)
-	name := "pcas-p25-t1-" + string(memory.NewID())
-	run := func(args ...string) string {
-		t.Helper()
-		out, err := exec.CommandContext(ctx, "docker", args...).CombinedOutput()
-		if err != nil {
-			t.Fatalf("docker %v: %v: %s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	run("run", "--detach", "--rm", "--name", name,
-		"--label", "pcas.acceptance=phase2_5-b1-T1",
-		"--tmpfs", "/var/lib/postgresql/data:rw,size=512m",
-		"--env", "POSTGRES_PASSWORD=fictitious-test-password",
-		"--publish", "127.0.0.1::5432", "pgvector/pgvector:0.8.2-pg16")
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 15*time.Second)
-		defer cleanupCancel()
-		if out, err := exec.CommandContext(cleanupCtx, "docker", "rm", "--force", "--volumes", name).CombinedOutput(); err != nil {
-			t.Errorf("remove owned container %s: %v: %s", name, err, out)
-		}
-	})
-	address := run("port", name, "5432/tcp")
-	dsn := fmt.Sprintf("postgres://postgres:fictitious-test-password@%s/postgres?sslmode=disable", address)
+	dsn, ctx := postgres.NewDisposableTestDatabase(t, timeout)
 	db, err := pgxpool.New(ctx, dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(db.Close)
-	readyCtx, readyCancel := context.WithTimeout(ctx, 20*time.Second)
-	defer readyCancel()
-	for {
-		if err := db.Ping(readyCtx); err == nil {
-			break
-		}
-		select {
-		case <-readyCtx.Done():
-			t.Fatalf("owned test database readiness: %v", readyCtx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
 	store, err := postgres.Open(ctx, dsn, stagelimits.Hourly())
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(store.Close)
-	if err := store.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
 	f := &phase25B1Fixture{ctx: ctx, db: db, store: store,
 		scope: memory.Scope{OwnerID: memory.NewID(), PrincipalID: "fictitious-owner", IsOwner: true}}
 	f.handler = httpapi.New(store, store, httpapi.NewOwnerToken("fictitious-test-token", f.scope.OwnerID),

@@ -4,17 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"net"
-	"os"
-	"os/exec"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 	"unicode"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/soaringjerry/PCAS/internal/app/stagelimits"
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
@@ -413,76 +408,10 @@ func TestPhase26T1CorpusOracle(t *testing.T) {
 }
 
 // All Docker commands are pinned to the local socket, never an inherited remote
-// context. Cleanup targets only the exact container created by this test.
+// context. Cleanup targets only the exact container created by this test binary.
 func phase26DisposableStore(t *testing.T) (*Store, context.Context) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	t.Cleanup(cancel)
-	docker := func(ctx context.Context, args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "docker", append([]string{"--host=unix:///var/run/docker.sock"}, args...)...)
-		for _, e := range os.Environ() {
-			key, _, _ := strings.Cut(e, "=")
-			switch key {
-			case "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
-				continue
-			}
-			cmd.Env = append(cmd.Env, e)
-		}
-		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-	name := "pcas-phase2_6-t-" + string(memory.NewID())
-	// Real PostgreSQL WAL may approach 1 GiB during repeated scale writes.
-	// Allow 2 GiB of ephemeral storage; allocation follows actual use.
-	out, err := docker(ctx, "run", "--detach", "--rm", "--name", name, "--label", "pcas.acceptance=phase2_6-T", "--tmpfs", "/var/lib/postgresql/data:rw,size=2g", "--env", "POSTGRES_PASSWORD=fictitious-test-password", "--publish", "127.0.0.1::5432",
-		// A killed test process runs no cleanup. The container stops itself after
-		// two hours and is then removed; a complete package run takes less than one.
-		"--entrypoint", "timeout", "pgvector/pgvector:0.8.2-pg16", "7200", "docker-entrypoint.sh", "postgres")
-	if err != nil {
-		t.Fatalf("create owned test container: %v: %s", err, out)
-	}
-	t.Cleanup(func() {
-		cleanupCtx, stop := context.WithTimeout(context.Background(), 15*time.Second)
-		defer stop()
-		if t.Failed() {
-			logs, _ := docker(cleanupCtx, "logs", "--tail", "35", name)
-			t.Logf("owned disposable database diagnostics: %s", logs)
-		}
-		out, err := docker(cleanupCtx, "rm", "--force", "--volumes", name)
-		if err != nil {
-			t.Errorf("remove owned container %s: %v: %s", name, err, out)
-		}
-	})
-	address, err := docker(ctx, "port", name, "5432/tcp")
-	if err != nil {
-		t.Fatalf("test container port: %v: %s", err, address)
-	}
-	host, _, err := net.SplitHostPort(address)
-	if err != nil || host != "127.0.0.1" {
-		t.Fatalf("expected one loopback test port, got %q", address)
-	}
-	dsn := "postgres://postgres:fictitious-test-password@" + address + "/postgres?sslmode=disable"
-	deadline := time.Now().Add(20 * time.Second)
-	var s *Store
-	for time.Now().Before(deadline) {
-		s, err = Open(ctx, dsn, stagelimits.Hourly())
-		if err == nil {
-			break
-		}
-		select {
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		case <-time.After(100 * time.Millisecond):
-		}
-	}
-	if err != nil {
-		t.Fatalf("owned database readiness: %v", err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
-	}
-	return s, ctx
+	return phase26DisposableStoreFromTemplate(t)
 }
 
 type phase26LoadedFixture struct {
@@ -496,79 +425,7 @@ type phase26LoadedFixture struct {
 
 func phase26LoadFixture(t *testing.T) *phase26LoadedFixture {
 	t.Helper()
-	s, ctx := phase26DisposableStore(t)
-	f := &phase26LoadedFixture{Store: s, Context: ctx, Scope: memory.Scope{OwnerID: memory.NewID(), PrincipalID: "fictitious-phase26-owner", IsOwner: true}, Corpus: phase26CorpusSeed()}
-	// 200 entity / 100 claim batches respect the existing commit API. No rows
-	// are discarded. Limits apply only to constructing the test precondition.
-	for i := 0; i < 1000; i += 200 {
-		in := memory.CommitRequest{RequestID: memory.NewID()}
-		for _, e := range f.Corpus.Entities[i : i+200] {
-			id := memory.NewID()
-			f.Entities = append(f.Entities, id)
-			in.Entities = append(in.Entities, memory.Entity{Revision: memory.Revision{Ref: memory.Ref{ID: id, Version: 1, Kind: memory.EntityKind}, State: "active"}, Type: e.Kind, Name: e.Name})
-		}
-		if _, err := s.Commit(ctx, f.Scope, in); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for i := 0; i < 5000; i += 100 {
-		var body strings.Builder
-		for _, m := range f.Corpus.Memories[i : i+100] {
-			body.WriteString(m.Text)
-			body.WriteByte('\n')
-		}
-		source, err := s.Ingest(ctx, f.Scope, memory.IngestRequest{Connector: "phase2_6-fictitious", ExternalID: fmt.Sprintf("batch-%d", i/100), Title: "Fictitious acceptance source", Text: body.String()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		f.Sources = append(f.Sources, source.Ref)
-		in := memory.CommitRequest{RequestID: memory.NewID()}
-		for _, m := range f.Corpus.Memories[i : i+100] {
-			id := memory.NewID()
-			f.Claims = append(f.Claims, id)
-			value, _ := json.Marshal(m.Text)
-			ref := memory.Ref{ID: id, Version: 1, Kind: memory.ClaimKind}
-			in.Claims = append(in.Claims, memory.Claim{Revision: memory.Revision{Ref: ref, State: "active", ExpressedAt: &m.SaidAt}, SubjectID: f.Entities[998], Predicate: "fictitious_acceptance_note", Value: value, Nature: "fact", Acquisition: "direct", Confirmation: "unknown"})
-			in.Evidence = append(in.Evidence, memory.Evidence{ID: memory.NewID(), Source: source.Ref, Target: ref, Acquisition: "direct", Stance: "supports"})
-		}
-		if _, err := s.Commit(ctx, f.Scope, in); err != nil {
-			t.Fatal(err)
-		}
-	}
-	// SQL only establishes labels/memberships, not output under acceptance.
-	// Real migrations, constraints and triggers stay enabled.
-	err := pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		batch := &pgx.Batch{}
-		for i, m := range f.Corpus.Memories {
-			batch.Queue(`UPDATE claim_revisions SET category=$3,durable=true WHERE owner_id=$1 AND claim_id=$2 AND version=1`, f.Scope.OwnerID, f.Claims[i], m.Category)
-		}
-		results := tx.SendBatch(ctx, batch)
-		if err := results.Close(); err != nil {
-			return err
-		}
-		rows := [][]any{}
-		for g, group := range f.Corpus.Groups {
-			if group.Entity < 0 {
-				continue
-			}
-			for _, i := range group.Members {
-				rows = append(rows, []any{f.Scope.OwnerID, f.Claims[i], 1, f.Entities[g], group.Kind})
-			}
-		}
-		if _, err := tx.CopyFrom(ctx, pgx.Identifier{"claim_mentions"}, []string{"owner_id", "claim_id", "claim_version", "entity_id", "role"}, pgx.CopyFromRows(rows)); err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Fresh disposable databases otherwise lack production-scale planner statistics.
-	// Analyze only this owned synthetic database; retain all real indexes/triggers.
-	if _, err := s.Pool.Exec(ctx, "ANALYZE"); err != nil {
-		t.Fatal(err)
-	}
-	return f
+	return phase26LoadFixtureFromTemplate(t)
 }
 
 func TestPhase26T1LoadedScaleAndProvenance(t *testing.T) {

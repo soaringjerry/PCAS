@@ -3,19 +3,12 @@ package postgres
 import (
 	"bytes"
 	"encoding/base64"
-	"errors"
 	"fmt"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/soaringjerry/PCAS/internal/blob"
 	"github.com/soaringjerry/PCAS/internal/memory"
-	"github.com/soaringjerry/PCAS/internal/postgres/itemstore"
-	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
-	"github.com/soaringjerry/PCAS/internal/postgres/workspacestore"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
@@ -134,115 +127,7 @@ type phase3LoadedFixture struct {
 
 func phase3LoadFixture(t *testing.T) *phase3LoadedFixture {
 	t.Helper()
-	f := &phase3LoadedFixture{phase26LoadedFixture: phase26LoadFixture(t), Gold: phase3CorpusSeed(), FileRefs: map[string][]memory.Ref{}}
-	f.Corpus = f.Gold.Base
-	s, ctx, scope := f.Store, f.Context, f.Scope
-	if _, err := s.Snapshot(ctx, scope); err != nil {
-		t.Fatal(err)
-	} // Explicit owner/agent setup, outside read acceptance.
-	files, err := blob.NewFiles(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	s.SetBlobs(files)
-	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		for _, p := range f.Gold.Projects {
-			project := workspace.Item{ID: p.ID, Kind: "project", Version: 1, Title: p.Name, Name: p.Name, Status: "active", Goal: "完成虚构青湾展览", CreatedAt: f.Gold.Base.Now.AddDate(0, 0, -14).Format(time.RFC3339), UpdatedAt: f.Gold.Base.Now.Format(time.RFC3339)}
-			if err := itemstore.SaveItem(ctx, tx, scope, project); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE entity_versions SET disambiguation=disambiguation || jsonb_build_object('work_item_id',$3::text) WHERE owner_id=$1 AND entity_id=$2`, scope.OwnerID, f.Entities[p.Entity], p.ID); err != nil {
-				return err
-			}
-			if _, err := tx.Exec(ctx, `UPDATE claim_revisions SET scope=scope || jsonb_build_object('project_id',$3::text) WHERE owner_id=$1 AND claim_id=$2`, scope.OwnerID, f.Claims[p.ScopedMemory], p.ID); err != nil {
-				return err
-			}
-			// Add a correction pair with independent provenance, leaving exactly 5,000 memories.
-			for _, x := range []struct {
-				index int
-				text  string
-			}{{p.ScopedMemory, f.Gold.Base.Memories[p.ScopedMemory].Text}, {p.OldMemory, f.Gold.Base.Memories[p.OldMemory].Text}, {p.CurrentMemory, f.Gold.Base.Memories[p.CurrentMemory].Text}} {
-				if _, err := tx.Exec(ctx, `UPDATE claim_revisions SET value=to_jsonb($3::text),scope=scope || jsonb_build_object('project_id',$4::text) WHERE owner_id=$1 AND claim_id=$2`, scope.OwnerID, f.Claims[x.index], x.text, p.ID); err != nil {
-					return err
-				}
-			}
-			if _, err := tx.Exec(ctx, `UPDATE claims SET retired='superseded',retired_by=$3,retired_at=now() WHERE owner_id=$1 AND id=$2`, scope.OwnerID, f.Claims[p.OldMemory], f.Claims[p.CurrentMemory]); err != nil {
-				return err
-			}
-			// Existing extracted deadline is H1 INPUT, not extraction output under test.
-			if _, err := tx.Exec(ctx, `INSERT INTO deadlines(owner_id,id,claim_id,claim_version,kind,at,title,original_text) VALUES($1,$2,$3,1,'deadline','2026-11-05T17:00:00Z',$4,$5)`, scope.OwnerID, phase3ID(5, int(p.ScopedMemory-4800), 0), f.Claims[p.ScopedMemory], "Fictitious project proposal deadline", f.Gold.Base.Memories[p.ScopedMemory].Text); err != nil {
-				return err
-			}
-			for _, it := range p.Items {
-				if err := itemstore.SaveItem(ctx, tx, scope, it); err != nil {
-					return err
-				}
-			}
-			for _, doc := range p.Documents {
-				for _, v := range doc.Versions {
-					d := workspace.Doc{ID: doc.ID, ThingID: p.ID, Title: doc.Title, Body: v.Body, By: v.Author, CreatedAt: doc.Versions[0].At.Format(time.RFC3339), UpdatedAt: v.At.Format(time.RFC3339)}
-					// Production writer, not a hand-built version table. A missing D1 implementation
-					// is detected independently by the version-list acceptance.
-					if err := workspacestore.SaveDoc(kernel.WithActor(ctx, v.Author), tx, scope, d); err != nil {
-						return err
-					}
-				}
-			}
-			for _, run := range p.Runs {
-				if _, err := tx.Exec(ctx, `INSERT INTO agent_runs(owner_id,id,thing_id,agent_id,status,reserved_cost,created_at,document) VALUES($1,$2,$3,$4,'done',0,$5,$6)`, scope.OwnerID, run.ID, p.ID, run.AgentID, run.CreatedAt, kernel.JSON(run)); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, p := range f.Gold.Projects {
-		for k, file := range p.Files {
-			var result memory.IngestResult
-			// Use the published project upload API as soon as implemented. The
-			// initial integration lacks it: retain raw inputs with oracle project
-			// associations; TestPhase3T1ProjectFileScope stays skipped S-P3-004.
-			scoped := false
-			if reflect.ValueOf(s).MethodByName("UploadProjectFile").IsValid() {
-				values, uploadErr := phase3ReflectCall(s, "UploadProjectFile", ctx, scope, p.ID, file.Title, file.MediaType, bytes.NewReader(file.Bytes))
-				if uploadErr == nil {
-					var uploaded phase3FileUpload
-					decodePhase3(t, kernel.JSON(values[0].Interface()), &uploaded)
-					if uploaded.File.ProjectID != p.ID {
-						t.Fatal("fixture upload lost project scope")
-					}
-					result.Ref = memory.Ref{ID: memory.ID(uploaded.File.SourceID), Version: 1, Kind: memory.SourceKind}
-					scoped = true
-				} else if !errors.Is(uploadErr, memory.ErrUnavailable) {
-					t.Fatal(uploadErr)
-				}
-			}
-			if !scoped {
-				result, err = s.IngestAttachment(ctx, scope, memory.IngestRequest{Connector: "phase3-fictitious", ExternalID: fmt.Sprintf("%s-%d", p.ID, k), ExternalVersion: "1", Title: file.Title, MediaType: file.MediaType}, bytes.NewReader(file.Bytes))
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.FileRefs[p.ID] = append(f.FileRefs[p.ID], result.Ref)
-		}
-	}
-	for _, batch := range []int{47, 48} {
-		var original strings.Builder
-		for _, m := range f.Gold.Base.Memories[batch*100 : (batch+1)*100] {
-			original.WriteString(m.Text)
-			original.WriteByte('\n')
-		}
-		if _, err := s.Pool.Exec(ctx, `UPDATE source_versions SET body=$3,content_hash=sha256(convert_to($3,'UTF8')) WHERE owner_id=$1 AND source_id=$2 AND version=1`, scope.OwnerID, f.Sources[batch].ID, original.String()); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := s.Pool.Exec(ctx, "ANALYZE"); err != nil {
-		t.Fatal(err)
-	}
-	return f
+	return phase3LoadFixtureFromTemplate(t)
 }
 
 func TestPhase3T1FrozenCorpus(t *testing.T) {

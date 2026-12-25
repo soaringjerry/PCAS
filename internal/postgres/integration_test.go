@@ -20,13 +20,18 @@ import (
 	"github.com/soaringjerry/PCAS/internal/worker"
 )
 
-// Each test owns a unique schema. Run only against a disposable test database;
-// the helper never truncates an existing schema or touches application data.
+// Each test owns an isolated database (cloned from a per-process migrated
+// template) or, when CREATEDB is unavailable, a unique schema. Run only
+// against a disposable test database; the helper never truncates an existing
+// schema or touches application data.
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	dsn := os.Getenv("PCAS_TEST_DATABASE_URL")
 	if dsn == "" {
 		t.Skip("set PCAS_TEST_DATABASE_URL to run PostgreSQL integration tests")
+	}
+	if store, ok := testStoreFromTemplate(t, dsn); ok {
+		return store
 	}
 	ctx := context.Background()
 	admin, err := Open(ctx, dsn, stagelimits.Hourly())

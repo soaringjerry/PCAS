@@ -30,6 +30,7 @@ jobs:
           POSTGRES_DB: pcas_test
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=2g
           --health-cmd "pg_isready -U pcas -d pcas_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -46,8 +47,8 @@ jobs:
       - run: python3 scripts/ci_test.py python3 scripts/replay_state_test.py
       - run: python3 scripts/ci_test.py go test -race -timeout 30m $(go list ./cmd/... ./internal/... | grep -v '/internal/postgres$')
 
-  # Compile bin/pcas and the -race postgres test binary once so the 16 slices
-  # start running integration tests immediately instead of recompiling 16 times.
+  # Compile bin/pcas and the -race postgres test binary once so the 10 slices
+  # start running integration tests immediately instead of recompiling 10 times.
   build-postgres-test:
     runs-on: ubuntu-latest
     steps:
@@ -68,14 +69,14 @@ jobs:
           compression-level: 1
 
   # The PostgreSQL integration tests take most of the time, so they run in
-  # 16 time-balanced slices side by side, each with its own database.
+  # 10 time-balanced slices side by side, each with its own database.
   postgres:
     needs: build-postgres-test
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+        slice: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
     services:
       postgres:
         image: pgvector/pgvector:0.8.2-pg16-bookworm
@@ -85,6 +86,7 @@ jobs:
           POSTGRES_DB: pcas_test
         ports: ["5432:5432"]
         options: >-
+          --tmpfs /var/lib/postgresql/data:rw,size=2g
           --health-cmd "pg_isready -U pcas -d pcas_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -113,7 +115,7 @@ jobs:
       # Pull requests into an integration branch run the fast gate (the scale and
       # concurrency tests are left out); pull requests into main, main itself and
       # the integration branches run everything.
-      - run: python3 scripts/ci_test.py scripts/test-shard.sh ${{ matrix.slice }} 16
+      - run: python3 scripts/ci_test.py scripts/test-shard.sh ${{ matrix.slice }} 10
         env:
           GOFLAGS: -v
           PCAS_PREBUILT_POSTGRES_TEST: bin/postgres.test

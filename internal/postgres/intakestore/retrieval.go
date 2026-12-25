@@ -243,7 +243,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			pol.Decay.ReinforcementCap,
 		)
 	}
-	activityTerm := `CASE WHEN a.pinned THEN 1 WHEN EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=t.owner_id AND ue.record_id=t.id AND ue.kind IN ('user_mention','confirmation','adoption')) THEN coalesce(exp(-0.693147*greatest(0,extract(epoch from((SELECT at FROM ranking_clock)-a.last_effective_use_at)))/nullif(` + effectiveHalfLifeSQL + `,0)),0) ELSE 0 END`
+	activityTerm := `CASE WHEN a.pinned THEN 1 WHEN EXISTS(SELECT 1 FROM active_use au WHERE au.record_id=t.id) THEN coalesce(exp(-0.693147*greatest(0,extract(epoch from((SELECT at FROM ranking_clock)-a.last_effective_use_at)))/nullif(` + effectiveHalfLifeSQL + `,0)),0) ELSE 0 END`
 	if enabled, ok := ctx.Value(ActivityRankingKey{}).(bool); ok && !enabled {
 		activityTerm = "0::float"
 	}
@@ -270,8 +270,14 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		at := "coalesce(expressed_at,CASE WHEN connector IN ('desk','capture','telegram','desk-incomplete') THEN recorded_at END)"
 		hitOrder = fmt.Sprintf("CASE WHEN kind='source' THEN coalesce(%s >= $%d AND %s < $%d,false) ELSE false END DESC,", at, slot, at, slot+1) + hitOrder
 	}
+	regexSlot := 0
+	if regex, ok := buildRecallRegex(query, tokens); ok {
+		regexSlot = len(args) + 1
+		args = append(args, regex)
+	}
 	querySQL := buildRecallSQL(recallQuerySpec{
 		query:         query,
+		regexSlot:     regexSlot,
 		dimensions:    dimensions,
 		half:          half,
 		vectorHit:     vectorHit,

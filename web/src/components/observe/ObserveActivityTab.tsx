@@ -477,10 +477,11 @@ function ActivityRow({
   const showUndo = canOfferUndo(event)
   const canInspect = event.kind === 'call' || Boolean(ev.usageId)
 
-  const headline =
+  const baseHeadline =
     event.kind === 'action' || event.kind === 'undo' || event.kind === 'decision'
       ? event.summary || functionLabel(event.function)
       : `${functionLabel(event.function)}${event.summary && event.summary !== event.function ? ` · ${event.summary}` : ''}`
+  const headline = ev.smoke && !baseHeadline.startsWith('测试') ? `测试 · ${baseHeadline}` : baseHeadline
 
   const metaParts: string[] = []
   if (event.kind === 'action') metaParts.push(`来源 ${functionLabel(event.function)}`)
@@ -514,6 +515,7 @@ function ActivityRow({
           <div className="obs-event-title">
             <span className="obs-meta-text">{activityKindLabel[event.kind]}</span>
             <Tag tone={badge.tone}>{badge.text}</Tag>
+            {ev.smoke && <Tag tone="info">测试</Tag>}
             <span className="item-title">{headline}</span>
             {ev.unsupportedFallback !== undefined && <Tag tone="info">兼容模式</Tag>}
             {ev.recoveryState && (

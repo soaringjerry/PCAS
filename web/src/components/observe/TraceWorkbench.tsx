@@ -25,7 +25,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
   const {
     active, patchUI, story, siblings, siblingIndex, onStepSibling, onBack,
     busyAction, undoActionId, handleUndo, downloadJSON, sourceRef, setSourceRef,
-    activeDiagnostic, headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
+    activeDiagnostic, headline, isSmoke, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
     tree, prompt, evidence, raw, json,
   } = useTraceWorkbench(props)
 
@@ -48,6 +48,7 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
           </button>
           <div className="obs-trace-title-block">
             <div className="obs-trace-title-line">
+              {isSmoke && <Tag tone="info">测试</Tag>}
               <h1 className="obs-trace-title">{headline}</h1>
               {story?.order?.orderCode && (
                 <span className="obs-inline-code obs-mono">{story.order.orderCode}</span>

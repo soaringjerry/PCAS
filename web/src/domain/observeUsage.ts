@@ -179,6 +179,7 @@ export interface UsageTraceInvocation {
   coverage?: string
   gaps: string[]
   hasPayload?: boolean
+  smoke?: boolean
   toolTraces?: ToolTraceItem[]
   searches?: string[]
 }

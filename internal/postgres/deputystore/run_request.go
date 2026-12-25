@@ -125,6 +125,11 @@ func (u *requestUnit) Insert(ctx context.Context, run workspace.Run, status stri
 	if _, err := u.tx.Exec(ctx, "INSERT INTO agent_runs(owner_id,id,thing_id,agent_id,status,reserved_cost,created_at,document) VALUES($1,$2,$3,$4,$5,$6,$7,$8)", owner, run.ID, run.ThingID, run.AgentID, status, run.Cost, run.CreatedAt, kernel.JSON(run)); err != nil {
 		return err
 	}
+	if run.SmokeID != "" {
+		if _, err := u.tx.Exec(ctx, "INSERT INTO desk_smoke_requests(owner_id,request_id,smoke_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING", owner, run.ID, run.SmokeID); err != nil {
+			return err
+		}
+	}
 	if run.Kind == "revise" {
 		if _, err := u.tx.Exec(ctx, `INSERT INTO revise_run_targets(owner_id,run_id,document_id,target_version) VALUES($1,$2,$3,$4)`, owner, run.ID, run.DocumentID, reviseTarget); err != nil {
 			return err

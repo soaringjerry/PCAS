@@ -72,6 +72,7 @@ The web observation panel at `/observe` (3 plain-language views: `今天`, `花�
 `GET /v1/workspace/usage` also returns whole-range `purposes` and `timings` medians alongside `days`.
 `GET /v1/workspace/usage/calls/{id}` returns one owner-scoped call and its resolved reference previews by ID.
 `GET /v1/workspace/usage/calls/{id}/trace` adds the execution chain and related actions.
+Check-only `smokeId` calls and deputy runs stay visible with `evidence.smoke: true` in day activity and `invocation.smoke: true` in call traces; `/observe` marks them with a `测试` tag and `测试 · ` title prefix.
 Both views show current previews for active claims, sources, chunks, episodes, summaries, and entities. They keep the logged reference versions.
 Chunks link to their parent source version. Episodes link to one member source version and use its title if the episode title is blank.
 The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.

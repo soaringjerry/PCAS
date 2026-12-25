@@ -383,11 +383,13 @@ export function useTraceWorkbench({
   const totalDuration =
     timing?.totalMs ?? story?.durationMs ?? payload.data?.durationMs ?? traceCall?.durationMs ?? null
 
-  const headline =
+  const isSmoke = Boolean(story?.isSmoke || inv?.smoke)
+  const rawHeadline =
     story?.title ??
     trace.data?.turn?.question ??
     trace.data?.run?.prompt ??
     (payload.data?.function ? functionLabel(payload.data.function) : traceCall ? functionLabel(traceCall.purpose) : '执行解剖')
+  const headline = isSmoke && !rawHeadline.startsWith('测试') ? `测试 · ${rawHeadline}` : rawHeadline
 
   const answerText = trace.data?.turn?.answer || trace.data?.run?.outputPreview || story?.order?.summary || ''
   const triggerText = trace.data?.turn?.question || trace.data?.run?.prompt || ''
@@ -427,7 +429,7 @@ export function useTraceWorkbench({
     ...navigation,
     story, siblings, siblingIndex, onStepSibling, onBack,
     busyAction, undoActionId, handleUndo, downloadJSON, sourceRef, setSourceRef,
-    activeDiagnostic, headline, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
+    activeDiagnostic, headline, isSmoke, telemetryParts, effectiveTab, effectiveMobilePane, promptSections, refs,
     tree: {
       ...navigation, story, runCalls, activeUsageId, resolvedCallId, trace, traceCall,
       chain, timing, inv, payload, toolTraces,

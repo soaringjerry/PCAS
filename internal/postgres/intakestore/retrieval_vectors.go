@@ -24,7 +24,7 @@ func vectorCandidates(dim int, half bool) string {
 	return `nearest AS MATERIALIZED (
  SELECT e.owner_id,e.record_id,e.record_version,1-(` + distance + `) AS similarity
  FROM ` + table + ` e WHERE $11::text IS NOT NULL AND e.owner_id=$1 AND e.model=$12 AND ` + where + order + `
- ), vector_scores AS (
+ ), vector_scores AS MATERIALIZED (
  SELECT id,version,max(similarity) AS similarity FROM (
  SELECT record_id AS id,record_version AS version,similarity FROM nearest
  UNION ALL

@@ -158,16 +158,18 @@ export function failedCallReasonKeys(events: ActivityEvent[]): Set<string> {
   const keys = new Set<string>()
   for (const ev of events) {
     if (ev.kind !== 'call' || !isEventProblem(ev) || !ev.reason) continue
-    const exec = ev.executionId || ev.rootExecutionId
-    if (exec) keys.add(`${exec}\0${ev.reason}`)
+    if (ev.executionId) keys.add(`${ev.executionId}\0${ev.reason}`)
+    if (ev.rootExecutionId) keys.add(`${ev.rootExecutionId}\0${ev.reason}`)
   }
   return keys
 }
 
 export function isRedundantStageFailure(ev: ActivityEvent, failedCallKeys: Set<string>): boolean {
   if (ev.kind !== 'stage' || !isEventProblem(ev) || !ev.reason) return false
-  const exec = ev.executionId || ev.rootExecutionId
-  return Boolean(exec && failedCallKeys.has(`${exec}\0${ev.reason}`))
+  return Boolean(
+    (ev.executionId && failedCallKeys.has(`${ev.executionId}\0${ev.reason}`)) ||
+      (ev.rootExecutionId && failedCallKeys.has(`${ev.rootExecutionId}\0${ev.reason}`)),
+  )
 }
 
 export function isEventDeferred(e: ActivityEvent): boolean {
@@ -215,6 +217,16 @@ function baseGuide(reason?: string, outcome?: string, errorDetail?: string): Eve
   const r = (reason ?? '').trim()
   if (!r && outcome !== 'failed' && outcome !== 'failure' && outcome !== 'unknown') return null
 
+  if (r === 'vault_cloud_blocked') {
+    return {
+      severity: 'action',
+      headline: '已由保险库隐私防火墙拦截，内容未发送至云端',
+      whatHappened: '这条来源当前位于「保险库」隐私抽屉，系统禁止将其发往云端模型，且不会产生扣费。',
+      actionText: '如确认无需锁在保险库，可前往资料库将该来源改回「私密/工作」抽屉（系统会自动重跑）；如希望继续留在保险库，可配置本地模型或在顶部横幅点「忽略报错」。',
+      linkTo: '/library',
+      linkLabel: '前往资料库调整隐私抽屉',
+    }
+  }
   if (r === 'model_call_failed') return {
     severity: 'action', headline: '模型调用没有完成', whatHappened: '模型未能返回可用的结果。',
     actionText: '请查看失败步骤的报错详情和输入输出，确认原因后重试。',

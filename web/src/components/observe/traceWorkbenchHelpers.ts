@@ -33,6 +33,8 @@ export function countHits(haystack: string, needle: string): number {
 }
 
 export function chainStepTitle(c: UsageTraceChainCall): string {
+  if (c.function === 'vision') return '图片识图'
+  if (c.function === 'transcription') return '语音转写'
   if (c.function === 'query_embedding' || c.function === 'embedding') return '检索向量化'
   if (c.stage === 'reader:jev' || c.stage === 'reader:jev:canary' || c.stage === 'reader:jev:shadow') return '证据快筛'
   if (c.stage === 'select_groups') return '筛选记忆分组'

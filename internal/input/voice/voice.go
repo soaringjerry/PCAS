@@ -32,6 +32,14 @@ func (t Transcriber) TranscribeVoice(ctx context.Context, scope memory.Scope, au
 	// The reservation holds one more second than the measured length.
 	request := modelcall.DirectRequest{OwnerID: scope.OwnerID, ExecutionID: memory.NewID(), Function: "transcription", Stage: "voice", Provider: provider, Estimate: (seconds + 1) / 60 * provider.AudioPerMinute}
 	request.RootExecutionID = request.ExecutionID
+	if parent, ok := modelcall.Execution(ctx); ok && parent.RootExecutionID != "" {
+		request.RootExecutionID = parent.RootExecutionID
+		if parent.ExecutionID != "" {
+			request.CausationID = parent.ExecutionID
+		} else {
+			request.CausationID = parent.RootExecutionID
+		}
+	}
 	text, _, _, err := t.Calls.CallTranscription(ctx, request, audio, name, seconds)
 	var failure *modelcall.Failure
 	if errors.Is(err, modelcall.ErrNotAvailable) || errors.Is(err, ai.ErrUnsupportedCapability) || errors.As(err, &failure) && failure.Code == modelcall.ErrNotAvailable.Error() {

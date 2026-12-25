@@ -132,3 +132,31 @@ func TestExplicitMarkersCredentialsAndSensitiveIDsRequireVault(t *testing.T) {
 		}
 	}
 }
+
+func TestEmailConfidentialityDisclaimerStaysOutsideVault(t *testing.T) {
+	for _, text := range []string{
+		"Your service update is complete.\n\nThis email and any attachments are strictly confidential and intended solely for the addressee.",
+		"Carrier notice.\nThe information contained in this e-mail is strictly confidential.",
+		"Notice: This communication is strictly confidential.\nThank you.",
+		"STRICTLY CONFIDENTIAL — intended only for the named recipient; unauthorized disclosure is prohibited.",
+	} {
+		score, drawer, _ := ScoreSensitivity(SensitivityInput{Connector: "gmail", Text: text})
+		if drawer == DrawerVault || score >= .85 {
+			t.Errorf("email disclaimer %q unexpectedly locked in vault (%v %s)", text, score, drawer)
+		}
+	}
+
+	// Real secrets alongside a disclaimer, or standalone strictly confidential
+	// outside a boilerplate disclaimer, must still lock into vault.
+	for _, tc := range []struct{ connector, text string }{
+		{"gmail", "API_KEY=sk-test-1234567890.\nThis email is strictly confidential."},
+		{"gmail", "This email contains password: hunter2 and is strictly confidential."},
+		{"gmail", "Heading: strictly confidential project dossier."},
+		{"web", "This email is strictly confidential."},
+	} {
+		score, drawer, _ := ScoreSensitivity(SensitivityInput{Connector: tc.connector, Text: tc.text})
+		if score != .96 || drawer != DrawerVault {
+			t.Errorf("%+v got %v %s, want vault", tc, score, drawer)
+		}
+	}
+}

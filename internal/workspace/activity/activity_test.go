@@ -46,6 +46,9 @@ func TestBlockedJobsIdentifyTheStageAndOfferRetryForInvalidOutput(t *testing.T) 
 	if j := Job("j", "memory.butler:mail", "blocked", "provider_not_configured", "", at, at); j.Recovery != "配置对应模型或处理器后重试" {
 		t.Fatal(j)
 	}
+	if j := Job("j", "source.embed", "blocked", "vault_cloud_blocked", "重要通知", at, at); j.Detail != "「重要通知」 · 已由保险库隐私保护拦截（禁止发往云端）" || j.Recovery != "仅允许本地模型处理；可在资料库调整隐私抽屉、配置本地模型，或直接忽略报错" {
+		t.Fatalf("unexpected vault_cloud_blocked job copy: %+v", j)
+	}
 }
 
 func TestTheLinesOfAwayTimeNameWhatHappened(t *testing.T) {

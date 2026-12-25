@@ -40,11 +40,12 @@ export function TraceCallTree({
   // Unified Call Tree = Timing Waterfall nodes!
   const treeModel = useMemo<{ nodes: TreeNode[]; maxDur: number; totalDur: number }>(() => {
     const nodes: TreeNode[] = []
+    const hasAttachmentPrep = chain.some((c) => c.function === 'vision' || c.function === 'transcription')
     if (timing && timing.prepareMs > 0) {
       nodes.push({
         id: 'phase-prepare',
         kind: 'phase',
-        title: '记忆检索与装入',
+        title: hasAttachmentPrep ? '附件解析与记忆检索' : '记忆检索与装入',
         durMs: timing.prepareMs,
         color: 'var(--chart-2)',
       })
@@ -66,7 +67,9 @@ export function TraceCallTree({
           isAnswerNode: isAnswer,
           color: step.stage === 'selfcheck'
             ? 'var(--green)'
-            : step.function === 'specialist' ? 'var(--chart-6)' : 'var(--blue)',
+            : step.function === 'vision' || step.function === 'transcription'
+              ? 'var(--chart-4)'
+              : step.function === 'specialist' ? 'var(--chart-6)' : 'var(--blue)',
         })
       })
     } else if (runCalls.length > 0) {

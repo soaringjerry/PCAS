@@ -287,6 +287,10 @@ func hopLabel(function, stage string) string {
 		}
 	case fn == "query_embedding":
 		return "问题检索向量化"
+	case fn == "vision":
+		return "附件图片识图"
+	case fn == "transcription":
+		return "附件语音转写"
 	case st == "reader" || fn == "memory_reader":
 		return "档案调档与记忆检索"
 	case st == "selfcheck" || strings.Contains(fn, "selfcheck"):

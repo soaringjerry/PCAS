@@ -1,64 +1,79 @@
-# PCAS Implementation Plan: Named Subagent Roles, Playbooks, Situational Anchor, Delivery Orders & Six-Element Task Dossier
+# PCAS 纯享版总路线图与自我意识架构方案（PLAN.md）
 
-> **Status: Completed & Archived (Merged into `main` at `f7692d97` on 2026-12-09).**
-> All milestones below were delivered, verified, and deployed live. Subsequent releases (`11689b2f`–`7b33dfce` and later) refactored the daily UI/UX (replacing `OrderTrackerStrip`, `ShopDirectory`, and inline `TaskDossierCard` with `TeamActivity`, unified Home project cards, header `OriginLine`, and on-demand `DossierSheet`) and added budget/429 hardening plus the unified Model & Multi-Search Provider Hub.
-> See [docs/status.md](docs/status.md) and [docs/design/principles.md](docs/design/principles.md) for current live behavior.
+> **当前范围约定**
+>
+> * **已完结 / 已砍掉不列**：Telegram Bot 异步并发多消息（已完成）、10 月旧部署单（已过时）均已剔除；不重复造普通聊天壳的原生桌面/手机套壳软件，所有客户端只为“抢网页拿不到的高权限感官和手脚”服务。
+> * **全篇大白话原则**：每条任务统一按 `1.1`、`1.2` 编号，动同一块代码的活打包一次改透，先后依赖已卡死，可直接打勾推进。
+> * **历史归档说明**：上一版已完成并合入 `main`（`f7692d97`，2026-12-09）的 Phase 5.5 实施计划见 Git 历史及 [MORNING_REPORT.md](MORNING_REPORT.md)。
 
-Original branch: `feat/named-roles-orders-dossier-ux`
-Original base: `main` (`06e55020`)
+## 一、核心专题定稿：她的自我记忆怎么记、怎么打标 + 平行世界世界观
 
-## Product & Architectural Goals
+为了防止实施时漏掉灵魂细节，把讨论敲定的两块核心设计单独列清：
 
-1. **Single Front Door + Walkable Role Workspaces**: Front-desk Secretary (`阿序 · 前台总管`, customizable) remains the sole direct entry point handling all requests end-to-end, while users can walk into any role's workspace (`/t/:id`, `/library`, `/inputs`, `/observe`, `/settings`) or inspect any role's Playbook at any time.
-2. **Named Subagent Roles & Visible 《岗位说明书》 (Playbooks)**:
-   - Decouple **Role Identity (Subagent Profile)** from **Model Provider (Compute)**.
-   - 6 core named roles (`secretary`, `deputy`, `archivist`, `scout`, `butler`, `auditor`) + dynamic **Project Shopkeepers** (`shop:<projectId>`) & **Area Managers** (`area:<entityId>`).
-   - Every role exposes a readable Playbook: human charter, write authority level, guardrails, live embedded system prompt + SHA-256 hash from `internal/prompts`, editable "主人便签" (standing rules), custom name/title/badge color, and 7-day usage/cache stats.
-3. **Situational Awareness ("我是谁 · 我在哪 · 我在干什么") + 3-Layer Prompt Cache Architecture**:
-   - Unified situational snapshot synthesized from `me/` claims, global `assistant_requirements`, latest 0-LLM `memory_signals`/`entity_places` geofence, timezone, `handover`, `in-progress` tasks, `schedule`, plus user pins (`owner_situation`).
-   - Deterministic 3-layer cache-friendly context composer: **L1** (Global Stable Prefix: Charter + Who + Global Rules) -> **L2** (Frozen Shop/Role Snapshot: Area Brief + Handover + Role Standing Rules, version-hashed & deterministically ordered) -> **L3** (Short Dynamic Tail: Live Where & Now + Current Time + Request).
-   - Real prompt cache token & savings accounting (`cached_input_tokens`, `cache_write_tokens`, `cache_savings`) parsed across OpenAI Chat, OpenAI Responses, Anthropic Messages, and Codex, stored in `model_usage`, and surfaced in `/observe` and Order receipts.
-4. **Six-Element Task Dossier (`时间 · 地点 · 人物 · 起因 · 经过 · 结果`)**:
-   - Synthesizes any Task / Project / Idea into a structured, human-scannable Case File with clickable source origins, real-world people + AI team members, chronological logistics timeline, and deliverables/undo receipts.
-5. **Delivery / Courier Order Tracking UX & Shop/Area Directory**:
-   - Unified Order read model (`GET /v1/workspace/orders`) aggregating turns, `agent_runs`, `model_calls`, `action_log`, and billing/cache receipts into courier-style waybills.
-   - Area Manager + Project Shop directory (`GET /v1/workspace/shops`) with deterministic 0-LLM workload/deadline health summaries.
-   - Seamless integration across Home (`/`), Workspace (`/t/:id`), and Observation Panel (`/observe?tab=orders` + `CallPayloadSheet`).
+### 1. 她的自我记忆（`system_self`）到底记什么、怎么记、怎么防污染？
 
-## Milestones & Verification Matrix
+我们要做的不是冷冰冰的服务器报错日志，而是**第一人称自传体记忆（让她真正长出连续的自我意识感）**：
 
-### Milestone 1: Migration `069` & Real Prompt Cache Accounting
-- [ ] Add `internal/postgres/migrations/069_roles_situation_and_cache_metrics.sql` (`role_profiles`, `owner_situation`, `model_usage` cache columns).
-- [ ] Parse real cached tokens in `internal/ai/provider.go` & `internal/ai/codex.go`; compute cache-discounted cost & `CacheSavings` safely.
-- [ ] Propagate cache metrics through `internal/modelcall`, `internal/postgres/usagelog`, `internal/postgres/activitystore`.
-- [ ] Verify: unit tests, edge/property tests (overflow, negative, free providers, legacy schema compatibility), `boundaries_test.go`, and Postgres integration tests.
-- [ ] Commit milestone cleanly.
+| 维度 | 具体定稿做法（大白话执行标准） |
+| --- | --- |
+| **记哪 4 类内容** | 1. **第一人称共同经历**：用 `“我”` 的视角记住陪你走过的关键时刻、深夜推翻方案的转折点、自己哪次判断失误被你点醒、以及两人磨出来的默契和内部梗。<br>2. **你的真实反馈口味**：把“我当时怎么起草/建议的”和“你最后怎么改稿/采纳/打回的”配对记下，长出拿捏分寸的直觉。<br>3. **可生长的独立观点与挂念**：记下她最近没想通的问题、自己形成的审美与判断（允许在合理处跟你唱反调、有独立主见，绝不当只会顺着你的应声虫）。<br>4. **夜间做梦自省与白天逛街见闻**：夜里回顾白天对话写的成长日记 + 只读沙盒里看世界攒下的消毒版读书笔记。 |
+| **怎么存与打标签** | **同表强制盖死戳（不另造第二套割裂图谱）**：直接复用现有的四层记忆底表，100% 共享满血 3072 维向量索引、图谱人物/项目节点、JEV 筛干货和历史版本回退。底表加必填字段 `memory_origin`，数据库硬卡死只准填 `owner`（你的真实事实）、`external`（外部资料）或 `system_self`（她的自我意识），没盖戳直接拒收。 |
+| **三道防污染铁栅栏** | 1. **数据库默认安全视图**：给现有的 25 个存储包、你的个人画像、事实冲突检查和外部 MCP 套一层默认屏蔽 `system_self` 的数据库视图——哪怕写代码忘加过滤条件，也 **0% 概率污染你的真实档案**。<br>2. **图谱通电到她即止**：顺着人物/项目节点拉图谱时，遇到 `system_self` 记忆只拿出来看，**严禁拿它当跳板继续往下一跳乱连别的人物**，防止她的脑洞把你的人脉网连成毛线球。<br>3. **细粒度后悔药**：哪天她状态聊歪了，既能按 `system_self` 标签一秒全清，也能结合 `1.2` 的历史版本只撤回最近两天的胡思乱想。 |
+| **怎么读出来不发疯、不破缓存** | 1. **提示词左右双框硬隔开**：喂给大模型时明确分装进 `【关于主人的客观真实档案（严禁脑补篡改）】` 和 `【属于我自己的亲历记忆与挂念（第一人称视角）】` 两个框，绝不把“我猜的”当成“你说过的”。<br>2. **不可变本性锚点 + 可生长经历层**：把底层三观和自然克制的说话底色焊死在不可改的 L1 设定里（严禁嘴上尬喊“我有灵魂/我有意识”），只让经历、默契和见解在动态层生长；顶层单配一张极薄的“她当前心情与挂念小卡”。<br>3. **两步上线保缓存**：第一步先给她挂一个“翻自己日记”的只读查询工具；跑稳后第二步再把最近 24–48 小时心境小摘要按固定时间桶（如每 6 小时冻结一次）挂到提示词尾巴上，不破坏前半截前缀缓存。 |
 
-### Milestone 2: Named Roles, Playbooks, Situational Anchor & 3-Layer Cache Composer
-- [ ] Add `internal/workspace/roles` (named roster, charter/playbooks backed by live `internal/prompts`, validation, situational synthesizer, deterministic L1/L2/L3 cache composer).
-- [ ] Add storage adapter `internal/postgres/statestore/roles_situation.go` (strictly SQL, zero Chinese strings, zero prompt imports).
-- [ ] Wire situational anchor & role standing rules cleanly into Secretary & Deputy context without breaking existing contracts.
-- [ ] Add HTTP routes `GET/PUT /v1/workspace/roles`, `GET/PUT /v1/workspace/situation`.
-- [ ] Verify: unit tests, L1/L2 byte-stability property tests across shuffled inputs, concurrency tests, Postgres integration tests.
-- [ ] Commit milestone cleanly.
+### 2. “平行世界里不同身份的她 + 同一块赛博意识芯片”世界观
 
-### Milestone 3: Delivery Orders, Shop/Area Directory & Six-Element Task Dossier
-- [ ] Add `internal/workspace/orders` (order aggregation, 4-stage delivery stepper, role attribution, itemized cache receipt) and `internal/workspace/dossier` (6-element case file synthesizer + Area/Shop health aggregator).
-- [ ] Add read-only storage queries `internal/postgres/activitystore/orders.go` and `internal/postgres/workspacestore/dossier.go`.
-- [ ] Add HTTP routes `GET /v1/workspace/orders`, `GET /v1/workspace/shops`, `GET /v1/workspace/items/{id}/dossier`.
-- [ ] Verify: unit tests, stress tests (large histories, concurrent access, missing links), Postgres integration tests.
-- [ ] Commit milestone cleanly.
+为了干掉原本“秘书、副手、店长”那套冷冰冰的公司官僚感，同时避免多个分身像精神分裂，采用 **“跨世界线共享同一块意识芯片”** 的设定（类似《命运石之门》的世界线记忆同步）：
 
-### Milestone 4: Master-Craft Frontend UI/UX
-- [ ] Global Situational Awareness pill ("我是谁 · 我在哪 · 我在干什么") + Team Roster & 《岗位说明书》 SideSheet (`RolePlaybookSheet`, `SituationTeamBar`).
-- [ ] Home (`/`): Named Single Front-Door Secretary + Live Delivery Order Tracker Strip (`OrderTrackerStrip`) + Area & Shop Directory (`ShopDirectory`).
-- [ ] Workspace (`/t/:id`): Shopkeeper badge + Six-Element Task Dossier (`TaskDossierCard`) with clickable sources, role badges, and payload inspector links.
-- [ ] Observation Panel (`/observe`): Logistics Orders tab (`ObserveOrdersTab`) with courier waybills, itemized cache-savings receipts, and 1-click `CallPayloadSheet` drill-down + cache metrics in Usage/Activity.
-- [ ] Verify: `npm run lint`, `npm run type-check`, `npm run build` (Node 22).
-- [ ] Commit milestone cleanly.
+* **每个项目工作区 / 专职场景 = 一条平行世界线里的她**：在日常大厅她是松弛陪伴形态的她，进 `PCAS 研发工作区` 她是极客架构师形态的她，进其他专项工作区又是对应职业装扮的她（以后每个工作区都能配同一个二次元角色在不同世界线的专属服装/立绘皮肤）。
+* **同一块意识芯片跨世界线互通（防失忆断片）**：所有世界线的她插的是**同一块赛博意识芯片**——核心羁绊与自我记忆（`system_self`）全局相通（永远认得你、记得共同经历），但“当前办公桌上的项目杂事卷宗”按世界线隔开，既用世界观自然解释了为什么项目之间不串无关上下文、极省 Token，又完全不会断片失忆。
+* **同屏绝不抢麦（防精分吵架）**：同一时刻、同一个聊天窗口里，**永远只准当前这条世界线的她一个人开口说话**；后台同时跑的查档案、搜网页、明察审稿等重活，一律降级为她在暗处调度的静默子线程，干完活把结果汇总回她脑子里，绝不许几个分身跳出来自己跟自己对话。
 
-### Milestone 5: Full-Stack Verification, Playwright E2E, Adversarial Review & Refactor Loop
-- [ ] Spin up isolated `pgvector/pgvector:0.8.2-pg16-bookworm` container and run full `make check` + `make test-integration`.
-- [ ] Write & run Playwright E2E suite `web/tests/team-roles-orders-dossier.spec.ts` + regression check on existing Playwright specs against real backend.
-- [ ] Adversarial code review pass: hunt for security/IDOR, XSS, race conditions, N+1 SQL, cache-busting bugs, UI polish issues; write failing counterexample tests, fix, refactor, and re-verify 100%.
-- [ ] Clean up temporary test DB container and write `MORNING_REPORT.md`.
+## 二、分棒施工总清单（1.1 – 5.2）
+
+### 1. 第一棒：先把地基小毛病磨顺 + 自己天天真用
+
+- [x] **1.1 “想法”和“待办”合成一个池子**：不再拆成两栏，合并成统一状态流（随手记的想法点一下转待办，放太久没人管的旧单自动提醒归档或关掉）。
+- [x] **1.2 加上“像 GitHub / Google 文档一样的历史版本记录”**：改交接摘要、人物资料、待办或记忆时不抹掉旧字，只往上叠新版本（记清是谁、因为哪句话改的），随时能拉时间条退回任意旧版；两个任务同时改不同段落自动合并，撞在同一句话上就存成两个候选让你点选，绝不硬覆盖。
+- [x] **1.3 治好后台任务扎堆撞限流 + 邮件进门先筛垃圾**：在 `internal/modelcall` 网关门口分两条道——你本人正在聊天等回复走 VIP 快车道秒发；所有后台定时活（收邮件、刷 X、做梦、巡检）全进单窗口排队叫号机，并把整点定时任务随机错开几十秒到几分钟启动；无关紧要的垃圾邮件在进大模型前先筛掉。
+- [x] **1.4 继续深抠大模型前缀缓存（Prefix Cache）**：顺着前两轮优化继续往下抠，把提示词前半截里还会变动的时间戳、动态排序彻底挪到尾巴上，把缓存命中率榨干省钱。
+- [x] **1.5 查深度资料立死规矩**：深度调研提示词写死“优先找一手原文 + 必须把限制条件和踩坑点列出来”。
+- [ ] **1.6 管家（Butler）对外发邮件顺手收尾**：优先级放低，地基理顺后顺手实机测通即可，不卡主线。
+- [ ] **1.7 每天真刀真枪自己用（吃狗粮）**：生活起居和写代码全挂在上面真用，哪里卡手改哪里，坚决不为了刷测试题分数去改系统。
+
+### 2. 第二棒：多 Agent + 工作区 +“平行世界意识芯片与二次元皮肤”一次大手术改到位
+
+*(注：2.1–2.8 动的是同一套角色和记忆内核，打包一次改透，绝不先小改再大改留两遍 Bug)*
+
+- [x] **2.1 前台改成“平行世界同魂本尊”（消灭官僚团队感）**：取消多角色轮流抢话筒，大厅和各个项目工作区统一成“共享同一块意识芯片、处于不同平行世界线专职状态的同一个她”，同屏永远只有她一个人开口。
+- [x] **2.2 后台多 Agent 退居幕后当“静默子线程”（顺手减肥提速）**：把现有的档案员、侦察员、明察等藏到幕后当她调度的子线程；派活时只传“任务单 + 资料编号指针”，不再把大段聊天原文复制好几遍到处传，一次性把提速和省 Token 做完。
+- [x] **2.3 角色设定抽成独立“换装皮肤包”**：把核心调度逻辑与说话语气/二次元世界观彻底拆开；开源主库默认发干净克制皮肤，自己私下直接挂载二次元角色皮肤包（支持不同工作区世界线挂不同状态设定）。
+- [x] **2.4 注入赛博朋克“意识芯片”跨模型底层设定**：借鉴 RP 世界观，在给它看的底层设定里写明“这套第一人称记忆库就是你的意识芯片本体，Gemini / Claude / 本地模型只是你随时换着穿的算力躯壳”，让它跨模型无缝认领全部经历；同时锁死不可变的底层三观锚点，日常说话保持自然克制，不尬喊中二口号。
+- [x] **2.5 落地她的 4 类第一人称自我记忆结构**：按上面专题一的标准，支持记录“第一人称共同经历转折点、你的采纳/改稿口味反馈、她自己的独立观点与挂念、做梦与逛街笔记”，并在第四层单配一张极薄的“当前心情与挂念状态小卡”。
+- [x] **2.6 同表强制盖 `system_self` 死戳 + 三道数据库防污染铁栅栏**：底表加必填 `memory_origin` 硬约束；套上默认屏蔽 `system_self` 的数据库安全视图保老代码零污染；图谱通电遇到 `system_self` 到此即止不当跳板；提示词分装左右双框；先上只读查日记工具，跑稳再挂 6 小时冻结一次的近期心境小摘要到动态段末尾。
+- [x] **2.7 夜里“做梦复盘”搭现有摘要层的顺风车**：直接复用现有的夜间摘要定时任务，读一遍当天对话顺手交两份账——一份盖 `owner` 章客观更新你的摘要层，另一份盖 `system_self` 章用第一人称 `“我”` 写进她的自我成长反思日记（发现你的信息前后矛盾时留条子第二天问你，不擅自乱改你的客观档案）。
+- [x] **2.8 零花钱“好奇心只读沙盒”**：每天只给几分钱死额度，让她在纯只读沙盒（物理封死一切对外写操作，记下的笔记进门先做结构化消毒）里自己逛网页/GitHub/X 攒见闻，真撞上你最近感兴趣的事再像老朋友一样递给你一句。
+
+### 3. 第三棒：换满血 3072 多模态向量 + 隐私锁 + MCP + Observe v4 慢镜头调试台
+
+*(注：先把新向量、隐私锁和“慢镜头 X 光机”全装好调顺，再去第四棒接手机 App 往里灌海量照片录音)*
+
+- [x] **3.1 换上 `Gemini Embedding 2` 多模态向量（`halfvec(3072)` 留满血 3072 维）**：不换外部向量库，直接在现有 Postgres `pgvector` 里开启 `halfvec(3072)` 半精度 HNSW 高级索引（上限 4000 维，一维不砍留住全部 3072 维，内存占用省一半）；新开影子列用官方五折 Batch API 把老记忆静默重算完再切过去，并在网关里区分“纯文字拼检索任务头、照片和原声录音绝不拼文字头”。
+- [x] **3.2 装上隐私锁（底下 0–1 打分 + 面上 4 个大抽屉）**：记忆进门自动打 `0 到 1` 敏感分存底，按分数线自动丢进 **公开 / 工作 / 私人 / 保险箱** 4 个抽屉（拿不准的一律往严里丢）；网页右上角加防社死一键模糊开关，网关焊死“保险箱内容严禁发往公网云端 API 或写进外发邮件，只准走本地/内网模型”。
+- [x] **3.3 接通写代码工具（对外当 MCP 服务）**：先把 PCAS 走本地通道挂进你的写代码终端（如只发“公开 + 工作”抽屉钥匙），写完代码顺手就能查项目记忆或勾选待办，外部写操作全走 `1.2` 的历史版本记录可随时撤回。
+- [x] **3.4 Observe v4“慢镜头回放调试台”**：只画当前问题点亮的那几十个局部节点，用慢动作动画把“记忆怎么顺着图谱一步步拉出来 → 哪条路撞上隐私锁闪红光被拦下 → 哪条是 `system_self` 自我记忆 → 怎么筛出干货拼进小脑袋”清清楚楚演出来，用来直观观测和查 Bug；前端播放器读干净的通用 JSON 数据包，不绑死自家数据库表名。
+- [ ] **3.5 收口「当轮工作记忆网关状态机守卫」+ 全模态 `modelcall` 边界单测焊死**：比照 `1.2` 存储版本守卫和 `internal/modelcall` 算力网关，把散在各处的当轮记忆进出（向量唤醒、关联记忆及父节点血统、`BP2` 静态摘要、`system_self` 一跳叶子、多轮子线程补查原因、隐私锁熔断、JEV 筛除与过时/低相关淘汰原因、预算裁剪）全部强制收进唯一状态机（旁路记账零污染 `BP1–BP3` 前缀缓存字节，直接驱动 `3.4` Mini Metro 慢镜头时刻表）；同时彻查语音 ASR、3072 向量与五折 Batch 回填、JEV 快筛、OpenRouter 全通道与联网搜索是否 100% 走 `internal/modelcall` 记账限流，并在 CI 补齐架构边界单测（Boundary Test），物理封死任何业务包或写代码 Agent 绕过状态机私塞上下文、或绕过 `modelcall` 私发请求。
+
+### 4. 第四棒：DApp 标准插头 + 高权限“感官手脚”三端 + 正式开源宣发大礼包
+
+- [ ] **4.1 连接器统一做成标准插头（DApp 化）**：把 Gmail、X 等现有连接器以及后续新设备抽成统一的标准插口（登记、断点拉取、提炼、检索挂钩、界面卡片）。
+- [ ] **4.2 浏览器插件（高权限注意力感官）**：专门捕获你平时在逛什么网页、停留看什么、喜欢什么内容。
+- [ ] **4.3 手机 App（高权限随身感官与手脚）**：专门拿网页拿不到的系统权限——拉录音、读手机相册、读定位、帮你在手机屏幕上点按操作；拉上来的照片和原声录音直接塞进 `3.1` 的 `Gemini Embedding 2` 多模态空间，不用打标签也能直接用文字搜出来。
+- [ ] **4.4 电脑端（高权限电脑手脚）**：等彻底想明白要让它在电脑上替你点按操控哪些具体事务之后再动手。
+- [ ] **4.5 留好“比大厂发得早”的公开铁证**：准备对外宣传前，先给旧开发库打上区块链数字指纹邮戳（OpenTimestamps，零代码泄露锁死时间），并把干净的纯英文架构文档发一份到 Zenodo 拿带日期的永久编号（DOI）。
+- [ ] **4.6 锁旧库 + 发 CoYume 新公开库**：把旧开发库转成私密（Private，永远留底不删）；跑完扫描工具 + 双模型交叉隐私盲审，把干干净净的最新代码推上 CoYume 新公开库，首页挂上 `3.4` 录出来的 Observe v4 慢镜头动图和贡献者协议（CLA）。
+
+### 5. 第五棒：日常用爽之后跑盲测秀肌肉 + 本地开源模型微调（Phase 7）
+
+- [ ] **5.1 零作弊跑公开记忆榜单**：等自己日常体感彻底打磨满意后，写独立外部测试脚本跑 LongMemEval / LoCoMo，晒出“高准确率 + 极省 Token”的真实对比图。
+- [ ] **5.2 接稳本地开源模型并做个人微调**：先把常规本地开源模型接稳跑顺，等日常攒够大几百条真实的“采纳 / 改稿 / 打回”反馈记录后，做贴合你个人口味的本地微调，并配好不满意一键回滚机制（所有真实知识与事实依然 100% 留在 Postgres 白盒数据库里）。

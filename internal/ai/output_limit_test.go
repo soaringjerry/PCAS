@@ -59,8 +59,12 @@ func TestEmptyTruncationRetriesOnceWithoutToolsAndAccountsBothAttempts(t *testin
 								want = 16384
 							}
 						}
-						if n > 2 || body[tc.key] != float64(want) || (body["tools"] != nil) != (tools && n == 1) {
-							t.Errorf("attempt %d invalid budget or tools", n)
+						hasTools := body["tools"] != nil
+						disabled := toolChoiceDisabled(body["tool_choice"])
+						wantHasTools := tools
+						wantDisabled := tools && n == 2
+						if n > 2 || body[tc.key] != float64(want) || hasTools != wantHasTools || disabled != wantDisabled {
+							t.Errorf("attempt %d invalid budget or tools: key=%v hasTools=%t disabled=%t", n, body[tc.key], hasTools, disabled)
 						}
 						reply := tc.empty
 						if n == 2 && success {

@@ -283,13 +283,17 @@ func TestMultiTurnToolLoopAnthropicPreservesThinkingAndCacheControl(t *testing.T
 func TestMultiTurnToolLoopStopsDuplicateCallStagnation(t *testing.T) {
 	calls := 0
 	var finalHadTools bool
+	var finalToolsDisabled bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
 		calls++
 		w.Header().Set("Content-Type", "application/json")
-		if _, hasTools := body["tools"]; !hasTools {
-			finalHadTools = false
+		_, hasTools := body["tools"]
+		disabled := toolChoiceDisabled(body["tool_choice"])
+		if !hasTools || disabled {
+			finalHadTools = hasTools
+			finalToolsDisabled = disabled
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"choices": []map[string]any{{
 					"finish_reason": "stop",
@@ -298,7 +302,8 @@ func TestMultiTurnToolLoopStopsDuplicateCallStagnation(t *testing.T) {
 			})
 			return
 		}
-		finalHadTools = true
+		finalHadTools = hasTools
+		finalToolsDisabled = false
 		// Keep requesting the exact same tool call repeatedly to trigger stagnation guard.
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
@@ -350,8 +355,11 @@ func TestMultiTurnToolLoopStopsDuplicateCallStagnation(t *testing.T) {
 	if calls >= 6 {
 		t.Fatalf("expected stagnation breaker to stop loop well before MaxRounds=10, got %d model calls", calls)
 	}
-	if finalHadTools {
-		t.Fatalf("expected finalization call to omit tools")
+	if !finalHadTools || !finalToolsDisabled {
+		t.Fatalf("expected finalization call to preserve tools for prompt cache with tool_choice=none, hadTools=%t disabled=%t", finalHadTools, finalToolsDisabled)
+	}
+	if last := res.RoundUsages[len(res.RoundUsages)-1]; last.ToolsOffered || last.ToolsHash == "" || last.ToolsHash != res.RoundUsages[0].ToolsHash {
+		t.Fatalf("expected finalization round to record ToolsOffered=false with matching ToolsHash, got %+v vs %+v", last, res.RoundUsages[0])
 	}
 }
 
@@ -437,6 +445,7 @@ func TestEmptyProviderResponseReportsFinishReason(t *testing.T) {
 func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 	var roundNum atomic.Int32
 	var toolsOfferedOnRound3 atomic.Bool
+	var toolsKeptOnRound3 atomic.Bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -464,7 +473,10 @@ func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 			return
 		}
 		if _, hasTools := body["tools"]; hasTools {
-			toolsOfferedOnRound3.Store(true)
+			toolsKeptOnRound3.Store(true)
+			if !toolChoiceDisabled(body["tool_choice"]) {
+				toolsOfferedOnRound3.Store(true)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
@@ -498,17 +510,21 @@ func TestToolLoopStopsAfterTwoZeroHitStagnantRounds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateProvider: %v", err)
 	}
-	if toolsOfferedOnRound3.Load() {
-		t.Fatalf("expected stagnation breaker to stop offering tools after 2 zero-hit rounds")
+	if !toolsKeptOnRound3.Load() || toolsOfferedOnRound3.Load() {
+		t.Fatalf("expected stagnation breaker to keep tools with tool_choice=none on round 3, kept=%t offered=%t", toolsKeptOnRound3.Load(), toolsOfferedOnRound3.Load())
 	}
 	if roundNum.Load() != 3 || len(res.ToolTraces) != 2 {
 		t.Fatalf("expected 3 HTTP turns and 2 tool traces, got turns=%d traces=%d", roundNum.Load(), len(res.ToolTraces))
+	}
+	if len(res.RoundUsages) != 3 || res.RoundUsages[2].ToolsOffered || res.RoundUsages[2].ToolsHash != res.RoundUsages[0].ToolsHash {
+		t.Fatalf("expected round 3 to preserve ToolsHash with ToolsOffered=false, got %+v", res.RoundUsages)
 	}
 }
 
 func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 	var roundNum atomic.Int32
 	var toolsOfferedOnRound3 atomic.Bool
+	var toolsKeptOnRound3 atomic.Bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
@@ -535,7 +551,10 @@ func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 			return
 		}
 		if _, hasTools := body["tools"]; hasTools {
-			toolsOfferedOnRound3.Store(true)
+			toolsKeptOnRound3.Store(true)
+			if !toolChoiceDisabled(body["tool_choice"]) {
+				toolsOfferedOnRound3.Store(true)
+			}
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"choices": []map[string]any{{
@@ -560,7 +579,7 @@ func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 	}
 	p, _ := reg.Get("gemini")
 	bigPayload := `{"body":"` + strings.Repeat("x", MaxCumulativeToolBytes/2+500) + `"}`
-	_, err := reg.GenerateProvider(context.Background(), p, "sys", "查档案", GenerationMode{
+	res, err := reg.GenerateProvider(context.Background(), p, "sys", "查档案", GenerationMode{
 		Tools:     []ToolDef{{Name: "archivist_search_sources", Description: "search sources"}},
 		MaxRounds: 6,
 		Execute: func(_ context.Context, call ToolCall) (string, ToolTrace) {
@@ -570,8 +589,86 @@ func TestToolLoopCapsCumulativeToolBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GenerateProvider: %v", err)
 	}
-	if toolsOfferedOnRound3.Load() {
-		t.Fatalf("expected cumulative tool byte cap to stop offering tools on round 3")
+	if !toolsKeptOnRound3.Load() || toolsOfferedOnRound3.Load() {
+		t.Fatalf("expected cumulative tool byte cap to keep tools with tool_choice=none on round 3, kept=%t offered=%t", toolsKeptOnRound3.Load(), toolsOfferedOnRound3.Load())
+	}
+	if len(res.RoundUsages) != 3 || res.RoundUsages[2].ToolsOffered || res.RoundUsages[2].ToolsHash != res.RoundUsages[0].ToolsHash {
+		t.Fatalf("expected round 3 to preserve ToolsHash with ToolsOffered=false, got %+v", res.RoundUsages)
+	}
+}
+
+func TestToolLoopFinalRoundPreservesToolsWithToolChoiceNoneAcrossProtocols(t *testing.T) {
+	for _, tc := range []struct {
+		protocol string
+		r1Resp   string
+		r2Resp   string
+	}{
+		{
+			protocol: "openai",
+			r1Resp:   `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}}],"usage":{"prompt_tokens":100,"completion_tokens":10}}`,
+			r2Resp:   `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"final answer"}}],"usage":{"prompt_tokens":130,"completion_tokens":20,"prompt_tokens_details":{"cached_tokens":100}}}`,
+		},
+		{
+			protocol: "responses",
+			r1Resp:   `{"output":[{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{}"}],"usage":{"input_tokens":100,"output_tokens":10}}`,
+			r2Resp:   `{"output":[{"type":"message","content":[{"type":"output_text","text":"final answer"}]}],"usage":{"input_tokens":130,"output_tokens":20,"input_tokens_details":{"cached_tokens":100}}}`,
+		},
+		{
+			protocol: "anthropic",
+			r1Resp:   `{"stop_reason":"tool_use","content":[{"type":"tool_use","id":"c1","name":"lookup","input":{}}],"usage":{"input_tokens":100,"output_tokens":10}}`,
+			r2Resp:   `{"stop_reason":"end_turn","content":[{"type":"text","text":"final answer"}],"usage":{"input_tokens":30,"cache_read_input_tokens":100,"output_tokens":20}}`,
+		},
+	} {
+		t.Run(tc.protocol, func(t *testing.T) {
+			var bodies []map[string]any
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var body map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+					t.Error(err)
+				}
+				bodies = append(bodies, body)
+				w.Header().Set("Content-Type", "application/json")
+				if len(bodies) == 1 {
+					_, _ = w.Write([]byte(tc.r1Resp))
+				} else {
+					_, _ = w.Write([]byte(tc.r2Resp))
+				}
+			}))
+			defer srv.Close()
+
+			reg := &Registry{HTTP: srv.Client()}
+			p := Provider{ID: "p", Protocol: tc.protocol, BaseURL: srv.URL, Model: "fixture-model", CostMode: "free", MaxOutput: 1024}
+			res, err := reg.GenerateProvider(t.Context(), p, "system prompt", "user prompt", GenerationMode{
+				MaxRounds: 1,
+				Tools:     []ToolDef{{Name: "lookup", Description: "lookup item"}},
+				Execute: func(context.Context, ToolCall) (string, ToolTrace) {
+					return `{"ok":true}`, ToolTrace{Tool: "lookup", Count: 1}
+				},
+			})
+			if err != nil {
+				t.Fatalf("GenerateProvider(%s): %v", tc.protocol, err)
+			}
+			if res.Text != "final answer" || len(bodies) != 2 || len(res.RoundUsages) != 2 || len(res.RoundTranscripts) != 2 {
+				t.Fatalf("unexpected rounds: text=%q bodies=%d usages=%+v", res.Text, len(bodies), res.RoundUsages)
+			}
+			r1Tools, _ := json.Marshal(bodies[0]["tools"])
+			r2Tools, _ := json.Marshal(bodies[1]["tools"])
+			if string(r1Tools) == "null" || string(r1Tools) != string(r2Tools) {
+				t.Fatalf("expected identical tool catalog across rounds, r1=%s r2=%s", r1Tools, r2Tools)
+			}
+			if toolChoiceDisabled(bodies[0]["tool_choice"]) || !toolChoiceDisabled(bodies[1]["tool_choice"]) {
+				t.Fatalf("expected round 1 enabled and round 2 disabled tool_choice, r1=%#v r2=%#v", bodies[0]["tool_choice"], bodies[1]["tool_choice"])
+			}
+			if !res.RoundUsages[0].ToolsOffered || res.RoundUsages[1].ToolsOffered {
+				t.Fatalf("unexpected ToolsOffered flags: %+v", res.RoundUsages)
+			}
+			if res.RoundUsages[0].ToolsHash == "" || res.RoundUsages[0].ToolsHash != res.RoundUsages[1].ToolsHash {
+				t.Fatalf("expected matching ToolsHash across rounds: %+v", res.RoundUsages)
+			}
+			if res.RoundTranscripts[1].ToolsOffered || res.RoundTranscripts[1].ToolsDisabledWhy != "budget_or_limit" {
+				t.Fatalf("unexpected round 2 transcript metadata: %+v", res.RoundTranscripts[1])
+			}
+		})
 	}
 }
 

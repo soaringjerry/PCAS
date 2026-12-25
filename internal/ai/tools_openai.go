@@ -61,9 +61,15 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			"stream":                false,
 		}
 		p.setPromptCacheKey(body, cache.CacheKey)
-		if offerTools {
+		if len(tools) > 0 {
+			// Keep the tool catalog in the request on non-tool finalization turns
+			// so token-0 prompt-cache prefixes stay intact; disable calls via tool_choice.
 			body["tools"] = tools
-			body["tool_choice"] = "auto"
+			if offerTools {
+				body["tool_choice"] = "auto"
+			} else {
+				body["tool_choice"] = "none"
+			}
 		}
 		var resp openAIChatStreamResp
 		if err := r.callOpenAIChat(ctx, p, body, round, rt.onTextDelta, &resp); err != nil {

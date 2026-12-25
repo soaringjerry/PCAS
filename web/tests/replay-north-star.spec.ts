@@ -199,3 +199,80 @@ test('Observe v4 North Star counts alias-keyed JEV decisions, excludes static BP
   const sourceLink = inspector.locator('a[href="https://example.org/benchmarks-2026"]')
   await expect(sourceLink).toBeVisible()
 })
+
+test('Observe v4 separates pre-JEV budget_trim exclusions from unconfirmed alarms and clarifies retrieval subsets', async ({
+  page,
+}) => {
+  const base = roundReplay()
+  const baseNodes = base.nodes.filter((n) => n.stage !== 'expand' && n.stage !== 'sieve' && n.stage !== 'guard')
+  const extraNodes = [
+    { id: 'n-vec', kind: 'claim', label: '向量命中记忆', alias: 'M100', stage: 'expand', lane: 'main', atMs: 110 },
+    { id: 'n-hop', kind: 'claim', label: '图谱关联记忆', alias: 'M101', stage: 'expand', lane: 'main', atMs: 130 },
+    { id: 'n-trim-budget', kind: 'source', label: '超预算原文', stage: 'expand', lane: 'main', atMs: 140 },
+    { id: 'n-trim-dup', kind: 'source', label: '重复原文', stage: 'expand', lane: 'main', atMs: 150 },
+  ]
+  const allNodes = [...baseNodes, ...extraNodes]
+  const nodeIds = new Set(allNodes.map((n) => n.id))
+  const trimmedBundle = {
+    ...base,
+    nodes: allNodes,
+    edges: base.edges.filter((e) => nodeIds.has(e.from) && nodeIds.has(e.to)),
+    events: base.events.filter((e) => !e.nodeId || nodeIds.has(e.nodeId)),
+    privacyBlocks: [],
+    memoryDetails: [
+      { id: 'memory-1', nodeId: 'n-vec', source: 'candidate', status: 'visible', kind: 'claim', drawer: 'work', alias: 'M100', decision: 'keep' },
+      { id: 'memory-2', nodeId: 'n-hop', source: 'candidate', status: 'visible', kind: 'claim', drawer: 'work', alias: 'M101', decision: 'dropped' },
+      { id: 'memory-3', nodeId: 'n-trim-budget', source: 'reference', status: 'visible', kind: 'source', drawer: 'work' },
+      { id: 'memory-4', nodeId: 'n-trim-dup', source: 'reference', status: 'visible', kind: 'source', drawer: 'work' },
+    ],
+    jevDecisions: [
+      { nodeId: 'M100', refNodeId: 'n-vec', verdict: 'keep', reason: '核心相关' },
+      { nodeId: 'M101', refNodeId: 'n-hop', verdict: 'dropped', reason: '相关性低' },
+    ],
+    contextEvents: [
+      { seq: 1, action: 'admit', memoryId: 'memory-1', source: 'vector_seed', layer: 'L4a', alias: 'M100' },
+      { seq: 2, action: 'admit', memoryId: 'memory-2', parentId: 'memory-1', source: 'graph_hop', layer: 'L4a', alias: 'M101' },
+      { seq: 3, action: 'admit', memoryId: 'memory-3', source: 'vector_seed', layer: 'L4b' },
+      { seq: 4, action: 'evict', memoryId: 'memory-3', actor: 'budget_trim', reason: 'over_budget', layer: 'L4b' },
+      { seq: 5, action: 'admit', memoryId: 'memory-4', source: 'retrieval', layer: 'L4b' },
+      { seq: 6, action: 'evict', memoryId: 'memory-4', actor: 'budget_trim', reason: 'duplicate', layer: 'L4b' },
+    ],
+  }
+  await mockApi(page, (p, route, url) => {
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}`) return route.fulfill({ json: usageCall })
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/trace`) {
+      return route.fulfill({ json: { call: usageCall, invocation: null, chain: [], planGroups: [], turn: null, run: null, actions: [] } })
+    }
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/replay`) return route.fulfill({ json: trimmedBundle })
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/payload`) return route.fulfill({ json: payload })
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/cache-xray`) {
+      return route.fulfill({ json: cacheReport(url.searchParams.get('compareTo')) })
+    }
+    return undefined
+  })
+
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  const flow = page.getByRole('region', { name: '记忆检索与多轮推理北极星视图' })
+  await expect(flow).toBeVisible()
+
+  // Retrieval card explicitly frames vector and graph hops as subsets of total recall
+  await expect(flow.locator('[data-ns-anchor="retrieval"]')).toContainText('共召回 4 条（含向量 2 · 图谱跳 1）')
+  // JEV card reports pre-JEV trimmed count alongside reviewed count
+  await expect(flow.locator('[data-ns-anchor="jev"]')).toContainText('审阅 2 条 · 前置裁剪 2 条')
+
+  // Opening JEV drawer shows exact pre-JEV trim breakdown and NO false unconfirmed alarm
+  await flow.locator('[data-ns-anchor="jev"] button').first().click()
+  const jevDrawer = page.getByRole('complementary', { name: 'JEV 筛选' })
+  await expect(jevDrawer).toBeVisible()
+  await expect(jevDrawer).toContainText('前置裁剪 2 条，未进入 JEV 审阅（超预算 1 · 重复 1）')
+  await expect(jevDrawer).not.toContainText('没有筛选结论')
+  await page.keyboard.press('Escape')
+
+  // Opening retrieval drawer tags each trimmed item with its trim reason
+  await flow.locator('[data-ns-anchor="retrieval"]').click()
+  const retDrawer = page.getByRole('complementary', { name: '混合检索命中' })
+  await expect(retDrawer).toBeVisible()
+  await expect(retDrawer).toContainText('其中 2 条在送审前因预算或重复被裁剪')
+  await expect(retDrawer).toContainText('前置裁剪 · 超预算')
+  await expect(retDrawer).toContainText('前置裁剪 · 重复')
+})

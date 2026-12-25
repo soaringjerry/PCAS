@@ -112,52 +112,8 @@ func TestProviderErrorDoesNotLeakResponse(t *testing.T) {
 	}
 }
 func TestCodexManagedProtocol(t *testing.T) {
-	python, err := os.Stat("/usr/bin/python3")
-	if err != nil || python.IsDir() {
-		t.Skip("Python helper unavailable")
-	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "fake-codex")
-	script := `#!/usr/bin/python3
-import sys,json,os
-assert 'PCAS_TEST_SECRET' not in os.environ
-def emit(x):
- print(json.dumps(x),flush=True)
-web=False
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m.get('method');p=m.get('params',{});out={}
- if method=='account/read': out={'account':{'type':'chatgpt','email':'test@example.invalid','planType':'plus'}}
- if method=='account/login/start':
-  assert p['type']=='chatgptDeviceCode'
-  out={'type':'chatgptDeviceCode','loginId':'login','verificationUrl':'https://auth.openai.com/codex/device','userCode':'TEST-123'}
- if method=='thread/start':
-  assert p['ephemeral'] and p['sandbox']=='read-only' and p['approvalPolicy']=='never'
-  assert p['baseInstructions']=='system'
-  instructions=p['developerInstructions']
-  assert 'Follow the output format specified in the base instructions.' in instructions
-  assert 'answer with text' not in instructions.lower()
-  assert 'Do not use' in instructions and 'inspect local files' in instructions
-  web=p.get('config')=={'web_search':'live'}
-  assert web or 'config' not in p
-  if web: assert 'never put names, numbers or other private details' in instructions
-  out={'thread':{'id':'thread-1'}}
- if method=='turn/start':
-  if p['input'][0]['text']=='structured':
-   assert p['outputSchema']=={'type':'object','properties':{'reply':{'type':'string'}},'required':['reply'],'additionalProperties':False}
-  else: assert 'outputSchema' not in p
-  out={'turn':{'id':'turn-1'}}
- emit({'id':m['id'],'result':out})
- if method=='turn/start':
-  emit({'method':'item/completed','params':{'threadId':'unrelated','item':{'type':'agentMessage','text':'SHOULD_NOT_LEAK'}}})
-  if web: emit({'method':'item/completed','params':{'threadId':'thread-1','item':{'type':'webSearch','id':'s1','query':'上海 天气'}}})
-  emit({'method':'item/completed','params':{'threadId':'thread-1','item':{'type':'agentMessage','text':'订阅结果'}}})
-  emit({'method':'turn/completed','params':{'threadId':'thread-1','turn':{'status':'completed'}}})
-`
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	path := writeCodexHelperBinary(t, dir, "fake-codex", "managed-protocol", nil)
 	t.Setenv("PCAS_TEST_SECRET", "private")
 	c, err := NewCodex(path, filepath.Join(dir, "auth"))
 	if err != nil {

@@ -198,6 +198,7 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 			"/internal/notify",
 			"/internal/mcp",
 			"/cmd/pcas-eval",
+			"/cmd/pcas-ops",
 		} {
 			if strings.HasSuffix(importPath, prefix) || strings.Contains(importPath, prefix+"/") {
 				return true

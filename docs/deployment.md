@@ -203,22 +203,23 @@ Keep both database and file volumes, private model settings, notification settin
 Do not edit migrations that have been deployed.
 Do not run `docker compose down -v` during an upgrade.
 
-The repository has the scripts for a host that keeps pinned releases under `/root/PCAS-deploy/releases`.
+The repository includes a Go operations CLI (`cmd/pcas-ops`) for a host that keeps pinned releases under `../PCAS-deploy/releases` relative to the repository checkout (overridable via `--releases` / `PCAS_RELEASES_DIR` and `--backups` / `PCAS_BACKUP_DIR`).
 
 ```sh
-python3 scripts/release.py prepare <main revision>   # export the source and build the image
-python3 scripts/release.py deploy <main revision>    # stop, back up, migrate, start, check readiness
-python3 scripts/live_check.py <main revision>        # four check-only turns with one deputy run, then cleanup
+make build-ops
+./bin/pcas-ops prepare <main revision>     # export source, write compose files, build image with BuildKit cache mounts
+./bin/pcas-ops deploy <main revision>      # stop, concurrent zstd DB + file backup, migrate, start, check readiness
+./bin/pcas-ops live-check <main revision>  # four check-only turns with one deputy run, then cleanup
 ```
 
-`deploy` stops the API and the worker before the backup. It compares record counts before and after migration.
+`deploy` stops the API and the worker before the backup. It takes a `pg_dump -Fc --compress=zstd:1` database dump concurrently with a fast file-volume backup (excluding transient Codex log databases and caches by default while preserving `codex/auth.json`, `blobs/`, and all configuration files), validates the dump TOC, and compares record counts before and after migration.
 It starts the earlier release again if a step after the stop fails.
-`live_check.py` uses one smoke group on the real default channel and cleans that group only.
-Its last turn delegates the check task to the deputy. The script waits for that run and reads its call record before the cleanup.
+`live-check` uses one smoke group on the real default channel and cleans that group only.
+Its last turn delegates the check task to the deputy. The command waits for that run and reads its call record before the cleanup.
 It fails if a call is unfinished, a receipt failed, or a record count differs after cleanup.
 
 For token rotation, change `PCAS_API_TOKEN` and recreate the API service.
-Monitor host disk usage across releases: each `release.py deploy` saves a validated backup (~500–600 MiB) under `/root/pcas-backups/` and a pinned Docker release image.
+Monitor host disk usage across releases: each `pcas-ops deploy` saves a validated backup under `../pcas-backups/` and a pinned Docker release image.
 Keep the latest local backups on-host and archive older backups off-host (for example, checksum-verified `rclone copy` + `rclone check` to Google Drive before removing the local copy) so the root filesystem stays healthy.
 
 ## 7 Live Checks

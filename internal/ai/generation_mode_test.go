@@ -6,8 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -56,44 +54,8 @@ func TestUnavailableRequiredModeCannotStartCodex(t *testing.T) {
 }
 
 func TestSelectedCodexModeKeepsModelSchemaOrderAndSearchIsolation(t *testing.T) {
-	python, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("Python protocol fixture required")
-	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "codex-fixture")
-	script := `#!` + python + `
-import json,sys
-web=False
-def emit(value): print(json.dumps(value),flush=True)
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m.get('method');p=m.get('params',{});out={}
- if method=='account/read': out={'account':{'type':'chatgpt'}}
- if method=='thread/start':
-  assert p['model']=='selected-model'
-  web=p.get('config')=={'web_search':'live'}
-  assert web or 'config' not in p
-  out={'thread':{'id':'thread'}}
- if method=='turn/start':
-  name=p['input'][0]['text']
-  assert web==(name=='search')
-  if name!='ordinary':
-   schema=p['outputSchema']
-   assert list(schema['properties'])==['z','a']
-   assert schema['required']==['z','a']
-  else: assert 'outputSchema' not in p
-  out={'turn':{'id':'turn'}}
- emit({'id':m['id'],'result':out})
- if method=='turn/start':
-  if web: emit({'method':'item/completed','params':{'threadId':'thread','item':{'type':'webSearch','id':'search','query':'Fictitious public query.'}}})
-  emit({'method':'item/completed','params':{'threadId':'thread','item':{'type':'agentMessage','text':'Fictitious reply.'}}})
-  emit({'method':'turn/completed','params':{'threadId':'thread','turn':{'status':'completed'}}})
-`
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	path := writeCodexHelperBinary(t, dir, "codex-fixture", "generation-mode", nil)
 	codex, err := NewCodex(path, filepath.Join(dir, "account"))
 	if err != nil {
 		t.Fatal(err)

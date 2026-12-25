@@ -8,7 +8,7 @@ See the [assigned scope](../../../docs/tasks/foundation-recorded-replay.md) for 
 
 ```sh
 go run ./cmd/pcas-eval/production-replay --manifest /private/case.json
-python3 scripts/foundation_replay_compare.py \
+go run ./cmd/pcas-eval/production-replay compare \
   --left-before /private/record/before.jsonl.gz \
   --left-after /private/record/after.jsonl.gz \
   --right-before /private/replay/before.jsonl.gz \
@@ -16,7 +16,7 @@ python3 scripts/foundation_replay_compare.py \
   --output /private/comparison.json \
   --delta-output /private/delta.json \
   --schema-evidence /private/catalog.json
-python3 scripts/foundation_replay_identity.py \
+go run ./cmd/pcas-eval/production-replay identity \
   --delta-rows /private/delta.json \
   --exact-comparison /private/comparison.json \
   --initial-snapshot /private/record/before.jsonl.gz \
@@ -44,7 +44,7 @@ The JSON manifest uses version `1`. Unknown fields and trailing data fail valida
 | `copy_manifest`, `database` | Verified copy manifest and optional owned clone name. |
 | `mode` | `record` or `replay`. |
 | `models`, `settings`, `blob_dir` | Copied private configuration and files. |
-| `codex_home`, `codex_shim` | Dedicated home and `scripts/foundation_model_replay.py`. |
+| `codex_home`, `codex_shim` | Dedicated home and compiled `production-replay` binary (handles `codex-shim` / `app-server`). |
 | `real_binary` | Actual Codex executable. Required only for recording; forbidden for replay. |
 | `recording` | Completed recording directory. Required only for replay. |
 | `call_limit`, `http_call_limit` | Explicit live-call allowances for this diagnostic case. |
@@ -116,7 +116,7 @@ Each column has `table`, `column`, `type`, and boolean `primary_key` fields.
 Include every column in every owner-scoped table, including tables without changed rows.
 Column metadata must agree with the raw snapshots.
 
-`scripts/foundation_replay_identity.py` establishes declared identity correspondence and reports field differences.
+`production-replay identity` establishes declared identity correspondence and reports field differences.
 It requires an exact comparison with equal starting data, complete signed delta rows, column metadata, and the original starting snapshot.
 It pins historical UUID columns and declared JSON references, including references without a surviving object.
 It rejects ambiguous keys or conflicting mappings.
@@ -141,8 +141,6 @@ Do not remove time from matching to make the case pass.
 
 ```sh
 go test -race ./cmd/pcas-eval/production-replay
-python3 scripts/model_replay_test.py
-python3 scripts/replay_state_test.py
 ```
 
 These checks use fictional protocol responses and private temporary files.

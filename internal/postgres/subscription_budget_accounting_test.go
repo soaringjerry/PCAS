@@ -3,9 +3,7 @@ package postgres
 import (
 	"encoding/json"
 	"math"
-	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -23,32 +21,9 @@ import (
 func phase26Subscription(t *testing.T, f *phase26LoadedFixture, m *phase26Model) {
 	t.Helper()
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "phase2_6_fake_codex")
-	script := `#!/usr/bin/env python3
-import json,sys,urllib.request
-url=` + strconv.Quote(m.URL) + `
-threads={};sequence=0
-opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
-def emit(x): print(json.dumps(x),flush=True)
-for line in sys.stdin:
- msg=json.loads(line)
- if 'id' not in msg: continue
- method=msg.get('method');p=msg.get('params',{});out={}
- if method=='account/read': out={'account':{'type':'chatgpt'}}
- if method=='thread/start':
-  sequence+=1;thread='fictitious-thread-'+str(sequence);threads[thread]=p;out={'thread':{'id':thread}}
- if method=='turn/start':
-  thread=p['threadId'];turn='fictitious-turn-'+str(sequence);out={'turn':{'id':turn}}
- emit({'id':msg['id'],'result':out})
- if method=='turn/start':
-  data=json.dumps({'system':threads[thread].get('baseInstructions',''),'prompt':p['input'][0]['text']}).encode()
-  result=json.loads(opener.open(urllib.request.Request(url,data=data,headers={'Content-Type':'application/json'})).read())
-  emit({'method':'item/completed','params':{'threadId':thread,'item':{'type':'agentMessage','text':result['text']}}})
-  emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'completed'}}})
-`
-	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	binary := writePostgresCodexHelper(t, dir, "fake-codex", "accounting-oracle", map[string]string{
+		"url": m.URL,
+	})
 	codex, err := ai.NewCodex(binary, filepath.Join(dir, "private-fictitious-home"))
 	if err != nil {
 		t.Fatal(err)

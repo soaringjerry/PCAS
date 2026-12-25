@@ -3,6 +3,11 @@
 .env.*
 web/node_modules
 web/dist
+web/tests
+web/playwright.config.ts
+web/eslint.config.js
+web/README.md
+web/scripts
 web/test-results
 web/playwright-report
 config/models.json

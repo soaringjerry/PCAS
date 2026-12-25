@@ -3,9 +3,7 @@ package postgres
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -23,55 +21,10 @@ import (
 )
 
 func TestCodexSecretaryAndLegacyFormats(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("Python protocol helper unavailable")
-	}
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "fake-codex")
-	script := fmt.Sprintf(`#!/usr/bin/env python3
-import sys,json
-system=''
-web=False
-def emit(x): print(json.dumps(x),flush=True)
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m['method']; p=m.get('params',{}); out={}
- if method=='account/read': out={'account':{'type':'chatgpt'}}
- if method=='thread/start':
-  system=p['baseInstructions']; web=p.get('config',{}).get('web_search')=='live'
-  assert 'Follow the output format specified in the base instructions.' in p['developerInstructions']
-  out={'thread':{'id':'thread'}}
- if method=='turn/start':
-  prompt=p['input'][0]['text']
-  if '唯一前台声音' in system:
-   assert web and prompt.endswith('只输出 JSON 对象。\n')
-   schema=p['outputSchema']; props=schema['properties']
-   assert set(props)=={'reply','bubbles','used','links','show','remember','missingKeyInfo','actions','ask','memoryPlan'}
-   assert set(schema['required'])==set(props) and schema['additionalProperties']==False
-   variants=props['actions']['items']['anyOf']
-   assert {v['properties']['op']['enum'][0] for v in variants}=={'create_task','update','create_idea','create_project','add_steps','close_date','delegate'}
-   value={'reply':'安排好了。','bubbles':[],'used':[],'links':[],'show':[],'remember':False,'missingKeyInfo':False,'actions':[{'op':'create_task','title':'给张三回邮件','due':'%s','remind':None,'project':None,'notes':None,'owedTo':None,'waitingFor':None,'urgent':None}],'ask':None,'memoryPlan':None}
-  elif '导办台' in system:
-   assert web and 'outputSchema' not in p
-   value={'answer':'没有相关记录。','used':[],'links':[]}
-  elif '后台深度交付子线程' in system or '能联网就上网查' in system:
-   # Work handed to an agent may search.
-   assert web and 'outputSchema' not in p
-   value={'draft':'邮件草稿'} if 'JSON' in prompt else '邮件草稿：您好。'
-  else:
-   assert not web and 'outputSchema' not in p
-   value={'draft':'邮件草稿'} if 'JSON' in prompt else '邮件草稿：您好。'
-  text=value if isinstance(value,str) else json.dumps(value,ensure_ascii=False)
-  out={'turn':{'id':'turn'}}
- emit({'id':m['id'],'result':out})
- if method=='turn/start':
-  emit({'method':'item/completed','params':{'threadId':'thread','item':{'type':'agentMessage','text':text}}})
-  emit({'method':'turn/completed','params':{'threadId':'thread','turn':{'status':'completed'}}})
-`, testsupport.DateFromToday(t, "Asia/Shanghai", 1, 15, 0).Format("2006-01-02T15:04"))
-	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	binary := writePostgresCodexHelper(t, dir, "fake-codex", "secretary-formats", map[string]string{
+		"due": testsupport.DateFromToday(t, "Asia/Shanghai", 1, 15, 0).Format("2006-01-02T15:04"),
+	})
 	exerciseCodexFormats(t, binary, filepath.Join(dir, "home"), false)
 }
 

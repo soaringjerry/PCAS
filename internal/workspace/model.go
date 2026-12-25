@@ -262,20 +262,19 @@ func (m Memory) MarshalJSON() ([]byte, error) {
 }
 
 type Agent struct {
-	MemoryInitialized bool     `json:"memoryInitialized,omitempty"`
-	Default           bool     `json:"default,omitempty"`
-	Protocol          string   `json:"protocol,omitempty"`
-	Available         bool     `json:"available"`
-	InputPrice        float64  `json:"inputPrice"`
-	OutputPrice       float64  `json:"outputPrice"`
-	MaxOutput         int      `json:"maxOutput"`
-	ID                string   `json:"id"`
-	Name              string   `json:"name"`
-	Channel           string   `json:"channel"`
-	Note              string   `json:"note"`
-	Enabled           bool     `json:"enabled"`
-	MemoryKinds       []string `json:"memoryKinds"`
-	IncludeInferred   bool     `json:"includeInferred"`
+	MemoryInitialized bool    `json:"memoryInitialized,omitempty"`
+	Default           bool    `json:"default,omitempty"`
+	Protocol          string  `json:"protocol,omitempty"`
+	Available         bool    `json:"available"`
+	InputPrice        float64 `json:"inputPrice"`
+	OutputPrice       float64 `json:"outputPrice"`
+	MaxOutput         int     `json:"maxOutput"`
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Channel           string  `json:"channel"`
+	Note              string  `json:"note"`
+	Enabled           bool    `json:"enabled"`
+	IncludeInferred   bool    `json:"includeInferred"`
 }
 type Settings struct {
 	AutoAccept    bool    `json:"autoAccept"`

@@ -30,9 +30,9 @@ func TestARunGetsItsMemoriesInOneOrderAndKeepsLongTermConstraints(t *testing.T) 
 	if ids(OrderMemories(all, nil, nil, nil)) != "cd" {
 		t.Fatal("each preference and decision is given without a recall")
 	}
-	agent := workspace.Agent{MemoryKinds: []string{"fact"}}
+	agent := workspace.Agent{}
 	ranked := RankMemories(all, agent, []memory.Ref{ref("e", 1)}, []memory.Ref{ref("a", 1)}, []memory.Ref{ref("b", 1), ref("b", 2), ref("c", 1), ref("f", 1), ref("e", 1)})
-	if ids(ranked) != "eab" {
+	if ids(ranked) != "eabc" {
 		t.Fatal("only current versions that the agent may get are ranked", ids(ranked))
 	}
 }

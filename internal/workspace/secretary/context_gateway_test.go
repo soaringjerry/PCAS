@@ -15,7 +15,7 @@ import (
 
 func composeGateway(t *testing.T, g *memory.ContextGateway, u *reviewUnit, judge EvidenceJudge) (string, Context) {
 	t.Helper()
-	c := Context{Judge: judge, Agent: workspace.Agent{ID: "secretary", MemoryKinds: []string{"fact"}}, Memories: map[string]workspace.Memory{}}
+	c := Context{Judge: judge, Agent: workspace.Agent{ID: "secretary"}, Memories: map[string]workspace.Memory{}}
 	recall := func(ctx context.Context, _ memory.Scope, _ memory.RecallRequest) (memory.RecallResult, error) {
 		if memory.GatewayFrom(ctx) != g {
 			t.Fatal("recall lost its turn")

@@ -115,16 +115,15 @@ type EvidenceGroup struct {
 }
 
 // MemoryAllowed reports whether an agent may be given a memory: the memory is
-// not retired, its kind is one of the agent's kinds, and an inferred memory
-// needs the agent's consent.
+// not retired, and an inferred memory needs inference consent.
 func MemoryAllowed(m workspace.Memory, a workspace.Agent) bool {
 	return m.Retired == "" && MemoryKindAllowed(m, a)
 }
 
-// MemoryKindAllowed checks the agent's kind and inference permissions for
-// both current and explicitly requested historical memories.
+// MemoryKindAllowed checks the agent's inference permission for both current
+// and explicitly requested historical memories.
 func MemoryKindAllowed(m workspace.Memory, a workspace.Agent) bool {
-	return oneOf(m.Kind, a.MemoryKinds...) && (a.IncludeInferred || m.Trust != "inferred" && m.Acquisition != "inferred")
+	return a.IncludeInferred || m.Trust != "inferred" && m.Acquisition != "inferred"
 }
 
 // RecallTimeRelaxed tells the model that the asked time gave no memory.

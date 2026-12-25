@@ -65,7 +65,7 @@ func (u *reviewUnit) Evidence(_ context.Context, _ string, _ *string, claims []c
 
 func (u *reviewUnit) compose(t *testing.T, req workspace.DeskTurnRequest, judge EvidenceJudge) (string, Context, map[string]workspace.Memory) {
 	t.Helper()
-	c := Context{Judge: judge, Agent: workspace.Agent{ID: "secretary", MemoryKinds: []string{"fact"}}, Memories: map[string]workspace.Memory{},
+	c := Context{Judge: judge, Agent: workspace.Agent{ID: "secretary"}, Memories: map[string]workspace.Memory{},
 		Aliases: map[string]workspace.Item{"THIS": {Title: "打开事项"}}, History: []workspace.SecretaryTurn{{Text: "历史问句"}},
 		Tasks: []workspace.Item{{Title: "稳定任务"}}, Recent: []workspace.Item{{Title: "最近事项"}}}
 	recall := func(context.Context, memory.Scope, memory.RecallRequest) (memory.RecallResult, error) {

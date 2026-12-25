@@ -21,13 +21,7 @@ type SelfDiaryReader interface {
 }
 
 func (s *Session) selfDiaryAllowed() bool {
-	if s == nil || !s.cfg.Scope.IsOwner {
-		return false
-	}
-	if s.cfg.Agent.MemoryInitialized && len(s.cfg.Agent.MemoryKinds) == 0 {
-		return false
-	}
-	return true
+	return s != nil && s.cfg.Scope.IsOwner
 }
 
 func (s *Session) execSelfReadDiary(ctx context.Context, rawArgs json.RawMessage) (string, ai.ToolTrace) {

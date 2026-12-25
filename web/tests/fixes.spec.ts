@@ -6,7 +6,7 @@ import type { RunRequest } from '../src/store/context'
 type Command = (Action | (RunRequest & { type: 'requestRun'; id: string })) & { requestId: string; expectedRevision: number }
 
 function agent(id = 'original', name = '原副手', overrides: Partial<Agent> = {}): Agent {
-  return { id, name, enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false, ...overrides }
+  return { id, name, enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false, ...overrides }
 }
 
 function workspace(): State {

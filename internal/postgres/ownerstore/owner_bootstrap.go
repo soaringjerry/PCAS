@@ -29,7 +29,6 @@ func (s *Owners) EnsureOwner(ctx context.Context, tx pgx.Tx, scope memory.Scope)
 			legacy, err := kernel.QueryDocument[workspace.Agent](ctx, tx, "SELECT document FROM workspace_agents WHERE owner_id=$1 AND id='chatgpt'", string(scope.OwnerID))
 			if err == nil {
 				a.Enabled = legacy.Enabled
-				a.MemoryKinds = legacy.MemoryKinds
 				a.IncludeInferred = legacy.IncludeInferred
 			} else if !errors.Is(err, memory.ErrNotFound) {
 				return err

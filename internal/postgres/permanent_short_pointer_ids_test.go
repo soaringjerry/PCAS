@@ -90,7 +90,7 @@ func TestPermanentShortPointerIDsAssignedImmutableAndResolvedAcrossTools(t *test
 
 	// 5. Verify cross-turn archivist_read_evidence resolves permanent M<n> and S<n>
 	//    even when Sent/Sources maps are empty (simulating a pointer from an earlier turn).
-	ownerAgent := workspace.Agent{ID: "secretary", Channel: "api", Enabled: true, MemoryKinds: []string{"fact", "preference", "decision", "intention", "plan"}, IncludeInferred: true}
+	ownerAgent := workspace.Agent{ID: "secretary", Channel: "api", Enabled: true, IncludeInferred: true}
 	f.exec(t, `INSERT INTO record_grants(owner_id,record_id,principal_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, f.scope.OwnerID, claimRef.ID, ownerAgent.ID)
 	f.exec(t, `INSERT INTO record_grants(owner_id,record_id,principal_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, f.scope.OwnerID, srcRes.Ref.ID, ownerAgent.ID)
 	sess := teamtools.NewSession(teamtools.SessionConfig{

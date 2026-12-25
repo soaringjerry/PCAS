@@ -155,7 +155,7 @@ func TestPersonaRetiredClaimVetoesBriefAndToolEvidence(t *testing.T) {
 	}
 	read := func(id string) string {
 		var deps []memory.Ref
-		sess := teamtools.NewSession(teamtools.SessionConfig{Scope: scope, Agent: workspace.Agent{ID: id, Channel: "api", MemoryKinds: []string{"fact"}}, Deps: teamtools.Dependencies{Store: s.TeamToolsStore()}, Dependencies: &deps})
+		sess := teamtools.NewSession(teamtools.SessionConfig{Scope: scope, Agent: workspace.Agent{ID: id, Channel: "api"}, Deps: teamtools.Dependencies{Store: s.TeamToolsStore()}, Dependencies: &deps})
 		out, tr := sess.Execute(ctx, ai.ToolCall{Name: "archivist_read_persona"})
 		if tr.Error != "" || !json.Valid([]byte(out)) || strings.Contains(out, string(cid)) || strings.Contains(out, string(sid)) {
 			t.Fatal(tr, out)

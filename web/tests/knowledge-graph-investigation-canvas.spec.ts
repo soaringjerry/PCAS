@@ -44,7 +44,6 @@ function baseState(): State {
         inputPrice: 0,
         outputPrice: 0,
         maxOutput: 100,
-        memoryKinds: ['fact'],
         includeInferred: false,
       },
     ],

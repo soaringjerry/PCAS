@@ -130,11 +130,6 @@ func TestRunGrantRevocationAndArtifactCleanup(t *testing.T) {
 	if !kernel.OneOf(mem.ID, st.Runs[0].ContextMemoryIDs...) {
 		t.Fatal("derived context lost its transitive dependency")
 	}
-	st = workspaceCommand(t, s, scope, workspace.Command{Type: "updateAgent", ID: "manual", Patch: kernel.JSON(map[string]any{"memoryKinds": []string{"preference"}})})
-	st = workspaceCommand(t, s, scope, workspace.Command{Type: "requestRun", ThingID: task.ID, AgentID: "manual", Kind: "ask", Prompt: "只看偏好"})
-	if strings.Contains(st.Runs[0].Brief, "私密事实") {
-		t.Fatal("copied result bypassed kind policy")
-	}
 	st = workspaceCommand(t, s, scope, workspace.Command{Type: "setMemoryVisibility", ID: mem.ID, AgentIDs: []string{}})
 	st = workspaceCommand(t, s, scope, workspace.Command{Type: "requestRun", ThingID: task.ID, AgentID: "manual", Kind: "ask", Prompt: "重新总结"})
 	if strings.Contains(st.Runs[0].Brief, "私密事实") {

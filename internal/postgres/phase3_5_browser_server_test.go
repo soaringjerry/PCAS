@@ -104,7 +104,7 @@ func TestPhase35BrowserOwnedServer(t *testing.T) {
 	})
 	// Ensure the browser's default agent selects this controlled provider.
 	phase26Exec(t, f.phase26LoadedFixture, `UPDATE workspace_agents SET document=document||jsonb_build_object('default',false) WHERE owner_id=$1`, f.Scope.OwnerID)
-	phase26Exec(t, f.phase26LoadedFixture, `INSERT INTO workspace_agents(owner_id,id,document) VALUES($1,'model',$2) ON CONFLICT(owner_id,id) DO UPDATE SET document=excluded.document`, f.Scope.OwnerID, asJSON(map[string]any{"id": "model", "name": "虚构青岚验收", "channel": "api", "enabled": true, "available": true, "default": true, "memoryKinds": []string{"fact", "plan", "intention"}, "includeInferred": false, "maxOutput": 8192}))
+	phase26Exec(t, f.phase26LoadedFixture, `INSERT INTO workspace_agents(owner_id,id,document) VALUES($1,'model',$2) ON CONFLICT(owner_id,id) DO UPDATE SET document=excluded.document`, f.Scope.OwnerID, asJSON(map[string]any{"id": "model", "name": "虚构青岚验收", "channel": "api", "enabled": true, "available": true, "default": true, "includeInferred": false, "maxOutput": 8192}))
 	h := phase35HTTP(t, s, f.Scope)
 	finish := make(chan struct{})
 	var once sync.Once

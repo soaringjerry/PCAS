@@ -108,7 +108,7 @@ func TestLibraryReadsAndHandoverPreserveAllRequirementsAndDeadlines(t *testing.T
 		t.Error("read changed business content/tuple/owner version")
 	}
 	err = pgx.BeginFunc(ctx, s.Pool, func(tx pgx.Tx) error {
-		agent := workspace.Agent{ID: "phase26", MemoryKinds: []string{"fact", "preference", "decision", "intention", "plan"}}
+		agent := workspace.Agent{ID: "phase26"}
 		u, err := s.StartUseContextTx(ctx, tx, f.Scope)
 		if err != nil {
 			return err
@@ -370,7 +370,7 @@ func TestPhase26G4A6A10ComparisonCoverageAndUnchangedScheduling(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if err := s.FinishUseContextTx(ctx, tx, f.Scope, workspace.Agent{ID: "phase26", MemoryKinds: []string{"fact", "preference", "decision", "intention", "plan"}}, nil, "Fictitious request after requirement deduplication", nil, &u); err != nil {
+		if err := s.FinishUseContextTx(ctx, tx, f.Scope, workspace.Agent{ID: "phase26"}, nil, "Fictitious request after requirement deduplication", nil, &u); err != nil {
 			return err
 		}
 		unrestricted := 0

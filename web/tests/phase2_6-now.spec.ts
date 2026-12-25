@@ -69,7 +69,7 @@ async function backend(page: Page, { handover = { body: '', builtAt: '', stale: 
       settings: { dailyBudget: 10, autoAccept: false, wakeIdeas: false, followUps: false, dailyReviewAt: '09:00', timezone: 'Asia/Shanghai' },
       tasks, ideas: [], projects: [], memories: [], memoryTotal: memories.length,
       candidates: [], docs: [], runs: [], samples: [], sources: [], jobs: [], notices: [], activity: [], excludedMemories: {},
-      agents: [{ id: 'model', name: '演示模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }],
+      agents: [{ id: 'model', name: '演示模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }],
     } as State,
     /** Every read, by path and query, in the order it was asked. */
     asked: [] as string[],

@@ -376,7 +376,7 @@ export function ObserveMemoryTab() {
         groupOptions={groupOptions}
       />
 
-      <MemoryAccessSettings agents={state.agents} totalMemories={totalMemories} />
+      <MemoryAccessSettings />
     </div>
   )
 }

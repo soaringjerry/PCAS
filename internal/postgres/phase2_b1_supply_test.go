@@ -356,8 +356,11 @@ func TestPhase2B1_P10_DeputyClaimFiltersAndSharedRawSources(t *testing.T) {
 	source := b1Trip(t, s, scope)
 	system := b1Source(t, s, scope, "快速记录", "成都类别过滤夹具", "memory-input")
 	hidden := b1Claim(t, s, scope, "成都隐藏偏好不吃香菜", "preference", "adopted", system)
+	if _, err := s.Pool.Exec(context.Background(), `UPDATE claim_revisions SET acquisition='inferred' WHERE owner_id=$1 AND claim_id=$2`, string(scope.OwnerID), string(hidden.ID)); err != nil {
+		t.Fatal(err)
+	}
 	allowed := b1Claim(t, s, scope, "成都可见事实旅程", "fact", "adopted", system)
-	workspaceCommand(t, s, scope, workspace.Command{Type: "updateAgent", ID: "model", Patch: kernel.JSON(map[string]any{"memoryKinds": []string{"fact"}, "includeInferred": false})})
+	workspaceCommand(t, s, scope, workspace.Command{Type: "updateAgent", ID: "model", Patch: kernel.JSON(map[string]any{"includeInferred": false})})
 	run := b1Run(t, s, scope, "model", "成都旅程偏好")
 	b1Contains(t, f.last(t).Prompt, b1Text(t, "trip", "text"), "成都可见事实旅程")
 	b1Absent(t, f.last(t).Prompt, "成都隐藏偏好不吃香菜")
@@ -551,7 +554,7 @@ func TestPhase2B1_P10_ExclusionsInferenceAndProjectFiltersStayOnClaimsOnly(t *te
 	foreign := makeClaim("成都其他项目陈述", other, "direct")
 	inferred := makeClaim("成都推测陈述", project, "inferred")
 	workspaceCommand(t, s, scope, workspace.Command{Type: "toggleContextMemory", ThingID: task, MemoryID: string(excluded.ID)})
-	workspaceCommand(t, s, scope, workspace.Command{Type: "updateAgent", ID: "model", Patch: kernel.JSON(map[string]any{"memoryKinds": []string{"fact"}, "includeInferred": false})})
+	workspaceCommand(t, s, scope, workspace.Command{Type: "updateAgent", ID: "model", Patch: kernel.JSON(map[string]any{"includeInferred": false})})
 	st = workspaceCommand(t, s, scope, workspace.Command{Type: "requestRun", ThingID: task, AgentID: "model", Kind: "ask", Prompt: "成都当前项目事实"})
 	run := st.Runs[0]
 	if err := s.runAgentOnce(context.Background()); err != nil {

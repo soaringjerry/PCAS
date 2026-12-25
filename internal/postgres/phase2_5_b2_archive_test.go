@@ -26,7 +26,7 @@ func (f *phase25B234Fixture) answerAgent(t *testing.T) string {
 		t.Fatal(err)
 	}
 	const id = "phase25-b234-fake"
-	data, err := json.Marshal(workspace.Agent{ID: id, Name: "虚构验收副手", Channel: id, Enabled: true, MemoryInitialized: true, MemoryKinds: []string{"fact", "preference", "plan", "decision", "intention"}, IncludeInferred: false})
+	data, err := json.Marshal(workspace.Agent{ID: id, Name: "虚构验收副手", Channel: id, Enabled: true, MemoryInitialized: true, IncludeInferred: false})
 	if err != nil {
 		t.Fatal(err)
 	}

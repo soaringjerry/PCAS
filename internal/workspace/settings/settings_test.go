@@ -53,16 +53,16 @@ func TestSettingsThatAreNotValidLeaveTheCurrentSettings(t *testing.T) {
 }
 
 func TestAnAgentGetsItsMemorySelectionWhenItIsFirstEnabled(t *testing.T) {
-	agent := workspace.Agent{ID: "a1", Name: "虚构副手", MemoryKinds: []string{"fact"}}
-	next, initialize, err := ApplyAgent(agent, patch(`{"enabled":true,"memoryKinds":["fact","plan"]}`))
-	if err != nil || !initialize || !next.Enabled || len(next.MemoryKinds) != 2 {
+	agent := workspace.Agent{ID: "a1", Name: "虚构副手"}
+	next, initialize, err := ApplyAgent(agent, patch(`{"enabled":true,"includeInferred":true}`))
+	if err != nil || !initialize || !next.Enabled || !next.IncludeInferred {
 		t.Fatalf("%+v %v %v", next, initialize, err)
 	}
 	next.MemoryInitialized = true
 	if _, initialize, _ := ApplyAgent(next, patch(`{"note":"虚构的备注"}`)); initialize {
 		t.Fatal("the selection is made once")
 	}
-	for name, p := range map[string]string{"an empty name": `{"name":" "}`, "an unknown kind": `{"memoryKinds":["secret"]}`, "a field that is not allowed": `{"channel":"manual"}`} {
+	for name, p := range map[string]string{"an empty name": `{"name":" "}`, "removed memoryKinds field": `{"memoryKinds":["fact"]}`, "a field that is not allowed": `{"channel":"manual"}`} {
 		if _, _, err := ApplyAgent(agent, patch(p)); err != memory.ErrInvalid {
 			t.Fatal(name, err)
 		}

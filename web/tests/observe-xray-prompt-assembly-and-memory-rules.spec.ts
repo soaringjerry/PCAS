@@ -119,7 +119,6 @@ function makeState(): State {
         inputPrice: 0,
         outputPrice: 0,
         maxOutput: 4096,
-        memoryKinds: ['fact', 'preference'],
         includeInferred: false,
       },
       {
@@ -133,7 +132,6 @@ function makeState(): State {
         inputPrice: 1.5,
         outputPrice: 6,
         maxOutput: 8192,
-        memoryKinds: ['fact', 'preference', 'decision'],
         includeInferred: false,
       },
     ],

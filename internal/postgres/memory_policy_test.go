@@ -85,7 +85,6 @@ func TestMemoryPolicyDecayTrustAndSensitivityEnforcement(t *testing.T) {
 		Name:            "Cloud API",
 		Channel:         "api",
 		Enabled:         true,
-		MemoryKinds:     []string{"fact", "preference", "decision", "intention", "plan"},
 		IncludeInferred: true,
 	}
 	localAgent := workspace.Agent{
@@ -93,7 +92,6 @@ func TestMemoryPolicyDecayTrustAndSensitivityEnforcement(t *testing.T) {
 		Name:            "Local Ollama",
 		Channel:         "local",
 		Enabled:         true,
-		MemoryKinds:     []string{"fact", "preference", "decision", "intention", "plan"},
 		IncludeInferred: true,
 	}
 	for _, ag := range []workspace.Agent{cloudAgent, localAgent} {

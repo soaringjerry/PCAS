@@ -61,9 +61,9 @@ func supplemental(id, text string) workspace.Memory {
 }
 
 func TestBriefNamesEachMemoryByItsIdentityAndCountsWhatDoesNotFit(t *testing.T) {
-	agent := workspace.Agent{MemoryKinds: []string{"fact"}}
+	agent := workspace.Agent{}
 	var b Brief
-	u := contextbuilder.UseContext{Supplemental: []workspace.Memory{supplemental("a", "喜欢茶"), {ID: "x", Kind: "decision", Text: "另一类"}, supplemental("b", strings.Repeat("云", 1000))}}
+	u := contextbuilder.UseContext{Supplemental: []workspace.Memory{supplemental("a", "喜欢茶"), {ID: "x", Kind: "decision", Text: "推测项", Trust: "inferred"}, supplemental("b", strings.Repeat("云", 1000))}}
 	if omitted := b.Memories(u, agent, time.UTC, briefLimit-2000); omitted != 1 {
 		t.Fatal(omitted)
 	}

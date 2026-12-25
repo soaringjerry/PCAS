@@ -28,7 +28,7 @@ func TestTeamToolsRetiredMemoriesRequireGrantAndDestinationAccess(t *testing.T) 
 	s := testStore(t)
 	scope := owner()
 	project := workspaceCommand(t, s, scope, workspace.Command{Type: "addProject", Name: "Visible"}).Projects[0].ID
-	agent := workspace.Agent{ID: "restricted", Channel: "api", MemoryKinds: []string{"fact"}}
+	agent := workspace.Agent{ID: "restricted", Channel: "api"}
 	pol := memorypolicy.DefaultPolicy()
 	pol.Sensitivity.SensitiveConnectors = []string{"private"}
 	pol.Sensitivity.AllowTrustedCloudSensitive = false
@@ -37,13 +37,10 @@ func TestTeamToolsRetiredMemoriesRequireGrantAndDestinationAccess(t *testing.T) 
 	}
 	subject := b3Entity(t, s, scope, "person", "Test")
 	now := time.Now().Add(-time.Hour)
-	for _, name := range []string{"allowed", "ungranted", "excluded", "other-project", "wrong-kind", "inferred", "private"} {
+	for _, name := range []string{"allowed", "ungranted", "excluded", "other-project", "inferred", "private"} {
 		connector, kind := "desk", "fact"
 		if name == "private" {
 			connector = "private"
-		}
-		if name == "wrong-kind" {
-			kind = "plan"
 		}
 		src := insertGraphTestSource(t, s, scope, connector, name, "", name, name, now)
 		id := insertGraphTestClaim(t, s, scope, src, subject, kind, "history "+name, now, nil)
@@ -103,7 +100,7 @@ func TestSecurityAnchorAndGraphEvidenceFollowGrantsAndExclusions(t *testing.T) {
 	scope := owner()
 	ctx := t.Context()
 	project := workspaceCommand(t, s, scope, workspace.Command{Type: "addProject", Name: "Test"}).Projects[0].ID
-	agent := workspace.Agent{ID: "restricted", Channel: "api", MemoryKinds: []string{"fact"}}
+	agent := workspace.Agent{ID: "restricted", Channel: "api"}
 	subject := b3Entity(t, s, scope, "person", "Pat")
 	now := time.Now().Add(-time.Hour)
 	var evidence []graphintel.InsightSource
@@ -220,7 +217,7 @@ func TestTeamToolsGraphPathAndNeighborhoodRequireAllEvidence(t *testing.T) {
 	}{{a, "person"}, {b, "organization"}})
 	b4Exec(t, s, `INSERT INTO entity_relations(owner_id,from_entity_id,to_entity_id,relation_type,origin,label,evidence_claim_ids,evidence_source_ids)
  VALUES($1,$2,$3,'works_at','graph_weaver','Employment',jsonb_build_array($4::uuid),jsonb_build_array($5::uuid))`, scope.OwnerID, a, b, cid, sid)
-	agent := workspace.Agent{ID: "agent", MemoryKinds: []string{"fact"}}
+	agent := workspace.Agent{ID: "agent"}
 	check := func(allowed bool) {
 		t.Helper()
 		for _, args := range []string{`{"mode":"neighborhood","entity":"Alice"}`, `{"mode":"path","entity":"Alice","target":"Company"}`} {

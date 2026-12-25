@@ -44,7 +44,7 @@ function workspace(): State {
       { id: 'project', name: '画册', goal: '十一月前印出第一批画册', status: 'active', progress: '旧的进展文字', nextSteps: ['旧的下一步'], projectHandover: handover(), updatedAt: at },
       { id: 'bare', name: '搬家', goal: '月底前搬完', status: 'active', progress: '旧的进展文字', nextSteps: ['旧的下一步'], updatedAt: at },
     ],
-    agents: [{ id: 'model', name: 'GPT', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }],
+    agents: [{ id: 'model', name: 'GPT', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }],
     docs: [{ id: 'doc', thingId: 'project', title: '印刷方案', body: '# 印刷方案\n\n纸张用 157 克铜版纸。\n\n预算一万二。\n\n月底交付。', by: 'ai', version: 5, basedOn: 4, createdAt: at, updatedAt: ago(HOUR) }],
     runs: [run()],
     memories: [], candidates: [], samples: [], sources: [], jobs: [], activity: [], excludedMemories: {},

@@ -336,8 +336,6 @@ export interface Agent {
   channel: 'mcp' | 'api' | 'manual'
   note: string
   enabled: boolean
-  /** Memory kinds this agent may read. */
-  memoryKinds: MemoryKind[]
   /** Only confirmed memories unless the user widens it. */
   includeInferred: boolean
 }

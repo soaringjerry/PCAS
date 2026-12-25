@@ -133,6 +133,37 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
   await on('/v1/models/openrouter', (route) => route.fulfill({ json: { editable: true, configured: false, base_url: 'https://openrouter.ai/api/v1', app_name: 'PCAS', site_url: '' } }))
   await on('/v1/models/transcription', (route) => route.fulfill({ json: { editable: true, configured: false, available: false, managed: false, provider: 'openrouter', name: '', base_url: '', model: '', language: '', audio_usd_per_minute: 0, cost_mode: 'paid', local: false, enabled: false, key_configured: false, openrouter_key_available: false } }))
   let poolProviders: Array<Record<string, unknown>> = []
+  let accountsList: Array<Record<string, unknown>> = []
+  await on('/v1/models/accounts', (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      m.posts.push({ path: '/v1/models/accounts', method: 'POST', body })
+      const acc = {
+        id: String(body.id),
+        name: String(body.name),
+        kind: String(body.kind || 'openai_compat'),
+        default_protocol: String(body.default_protocol || 'openai'),
+        base_url: String(body.base_url || ''),
+        local: Boolean(body.local),
+        default_trust_tier: String(body.default_trust_tier || 'trusted_cloud'),
+        enabled: body.enabled !== false,
+        available: true,
+        key_configured: Boolean(body.api_key) || Boolean(body.local),
+        built_in: false,
+        managed: true,
+        models_count: 0,
+        supports_discovery: true,
+      }
+      accountsList = [...accountsList.filter((a) => a.id !== acc.id), acc]
+      return route.fulfill({ json: { editable: true, accounts: accountsList } })
+    }
+    return route.fulfill({ json: { editable: true, accounts: accountsList } })
+  })
+  await page.route((url) => /^\/v1\/models\/accounts\/[^/]+\/models$/.test(url.pathname), (route) => {
+    const id = decodeURIComponent(new URL(route.request().url()).pathname.split('/')[4] ?? '')
+    return route.fulfill({ json: { account_id: id, source: 'curated', models: [] } })
+  })
+  await on('/v1/models/embeddings/shadow', (route) => route.fulfill({ json: { activeVectorStore: 'legacy', legacyCount: 0, halfvec3072Count: 0, totalRecords: 0, completedRecords: 0, ready: false } }))
   await on('/v1/models/pool', (route) => {
     if (route.request().method() === 'POST') {
       const body = route.request().postDataJSON() as Record<string, unknown>
@@ -148,7 +179,7 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
       else poolProviders = [...poolProviders, view]
       // Mirror real backend behavior: custom pool providers also sync into workspace_agents.
       const id = String(body.id)
-      if (!m.state.agents.some((a) => a.id === id)) {
+      if ((body.modality || 'chat') === 'chat' && !m.state.agents.some((a) => a.id === id)) {
         m.state = {
           ...m.state,
           agents: [
@@ -167,9 +198,9 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
           ],
         }
       }
-      return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
+      return route.fulfill({ json: { editable: true, providers: poolProviders.filter((p) => (p.modality || 'chat') === 'chat'), catalog: poolProviders, accounts: accountsList, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
     }
-    return route.fulfill({ json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
+    return route.fulfill({ json: { editable: true, providers: poolProviders.filter((p) => (p.modality || 'chat') === 'chat'), catalog: poolProviders, accounts: accountsList, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] } })
   })
   await page.route((url) => url.pathname.startsWith('/v1/models/pool/'), (route) => {
     const pathname = new URL(route.request().url()).pathname
@@ -267,9 +298,11 @@ test('settings open with the grouped nav and everyday fields, and keep keys and 
   await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
   await expect(page.getByRole('spinbutton')).toHaveCount(0)
   for (const gone of ['Chat Completions', 'Base URL', 'Webhook', 'Jev', '由 Jev 判断去向', '曝光']) await expect(page.getByText(gone)).toHaveCount(0)
-  // The legacy DApp card sits inside the collapsed compatibility fold and still reports status.
-  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
-  await expect(page.getByRole('button', { name: /^按量计费接口/ })).toHaveAccessibleName(/已填密钥 · gpt-fake · 向量还没填/)
+  // Pure 3-tier layout: assignment board, multimodal model catalog, and suppliers with zero legacy fold.
+  await expect(page.getByRole('region', { name: '一级：用什么模型' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '二级：我的模型库' })).toBeVisible()
+  await expect(page.getByRole('region', { name: '三级：供应商与订阅' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /旧版专项高级设置/ })).toHaveCount(0)
   expect(m.commands).toEqual([])
   expect(m.errors).toEqual([])
 })
@@ -404,24 +437,21 @@ test('a model card keeps its switch in sight, opens its permission drawer cleanl
   expect(m.commands).toHaveLength(2)
 })
 
-test('the pay-per-use API opens from its row, saves what was typed, and no longer promises the old routing', async ({ page }) => {
+test('Tier-3 supplier drawer saves credentials cleanly and keeps retired routing forms gone', async ({ page }) => {
   const m = await mock(page)
   await page.goto('/settings?tab=models')
-  // Legacy pay-per-use API form sits inside the collapsed compatibility fold at the bottom of Tier 3.
-  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
-  await page.getByRole('button', { name: /^按量计费接口/ }).click()
-  await expect(page.getByRole('heading', { name: 'API 与向量接入' })).toBeVisible()
-  await expect(page.getByText(/保存后可在上方行内直接点「测试连通」/)).toBeVisible()
-  await page.getByLabel('文本 API Base URL', { exact: true }).fill('https://other.example.test/v1')
-  await page.getByLabel('文本 API API Key', { exact: true }).fill('fake-text-key')
-  // The default switch is part of the form: it reaches the server only with 保存.
-  await page.getByRole('switch', { name: 'API 作为默认入口' }).click()
+  await expect(page.getByRole('button', { name: /旧版专项高级设置/ })).toHaveCount(0)
+  await page.getByRole('button', { name: '添加供应商' }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('供应商名称').fill('自定义中转站')
+  await dialog.getByLabel('供应商接口地址').fill('https://other.example.test/v1')
+  await dialog.getByLabel('供应商 API Key').fill('fake-text-key')
   expect(m.posts).toEqual([])
-  await page.getByRole('button', { name: '保存文本 API接入', exact: true }).click()
-  await expect(page.getByText('API 接入已保存，可在副手中使用。')).toBeVisible()
-  expect(m.posts[0]).toMatchObject({ path: '/v1/models/openai/text', body: { base_url: 'https://other.example.test/v1', api_key: 'fake-text-key', model: 'gpt-fake', default: false } })
-  await expect(page.getByLabel('文本 API API Key', { exact: true })).toHaveValue('')
-  await expect(page.getByLabel('向量 Base URL', { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: '保存供应商' }).click()
+  await expect(dialog.getByText(/已保存/)).toBeVisible()
+  expect(m.posts[0]).toMatchObject({ path: '/v1/models/accounts', method: 'POST', body: { name: '自定义中转站', base_url: 'https://other.example.test/v1', api_key: 'fake-text-key' } })
+  await dialog.getByRole('button', { name: '稍后再加' }).click()
+  await expect(page.getByRole('region', { name: '三级：供应商与订阅' })).toContainText('自定义中转站')
   // The retired routing key has no form here.
   await expect(page.getByLabel('Jev API Key')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^旧版分流接口的密钥/ })).toHaveCount(0)
@@ -434,7 +464,7 @@ test('adding, editing, and removing a model provider works through the single un
   await page.goto('/settings?tab=models')
 
   // Single obvious Tier-2 CTA opens the model drawer.
-  await page.getByRole('button', { name: '添加模型', exact: true }).click()
+  await page.getByRole('region', { name: '二级：我的模型库' }).getByRole('button', { name: '添加模型', exact: true }).click()
   const sheet = page.getByRole('dialog')
   await expect(sheet.getByRole('heading', { name: '添加模型到模型库' })).toBeVisible()
 
@@ -512,7 +542,7 @@ test('adding, editing, and removing a model provider works through the single un
 
   // Drawer fits mobile 390px with zero horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: '添加模型', exact: true }).click()
+  await page.getByRole('region', { name: '二级：我的模型库' }).getByRole('button', { name: '添加模型', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   expect(await noSidewaysScroll(page)).toBe(true)
   await page.keyboard.press('Escape')
@@ -521,13 +551,10 @@ test('adding, editing, and removing a model provider works through the single un
   await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
   await expect(page.locator('.custom-provider-row')).toHaveCount(0)
 
-  // Embedding quick presets still work cleanly in the legacy compatibility fold.
+  // Protected embedding guard drawer opens cleanly from Tier 1 (no legacy fold needed).
   await page.setViewportSize({ width: 1280, height: 800 })
-  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
-  await page.getByRole('button', { name: /^按量计费接口/ }).click()
-  await page.getByRole('group', { name: '常用向量模型厂家预设' }).getByRole('button', { name: '硅基流动 BGE-M3' }).click()
-  await expect(page.getByLabel('向量 Base URL', { exact: true })).toHaveValue('https://api.siliconflow.cn/v1')
-  await expect(page.getByLabel('向量模型', { exact: true })).toHaveValue('BAAI/bge-m3')
+  await page.getByRole('button', { name: '切换 / 迁移' }).click()
+  await expect(page.getByText('向量模型请勿频繁更换')).toBeVisible()
   await page.keyboard.press('Escape')
 
   // Multi-search provider pool now lives on /inputs: add Bocha + Parallel Search simultaneously, test, and remove one.
@@ -562,13 +589,17 @@ test('adding, editing, and removing a model provider works through the single un
   expect(m.errors).toEqual([])
 })
 
-test('connecting another app and the ChatGPT drawer open cleanly, as the real-backend specs use them', async ({ page }) => {
+test('connecting another app and the separate ChatGPT Codex / SIWC drawers open cleanly', async ({ page }) => {
   const m = await mock(page, workspace(), { chatgpt: true })
   await page.goto('/settings?tab=models')
   await page.getByRole('button', { name: /^ChatGPT 订阅（官方授权）/ }).click()
   await expect(page.getByRole('heading', { name: 'ChatGPT 订阅', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: 'Continue with ChatGPT', exact: true })).toBeEnabled()
   await expect(page.getByRole('link', { name: '管理 ChatGPT 用量与应用权限' })).toHaveAttribute('href', 'https://chatgpt.com/settings/usage')
+  await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+
+  await page.getByRole('button', { name: /^ChatGPT 订阅（Codex 登录）/ }).click()
   await expect(page.getByRole('heading', { name: 'Codex App Server', exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
 
@@ -591,9 +622,8 @@ test('on a phone the settings fit the screen and the rows still open', async ({ 
   await page.getByRole('button', { name: /^Telegram/ }).click()
   await expect(page.getByLabel('Telegram bot token')).toBeVisible()
   await page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '模型与预算' }).click()
-  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
-  await page.getByRole('button', { name: /^按量计费接口/ }).click()
-  await expect(page.getByLabel('文本 API Base URL', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: '添加供应商' }).click()
+  await expect(page.getByLabel('供应商接口地址')).toBeVisible()
   expect(await noSidewaysScroll(page)).toBe(true)
   expect(m.errors).toEqual([])
 })

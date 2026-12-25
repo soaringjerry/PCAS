@@ -271,6 +271,11 @@ func (r *Registry) resolveAccount(settings connectionFile, accountID string) (Pr
 			return normalizeAccount(acc), true
 		}
 	}
+	for _, acc := range r.synthesizedLegacyAccounts(settings) {
+		if strings.EqualFold(acc.ID, id) {
+			return acc, true
+		}
+	}
 	return ProviderAccount{}, false
 }
 
@@ -371,10 +376,18 @@ func (r *Registry) inferAccountInfo(settings connectionFile, p Provider, explici
 	case isOpenRouterURL(p.BaseURL):
 		return AccountOpenRouter, "OpenRouter", "trusted_cloud"
 	}
+	if !p.managed && !r.providerAvailable(p) {
+		return "", "", normalizeTrustTier("", p.Local)
+	}
 	for _, acc := range settings.Accounts {
 		norm := normalizeAccount(acc)
-		if norm.BaseURL != "" && (strings.EqualFold(norm.BaseURL, p.BaseURL) || (norm.Kind == "gemini" && strings.EqualFold(norm.BaseURL+"/openai", p.BaseURL))) {
+		if matchAccountURL(norm, p.BaseURL) {
 			return norm.ID, norm.Name, norm.DefaultTrustTier
+		}
+	}
+	for _, acc := range r.synthesizedLegacyAccounts(settings) {
+		if matchAccountURL(acc, p.BaseURL) {
+			return acc.ID, acc.Name, acc.DefaultTrustTier
 		}
 	}
 	return "", "", normalizeTrustTier("", p.Local)
@@ -462,6 +475,26 @@ func (r *Registry) accountsFromSnapshot(settings connectionFile, catalog []PoolP
 			SupportsDiscovery: true,
 		})
 	}
+	for _, acc := range r.synthesizedLegacyAccounts(settings) {
+		keyOK := acc.Local || acc.APIKey != ""
+		views = append(views, AccountView{
+			ID:                acc.ID,
+			Name:              acc.Name,
+			Kind:              acc.Kind,
+			DefaultProtocol:   acc.DefaultProtocol,
+			BaseURL:           acc.BaseURL,
+			Local:             acc.Local,
+			DefaultTrustTier:  acc.DefaultTrustTier,
+			AppName:           acc.AppName,
+			SiteURL:           acc.SiteURL,
+			Enabled:           acc.Enabled,
+			Available:         acc.Enabled && keyOK,
+			KeyConfigured:     keyOK,
+			Managed:           true,
+			ModelsCount:       counts[acc.ID],
+			SupportsDiscovery: true,
+		})
+	}
 	return views
 }
 
@@ -509,14 +542,23 @@ func (r *Registry) SaveAccount(in ProviderAccount) (AccountsStatus, error) {
 	if err != nil {
 		return AccountsStatus{}, err
 	}
+	rotatedKey := acc.APIKey != ""
 	found := -1
 	for i, existing := range settings.Accounts {
 		if strings.EqualFold(existing.ID, acc.ID) {
 			found = i
-			if acc.APIKey == "" && strings.EqualFold(strings.TrimRight(existing.BaseURL, "/"), acc.BaseURL) {
+			if acc.APIKey == "" && matchAccountURL(normalizeAccount(existing), acc.BaseURL) {
 				acc.APIKey = existing.APIKey
 			}
 			break
+		}
+	}
+	if found < 0 && acc.APIKey == "" {
+		for _, legacy := range r.synthesizedLegacyAccounts(settings) {
+			if strings.EqualFold(legacy.ID, acc.ID) && matchAccountURL(legacy, acc.BaseURL) {
+				acc.APIKey = legacy.APIKey
+				break
+			}
 		}
 	}
 	if !acc.Local && acc.APIKey == "" {
@@ -530,6 +572,7 @@ func (r *Registry) SaveAccount(in ProviderAccount) (AccountsStatus, error) {
 		}
 		settings.Accounts = append(settings.Accounts, acc)
 	}
+	adoptLegacyEntriesForAccount(&settings, acc, rotatedKey)
 	if err := r.writeSettings(settings); err != nil {
 		return AccountsStatus{}, err
 	}
@@ -561,28 +604,59 @@ func (r *Registry) DeleteAccount(id string, cascade bool) (AccountsStatus, []str
 	if err != nil {
 		return AccountsStatus{}, nil, err
 	}
+	var targetAcc ProviderAccount
+	foundInAccounts := false
+	for _, acc := range settings.Accounts {
+		if strings.EqualFold(acc.ID, id) {
+			targetAcc = normalizeAccount(acc)
+			foundInAccounts = true
+			break
+		}
+	}
+	foundLegacy := false
+	if !foundInAccounts {
+		for _, legacy := range r.synthesizedLegacyAccounts(settings) {
+			if strings.EqualFold(legacy.ID, id) {
+				targetAcc = legacy
+				foundLegacy = true
+				break
+			}
+		}
+	}
+	if !foundInAccounts && !foundLegacy {
+		return AccountsStatus{}, nil, memory.ErrNotFound
+	}
 	var dependent []string
 	for _, cp := range settings.Pool {
-		if strings.EqualFold(cp.AccountID, id) {
+		if strings.EqualFold(cp.AccountID, id) || (cp.AccountID == "" && matchAccountURL(targetAcc, cp.BaseURL)) {
 			dependent = append(dependent, cp.ID)
 		}
+	}
+	if settings.Text != nil && matchAccountURL(targetAcc, settings.Text.BaseURL) {
+		dependent = append(dependent, "openai-api")
+	}
+	if settings.Embedding != nil && matchAccountURL(targetAcc, settings.Embedding.BaseURL) {
+		dependent = append(dependent, "openai-embedding")
+	}
+	if settings.Transcription != nil && matchAccountURL(targetAcc, settings.Transcription.BaseURL) {
+		dependent = append(dependent, managedTranscriptionID)
+	}
+	if settings.Decision != nil && matchAccountURL(targetAcc, settings.Decision.BaseURL) {
+		dependent = append(dependent, decisionID)
 	}
 	if len(dependent) > 0 && !cascade {
 		return AccountsStatus{}, dependent, memory.ErrConflict
 	}
-	nextAccounts := make([]ProviderAccount, 0, len(settings.Accounts))
-	removed := false
-	for _, acc := range settings.Accounts {
-		if strings.EqualFold(acc.ID, id) {
-			removed = true
-			continue
+	if foundInAccounts {
+		nextAccounts := make([]ProviderAccount, 0, len(settings.Accounts))
+		for _, acc := range settings.Accounts {
+			if strings.EqualFold(acc.ID, id) {
+				continue
+			}
+			nextAccounts = append(nextAccounts, acc)
 		}
-		nextAccounts = append(nextAccounts, acc)
+		settings.Accounts = nextAccounts
 	}
-	if !removed {
-		return AccountsStatus{}, nil, memory.ErrNotFound
-	}
-	settings.Accounts = nextAccounts
 	if len(dependent) > 0 {
 		depSet := map[string]bool{}
 		for _, depID := range dependent {
@@ -595,6 +669,18 @@ func (r *Registry) DeleteAccount(id string, cascade bool) (AccountsStatus, []str
 			}
 		}
 		settings.Pool = nextPool
+		if depSet["openai-api"] {
+			settings.Text = nil
+		}
+		if depSet["openai-embedding"] {
+			settings.Embedding = nil
+		}
+		if depSet[managedTranscriptionID] {
+			settings.Transcription = nil
+		}
+		if depSet[decisionID] {
+			settings.Decision = nil
+		}
 		if settings.Routing != nil {
 			clearDeletedRoutingRefs(settings.Routing, depSet)
 		}

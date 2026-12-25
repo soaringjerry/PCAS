@@ -33,7 +33,15 @@ export function EmbeddingGuardSheet({
   onClose: () => void
 }) {
   const toast = useToast()
-  const [selectedId, setSelectedId] = useState(routing.embedding_provider || activeEmbeddingId || '')
+  const availableModels = embeddingModels.filter((m) => m.enabled && m.available)
+  const defaultSelected =
+    (routing.embedding_provider && availableModels.some((m) => m.id === routing.embedding_provider)
+      ? routing.embedding_provider
+      : '') ||
+    (activeEmbeddingId && availableModels.some((m) => m.id === activeEmbeddingId) ? activeEmbeddingId : '') ||
+    availableModels[0]?.id ||
+    ''
+  const [selectedId, setSelectedId] = useState(defaultSelected)
   const [confirmedRisk, setConfirmedRisk] = useState(false)
   const [saving, setSaving] = useState(false)
   const [rebuilding, setRebuilding] = useState(false)
@@ -43,7 +51,6 @@ export function EmbeddingGuardSheet({
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
 
-  const availableModels = embeddingModels.filter((m) => m.enabled && m.available)
   const gemini3072Models = availableModels.filter((m) => m.protocol === 'gemini')
   const effectiveShadowModelId = shadowModelId || gemini3072Models[0]?.id || ''
 

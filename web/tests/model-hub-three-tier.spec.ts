@@ -70,6 +70,21 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
       supports_discovery: true,
     },
     {
+      id: 'siwc',
+      name: 'ChatGPT 订阅（官方授权）',
+      kind: 'siwc',
+      default_protocol: 'siwc',
+      local: false,
+      default_trust_tier: 'trusted_cloud',
+      enabled: true,
+      available: true,
+      key_configured: true,
+      built_in: true,
+      managed: false,
+      models_count: 0,
+      supports_discovery: true,
+    },
+    {
       id: 'openrouter',
       name: 'OpenRouter',
       kind: 'openrouter',
@@ -81,6 +96,22 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
       available: true,
       key_configured: true,
       built_in: true,
+      managed: true,
+      models_count: 1,
+      supports_discovery: true,
+    },
+    {
+      id: 'openai',
+      name: 'OpenAI 官方',
+      kind: 'openai_compat',
+      default_protocol: 'openai',
+      base_url: 'https://api.openai.com/v1',
+      local: false,
+      default_trust_tier: 'trusted_cloud',
+      enabled: true,
+      available: true,
+      key_configured: true,
+      built_in: false,
       managed: true,
       models_count: 1,
       supports_discovery: true,
@@ -190,7 +221,13 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
     if (path === '/v1/workspace') return route.fulfill({ json: state })
     if (path === '/v1/workspace/roles') return route.fulfill({ json: { core: [], shopkeepers: [], areas: [] } })
     if (path === '/v1/workspace/situation') return route.fulfill({ json: null })
-    if (path === '/v1/models') return route.fulfill({ json: { chatgptEnabled: true, chatgptDirectEnabled: false } })
+    if (path === '/v1/models') return route.fulfill({ json: { chatgptEnabled: true, chatgptDirectEnabled: true } })
+    if (path === '/v1/chatgpt/direct/account') {
+      return route.fulfill({ json: { accounts: [{ client_id: 'default', email: 'owner@example.com', connected: true, plan_enabled: true, verified: true, paused: false }], active_client_id: 'default', pending: false, default_ready: true } })
+    }
+    if (path === '/v1/chatgpt/direct/models') {
+      return route.fulfill({ json: { models: [{ slug: 'gpt-6.1-sol', display_name: 'GPT-6.1 Sol' }] } })
+    }
     if (path === '/v1/models/openai') {
       return route.fulfill({
         json: {
@@ -347,10 +384,15 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
 
   await page.goto('/settings?tab=models')
 
-  // 1. All three tiers render clearly, and web search is NOT on the Models page.
+  // 1. All three tiers render clearly, legacy fold is gone, Codex & SIWC & legacy OpenAI appear as separate Tier-3 cards, and web search is NOT on the Models page.
   await expect(page.getByRole('region', { name: '一级：用什么模型' })).toBeVisible()
   await expect(page.getByRole('region', { name: '二级：我的模型库' })).toBeVisible()
-  await expect(page.getByRole('region', { name: '三级：供应商与订阅' })).toBeVisible()
+  const tier3 = page.getByRole('region', { name: '三级：供应商与订阅' })
+  await expect(tier3).toBeVisible()
+  await expect(tier3.getByRole('heading', { name: 'ChatGPT 订阅（Codex）' })).toBeVisible()
+  await expect(tier3.getByRole('heading', { name: 'ChatGPT 套餐授权' })).toBeVisible()
+  await expect(tier3.getByRole('heading', { name: 'OpenAI 官方' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /旧版专项高级设置/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^联网搜索供应商/ })).toHaveCount(0)
 
   // 2. Add a Google Gemini Tier-3 supplier and quick-add its 3072d multimodal embedding model.

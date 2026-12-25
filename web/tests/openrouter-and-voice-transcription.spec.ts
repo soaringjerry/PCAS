@@ -82,6 +82,8 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   }
 
   let poolProviders: Array<Record<string, unknown>> = []
+  let decisionModel = 'typesafe/jev-1.14'
+  let decisionEnabled = false
   let embeddingConn = {
     base_url: '',
     model: '',
@@ -89,6 +91,103 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
     output_usd_per_million: 0,
     default: false,
     key_configured: false,
+  }
+
+  const buildPoolSnapshot = () => {
+    const catalog: Array<Record<string, unknown>> = [...poolProviders]
+    if (embeddingConn.key_configured) {
+      catalog.push({
+        id: 'openai-embedding',
+        account_id: 'openrouter',
+        account_name: 'OpenRouter',
+        modality: 'embedding',
+        name: 'OpenAI 向量索引',
+        protocol: 'openai',
+        base_url: embeddingConn.base_url,
+        model: embeddingConn.model,
+        tier: 'balanced',
+        local: false,
+        input_usd_per_million: embeddingConn.input_usd_per_million,
+        output_usd_per_million: 0,
+        cost_mode: embeddingConn.input_usd_per_million === 0 ? 'free' : 'paid',
+        enabled: true,
+        available: true,
+        key_configured: true,
+        managed: true,
+      })
+    }
+    if (transcription.configured) {
+      catalog.push({
+        id: 'transcription-api',
+        account_id: 'openrouter',
+        account_name: 'OpenRouter',
+        modality: 'transcription',
+        name: transcription.name,
+        protocol: 'openai',
+        base_url: transcription.base_url,
+        model: transcription.model,
+        language: transcription.language,
+        tier: 'balanced',
+        local: transcription.local,
+        audio_usd_per_minute: transcription.audio_usd_per_minute,
+        cost_mode: transcription.cost_mode,
+        enabled: transcription.enabled,
+        available: transcription.available,
+        key_configured: transcription.key_configured,
+        managed: true,
+      })
+    }
+    if (openRouter.configured && decisionEnabled) {
+      catalog.push({
+        id: 'openrouter-decision',
+        account_id: 'openrouter',
+        account_name: 'OpenRouter',
+        modality: 'decision',
+        name: 'OpenRouter Decisions',
+        protocol: 'openrouter_decisions',
+        base_url: openRouter.base_url,
+        model: decisionModel,
+        tier: 'balanced',
+        local: false,
+        input_usd_per_million: decisionModel.endsWith(':free') ? 0 : 0.042,
+        output_usd_per_million: 0,
+        cost_mode: decisionModel.endsWith(':free') ? 'free' : 'paid',
+        enabled: decisionEnabled,
+        available: decisionEnabled,
+        key_configured: true,
+        managed: true,
+      })
+    }
+    return {
+      editable: true,
+      providers: poolProviders,
+      catalog,
+      accounts: [
+        {
+          id: 'openrouter',
+          name: 'OpenRouter',
+          kind: 'openrouter',
+          default_protocol: 'openai',
+          base_url: openRouter.base_url,
+          local: false,
+          default_trust_tier: 'trusted_cloud',
+          enabled: true,
+          available: openRouter.configured,
+          key_configured: openRouter.configured,
+          built_in: true,
+          managed: openRouter.configured,
+          models_count: catalog.length,
+          supports_discovery: true,
+        },
+      ],
+      routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true },
+      active_slots: {
+        embedding_provider: embeddingConn.key_configured ? 'openai-embedding' : '',
+        transcription_provider: transcription.available ? 'transcription-api' : '',
+        decision_provider: decisionEnabled ? 'openrouter-decision' : 'off',
+      },
+      previews: [],
+    }
   }
 
   await page.route('**/v1/**', async (route) => {
@@ -134,6 +233,7 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
         base_url: String(body.base_url || 'https://openrouter.ai/api/v1'),
         app_name: String(body.app_name || 'PCAS'),
       }
+      decisionEnabled = true
       transcription = { ...transcription, openrouter_key_available: true }
       return route.fulfill({ json: openRouter })
     }
@@ -240,21 +340,49 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
     }
 
     if (path === '/v1/models/pool' && method === 'GET') {
-      return route.fulfill({
-        json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] },
-      })
+      return route.fulfill({ json: buildPoolSnapshot() })
     }
     if (path === '/v1/models/pool' && method === 'POST') {
       const body = route.request().postDataJSON() as Record<string, unknown>
       requests.push({ path, method, body })
-      poolProviders = [
-        ...poolProviders.filter((p) => p.id !== body.id),
-        { ...body, available: true, key_configured: true, managed: true },
-      ]
-      openRouter = { ...openRouter, chat_models_count: poolProviders.length }
-      return route.fulfill({
-        json: { editable: true, providers: poolProviders, routing: { auto_enabled: true, budget_downgrade_pct: 80, prefer_local_background: true }, previews: [] },
-      })
+      if (body.id === 'openrouter-decision') {
+        decisionModel = String(body.model || decisionModel)
+        decisionEnabled = body.enabled !== false
+        openRouter = { ...openRouter, decision_model: decisionModel, decision_using_openrouter: decisionEnabled }
+      } else if (body.id === 'transcription-api') {
+        transcription = {
+          ...transcription,
+          model: String(body.model || transcription.model),
+          language: String(body.language || ''),
+          enabled: body.enabled !== false,
+          available: body.enabled !== false,
+        }
+      } else {
+        poolProviders = [
+          ...poolProviders.filter((p) => p.id !== body.id),
+          { ...body, modality: body.modality || 'chat', available: true, key_configured: true, managed: true },
+        ]
+        openRouter = { ...openRouter, chat_models_count: poolProviders.length }
+      }
+      return route.fulfill({ json: buildPoolSnapshot() })
+    }
+    if (path.startsWith('/v1/models/pool/') && path.endsWith('/test') && method === 'POST') {
+      const id = decodeURIComponent(path.slice('/v1/models/pool/'.length, -'/test'.length))
+      requests.push({ path, method, body: {} })
+      if (id === 'openrouter-decision') {
+        return route.fulfill({
+          json: { ok: true, provider_id: id, provider_name: 'OpenRouter Decisions', model: decisionModel, protocol: 'openrouter_decisions', latency_ms: 221, reply_preview: '展开原文 98.0%' },
+        })
+      }
+      if (id === 'transcription-api') {
+        return route.fulfill({
+          json: { ok: true, provider_id: id, provider_name: transcription.name, model: transcription.model, protocol: 'openai', latency_ms: 312, reply_preview: '静音测试音频已正常识别（空文本）' },
+        })
+      }
+      return route.fulfill({ json: { ok: true, provider_id: id, provider_name: id, model: 'test', protocol: 'openai', latency_ms: 120, reply_preview: 'OK' } })
+    }
+    if (path.startsWith('/v1/models/accounts/') && path.endsWith('/models') && method === 'GET') {
+      return route.fulfill({ json: { account_id: 'openrouter', source: 'catalog', models: [] } })
     }
 
     if (path === '/v1/models/openai' && method === 'GET') {
@@ -354,32 +482,34 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
 
   await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'Claude Sonnet 4.6' })).toContainText('$3/$15 /1M')
 
-  // 4. Verify Decision (JEV) drawer & ASR drawer independently (expand legacy compatibility fold).
+  // 4. Verify Decision (JEV) and ASR models are managed cleanly right inside Tier 2 with zero legacy fold.
+  await expect(page.getByRole('button', { name: /旧版专项高级设置/ })).toHaveCount(0)
   const hub = page.getByRole('button', { name: /^OpenRouter 全量接入中心/ })
   await expect(hub).toHaveAccessibleName(/决策 typesafe\/jev-1\.14/)
-  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
-  await page.getByRole('button', { name: /^证据筛选（JEV 决策模型）/ }).click()
-  const enabled = page.getByRole('switch', { name: '启用决策模型' })
-  await expect(enabled).toBeChecked()
-  await expect(page.getByText('继承 OpenRouter 共享密钥')).toBeVisible()
-  await page.getByRole('button', { name: '测速与决策验证' }).click()
-  await expect(page.getByText(/221 ms · typesafe\/jev-1.14-20261014.*展开原文 98.0%/)).toBeVisible()
-  const presets = page.getByRole('group', { name: 'OpenRouter 决策模型预设' })
-  await expect(presets.getByRole('button')).toHaveCount(10)
-  const free = 'perplexity/pplx-decider-v1.3:free'
-  await presets.getByRole('button', { name: free }).click()
-  await page.getByRole('button', { name: '保存决策模型' }).click()
-  expect(requests.at(-1)).toMatchObject({ method: 'PUT', path: '/v1/models/decision', body: { model: free, api_key: '', input_usd_per_million: 0 } })
-  await enabled.click()
-  await page.getByRole('button', { name: '保存决策模型' }).click()
-  await page.keyboard.press('Escape')
-  await expect(hub).not.toHaveAccessibleName(new RegExp('决策 ' + free))
 
-  await page.getByRole('button', { name: /^语音识别（ASR）/ }).click()
-  await expect(page.getByRole('button', { name: '测试语音转写' })).toBeVisible()
-  await page.getByRole('button', { name: '测试语音转写' }).click()
-  await expect(page.getByText(/语音接口连通正常 · 312ms · qwen\/qwen-audio-3\.1-asr-flash（OpenRouter JSON）/)).toBeVisible()
-  await page.keyboard.press('Escape')
+  await page.getByRole('group', { name: '按模态筛选模型库' }).getByRole('button', { name: /^快筛/ }).click()
+  const decRow = page.locator('.custom-provider-row').filter({ hasText: 'OpenRouter Decisions' })
+  await decRow.getByRole('button', { name: '测试 OpenRouter Decisions' }).click()
+  await expect(decRow.getByText(/连通正常 · 221ms · 展开原文 98\.0%/)).toBeVisible()
+  await decRow.getByRole('button', { name: '编辑 OpenRouter Decisions' }).click()
+  const decEdit = page.getByRole('dialog')
+  const free = 'perplexity/pplx-decider-v1.3:free'
+  await decEdit.getByLabel('模型名称').fill(free)
+  await decEdit.getByLabel('免费模型（$0）').check()
+  await decEdit.getByRole('button', { name: '保存修改' }).click()
+  await expect(decEdit).toHaveCount(0)
+  expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/models/pool', body: { id: 'openrouter-decision', model: free, input_usd_per_million: 0 } })
+
+  await page.getByRole('group', { name: '按模态筛选模型库' }).getByRole('button', { name: /^语音/ }).click()
+  const asrRow = page.locator('.custom-provider-row').filter({ hasText: 'Qwen-Audio-3.1-ASR Flash' })
+  await asrRow.getByRole('button', { name: /测试 OpenRouter/ }).click()
+  await expect(asrRow.getByText(/连通正常 · 312ms · 静音测试音频已正常识别/)).toBeVisible()
+  await asrRow.getByRole('button', { name: /编辑 OpenRouter/ }).click()
+  const asrEdit = page.getByRole('dialog')
+  await asrEdit.getByLabel('语音识别语言').selectOption('zh')
+  await asrEdit.getByRole('button', { name: '保存修改' }).click()
+  await expect(asrEdit).toHaveCount(0)
+  expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/models/pool', body: { id: 'transcription-api', language: 'zh' } })
 
   // 5. Mobile 390px layout stays within viewport width with zero errors.
   await page.setViewportSize({ width: 390, height: 844 })

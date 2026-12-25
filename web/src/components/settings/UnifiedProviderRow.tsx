@@ -118,7 +118,7 @@ export function UnifiedProviderRow({
   const enabled = agent ? agent.enabled : Boolean(meta?.enabled)
   const available = agent ? agent.available : Boolean(meta?.available)
   const isManual = agent?.channel === 'manual'
-  const isManaged = Boolean(meta?.managed)
+  const isCustom = Boolean(meta?.managed && !meta?.built_in)
 
   const updateAgent = (patch: Partial<Agent>) => {
     if (!agent) return Promise.resolve()
@@ -181,7 +181,7 @@ export function UnifiedProviderRow({
     <Sparkles size={16} />
   ) : meta?.local ? (
     <Server size={16} />
-  ) : isManaged ? (
+  ) : isCustom ? (
     <Sparkles size={16} />
   ) : (
     <Cpu size={16} />
@@ -189,7 +189,7 @@ export function UnifiedProviderRow({
 
   return (
     <>
-      <article className={`in-channel-card mhub-dapp-card agent-row${isManaged ? ' custom-provider-row' : ''}${enabled ? '' : ' off'}`}>
+      <article className={`in-channel-card mhub-dapp-card agent-row${isCustom ? ' custom-provider-row' : ''}${enabled ? '' : ' off'}`}>
         <div className="in-channel-top">
           <span className="in-icon-badge" aria-hidden="true">
             {icon}
@@ -241,12 +241,12 @@ export function UnifiedProviderRow({
               <Shield size={12} /> 权限与限制
             </Button>
           )}
-          {isManaged && onEdit && (
+          {onEdit && (
             <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onEdit} aria-label={`编辑 ${displayName}`}>
               <Pencil size={12} /> 编辑
             </Button>
           )}
-          {isManaged && onDelete && (
+          {onDelete && (
             <Button size="sm" variant="quiet" disabled={busy || testing} onClick={onDelete} aria-label={`移除 ${displayName}`}>
               <Trash2 size={12} /> 移除
             </Button>

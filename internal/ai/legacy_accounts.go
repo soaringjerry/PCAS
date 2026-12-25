@@ -545,3 +545,53 @@ func promoteStandaloneModelToAccount(settings *connectionFile, p *PoolProvider, 
 	}
 	adoptLegacyEntriesForAccount(settings, newAcc, false)
 }
+
+func isBuiltInSubscriptionID(id string) bool {
+	return id == "chatgpt" || id == "chatgpt-direct"
+}
+
+// normalizeBuiltInSubscriptionEdit enforces immutable subscription protocol and
+// account bindings when editing built-in chatgpt (Codex) or chatgpt-direct (SIWC)
+// directly in Tier 2, while preserving built-in budget estimation prices.
+func (r *Registry) normalizeBuiltInSubscriptionEdit(p *PoolProvider) {
+	if !isBuiltInSubscriptionID(p.ID) {
+		return
+	}
+	p.Modality = ModalityChat
+	p.BaseURL = ""
+	p.APIKey = ""
+	p.Local = false
+	p.CostMode = "subscription"
+	if p.ID == "chatgpt" {
+		p.AccountID = AccountCodex
+		p.Protocol = "codex"
+	} else {
+		p.AccountID = AccountSIWC
+		p.Protocol = "siwc"
+	}
+	if r == nil {
+		return
+	}
+	for _, base := range r.Config.Providers {
+		if base.ID != p.ID {
+			continue
+		}
+		if p.Name == "" {
+			p.Name = base.Name
+		}
+		if p.InputPrice == 0 && p.OutputPrice == 0 {
+			p.InputPrice = base.InputPerMillion
+			p.OutputPrice = base.OutputPerMillion
+		}
+		if p.MaxOutput == 0 {
+			p.MaxOutput = base.MaxOutput
+		}
+		if base.Search && !p.Search {
+			p.Search = true
+		}
+		if base.Vision && !p.Vision {
+			p.Vision = true
+		}
+		break
+	}
+}

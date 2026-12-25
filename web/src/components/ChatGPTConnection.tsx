@@ -20,7 +20,6 @@ interface Limits {
 
 interface DirectAccount { client_id: string; email?: string; connected: boolean; plan_enabled: boolean; verified: boolean; paused: boolean; model?: string; model_manual?: boolean }
 interface DirectStatus { accounts: DirectAccount[]; active_client_id: string; pending: boolean; error?: string; default_ready: boolean }
-interface DirectModel { slug: string; display_name: string }
 
 function CodexSection({
   enabled,
@@ -180,10 +179,8 @@ export function ChatGPTConnection({
   // Direct OAuth state
   const [directEnabled, setDirectEnabled] = useState(false)
   const [directStatus, setDirectStatus] = useState<DirectStatus | null>(null)
-  const [directModels, setDirectModels] = useState<DirectModel[]>([])
   const [authorization, setAuthorization] = useState('')
   const [pasted, setPasted] = useState('')
-  const [typedModel, setTypedModel] = useState('')
   const [directBusy, setDirectBusy] = useState(false)
   const [directError, setDirectError] = useState('')
   const [directNotice, setDirectNotice] = useState('')
@@ -215,16 +212,6 @@ export function ChatGPTConnection({
       if (!config.chatgptDirectEnabled) return
       const next = await api<DirectStatus>('/v1/chatgpt/direct/account')
       setDirectStatus(next)
-      const selected = next.accounts.find((a) => a.client_id === next.active_client_id)
-      if (selected?.plan_enabled && !selected.paused) {
-        try {
-          setDirectModels((await api<{ models: DirectModel[] }>('/v1/chatgpt/direct/models')).models)
-        } catch {
-          setDirectModels([])
-        }
-      } else {
-        setDirectModels([])
-      }
       if (!next.pending) {
         setAuthorization('')
         setPasted('')
@@ -480,62 +467,10 @@ export function ChatGPTConnection({
                     disabled={directBusy}
                   />
                 )}
-                {directModels.length > 0 && activeDirect && (
-                  <Select
-                    label="ChatGPT 可用模型"
-                    value={activeDirect.model || directModels[0].slug}
-                    options={[
-                      ...(activeDirect.model && !directModels.some((m) => m.slug === activeDirect.model)
-                        ? [{ value: activeDirect.model, label: activeDirect.model, hint: '手动填写' }]
-                        : []),
-                      ...directModels.map((m) => ({ value: m.slug, label: m.display_name || m.slug })),
-                    ]}
-                    onChange={(model) =>
-                      void directAction(async () => {
-                        await api('/v1/chatgpt/direct/select', { client_id: activeDirect.client_id, model })
-                      })
-                    }
-                    disabled={directBusy}
-                  />
-                )}
                 {activeDirect?.connected && activeDirect.plan_enabled && (
-                  <div className="stack-sm" style={{ gap: 6 }}>
-                    <label className="field">
-                      <span className="field-label">手动填写模型名</span>
-                      <div className="row-nowrap">
-                        <input
-                          className="input"
-                          aria-label="手动填写模型名"
-                          placeholder="例如 gpt-6.1-sol"
-                          value={typedModel}
-                          onChange={(e) => setTypedModel(e.target.value)}
-                          autoComplete="off"
-                          spellCheck={false}
-                          maxLength={64}
-                          style={{ flex: 1, minWidth: 0 }}
-                        />
-                        <Button
-                          disabled={directBusy || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(typedModel.trim())}
-                          onClick={() =>
-                            void directAction(async () => {
-                              await api('/v1/chatgpt/direct/select', {
-                                client_id: activeDirect.client_id,
-                                model: typedModel.trim(),
-                                manual: true,
-                              })
-                              setTypedModel('')
-                            })
-                          }
-                        >
-                          用这个模型
-                        </Button>
-                      </div>
-                    </label>
-                    <p className="tiny muted">
-                      {activeDirect.model_manual ? `现在用的是手动填写的 ${activeDirect.model}。` : ''}
-                      上面的列表里没有、但你的账户能用的模型，可以直接填名字。
-                    </p>
-                  </div>
+                  <p className="tiny muted">
+                    此抽屉仅管理账号授权与多账户切换；换用具体模型或同时挂多个模型，请直接在上方「二级 · 我的模型库」点卡片的「编辑」或点本卡片「+ 添加模型」。
+                  </p>
                 )}
                 {activeDirect?.connected && !activeDirect.plan_enabled && (
                   <p className="callout">账户已连接，尚未允许 PCAS 使用套餐。请开启套餐授权，或选择 API Key 通道。</p>

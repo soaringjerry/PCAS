@@ -1029,31 +1029,40 @@ test('a ChatGPT sign-in waiting on a remote server is finished by pasting the ad
   expect(m.errors).toEqual([])
 })
 
-test('a ChatGPT model missing from the list can be typed in, and an unreadable list does not block the page', async ({ page }) => {
-  const m = await mock(page, workspace(), { chatgpt: true })
-  let model = ''
+test('a ChatGPT model missing from the list can be typed in directly in Tier 2, and an unreadable list does not block the page', async ({ page }) => {
+  const siwcAgent = agent({ id: 'chatgpt-direct', name: 'ChatGPT · 套餐授权', protocol: 'siwc', default: false })
+  const m = await mock(page, workspace({ agents: [siwcAgent] }), { chatgpt: true })
+  let currentModel = 'gpt-6.1-sol'
+  const buildPool = () => ({
+    editable: true,
+    providers: [{ id: 'chatgpt-direct', account_id: 'siwc', account_name: 'ChatGPT 订阅（官方授权）', modality: 'chat', name: 'ChatGPT · 套餐授权', protocol: 'siwc', model: currentModel, tier: 'balanced', local: false, uncensored: false, vision: true, search: false, input_usd_per_million: 0, output_usd_per_million: 0, cost_mode: 'subscription', enabled: true, available: true, key_configured: true, managed: false, built_in: true }],
+    catalog: [{ id: 'chatgpt-direct', account_id: 'siwc', account_name: 'ChatGPT 订阅（官方授权）', modality: 'chat', name: 'ChatGPT · 套餐授权', protocol: 'siwc', model: currentModel, tier: 'balanced', local: false, uncensored: false, vision: true, search: false, input_usd_per_million: 0, output_usd_per_million: 0, cost_mode: 'subscription', enabled: true, available: true, key_configured: true, managed: false, built_in: true }],
+    accounts: [{ id: 'siwc', name: 'ChatGPT 订阅（官方授权）', kind: 'siwc', default_protocol: 'siwc', local: false, default_trust_tier: 'trusted_cloud', enabled: true, available: true, key_configured: true, built_in: true, managed: false, models_count: 1, supports_discovery: true }],
+    routing: { auto_enabled: false, budget_downgrade_pct: 80, prefer_local_background: true },
+    previews: [],
+  })
   await page.route((url) => url.pathname === '/v1/chatgpt/direct/account', (route) => route.fulfill({
-    json: { accounts: [{ client_id: 'oaiapp_test', email: 'me@example.test', connected: true, plan_enabled: true, verified: false, paused: false, model, model_manual: model !== '' }], active_client_id: 'oaiapp_test', pending: false, default_ready: false },
+    json: { accounts: [{ client_id: 'oaiapp_test', email: 'me@example.test', connected: true, plan_enabled: true, verified: false, paused: false, model: currentModel, model_manual: true }], active_client_id: 'oaiapp_test', pending: false, default_ready: false },
   }))
-  await page.route((url) => url.pathname === '/v1/chatgpt/direct/models', (route) => route.fulfill({ status: 502, json: { error: 'chatgpt_provider_error', message: '模型列表暂时读不到' } }))
-  await page.route((url) => url.pathname === '/v1/chatgpt/direct/select', (route) => {
-    const body = route.request().postDataJSON()
-    m.posts.push({ path: '/v1/chatgpt/direct/select', method: 'POST', body })
-    model = body.model
-    return route.fulfill({ json: { selected: true } })
+  await page.route((url) => url.pathname === '/v1/models/accounts/siwc/models', (route) => route.fulfill({ status: 502, json: { error: 'chatgpt_provider_error', message: '模型列表暂时读不到' } }))
+  await page.route((url) => url.pathname === '/v1/models/pool', (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON() as Record<string, unknown>
+      m.posts.push({ path: '/v1/models/pool', method: 'POST', body })
+      currentModel = String(body.model || currentModel)
+    }
+    return route.fulfill({ json: buildPool() })
   })
   await page.goto('/settings?tab=models')
-  await page.getByRole('button', { name: /ChatGPT 订阅（官方授权）/ }).click()
-  await expect(page.getByText('已连接 me@example.test').first()).toBeVisible()
-  const name = page.getByRole('textbox', { name: '手动填写模型名' })
-  const use = page.getByRole('button', { name: '用这个模型' })
-  await expect(use).toBeDisabled()
-  await name.fill('bad name')
-  await expect(use).toBeDisabled()
-  await name.fill(' gpt-6.1-sol ')
-  await use.click()
-  await expect(page.getByText('现在用的是手动填写的 gpt-6.1-sol。')).toBeVisible()
-  expect(m.posts.filter((p) => p.path === '/v1/chatgpt/direct/select')).toEqual([{ path: '/v1/chatgpt/direct/select', method: 'POST', body: { client_id: 'oaiapp_test', model: 'gpt-6.1-sol', manual: true } }])
+  const card = page.locator('.agent-row').filter({ hasText: 'ChatGPT · 套餐授权' })
+  await card.getByRole('button', { name: '编辑 ChatGPT · 套餐授权' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(/暂未拉取到远端列表，可直接手动输入模型 ID/)).toBeVisible()
+  await dialog.getByLabel('模型名称').fill('gpt-6.3-astra')
+  await dialog.getByRole('button', { name: '保存修改' }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(card).toContainText('gpt-6.3-astra')
+  expect(m.posts.filter((p) => p.path === '/v1/models/pool')).toMatchObject([{ path: '/v1/models/pool', method: 'POST', body: { id: 'chatgpt-direct', account_id: 'siwc', protocol: 'siwc', model: 'gpt-6.3-astra' } }])
   expect(m.errors).toEqual([])
 })
 

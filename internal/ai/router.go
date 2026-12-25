@@ -139,7 +139,8 @@ type PoolProviderView struct {
 	Enabled              bool    `json:"enabled"`
 	Available            bool    `json:"available"`
 	KeyConfigured        bool    `json:"key_configured"`
-	Managed              bool    `json:"managed"` // true for user-added pool items
+	Managed              bool    `json:"managed"`            // true for user-added or legacy-managed items
+	BuiltIn              bool    `json:"built_in,omitempty"` // true for built-in static slots like chatgpt/chatgpt-direct
 }
 
 // RoutingPolicy controls Tier-1 automatic and explicit multi-modality model selection.
@@ -269,6 +270,7 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 			Available:            r.providerAvailable(p),
 			KeyConfigured:        p.Local || p.apiKey != "" || r.providerAvailable(p),
 			Managed:              managed,
+			BuiltIn:              isBuiltInSubscriptionID(p.ID) || p.ID == "openai-api",
 		}
 	}
 
@@ -500,7 +502,13 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 
 func validPoolProvider(p PoolProvider) bool {
 	id := strings.TrimSpace(p.ID)
-	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "off" || id == "chatgpt" || id == "chatgpt-direct" || id == "openai-api" || id == "openai-embedding" || id == managedTranscriptionID || id == decisionID {
+	if id == "" || len(id) > 64 || id == "manual" || id == "auto" || id == "off" || id == "openai-api" || id == "openai-embedding" || id == managedTranscriptionID || id == decisionID {
+		return false
+	}
+	if id == "chatgpt" && (p.Protocol != "codex" || normalizeModality(p.Modality) != ModalityChat) {
+		return false
+	}
+	if id == "chatgpt-direct" && (p.Protocol != "siwc" || normalizeModality(p.Modality) != ModalityChat) {
 		return false
 	}
 	for _, r := range id {
@@ -599,6 +607,7 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 	p.APIKey = strings.TrimSpace(p.APIKey)
 	p.Language = strings.TrimSpace(p.Language)
 	p.EmbeddingQueryPrefix = strings.TrimSpace(p.EmbeddingQueryPrefix)
+	r.normalizeBuiltInSubscriptionEdit(&p)
 
 	r.settingsMu.Lock()
 	defer r.settingsMu.Unlock()

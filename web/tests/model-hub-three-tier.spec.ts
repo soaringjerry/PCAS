@@ -41,6 +41,17 @@ function baseState(): State {
         memoryKinds: ['fact', 'preference'],
         includeInferred: false,
       },
+      {
+        id: 'chatgpt-direct',
+        name: 'ChatGPT · 套餐授权',
+        channel: 'api',
+        protocol: 'siwc',
+        note: 'ChatGPT · 套餐授权',
+        enabled: true,
+        available: true,
+        memoryKinds: ['fact', 'preference'],
+        includeInferred: false,
+      },
     ],
     samples: [],
   }
@@ -139,6 +150,29 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
       available: true,
       key_configured: true,
       managed: false,
+      built_in: true,
+    },
+    {
+      id: 'chatgpt-direct',
+      account_id: 'siwc',
+      account_name: 'ChatGPT 订阅（官方授权）',
+      modality: 'chat',
+      name: 'ChatGPT · 套餐授权',
+      protocol: 'siwc',
+      model: 'gpt-6.1-sol',
+      tier: 'balanced',
+      local: false,
+      uncensored: false,
+      vision: true,
+      search: false,
+      input_usd_per_million: 0,
+      output_usd_per_million: 0,
+      cost_mode: 'subscription',
+      enabled: true,
+      available: true,
+      key_configured: true,
+      managed: false,
+      built_in: true,
     },
     {
       id: 'openai-embedding',
@@ -290,6 +324,7 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
         available: true,
         key_configured: true,
         managed: true,
+        built_in: body.id === 'chatgpt' || body.id === 'chatgpt-direct',
       }
       catalog = [...catalog.filter((m) => m.id !== entry.id), entry]
       return route.fulfill({ json: buildPool() })
@@ -337,6 +372,18 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
             models: [
               { id: 'gpt-6.1-sol', name: 'GPT-6.1 Sol', modality: 'chat', protocol: 'codex', tier: 'balanced', vision: true, recommended: true },
               { id: 'gpt-5.4-mini', name: 'GPT-5.4 Mini', modality: 'chat', protocol: 'codex', tier: 'fast', vision: true },
+            ],
+          },
+        })
+      }
+      if (accId === 'siwc') {
+        return route.fulfill({
+          json: {
+            account_id: 'siwc',
+            source: 'live',
+            models: [
+              { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra', modality: 'chat', protocol: 'siwc', tier: 'reasoning', vision: true, recommended: true },
+              { id: 'gpt-6.1-sol', name: 'GPT-6.1-Sol', modality: 'chat', protocol: 'siwc', tier: 'balanced', vision: true },
             ],
           },
         })
@@ -423,8 +470,28 @@ test('3-tier Model Hub separates assignment, multimodal catalog, and suppliers, 
   })
   await page.keyboard.press('Escape')
 
-  // 4. Add a second Codex model from the built-in ChatGPT subscription account via live discovery.
+  // 4. Edit built-in SIWC & Codex cards directly in Tier 2 to upgrade gpt-6.1-sol -> gpt-6.3-astra, and add a second Codex model.
   await page.getByRole('group', { name: '按模态筛选模型库' }).getByRole('button', { name: /^全部/ }).click()
+  const siwcCard = page.locator('.agent-row').filter({ hasText: 'ChatGPT · 套餐授权' })
+  await expect(siwcCard.getByRole('button', { name: /移除/ })).toHaveCount(0)
+  await siwcCard.getByRole('button', { name: '编辑 ChatGPT · 套餐授权' }).click()
+  const editSiwc = page.getByRole('dialog')
+  await expect(editSiwc.getByRole('button', { name: /gpt-6\.3-astra/ })).toBeVisible()
+  await editSiwc.getByRole('button', { name: /gpt-6\.3-astra/ }).click()
+  await editSiwc.getByRole('button', { name: '保存修改' }).click()
+  await expect(editSiwc).toHaveCount(0)
+  await expect(siwcCard).toContainText('gpt-6.3-astra')
+
+  const codexCard = page.locator('.agent-row').filter({ hasText: 'ChatGPT 订阅（Codex）' })
+  await expect(codexCard.getByRole('button', { name: /移除/ })).toHaveCount(0)
+  await codexCard.getByRole('button', { name: '编辑 ChatGPT 订阅' }).click()
+  const editCodex = page.getByRole('dialog')
+  await editCodex.getByLabel('模型名称').fill('gpt-6.3-astra')
+  await editCodex.getByRole('button', { name: '保存修改' }).click()
+  await expect(editCodex).toHaveCount(0)
+  await expect(codexCard).toContainText('gpt-6.3-astra')
+  await expect(codexCard).toContainText('折算 $3/$12 /1M')
+
   await page.getByRole('region', { name: '三级：供应商与订阅' }).locator('.in-channel-card').first().getByRole('button', { name: '添加模型' }).click()
   const modelDialog = page.getByRole('dialog')
   await expect(modelDialog.getByText('gpt-5.4-mini')).toBeVisible()

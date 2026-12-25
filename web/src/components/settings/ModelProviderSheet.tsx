@@ -106,6 +106,7 @@ export function ModelProviderSheet({
   const [audioPrice, setAudioPrice] = useState(String(editing?.audio_usd_per_minute ?? 0.0015))
   const [language, setLanguage] = useState(editing?.language ?? '')
   const [dimensions, setDimensions] = useState(editing?.dimensions ?? 0)
+  const [enabled, setEnabled] = useState(editing ? editing.enabled : true)
   const [customId, setCustomId] = useState(editing?.id ?? '')
   const [idTouched, setIdTouched] = useState(isEdit)
   const [busy, setBusy] = useState(false)
@@ -307,7 +308,7 @@ export function ModelProviderSheet({
         language: effectiveModality === 'transcription' ? language.trim() : '',
         dimensions: effectiveModality === 'embedding' ? dimensions : 0,
         cost_mode: isSubscriptionAccount ? 'subscription' : isFree || (local && parsedIn + parsedOut + parsedAudio === 0) ? 'free' : 'paid',
-        enabled: editing ? editing.enabled : true,
+        enabled,
       })
       toast.show(isEdit ? `已更新模型「${trimmedName}」` : `已将「${trimmedName}」加入模型库`)
       onSaved(updated)
@@ -364,11 +365,15 @@ export function ModelProviderSheet({
               独立配置（自定义 Key）
             </button>
           </div>
-          {selectedAccount && (
+          {selectedAccount ? (
             <div className="tiny muted">
               {ACCOUNT_KIND_LABELS[selectedAccount.kind] ?? selectedAccount.kind}
               {selectedAccount.base_url ? ` · ${selectedAccount.base_url}` : ''}
               {selectedAccount.available ? ' · 自动共享该供应商凭据，无需重填密钥' : ' · 提示：请确保已在第三级完成该供应商的连接'}
+            </div>
+          ) : (
+            <div className="tiny muted">
+              填好新厂家地址与 Key 后，保存时会自动收录到下方「第三级 · 供应商与订阅」仓库，后续添加同厂家模型自动共享密钥。
             </div>
           )}
         </div>
@@ -565,7 +570,13 @@ export function ModelProviderSheet({
 
           {effectiveModality === 'chat' && (
             <div className="hub-form-grid">
-              {!isSubscriptionAccount && (
+              {isEdit && (
+              <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                <span>启用此模型</span>
+              </label>
+            )}
+            {!isSubscriptionAccount && (
                 <label className="stack-sm small">
                   接口协议（聚合站可按模型覆盖）
                   <select className="input" aria-label="接口协议" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
@@ -627,11 +638,12 @@ export function ModelProviderSheet({
               </label>
               <label className="stack-sm small">
                 默认语言（可选）
-                <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                <select className="input" aria-label="语音识别语言" value={language} onChange={(e) => setLanguage(e.target.value)}>
                   <option value="">自动识别</option>
                   <option value="zh">中文（zh）</option>
                   <option value="en">英文（en）</option>
                   <option value="ja">日文（ja）</option>
+                  <option value="ko">韩文（ko）</option>
                 </select>
               </label>
             </div>
@@ -684,6 +696,12 @@ export function ModelProviderSheet({
           )}
 
           <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+            {isEdit && (
+              <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={enabled} onChange={(e) => setEnabled(e.target.checked)} />
+                <span>启用此模型</span>
+              </label>
+            )}
             {!isSubscriptionAccount && (
               <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
                 <input type="checkbox" checked={isFree} onChange={(e) => setIsFree(e.target.checked)} />

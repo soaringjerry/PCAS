@@ -276,7 +276,8 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 	catalog := []PoolProviderView{}
 	hasDecisionID := false
 	for _, p := range providers {
-		cp, isManaged := managedByID[p.ID]
+		cp, isManagedPool := managedByID[p.ID]
+		isManaged := isManagedPool || isLegacyEntryManaged(settings, p.ID)
 		v := buildView(p, isManaged, cp)
 		catalog = append(catalog, v)
 		if v.Modality == ModalityChat {
@@ -288,8 +289,8 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 	}
 	if !hasDecisionID {
 		decP, decStatus := decisionFromSettings(settings)
-		if decStatus.KeyConfigured || settings.Decision != nil {
-			catalog = append(catalog, buildView(decP, false, PoolProvider{AccountID: AccountOpenRouter, Modality: ModalityDecision}))
+		if decStatus.Enabled && decStatus.KeyConfigured {
+			catalog = append(catalog, buildView(decP, isLegacyEntryManaged(settings, decisionID), PoolProvider{AccountID: AccountOpenRouter, Modality: ModalityDecision}))
 		}
 	}
 
@@ -617,6 +618,29 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 		hasAcc = true
 	}
 
+	if hasAcc && p.AccountID != AccountCodex && p.AccountID != AccountSIWC && p.AccountID != AccountOpenRouter {
+		existsExplicit := false
+		for _, existing := range settings.Accounts {
+			if strings.EqualFold(existing.ID, linkedAcc.ID) {
+				existsExplicit = true
+				break
+			}
+		}
+		if !existsExplicit && len(settings.Accounts) < 32 {
+			settings.Accounts = append(settings.Accounts, linkedAcc)
+			adoptLegacyEntriesForAccount(&settings, linkedAcc, false)
+		}
+	}
+	if isLegacyManagedModelID(p.ID) {
+		if err := r.saveLegacyManagedModel(&settings, p, linkedAcc, hasAcc); err != nil {
+			return PoolStatus{}, err
+		}
+		if err := r.writeSettings(settings); err != nil {
+			return PoolStatus{}, err
+		}
+		return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), r.providersFromSettings(settings)), nil
+	}
+
 	// Preserve existing key when editing a standalone provider with blank key.
 	masterKey := openRouterMasterKey(settings)
 	found := -1
@@ -690,6 +714,9 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 	if !resolved.Local && !isSub && effectiveKey == "" {
 		return PoolStatus{}, memory.ErrInvalid
 	}
+	if !hasAcc {
+		promoteStandaloneModelToAccount(&settings, &p, resolved)
+	}
 	if found >= 0 {
 		settings.Pool[found] = p
 	} else {
@@ -726,6 +753,18 @@ func (r *Registry) DeletePoolProvider(id string) (PoolStatus, error) {
 	settings, err := r.readSettings()
 	if err != nil {
 		return PoolStatus{}, err
+	}
+	if isLegacyManagedModelID(id) {
+		if !deleteLegacyManagedModel(&settings, id) {
+			return PoolStatus{}, memory.ErrNotFound
+		}
+		if settings.Routing != nil && id != decisionID {
+			clearDeletedRoutingRefs(settings.Routing, map[string]bool{id: true})
+		}
+		if err := r.writeSettings(settings); err != nil {
+			return PoolStatus{}, err
+		}
+		return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), r.providersFromSettings(settings)), nil
 	}
 	next := make([]PoolProvider, 0, len(settings.Pool))
 	removed := false

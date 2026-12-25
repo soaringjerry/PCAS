@@ -156,16 +156,18 @@ function CodexSection({
 export function ChatGPTConnection({
   allowCodexCredits,
   onToggleCodexCredits,
-  modelsCount,
+  codexModelsCount,
+  siwcModelsCount,
   onAddModel,
 }: {
   allowCodexCredits?: boolean
   onToggleCodexCredits?: (allow: boolean) => void
-  modelsCount?: number
+  codexModelsCount?: number
+  siwcModelsCount?: number
   onAddModel?: (accountId: 'codex' | 'siwc') => void
 } = {}) {
   const { refresh: refreshWorkspace } = useStore()
-  const [sheetOpen, setSheetOpen] = useState(false)
+  const [openSheet, setOpenSheet] = useState<'codex' | 'direct' | null>(null)
 
   // Codex state
   const [codexEnabled, setCodexEnabled] = useState<boolean | null>(null)
@@ -308,28 +310,39 @@ export function ChatGPTConnection({
   const activeDirect = directStatus?.accounts.find((a) => a.client_id === directStatus.active_client_id)
   const codexConnected = codexAccount?.type === 'chatgpt'
   const directConnected = Boolean(activeDirect?.connected)
-  const anyConnected = codexConnected || directConnected
   const usedPct = codexLimits?.rateLimits.primary?.usedPercent
-  const email = activeDirect?.email || codexAccount?.email
 
-  const cardSummary = anyConnected
+  const codexSummary = codexConnected
     ? [
-        email || 'ChatGPT 账户',
+        codexAccount?.email || 'ChatGPT 账户',
         usedPct !== undefined ? `额度已用 ${usedPct}%` : null,
-        modelsCount !== undefined && modelsCount > 0 ? `已挂 ${modelsCount} 个模型` : null,
-        directConnected && !activeDirect?.plan_enabled ? '待开启套餐授权' : null,
+        codexModelsCount !== undefined && codexModelsCount > 0 ? `已挂 ${codexModelsCount} 个模型` : null,
       ]
         .filter(Boolean)
         .join(' · ')
-    : codexEnabled === false && !directEnabled
-      ? '服务端尚未启用订阅入口'
-      : '连接官方套餐授权或 Codex 登录，名下可自由添加多个模型'
+    : codexEnabled === false
+      ? '服务端尚未启用 Codex 订阅入口'
+      : '通过官方 Codex 登录使用 ChatGPT 订阅额度，名下可自由添加多个模型'
 
-  const statusTone = anyConnected
-    ? directConnected && (!activeDirect?.plan_enabled || activeDirect?.paused)
+  const codexTone = codexConnected ? 'success' : codexError ? 'danger' : 'neutral'
+
+  const directSummary = directConnected
+    ? [
+        activeDirect?.email || activeDirect?.client_id || 'ChatGPT 账户',
+        directStatus?.default_ready ? '默认套餐入口' : null,
+        !activeDirect?.plan_enabled ? '待开启套餐授权' : null,
+        activeDirect?.paused ? '请求已暂停' : null,
+        siwcModelsCount !== undefined && siwcModelsCount > 0 ? `已挂 ${siwcModelsCount} 个模型` : null,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '通过 OpenAI 官方 OAuth 授权连接 ChatGPT 套餐，名下可独立添加模型'
+
+  const directTone = directConnected
+    ? !activeDirect?.plan_enabled || activeDirect?.paused
       ? 'warning'
       : 'success'
-    : codexError || directError
+    : directError || directStatus?.error
       ? 'danger'
       : 'neutral'
 
@@ -337,6 +350,7 @@ export function ChatGPTConnection({
 
   return (
     <>
+      {/* Card 1: ChatGPT Subscription via Codex */}
       <article className="in-channel-card mhub-dapp-card">
         <div className="in-channel-top">
           <span className="in-icon-badge" aria-hidden="true">
@@ -344,53 +358,92 @@ export function ChatGPTConnection({
           </span>
           <div className="grow" style={{ minWidth: 0 }}>
             <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
-              <h3 className="in-channel-name">ChatGPT 套餐通道</h3>
-              <Tag tone={statusTone}>{anyConnected ? '已连接' : '未连接'}</Tag>
+              <h3 className="in-channel-name">ChatGPT 订阅（Codex）</h3>
+              <Tag tone={codexTone}>{codexConnected ? '已连接' : '未连接'}</Tag>
+              {codexConnected && codexAccount?.planType && <Tag tone="info">{codexAccount.planType}</Tag>}
             </div>
-            <p className="tiny muted in-channel-meta">{cardSummary}</p>
+            <p className="tiny muted in-channel-meta">{codexSummary}</p>
           </div>
         </div>
 
         <div className="in-channel-actions">
-          {directEnabled && (
-            <Button
-              type="button"
-              size="sm"
-              aria-label={`ChatGPT 订阅（官方授权） · ${cardSummary}`}
-              aria-haspopup="dialog"
-              onClick={() => setSheetOpen(true)}
-            >
-              <Settings2 size={12} /> 官方授权
-            </Button>
-          )}
           <Button
             type="button"
             size="sm"
-            variant={directEnabled ? 'quiet' : 'default'}
-            aria-label={`ChatGPT 订阅（Codex 登录） · ${cardSummary}`}
+            aria-label={`ChatGPT 订阅（Codex 登录） · ${codexSummary}`}
             aria-haspopup="dialog"
-            onClick={() => setSheetOpen(true)}
+            onClick={() => setOpenSheet('codex')}
           >
-            <Settings2 size={12} /> Codex 登录
+            <Settings2 size={12} /> 管理登录与额度
           </Button>
-          {onAddModel && (codexEnabled || directEnabled) && (
-            <Button
-              type="button"
-              size="sm"
-              variant="quiet"
-              onClick={() => onAddModel(codexConnected || codexEnabled ? 'codex' : 'siwc')}
-            >
+          {onAddModel && Boolean(codexEnabled) && (
+            <Button type="button" size="sm" variant="quiet" onClick={() => onAddModel('codex')}>
               <Plus size={12} /> 添加模型
             </Button>
           )}
         </div>
       </article>
 
-      {sheetOpen && (
-        <SideSheet title="ChatGPT 订阅账号" onClose={() => setSheetOpen(false)}>
+      {/* Card 2: ChatGPT Official OAuth Plan (SIWC) */}
+      {directEnabled && (
+        <article className="in-channel-card mhub-dapp-card">
+          <div className="in-channel-top">
+            <span className="in-icon-badge" aria-hidden="true">
+              <Sparkles size={16} />
+            </span>
+            <div className="grow" style={{ minWidth: 0 }}>
+              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
+                <h3 className="in-channel-name">ChatGPT 套餐授权</h3>
+                <Tag tone={directTone}>
+                  {directConnected ? (activeDirect?.paused ? '已暂停' : activeDirect?.plan_enabled ? '已连接' : '待开启授权') : '未连接'}
+                </Tag>
+              </div>
+              <p className="tiny muted in-channel-meta">{directSummary}</p>
+            </div>
+          </div>
+
+          <div className="in-channel-actions">
+            <Button
+              type="button"
+              size="sm"
+              aria-label={`ChatGPT 订阅（官方授权） · ${directSummary}`}
+              aria-haspopup="dialog"
+              onClick={() => setOpenSheet('direct')}
+            >
+              <Settings2 size={12} /> 管理官方授权
+            </Button>
+            {onAddModel && (
+              <Button type="button" size="sm" variant="quiet" onClick={() => onAddModel('siwc')}>
+                <Plus size={12} /> 添加模型
+              </Button>
+            )}
+          </div>
+        </article>
+      )}
+
+      {openSheet === 'codex' && (
+        <SideSheet title="ChatGPT 订阅（Codex）" onClose={() => setOpenSheet(null)}>
           <div className="stack">
-            {directEnabled && (
-              <div className="stack-sm">
+            <CodexSection
+              enabled={codexEnabled}
+              account={codexAccount}
+              login={codexLogin}
+              limits={codexLimits}
+              allowCodexCredits={allowCodexCredits}
+              onToggleCodexCredits={onToggleCodexCredits}
+              busy={codexBusy}
+              error={codexError}
+              onRefresh={() => void refreshCodex()}
+              onToggleLogin={() => void toggleCodexLogin()}
+            />
+          </div>
+        </SideSheet>
+      )}
+
+      {openSheet === 'direct' && directEnabled && (
+        <SideSheet title="ChatGPT 套餐授权" onClose={() => setOpenSheet(null)}>
+          <div className="stack">
+            <div className="stack-sm">
                 <h3 className="fold-name">ChatGPT 订阅</h3>
                 <div className="spread">
                   <div className="row-nowrap">
@@ -597,22 +650,7 @@ export function ChatGPTConnection({
                     {directNotice}
                   </p>
                 )}
-                <hr className="md-hr" />
-              </div>
-            )}
-
-            <CodexSection
-              enabled={codexEnabled}
-              account={codexAccount}
-              login={codexLogin}
-              limits={codexLimits}
-              allowCodexCredits={allowCodexCredits}
-              onToggleCodexCredits={onToggleCodexCredits}
-              busy={codexBusy}
-              error={codexError}
-              onRefresh={() => void refreshCodex()}
-              onToggleLogin={() => void toggleCodexLogin()}
-            />
+            </div>
           </div>
         </SideSheet>
       )}

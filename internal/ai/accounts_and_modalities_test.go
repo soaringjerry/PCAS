@@ -304,3 +304,230 @@ func TestParseCodexModelsPayloadFiltersHiddenAndNormalizesFields(t *testing.T) {
 		t.Fatalf("unexpected parsed codex models: %+v", got)
 	}
 }
+
+func TestLegacyPoolAndEmbeddingSynthesizeTier3AccountsAndManageViaPool(t *testing.T) {
+	r := newTestSettingsRegistry(t, &Codex{})
+	// Include a static unconfigured openai-api placeholder like production config/models.json.
+	r.Config.Providers = []Provider{
+		{ID: "chatgpt", Name: "ChatGPT 订阅", Protocol: "codex", Model: "gpt-6.1-sol"},
+		{ID: "openai-api", Name: "OpenAI 兼容 API", Protocol: "openai", BaseURL: "https://api.openai.com/v1", Model: "gpt-6.1-sol", KeyEnv: "UNSET_TEST_KEY_FOR_LEGACY"},
+	}
+
+	// Simulate pre-3-tier settings: legacy Gemini pool item + legacy OpenAI embedding + OpenRouter + legacy ASR.
+	if err := r.writeSettings(connectionFile{
+		OpenRouter: &OpenRouterConfig{
+			BaseURL: DefaultOpenRouterBaseURL,
+			APIKey:  "sk-or-legacy-key",
+		},
+		Embedding: &Connection{
+			BaseURL:    "https://api.openai.com/v1",
+			APIKey:     "sk-openai-legacy",
+			Model:      "text-embedding-3-small",
+			InputPrice: 0.02,
+		},
+		Transcription: &TranscriptionConfig{
+			Provider:       "openrouter",
+			Name:           "OpenRouter ASR",
+			BaseURL:        DefaultOpenRouterBaseURL,
+			Model:          "qwen/qwen-audio-3.1-asr-flash",
+			AudioPerMinute: 0.0015,
+			Enabled:        true,
+		},
+		Pool: []PoolProvider{
+			{
+				ID:          "gemini-4-neon",
+				Name:        "Google Gemini",
+				Protocol:    "openai",
+				BaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
+				APIKey:      "gem-legacy-key",
+				Model:       "gemini-4-neon",
+				Tier:        "balanced",
+				Vision:      true,
+				InputPrice:  0.25,
+				OutputPrice: 1.0,
+				Enabled:     true,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("seed legacy settings: %v", err)
+	}
+
+	pool := r.PoolStatus()
+	accByID := map[string]AccountView{}
+	for _, a := range pool.Accounts {
+		accByID[a.ID] = a
+	}
+	if gem, ok := accByID["gemini"]; !ok || !gem.Available || !gem.Managed || gem.ModelsCount != 1 {
+		t.Fatalf("expected synthesized gemini Tier-3 account with 1 model, got %+v (ok=%v)", gem, ok)
+	}
+	if oai, ok := accByID["openai"]; !ok || !oai.Available || !oai.Managed || oai.ModelsCount != 1 {
+		t.Fatalf("expected synthesized openai Tier-3 account with 1 model (ignoring unconfigured static openai-api), got %+v (ok=%v)", oai, ok)
+	}
+
+	catByID := map[string]PoolProviderView{}
+	for _, m := range pool.Catalog {
+		catByID[m.ID] = m
+	}
+	if catByID["gemini-4-neon"].AccountID != "gemini" || !catByID["gemini-4-neon"].Managed {
+		t.Fatalf("gemini-4-neon should link to synthesized gemini account: %+v", catByID["gemini-4-neon"])
+	}
+	if catByID["openai-embedding"].AccountID != "openai" || !catByID["openai-embedding"].Managed {
+		t.Fatalf("openai-embedding should link to synthesized openai account and be managed: %+v", catByID["openai-embedding"])
+	}
+	if !catByID["transcription-api"].Managed || !catByID["openrouter-decision"].Managed {
+		t.Fatalf("legacy ASR & decision should be editable in Tier 2: asr=%+v dec=%+v", catByID["transcription-api"], catByID["openrouter-decision"])
+	}
+
+	// Adding a second model under synthesized gemini inherits gem-legacy-key without retyping
+	// and promotes gemini into explicit settings.Accounts.
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:         "gemini-embed-2",
+		AccountID:  "gemini",
+		Modality:   ModalityEmbedding,
+		Name:       "Gemini Embedding 2",
+		Model:      "gemini-embedding-2-preview",
+		InputPrice: 0.15,
+		Enabled:    true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider under synthesized gemini: %v", err)
+	}
+	gemEmbed, ok := r.Get("gemini-embed-2")
+	if !ok || gemEmbed.apiKey != "gem-legacy-key" || gemEmbed.Protocol != "gemini" || gemEmbed.BaseURL != DefaultGeminiBaseURL {
+		t.Fatalf("new model did not inherit synthesized gemini key/url: %+v (ok=%v)", gemEmbed, ok)
+	}
+
+	// Rotating the synthesized OpenAI account key updates settings.Embedding too.
+	if _, err := r.SaveAccount(ProviderAccount{
+		ID:      "openai",
+		Name:    "OpenAI 官方",
+		Kind:    "openai_compat",
+		BaseURL: "https://api.openai.com/v1",
+		APIKey:  "sk-openai-v2",
+		Enabled: true,
+	}); err != nil {
+		t.Fatalf("rotate synthesized openai key: %v", err)
+	}
+	embP, _ := r.Get("openai-embedding")
+	if embP.apiKey != "sk-openai-v2" {
+		t.Fatalf("expected rotated key on openai-embedding, got %q", embP.apiKey)
+	}
+
+	// Edit legacy ASR & Decision entries directly via SavePoolProvider.
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:             managedTranscriptionID,
+		AccountID:      AccountOpenRouter,
+		Modality:       ModalityTranscription,
+		Name:           "Qwen ASR Updated",
+		Model:          "qwen/qwen3-asr-1.7b",
+		Language:       "zh",
+		AudioPerMinute: 0.002,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider legacy transcription-api: %v", err)
+	}
+	if tr := r.TranscriptionStatus(); tr.Model != "qwen/qwen3-asr-1.7b" || tr.Language != "zh" {
+		t.Fatalf("unexpected updated transcription status: %+v", tr)
+	}
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:         decisionID,
+		AccountID:  AccountOpenRouter,
+		Modality:   ModalityDecision,
+		Name:       "OpenRouter Decisions",
+		Model:      "perplexity/pplx-decider-v1.3:free",
+		InputPrice: 0,
+		CostMode:   "free",
+		Enabled:    true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider legacy openrouter-decision: %v", err)
+	}
+	if dec, err := r.DecisionStatus(); err != nil || dec.Model != "perplexity/pplx-decider-v1.3:free" || !dec.Available {
+		t.Fatalf("unexpected updated decision status: %+v err=%v", dec, err)
+	}
+
+	// Deleting openai without cascade returns ErrConflict listing openai-embedding; cascade clears it.
+	if _, deps, err := r.DeleteAccount("openai", false); !errors.Is(err, memory.ErrConflict) || len(deps) != 1 || deps[0] != "openai-embedding" {
+		t.Fatalf("expected ErrConflict for openai-embedding, got err=%v deps=%v", err, deps)
+	}
+	if _, removed, err := r.DeleteAccount("openai", true); err != nil || len(removed) != 1 {
+		t.Fatalf("cascade delete openai failed: err=%v removed=%v", err, removed)
+	}
+	if _, ok := r.Get("openai-embedding"); ok {
+		t.Fatalf("openai-embedding should be cleared after cascade delete")
+	}
+
+	// Deleting openrouter-decision via DeletePoolProvider disables it cleanly.
+	if _, err := r.DeletePoolProvider(decisionID); err != nil {
+		t.Fatalf("DeletePoolProvider openrouter-decision: %v", err)
+	}
+	if _, ok := r.DecisionProvider(); ok {
+		t.Fatalf("DecisionProvider should be disabled after deleting openrouter-decision")
+	}
+}
+
+func TestStandaloneTier2ModelAutoRegistersIntoTier3Accounts(t *testing.T) {
+	r := newTestSettingsRegistry(t, nil)
+
+	// User adds a brand-new standalone DeepSeek model in Tier 2 without adding DeepSeek in Tier 3 first.
+	status, err := r.SavePoolProvider(PoolProvider{
+		ID:          "deepseek-r1",
+		Name:        "DeepSeek R1",
+		Protocol:    "openai",
+		BaseURL:     "https://api.deepseek.com/v1",
+		APIKey:      "sk-ds-auto-promoted",
+		Model:       "deepseek-reasoner",
+		Tier:        "reasoning",
+		InputPrice:  0.28,
+		OutputPrice: 1.1,
+		Enabled:     true,
+	})
+	if err != nil {
+		t.Fatalf("SavePoolProvider standalone deepseek: %v", err)
+	}
+	var dsAcc *AccountView
+	for i := range status.Accounts {
+		if status.Accounts[i].ID == "deepseek" {
+			dsAcc = &status.Accounts[i]
+			break
+		}
+	}
+	if dsAcc == nil || !dsAcc.Available || dsAcc.ModelsCount != 1 {
+		t.Fatalf("expected auto-registered deepseek Tier-3 account with 1 model, got %+v", dsAcc)
+	}
+	if len(status.Providers) != 1 || status.Providers[0].AccountID != "deepseek" {
+		t.Fatalf("expected model linked to deepseek account, got %+v", status.Providers)
+	}
+
+	// User can immediately add a second DeepSeek model referencing account_id="deepseek" without retyping the key.
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:          "deepseek-chat",
+		AccountID:   "deepseek",
+		Modality:    ModalityChat,
+		Name:        "DeepSeek Chat",
+		Model:       "deepseek-chat",
+		Tier:        "balanced",
+		InputPrice:  0.14,
+		OutputPrice: 0.28,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider second model under auto-promoted deepseek: %v", err)
+	}
+	p2, ok := r.Get("deepseek-chat")
+	if !ok || p2.apiKey != "sk-ds-auto-promoted" {
+		t.Fatalf("second model did not inherit auto-promoted key: ok=%v p=%+v", ok, p2)
+	}
+
+	// Removing one model keeps the Tier-3 DeepSeek account intact.
+	if _, err := r.DeletePoolProvider("deepseek-r1"); err != nil {
+		t.Fatalf("DeletePoolProvider deepseek-r1: %v", err)
+	}
+	accs := r.AccountsStatus()
+	found := false
+	for _, a := range accs.Accounts {
+		if a.ID == "deepseek" && a.ModelsCount == 1 && a.Available {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("deepseek Tier-3 account should remain with 1 model after deleting deepseek-r1: %+v", accs.Accounts)
+	}
+}

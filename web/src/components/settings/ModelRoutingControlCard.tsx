@@ -23,8 +23,6 @@ interface ModelRoutingControlCardProps {
   onSaveRouting: (next: RoutingPolicy) => void
   onSliderChange: (pct: number) => void
   onOpenEmbeddingGuard: () => void
-  onOpenLegacyASR?: () => void
-  onOpenLegacyDecision?: () => void
 }
 
 export function ModelRoutingControlCard({
@@ -37,8 +35,6 @@ export function ModelRoutingControlCard({
   onSaveRouting,
   onSliderChange,
   onOpenEmbeddingGuard,
-  onOpenLegacyASR,
-  onOpenLegacyDecision,
 }: ModelRoutingControlCardProps) {
   const [policyOpen, setPolicyOpen] = useState(false)
 
@@ -186,11 +182,6 @@ export function ModelRoutingControlCard({
                 <span className="row" style={{ gap: 4 }}>
                   <Mic size={12} aria-hidden /> 语音识别
                 </span>
-                {onOpenLegacyASR && (
-                  <button type="button" className="link-btn tiny" onClick={onOpenLegacyASR}>
-                    高级
-                  </button>
-                )}
               </span>
               <select
                 className="input mhub-scene-select"
@@ -213,11 +204,6 @@ export function ModelRoutingControlCard({
                 <span className="row" style={{ gap: 4 }}>
                   <Sparkles size={12} aria-hidden /> 证据快筛
                 </span>
-                {onOpenLegacyDecision && (
-                  <button type="button" className="link-btn tiny" onClick={onOpenLegacyDecision}>
-                    高级
-                  </button>
-                )}
               </span>
               <select
                 className="input mhub-scene-select"

@@ -19,18 +19,15 @@ import { useMemoryPolicy } from '../../store/observe'
 import { useShell } from '../../store/shell'
 import { useToast } from '../../store/toast'
 import { ChatGPTConnection } from '../ChatGPTConnection'
-import { OpenAIConnection } from '../OpenAIConnection'
 import { ConfirmModal } from '../Overlay'
 import { Stepper } from '../controls'
-import { Button, Fold, Progress, SaveMark, Tag, type SaveState } from '../ui'
-import { DecisionProviderCard } from './DecisionProviderCard'
+import { Button, Progress, SaveMark, Tag, type SaveState } from '../ui'
 import { EmbeddingGuardSheet } from './EmbeddingGuardSheet'
 import { ModelProviderSheet } from './ModelProviderSheet'
 import { ModelRoutingControlCard } from './ModelRoutingControlCard'
 import { OpenRouterHubCard } from './OpenRouterHubCard'
 import { ProviderAccountCard } from './ProviderAccountCard'
 import { ProviderAccountSheet } from './ProviderAccountSheet'
-import { TranscriptionProviderCard } from './TranscriptionProviderCard'
 import { UnifiedProviderRow } from './UnifiedProviderRow'
 import '../../styles/inputs.css'
 
@@ -148,8 +145,6 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
   const [accountDrawer, setAccountDrawer] = useState<'add' | AccountView | null>(null)
   const [deleteAccountTarget, setDeleteAccountTarget] = useState<AccountView | null>(null)
   const [embedGuardOpen, setEmbedGuardOpen] = useState(false)
-  const [legacyASROpen, setLegacyASROpen] = useState(false)
-  const [legacyDecisionOpen, setLegacyDecisionOpen] = useState(false)
   const [modalityFilter, setModalityFilter] = useState<ModalityFilter>('all')
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})
@@ -362,7 +357,11 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
     [accounts],
   )
   const codexModelsCount = useMemo(
-    () => accounts.filter((a) => a.id === 'codex' || a.id === 'siwc').reduce((sum, a) => sum + a.models_count, 0),
+    () => accounts.find((a) => a.id === 'codex')?.models_count ?? 0,
+    [accounts],
+  )
+  const siwcModelsCount = useMemo(
+    () => accounts.find((a) => a.id === 'siwc')?.models_count ?? 0,
     [accounts],
   )
 
@@ -397,8 +396,12 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
 
   const { primaryAgents, standbyAgents } = useMemo(() => {
     if (usableCount === 0) return { primaryAgents: visibleAgents, standbyAgents: [] }
-    const primary = visibleAgents.filter((a) => a.enabled || Boolean(poolById.get(a.id)?.managed))
-    const standby = visibleAgents.filter((a) => !a.enabled && !poolById.get(a.id)?.managed)
+    const primary = visibleAgents.filter(
+      (a) => Boolean(poolById.get(a.id)?.managed) || (a.enabled && a.available),
+    )
+    const standby = visibleAgents.filter(
+      (a) => !poolById.get(a.id)?.managed && !(a.enabled && a.available),
+    )
     return { primaryAgents: primary, standbyAgents: standby }
   }, [usableCount, visibleAgents, poolById])
 
@@ -444,8 +447,6 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
             onSaveRouting={(next) => void saveRouting(next)}
             onSliderChange={onSliderChange}
             onOpenEmbeddingGuard={() => setEmbedGuardOpen(true)}
-            onOpenLegacyASR={() => setLegacyASROpen(true)}
-            onOpenLegacyDecision={() => setLegacyDecisionOpen(true)}
           />
         </div>
       </section>
@@ -593,7 +594,8 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                 ? (allow) => void saveRouting({ ...pool.routing, allow_codex_credits: allow })
                 : undefined
             }
-            modelsCount={codexModelsCount}
+            codexModelsCount={codexModelsCount}
+            siwcModelsCount={siwcModelsCount}
             onAddModel={
               canEdit
                 ? (accId) => setModelDrawer({ editing: null, initialAccountId: accId, initialModality: 'chat' })
@@ -629,7 +631,7 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                 setModelDrawer({
                   editing: null,
                   initialAccountId: acc.id,
-                  initialModality: acc.kind === 'gemini' ? 'embedding' : 'chat',
+                  initialModality: 'chat',
                 })
               }
               onEdit={() => setAccountDrawer(acc)}
@@ -637,31 +639,6 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
             />
           ))}
         </div>
-
-        <Fold title="旧版专项高级设置（兼容语音 / 快筛 / 经典 OpenAI 接口）">
-          <div className="in-channel-grid mhub-cap-grid">
-            <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
-            <TranscriptionProviderCard
-              refreshSignal={modalitySignal}
-              open={legacyASROpen}
-              onOpenChange={setLegacyASROpen}
-              onChanged={() => {
-                setModalitySignal((n) => n + 1)
-                void loadPool()
-                void refresh()
-              }}
-            />
-            <DecisionProviderCard
-              refreshSignal={modalitySignal}
-              open={legacyDecisionOpen}
-              onOpenChange={setLegacyDecisionOpen}
-              onChanged={() => {
-                setModalitySignal((n) => n + 1)
-                void loadPool()
-              }}
-            />
-          </div>
-        </Fold>
       </section>
 
       {embedGuardOpen && pool && (

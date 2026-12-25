@@ -199,7 +199,7 @@ func TestReviewCommentaryCannotReplaceTheReplyOrBubblesOrRestoreSkippedActions(t
 	} {
 		m := reviewedModel{&fakeModel{text: draft}, asker(&fakeAsk{answer: checked})}
 		got, err := Ask(context.Background(), m, asking("light", true), limits)
-		if err != nil || !got.Checked || got.CheckFailure != nil || got.Answer.Reply != "还缺配置。请确认。" || strings.Join(got.Answer.Bubbles, "|") != "还缺配置。|请确认。" {
+		if err != nil || !got.Checked || got.CheckFailure != nil || got.Answer.Reply != "还缺配置。\n\n请确认。" || strings.Join(got.Answer.Bubbles, "|") != "还缺配置。|请确认。" {
 			t.Fatalf("answer=%+v err=%v", got, err)
 		}
 		if len(got.Answer.Actions) != 1 || !got.Answer.Actions[0].SelfcheckDropped {

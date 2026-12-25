@@ -121,8 +121,10 @@ func ParseOutput(text string) (Output, error) {
 				}
 			}
 			out.Bubbles = cleaned
-			if strings.TrimSpace(out.Reply) == "" && len(cleaned) > 0 {
+			if len(cleaned) >= 2 {
 				out.Reply = strings.Join(cleaned, "\n\n")
+			} else if strings.TrimSpace(out.Reply) == "" && len(cleaned) == 1 {
+				out.Reply = cleaned[0]
 			}
 		}
 		return out, nil

@@ -24,6 +24,15 @@ func TestParseOutputAndConstrainCheckPreserveBubbles(t *testing.T) {
 	if !strings.Contains(out.Reply, "刚帮你查到啦！") || !strings.Contains(out.Reply, "DHL") {
 		t.Fatalf("expected blank reply auto-filled from bubbles, got %q", out.Reply)
 	}
+	// When a model supplies both a divergent reply and >=2 bubbles, canonicalize
+	// Reply to the joined bubbles so stored history matches what channels send.
+	divergent, err := ParseOutput(`{"reply":"旧版合稿措辞","bubbles":["第一条气泡","第二条气泡"],"used":[],"links":[],"show":[],"remember":false,"missingKeyInfo":false,"actions":[],"ask":null}`)
+	if err != nil {
+		t.Fatalf("ParseOutput divergent failed: %v", err)
+	}
+	if divergent.Reply != "第一条气泡\n\n第二条气泡" {
+		t.Fatalf("expected Reply canonicalized to joined bubbles, got %q", divergent.Reply)
+	}
 	// Selfcheck preserving reply keeps bubbles intact.
 	kept := ConstrainCheck(out, Output{Reply: out.Reply, Used: []string{"M1"}})
 	if len(kept.Bubbles) != 4 {

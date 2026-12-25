@@ -26,7 +26,7 @@ Set a database password. Set the owner UUID. Set a random API token with at leas
 
 ```sh
 chmod 600 .env
-docker compose build api
+DOCKER_BUILDKIT=1 docker compose build api
 docker compose up -d --no-build
 ```
 
@@ -50,6 +50,7 @@ npm run type-check
 npm run build
 ```
 
+`make check` checks formatting, vets and tests Go packages without requiring Python, and builds `bin/pcas` and `bin/pcas-ops`.
 Use a disposable integration test database with pgvector.
 Without its environment variable, PostgreSQL integration tests can skip.
 Run Playwright and Chromium with `env -u DISPLAY`.

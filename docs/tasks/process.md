@@ -1,6 +1,6 @@
 # PCAS Development Workflow
 
-Current workflow. Updated 2026-12-16.
+Current workflow. Updated 2026-12-25.
 
 This workflow applies to development, review, and release.
 Product decisions come from the [Whitepaper](../whitepaper.md).
@@ -101,6 +101,9 @@ Release authorized work after merge and passing CI. No additional routine releas
 11. Examine claim counts and related test sources after cleanup.
 12. Record the result and any remaining failure.
 
+On a pinned-release host, run `cmd/pcas-ops` (`prepare`, `deploy`, and `live-check`) to execute steps 1 through 11 with validated backups, timing reports, and rollback.
+See [Deployment](../deployment.md#6-upgrade-and-backup) for flags and defaults.
+
 Show errors. Do not replace product behavior with manually written production content.
 The check-only `smokeId` path has limited capabilities; see [Deployment](../deployment.md#7-live-checks).
 A skipped memory action has no execution result.
@@ -113,6 +116,8 @@ Do not select production cleanup records by creation time.
 Use isolated test databases and your own test services.
 Stop a test process by its PID. Do not use host-wide `pkill` by process name.
 Run Playwright and Chromium with `env -u DISPLAY`.
+Go unit tests, PostgreSQL integration tests, and `cmd/pcas-eval/production-replay` run as Go-native processes and require no Python runtime.
+Python remains only for `scripts/privacy_guard.py`, `scripts/ci_test.py`, legacy `scripts/p25-v2*.py` evaluation scripts, and the optional `local-embeddings` service.
 Keep production credentials and data out of public test artifacts.
 
 ## 8 Documentation and History

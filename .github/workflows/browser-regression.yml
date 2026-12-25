@@ -167,7 +167,7 @@ jobs:
             PCAS_CHATGPT_CALLBACK_PORT=14559 \
             PCAS_REAL_BACKEND_LOG_SUBDIR=g9 \
             python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
-              npx playwright test tests/golden.spec.ts --grep "^G9 " --output=test-results/golden-g9 --reporter=list
+              npx playwright test tests/golden.spec.ts --grep "G9 不丢话" --output=test-results/golden-g9 --reporter=list
           ) &
           pid_g9=$!
 
@@ -176,7 +176,7 @@ jobs:
             PCAS_GOLDEN_PORT=18098 \
             PCAS_CHATGPT_CALLBACK_PORT=14560 \
             PCAS_REAL_BACKEND_LOG_SUBDIR=main \
-            PCAS_GOLDEN_GREP_INVERT="^G9 " \
+            PCAS_GOLDEN_GREP_INVERT="G9 不丢话" \
             PCAS_GOLDEN_OUTPUT_DIR=test-results/golden-main \
             PCAS_GOLDEN_JSON_NAME=test-results/golden-main.json \
             python3 scripts/ci_test.py bash web/tests/support/real-backend.sh

@@ -72,6 +72,7 @@ export interface FlowToolChip {
 export interface FlowRoundCard {
   round: number
   nodeId?: string
+  badge: string
   title: string
   tools: FlowToolChip[]
   usesInternalMemory: boolean
@@ -79,6 +80,7 @@ export interface FlowRoundCard {
   durationMs: number
   outputBytes: number
   state: FlowStepState
+  isR1Tools: boolean
   isSynthesisOnly: boolean
 }
 
@@ -107,6 +109,7 @@ export interface NorthStarViewModel {
   }
   jev: {
     candidates: number
+    reviewed: number
     kept: number
     opened: number
     dropped: number
@@ -125,8 +128,9 @@ export interface NorthStarViewModel {
   }
   r1: {
     model: string
-    deliveredCount: number
+    dynamicDeliveredCount: number
     durationMs: number
+    cacheHitPct: number | null
     continuesToRN: boolean
     roundNodeId?: string
   }
@@ -140,6 +144,7 @@ export interface NorthStarViewModel {
   }
   finalAnswer: {
     ready: boolean
+    totalDurationMs: number
     preview: string
     status: string
   }
@@ -173,6 +178,18 @@ const CATEGORY_LABELS: Record<SecondaryToolCategory, string> = {
   web: '网络 / 外部',
   other: '专项工具',
 }
+
+const STATIC_REVIEW_PATHS = new Set([
+  'stable',
+  'handover',
+  'history',
+  'workspace',
+  'anchor',
+  'plan',
+  'proof',
+  'heavy',
+  'tool',
+])
 
 function classifyTool(tool: string): SecondaryToolCategory {
   const name = tool.toLowerCase()
@@ -216,90 +233,88 @@ function buildMiniGraph(
   bundle: ObserveReplayBundle,
   frame: ReplayFrame,
   seeds: FlowMemoryChip[],
-  hops: FlowMemoryChip[],
+  realHopIds: Set<string>,
   selectedId: string | null,
 ): NorthStarViewModel['graphCore'] {
-  const hopEdges = bundle.edges.filter((e) => e.via === 'hop' && e.basis === 'recorded')
   const nodeById = new Map<string, ReplayNode>()
-  for (const n of bundle.nodes) nodeById.set(n.id, n)
+  const nodeByMemId = new Map<string, ReplayNode>()
+  for (const n of bundle.nodes) {
+    nodeById.set(n.id, n)
+    if (n.memoryId) nodeByMemId.set(n.memoryId, n)
+  }
 
+  const hasContextEvents = (bundle.contextEvents?.length ?? 0) > 0
   const seedIds = new Set<string>()
   const hopIds = new Set<string>()
   const pairs: { id: string; from: string; to: string; visible: boolean; note?: string }[] = []
 
-  const hopNoteByNode = new Map<string, string>()
-  for (const ev of bundle.contextEvents ?? []) {
-    if (ev.source === 'graph_hop' && ev.note && ev.memoryId) {
-      hopNoteByNode.set(ev.memoryId, ev.note)
-    }
-  }
-
-  for (const e of hopEdges) {
-    if (!nodeById.has(e.from) || !nodeById.has(e.to)) continue
-    seedIds.add(e.from)
-    hopIds.add(e.to)
-    const toNode = nodeById.get(e.to)
-    pairs.push({
-      id: e.id,
-      from: e.from,
-      to: e.to,
-      visible: frame.visibleEdges.has(e.id),
-      note: toNode?.memoryId ? hopNoteByNode.get(toNode.memoryId) : undefined,
-    })
-  }
-
-  if (pairs.length === 0) {
-    const byMemId = new Map<string, ReplayNode>()
-    for (const n of bundle.nodes) {
-      if (n.memoryId) byMemId.set(n.memoryId, n)
-    }
+  // Prefer recorded contextEvents graph_hop discoveries so plan_entity directory edges are never miscounted as graph hops.
+  if (hasContextEvents) {
     for (const ev of bundle.contextEvents ?? []) {
-      if (ev.source !== 'graph_hop' || !ev.parentId || !ev.memoryId) continue
-      const fromNode = byMemId.get(ev.parentId)
-      const toNode = byMemId.get(ev.memoryId)
-      if (!fromNode || !toNode || fromNode.id === toNode.id) continue
-      const edgeId = `ctx-hop-${fromNode.id}-${toNode.id}`
-      if (pairs.some((p) => p.id === edgeId)) continue
-      seedIds.add(fromNode.id)
+      if (ev.source !== 'graph_hop' || !ev.memoryId) continue
+      const toNode = nodeByMemId.get(ev.memoryId) ?? nodeById.get(ev.memoryId)
+      if (!toNode || toNode.drawer === 'vault' || toNode.drawer === 'private') continue
+      const fromNode = ev.parentId ? (nodeByMemId.get(ev.parentId) ?? nodeById.get(ev.parentId)) : undefined
       hopIds.add(toNode.id)
+      if (fromNode && fromNode.id !== toNode.id) {
+        seedIds.add(fromNode.id)
+        const edgeId = `ctx-hop-${fromNode.id}-${toNode.id}`
+        if (!pairs.some((p) => p.id === edgeId)) {
+          pairs.push({
+            id: edgeId,
+            from: fromNode.id,
+            to: toNode.id,
+            visible: frame.visibleNodes.has(toNode.id),
+            note: ev.note,
+          })
+        }
+      }
+    }
+  } else {
+    // Legacy/synthetic bundles without contextEvents: use recorded non-plan hop edges.
+    for (const e of bundle.edges) {
+      if (e.via !== 'hop' || e.basis !== 'recorded') continue
+      const fromNode = nodeById.get(e.from)
+      const toNode = nodeById.get(e.to)
+      if (!fromNode || !toNode || toNode.memorySource === 'plan' || toNode.kind === 'entity') continue
+      seedIds.add(e.from)
+      hopIds.add(e.to)
       pairs.push({
-        id: edgeId,
-        from: fromNode.id,
-        to: toNode.id,
-        visible: frame.visibleNodes.has(toNode.id),
-        note: ev.note,
+        id: e.id,
+        from: e.from,
+        to: e.to,
+        visible: frame.visibleEdges.has(e.id),
       })
     }
   }
 
-  const seedList = seedIds.size > 0 ? [...seedIds].slice(0, 5) : seeds.slice(0, 5).map((s) => s.id)
-  const hopList = [...hopIds].filter((id) => !seedIds.has(id)).slice(0, 6)
+  // Keep mini-graph crisp and legible: up to 3 seeds on upper row, up to 3 hops on lower row (zero text overlap).
+  const seedList = (seedIds.size > 0 ? [...seedIds] : seeds.map((s) => s.id)).slice(0, 3)
+  const hopList = [...hopIds].filter((id) => !seedList.includes(id)).slice(0, 3)
 
   const coords = new Map<string, MiniGraphNode>()
-  const W = 340
-  const ordered = [
-    ...seedList.map((id) => ({ id, role: 'seed' as const })),
-    ...hopList.map((id) => ({ id, role: 'hop' as const })),
-  ]
-  const total = ordered.length
-  const padX = 44
-  const stepX = total <= 1 ? 0 : (W - padX * 2) / (total - 1)
-  ordered.forEach((item, idx) => {
-    const node = nodeById.get(item.id)
-    if (!node) return
-    const x = total <= 1 ? W / 2 : padX + idx * stepX
-    const y = item.role === 'seed' ? (idx % 2 === 0 ? 30 : 42) : idx % 2 === 0 ? 64 : 52
-    coords.set(item.id, {
-      id: item.id,
-      label: canvasLabel(node),
-      x,
-      y,
-      role: item.role,
-      visible: frame.visibleNodes.has(item.id),
-      delivered: Boolean(delivered(bundle, frame, node)),
-      selected: selectedId === item.id,
+  const placeRow = (ids: string[], y: number, role: 'seed' | 'hop') => {
+    const n = ids.length
+    if (n === 0) return
+    const padX = n === 1 ? 170 : n === 2 ? 104 : 62
+    const stepX = n <= 1 ? 0 : (340 - padX * 2) / (n - 1)
+    ids.forEach((id, idx) => {
+      const node = nodeById.get(id)
+      if (!node) return
+      coords.set(id, {
+        id,
+        label: canvasLabel(node),
+        x: padX + idx * stepX,
+        y,
+        role,
+        visible: frame.visibleNodes.has(id),
+        delivered: Boolean(delivered(bundle, frame, node)),
+        selected: selectedId === id,
+      })
     })
-  })
+  }
+  placeRow(seedList, hopList.length > 0 ? 28 : 48, 'seed')
+  placeRow(hopList, 68, 'hop')
 
   const miniEdges: MiniGraphEdge[] = []
   for (const p of pairs) {
@@ -309,10 +324,11 @@ function buildMiniGraph(
     miniEdges.push({ id: p.id, x1: a.x, y1: a.y, x2: b.x, y2: b.y, visible: p.visible, note: p.note })
   }
 
+  const hopCount = hasContextEvents ? realHopIds.size : Math.max(pairs.length, realHopIds.size)
   return {
     nodes: [...coords.values()],
     edges: miniEdges,
-    hopCount: Math.max(pairs.length, hops.length),
+    hopCount,
     visibleHopCount: pairs.filter((p) => p.visible).length,
   }
 }
@@ -326,25 +342,77 @@ export function deriveNorthStarView(
   playing = false,
 ): NorthStarViewModel {
   const stageState = deriveStageStates(frame)
+  const nodeById = new Map<string, ReplayNode>()
+  const nodeByMemId = new Map<string, ReplayNode>()
+  for (const n of bundle.nodes) {
+    nodeById.set(n.id, n)
+    if (n.memoryId) nodeByMemId.set(n.memoryId, n)
+  }
+
   const allMemories = bundle.nodes.filter(isMemory)
   const r1Memories = allMemories.filter((n) => n.memorySource !== 'tool' && n.lane !== 'self')
+  const hasContextEvents = (bundle.contextEvents?.length ?? 0) > 0
+  const hasReviewPaths = r1Memories.some((n) => Boolean(n.reviewPath))
 
   const vectorIds = new Set<string>()
-  const hopIds = new Set<string>()
+  const realHopIds = new Set<string>()
+  const dynamicContextIds = new Set<string>()
+
   for (const e of bundle.edges) {
     if (e.via === 'vector') vectorIds.add(e.to)
-    if (e.via === 'hop' && e.basis === 'recorded') hopIds.add(e.to)
+    if (!hasContextEvents && e.via === 'hop' && e.basis === 'recorded') {
+      const target = nodeById.get(e.to)
+      if (target && target.memorySource !== 'plan' && target.kind !== 'entity') {
+        realHopIds.add(e.to)
+      }
+    }
   }
   for (const ev of bundle.contextEvents ?? []) {
-    if (ev.source === 'vector_seed' && ev.memoryId) vectorIds.add(ev.memoryId)
-    if (ev.source === 'graph_hop' && ev.memoryId) hopIds.add(ev.memoryId)
+    if (!ev.memoryId) continue
+    const matched = nodeByMemId.get(ev.memoryId) ?? nodeById.get(ev.memoryId)
+    const id = matched?.id ?? ev.memoryId
+    if (ev.source === 'vector_seed') {
+      vectorIds.add(id)
+      dynamicContextIds.add(id)
+    } else if (ev.source === 'graph_hop') {
+      realHopIds.add(id)
+      dynamicContextIds.add(id)
+    } else if (ev.source === 'retrieval' || ev.source === 'jev_open') {
+      dynamicContextIds.add(id)
+    }
+  }
+
+  // Map JEV decisions cleanly across both nodeId and refNodeId (live bundles use alias nodeIds like S6/M1).
+  const jevByRefId = new Map<string, { decisionNodeId: string; verdict: JevVerdict }>()
+  for (const d of bundle.jevDecisions) {
+    const verdict = frame.jev.get(d.nodeId) ?? prepared.jev.get(d.nodeId) ?? d.verdict
+    jevByRefId.set(d.nodeId, { decisionNodeId: d.nodeId, verdict })
+    if (d.refNodeId) {
+      jevByRefId.set(d.refNodeId, { decisionNodeId: d.nodeId, verdict })
+    }
   }
 
   const directoryEntities = r1Memories.filter((n) => n.memorySource === 'plan' || n.kind === 'entity').length
-  const retrievalPool = r1Memories.filter((n) => n.memorySource !== 'plan' && n.kind !== 'entity')
+
+  // Left-side Hybrid Retrieval pool: strictly dynamic recall hits, NEVER static BP2/L1/L2a/L3 context references!
+  const retrievalPool = r1Memories.filter((n) => {
+    if (n.memorySource === 'plan' || n.kind === 'entity') return false
+    if (n.drawer === 'vault' || n.drawer === 'private') return false
+    if (hasContextEvents || hasReviewPaths) {
+      if (vectorIds.has(n.id) || realHopIds.has(n.id) || jevByRefId.has(n.id)) return true
+      if (n.reviewPath && STATIC_REVIEW_PATHS.has(n.reviewPath)) return false
+      if (n.memorySource === 'candidate') return true
+      if (n.reviewPath && ['candidate', 'budget', 'direct', 'fallback', 'skipped'].includes(n.reviewPath)) return true
+      if (dynamicContextIds.has(n.id)) return true
+      return false
+    }
+    return true
+  })
+
   const chips: FlowMemoryChip[] = retrievalPool.map((n, idx) => {
     const isVector = vectorIds.has(n.id) || (!!n.memoryId && vectorIds.has(n.memoryId))
-    const isHop = hopIds.has(n.id) || (!!n.memoryId && hopIds.has(n.memoryId))
+    const isHop = realHopIds.has(n.id) || (!!n.memoryId && realHopIds.has(n.memoryId))
+    const jInfo = jevByRefId.get(n.id)
     return {
       id: n.id,
       index: idx + 1,
@@ -354,7 +422,7 @@ export function deriveNorthStarView(
       isHop,
       visible: frame.visibleNodes.has(n.id),
       delivered: Boolean(delivered(bundle, frame, n)),
-      verdict: prepared.jev.get(n.id),
+      verdict: jInfo?.verdict,
       drawer: n.drawer,
       selected: selectedId === n.id,
     }
@@ -370,13 +438,40 @@ export function deriveNorthStarView(
   })
 
   const seedChips = orderedChips.filter((c) => !c.isHop)
-  const hopChips = orderedChips.filter((c) => c.isHop)
-  const graphCore = buildMiniGraph(bundle, frame, seedChips, hopChips, selectedId)
+  const graphCore = buildMiniGraph(bundle, frame, seedChips, realHopIds, selectedId)
 
-  const jevChips = orderedChips.filter((c) => c.verdict !== undefined && c.drawer !== 'vault' && c.drawer !== 'private')
-  const kept = jevChips.filter((c) => c.verdict === 'keep').length
-  const opened = jevChips.filter((c) => c.verdict === 'open').length
-  const dropped = jevChips.filter((c) => c.verdict === 'dropped').length
+  // JEV decisions directly from bundle.jevDecisions so counts ALWAYS match real reviewed candidates!
+  const visibleJevItems: FlowMemoryChip[] = []
+  let kept = 0
+  let opened = 0
+  let dropped = 0
+  let jevIdx = 0
+  for (const d of bundle.jevDecisions) {
+    const target = nodeById.get(d.refNodeId ?? d.nodeId) ?? nodeById.get(d.nodeId)
+    if (target && (target.drawer === 'vault' || target.drawer === 'private')) continue
+    const revealed = stageState.sieve === 'done' || frame.jev.has(d.nodeId)
+    const verdict = frame.jev.get(d.nodeId) ?? d.verdict
+    if (revealed) {
+      if (verdict === 'keep') kept++
+      else if (verdict === 'open') opened++
+      else if (verdict === 'dropped') dropped++
+    }
+    jevIdx++
+    const clickId = target?.id ?? d.nodeId
+    visibleJevItems.push({
+      id: clickId,
+      index: jevIdx,
+      label: target ? canvasLabel(target) : d.nodeId,
+      alias: target?.alias ?? (d.nodeId.length <= 5 ? d.nodeId : undefined),
+      isVector: target ? vectorIds.has(target.id) : false,
+      isHop: target ? realHopIds.has(target.id) : false,
+      visible: revealed,
+      delivered: target ? Boolean(delivered(bundle, frame, target)) : verdict === 'keep' || verdict === 'open',
+      verdict: revealed ? verdict : undefined,
+      drawer: target?.drawer,
+      selected: selectedId === clickId,
+    })
+  }
 
   let promptBytes = 0
   let directoryBytes = 0
@@ -403,10 +498,11 @@ export function deriveNorthStarView(
           ? 'tail'
           : 'none'
 
-  // Build dynamic per-round cards
+  // Dynamic per-round cards: R1's own tools are clearly labeled as R1's dispatched tools (no duplicate "第 1 轮" inference!),
+  // and R2..RN clearly show per-round model inference + tools dispatched in that round.
   const roundNodes = bundle.nodes.filter((n) => n.kind === 'round')
   const toolNodes = bundle.nodes.filter((n) => n.kind === 'tool' || n.attrs?.fromTool === 1)
-  const selectedNode = selectedId ? (bundle.nodes.find((n) => n.id === selectedId) ?? null) : null
+  const selectedNode = selectedId ? (nodeById.get(selectedId) ?? null) : null
   const activeRoundRaw = activeRoundAt(bundle, frame.cursorMs, selectedNode)
 
   const dynamicRounds: FlowRoundCard[] = []
@@ -454,8 +550,8 @@ export function deriveNorthStarView(
       const roundOutBytes = chipsInRound.reduce((s, c) => s + c.outputBytes, 0)
       totalOutputBytes += roundOutBytes
       const hasTools = chipsInRound.length > 0
+      const isR1Tools = r.round === 1 && hasTools
       const isFinalSynthesis = !hasTools && r.round > 1
-      // Show every round that executed tools OR any round > 1 (multi-round synthesis)
       if (hasTools || isFinalSynthesis) {
         const rCache =
           r.inputTokens > 0 ? Math.round((r.cachedInputTokens / r.inputTokens) * 100) : null
@@ -463,15 +559,21 @@ export function deriveNorthStarView(
         dynamicRounds.push({
           round: r.round,
           nodeId: matchedRoundNode?.id,
-          title: isFinalSynthesis ? `第 ${r.round} 轮 · 综合收束` : `第 ${r.round} 轮查证`,
+          badge: isR1Tools ? 'R1 工具' : `R${r.round}`,
+          title: isR1Tools
+            ? '首轮派出的查证工具'
+            : isFinalSynthesis
+              ? `第 ${r.round} 轮推理 · 最终收束`
+              : `第 ${r.round} 轮推理`,
           tools: chipsInRound,
           usesInternalMemory: chipsInRound.some(
             (c) => c.category === 'vector' || c.category === 'structured' || c.category === 'source',
           ),
-          cacheHitPct: rCache,
-          durationMs: r.durationMs,
+          cacheHitPct: isR1Tools ? null : rCache,
+          durationMs: isR1Tools ? 0 : r.durationMs,
           outputBytes: roundOutBytes,
           state: roundStateFor(r.round, chipsInRound.some((c) => c.visible)),
+          isR1Tools,
           isSynthesisOnly: isFinalSynthesis,
         })
       }
@@ -506,17 +608,20 @@ export function deriveNorthStarView(
     }
     for (const rNum of [...grouped.keys()].sort((a, b) => a - b)) {
       const list = grouped.get(rNum) ?? []
+      const isR1Tools = rNum === 1
       dynamicRounds.push({
         round: rNum,
-        title: `第 ${rNum} 轮查证`,
+        badge: isR1Tools ? 'R1 工具' : `R${rNum}`,
+        title: isR1Tools ? '首轮派出的查证工具' : `第 ${rNum} 轮推理`,
         tools: list,
         usesInternalMemory: list.some(
           (c) => c.category === 'vector' || c.category === 'structured' || c.category === 'source',
         ),
         cacheHitPct: null,
-        durationMs: list.reduce((s, c) => s + c.durationMs, 0),
+        durationMs: 0,
         outputBytes: list.reduce((s, c) => s + c.outputBytes, 0),
         state: roundStateFor(rNum, list.some((c) => c.visible)),
+        isR1Tools,
         isSynthesisOnly: false,
       })
     }
@@ -525,7 +630,13 @@ export function deriveNorthStarView(
   const roundCount = bundle.rounds?.length ? bundle.rounds.length : Math.max(dynamicRounds.length, 1)
   const hasRN = dynamicRounds.length > 0
   const activeRound = activeRoundRaw ?? (hasRN && stageState.rounds !== 'idle' ? roundCount : 1)
-  const deliveredCount = allMemories.filter((n) => delivered(bundle, frame, n)).length
+
+  // Dynamic memories delivered from the left retrieval/JEV funnel ONLY (never counting static BP2 L1/L2a rules!).
+  const dynamicDeliveredCount =
+    bundle.jevDecisions.length > 0
+      ? kept + opened
+      : orderedChips.filter((c) => c.delivered).length
+
   const totalBlocked = bundle.privacyBlocks.reduce(
     (sum, b) => sum + Math.max(1, Number(b.label.match(/\d+/)?.[0] ?? 1)),
     0,
@@ -546,9 +657,12 @@ export function deriveNorthStarView(
           ? '状态未知'
           : rawStatus
 
-  const queryNode = bundle.nodes.find((n) => n.kind === 'query')
+  const queryNode = bundle.nodes.find((n) => n.kind === 'query' || n.kind === 'origin')
   const guardNode = bundle.nodes.find((n) => n.kind === 'guard')
   const promptNode = bundle.nodes.find((n) => n.kind === 'prompt')
+
+  // R1's own duration (from rounds[0] when multi-round, falling back to summary.durationMs for single-round calls).
+  const r1OwnDurationMs = r1Round && r1Round.durationMs > 0 ? r1Round.durationMs : bundle.summary.durationMs
 
   return {
     question: bundle.query.text || bundle.summary.title,
@@ -569,11 +683,12 @@ export function deriveNorthStarView(
       totalBlocked,
     },
     jev: {
-      candidates: Math.max(jevChips.length, bundle.jevDecisions.length),
+      candidates: visibleJevItems.length,
+      reviewed: kept + opened + dropped,
       kept,
       opened,
       dropped,
-      items: jevChips,
+      items: visibleJevItems,
     },
     prefix: {
       directoryBytes,
@@ -588,8 +703,9 @@ export function deriveNorthStarView(
     },
     r1: {
       model: bundle.summary.model || '主脑',
-      deliveredCount,
-      durationMs: bundle.summary.durationMs,
+      dynamicDeliveredCount,
+      durationMs: r1OwnDurationMs,
+      cacheHitPct,
       continuesToRN: hasRN,
       roundNodeId: roundNodes[0]?.id,
     },
@@ -603,7 +719,8 @@ export function deriveNorthStarView(
     },
     finalAnswer: {
       ready: finalReady,
-      preview: cleanAnswer.length > 96 ? cleanAnswer.slice(0, 96) + '…' : cleanAnswer,
+      totalDurationMs: bundle.summary.durationMs,
+      preview: cleanAnswer.length > 110 ? cleanAnswer.slice(0, 110) + '…' : cleanAnswer,
       status: statusLabel,
     },
   }

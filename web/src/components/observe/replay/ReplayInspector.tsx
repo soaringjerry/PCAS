@@ -3,7 +3,7 @@ import { masked } from './contextEvents'
 import { reviewPath, paths } from './review'
 import { useEffect, useRef } from 'react'
 import { Link } from 'react-router'
-import { roundTokens } from '../assemblyRounds'
+import { roundTokens, type AssemblyRound } from '../assemblyRounds'
 import { formatCost, formatDurationMs } from '../../../domain/observe'
 import type { ReplayFrame } from './replayFrame'
 import { retrievals, routeLabel } from './retrieval'
@@ -142,6 +142,7 @@ export function ReplayInspector({
   bundle,
   node,
   frame,
+  assemblyRounds,
   onSelect: navigate,
   onBack,
   scrollTop,
@@ -153,6 +154,7 @@ export function ReplayInspector({
   bundle: ObserveReplayBundle
   node: ReplayNode
   frame: ReplayFrame
+  assemblyRounds?: AssemblyRound[]
   onSelect: (id: string, scrollTop: number) => void
   onBack?: () => void
   scrollTop?: number
@@ -249,7 +251,13 @@ export function ReplayInspector({
         </>
       ) : usable(node) && ['round', 'tool'].includes(node.kind) ? (
         <>
-          <RoundEvidence node={node} bundle={bundle} frame={frame} onSelect={onSelect} />
+          <RoundEvidence
+            node={node}
+            bundle={bundle}
+            frame={frame}
+            assemblyRounds={assemblyRounds}
+            onSelect={onSelect}
+          />
           <RoundTelemetry node={node} bundle={bundle} onOpenRoundInAssembly={onOpenRoundInAssembly} />
         </>
       ) : (

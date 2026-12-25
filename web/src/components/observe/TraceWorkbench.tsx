@@ -208,8 +208,10 @@ export function TraceWorkbench(props: TraceWorkbenchProps) {
                 <ReplayPane
                   usageId={tree.activeUsageId}
                   conversation={tree.trace.data?.call?.id === tree.activeUsageId &&
-                    tree.trace.data?.call?.purpose === 'secretary.answer' &&
+                    (tree.trace.data?.call?.purpose === 'secretary' || tree.trace.data?.call?.purpose === 'secretary.answer') &&
                     tree.trace.data?.call.turnId === tree.trace.data?.turn?.id ? tree.trace.data?.turn : undefined}
+                  promptSections={promptSections}
+                  assemblyRounds={prompt.assemblyRounds}
                   onOpenRoundInAssembly={(round) => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusRound: round, query: '' })}
                   onOpenCacheXRay={() => patchUI({ tab: 'prompt', mobilePane: 'prompt', focusCache: true })}
                 />

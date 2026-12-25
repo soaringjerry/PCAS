@@ -18,6 +18,7 @@ import (
 type liveCheckConfig struct {
 	opsConfig
 	ExpectedRevision string
+	Provider         string
 	DeputyPoll       time.Duration
 	DeputyTimeout    time.Duration
 }
@@ -31,6 +32,7 @@ func runLiveCheckCLI(ctx context.Context, args []string) error {
 	cfg.HTTPClient = &http.Client{Timeout: 180 * time.Second}
 	fs := flag.NewFlagSet("live-check", flag.ContinueOnError)
 	addCommonFlags(fs, &cfg.opsConfig)
+	fs.StringVar(&cfg.Provider, "provider", "", "Optional expected secretary provider ID (defaults to the active default secretary route)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -54,15 +56,25 @@ func newUUIDv4() (string, error) {
 }
 
 type liveCallRecord struct {
-	Function   string `json:"function"`
-	Stage      string `json:"stage"`
-	Provider   string `json:"provider"`
-	Outcome    string `json:"outcome"`
-	Accounting string `json:"accounting"`
-	Error      string `json:"error"`
-	Recovery   string `json:"recovery"`
-	Fallback   bool   `json:"fallback"`
-	Schema     string `json:"schema"`
+	Function            string   `json:"function"`
+	Stage               string   `json:"stage"`
+	Provider            string   `json:"provider"`
+	Outcome             string   `json:"outcome"`
+	Accounting          string   `json:"accounting"`
+	Error               string   `json:"error"`
+	Recovery            string   `json:"recovery"`
+	Fallback            bool     `json:"fallback"`
+	UnsupportedFallback []string `json:"unsupportedFallback,omitempty"`
+	Schema              string   `json:"schema"`
+}
+
+const callFallbackSQL = `'fallback',CASE jsonb_typeof(actual_mode->'unsupportedFallback') WHEN 'array' THEN jsonb_array_length(actual_mode->'unsupportedFallback')>0 WHEN 'boolean' THEN (actual_mode->>'unsupportedFallback')::boolean ELSE false END,'unsupportedFallback',CASE jsonb_typeof(actual_mode->'unsupportedFallback') WHEN 'array' THEN actual_mode->'unsupportedFallback' ELSE '[]'::jsonb END`
+
+type liveModelProvider struct {
+	ID        string `json:"id"`
+	Protocol  string `json:"protocol"`
+	Available bool   `json:"available"`
+	Embedding bool   `json:"embedding"`
 }
 
 type liveReceipt struct {
@@ -74,6 +86,8 @@ type liveReceipt struct {
 type liveRunRow struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
+	Agent  string `json:"agent,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
@@ -162,24 +176,57 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 	var failures []string
 
 	var modelsResp struct {
-		Providers []struct {
-			ID        string `json:"id"`
-			Protocol  string `json:"protocol"`
-			Available bool   `json:"available"`
-		} `json:"providers"`
+		Providers []liveModelProvider `json:"providers"`
 	}
 	if err := apiCall(http.MethodGet, "/v1/models", nil, &modelsResp); err != nil {
 		return err
 	}
-	codexReady := false
+	providersByID := make(map[string]liveModelProvider, len(modelsResp.Providers))
 	for _, p := range modelsResp.Providers {
-		if p.ID == "chatgpt" && p.Protocol == "codex" && p.Available {
-			codexReady = true
-			break
+		providersByID[p.ID] = p
+	}
+	expectedProvider := strings.TrimSpace(cfg.Provider)
+	if expectedProvider == "" {
+		var preview struct {
+			ProviderID string `json:"provider_id"`
+		}
+		if err := apiCall(http.MethodPost, "/v1/models/routing/preview", map[string]any{"role": "secretary"}, &preview); err == nil && strings.TrimSpace(preview.ProviderID) != "" {
+			expectedProvider = strings.TrimSpace(preview.ProviderID)
 		}
 	}
-	if !codexReady {
-		failures = append(failures, "the default Codex channel is not available")
+	expectedProtocol := ""
+	if expectedProvider != "" {
+		if p, ok := providersByID[expectedProvider]; ok {
+			expectedProtocol = p.Protocol
+			if !p.Available {
+				failures = append(failures, fmt.Sprintf("the default secretary channel %q is not available", expectedProvider))
+			}
+		} else {
+			failures = append(failures, fmt.Sprintf("the default secretary channel %q is not registered", expectedProvider))
+		}
+	} else if codex, ok := providersByID["chatgpt"]; ok {
+		expectedProvider = codex.ID
+		expectedProtocol = codex.Protocol
+		if !codex.Available {
+			failures = append(failures, "the default Codex channel is not available")
+		}
+	} else {
+		for _, p := range modelsResp.Providers {
+			if !p.Embedding && p.Available {
+				expectedProvider = p.ID
+				expectedProtocol = p.Protocol
+				break
+			}
+		}
+		if expectedProvider == "" {
+			failures = append(failures, "no available default secretary channel")
+		}
+	}
+	if expectedProvider != "" {
+		report["expectedProvider"] = expectedProvider
+	}
+	if expectedProtocol != "" {
+		report["expectedProtocol"] = expectedProtocol
 	}
 
 	prompts := []struct {
@@ -189,7 +236,7 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 		{"answer", "这是一次部署检查。请只回复“运行正常”，不要修改任何记录。"},
 		{"arrangement", "部署检查：帮我建一个待办，标题叫“部署检查待办甲”，截止明天下午三点。"},
 		{"change", "部署检查：把“部署检查待办甲”改到后天下午三点。"},
-		{"delegation", "部署检查：把“部署检查待办甲”交给副手，拆成三个步骤。"},
+		{"delegation", "部署检查：把“部署检查待办甲”交给副手，请副手拆成三个步骤，不要直接修改这条待办。"},
 	}
 
 	var conversationID string
@@ -246,7 +293,7 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 				conversationID = resp.ConversationID
 			}
 			callsQuery := fmt.Sprintf(
-				"SELECT coalesce(json_agg(json_build_object('function',function_name,'stage',stage,'provider',provider_id,'outcome',outcome,'accounting',accounting_state,'error',coalesce(error_code,''),'recovery',coalesce(recovery_state,''),'fallback',coalesce((actual_mode->>'unsupportedFallback')::boolean,false),'schema',coalesce(schema_name,'')) ORDER BY created_at),'[]') FROM model_calls WHERE owner_id='%s' AND (execution_id='%s' OR root_execution_id='%s' OR causation_id='%s')",
+				"SELECT coalesce(json_agg(json_build_object('function',function_name,'stage',stage,'provider',provider_id,'outcome',outcome,'accounting',accounting_state,'error',coalesce(error_code,''),'recovery',coalesce(recovery_state,''),"+callFallbackSQL+",'schema',coalesce(schema_name,'')) ORDER BY created_at),'[]') FROM model_calls WHERE owner_id='%s' AND (execution_id='%s' OR root_execution_id='%s' OR causation_id='%s')",
 				owner, reqID, reqID, reqID,
 			)
 			var calls []liveCallRecord
@@ -283,8 +330,8 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 					failures = append(failures, fmt.Sprintf("%s: %s/%s call %s (%s)", tc.label, c.Function, c.Stage, c.Outcome, errCode))
 				}
 			}
-			if len(answers) != 1 || answers[0].Provider != "chatgpt" || answers[0].Outcome != "returned" || answers[0].Accounting != "settled" || answers[0].Fallback {
-				failures = append(failures, tc.label+": the answer call is not one settled Codex call without fallback")
+			if !answerCallValid(answers, expectedProvider, expectedProtocol) {
+				failures = append(failures, tc.label+": "+answerCallFailureReason(expectedProvider, expectedProtocol))
 			}
 			for _, r := range receipts {
 				if r.Status == "failed" {
@@ -312,7 +359,7 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 					failures = append(failures, "delegation: no run was requested")
 				} else {
 					runsQuery := fmt.Sprintf(
-						"SELECT coalesce(json_agg(json_build_object('id',r.id::text,'status',r.status)),'[]') FROM agent_runs r JOIN desk_smoke_changes c ON (c.owner_id,c.record_id)=(r.owner_id,r.id) WHERE c.owner_id='%s' AND c.smoke_id='%s' AND c.table_name='agent_runs'",
+						"SELECT coalesce(json_agg(json_build_object('id',r.id::text,'status',r.status,'agent',r.agent_id,'error',coalesce(r.document->>'error',''))),'[]') FROM agent_runs r JOIN desk_smoke_changes c ON (c.owner_id,c.record_id)=(r.owner_id,r.id) WHERE c.owner_id='%s' AND c.smoke_id='%s' AND c.table_name='agent_runs'",
 						owner, smokeID,
 					)
 					poll := cfg.DeputyPoll
@@ -346,10 +393,11 @@ func runLiveCheck(ctx context.Context, cfg liveCheckConfig) error {
 					entry["runs"] = statuses
 					entry["runSeconds"] = roundTenth(time.Since(started).Seconds())
 					if len(runs) != 1 || runs[0].Status != "done" {
+						entry["runDetails"] = runs
 						failures = append(failures, "delegation: the run did not finish as done")
 					} else {
 						depQuery := fmt.Sprintf(
-							"SELECT coalesce(json_agg(json_build_object('function',function_name,'stage',stage,'provider',provider_id,'outcome',outcome,'accounting',accounting_state,'error',coalesce(error_code,''),'recovery',coalesce(recovery_state,'')) ORDER BY created_at),'[]') FROM model_calls WHERE owner_id='%s' AND root_execution_id='%s'",
+							"SELECT coalesce(json_agg(json_build_object('function',function_name,'stage',stage,'provider',provider_id,'outcome',outcome,'accounting',accounting_state,'error',coalesce(error_code,''),'recovery',coalesce(recovery_state,''),"+callFallbackSQL+") ORDER BY created_at),'[]') FROM model_calls WHERE owner_id='%s' AND root_execution_id='%s'",
 							owner, runs[0].ID,
 						)
 						var deputy []liveCallRecord
@@ -422,6 +470,36 @@ func hasReceipt(receipts []liveReceipt, pred func(liveReceipt) bool) bool {
 		}
 	}
 	return false
+}
+
+func answerCallValid(answers []liveCallRecord, expectedProvider, expectedProtocol string) bool {
+	if len(answers) != 1 {
+		return false
+	}
+	a := answers[0]
+	if a.Outcome != "returned" || a.Accounting != "settled" {
+		return false
+	}
+	if expectedProvider != "" && a.Provider != expectedProvider {
+		return false
+	}
+	// Codex supports structured output_schema and search natively; any fallback
+	// there is a regression. Non-Codex API channels may legitimately fall back
+	// on optional capabilities (such as output_schema) while still settling cleanly.
+	if expectedProtocol == "codex" && a.Fallback {
+		return false
+	}
+	return true
+}
+
+func answerCallFailureReason(expectedProvider, expectedProtocol string) string {
+	if expectedProtocol == "codex" {
+		return "the answer call is not one settled Codex call without fallback"
+	}
+	if expectedProvider != "" {
+		return fmt.Sprintf("the answer call is not one settled %s call", expectedProvider)
+	}
+	return "the answer call is not one settled call"
 }
 
 func roundTenth(v float64) float64 {

@@ -225,6 +225,7 @@ make build-ops
 | `--backups` | `PCAS_BACKUP_DIR` | `../pcas-backups` | Validated pre-upgrade backups. |
 | `--env-file` | `PCAS_ENV_FILE` | `<repo>/.env` | Live deployment environment file. |
 | `--base-url` | `PCAS_LIVE_BASE_URL` | `http://127.0.0.1:12352` | Live API address for readiness and smoke checks. |
+| `--provider` (`live-check`) | — | Auto-detected | Optional expected secretary provider ID to assert; defaults to the active default secretary route from `/v1/models/routing/preview`. |
 | `--skip-remote-check` (`prepare`) | — | `false` | Skip checking that `origin` `refs/heads/main` matches `<sha>`. |
 | `--dump-compress` (`deploy`) | `PCAS_DUMP_COMPRESS` | `zstd:1` | Compression specification passed to `pg_dump -Fc --compress`. |
 | `--include-codex-logs` (`deploy`) | — | `false` | Include transient Codex logs and caches in the file-volume archive. |
@@ -239,9 +240,9 @@ By default, the file-volume archive skips transient Codex paths (`codex/logs_*.s
 After starting the new release, `deploy` polls `/readyz` every 250 ms.
 If any step after container stop fails, `deploy` starts the previous pinned release again.
 Both `prepare` and `deploy` print a JSON report with per-step `timingMs` values.
-`live-check` runs one smoke group on the real default channel and cleans that group only.
+`live-check` resolves the active default secretary channel from `/v1/models/routing/preview` (or `--provider` when set), runs one smoke group on that channel, and cleans that group only.
 Its last turn delegates the check task to the deputy, polls every 1 s, and reads the call record before cleanup.
-It fails if a call is unfinished, a receipt failed, or a record count differs after cleanup.
+It fails if a call is unfinished, a receipt failed, a Codex call falls back on unsupported capabilities, or a record count differs after cleanup.
 
 For token rotation, change `PCAS_API_TOKEN` and recreate the API service.
 Monitor host disk usage across releases: each `pcas-ops deploy` saves a validated backup under `../pcas-backups/` and a pinned Docker release image.

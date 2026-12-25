@@ -369,6 +369,103 @@ func TestLiveCheckRunsFourTurnsPollsDeputyAndCleansSmokeGroup(t *testing.T) {
 	}
 }
 
+func TestLiveCheckSupportsConfiguredNonCodexChannelAndArrayFallback(t *testing.T) {
+	sha := "4444444444444444444444444444444444444444"
+	ownerID := "11111111-1111-4111-8111-111111111111"
+	runID := "22222222-2222-4222-8222-222222222222"
+	customID := "openai-compat-default"
+
+	turnNum := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-token" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/models":
+			_, _ = w.Write([]byte(`{"providers":[{"id":"chatgpt","protocol":"codex","available":true},{"id":"` + customID + `","protocol":"openai","available":true}]}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/models/routing/preview":
+			_, _ = w.Write([]byte(`{"role":"secretary","provider_id":"` + customID + `"}`))
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/desk/turn":
+			turnNum++
+			switch turnNum {
+			case 1:
+				_, _ = w.Write([]byte(`{"conversationId":"conv-2","turn":{"reply":"运行正常","receipts":[]}}`))
+			case 2:
+				_, _ = w.Write([]byte(`{"conversationId":"conv-2","turn":{"reply":"已建","receipts":[{"op":"create_task","status":"done","text":"ok"}]}}`))
+			case 3:
+				_, _ = w.Write([]byte(`{"conversationId":"conv-2","turn":{"reply":"已改","receipts":[{"op":"update_task","status":"done","text":"ok"}]}}`))
+			case 4:
+				_, _ = w.Write([]byte(`{"conversationId":"conv-2","turn":{"reply":"已派","receipts":[{"op":"delegate","status":"done","text":"ok"}]}}`))
+			}
+		case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/v1/desk/smoke/"):
+			_, _ = w.Write([]byte(`{"cleaned":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	var sawSafeTypeof bool
+	runner := &stubRunner{
+		onOut: func(_ string, _ []string, _ string, args ...string) ([]byte, error) {
+			joined := strings.Join(args, " ")
+			if strings.Contains(joined, "inspect pcas-api-1") {
+				return json.Marshal([]containerInspect{
+					makeInspect("cid-api", "pcas-memory:release-"+sha, ownerID, "synthetic-token", "/vol", "/models.json"),
+				})
+			}
+			if strings.Contains(joined, "FROM claims") {
+				return []byte(`{"claims":10,"sources":5,"workItems":2}`), nil
+			}
+			if strings.Contains(joined, "FROM agent_runs") {
+				return []byte(`[{"id":"` + runID + `","status":"done"}]`), nil
+			}
+			if strings.Contains(joined, "FROM model_calls") {
+				if strings.Contains(joined, "jsonb_typeof(actual_mode->'unsupportedFallback')") {
+					sawSafeTypeof = true
+				}
+				if strings.Contains(joined, "root_execution_id='"+runID+"'") {
+					return []byte(`[{"function":"deputy","stage":"answer","provider":"chatgpt-direct","outcome":"returned","accounting":"settled","error":"","recovery":"","fallback":false,"unsupportedFallback":[]}]`), nil
+				}
+				return []byte(`[{"function":"secretary","stage":"answer","provider":"` + customID + `","outcome":"returned","accounting":"settled","error":"","recovery":"","fallback":true,"unsupportedFallback":["output_schema"],"schema":"secretary-output"}]`), nil
+			}
+			return nil, errors.New("unexpected output: " + joined)
+		},
+	}
+
+	var out bytes.Buffer
+	cfg := liveCheckConfig{
+		opsConfig: opsConfig{
+			DockerHost: defaultDockerHost,
+			BaseURL:    srv.URL,
+			Runner:     runner,
+			HTTPClient: srv.Client(),
+			Stdout:     &out,
+		},
+		ExpectedRevision: sha,
+		DeputyPoll:       5 * time.Millisecond,
+		DeputyTimeout:    2 * time.Second,
+	}
+	if err := runLiveCheck(context.Background(), cfg); err != nil {
+		t.Fatalf("liveCheck failed on configured non-Codex channel: %v\noutput=%s", err, out.String())
+	}
+	if !sawSafeTypeof {
+		t.Fatal("expected model_calls query to guard unsupportedFallback with jsonb_typeof")
+	}
+	var report map[string]any
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report["expectedProvider"] != customID || report["expectedProtocol"] != "openai" {
+		t.Fatalf("expected report to record configured channel, got provider=%v protocol=%v", report["expectedProvider"], report["expectedProtocol"])
+	}
+	if answerCallValid([]liveCallRecord{{Provider: "chatgpt", Outcome: "returned", Accounting: "settled", Fallback: true}}, "chatgpt", "codex") {
+		t.Fatal("Codex channel must still reject unsupportedFallback")
+	}
+}
+
 func makeInspect(id, image, ownerID, token, volSrc, modelsSrc string) containerInspect {
 	var c containerInspect
 	c.ID = id

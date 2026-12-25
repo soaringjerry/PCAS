@@ -1,6 +1,6 @@
 # PCAS Deployment
 
-Current operating instructions. Updated 2026-12-09.
+Current operating instructions. Updated 2026-12-25.
 
 The Compose deployment contains PostgreSQL, migration, API, and worker services.
 The image includes the frontend, Go program, Codex CLI, PDF tools, OCR, and audio tools.
@@ -21,12 +21,15 @@ The [Compose file](../compose.yml) gives services, volumes, and default values.
 ```sh
 cp .env.example .env
 chmod 600 .env
-docker compose build api
+DOCKER_BUILDKIT=1 docker compose build api
 docker compose up -d --no-build
 docker compose ps
 curl -fsS http://127.0.0.1:12352/readyz
 docker compose logs --tail=50 api worker migrate
 ```
+
+Enable BuildKit (`DOCKER_BUILDKIT=1`) during builds so [Dockerfile](../Dockerfile) reuses npm, Go module, and Go build caches.
+[.dockerignore](../.dockerignore) excludes frontend test suites from the image build context.
 
 Edit `.env` before starting services. Do not commit private settings.
 The default address is `http://127.0.0.1:12352`.
@@ -203,19 +206,41 @@ Keep both database and file volumes, private model settings, notification settin
 Do not edit migrations that have been deployed.
 Do not run `docker compose down -v` during an upgrade.
 
-The repository includes a Go operations CLI (`cmd/pcas-ops`) for a host that keeps pinned releases under `../PCAS-deploy/releases` relative to the repository checkout (overridable via `--releases` / `PCAS_RELEASES_DIR` and `--backups` / `PCAS_BACKUP_DIR`).
+The repository includes a Go operations CLI (`cmd/pcas-ops`) with no Python dependency.
+Use it on a host that keeps pinned releases under `../PCAS-deploy/releases` relative to the repository checkout.
 
 ```sh
 make build-ops
 ./bin/pcas-ops prepare <main revision>     # export source, write compose files, build image with BuildKit cache mounts
 ./bin/pcas-ops deploy <main revision>      # stop, concurrent zstd DB + file backup, migrate, start, check readiness
 ./bin/pcas-ops live-check <main revision>  # four check-only turns with one deputy run, then cleanup
+./bin/pcas-ops free-port                   # print an available loopback TCP port for local test scripts
 ```
 
-`deploy` stops the API and the worker before the backup. It takes a `pg_dump -Fc --compress=zstd:1` database dump concurrently with a fast file-volume backup (excluding transient Codex log databases and caches by default while preserving `codex/auth.json`, `blobs/`, and all configuration files), validates the dump TOC, and compares record counts before and after migration.
-It starts the earlier release again if a step after the stop fails.
-`live-check` uses one smoke group on the real default channel and cleans that group only.
-Its last turn delegates the check task to the deputy. The command waits for that run and reads its call record before the cleanup.
+| Flag | Environment variable | Default | Purpose |
+|---|---|---|---|
+| `--docker-host` | `PCAS_DOCKER_HOST` | `unix:///var/run/docker.sock` | Docker daemon endpoint. |
+| `--repo` | `PCAS_REPO_DIR` | Auto-detected from `go.mod` and `compose.yml` | Local PCAS Git checkout. |
+| `--releases` | `PCAS_RELEASES_DIR` | `../PCAS-deploy/releases` | Pinned release directories. |
+| `--backups` | `PCAS_BACKUP_DIR` | `../pcas-backups` | Validated pre-upgrade backups. |
+| `--env-file` | `PCAS_ENV_FILE` | `<repo>/.env` | Live deployment environment file. |
+| `--base-url` | `PCAS_LIVE_BASE_URL` | `http://127.0.0.1:12352` | Live API address for readiness and smoke checks. |
+| `--skip-remote-check` (`prepare`) | — | `false` | Skip checking that `origin` `refs/heads/main` matches `<sha>`. |
+| `--dump-compress` (`deploy`) | `PCAS_DUMP_COMPRESS` | `zstd:1` | Compression specification passed to `pg_dump -Fc --compress`. |
+| `--include-codex-logs` (`deploy`) | — | `false` | Include transient Codex logs and caches in the file-volume archive. |
+| `--stop-timeout` (`deploy`) | — | `45` | Graceful `docker stop` timeout in seconds. |
+
+Unless `--skip-remote-check` is set, `prepare` verifies that `origin` `main` matches the revision.
+It then extracts the source archive and builds the pinned image with `DOCKER_BUILDKIT=1`.
+`deploy` stops the API and worker containers, then runs `pg_dump -Fc --compress=zstd:1` concurrently with a fast-gzip file-volume archive.
+It validates the dump TOC and compares record counts before and after migration.
+By default, the file-volume archive skips transient Codex paths (`codex/logs_*.sqlite*`, `codex/tmp`, `codex/shell_snapshots`, `codex/models_cache.json`) and keeps `codex/auth.json`, `blobs/`, and all configuration files.
+
+After starting the new release, `deploy` polls `/readyz` every 250 ms.
+If any step after container stop fails, `deploy` starts the previous pinned release again.
+Both `prepare` and `deploy` print a JSON report with per-step `timingMs` values.
+`live-check` runs one smoke group on the real default channel and cleans that group only.
+Its last turn delegates the check task to the deputy, polls every 1 s, and reads the call record before cleanup.
 It fails if a call is unfinished, a receipt failed, or a record count differs after cleanup.
 
 For token rotation, change `PCAS_API_TOKEN` and recreate the API service.

@@ -48,6 +48,8 @@ cd web && npm run lint && npm run type-check && npm run build
 Install the reviewed hooks with `scripts/install-git-hooks.sh` in each clone.
 Use a GitHub noreply address for both Git identities.
 Run `make fmt` and `make check` before each Git commit.
+`make check` builds `bin/pcas` and `bin/pcas-ops`.
+Go unit tests and PostgreSQL integration tests require no Python runtime.
 Run `python3 scripts/privacy_guard.py --staged` after staging.
 If you change `internal/postgres`, run `make test-integration`.
 The test database must support pgvector.
@@ -59,7 +61,8 @@ If you do not run a check, write that in the PR. Give the reason.
 | Location | Contents |
 |---|---|
 | `cmd/pcas` | Service entry point. |
-| `cmd/pcas-eval` | Evaluation and production-copy replay tools. Production does not use them. |
+| `cmd/pcas-ops` | Host release, concurrent backup, rollback, live smoke-check, and local free-port CLI (`prepare`, `deploy`, `live-check`, `free-port`). Production containers do not include it. |
+| `cmd/pcas-eval` | Go evaluation, benchmark, harvest, and self-contained production-copy replay tools (`codex-shim`, `compare`, and `identity`). Production does not use them. |
 | `internal/postgres` | The PostgreSQL adapter spans 25 packages, including the root package and `internal/postgres/kernel`. Storage packages include `callstore` with `role_routing.go`, `budgetstore` with `BreakdownSinceTx`, `ownerstore` with `CleanupDeletedAgent`, `memoryread` with `memory_policy_read.go`, `itemstore`, `deputystore`, `deskstore`, `commandstore`, `workspacestore`, `intakestore`, `interpstore`, `statestore` including `knowledge_*.go`, `graph_*.go`, `persona_dataset.go` and `persona_store.go`, `usestore` and `activitystore`. `team_tools_store.go` checks permissions for evidence, sources, projects, graphs and persona queries. The adapter also holds migrations (`001`–`076`), the queue (`jobs.go` with queue-wide LLM `Defer`) and schedulers. Storage makes no model calls and holds no prompt instructions. |
 | `internal/postgres/migrations` | Database migrations (`001` through [`076_owner_persona_mirror.sql`](internal/postgres/migrations/076_owner_persona_mirror.sql)). |
 | `internal/memory`, `internal/workspace` | Memory and workspace types, Phase 5 contracts, 0-LLM ontology curator (`ontology.go`), pure domain ontology scoring & validation rules (`ontology_engine.go`), and gateway-backed AI semantic ontology audit (`ontology_ai.go`). |

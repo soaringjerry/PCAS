@@ -1,6 +1,6 @@
 # PCAS Documentation
 
-Current documentation index. Updated 2026-12-16.
+Current documentation index. Updated 2026-12-25.
 
 The [Phase 6 release](status.md#phase-6-delivery) at `4b9349f6` includes Butler approvals, read-only X sync and the Owner Persona Mirror.
 The database migrations span `001`–`081`.
@@ -23,7 +23,7 @@ Historical tasks, research, and evaluations are evidence. They do not assign new
 | [Project Status](status.md) | Phase 6 delivery, deployment checks, remaining targets and known boundaries. |
 | [Service Reference](memory-service.md) | HTTP interfaces, domain and storage boundaries, migrations `001`–`081` and processing limits. |
 | [Memory benchmarks and training export](memory-benchmark.md) | LongMemEval, LoCoMo, frozen evaluation databases, batch scoring and recorded training examples. |
-| [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, backup, and live checks. |
+| [Deployment](deployment.md) | Docker Compose setup, models & auto-router, Google OAuth, Telegram Super-Bot, `cmd/pcas-ops` releases, backup, and live checks. |
 | [Input Reference](connectors.md) | Signal tiers, Gmail, Calendar, read-only X sync, Butler approval cards, Telegram, native adapters, archives, webhooks and limits. |
 | [Open Issues](tasks/backlog.md) | Recorded unresolved and uncertain findings. |
 | [Historical Records](history/README.md) | Retired designs and interpretation of past records. |
@@ -54,6 +54,7 @@ Keep Phase 2.0 archived.
 ## Repository Guides
 
 - [Repository entry](../README.md).
+- [Operations CLI (`cmd/pcas-ops`)](../cmd/pcas-ops/).
 - [Frontend development and browser checks](../web/README.md).
 - [Memory and workspace code](../internal/).
 - [Configuration example](../config/models.example.json).

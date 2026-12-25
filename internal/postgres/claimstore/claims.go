@@ -159,8 +159,16 @@ func (u rememberUnit) TypedEntities(ctx context.Context, name string) ([]memory.
 
 func (u rememberUnit) SourceEntity(ctx context.Context, name string, source memory.ID) (memory.ID, bool, error) {
 	var id string
-	err := u.tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
-		WHERE e.owner_id=$1 AND e.entity_type<>'self' AND e.name=$2 AND e.disambiguation->>'source_id'=$3 AND r.state='active' ORDER BY r.created_at LIMIT 1`, u.owner(), name, string(source)).Scan(&id)
+	err := u.tx.QueryRow(ctx, `WITH matched AS MATERIALIZED (
+		SELECT e.entity_id, e.version
+		FROM entity_versions e
+		WHERE e.owner_id=$1 AND e.entity_type<>'self' AND e.name=$2 AND e.disambiguation->>'source_id'=$3
+	)
+	SELECT m.entity_id::text
+	FROM matched m
+	JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=($1,m.entity_id,m.version)
+	WHERE r.kind='entity' AND r.state='active'
+	ORDER BY r.created_at LIMIT 1`, u.owner(), name, string(source)).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", false, nil
 	}

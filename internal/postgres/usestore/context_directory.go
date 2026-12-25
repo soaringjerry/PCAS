@@ -49,7 +49,7 @@ func (u useUnit) enrichDirectoryRelations(ctx context.Context, agent workspace.A
    AND rel.from_entity_id = ANY($2::uuid[])
    AND rel.to_entity_id = ANY($2::uuid[])
    AND `+vaultGuard+`
- ORDER BY rel.weight DESC, rel.relation_type, rel.from_entity_id, rel.to_entity_id`, u.owner(), entityIDs)
+ ORDER BY rel.confidence DESC, rel.relation_type, rel.from_entity_id, rel.to_entity_id`, u.owner(), entityIDs)
 	if err != nil {
 		return err
 	}

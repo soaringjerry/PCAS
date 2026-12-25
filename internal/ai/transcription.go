@@ -248,9 +248,10 @@ func (r *Registry) TranscriptionID() string {
 		return ""
 	}
 	if settings, err := r.readSettings(); err == nil {
+		providers := r.providersFromSettings(settings)
 		if settings.Routing != nil {
 			if id := strings.TrimSpace(settings.Routing.TranscriptionProvider); id != "" && id != "auto" {
-				for _, p := range r.providersFromSettings(settings) {
+				for _, p := range providers {
 					if p.ID == id && p.Transcription && !p.Disabled {
 						return p.ID
 					}
@@ -259,6 +260,14 @@ func (r *Registry) TranscriptionID() string {
 		}
 		if settings.Transcription != nil && settings.Transcription.Enabled {
 			return managedTranscriptionID
+		}
+		if r.Config.Transcription != "" {
+			return r.Config.Transcription
+		}
+		for _, p := range providers {
+			if p.Transcription && !p.Disabled && r.providerAvailable(p) {
+				return p.ID
+			}
 		}
 	}
 	return r.Config.Transcription

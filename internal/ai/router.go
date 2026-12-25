@@ -345,8 +345,15 @@ func (r *Registry) activeSlotsFromSnapshot(settings connectionFile, policy Routi
 	if slots.TranscriptionProvider == "" {
 		if settings.Transcription != nil && settings.Transcription.Enabled {
 			slots.TranscriptionProvider = managedTranscriptionID
-		} else {
+		} else if r.Config.Transcription != "" {
 			slots.TranscriptionProvider = r.Config.Transcription
+		} else {
+			for _, p := range providers {
+				if p.Transcription && !p.Disabled && r.providerAvailable(p) {
+					slots.TranscriptionProvider = p.ID
+					break
+				}
+			}
 		}
 	}
 	// Decision slot
@@ -356,22 +363,22 @@ func (r *Registry) activeSlotsFromSnapshot(settings connectionFile, policy Routi
 	case "", "auto", decisionID:
 		if _, st := decisionFromSettings(settings); st.Available {
 			slots.DecisionProvider = decisionID
+		} else if id != decisionID {
+			for _, p := range providers {
+				if p.Protocol == DecisionProtocol && !p.Disabled && r.providerAvailable(p) {
+					slots.DecisionProvider = p.ID
+					break
+				}
+			}
 		}
 	default:
 		if p, ok := find(id); ok && p.Protocol == DecisionProtocol && !p.Disabled && r.providerAvailable(p) {
 			slots.DecisionProvider = p.ID
 		}
 	}
-	// Vision slot
-	if id := strings.TrimSpace(policy.VisionProvider); id != "" && id != "auto" {
-		if p, ok := find(id); ok && p.SupportsVision() && r.providerAvailable(p) {
-			slots.VisionProvider = p.ID
-		}
-	}
-	if slots.VisionProvider == "" {
-		if sec := r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "secretary", RequireVision: true}); sec.ProviderID != "" {
-			slots.VisionProvider = sec.ProviderID
-		}
+	// Vision slot (shared resolver with VisionProvider so preview == execution)
+	if p, ok := r.resolveVisionProvider(settings, policy, providers); ok {
+		slots.VisionProvider = p.ID
 	}
 	return slots
 }

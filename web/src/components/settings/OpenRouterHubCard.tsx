@@ -1,11 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { CheckCircle2, Coins, Database, KeyRound, Mic, Plus, RefreshCw, Search, Sparkles, Trash2, XCircle } from 'lucide-react'
+import { CheckCircle2, Coins, KeyRound, Plus, RefreshCw, Search, Sparkles, Trash2, XCircle } from 'lucide-react'
 import type {
   OpenRouterCatalogItem,
   OpenRouterCatalogResult,
   OpenRouterStatus,
   PoolStatus,
-  TranscriptionConfigStatus,
 } from '../../domain/inputs'
 import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
@@ -58,7 +57,6 @@ export function OpenRouterHubCard({
   const [siteURL, setSiteURL] = useState('')
   const [saving, setSaving] = useState(false)
   const [checking, setChecking] = useState(false)
-  const [quickBusy, setQuickBusy] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
 
@@ -180,69 +178,6 @@ export function OpenRouterHubCard({
     }
   }
 
-  const quickEnableQwenASR = async () => {
-    if (!status?.configured) {
-      setError('请先在上方保存 OpenRouter API Key')
-      return
-    }
-    setQuickBusy('asr')
-    setError('')
-    setNotice('')
-    try {
-      const saved = await api<TranscriptionConfigStatus>(
-        '/v1/models/transcription',
-        {
-          provider: 'openrouter',
-          name: 'OpenRouter · Qwen-Audio-3.1-ASR Flash',
-          base_url: status.base_url || 'https://openrouter.ai/api/v1',
-          model: 'qwen/qwen-audio-3.1-asr-flash',
-          audio_usd_per_minute: 0.0015,
-          cost_mode: 'paid',
-          enabled: true,
-        },
-        'PUT',
-      )
-      const msg = `已一键启用 ${saved.model} 语音识别（Web 麦克风、Telegram 语音、音频附件即时可用）`
-      setNotice(msg)
-      toast.show(msg)
-      onModalityUpdated()
-      void loadStatus(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '启用 Qwen-Audio-3.1-ASR Flash 失败')
-    } finally {
-      setQuickBusy('')
-    }
-  }
-
-  const quickEnableEmbedding = async (modelId = 'qwen/qwen3-embedding-8b', inputUSD = 0.01) => {
-    if (!status?.configured) {
-      setError('请先在上方保存 OpenRouter API Key')
-      return
-    }
-    setQuickBusy(`emb:${modelId}`)
-    setError('')
-    setNotice('')
-    try {
-      await api('/v1/models/openai/embedding', {
-        base_url: status.base_url || 'https://openrouter.ai/api/v1',
-        model: modelId,
-        api_key: '',
-        input_usd_per_million: inputUSD,
-        output_usd_per_million: 0,
-        default: false,
-      })
-      const msg = `已启用 OpenRouter 向量模型 ${modelId}（可在下方点击补建缺失向量）`
-      setNotice(msg)
-      toast.show(msg)
-      onModalityUpdated()
-      void loadStatus(false)
-    } catch (err) {
-      setError(err instanceof Error ? err.message : `启用向量模型 ${modelId} 失败`)
-    } finally {
-      setQuickBusy('')
-    }
-  }
-
   const applyCatalogItem = async (item: OpenRouterCatalogItem) => {
     if (!status?.configured) {
       setError('请先在上方保存 OpenRouter API Key，再一键添加模型')
@@ -252,54 +187,67 @@ export function OpenRouterHubCard({
     setError('')
     setNotice('')
     const orBase = status.base_url || 'https://openrouter.ai/api/v1'
+    const id = slugFromModelId(item.id, existingSet)
+    const shortName = item.name.replace(/^[^:]+:\s*/, '').slice(0, 60) || item.id
     try {
-      if (item.kind === 'transcription') {
-        await api<TranscriptionConfigStatus>(
-          '/v1/models/transcription',
-          {
-            provider: 'openrouter',
-            name: `OpenRouter · ${item.name.replace(/^[^:]+:\s*/, '')}`,
-            base_url: orBase,
-            model: item.id,
-            audio_usd_per_minute: item.audio_usd_per_minute ?? 0.004,
-            cost_mode: (item.audio_usd_per_minute ?? 0.004) === 0 ? 'free' : 'paid',
-            enabled: true,
-          },
-          'PUT',
-        )
-        const msg = `已将语音识别模型切换为 ${item.id}`
-        setNotice(msg)
-        toast.show(msg)
-        onModalityUpdated()
-        void loadStatus(false)
-      } else if (item.kind === 'embedding') {
-        await quickEnableEmbedding(item.id, item.free ? 0 : Math.max(item.input_usd_per_million, 0.0001))
-      } else {
-        const id = slugFromModelId(item.id, existingSet)
-        const shortName = item.name.replace(/^[^:]+:\s*/, '').slice(0, 60) || item.id
-        const updated = await api<PoolStatus>('/v1/models/pool', {
-          id,
-          name: `OR · ${shortName}`,
-          protocol: 'openai',
-          base_url: orBase,
-          api_key: '',
-          model: item.id,
-          tier: item.tier || 'balanced',
-          local: false,
-          uncensored: false,
-          vision: Boolean(item.vision),
-          search: Boolean(item.search),
-          input_usd_per_million: item.free ? 0 : item.input_usd_per_million,
-          output_usd_per_million: item.free ? 0 : item.output_usd_per_million,
-          cost_mode: item.free || (item.input_usd_per_million === 0 && item.output_usd_per_million === 0) ? 'free' : 'paid',
-          enabled: true,
-        })
-        onPoolUpdated(updated)
-        const msg = `已将 ${item.id} 加入 PCAS 模型池`
-        setNotice(msg)
-        toast.show(msg)
-        void loadStatus(false)
-      }
+      const payload =
+        item.kind === 'transcription'
+          ? {
+              id,
+              account_id: 'openrouter',
+              modality: 'transcription',
+              name: `OR · ${shortName}`,
+              protocol: 'openai',
+              base_url: orBase,
+              api_key: '',
+              model: item.id,
+              audio_usd_per_minute: item.audio_usd_per_minute ?? 0.004,
+              cost_mode: (item.audio_usd_per_minute ?? 0.004) === 0 ? 'free' : 'paid',
+              enabled: true,
+            }
+          : item.kind === 'embedding'
+            ? {
+                id,
+                account_id: 'openrouter',
+                modality: 'embedding',
+                name: `OR · ${shortName}`,
+                protocol: 'openai',
+                base_url: orBase,
+                api_key: '',
+                model: item.id,
+                input_usd_per_million: item.free ? 0 : item.input_usd_per_million,
+                output_usd_per_million: 0,
+                cost_mode: item.free || item.input_usd_per_million === 0 ? 'free' : 'paid',
+                enabled: true,
+              }
+            : {
+                id,
+                account_id: 'openrouter',
+                modality: 'chat',
+                name: `OR · ${shortName}`,
+                protocol: 'openai',
+                base_url: orBase,
+                api_key: '',
+                model: item.id,
+                tier: item.tier || 'balanced',
+                local: false,
+                uncensored: false,
+                vision: Boolean(item.vision),
+                search: Boolean(item.search),
+                input_usd_per_million: item.free ? 0 : item.input_usd_per_million,
+                output_usd_per_million: item.free ? 0 : item.output_usd_per_million,
+                cost_mode: item.free || (item.input_usd_per_million === 0 && item.output_usd_per_million === 0) ? 'free' : 'paid',
+                enabled: true,
+              }
+      const updated = await api<PoolStatus>('/v1/models/pool', payload)
+      onPoolUpdated(updated)
+      const msg =
+        item.kind === 'embedding'
+          ? `已将 ${item.id} 加入模型库；如需切换主力向量模型，请在一级「记忆向量」点「切换 / 迁移」`
+          : `已将 ${item.id} 加入二级模型库`
+      setNotice(msg)
+      toast.show(msg)
+      void loadStatus(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : `接入 ${item.id} 失败`)
     } finally {
@@ -438,30 +386,6 @@ export function OpenRouterHubCard({
             <Button type="submit" variant="primary" size="sm" disabled={!editable || saving}>
               {saving ? '保存中…' : status?.configured ? '更新 OpenRouter 配置' : '保存 OpenRouter 主密钥'}
             </Button>
-            {status?.configured && (
-              <>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="quiet"
-                  disabled={Boolean(quickBusy)}
-                  onClick={() => void quickEnableQwenASR()}
-                >
-                  <Mic size={13} />{' '}
-                  {quickBusy === 'asr' ? '正在配置…' : '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别'}
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="quiet"
-                  disabled={Boolean(quickBusy)}
-                  onClick={() => void quickEnableEmbedding()}
-                >
-                  <Database size={13} />{' '}
-                  {quickBusy.startsWith('emb:') ? '正在配置…' : '一键启用 Qwen3 Embedding 8B 向量'}
-                </Button>
-              </>
-            )}
           </div>
         </form>
 
@@ -546,12 +470,7 @@ export function OpenRouterHubCard({
                             : item.kind === 'embedding'
                               ? `$${item.input_usd_per_million} /1M`
                               : `$${item.input_usd_per_million}/$${item.output_usd_per_million} /1M`
-                      const actionLabel =
-                        item.kind === 'transcription'
-                          ? '设为语音模型'
-                          : item.kind === 'embedding'
-                            ? '设为向量模型'
-                            : '加入模型池'
+                      const actionLabel = '加入模型库'
                       return (
                         <div key={item.id} className="custom-provider-row" style={{ padding: '8px 10px' }}>
                           <div className="custom-provider-head" style={{ gap: 8 }}>

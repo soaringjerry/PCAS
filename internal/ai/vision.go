@@ -31,22 +31,43 @@ func (p Provider) SupportsVision() bool {
 	return false
 }
 
-// VisionProvider follows the explicit vision pin, then the text default, then configured order.
+// VisionProvider follows the explicit vision pin, then the background model
+// (matching Tier-1 "图片 / 扫描件识图 · 自动（跟随后台整理）"), then configured order.
 func (r *Registry) VisionProvider() (Provider, bool) {
 	if r == nil {
 		return Provider{}, false
 	}
-	if settings, err := r.readSettings(); err == nil && settings.Routing != nil {
-		if id := strings.TrimSpace(settings.Routing.VisionProvider); id != "" && id != "auto" {
-			if p, ok := r.Get(id); ok && p.SupportsVision() && r.providerAvailable(p) {
+	settings, _ := r.readSettings()
+	return r.resolveVisionProvider(settings, routingPolicyFromSettings(settings), r.providersFromSettings(settings))
+}
+
+func (r *Registry) resolveVisionProvider(settings connectionFile, policy RoutingPolicy, providers []Provider) (Provider, bool) {
+	find := func(id string) (Provider, bool) {
+		for _, p := range providers {
+			if p.ID == id {
+				return p, true
+			}
+		}
+		return Provider{}, false
+	}
+	if id := strings.TrimSpace(policy.VisionProvider); id != "" && id != "auto" {
+		if p, ok := find(id); ok && p.SupportsVision() && r.providerAvailable(p) {
+			return p, true
+		}
+	}
+	if settings.Routing != nil {
+		if bg := r.selectFromSnapshot(policy, providers, SelectionRequest{Role: "background", RequireVision: true}); bg.ProviderID != "" {
+			if p, ok := find(bg.ProviderID); ok && p.SupportsVision() && r.providerAvailable(p) {
 				return p, true
 			}
 		}
 	}
-	if p, ok := r.Get(r.ExtractionID()); ok && p.SupportsVision() && r.providerAvailable(p) {
-		return p, true
+	if extID := strings.TrimSpace(r.ExtractionID()); extID != "" {
+		if p, ok := find(extID); ok && p.SupportsVision() && r.providerAvailable(p) {
+			return p, true
+		}
 	}
-	for _, p := range r.Providers() {
+	for _, p := range providers {
 		if p.SupportsVision() && r.providerAvailable(p) {
 			return p, true
 		}

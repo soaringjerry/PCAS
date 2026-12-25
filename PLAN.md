@@ -40,6 +40,7 @@
 - [x] **1.5 查深度资料立死规矩**：深度调研提示词写死“优先找一手原文 + 必须把限制条件和踩坑点列出来”。
 - [ ] **1.6 管家（Butler）对外发邮件顺手收尾**：优先级放低，地基理顺后顺手实机测通即可，不卡主线。
 - [ ] **1.7 每天真刀真枪自己用（吃狗粮）**：生活起居和写代码全挂在上面真用，哪里卡手改哪里，坚决不为了刷测试题分数去改系统。
+- [ ] **1.8 模型「思考程度」按模型 / 按场景可配（低优先级，不急）**：给二级模型库或一级排班表补上思考程度选项（默认 / 关 / 低 / 中 / 高），按协议分别映射（OpenAI Chat / Gemini / OpenRouter 的 `reasoning_effort` / `reasoning.effort`、Responses API 的 `reasoning.effort`、Anthropic 的 `thinking.budget_tokens`、Codex 的 `effort`）；动手前先实测确认 ChatGPT 套餐授权（SIWC，当前默认 `medium`）对 `reasoning.effort` 及 `/v1/models` 支持档位清单的实际兼容性，方便后续给后台整理降档省额度、给副手深度执行升档。
 
 ### 2. 第二棒：多 Agent + 工作区 +“平行世界意识芯片与二次元皮肤”一次大手术改到位
 

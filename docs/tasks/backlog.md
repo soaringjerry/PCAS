@@ -52,6 +52,7 @@ Examine the current code path and recorded result before assigning or closing an
 | 64 | Outside changes can prevent check-group cleanup. | Give safe handling without overwriting user work. | [Phase 3.5 rollout](../evaluations/2026-10-08-phase3_5-rollout.md). |
 | 65 | Previous candidates have no recorded reason. | Keep the missing reason. Do not invent a historical justification. | Phase 3.5 rollout. |
 | 66 | Wave 1–2 changes (including `b8c6add0`) need a systematic post-rollout review at production scale. | Audit Wave 1–2 SQL queries, background schedulers, self-memory/graph/voice pipelines, and model-routing changes for partial-index bypasses, N+1 scans, and `BackgroundWriteError` misclassifying `statement_timeout` (`57014`) as lock busy (`55P03`); add index/plan regression checks for `memory_jobs` hot queries. | 2026-12-24 live scheduler audit. |
+| 67 | Reasoning effort / thinking depth is not configurable across model channels (all providers currently use server defaults; SIWC `gpt-6.3-astra` runs at `medium`). | Low priority. Verify live SIWC `/v1/models` reasoning-level metadata and `/v1/responses` `reasoning.effort` acceptance before exposing per-model / per-scene reasoning effort (`default` / `off` / `low` / `medium` / `high`) mapped across OpenAI Chat, Responses, Anthropic, Codex, OpenRouter, and SIWC. | 2026-12-25 model-hub review. |
 
 ## Latest Recorded Follow-up
 

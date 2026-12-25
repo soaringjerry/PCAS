@@ -30,7 +30,7 @@ jobs:
           POSTGRES_DB: pcas_test
         ports: ["5432:5432"]
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=2g
+          --tmpfs /var/lib/postgresql/data:rw,size=6g
           --health-cmd "pg_isready -U pcas -d pcas_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -59,7 +59,10 @@ jobs:
       - run: |
           set -euo pipefail
           mkdir -p bin/fixtures
+          docker pull pgvector/pgvector:0.8.2-pg16-bookworm >/dev/null &
+          pid_pull=$!
           go test -c -o /tmp/postgres.seed.test ./internal/postgres
+          wait "$pid_pull"
           PCAS_EXPORT_FIXTURE_DIR="$PWD/bin/fixtures" /tmp/postgres.seed.test &
           pid_seed=$!
           (
@@ -98,7 +101,7 @@ jobs:
           POSTGRES_DB: pcas_test
         ports: ["5432:5432"]
         options: >-
-          --tmpfs /var/lib/postgresql/data:rw,size=2g
+          --tmpfs /var/lib/postgresql/data:rw,size=6g
           --health-cmd "pg_isready -U pcas -d pcas_test"
           --health-interval 5s --health-timeout 5s --health-retries 10
     env:
@@ -112,11 +115,17 @@ jobs:
           path: bin
       - run: chmod +x bin/pcas bin/postgres.test
       # The test database lives for one job. It does not need to survive a
-      # crash, so it does not wait for the disk.
+      # crash, so it does not wait for disk durability or background autovacuum.
       - run: |
           docker exec ${{ job.services.postgres.id }} psql -U pcas -d pcas_test -v ON_ERROR_STOP=1 \
-            -c "ALTER SYSTEM SET fsync=off" -c "ALTER SYSTEM SET synchronous_commit=off" \
-            -c "ALTER SYSTEM SET full_page_writes=off" -c "SELECT pg_reload_conf()"
+            -c "ALTER SYSTEM SET fsync=off" \
+            -c "ALTER SYSTEM SET synchronous_commit=off" \
+            -c "ALTER SYSTEM SET full_page_writes=off" \
+            -c "ALTER SYSTEM SET autovacuum=off" \
+            -c "ALTER SYSTEM SET max_wal_size='256MB'" \
+            -c "ALTER SYSTEM SET checkpoint_timeout='30s'" \
+            -c "ALTER SYSTEM SET work_mem='32MB'" \
+            -c "SELECT pg_reload_conf()"
       # Restore prebuilt migrated/phase26/phase3 template databases once per runner.
       - run: |
           docker cp bin/fixtures ${{ job.services.postgres.id }}:/tmp/fixtures

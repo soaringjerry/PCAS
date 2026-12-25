@@ -1,20 +1,17 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import {
-  ArrowUpRight,
   CalendarDays,
   Compass,
   Eye,
   FlaskConical,
   Mail,
-  MessageCircle,
   Pencil,
   Plus,
   Radio,
   RefreshCw,
   Send,
   Settings2,
-  Sliders,
   Terminal,
   Trash2,
   Upload,
@@ -509,27 +506,6 @@ export function InputsPage() {
 
         {/* 5. Web Search Engines Pool (moved from Models page to keep Models pure) */}
         <SearchProviderCard />
-
-        {/* 6. Companion & Models Shortcuts */}
-        <article className="in-channel-card">
-          <div className="in-channel-top">
-            <span className="in-icon-badge"><MessageCircle size={16} /></span>
-            <div className="grow" style={{ minWidth: 0 }}>
-              <h2 className="in-channel-name">Telegram 与模型通道</h2>
-              <p className="tiny muted in-channel-meta">
-                Telegram 0-Token 助手（定位打卡、丢 .ics/.eml、提醒）与模型订阅统一在设置中管理。
-              </p>
-            </div>
-          </div>
-          <div className="in-channel-actions">
-            <Link className="btn btn-sm btn-quiet" to="/settings">
-              Telegram 与提醒 <ArrowUpRight size={12} />
-            </Link>
-            <Link className="btn btn-sm btn-quiet" to="/settings?tab=models">
-              <Sliders size={12} /> 模型与预算 <ArrowUpRight size={12} />
-            </Link>
-          </div>
-        </article>
       </section>
 
       {webhookCred && (

@@ -629,3 +629,83 @@ func TestSetProviderEnabledAndSecretaryIDSkipDisabledBuiltIn(t *testing.T) {
 		t.Fatalf("re-enabled chatgpt should report Available")
 	}
 }
+
+func TestVisionAlignsWithBackgroundAndAutoSpecialistFallbacks(t *testing.T) {
+	r := newTestSettingsRegistry(t, nil)
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:          "front-chat",
+		Name:        "Front Chat",
+		Protocol:    "openai",
+		BaseURL:     "https://api.example.test/v1",
+		APIKey:      "key-1",
+		Model:       "gpt-6.3-astra",
+		Vision:      true,
+		InputPrice:  3,
+		OutputPrice: 15,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider front-chat: %v", err)
+	}
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:          "bg-vision",
+		Name:        "BG Vision",
+		Protocol:    "openai",
+		BaseURL:     "https://api.example.test/v1",
+		APIKey:      "key-2",
+		Model:       "gemini-4-neon",
+		Vision:      true,
+		InputPrice:  1,
+		OutputPrice: 4,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider bg-vision: %v", err)
+	}
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:             "custom-asr",
+		Modality:       ModalityTranscription,
+		Name:           "Custom ASR",
+		Protocol:       "openai",
+		BaseURL:        "https://api.example.test/v1",
+		APIKey:         "key-3",
+		Model:          "qwen-asr",
+		AudioPerMinute: 0.002,
+		Enabled:        true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider custom-asr: %v", err)
+	}
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:         "custom-dec",
+		Modality:   ModalityDecision,
+		Name:       "Custom Decision",
+		Protocol:   DecisionProtocol,
+		BaseURL:    "https://api.example.test/v1",
+		APIKey:     "key-4",
+		Model:      "typesafe/jev-1.16",
+		InputPrice: 0.04,
+		Enabled:    true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider custom-dec: %v", err)
+	}
+	status, err := r.SaveRoutingPolicy(RoutingPolicy{
+		AutoEnabled:        true,
+		SecretaryProvider:  "front-chat",
+		BackgroundProvider: "bg-vision",
+		VisionProvider:     "",
+	})
+	if err != nil {
+		t.Fatalf("SaveRoutingPolicy: %v", err)
+	}
+	vp, ok := r.VisionProvider()
+	if !ok || vp.ID != "bg-vision" {
+		t.Fatalf("VisionProvider = (%+v, %v), want bg-vision", vp, ok)
+	}
+	if status.ActiveSlots.VisionProvider != "bg-vision" {
+		t.Fatalf("ActiveSlots.VisionProvider = %q, want bg-vision (must match VisionProvider)", status.ActiveSlots.VisionProvider)
+	}
+	if got := r.TranscriptionID(); got != "custom-asr" || status.ActiveSlots.TranscriptionProvider != "custom-asr" {
+		t.Fatalf("auto transcription fallback mismatch: id=%q slot=%q", got, status.ActiveSlots.TranscriptionProvider)
+	}
+	if dp, ok := r.DecisionProvider(); !ok || dp.ID != "custom-dec" || status.ActiveSlots.DecisionProvider != "custom-dec" {
+		t.Fatalf("auto decision fallback mismatch: dp=(%+v,%v) slot=%q", dp, ok, status.ActiveSlots.DecisionProvider)
+	}
+}

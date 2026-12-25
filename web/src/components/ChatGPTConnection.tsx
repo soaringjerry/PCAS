@@ -9,7 +9,14 @@ import { useStore } from '../store/context'
 
 interface Account { account: null | { type: string; email?: string; planType?: string } }
 interface Login { verificationUrl: string; userCode: string; loginId: string }
-interface Limits { rateLimits: { primary?: { usedPercent: number; resetsAt: number }; secondary?: { usedPercent: number; resetsAt: number } } }
+interface Limits {
+  rateLimits: {
+    primary?: { usedPercent: number; resetsAt: number }
+    secondary?: { usedPercent: number; resetsAt: number }
+    credits?: { hasCredits?: boolean; unlimited?: boolean; balance?: string | number | null }
+    spendControlReached?: boolean
+  }
+}
 
 interface DirectAccount { client_id: string; email?: string; connected: boolean; plan_enabled: boolean; verified: boolean; paused: boolean; model?: string; model_manual?: boolean }
 interface DirectStatus { accounts: DirectAccount[]; active_client_id: string; pending: boolean; error?: string; default_ready: boolean }
@@ -80,6 +87,19 @@ function CodexSection({
             <span>已用 {limits.rateLimits.secondary.usedPercent}%</span>
           </div>
           <Progress value={limits.rateLimits.secondary.usedPercent / 100} />
+        </div>
+      )}
+      {limits?.rateLimits.credits?.hasCredits && (
+        <div className="spread small">
+          <span className="muted">可用积分余额</span>
+          <span>
+            {limits.rateLimits.credits.unlimited
+              ? '不限额'
+              : Number.isFinite(Number(limits.rateLimits.credits.balance))
+                ? Math.round(Number(limits.rateLimits.credits.balance)).toLocaleString()
+                : String(limits.rateLimits.credits.balance ?? '0')}
+            {limits.rateLimits.spendControlReached ? '（已达消费上限）' : ''}
+          </span>
         </div>
       )}
       {connected && !limits && <p className="small muted">暂时无法读取剩余额度。</p>}

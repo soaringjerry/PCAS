@@ -281,3 +281,64 @@ for line in sys.stdin:
 		fmt.Println("unreachable")
 	}
 }
+
+func TestCodexCreditsAllowanceRespectsToggleAndSpendControl(t *testing.T) {
+	now := time.Date(2026, 12, 25, 7, 20, 0, 0, time.UTC)
+	rawWithCredits := json.RawMessage(`{
+		"ordinaryUsageAllowed": false,
+		"rateLimits": {
+			"primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": 1798201454},
+			"secondary": {"usedPercent": 100, "windowDurationMins": 10080, "resetsAt": 1798322520},
+			"credits": {"hasCredits": true, "unlimited": false, "balance": "19106.934"},
+			"spendControlReached": false,
+			"rateLimitReachedType": "rate_limit_reached"
+		}
+	}`)
+	snap, ok := parseCodexRateLimits(rawWithCredits, now)
+	if !ok || !snap.hasCredits || snap.creditsBalance < 19106 || !snap.hasAvailableCredits() {
+		t.Fatalf("failed to parse credits from codex rate limits: %+v ok=%v", snap, ok)
+	}
+	if _, paused := snap.shouldPauseBackground(now, false); !paused {
+		t.Fatal("default allowCredits=false must still pause when weekly window is 100%")
+	}
+	if until, paused := snap.shouldPauseBackground(now, true); paused || !until.IsZero() {
+		t.Fatalf("allowCredits=true with positive balance and spendControlReached=false must allow background calls: until=%v paused=%v", until, paused)
+	}
+	if got := snap.recommendedSpacing(true); got != baseSubscriptionBgSpacing {
+		t.Fatalf("expected normal background spacing when using credits, got %v", got)
+	}
+
+	rawSpendCap := json.RawMessage(`{
+		"ordinaryUsageAllowed": false,
+		"rateLimits": {
+			"secondary": {"usedPercent": 100, "windowDurationMins": 10080, "resetsAt": 1798322520},
+			"credits": {"hasCredits": true, "unlimited": false, "balance": "500"},
+			"spendControlReached": true,
+			"rateLimitReachedType": "rate_limit_reached"
+		}
+	}`)
+	capSnap, ok := parseCodexRateLimits(rawSpendCap, now)
+	if !ok || capSnap.hasAvailableCredits() {
+		t.Fatalf("spendControlReached must block credits: %+v", capSnap)
+	}
+	if _, paused := capSnap.shouldPauseBackground(now, true); !paused {
+		t.Fatal("spendControlReached=true must still pause background calls even when allowCredits=true")
+	}
+
+	rawEmpty := json.RawMessage(`{
+		"ordinaryUsageAllowed": false,
+		"rateLimits": {
+			"secondary": {"usedPercent": 100, "windowDurationMins": 10080, "resetsAt": 1798322520},
+			"credits": {"hasCredits": true, "unlimited": false, "balance": "0"},
+			"spendControlReached": false,
+			"rateLimitReachedType": "rate_limit_reached"
+		}
+	}`)
+	emptySnap, ok := parseCodexRateLimits(rawEmpty, now)
+	if !ok || emptySnap.hasAvailableCredits() {
+		t.Fatalf("zero balance must not count as available credits: %+v", emptySnap)
+	}
+	if _, paused := emptySnap.shouldPauseBackground(now, true); !paused {
+		t.Fatal("zero credit balance must still pause background calls")
+	}
+}

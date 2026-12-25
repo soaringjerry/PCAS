@@ -25,10 +25,13 @@ Do not select one of the two rules yourself.
 
 ## 2 Required Reading
 
+Read only the documents that apply to your task scope.
+You do not need to read every document in full before you start.
+
 | Document | Read it for |
 |---|---|
 | [Whitepaper](docs/whitepaper.md) | Product requirements. |
-| [System Architecture](docs/architecture.md) | Domain responsibilities, enforced dependencies, model gateway, events, and five test layers (updated through Phase 6 PR #441). |
+| [System Architecture](docs/architecture.md) | Domain responsibilities, enforced dependencies, model gateway, events, and test layers. |
 | [Project Status](docs/status.md) | Implemented functions, targets, and gaps. |
 | [Development Workflow](docs/tasks/process.md) | Checks, review, merge, and release. |
 | [Writing Guide](docs/writing-guide.md) | Terms and English documentation rules. |
@@ -48,44 +51,41 @@ cd web && npm run lint && npm run type-check && npm run build
 Install the reviewed hooks with `scripts/install-git-hooks.sh` in each clone.
 Use a GitHub noreply address for both Git identities.
 Run `make fmt` and `make check` before each Git commit.
-`make check` builds `bin/pcas` and `bin/pcas-ops`.
+`make check` builds `bin/pcas` and `bin/pcas-ops` and runs boundary and Go file-budget tests.
 Go unit tests and PostgreSQL integration tests require no Python runtime.
 Run `python3 scripts/privacy_guard.py --staged` after staging.
 If you change `internal/postgres`, run `make test-integration`.
 The test database must support pgvector.
-If you change `web/`, run the three frontend commands.
+If you change `web/`, run the three frontend commands (`npm run lint` also checks file line budgets).
 If you do not run a check, write that in the PR. Give the reason.
 
 ## 4 Code Map
 
+See [System Architecture](docs/architecture.md) and [Service Reference](docs/memory-service.md) for detailed behavior, migrations, and endpoint lists.
+
 | Location | Contents |
 |---|---|
 | `cmd/pcas` | Service entry point. |
-| `cmd/pcas-ops` | Host release, concurrent backup, rollback, live smoke-check, and local free-port CLI (`prepare`, `deploy`, `live-check`, `free-port`). Production containers do not include it. |
-| `cmd/pcas-eval` | Go evaluation, benchmark, harvest, and self-contained production-copy replay tools (`codex-shim`, `compare`, and `identity`). Production does not use them. |
-| `internal/postgres` | The PostgreSQL adapter spans 25 packages, including the root package and `internal/postgres/kernel`. Storage packages include `callstore` with `role_routing.go`, `budgetstore` with `BreakdownSinceTx`, `ownerstore` with `CleanupDeletedAgent`, `memoryread` with `memory_policy_read.go`, `itemstore`, `deputystore`, `deskstore`, `commandstore`, `workspacestore`, `intakestore`, `interpstore`, `statestore` including `knowledge_*.go`, `graph_*.go`, `persona_dataset.go` and `persona_store.go`, `usestore` and `activitystore`. `team_tools_store.go` checks permissions for evidence, sources, projects, graphs and persona queries. The adapter also holds migrations (`001`–`076`), the queue (`jobs.go` with queue-wide LLM `Defer`) and schedulers. Storage makes no model calls and holds no prompt instructions. |
-| `internal/postgres/migrations` | Database migrations (`001` through [`076_owner_persona_mirror.sql`](internal/postgres/migrations/076_owner_persona_mirror.sql)). |
-| `internal/memory`, `internal/workspace` | Memory and workspace types, Phase 5 contracts, 0-LLM ontology curator (`ontology.go`), pure domain ontology scoring & validation rules (`ontology_engine.go`), and gateway-backed AI semantic ontology audit (`ontology_ai.go`). |
-| `internal/workspace/graphintel` | Pure domain Relational Knowledge Graph v2 engine (zero SQL/pgx): 18 investigative property-graph predicates with domain/range signature checks (`types.go`), epistemic tiers (`fact`/`inferred`/`selector`/`hypothesis`) & `hypothesized_link` isolation, deterministic CJK-aware hard-selector extraction with bulk/newsletter suppression (`selectors.go`), ego-debiased PMI + cross-channel zero-orphan topology + two-phase Louvain community detection + Brandes betweenness + weighted Dijkstra path & 1–2 hop subgraph extraction (`topology_*.go`), autonomous AI Graph Weaver with dual-endpoint grounding & singleflight/rate guard (`weaver.go`, `memory.graph_weave`), and statistical-mining + AI-falsification Detective engine with active-day permutation guard, mean-centered centroid bridges, per-miner diversity quotas & Beta feedback prior (`detective_*.go`, `memory.graph_detective`). |
-| `internal/workspace/persona` | Pure domain functions center vectors by modality and channel, separate observations by polarity before clustering, and build behavioral case conceptualizations and channel overviews. The `memory.persona` service uses the gateway to synthesize the Owner Persona Mirror from versioned evidence. |
-| `internal/workspace/butler` | Mail and expiry patrols, bill alerts, draft revisions, approval checks and one-time Gmail submission (`memory.butler`, `patrol.go`, `actions.go`). |
-| `internal/workspace/teamtools` | [`schema.go`](internal/workspace/teamtools/schema.go) requires `reason` for every tool. With graph access and specialist consultation enabled, a session offers 14 tools before it adds optional web tools. These include `archivist_read_persona`, `scout_check_x` with `overview` mode and `archivist_deep_research`. [`deep_research.go`](internal/workspace/teamtools/deep_research.go) returns a dossier by default. Only `synthesize=true` requests a specialist report through the gateway. Web access can add `scout_fetch_webpage` and `scout_web_search` for a maximum of 16 team tools. `session.go` and `summary.go` report progress and collaboration. Traces mask UUIDs in `Reason` and `ErrorDetail` on `ai.ToolTrace` and `workspace.TeamStep`. |
-| `internal/workspace/effort`, `internal/workspace/topicproject`, `internal/workspace/projecthandover`, `internal/workspace/secretary`, `internal/workspace/deputy`, `internal/workspace/roles`, `internal/workspace/orders`, `internal/workspace/dossier`, `internal/workspace/memorypolicy`, `internal/workspace/itemcommand`, `internal/workspace/command`, `internal/workspace/settings`, `internal/workspace/reminder`, `internal/workspace/activity`, `internal/workspace/erasure`, `internal/workspace/access` | Workspace domain packages outside storage: effort estimation and scheduling, topic projects, project handovers, secretary turns and actions (with recency-aware follow-up recall bridging and `上轮话题承接` continuity cues), deputy runs and adoption, named subagent playbooks and 3-layer situational anchor (`roles`), delivery orders and area/shop directory (`orders`), 6-element task dossiers (`dossier`), rule-level memory decay/trust/sensitivity policies (`memorypolicy`), single-item and workspace commands with undo, settings rules, reminders, activity wording, erasure rules, and run access rules. |
-| `internal/currentstate/datereview`, `internal/currentstate/handover`, `internal/currentstate/schedule` | Current-state domain packages outside storage: remembered date review, global handover, and schedule view assembly. |
-| `internal/interpretation/aliasscan`, `internal/interpretation/comparison`, `internal/interpretation/organize`, `internal/interpretation/extraction`, `internal/interpretation/claim` | Memory interpretation domain packages outside storage: alias scanning, statement and entity comparison, organizing and date schedule rules, extraction from sources and imported conversations, and statement normalization and deduplication. |
-| `internal/input/attachment`, `internal/input/voice`, `internal/input/projectfile` | Input domain packages outside storage: attachment parsing, voice transcription, and project file rules. |
-| `internal/contextbuilder`, `internal/contextbuilder/reader` | Serialization of memory and current state for agent model input, plus heavy memory readers shared by the secretary and the deputy. |
-| `internal/retrieval` | Memory retrieval rules, recall orchestration, query and background vector indexing, and source excerpts outside storage. |
-| `internal/app` | Application setup: gateway and service composition, stage limits, the central event-response table, and architecture boundary tests. |
-| `internal/modelcall`, `internal/modelcall/jobcall`, `internal/modelcall/stagecall`, `internal/prompts` | Unified model gateway, background and stage call helpers, and embedded prompt and output-schema registry. |
-| `internal/ai` | Model provider adapters (unified USD `$` pricing with legacy `*_cny_*` read compat, OpenAI/Anthropic/Codex/OpenRouter prompt-cache accounting, exact OpenRouter `usage.cost`, `finish_reason` diagnostics, and rune-based `Reserve`), dynamic multi-turn tool-calling runtime (`tools.go`, `tools_openai.go`, `tools_responses.go`, `tools_anthropic.go`: bounded 6-round/4-parallel/14-call/28KB loops, zero-hit 2-round stagnation & duplicate breakers stripping `reason` from dedup keys, always-on sanitized `ToolTrace.Reason` capture, wrap-up budget hints, verbatim reasoning/thinking/signature preservation, live `OnProgress`), full OpenRouter Hub (`openrouter.go`: shared master key, attribution headers, `/api/v1/key` credit check, cached 3-modality catalog), dual-protocol context-aware managed audio transcription (`transcription.go`: OpenRouter JSON `input_audio` for `qwen/qwen-audio-3.1-asr-flash` + OpenAI multipart + `WithTranscriptionHint` recent-turn prompt hints with automatic HTTP 400 fallback + `ffmpeg` WAV fallback + live probe), budget-aware/role-tier/cache-sticky multi-model router + bounded `TestProvider` connectivity probe (`router.go`), 5-layer HTTP 429 rate-limit & proactive Codex quota headroom governor (`ratelimit.go`), multi-search provider pool (`search_provider.go`), and external `web_search` tool execution (`search_tool.go`). |
-| `internal/httpapi` | [HTTP interfaces](docs/memory-service.md#2-http-interfaces) under `/v1` cover desk turns and progress, transcription, roles, orders, dossiers, memory policy, activity, costs and connectors. `library.go` registers knowledge graph and ontology routes under `/v1/workspace/knowledge`. `model_settings.go` handles OpenRouter, transcription, provider tests and search settings. [`persona.go`](internal/httpapi/persona.go) handles `GET /v1/workspace/persona` and `POST /v1/workspace/persona/refresh`. [`butler.go`](internal/httpapi/butler.go) handles `/v1/workspace/butler/actions`, its `/patrol` route and `/{id}/{operation}` actions. [`x_oauth.go`](internal/httpapi/x_oauth.go) handles `/v1/connectors/x/*`. |
-| `internal/telegram`, `internal/telegram/tghtml`, `internal/notify` | Telegram Super-Bot (`commands.go`, `poller.go` with live first-round tool progress, burst coalescing, and non-blocking async 0-Token commands, `format.go` with multi-bubble replies and expandable `🤝 本轮协作` footers, `api.go`), shared zero-dependency Telegram HTML/Markdown formatter & UTF-16 tag-balanced chunker (`tghtml`), and rich HTML notification delivery (`notify/telegram.go`). |
-| `internal/connectors` | Google OAuth, Gmail and Calendar (`google_gmail.go`), read-only X sync (`x_twitter.go`), native and generic connectors, and transport checks (`net_guard.go`). [`internal/connectors/signal_policy.go`](internal/connectors/signal_policy.go) classifies four input tiers and controls individual statement extraction. |
-| `internal/worker` | Background job coordination, proactive Codex quota headroom pause, and queue-wide 429 LLM deferral. |
-| `web/` | React 19, TypeScript and Vite 7. Home, workspace `/t/:id`, Library `/library`, Observe `/observe`, Trace Workbench `/observe/trace`, Settings and Inputs. The Library summary card combines the handover in [`NowPanel`](web/src/components/NowPanel.tsx) with the Owner Persona Mirror in [`PersonaPanel`](web/src/components/PersonaPanel.tsx). The route normalizer is `web/src/routes/canonical.ts`. Run Playwright with `env -u DISPLAY`. |
+| `cmd/pcas-ops` | Host release, concurrent backup, rollback, live smoke-check, and local free-port CLI. Production containers do not include it. |
+| `cmd/pcas-eval` | Go evaluation, benchmark, harvest, and self-contained production-copy replay tools. Production does not use them. |
+| `cmd/pcas-chatgpt-login`, `cmd/pcas-rejudge`, `cmd/pcas-reorganize` | Standalone ChatGPT sign-in helper and explicit maintenance queueing CLIs. |
+| `internal/app` | Application composition, gateway wiring, stage limits, the event-response table (`responses.go`), and architecture boundary tests (`boundaries_test.go`). |
+| `internal/modelcall`, `internal/modelcall/jobcall`, `internal/modelcall/stagecall` | Unified model gateway for generation, embeddings, multimodal embeddings, vision, transcription, decisions, probes, and web search, plus provider boundary tests (`provider_boundary_test.go`). |
+| `internal/prompts` | Embedded prompt instructions, tool catalogs, and output schemas (`go:embed`) with content hashes. |
+| `internal/ai`, `internal/ai/siwc` | Provider adapters, model catalog and routing, prompt-cache accounting, rate-limit and quota governance, transcription, multi-turn tool runtime, and search providers. |
+| `internal/memory`, `internal/workspace` | Shared vocabulary types, memory and workspace contracts, and core ontology auditing. |
+| `internal/workspace/*` | Workspace domain packages outside storage: `secretary`, `deputy`, `butler`, `teamtools`, `graphintel`, `persona`, `roles`, `orders`, `dossier`, `effort`, `topicproject`, `projecthandover`, `memorypolicy`, `ontology`, `selfmemory`, `dream`, `curiosity`, `skins`, `versioning`, `signals`, `itemcommand`, `command`, `settings`, `reminder`, `activity`, `erasure`, and `access`. |
+| `internal/currentstate/*` | Current-state domain packages outside storage: `datereview`, `handover`, and `schedule`. |
+| `internal/interpretation/*` | Memory interpretation domain packages outside storage: `aliasscan`, `comparison`, `organize`, `extraction`, and `claim`. |
+| `internal/input/*` | Input parsing domain packages outside storage: `attachment`, `voice`, and `projectfile`. |
+| `internal/contextbuilder`, `internal/retrieval` | Context serialization and shared readers (`reader/`) for model input, recall orchestration, vector indexing, and source excerpts. |
+| `internal/connectors`, `internal/telegram`, `internal/notify` | External connectors (Google OAuth, Gmail, Calendar, read-only X sync, native/generic imports, signal policy, and transport guards), Telegram bot and HTML formatter (`tghtml`), and notifications. |
+| `internal/httpapi`, `internal/mcp` | [HTTP interfaces](docs/memory-service.md#2-http-interfaces) under `/v1` and the stateless drawer-scoped local MCP server. |
+| `internal/postgres`, `internal/postgres/*`, `internal/postgres/migrations` | PostgreSQL storage packages over `internal/postgres/kernel`, SQL migrations, the job queue, and schedulers. Storage makes no model calls and holds no prompt instructions. |
+| `internal/worker`, `internal/blob`, `internal/config`, `internal/diagnostics`, `internal/testsupport` | Background worker coordination, file blob storage, configuration loading, credential sanitization, and shared integration test fixtures. |
+| `web/` | React 19, TypeScript, and Vite 7 frontend: Home, `/t/:id`, `/library`, `/observe`, `/observe/trace`, `/settings`, and `/inputs`. Legacy URL normalization lives in `web/src/routes/canonical.ts`. Run Playwright with `env -u DISPLAY`. |
 
-Architecture boundary tests in `internal/app/boundaries_test.go` and `internal/modelcall/provider_boundary_test.go` enforce package dependencies, model-call boundaries, prompt ownership, item-table ownership, and call-journal ownership on every commit.
+Boundary tests in `internal/app/boundaries_test.go`, `internal/modelcall/provider_boundary_test.go`, and `web/scripts/check-file-budgets.mjs` enforce package dependencies, gateway paths, prompt references, table ownership, owner-safe views, and file line budgets.
 
 ## 5 Before You Write Code
 
@@ -104,18 +104,27 @@ Do not invent the meaning.
 
 ## 6 Architecture Guardrails
 
-The Phase 3.9 foundation structure in section 10 is in place.
-Keep these boundaries intact. If a task needs an exception, stop and ask the coordinator.
+Automated boundary tests enforce these rules on every commit.
+If a task needs an exception, stop and ask the coordinator.
 
-1. Model call paths. Submit production model calls only through `internal/modelcall` (`Gateway`, `jobcall`, or `stagecall`).
-   Do not call `internal/ai` providers directly from domains, channels, or storage.
-2. Prompt forms. Store production instructions and output schemas in `internal/prompts` using `go:embed`.
-   Do not keep prompt instructions in `internal/postgres` or assemble instruction prose inside workflows.
+1. Model call paths. Submit production generation, embedding, multimodal, vision, transcription, decision, connectivity probe, and web search calls only through `internal/modelcall` (`Gateway`, `jobcall`, or `stagecall`).
+   Do not call `internal/ai` or `internal/ai/siwc` network operations directly from domains, channels, HTTP handlers, or storage.
+2. Prompt forms. Store production instructions, tool catalogs, and output schemas in `internal/prompts` using `go:embed`.
+   Reference every `.txt` and `.json` file in `internal/prompts` from production code.
+   Do not import `internal/prompts` from `internal/postgres` or assemble instruction prose inside workflows.
 3. Activity, log, and usage tables. Use `model_calls`, `action_log`, `activity`, `model_usage`, `background_stage_events`, and `recorded_events` when possible.
    Do not create a new table for this purpose without an approved migration scope.
-4. Business logic in `internal/postgres`. Put new business rules and workflow decisions in the responsible domain package outside storage.
+   Keep `model_calls`, `model_call_payloads`, and `background_model_results` within `callstore` and its declared read or cleanup consumers.
+4. Domain and storage separation. Put business rules, workflow decisions, `workspace.ContentHash` checks, and new user-facing or model-facing sentences in domain packages outside `internal/postgres`.
+   Do not import `internal/postgres` or `pgx` from domain or adapter packages.
+   Keep `internal/postgres/kernel` limited to shared vocabulary imports.
+   Keep `work_items` writes inside `internal/postgres/itemstore`.
    Keep SQL, locks, leases, and transactions in the corresponding storage package under `internal/postgres/`.
-5. Keep personal records out of this public repository.
+5. Owner-safe memory views. Read memory records in `internal/postgres` through owner-safe or self views by default.
+   Do not query `memory_records` or `memory_text` directly outside the declared indexing and erasure paths.
+6. File line budgets. Keep each non-test `.go` file under `cmd/` and `internal/` at or below 900 lines.
+   Keep each non-test `.ts` or `.tsx` file under `web/src/` at or below 900 lines, and each `.css` file at or below 1200 lines.
+7. Public repository privacy. Keep personal records out of this public repository.
    Follow the [publication checks](docs/tasks/process.md#10-publication-checks) before each commit and push.
    Use synthetic fixtures in code, prompt examples, tests, documentation, and evaluation evidence.
    Never copy a private record into a public regression test or a tracked list of blocked terms.
@@ -155,7 +164,7 @@ Example: `fix: a check-only turn skips close_date instead of failing the whole t
 Make one change in each PR.
 Workflow section 5 gives the PR contents. Use these headings:
 
-```
+```markdown
 ## Behavior
 The final behavior and the implementation effect.
 
@@ -188,16 +197,3 @@ Stop and ask the coordinator in these conditions:
 
 In other conditions, complete the task scope. Do not stop for routine choices.
 
-## 10 Foundation Structure and Follow-up
-
-Phase 3.9 built the foundation structure below. Remaining Phase 4 and follow-up items stay tracked in [Project Status](docs/status.md) and [System Architecture](docs/architecture.md).
-
-| Part | Delivered state |
-|---|---|
-| `internal/prompts` | Production prompts and output schemas live in `internal/prompts` with `go:embed` and content hashes. Storage packages cannot import the prompt registry. |
-| Model gateway | All production generation, embedding, vision, and transcription calls enter `internal/modelcall`. `internal/postgres/callstore` provides one unified `Journal` for background and interactive calls plus `DirectCalls` for direct calls. |
-| Activity stream | The owner-scoped day activity query (`internal/postgres/activitystore`) answers one local day's calls, actions, reversals, runs, stage outcomes, decisions, non-double-counted settled/held costs, and explicit link gaps. Visual presentation and controls are delivered in `/observe`. |
-| Domain and storage split | Business rules and orchestration live in domain packages outside `internal/postgres`. Storage is split into 25 focused packages over `internal/postgres/kernel`, with `itemstore` owning `work_items` writes and `callstore` owning `model_calls` and paid results. |
-| Events and evaluation | `internal/app/responses.go` is the single event-response table, queue jobs carry causal identities in `recorded_events` with a 200-depth chain limit, and nightly real-model evaluation runs on the Codex channel. Committed-change events beyond `work.queued` and per-event response limits remain follow-up work. |
-
-The [System Architecture](docs/architecture.md) gives the boundaries and acceptance criteria.

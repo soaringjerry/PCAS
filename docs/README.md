@@ -58,7 +58,7 @@ Keep Phase 2.0 archived.
 - [Frontend development and browser checks](../web/README.md).
 - [Memory and workspace code](../internal/).
 - [Configuration example](../config/models.example.json).
-- [Phase 5.5 delivery report (historical snapshot)](../MORNING_REPORT.md) and [completed Phase 5.5 plan](../PLAN.md).
+- [Phase 5.5 delivery report (historical snapshot)](../MORNING_REPORT.md).
 
 <details>
 <summary>Test and evaluation references outside docs/</summary>

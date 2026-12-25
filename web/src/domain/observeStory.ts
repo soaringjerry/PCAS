@@ -57,6 +57,7 @@ export interface ObserveStoryItem {
   primaryUsageId: string | null
   primaryCallId: string | null
   hasPayload: boolean
+  isSmoke?: boolean
   undoActionId: string | null
   jobId: string | null
   order?: DeliveryOrder
@@ -99,7 +100,9 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
         .map((h) => h.model!),
     ),
   ]
+  const isSmoke = linked.some((e) => Boolean(e.evidence.smoke))
   const badges: string[] = []
+  if (isSmoke) badges.push('测试')
   if (ord.kind === 'deputy_run') badges.push('副手交付')
   else badges.push('你问的')
   if (distinctModels.length > 1) badges.push(`多模型 ${distinctModels.length}`)
@@ -130,7 +133,7 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     at: ord.createdAt,
     category: isFailed ? 'issue' : 'user',
     kind: ord.kind === 'deputy_run' ? 'deputy' : 'turn',
-    title: ord.title || ord.orderCode,
+    title: isSmoke && !((ord.title || ord.orderCode).startsWith('测试')) ? `测试 · ${ord.title || ord.orderCode}` : (ord.title || ord.orderCode),
     subtitle: subtitleParts.join(' · ') || '点击查看完整思考过程与依据',
     verdictLabel: superseded ? '已让行合并' : ord.statusLabel || (isFailed ? '失败' : isWorking ? '进行中' : '已完成'),
     verdictTone: superseded ? 'info' : isFailed ? 'danger' : isWorking ? 'accent' : ord.status === 'undone' ? 'neutral' : 'success',
@@ -147,6 +150,7 @@ export function orderToStory(ord: DeliveryOrder, linked: ActivityEvent[] = []): 
     primaryUsageId: answerHop?.usageId ?? null,
     primaryCallId: answerHop?.callId ?? null,
     hasPayload: Boolean(answerHop?.hasPayload),
+    isSmoke: isSmoke || undefined,
     undoActionId: undoableAction?.id ?? null,
     jobId: null,
     order: ord,
@@ -315,9 +319,11 @@ export function buildObserveStories({
     const totalCached = group.reduce((sum, e) => sum + (e.evidence.cachedInputTokens ?? 0), 0)
     const totalMs = group.reduce((sum, e) => sum + (e.evidence.durationMs ?? 0), 0)
 
-    const title =
+    const isSmoke = group.some((e) => Boolean(e.evidence.smoke))
+    const baseTitle =
       actions[0]?.summary ||
       `${functionLabel(primaryCall.function)}${primaryCall.summary && primaryCall.summary !== primaryCall.function ? ` · ${primaryCall.summary}` : ''}`
+    const title = isSmoke && !baseTitle.startsWith('测试') ? `测试 · ${baseTitle}` : baseTitle
     const subtitleParts: string[] = []
     if (primaryCall.evidence.model) subtitleParts.push(primaryCall.evidence.model)
     if (actions.length > 0) subtitleParts.push(`执行了 ${actions.length} 项改动`)
@@ -333,6 +339,7 @@ export function buildObserveStories({
       verdictLabel: superseded ? '已让行合并' : hasIssue ? '异常' : hasDeferral ? '延后等待' : '已完成',
       verdictTone: superseded ? 'info' : hasIssue ? 'danger' : hasDeferral ? 'warning' : 'success',
       badges: [
+        ...(isSmoke ? ['测试'] : []),
         primaryCall.function === 'deputy' ? '副手' : '对话执行',
         ...(group.length > 1 ? [`${group.length} 条记录`] : []),
       ],
@@ -348,6 +355,7 @@ export function buildObserveStories({
       primaryUsageId: primaryCall.evidence.usageId ?? (primaryCall.kind === 'usage' ? primaryCall.eventId : null),
       primaryCallId: primaryCall.kind === 'call' ? primaryCall.eventId : null,
       hasPayload: Boolean(primaryCall.evidence.hasPayload),
+      isSmoke: isSmoke || undefined,
       undoActionId: undoable ? undoable.eventId : null,
       jobId: null,
       events: group,

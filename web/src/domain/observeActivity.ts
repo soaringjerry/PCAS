@@ -39,6 +39,7 @@ export interface ActivityEventEvidence {
   item?: string
   action?: string
   hasPayload?: boolean
+  smoke?: boolean
 }
 
 export interface ActivityEvent {

@@ -53,7 +53,8 @@ const activityDaySQL = `WITH calls AS (
         coalesce((to_jsonb(u)->>'cache_savings')::numeric,0) AS cache_savings,
         u.output_tokens,(to_jsonb(u)->>'duration_ms')::bigint AS duration_ms,
         CASE WHEN c.accounting_state IN ('held','reserved','pending','failed') THEN b.reserved_cost END AS held,
-        (p.call_id IS NOT NULL) AS has_payload,left(p.error_detail,240) AS error_detail
+        (p.call_id IS NOT NULL) AS has_payload,left(p.error_detail,240) AS error_detail,
+        EXISTS(SELECT 1 FROM desk_smoke_requests sr WHERE sr.owner_id=c.owner_id AND (sr.request_id=c.execution_id OR sr.request_id=c.root_execution_id)) AS is_smoke
  FROM model_calls c
  LEFT JOIN model_call_payloads p ON (p.owner_id,p.call_id)=(c.owner_id,c.id)
  LEFT JOIN model_usage u ON (u.owner_id,u.id)=(c.owner_id,c.usage_id)
@@ -73,7 +74,7 @@ const activityDaySQL = `WITH calls AS (
         jsonb_strip_nulls(jsonb_build_object('provider',provider_id,'model',model,'prompt',prompt_name,'usageId',usage_id,'accounting',accounting_state,'inputTokens',input_tokens,'cachedInputTokens',NULLIF(cached_input_tokens,0),'cacheSavings',NULLIF(cache_savings,0),'outputTokens',output_tokens,
           'durationMs',duration_ms,'costEstimated',NULLIF(cost_estimated,false),'heldReservation',held,'retryOf',retry_of_id,'cause',causation_id,'unsupportedFallback',fallback,
           'attempt',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_number END,'attemptLimit',CASE WHEN attempt_number>1 OR recovery_state<>'active' THEN attempt_limit END,
-          'errorDetail',NULLIF(error_detail,''),'recoveryState',NULLIF(recovery_state,'active'),'recoveryReason',NULLIF(recovery_reason,''),'applicationOutcome',app_outcome,'applicationReason',NULLIF(app_reason,''),'hasPayload',NULLIF(has_payload,false))) AS evidence
+          'errorDetail',NULLIF(error_detail,''),'recoveryState',NULLIF(recovery_state,'active'),'recoveryReason',NULLIF(recovery_reason,''),'applicationOutcome',app_outcome,'applicationReason',NULLIF(app_reason,''),'hasPayload',NULLIF(has_payload,false),'smoke',NULLIF(is_smoke,false))) AS evidence
  FROM calls
  UNION ALL
  SELECT at,'usage',id::text,execution_id::text,execution_id::text,purpose,'recorded','','no_call_record',cost,true,
@@ -94,7 +95,7 @@ const activityDaySQL = `WITH calls AS (
  WHERE a.owner_id=$1 AND a.undone_at>=$2 AND a.undone_at<$3
  UNION ALL
  SELECT r.created_at,'run',r.id::text,r.id::text,r.id::text,'deputy',r.status,coalesce(r.document->>'kind',''),coalesce(r.document->>'error',''),NULL::numeric,false,
-        jsonb_strip_nulls(jsonb_build_object('agent',r.agent_id,'thing',r.thing_id))
+        jsonb_strip_nulls(jsonb_build_object('agent',r.agent_id,'thing',r.thing_id,'smoke',NULLIF(coalesce(r.document->>'smokeId','')<>'',false)))
  FROM agent_runs r WHERE r.owner_id=$1 AND r.created_at>=$2 AND r.created_at<$3
  UNION ALL
  SELECT e.at,'stage',e.id::text,e.job_id::text,e.job_id::text,e.stage,e.outcome,'',e.reason,NULL::numeric,false,jsonb_build_object('count',e.count)

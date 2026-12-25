@@ -74,6 +74,7 @@ type traceInvocation struct {
 	Coverage            string          `json:"coverage,omitempty"`
 	Gaps                []string        `json:"gaps"`
 	HasPayload          bool            `json:"hasPayload"`
+	Smoke               bool            `json:"smoke,omitempty"`
 	ToolTraces          json.RawMessage `json:"toolTraces,omitempty"`
 	Searches            []string        `json:"searches,omitempty"`
 }
@@ -241,6 +242,7 @@ func (s *Activity) withUsageCallTrace(ctx context.Context, scope memory.Scope, i
  CASE WHEN c.result_receipt->'privacy'->'events'=p.request_meta->'privacyBlocks'
       THEN c.result_receipt->'privacy'->'refs' END,
  (p.call_id IS NOT NULL),
+ EXISTS(SELECT 1 FROM desk_smoke_requests sr WHERE sr.owner_id=c.owner_id AND (sr.request_id=c.execution_id OR sr.request_id=c.root_execution_id)),
  CASE WHEN jsonb_typeof(p.request_meta->'toolTraces')='array' THEN p.request_meta->'toolTraces' END,
  coalesce(ARRAY(SELECT jsonb_array_elements_text(CASE WHEN jsonb_typeof(p.request_meta->'searches')='array' THEN p.request_meta->'searches' ELSE '[]'::jsonb END)), '{}'::text[])
  FROM model_calls c
@@ -250,7 +252,7 @@ func (s *Activity) withUsageCallTrace(ctx context.Context, scope memory.Scope, i
 			&inv.ID, &inv.ExecutionID, &inv.RootExecutionID, &inv.Function, &inv.Stage,
 			&inv.Provider, &inv.Model, &inv.RoutingRole, &promptName, &schemaName, &inv.Outcome, &inv.ErrorCode, &inv.AccountingState,
 			&inv.Attempt, &inv.AttemptLimit, &inv.RecoveryState, &inv.RecoveryReason, &inv.ErrorDetail, &inv.UnsupportedFallback,
-			&inv.InputBytes, &coverage, &gaps, &inv.RecallLinks, &inv.InputMarks, &inv.ReviewPaths, &inv.ToolRefs, &inv.ToolLinks, &inv.FilteredRefs, &inv.HasPayload, &inv.ToolTraces, &searches,
+			&inv.InputBytes, &coverage, &gaps, &inv.RecallLinks, &inv.InputMarks, &inv.ReviewPaths, &inv.ToolRefs, &inv.ToolLinks, &inv.FilteredRefs, &inv.HasPayload, &inv.Smoke, &inv.ToolTraces, &searches,
 		)
 		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 			return err

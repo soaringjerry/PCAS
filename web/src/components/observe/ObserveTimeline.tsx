@@ -10,7 +10,7 @@ import {
   type ObserveStoryItem,
 } from '../../domain/observeStory'
 import type { DayActivityState } from '../../store/observe'
-import { Button, Empty, Sheet } from '../ui'
+import { Button, Empty, Sheet, Tag } from '../ui'
 import { storySecondaryLine } from './storySecondaryLine'
 
 const PERIOD_ORDER: DayPeriod[] = ['晚上', '下午', '上午', '凌晨']
@@ -163,6 +163,7 @@ export function ObserveTimeline({
                                 >
                                   <span className="obs-mono obs-meta-text">{clockTime(ev.at, effectiveTz)}</span>
                                   <span className="obs-rhythm-call-name">
+                                    {ev.evidence.smoke && <Tag tone="info">测试</Tag>}{' '}
                                     {functionLabel(ev.function)}
                                     {ev.evidence.model ? ` · ${ev.evidence.model}` : ''}
                                     {isEventProblem(ev) && <span className="obs-row-diagnostic">{formatCallDiagnostic(eventDiagnostic(ev))}</span>}
@@ -239,6 +240,7 @@ export function ObserveTimeline({
                       <div className="obs-row-title-line">
                         {s.hasIssue && <span className="obs-dot danger" aria-label="异常" />}
                         {!s.hasIssue && isWorking && <span className="obs-dot accent" aria-label="进行中" />}
+                        {s.isSmoke && <Tag tone="info">测试</Tag>}
                         <span className="obs-row-title">{s.title}</span>
                       </div>
                       {metaLine && <div className="obs-row-meta">{metaLine}</div>}

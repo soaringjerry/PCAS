@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -13,6 +15,7 @@ import (
 
 type recallQuerySpec struct {
 	query         string
+	regexSlot     int
 	dimensions    int
 	half          bool
 	vectorHit     string
@@ -25,6 +28,69 @@ type recallQuerySpec struct {
 	detailSQL     string
 }
 
+// buildRecallRegex builds a single-pass case-insensitive POSIX ERE alternation
+// for the query string and every length>1 token so PostgreSQL can filter raw
+// owner_memory_text in one DFA pass without allocating lower(body) on misses.
+// Returns ("", false) when the query is too broad or contains non-ASCII letters
+// whose case folding could differ between ~* and lower().
+func buildRecallRegex(query string, tokens []string) (string, bool) {
+	if query == "" {
+		return "", false
+	}
+	seen := make(map[string]bool, len(tokens)+1)
+	terms := make([]string, 0, len(tokens)+1)
+	addTerm := func(s string) bool {
+		if s == "" {
+			return true
+		}
+		for _, r := range s {
+			if r >= 128 && (unicode.ToLower(r) != r || unicode.ToUpper(r) != r || unicode.ToTitle(r) != r ||
+				(unicode.IsLetter(r) && !unicode.Is(unicode.Han, r) && !unicode.Is(unicode.Hiragana, r) && !unicode.Is(unicode.Katakana, r) && !unicode.Is(unicode.Hangul, r))) {
+				return false
+			}
+		}
+		low := strings.ToLower(s)
+		if seen[low] {
+			return true
+		}
+		seen[low] = true
+		terms = append(terms, escapePOSIXRegex(low))
+		return true
+	}
+	for _, tok := range tokens {
+		if utf8.RuneCountInString(tok) <= 1 {
+			continue
+		}
+		if !addTerm(tok) {
+			return "", false
+		}
+	}
+	if !addTerm(query) {
+		return "", false
+	}
+	if len(terms) == 0 || len(terms) > 48 {
+		return "", false
+	}
+	expr := "(" + strings.Join(terms, "|") + ")"
+	if len(expr) > 2000 {
+		return "", false
+	}
+	return expr, true
+}
+
+func escapePOSIXRegex(s string) string {
+	var b strings.Builder
+	b.Grow(len(s) + 8)
+	for _, r := range s {
+		switch r {
+		case '\\', '.', '^', '$', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|':
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
 // buildRecallSQL constructs the RecallTx query. When query is non-empty, it
 // narrows candidates to matching (id, version) pairs before running per-row
 // version, grant, search, and applicable_claim_versions checks. The result
@@ -35,24 +101,46 @@ func buildRecallSQL(spec recallQuerySpec) string {
 	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count,vector_hit,privacy_drawer,short_id"
 
 	linkedCTE := `linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3)))`
-	wordsCTE := `words AS MATERIALIZED (SELECT coalesce((SELECT array_agg('%'||replace(replace(replace(lower(token),'\','\\'),'%','\%'),'_','\_')||'%') FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS patterns, lower($4) AS q, $7::text AS fallback_text)`
+	activeUseCTE := `active_use AS MATERIALIZED (SELECT DISTINCT record_id FROM use_events WHERE owner_id=$1 AND kind IN ('user_mention','confirmation','adoption'))`
 
-	var cteHeader, fromClause, matchFilter string
+	var cteHeader, fromClause, matchFilter, applicableCond, lexicalExpr string
 	if spec.query != "" {
-		var branches []string
-		branches = append(branches, `SELECT t.id,t.version
- FROM owner_memory_text t
- JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
+		wordsCTE := `words AS MATERIALIZED (SELECT coalesce((SELECT array_agg(lower(token)) FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS tokens, lower($4) AS q, $7::text AS fallback_text)`
+		var textBranch string
+		if spec.regexSlot > 0 {
+			textBranch = fmt.Sprintf(`SELECT tr.id, tr.version,
+ (CASE WHEN position(words.q in lb.body)>0 THEN 5 ELSE 0 END
+  + (SELECT count(*) FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0))::float AS text_score,
+ 0::float AS fts_score
+ FROM (
+  SELECT om.id, om.version, om.body
+  FROM owner_memory_text om
+  WHERE om.owner_id=$1 AND om.body ~* $%d
+ ) tr
  CROSS JOIN words
- CROSS JOIN LATERAL (SELECT lower(t.body) AS body OFFSET 0) lb
- WHERE t.owner_id=$1 AND r.state='active'
-   AND (NOT $17 OR r.kind!='source' OR t.version=r.version)
-   AND (lb.body LIKE ANY(words.patterns) OR position(words.q in lb.body)>0)`)
-		branches = append(branches, `SELECT rs.record_id AS id,rs.record_version AS version
+ CROSS JOIN LATERAL (SELECT lower(tr.body) AS body OFFSET 0) lb
+ WHERE position(words.q in lb.body)>0 OR EXISTS(SELECT 1 FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0)`, spec.regexSlot)
+		} else {
+			textBranch = `SELECT tr.id, tr.version,
+ (CASE WHEN position(words.q in lb.body)>0 THEN 5 ELSE 0 END
+  + (SELECT count(*) FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0))::float AS text_score,
+ 0::float AS fts_score
+ FROM owner_memory_text tr
+ CROSS JOIN words
+ CROSS JOIN LATERAL (SELECT lower(tr.body) AS body OFFSET 0) lb
+ WHERE tr.owner_id=$1
+   AND (position(words.q in lb.body)>0 OR EXISTS(SELECT 1 FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0))`
+		}
+		branches := []string{
+			textBranch,
+			`SELECT rs.record_id AS id, rs.record_version AS version,
+ 0::float AS text_score,
+ coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0)::float AS fts_score
  FROM record_search rs
- WHERE rs.owner_id=$1 AND $5!='' AND rs.search_vector @@ to_tsquery('simple',$5)`)
+ WHERE rs.owner_id=$1 AND $5!='' AND rs.search_vector @@ to_tsquery('simple',$5)`,
+		}
 		if spec.dimensions > 0 {
-			branches = append(branches, `SELECT vs.id,vs.version FROM vector_scores vs WHERE `+vectorMatch)
+			branches = append(branches, `SELECT vs.id, vs.version, 0::float AS text_score, 0::float AS fts_score FROM vector_scores vs WHERE `+vectorMatch)
 		}
 		refCTE := ""
 		if spec.hasRefFilters {
@@ -64,28 +152,27 @@ func buildRecallSQL(spec recallQuerySpec) string {
 				idParts = append(idParts, `SELECT unnest($19::uuid[]) AS id`)
 			}
 			refCTE = `ref_ids AS MATERIALIZED (` + strings.Join(idParts, ` UNION `) + `), `
-			branches = append(branches, `SELECT t.id,t.version
+			branches = append(branches, `SELECT om.id, om.version, 0::float AS text_score, 0::float AS fts_score
  FROM ref_ids rf
- JOIN LATERAL (SELECT om.id,om.version FROM owner_memory_text om WHERE om.owner_id=$1 AND om.id=rf.id) t ON true`)
+ JOIN LATERAL (SELECT m.id, m.version FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=rf.id) om ON true`)
 		}
-		matchedCTE := `matched AS MATERIALIZED (` + strings.Join(branches, ` UNION `) + `)`
+		matchedCTE := `matched AS MATERIALIZED (SELECT $1::uuid AS owner_id, id, version, max(text_score) AS text_score, max(fts_score) AS fts_score FROM (` + strings.Join(branches, ` UNION ALL `) + `) raw GROUP BY id, version)`
 		applicableCTE := `applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history' AND claim_id=ANY(ARRAY(SELECT m.id FROM matched m)))`
-		cteHeader = `WITH ` + vectorCandidates(spec.dimensions, spec.half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), ` + linkedCTE + `, ` + wordsCTE + `, ` + refCTE + matchedCTE + `, ` + applicableCTE + `, `
-		fromClause = ` FROM matched m
-		 JOIN LATERAL (SELECT om.owner_id,om.id,om.version,om.body FROM owner_memory_text om WHERE om.owner_id=$1 AND om.id=m.id AND om.version=m.version OFFSET 0) t ON true
-		 JOIN LATERAL (SELECT mr.owner_id,mr.id,mr.kind,mr.version,mr.state,mr.privacy_drawer,mr.short_id FROM owner_memory_records mr WHERE mr.owner_id=$1 AND mr.id=m.id OFFSET 0) r ON true
-		 LEFT JOIN vector_scores vs ON (vs.id,vs.version)=(t.id,t.version)
-		 LEFT JOIN applicable av ON av.claim_id=t.id
-		 CROSS JOIN LATERAL (SELECT lower(t.body) AS body OFFSET 0) lb
-		 CROSS JOIN words
+		cteHeader = `WITH ` + vectorCandidates(spec.dimensions, spec.half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), ` + activeUseCTE + `, ` + linkedCTE + `, ` + wordsCTE + `, ` + refCTE + matchedCTE + `, ` + applicableCTE + `, `
+		fromClause = ` FROM matched t
+		 JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
 		 JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(t.owner_id,t.id,t.version)
-		 LEFT JOIN record_search rs ON (rs.owner_id,rs.record_id,rs.record_version)=(t.owner_id,t.id,t.version)
+		 LEFT JOIN vector_scores vs ON (vs.id,vs.version)=(t.id,t.version)
 		 LEFT JOIN LATERAL (SELECT x.pinned,x.last_effective_use_at,x.half_life_seconds,x.stability FROM activity x WHERE x.owner_id=t.owner_id AND x.record_id=t.id OFFSET 0) a ON true
 		 LEFT JOIN LATERAL (SELECT x.connector,x.external_id FROM sources x WHERE x.owner_id=t.owner_id AND x.id=t.id OFFSET 0) src ON true`
-		matchFilter = ""
+		// Keep candidate kinds aligned with owner_memory_text (exclude chunks/summaries).
+		matchFilter = ` AND r.kind IN ('source','claim','entity','episode')`
+		applicableCond = `($6='history' OR (r.kind='claim' AND EXISTS(SELECT 1 FROM applicable av WHERE av.claim_id=r.id AND av.version=t.version)) OR (r.kind!='claim' AND t.version=(SELECT max(v.version) FROM record_versions v WHERE v.owner_id=t.owner_id AND v.record_id=t.id AND v.recorded_at<=coalesce($10,now()))))`
+		lexicalExpr = `(t.text_score + t.fts_score)`
 	} else {
+		wordsCTE := `words AS MATERIALIZED (SELECT coalesce((SELECT array_agg(lower(token)) FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS tokens, lower($4) AS q, $7::text AS fallback_text)`
 		applicableCTE := `applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history')`
-		cteHeader = `WITH ` + vectorCandidates(spec.dimensions, spec.half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), ` + applicableCTE + `, ` + linkedCTE + `, ` + wordsCTE + `, `
+		cteHeader = `WITH ` + vectorCandidates(spec.dimensions, spec.half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), ` + activeUseCTE + `, ` + applicableCTE + `, ` + linkedCTE + `, ` + wordsCTE + `, `
 		fromClause = ` FROM owner_memory_text t JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
 		 LEFT JOIN vector_scores vs ON (vs.id,vs.version)=(t.id,t.version)
 		 LEFT JOIN applicable av ON av.claim_id=t.id
@@ -99,24 +186,24 @@ func buildRecallSQL(spec recallQuerySpec) string {
 		if spec.hasStructured {
 			structuredPrefix = "t.id=ANY($19::uuid[]) OR "
 		}
-		matchFilter = ` AND (` + structuredPrefix + `$4='' OR lb.body LIKE ANY(words.patterns) OR position(words.q in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
+		matchFilter = ` AND (` + structuredPrefix + `$4='' OR EXISTS(SELECT 1 FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0) OR position(words.q in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
 		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
 		 OR ` + vectorMatch + `)`
+		applicableCond = `($6='history' OR (r.kind='claim' AND t.version=av.version) OR (r.kind!='claim' AND t.version=(SELECT max(v.version) FROM record_versions v WHERE v.owner_id=t.owner_id AND v.record_id=t.id AND v.recorded_at<=coalesce($10,now()))))`
+		lexicalExpr = `(CASE WHEN $4='' THEN 0 WHEN position(words.q in lb.body)>0 THEN 5 ELSE 0 END
+		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
+		 +(SELECT count(*) FROM unnest(words.tokens) tok WHERE position(tok in lb.body)>0)::float)`
 	}
 
 	objectMatch := `t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))`
 	var scoreExpr, explicitExpr, hitsName, fusionSuffix string
 	if spec.rankFusion {
-		scoreExpr = `(CASE WHEN $4='' THEN 0 WHEN position(words.q in lb.body)>0 THEN 5 ELSE 0 END
-		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
-		 +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float) AS lexical_score, ` + strings.TrimPrefix(vectorTerm, "+") + ` AS vector_score, ` + spec.activityTerm + ` AS activity_score,`
+		scoreExpr = lexicalExpr + ` AS lexical_score, ` + strings.TrimPrefix(vectorTerm, "+") + ` AS vector_score, ` + spec.activityTerm + ` AS activity_score,`
 		explicitExpr = `(` + objectMatch + `) AS explicit`
 		hitsName = `scored`
 		fusionSuffix = `, hits AS (SELECT *, CASE WHEN lexical_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY lexical_score DESC,uid,version)) ELSE 0 END + CASE WHEN vector_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY vector_score DESC,uid,version)) ELSE 0 END + 0.002*activity_score AS score FROM scored)`
 	} else {
-		scoreExpr = `(CASE WHEN $4='' THEN 0 WHEN position(words.q in lb.body)>0 THEN 5 ELSE 0 END
-		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
-		 +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
+		scoreExpr = `(` + lexicalExpr + `
 		 ` + vectorTerm + `
 		 +CASE WHEN ` + objectMatch + ` THEN 10 ELSE 0 END
 		 +0.2*(` + spec.activityTerm + `)) AS score,`
@@ -133,7 +220,7 @@ func buildRecallSQL(spec recallQuerySpec) string {
 		 WHERE t.owner_id=$1 AND (r.kind<>'claim' OR ` + memoryread.CurrentMemorySQL("r.owner_id", "r.id") + `) AND r.state='active' AND rv.state='active'
 		 AND ($2 OR ($17 AND r.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=t.owner_id AND g.record_id=t.id AND g.principal_id=$3))
 		 AND (NOT $17 OR r.kind!='source' OR t.version=r.version)
-		 AND ($6='history' OR (r.kind='claim' AND t.version=av.version) OR (r.kind!='claim' AND t.version=(SELECT max(v.version) FROM record_versions v WHERE v.owner_id=t.owner_id AND v.record_id=t.id AND v.recorded_at<=coalesce($10,now()))))
+		 AND ` + applicableCond + `
 		 AND ($9::timestamptz IS NULL OR (rv.valid_from IS NULL OR rv.valid_from<=$9) AND (rv.valid_to IS NULL OR rv.valid_to>$9))
 		 AND ($10::timestamptz IS NULL OR rv.recorded_at<=$10)` +
 		matchFilter + `

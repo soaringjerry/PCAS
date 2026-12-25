@@ -42,11 +42,13 @@ export function OpenRouterHubCard({
   existingProviderIds,
   onPoolUpdated,
   onModalityUpdated,
+  onAddModel,
 }: {
   refreshSignal: number
   existingProviderIds: string[]
   onPoolUpdated: (updated: PoolStatus) => void
   onModalityUpdated: () => void
+  onAddModel?: () => void
 }) {
   const toast = useToast()
   const [status, setStatus] = useState<OpenRouterStatus | null>(null)
@@ -334,6 +336,13 @@ export function OpenRouterHubCard({
       actionLabel="密钥与模型目录"
       triggerAriaLabel={`OpenRouter 全量接入中心 · ${summary}`}
       sheetTitle="OpenRouter 全量接入中心"
+      extraActions={
+        onAddModel && status?.configured ? (
+          <Button type="button" size="sm" variant="quiet" onClick={onAddModel}>
+            <Plus size={12} /> 添加模型
+          </Button>
+        ) : undefined
+      }
     >
       <div className="stack-sm">
         <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>

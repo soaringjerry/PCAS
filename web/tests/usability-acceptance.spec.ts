@@ -134,6 +134,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 })
     const backend = await mock(page), before = structuredClone(backend.state)
     await page.goto('/settings?tab=models')
+    await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
     const folds = [
       { name: /Codex 登录/, content: page.getByRole('heading', { name: 'Codex App Server', exact: true }) },
       { name: /按量计费接口/, content: page.getByLabel('文本 API Base URL', { exact: true }) },

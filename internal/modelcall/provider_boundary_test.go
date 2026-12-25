@@ -122,9 +122,11 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		"internal/ai/siwc:(*ProviderError).Message":        true,
 
 		// Registry pure config/state reads & writes (zero network calls)
+		"internal/ai:(*Registry).AccountsStatus":            true,
 		"internal/ai:(*Registry).Available":                 true,
 		"internal/ai:(*Registry).ConnectionStatus":          true,
 		"internal/ai:(*Registry).DecisionStatus":            true,
+		"internal/ai:(*Registry).DeleteAccount":             true,
 		"internal/ai:(*Registry).DeleteConnection":          true,
 		"internal/ai:(*Registry).DeleteOpenRouterConfig":    true,
 		"internal/ai:(*Registry).DeletePoolProvider":        true,
@@ -143,6 +145,7 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		"internal/ai:(*Registry).PoolStatus":                true,
 		"internal/ai:(*Registry).Providers":                 true,
 		"internal/ai:(*Registry).RoutingPolicy":             true,
+		"internal/ai:(*Registry).SaveAccount":               true,
 		"internal/ai:(*Registry).SaveConnection":            true,
 		"internal/ai:(*Registry).SaveDecisionSettings":      true,
 		"internal/ai:(*Registry).SaveOpenRouterConfig":      true,
@@ -172,19 +175,20 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 	// Explicitly scoped zero-billing metadata / OAuth / CLI lifecycle endpoints.
 	// Every entry is pinned to the exact files permitted to invoke it.
 	scopedMetaAllowed := map[string]map[string]bool{
-		"internal/ai:(*Registry).OpenRouterStatus":  {"internal/httpapi/model_settings.go": true},
-		"internal/ai:(*Registry).OpenRouterCatalog": {"internal/httpapi/model_settings.go": true},
-		"internal/ai:(*Codex).Account":              {"internal/httpapi/workspace.go": true},
-		"internal/ai:(*Codex).Login":                {"internal/httpapi/workspace.go": true},
-		"internal/ai:(*Codex).Logout":               {"internal/httpapi/workspace.go": true},
-		"internal/ai:(*Codex).Limits":               {"internal/httpapi/workspace.go": true},
-		"internal/ai:(*Codex).Models":               {"internal/httpapi/workspace.go": true},
-		"internal/ai/siwc:(*Manager).Begin":         {"internal/httpapi/chatgpt_direct.go": true, "cmd/pcas/chatgpt.go": true, "cmd/pcas-chatgpt-login/main.go": true},
-		"internal/ai/siwc:(*Manager).Complete":      {"internal/httpapi/chatgpt_direct.go": true},
-		"internal/ai/siwc:(*Manager).Refresh":       {"internal/httpapi/chatgpt_direct.go": true},
-		"internal/ai/siwc:(*Manager).Logout":        {"internal/httpapi/chatgpt_direct.go": true},
-		"internal/ai/siwc:(*Manager).Models":        {"internal/httpapi/chatgpt_direct.go": true},
-		"internal/ai/siwc:(*Manager).Import":        {"cmd/pcas/chatgpt.go": true},
+		"internal/ai:(*Registry).OpenRouterStatus":      {"internal/httpapi/model_settings.go": true},
+		"internal/ai:(*Registry).OpenRouterCatalog":     {"internal/httpapi/model_settings.go": true},
+		"internal/ai:(*Registry).DiscoverAccountModels": {"internal/httpapi/model_accounts.go": true},
+		"internal/ai:(*Codex).Account":                  {"internal/httpapi/workspace.go": true},
+		"internal/ai:(*Codex).Login":                    {"internal/httpapi/workspace.go": true},
+		"internal/ai:(*Codex).Logout":                   {"internal/httpapi/workspace.go": true},
+		"internal/ai:(*Codex).Limits":                   {"internal/httpapi/workspace.go": true},
+		"internal/ai:(*Codex).Models":                   {"internal/httpapi/workspace.go": true},
+		"internal/ai/siwc:(*Manager).Begin":             {"internal/httpapi/chatgpt_direct.go": true, "cmd/pcas/chatgpt.go": true, "cmd/pcas-chatgpt-login/main.go": true},
+		"internal/ai/siwc:(*Manager).Complete":          {"internal/httpapi/chatgpt_direct.go": true},
+		"internal/ai/siwc:(*Manager).Refresh":           {"internal/httpapi/chatgpt_direct.go": true},
+		"internal/ai/siwc:(*Manager).Logout":            {"internal/httpapi/chatgpt_direct.go": true},
+		"internal/ai/siwc:(*Manager).Models":            {"internal/httpapi/chatgpt_direct.go": true},
+		"internal/ai/siwc:(*Manager).Import":            {"cmd/pcas/chatgpt.go": true},
 		// Offline CLI live lifecycle verification (runs without DB/gateway).
 		"internal/ai/siwc:(*Manager).Verify": {"cmd/pcas/chatgpt.go": true},
 	}

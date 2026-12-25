@@ -110,7 +110,7 @@ var defaultKinds = []string{"fact", "preference", "decision", "intention", "plan
 func Agents(models []memory.ModelInfo) []workspace.Agent {
 	agents := []workspace.Agent{{ID: "manual", Name: "手动交接", Channel: "manual", Enabled: true, MemoryKinds: append([]string{}, defaultKinds...), Note: "复制上下文到任意 AI，再粘贴结果"}}
 	for _, p := range models {
-		if p.Embedding || p.Transcription {
+		if p.Embedding || p.Transcription || p.Protocol == "openrouter_decisions" {
 			continue
 		}
 		note := "通用 API · " + p.Model

@@ -354,9 +354,10 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
 
   await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'Claude Sonnet 4.6' })).toContainText('$3/$15 /1M')
 
-  // 4. Verify Decision (JEV) drawer & ASR drawer independently.
+  // 4. Verify Decision (JEV) drawer & ASR drawer independently (expand legacy compatibility fold).
   const hub = page.getByRole('button', { name: /^OpenRouter 全量接入中心/ })
   await expect(hub).toHaveAccessibleName(/决策 typesafe\/jev-1\.14/)
+  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
   await page.getByRole('button', { name: /^证据筛选（JEV 决策模型）/ }).click()
   const enabled = page.getByRole('switch', { name: '启用决策模型' })
   await expect(enabled).toBeChecked()

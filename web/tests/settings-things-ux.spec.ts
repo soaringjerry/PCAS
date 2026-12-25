@@ -267,7 +267,8 @@ test('settings open with the grouped nav and everyday fields, and keep keys and 
   await expect(page.locator('input[type=password], input[type=url]')).toHaveCount(0)
   await expect(page.getByRole('spinbutton')).toHaveCount(0)
   for (const gone of ['Chat Completions', 'Base URL', 'Webhook', 'Jev', '由 Jev 判断去向', '曝光']) await expect(page.getByText(gone)).toHaveCount(0)
-  // The DApp cards that hold them still say where each one stands.
+  // The legacy DApp card sits inside the collapsed compatibility fold and still reports status.
+  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
   await expect(page.getByRole('button', { name: /^按量计费接口/ })).toHaveAccessibleName(/已填密钥 · gpt-fake · 向量还没填/)
   expect(m.commands).toEqual([])
   expect(m.errors).toEqual([])
@@ -282,8 +283,8 @@ test('first use flags missing reminder channel or model in grouped nav and takes
   await expect(modelsLink.locator('.set-side-dot')).toBeVisible()
   await modelsLink.click()
   await expect(page).toHaveURL(/\/settings\?tab=models/)
-  await expect(page.getByText('还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。')).toBeVisible()
-  await expect(page.getByText('待在下方账号或密钥卡片完成连接')).toBeVisible()
+  await expect(page.getByText('还没有可用模型。先在下方「三级 · 供应商与订阅」接好账号或密钥，再点「+ 添加模型」勾选想要的模型。')).toBeVisible()
+  await expect(page.getByText('待在下方供应商完成连接')).toBeVisible()
   expect(m.commands).toEqual([])
 })
 
@@ -406,7 +407,8 @@ test('a model card keeps its switch in sight, opens its permission drawer cleanl
 test('the pay-per-use API opens from its row, saves what was typed, and no longer promises the old routing', async ({ page }) => {
   const m = await mock(page)
   await page.goto('/settings?tab=models')
-  // The same path the real-backend model-api spec takes.
+  // Legacy pay-per-use API form sits inside the collapsed compatibility fold at the bottom of Tier 3.
+  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByRole('heading', { name: 'API 与向量接入' })).toBeVisible()
   await expect(page.getByText(/保存后可在上方行内直接点「测试连通」/)).toBeVisible()
@@ -431,35 +433,35 @@ test('adding, editing, and removing a model provider works through the single un
   const m = await mock(page)
   await page.goto('/settings?tab=models')
 
-  // Single obvious top-level CTA opens the preset drawer (no nested fold hunting).
-  await page.getByRole('button', { name: '添加模型供应商' }).click()
+  // Single obvious Tier-2 CTA opens the model drawer.
+  await page.getByRole('button', { name: '添加模型', exact: true }).click()
   const sheet = page.getByRole('dialog')
-  await expect(sheet.getByRole('heading', { name: '添加模型供应商' })).toBeVisible()
+  await expect(sheet.getByRole('heading', { name: '添加模型到模型库' })).toBeVisible()
 
-  // Switching preset auto-fills Base URL, model, and local/free defaults.
+  // Switch to standalone preset picker when no Tier-3 accounts are returned in mock.
   await sheet.getByLabel('筛选模型厂家').fill('通义')
   await sheet.getByRole('button', { name: /阿里通义千问/ }).click()
-  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1')
-  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('qwen-plus')
+  await expect(sheet.getByLabel('接口地址')).toHaveValue('https://dashscope.aliyuncs.com/compatible-mode/v1')
+  await expect(sheet.getByLabel('模型名称')).toHaveValue('qwen-plus')
 
   // Built-in search model preset (Perplexity) enables Search capability automatically.
   await sheet.getByLabel('筛选模型厂家').fill('')
   await sheet.getByRole('group', { name: '按类别筛选厂家' }).getByRole('button', { name: '联网' }).click()
   await sheet.getByRole('button', { name: /Perplexity Sonar/ }).click()
-  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://api.perplexity.ai')
-  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('sonar')
+  await expect(sheet.getByLabel('接口地址')).toHaveValue('https://api.perplexity.ai')
+  await expect(sheet.getByLabel('模型名称')).toHaveValue('sonar')
 
   await sheet.getByRole('group', { name: '按类别筛选厂家' }).getByRole('button', { name: '全部' }).click()
   await sheet.getByRole('button', { name: /本地 Ollama/ }).click()
-  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('http://127.0.0.1:11434/v1')
-  await expect(sheet.getByLabel('供应商模型名')).toHaveValue('qwen2.5:14b')
+  await expect(sheet.getByLabel('接口地址')).toHaveValue('http://127.0.0.1:11434/v1')
+  await expect(sheet.getByLabel('模型名称')).toHaveValue('qwen2.5:14b')
 
-  // Switch back to DeepSeek, pick deepseek-reasoner chip, enter only API Key and save.
+  // Switch back to DeepSeek, enter deepseek-reasoner & API Key and save.
   await sheet.getByRole('button', { name: /DeepSeek/ }).click()
-  await expect(sheet.getByLabel('供应商接口地址')).toHaveValue('https://api.deepseek.com/v1')
-  await sheet.getByRole('button', { name: 'deepseek-reasoner' }).click()
-  await sheet.getByLabel('供应商 API Key').fill('sk-deepseek-fake')
-  await sheet.getByRole('button', { name: '保存并加入模型池' }).click()
+  await expect(sheet.getByLabel('接口地址')).toHaveValue('https://api.deepseek.com/v1')
+  await sheet.getByLabel('模型名称').fill('deepseek-reasoner')
+  await sheet.getByLabel('API Key').fill('sk-deepseek-fake')
+  await sheet.getByRole('button', { name: '加入模型库' }).click()
 
   await expect(sheet).toHaveCount(0)
   expect(m.posts.at(-1)).toMatchObject({
@@ -477,25 +479,24 @@ test('adding, editing, and removing a model provider works through the single un
     },
   })
 
-  // Only ONE top-level add-provider button exists on the page (no duplicate bottom button).
+  // Only ONE top-level add-model button exists in Tier 2.
   await expect(page.getByRole('button', { name: '添加更多供应商' })).toHaveCount(0)
 
-  // Appears cleanly ONCE in the unified provider list — even when synced into workspace_agents —
-  // with inline Test, Edit & Remove actions.
+  // Appears cleanly ONCE in the unified provider list with inline Test, Edit & Remove actions.
   const customRow = page.locator('.custom-provider-row').filter({ hasText: 'DeepSeek' })
   await expect(customRow).toHaveCount(1)
   await expect(customRow).toContainText('deepseek-reasoner')
 
-  // 1-click live connectivity probe works directly on the provider row.
+  // 1-click live connectivity probe works directly on the model row.
   await customRow.getByRole('button', { name: '测试 DeepSeek' }).click()
-  await expect(customRow.getByText('连通正常 · 245ms · 回复：OK')).toBeVisible()
+  await expect(customRow.getByText('连通正常 · 245ms · OK')).toBeVisible()
   expect(m.posts.at(-1)).toMatchObject({ path: '/v1/models/pool/deepseek-reasoner/test', method: 'POST' })
 
   // Edit in place without re-entering API Key.
   await customRow.getByRole('button', { name: '编辑 DeepSeek' }).click()
   const editSheet = page.getByRole('dialog')
-  await expect(editSheet.getByRole('heading', { name: '编辑模型供应商 · DeepSeek' })).toBeVisible()
-  await editSheet.getByLabel('供应商显示名称').fill('DeepSeek 深度版')
+  await expect(editSheet.getByRole('heading', { name: '编辑模型 · DeepSeek' })).toBeVisible()
+  await editSheet.getByLabel('模型显示名称').fill('DeepSeek 深度版')
   await editSheet.getByRole('button', { name: '保存修改' }).click()
   await expect(editSheet).toHaveCount(0)
   expect(m.posts.at(-1)).toMatchObject({
@@ -511,7 +512,7 @@ test('adding, editing, and removing a model provider works through the single un
 
   // Drawer fits mobile 390px with zero horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 })
-  await page.getByRole('button', { name: '添加模型供应商' }).click()
+  await page.getByRole('button', { name: '添加模型', exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
   expect(await noSidewaysScroll(page)).toBe(true)
   await page.keyboard.press('Escape')
@@ -520,8 +521,17 @@ test('adding, editing, and removing a model provider works through the single un
   await page.getByRole('button', { name: '移除 DeepSeek 深度版' }).click()
   await expect(page.locator('.custom-provider-row')).toHaveCount(0)
 
-  // Multi-search provider pool: add Bocha + Parallel Search simultaneously, test each and aggregated search, then remove one.
+  // Embedding quick presets still work cleanly in the legacy compatibility fold.
   await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
+  await page.getByRole('button', { name: /^按量计费接口/ }).click()
+  await page.getByRole('group', { name: '常用向量模型厂家预设' }).getByRole('button', { name: '硅基流动 BGE-M3' }).click()
+  await expect(page.getByLabel('向量 Base URL', { exact: true })).toHaveValue('https://api.siliconflow.cn/v1')
+  await expect(page.getByLabel('向量模型', { exact: true })).toHaveValue('BAAI/bge-m3')
+  await page.keyboard.press('Escape')
+
+  // Multi-search provider pool now lives on /inputs: add Bocha + Parallel Search simultaneously, test, and remove one.
+  await page.goto('/inputs')
   await page.getByRole('button', { name: /^联网搜索供应商/ }).click()
   await page.getByRole('button', { name: /Parallel Search/ }).click()
   await expect(page.getByLabel('搜索接口地址')).toHaveValue('https://api.parallel.ai/v1/search')
@@ -548,12 +558,6 @@ test('adding, editing, and removing a model provider works through the single un
   await page.getByRole('button', { name: '移除搜索 博查 Bocha' }).click()
   await expect(page.getByText('外部联网搜索池（已启用 1 / 1）')).toBeVisible()
   await page.keyboard.press('Escape')
-
-  // Embedding quick presets fill Base URL & model in one click.
-  await page.getByRole('button', { name: /^按量计费接口/ }).click()
-  await page.getByRole('group', { name: '常用向量模型厂家预设' }).getByRole('button', { name: '硅基流动 BGE-M3' }).click()
-  await expect(page.getByLabel('向量 Base URL', { exact: true })).toHaveValue('https://api.siliconflow.cn/v1')
-  await expect(page.getByLabel('向量模型', { exact: true })).toHaveValue('BAAI/bge-m3')
 
   expect(m.errors).toEqual([])
 })
@@ -587,6 +591,7 @@ test('on a phone the settings fit the screen and the rows still open', async ({ 
   await page.getByRole('button', { name: /^Telegram/ }).click()
   await expect(page.getByLabel('Telegram bot token')).toBeVisible()
   await page.getByRole('navigation', { name: '设置分组' }).getByRole('link', { name: '模型与预算' }).click()
+  await page.getByRole('button', { name: /旧版专项高级设置/ }).click()
   await page.getByRole('button', { name: /^按量计费接口/ }).click()
   await expect(page.getByLabel('文本 API Base URL', { exact: true })).toBeVisible()
   expect(await noSidewaysScroll(page)).toBe(true)

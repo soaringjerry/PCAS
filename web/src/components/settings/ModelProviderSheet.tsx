@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Cpu, KeyRound, Sparkles } from 'lucide-react'
+import { KeyRound, Plus, RefreshCw, Search, Sparkles } from 'lucide-react'
 import {
   providerInputPrice,
   providerOutputPrice,
-  type OpenRouterCatalogItem,
-  type OpenRouterCatalogResult,
+  type AccountModelsResult,
+  type AccountView,
+  type DiscoveredModel,
+  type ModelModality,
   type PoolProviderView,
   type PoolStatus,
 } from '../../domain/inputs'
@@ -12,20 +14,36 @@ import { api } from '../../store/api'
 import { useToast } from '../../store/toast'
 import { SideSheet } from '../Overlay'
 import { Button, Fold, Spinner, Tag } from '../ui'
-import { type PresetCategory, type ProviderPreset, PRESETS } from './providerPresets'
-import { RESERVED_IDS, isOpenRouterHost, slugifyId, buildUniqueId, looksLocalHost } from './providerIds'
+import { ACCOUNT_KIND_LABELS, MODALITY_LABELS } from './accountPresets'
+import { RESERVED_IDS, buildUniqueId, isOpenRouterHost, looksLocalHost, slugifyId } from './providerIds'
+import { PRESETS, type PresetCategory, type ProviderPreset } from './providerPresets'
 import { ProviderPresetPicker } from './ProviderPresetPicker'
+
+const MODALITY_OPTIONS: Array<{ key: ModelModality; label: string }> = [
+  { key: 'chat', label: '对话 / 思考' },
+  { key: 'embedding', label: '记忆向量' },
+  { key: 'transcription', label: '语音识别' },
+  { key: 'decision', label: '证据快筛' },
+]
 
 export function ModelProviderSheet({
   editing,
+  accounts = [],
+  initialAccountId,
+  initialModality,
   existingIds,
   openRouterKeyAvailable = false,
+  onOpenAddAccount,
   onSaved,
   onClose,
 }: {
   editing: PoolProviderView | null
+  accounts?: AccountView[]
+  initialAccountId?: string
+  initialModality?: ModelModality
   existingIds: string[]
   openRouterKeyAvailable?: boolean
+  onOpenAddAccount?: () => void
   onSaved: (updated: PoolStatus) => void
   onClose: () => void
 }) {
@@ -33,76 +51,160 @@ export function ModelProviderSheet({
   const isEdit = Boolean(editing)
   const existingSet = useMemo(() => new Set(existingIds.map((x) => x.toLowerCase())), [existingIds])
 
+  const initialAcc = editing?.account_id
+    ? editing.account_id
+    : initialAccountId
+      ? initialAccountId
+      : isEdit
+        ? ''
+        : (accounts.find((a) => a.available)?.id ?? accounts[0]?.id ?? '')
+
+  const [accountId, setAccountId] = useState<string>(initialAcc)
+  const selectedAccount = useMemo(
+    () => accounts.find((a) => a.id === accountId) ?? null,
+    [accounts, accountId],
+  )
+  const isSubscriptionAccount = selectedAccount?.kind === 'codex' || selectedAccount?.kind === 'siwc'
+
+  const [modality, setModality] = useState<ModelModality>(
+    (editing?.modality === 'embedding' || editing?.modality === 'transcription' || editing?.modality === 'decision'
+      ? editing.modality
+      : initialModality ?? 'chat') as ModelModality,
+  )
+
+  // Standalone / legacy preset fallback when user picks "独立配置（不绑定供应商）"
   const initialPreset = PRESETS[0]
   const [category, setCategory] = useState<PresetCategory>('all')
   const [presetQuery, setPresetQuery] = useState('')
   const [presetKey, setPresetKey] = useState<string>(isEdit ? 'custom' : initialPreset.key)
-  const [name, setName] = useState(editing?.name ?? initialPreset.name)
-  const [model, setModel] = useState(editing?.model ?? initialPreset.models[0])
-  const [baseURL, setBaseURL] = useState(editing?.base_url ?? initialPreset.baseURL)
+
+  const [name, setName] = useState(editing?.name ?? '')
+  const [model, setModel] = useState(editing?.model ?? '')
+  const [baseURL, setBaseURL] = useState(editing?.base_url ?? (initialAcc ? '' : initialPreset.baseURL))
   const [apiKey, setApiKey] = useState('')
-  const [protocol, setProtocol] = useState<'openai' | 'responses' | 'anthropic'>(
-    (editing?.protocol === 'responses' || editing?.protocol === 'anthropic' ? editing.protocol : 'openai') as
-      | 'openai'
-      | 'responses'
-      | 'anthropic',
+  const [protocol, setProtocol] = useState<string>(
+    editing?.protocol ?? (selectedAccount?.default_protocol || 'openai'),
   )
   const [tier, setTier] = useState<'local' | 'fast' | 'balanced' | 'reasoning'>(
-    (editing?.tier === 'local' || editing?.tier === 'fast' || editing?.tier === 'reasoning' ? editing.tier : editing ? 'balanced' : initialPreset.tier) as
-      | 'local'
-      | 'fast'
-      | 'balanced'
-      | 'reasoning',
+    (editing?.tier === 'local' || editing?.tier === 'fast' || editing?.tier === 'reasoning'
+      ? editing.tier
+      : selectedAccount?.local
+        ? 'local'
+        : 'balanced') as 'local' | 'fast' | 'balanced' | 'reasoning',
   )
-  const [local, setLocal] = useState(editing ? editing.local : initialPreset.local)
-  const [vision, setVision] = useState(editing ? editing.vision : initialPreset.vision)
-  const [searchCapable, setSearchCapable] = useState(editing ? editing.search : Boolean(initialPreset.search))
-  const [uncensored, setUncensored] = useState(editing ? editing.uncensored : Boolean(initialPreset.uncensored))
-  const [isFree, setIsFree] = useState(editing ? editing.cost_mode === 'free' : Boolean(initialPreset.free))
-  const [inputPrice, setInputPrice] = useState(String(editing ? providerInputPrice(editing) : initialPreset.inputPrice))
-  const [outputPrice, setOutputPrice] = useState(String(editing ? providerOutputPrice(editing) : initialPreset.outputPrice))
+  const [local, setLocal] = useState(editing ? editing.local : Boolean(selectedAccount?.local))
+  const [vision, setVision] = useState(editing ? editing.vision : true)
+  const [searchCapable, setSearchCapable] = useState(editing ? editing.search : false)
+  const [uncensored, setUncensored] = useState(editing ? editing.uncensored : false)
+  const [isFree, setIsFree] = useState(
+    editing ? editing.cost_mode === 'free' : Boolean(selectedAccount?.local),
+  )
+  const [inputPrice, setInputPrice] = useState(
+    String(editing ? providerInputPrice(editing) : modality === 'embedding' ? 0.02 : modality === 'decision' ? 0.042 : 0.25),
+  )
+  const [outputPrice, setOutputPrice] = useState(String(editing ? providerOutputPrice(editing) : 1))
+  const [audioPrice, setAudioPrice] = useState(String(editing?.audio_usd_per_minute ?? 0.0015))
+  const [language, setLanguage] = useState(editing?.language ?? '')
+  const [dimensions, setDimensions] = useState(editing?.dimensions ?? 0)
   const [customId, setCustomId] = useState(editing?.id ?? '')
   const [idTouched, setIdTouched] = useState(isEdit)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [orSearch, setOrSearch] = useState('')
-  const [orPickerOpen, setOrPickerOpen] = useState(false)
-  const [orLoading, setOrLoading] = useState(false)
-  const [orItems, setOrItems] = useState<OpenRouterCatalogItem[]>([])
 
-  const usingOpenRouter = isOpenRouterHost(baseURL)
-  const canInheritOpenRouterKey = usingOpenRouter && openRouterKeyAvailable
+  // Live model discovery for the chosen Tier-3 account
+  const [discQuery, setDiscQuery] = useState('')
+  const [discOnlyFree, setDiscOnlyFree] = useState(false)
+  const [discLoading, setDiscLoading] = useState(false)
+  const [discResult, setDiscResult] = useState<AccountModelsResult | null>(null)
+  const [discTick, setDiscTick] = useState(0)
+
+  const effectiveModality: ModelModality = isSubscriptionAccount ? 'chat' : modality
 
   useEffect(() => {
-    if (!orPickerOpen || !usingOpenRouter) return
+    if (!accountId || !selectedAccount?.supports_discovery) {
+      return
+    }
     let alive = true
     const timer = window.setTimeout(() => {
-      setOrLoading(true)
-      const qs = new URLSearchParams({ kind: 'chat', limit: '30' })
-      if (orSearch.trim()) qs.set('q', orSearch.trim())
-      api<OpenRouterCatalogResult>(`/v1/models/openrouter/catalog?${qs.toString()}`)
+      setDiscLoading(true)
+      const qs = new URLSearchParams({ modality: effectiveModality, limit: '50' })
+      if (discQuery.trim()) qs.set('q', discQuery.trim())
+      api<AccountModelsResult>(`/v1/models/accounts/${encodeURIComponent(accountId)}/models?${qs.toString()}`)
         .then((res) => {
-          if (alive) setOrItems(Array.isArray(res?.items) ? res.items : [])
+          if (alive) setDiscResult(res)
         })
         .catch(() => {
-          if (alive) setOrItems([])
+          if (alive) setDiscResult({ account_id: accountId, source: 'curated', warning: '暂未拉取到远端列表，可直接手动输入模型 ID', models: [] })
         })
         .finally(() => {
-          if (alive) setOrLoading(false)
+          if (alive) setDiscLoading(false)
         })
-    }, 180)
+    }, 160)
     return () => {
       alive = false
       window.clearTimeout(timer)
     }
-  }, [orPickerOpen, orSearch, usingOpenRouter])
+  }, [accountId, selectedAccount?.supports_discovery, effectiveModality, discQuery, discTick])
 
-  const activePreset = useMemo(() => PRESETS.find((p) => p.key === presetKey) ?? null, [presetKey])
-  const resolvedId = useMemo(() => {
-    if (isEdit && editing) return editing.id
-    if (idTouched) return slugifyId(customId)
-    return buildUniqueId(presetKey, model, name, existingSet)
-  }, [customId, editing, existingSet, idTouched, isEdit, model, name, presetKey])
+  const selectAccount = (nextAccId: string) => {
+    setAccountId(nextAccId)
+    setError('')
+    const acc = accounts.find((a) => a.id === nextAccId)
+    if (!acc) {
+      setBaseURL(initialPreset.baseURL)
+      setProtocol(initialPreset.protocol)
+      setLocal(initialPreset.local)
+      return
+    }
+    setLocal(acc.local)
+    setBaseURL('')
+    if (acc.kind === 'codex' || acc.kind === 'siwc') {
+      setModality('chat')
+      setProtocol(acc.kind)
+      setIsFree(false)
+      setVision(true)
+    } else if (acc.kind === 'gemini' && effectiveModality === 'embedding') {
+      setProtocol('gemini')
+    } else if (effectiveModality === 'decision') {
+      setProtocol('openrouter_decisions')
+    } else {
+      setProtocol(acc.default_protocol === 'gemini' ? 'openai' : acc.default_protocol || 'openai')
+    }
+    if (acc.local) {
+      setTier('local')
+      setIsFree(true)
+      setInputPrice('0')
+      setOutputPrice('0')
+      setAudioPrice('0')
+    }
+  }
+
+  const pickDiscovered = (item: DiscoveredModel) => {
+    setModel(item.id)
+    const shortName = item.name.replace(/^[^:]+:\s*/, '').slice(0, 56) || item.id
+    const prefix = selectedAccount ? `${selectedAccount.name} · ` : ''
+    setName(`${prefix}${shortName}`.slice(0, 72))
+    if (item.protocol) setProtocol(item.protocol)
+    else if (selectedAccount?.kind === 'gemini' && effectiveModality === 'embedding') setProtocol('gemini')
+    if (item.tier === 'local' || item.tier === 'fast' || item.tier === 'balanced' || item.tier === 'reasoning') {
+      setTier(item.tier)
+    }
+    if (item.vision !== undefined) setVision(Boolean(item.vision))
+    if (item.search !== undefined) setSearchCapable(Boolean(item.search))
+    if (item.dimensions) setDimensions(item.dimensions)
+    if (item.free || selectedAccount?.local) {
+      setIsFree(true)
+      setInputPrice('0')
+      setOutputPrice('0')
+      setAudioPrice('0')
+    } else if (!isSubscriptionAccount) {
+      setIsFree(false)
+      if (item.input_usd_per_million) setInputPrice(String(item.input_usd_per_million))
+      if (item.output_usd_per_million) setOutputPrice(String(item.output_usd_per_million))
+      if (item.audio_usd_per_minute) setAudioPrice(String(item.audio_usd_per_minute))
+    }
+    if (!isEdit) setIdTouched(false)
+  }
 
   const applyPreset = (preset: ProviderPreset) => {
     setPresetKey(preset.key)
@@ -123,109 +225,270 @@ export function ModelProviderSheet({
     setError('')
   }
 
-  const handleBaseURLChange = (nextURL: string) => {
-    setBaseURL(nextURL)
-    if (!isEdit && looksLocalHost(nextURL) && !local) {
-      setLocal(true)
-      setTier('local')
-      setIsFree(true)
-      setInputPrice('0')
-      setOutputPrice('0')
-    }
-  }
+  const resolvedId = useMemo(() => {
+    if (isEdit && editing) return editing.id
+    if (idTouched) return slugifyId(customId)
+    return buildUniqueId(accountId || presetKey, model, name, existingSet)
+  }, [accountId, customId, editing, existingSet, idTouched, isEdit, model, name, presetKey])
+
+  const activeDiscResult =
+    accountId && selectedAccount?.supports_discovery && discResult?.account_id === accountId ? discResult : null
+
+  const visibleDiscovered = useMemo(() => {
+    const list = activeDiscResult?.models ?? []
+    return discOnlyFree ? list.filter((m) => m.free) : list
+  }, [activeDiscResult, discOnlyFree])
+
+  const usingOpenRouter = !accountId && isOpenRouterHost(baseURL)
+  const canInheritOpenRouterKey = usingOpenRouter && openRouterKeyAvailable
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError('')
-
-    const trimmedName = name.trim()
     const trimmedModel = model.trim()
+    const trimmedName = (name.trim() || `${selectedAccount?.name ? selectedAccount.name + ' · ' : ''}${trimmedModel}`).slice(0, 72)
     const trimmedURL = baseURL.trim().replace(/\/+$/, '')
     const trimmedKey = apiKey.trim()
     const id = resolvedId
 
-    if (!trimmedName || !trimmedModel || !trimmedURL) {
-      setError('请填写显示名称、接口地址与模型名')
+    if (!trimmedModel) {
+      setError('请从列表挑选或手动填写模型 ID')
       return
     }
-    try {
-      const parsed = new URL(trimmedURL)
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        setError('接口地址必须以 http:// 或 https:// 开头')
-        return
-      }
-    } catch {
-      setError('接口地址格式无效，请输入完整的 http(s):// 地址')
+    if (!accountId && !trimmedURL) {
+      setError('请选择所属供应商，或在独立配置里填写接口地址')
       return
     }
-    if (!local && looksLocalHost(trimmedURL)) {
-      setError('检测到本机/内网地址，请在下方「高级选项」中勾选「本地私有模型」')
+    if (!id || (!isEdit && (existingSet.has(id) || RESERVED_IDS.has(id)))) {
+      setError('模型标识冲突或无效，请在高级选项里修改标识')
       return
     }
-    if (!id || RESERVED_IDS.has(id) || !/^[a-z0-9_-]{1,64}$/.test(id)) {
-      setError('标识 ID 需由小写英文、数字、短横线或下划线组成，且不能与系统内置 ID 重名')
+    if (!accountId && !local && !trimmedKey && !canInheritOpenRouterKey && !(isEdit && editing?.key_configured && trimmedURL === editing.base_url)) {
+      setError('请填写 API Key')
       return
     }
-    if (!isEdit && existingSet.has(id)) {
-      setError(`标识 ID「${id}」已存在，请在高级选项中更换或直接编辑原模型`)
+
+    const parsedIn = isFree || isSubscriptionAccount ? 0 : Number(inputPrice)
+    const parsedOut = isFree || isSubscriptionAccount || effectiveModality !== 'chat' ? 0 : Number(outputPrice)
+    const parsedAudio = isFree || effectiveModality !== 'transcription' ? 0 : Number(audioPrice)
+    if (Number.isNaN(parsedIn) || parsedIn < 0 || Number.isNaN(parsedOut) || parsedOut < 0 || Number.isNaN(parsedAudio) || parsedAudio < 0) {
+      setError('单价不能为负数')
       return
     }
-    const urlChangedOnEdit = isEdit && editing && trimmedURL !== (editing.base_url ?? '').replace(/\/+$/, '')
-    if (!local && !trimmedKey && !canInheritOpenRouterKey && (!isEdit || urlChangedOnEdit)) {
-      setError(
-        urlChangedOnEdit
-          ? '更换了接口地址，需要重新填写对应的 API Key'
-          : '云端模型需要填写 API Key（如果是本地模型，请选「本地 Ollama」或勾选「本地私有模型」）',
-      )
-      return
-    }
-    const inNum = isFree ? 0 : Number(inputPrice)
-    const outNum = isFree ? 0 : Number(outputPrice)
-    if (Number.isNaN(inNum) || Number.isNaN(outNum) || inNum < 0 || outNum < 0) {
-      setError('单价必须为不小于 0 的数字')
-      return
-    }
-    if (!isFree && !local && inNum + outNum === 0) {
-      setError('按量付费模型请填写输入或输出单价，或勾选「免费 / 不计费」')
-      return
-    }
+
+    const effectiveProtocol =
+      isSubscriptionAccount
+        ? selectedAccount!.kind
+        : effectiveModality === 'decision'
+          ? 'openrouter_decisions'
+          : effectiveModality === 'transcription'
+            ? 'openai'
+            : protocol || 'openai'
 
     setBusy(true)
     try {
       const updated = await api<PoolStatus>('/v1/models/pool', {
         id,
+        account_id: accountId || '',
+        modality: effectiveModality,
         name: trimmedName,
-        protocol,
-        base_url: trimmedURL,
-        api_key: trimmedKey,
+        protocol: effectiveProtocol,
+        base_url: accountId ? '' : trimmedURL,
+        api_key: accountId ? '' : trimmedKey,
         model: trimmedModel,
-        tier,
+        tier: effectiveModality === 'chat' ? (local ? 'local' : tier) : 'balanced',
         local,
-        uncensored,
-        vision,
-        search: searchCapable,
-        input_usd_per_million: inNum,
-        output_usd_per_million: outNum,
-        cost_mode: isFree || (local && inNum + outNum === 0) ? 'free' : 'paid',
-        enabled: true,
+        uncensored: effectiveModality === 'chat' ? uncensored : false,
+        vision: effectiveModality === 'chat' ? vision : false,
+        search: effectiveModality === 'chat' ? searchCapable : false,
+        input_usd_per_million: parsedIn,
+        output_usd_per_million: parsedOut,
+        audio_usd_per_minute: parsedAudio,
+        language: effectiveModality === 'transcription' ? language.trim() : '',
+        dimensions: effectiveModality === 'embedding' ? dimensions : 0,
+        cost_mode: isSubscriptionAccount ? 'subscription' : isFree || (local && parsedIn + parsedOut + parsedAudio === 0) ? 'free' : 'paid',
+        enabled: editing ? editing.enabled : true,
       })
-      toast.show(isEdit ? `已更新「${trimmedName}」配置` : `已添加「${trimmedName}」，可立即参与调度`)
+      toast.show(isEdit ? `已更新模型「${trimmedName}」` : `已将「${trimmedName}」加入模型库`)
       onSaved(updated)
       onClose()
     } catch (err) {
-      setError(err instanceof Error ? err.message : '保存失败，请检查地址、密钥与配置项')
+      setError(err instanceof Error ? err.message : '保存模型失败')
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <SideSheet
-      title={isEdit ? `编辑模型供应商 · ${editing?.name}` : '添加模型供应商'}
-      onClose={onClose}
-    >
+    <SideSheet title={isEdit ? `编辑模型 · ${editing?.name}` : '添加模型到模型库'} onClose={onClose}>
       <form className="stack" onSubmit={(e) => void submit(e)}>
-        {!isEdit && (
+        {/* Step 1: Choose Tier-3 Supplier / Subscription */}
+        <div className="stack-sm">
+          <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <strong className="small">1. 选择所属供应商 / 订阅</strong>
+            {onOpenAddAccount && !isEdit && (
+              <button
+                type="button"
+                className="link-btn tiny"
+                onClick={() => {
+                  onClose()
+                  onOpenAddAccount()
+                }}
+              >
+                + 先接入新供应商
+              </button>
+            )}
+          </div>
+          <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="选择所属供应商">
+            {accounts.map((acc) => {
+              const active = accountId === acc.id
+              return (
+                <button
+                  key={acc.id}
+                  type="button"
+                  className={`provider-model-chip${active ? ' on' : ''}`}
+                  aria-pressed={active}
+                  onClick={() => selectAccount(acc.id)}
+                >
+                  {acc.name}
+                  {!acc.available ? '（未连接）' : ''}
+                </button>
+              )
+            })}
+            <button
+              type="button"
+              className={`provider-model-chip${accountId === '' ? ' on' : ''}`}
+              aria-pressed={accountId === ''}
+              onClick={() => selectAccount('')}
+            >
+              独立配置（自定义 Key）
+            </button>
+          </div>
+          {selectedAccount && (
+            <div className="tiny muted">
+              {ACCOUNT_KIND_LABELS[selectedAccount.kind] ?? selectedAccount.kind}
+              {selectedAccount.base_url ? ` · ${selectedAccount.base_url}` : ''}
+              {selectedAccount.available ? ' · 自动共享该供应商凭据，无需重填密钥' : ' · 提示：请确保已在第三级完成该供应商的连接'}
+            </div>
+          )}
+        </div>
+
+        {/* Step 2: Choose Modality */}
+        {!isSubscriptionAccount && (
+          <div className="stack-sm">
+            <strong className="small">2. 选择模型用途（模态）</strong>
+            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label="模型用途模态">
+              {MODALITY_OPTIONS.map((opt) => {
+                const active = effectiveModality === opt.key
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    className={`provider-model-chip${active ? ' on' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setModality(opt.key)
+                      if (opt.key === 'embedding') {
+                        setProtocol(selectedAccount?.kind === 'gemini' ? 'gemini' : 'openai')
+                        if (!isFree) setInputPrice(selectedAccount?.kind === 'gemini' ? '0.15' : '0.02')
+                      } else if (opt.key === 'transcription') {
+                        setProtocol('openai')
+                      } else if (opt.key === 'decision') {
+                        setProtocol('openrouter_decisions')
+                        if (!isFree) setInputPrice('0.042')
+                      } else {
+                        setProtocol(selectedAccount?.default_protocol === 'gemini' ? 'openai' : selectedAccount?.default_protocol || 'openai')
+                      }
+                    }}
+                  >
+                    {opt.label}
+                  </button>
+                )
+              })}
+            </div>
+          </div>
+        )}
+
+        {/* Step 3: Live Model Picker from Selected Tier-3 Account */}
+        {accountId && selectedAccount && (
+          <div className="stack-sm" style={{ padding: 10, border: '1px solid var(--sep)', borderRadius: 'var(--r)', background: 'var(--elevated-2)' }}>
+            <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
+              <strong className="small">
+                <Sparkles size={13} style={{ verticalAlign: '-2px', marginRight: 4 }} aria-hidden />
+                从「{selectedAccount.name}」挑选{MODALITY_LABELS[effectiveModality]}模型
+              </strong>
+              <div className="row" style={{ gap: 6 }}>
+                {selectedAccount.kind === 'openrouter' && (
+                  <button
+                    type="button"
+                    className={`provider-model-chip${discOnlyFree ? ' on' : ''}`}
+                    aria-pressed={discOnlyFree}
+                    onClick={() => setDiscOnlyFree((v) => !v)}
+                  >
+                    仅看免费
+                  </button>
+                )}
+                <Button type="button" size="sm" variant="quiet" onClick={() => setDiscTick((n) => n + 1)}>
+                  <RefreshCw size={12} /> 刷新列表
+                </Button>
+              </div>
+            </div>
+
+            <div className="provider-search-wrap">
+              <Search size={13} className="muted" aria-hidden />
+              <input
+                className="input provider-search-input"
+                aria-label="搜索供应商模型列表"
+                placeholder="搜模型名（如 gpt / claude / gemini / qwen / whisper / embed…）"
+                value={discQuery}
+                onChange={(e) => setDiscQuery(e.target.value)}
+              />
+            </div>
+
+            {discLoading ? (
+              <div className="tiny muted row" style={{ gap: 6, padding: 6 }}>
+                <Spinner /> 正在拉取可用模型…
+              </div>
+            ) : (
+              <>
+                {activeDiscResult?.warning && <div className="tiny muted">{activeDiscResult.warning}</div>}
+                {visibleDiscovered.length > 0 && (
+                  <div className="stack-sm" style={{ gap: 5, maxHeight: 200, overflowY: 'auto' }}>
+                    {visibleDiscovered.map((item) => {
+                      const picked = model === item.id
+                      return (
+                        <button
+                          key={`${item.modality}:${item.id}`}
+                          type="button"
+                          className={`provider-preset-card${picked ? ' active' : ''}`}
+                          style={{ padding: '7px 10px' }}
+                          onClick={() => pickDiscovered(item)}
+                        >
+                          <div className="spread" style={{ gap: 6 }}>
+                            <code className="tiny" style={{ fontWeight: 600 }}>
+                              {item.id}
+                            </code>
+                            <div className="row" style={{ gap: 4 }}>
+                              {item.recommended && <Tag tone="info">推荐</Tag>}
+                              {item.free && <Tag tone="success">免费</Tag>}
+                              {item.dimensions ? <Tag tone="neutral">{item.dimensions}d</Tag> : null}
+                            </div>
+                          </div>
+                          {item.name && item.name !== item.id && (
+                            <span className="tiny muted">{item.name}</span>
+                          )}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Standalone fallback preset picker (when not linked to a Tier-3 account) */}
+        {!accountId && !isEdit && (
           <ProviderPresetPicker
             category={category}
             setCategory={setCategory}
@@ -236,290 +499,225 @@ export function ModelProviderSheet({
           />
         )}
 
-        <div className="stack-sm">
-          <div className="tiny muted">{isEdit ? '修改连接与模型参数' : '第二步：填上密钥与模型名即可保存'}</div>
+        {/* Step 4: Model Form Fields */}
+        <div className="stack-sm conn-form">
+          <div className="hub-form-grid">
+            <label className="stack-sm small">
+              模型 ID（可直接手填任意新模型）
+              <input
+                className="input"
+                aria-label="模型名称"
+                value={model}
+                onChange={(e) => setModel(e.target.value)}
+                placeholder={effectiveModality === 'embedding' ? '例如 gemini-embedding-2-preview' : effectiveModality === 'transcription' ? '例如 qwen/qwen-audio-3.1-asr-flash' : '例如 gpt-6.1-sol'}
+                required
+              />
+            </label>
+            <label className="stack-sm small">
+              显示名称
+              <input
+                className="input"
+                aria-label="模型显示名称"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="例如：Codex 轻量后台 / Gemini 3072 向量"
+              />
+            </label>
+          </div>
 
-          <label className="field">
-            <span className="small">显示名称</span>
-            <input
-              className="input"
-              aria-label="供应商显示名称"
-              placeholder="例如 DeepSeek、阿里通义千问、本地 Ollama"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              required
-              disabled={busy}
-            />
-          </label>
-
-          <label className="field">
-            <span className="small">模型名</span>
-            <input
-              className="input"
-              aria-label="供应商模型名"
-              placeholder="例如 deepseek-chat / qwen-plus / sonar-pro"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              required
-              disabled={busy}
-            />
-          </label>
-
-          {activePreset && activePreset.models.length > 0 && (
-            <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} aria-label="推荐模型快捷填充">
-              {activePreset.models.map((m) => (
-                <button
-                  key={m}
-                  type="button"
-                  className={`provider-model-chip${model === m ? ' on' : ''}`}
-                  onClick={() => {
-                    setModel(m)
-                    if (m.includes('search') || m.includes('sonar') || m.endsWith(':online')) setSearchCapable(true)
+          {!accountId && (
+            <>
+              <label className="stack-sm small">
+                接口地址（Base URL）
+                <input
+                  className="input"
+                  aria-label="接口地址"
+                  type="url"
+                  value={baseURL}
+                  onChange={(e) => {
+                    setBaseURL(e.target.value)
+                    if (!isEdit && looksLocalHost(e.target.value)) {
+                      setLocal(true)
+                      setTier('local')
+                      setIsFree(true)
+                    }
                   }}
-                >
-                  {m}
-                </button>
-              ))}
-            </div>
+                  required
+                />
+              </label>
+              <label className="stack-sm small">
+                <span className="row" style={{ gap: 5 }}>
+                  <KeyRound size={12} aria-hidden />
+                  <span>API Key{canInheritOpenRouterKey ? '（可留空自动复用 OpenRouter 主密钥）' : ''}</span>
+                </span>
+                <input
+                  className="input"
+                  aria-label="API Key"
+                  type="password"
+                  autoComplete="new-password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={isEdit && editing?.key_configured ? '留空保留原密钥' : canInheritOpenRouterKey ? '留空自动复用' : 'sk-...'}
+                />
+              </label>
+            </>
           )}
 
-          {usingOpenRouter && (
-            <div className="stack-sm">
-              <div className="spread" style={{ gap: 6 }}>
-                <span className="tiny muted">OpenRouter 支持 475+ 全球实时模型（自动带入美元原价、视觉与联网标记）</span>
-                <button type="button" className="link-btn tiny" onClick={() => setOrPickerOpen((v) => !v)}>
-                  {orPickerOpen ? '收起实时目录' : '搜索全部 OpenRouter 模型'}
-                </button>
-              </div>
-              {orPickerOpen && (
-                <div className="stack-sm" style={{ padding: 8, border: '1px solid var(--sep)', borderRadius: 'var(--r)', background: 'var(--elevated-2)' }}>
-                  <input
-                    className="input"
-                    aria-label="在抽屉中搜索 OpenRouter 模型"
-                    placeholder="搜索如 claude / gemini / qwen / deepseek / :free / :online…"
-                    value={orSearch}
-                    onChange={(e) => setOrSearch(e.target.value)}
-                  />
-                  {orLoading ? (
-                    <div className="tiny muted row" style={{ gap: 6 }}>
-                      <Spinner /> 正在搜索…
-                    </div>
-                  ) : (
-                    <div className="provider-preset-scroll stack-sm" style={{ gap: 5, maxHeight: 180 }}>
-                      {orItems.map((it) => (
-                        <button
-                          key={it.id}
-                          type="button"
-                          className={`provider-preset-card${model === it.id ? ' active' : ''}`}
-                          onClick={() => {
-                            setModel(it.id)
-                            if (!isEdit) setName(`OR · ${it.name.replace(/^[^:]+:\s*/, '').slice(0, 48)}`)
-                            setVision(Boolean(it.vision))
-                            setSearchCapable(Boolean(it.search))
-                            if (it.tier === 'fast' || it.tier === 'balanced' || it.tier === 'reasoning') setTier(it.tier)
-                            setIsFree(it.free)
-                            setInputPrice(String(it.free ? 0 : it.input_usd_per_million))
-                            setOutputPrice(String(it.free ? 0 : it.output_usd_per_million))
-                            setOrPickerOpen(false)
-                          }}
-                        >
-                          <div className="spread" style={{ gap: 6 }}>
-                            <strong className="tiny">{it.id}</strong>
-                            <span className="tiny muted">
-                              {it.free ? '免费' : `$${it.input_usd_per_million}/$${it.output_usd_per_million}`}
-                            </span>
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          <label className="field">
-            <span className="small row" style={{ gap: 5 }}>
-              <KeyRound size={13} aria-hidden />
-              <span>API Key</span>
-              {local ? (
-                <Tag tone="success">本地免填</Tag>
-              ) : canInheritOpenRouterKey ? (
-                <Tag tone="success">已自动关联 OpenRouter 主密钥，可留空</Tag>
-              ) : isEdit ? (
-                <span className="tiny muted">（留空保留当前密钥）</span>
-              ) : null}
-            </span>
-            <input
-              className="input"
-              aria-label="供应商 API Key"
-              type="password"
-              autoComplete="new-password"
-              placeholder={
-                local
-                  ? '本地模型可留空'
-                  : canInheritOpenRouterKey
-                    ? '留空自动复用 OpenRouter 主密钥，也可单独覆盖'
-                    : isEdit
-                      ? '留空保留原密钥，改地址时需重填'
-                      : usingOpenRouter
-                        ? 'sk-or-v1-...'
-                        : 'sk-...'
-              }
-              value={apiKey}
-              onChange={(e) => setApiKey(e.target.value)}
-              disabled={busy}
-            />
-          </label>
-
-          <label className="field">
-            <span className="small">接口地址（Base URL）</span>
-            <input
-              className="input"
-              aria-label="供应商接口地址"
-              type="url"
-              placeholder="https://api.deepseek.com/v1"
-              value={baseURL}
-              onChange={(e) => handleBaseURLChange(e.target.value)}
-              required
-              disabled={busy}
-            />
-          </label>
-
-          <label className="field">
-            <span className="small row" style={{ gap: 5 }}>
-              <Cpu size={13} aria-hidden />
-              <span>默认能力档位（用于自动调度）</span>
-            </span>
-            <select
-              className="input"
-              aria-label="供应商能力档位"
-              value={tier}
-              onChange={(e) => setTier(e.target.value as 'local' | 'fast' | 'balanced' | 'reasoning')}
-              disabled={busy}
-            >
-              <option value="local">本地零费 (local) — 后台整理与隐私优先</option>
-              <option value="fast">轻量高速 (fast) — 便宜快速、适合高频整理</option>
-              <option value="balanced">均衡主力 (balanced) — 日常秘书与通用任务</option>
-              <option value="reasoning">深度推理 (reasoning) — 复杂方案与副手深度执行</option>
-            </select>
-          </label>
-        </div>
-
-        <div className="sheet">
-          <Fold
-            title="高级选项（协议、参考单价、标识 ID 与能力标签）"
-            summary={`${protocol} · ${isFree ? '免费' : `$${inputPrice}/$${outputPrice} /1M`} · ID: ${resolvedId || '自动生成'}`}
-            defaultOpen={presetKey === 'custom' || isEdit}
-          >
-            <div className="stack-sm" style={{ paddingTop: 4 }}>
-              <div className="hub-form-grid">
-                <label className="field">
-                  <span className="tiny muted">接口协议</span>
-                  <select
-                    className="input"
-                    aria-label="供应商接口协议"
-                    value={protocol}
-                    onChange={(e) => setProtocol(e.target.value as 'openai' | 'responses' | 'anthropic')}
-                    disabled={busy}
-                  >
-                    <option value="openai">OpenAI Chat Completions</option>
+          {effectiveModality === 'chat' && (
+            <div className="hub-form-grid">
+              {!isSubscriptionAccount && (
+                <label className="stack-sm small">
+                  接口协议（聚合站可按模型覆盖）
+                  <select className="input" aria-label="接口协议" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+                    <option value="openai">OpenAI Chat 兼容</option>
                     <option value="responses">OpenAI Responses</option>
-                    <option value="anthropic">Anthropic Messages</option>
+                    <option value="anthropic">Anthropic Messages（支持缓存）</option>
                   </select>
                 </label>
-
-                <label className="field">
-                  <span className="tiny muted">内部标识 ID（自动生成）</span>
-                  <input
-                    className="input"
-                    aria-label="供应商标识 ID"
-                    value={idTouched || isEdit ? (isEdit ? editing!.id : customId) : resolvedId}
-                    onChange={(e) => {
-                      setIdTouched(true)
-                      setCustomId(e.target.value)
-                    }}
-                    disabled={busy || isEdit}
-                  />
-                </label>
-              </div>
-
-              <div className="row" style={{ gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
-                <label className="field grow">
-                  <span className="tiny muted">输入预算单价 ($ / 1M token)</span>
-                  <input
-                    className="input"
-                    aria-label="供应商输入单价"
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={isFree ? '0' : inputPrice}
-                    onChange={(e) => setInputPrice(e.target.value)}
-                    disabled={busy || isFree}
-                  />
-                </label>
-                <label className="field grow">
-                  <span className="tiny muted">输出预算单价 ($ / 1M token)</span>
-                  <input
-                    className="input"
-                    aria-label="供应商输出单价"
-                    type="number"
-                    min={0}
-                    step="any"
-                    value={isFree ? '0' : outputPrice}
-                    onChange={(e) => setOutputPrice(e.target.value)}
-                    disabled={busy || isFree}
-                  />
-                </label>
-              </div>
-
-              <div className="row" style={{ gap: 14, flexWrap: 'wrap', paddingTop: 4 }}>
-                <label className="hub-check-inline">
-                  <input
-                    type="checkbox"
-                    checked={isFree}
-                    onChange={(e) => {
-                      setIsFree(e.target.checked)
-                      if (e.target.checked) {
-                        setInputPrice('0')
-                        setOutputPrice('0')
-                      }
-                    }}
-                    disabled={busy}
-                  />
-                  <span className="small">免费 / 不计入预算</span>
-                </label>
-                <label className="hub-check-inline">
-                  <input
-                    type="checkbox"
-                    checked={local}
-                    onChange={(e) => {
-                      setLocal(e.target.checked)
-                      if (e.target.checked) {
-                        setTier('local')
-                        setIsFree(true)
-                        setInputPrice('0')
-                        setOutputPrice('0')
-                      }
-                    }}
-                    disabled={busy}
-                  />
-                  <span className="small">本地私有模型</span>
-                </label>
-                <label className="hub-check-inline">
-                  <input type="checkbox" checked={searchCapable} onChange={(e) => setSearchCapable(e.target.checked)} disabled={busy} />
-                  <span className="small">支持联网搜索 (Search)</span>
-                </label>
-                <label className="hub-check-inline">
-                  <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} disabled={busy} />
-                  <span className="small">支持识图 (Vision)</span>
-                </label>
-                <label className="hub-check-inline">
-                  <input type="checkbox" checked={uncensored} onChange={(e) => setUncensored(e.target.checked)} disabled={busy} />
-                  <span className="small">隐私 / 无审查对话</span>
-                </label>
-              </div>
+              )}
+              <label className="stack-sm small">
+                能力档位
+                <select className="input" aria-label="能力档位" value={tier} onChange={(e) => setTier(e.target.value as typeof tier)}>
+                  <option value="fast">极速 / 轻量（适合后台）</option>
+                  <option value="balanced">均衡主力（日常对话）</option>
+                  <option value="reasoning">深度推理（复杂任务）</option>
+                  <option value="local">本地模型</option>
+                </select>
+              </label>
             </div>
+          )}
+
+          {effectiveModality === 'embedding' && (
+            <div className="hub-form-grid">
+              <label className="stack-sm small">
+                向量协议
+                <select className="input" aria-label="向量协议" value={protocol} onChange={(e) => setProtocol(e.target.value)}>
+                  <option value="openai">OpenAI Embeddings 兼容</option>
+                  <option value="gemini">Google Gemini 原生（3072 维多模态）</option>
+                </select>
+              </label>
+              <label className="stack-sm small">
+                输入单价（$ / 1M tokens）
+                <input
+                  className="input"
+                  type="number"
+                  step="any"
+                  min={0}
+                  disabled={isFree}
+                  value={isFree ? '0' : inputPrice}
+                  onChange={(e) => setInputPrice(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+
+          {effectiveModality === 'transcription' && (
+            <div className="hub-form-grid">
+              <label className="stack-sm small">
+                转写单价（$ / 分钟）
+                <input
+                  className="input"
+                  type="number"
+                  step="any"
+                  min={0}
+                  disabled={isFree}
+                  value={isFree ? '0' : audioPrice}
+                  onChange={(e) => setAudioPrice(e.target.value)}
+                />
+              </label>
+              <label className="stack-sm small">
+                默认语言（可选）
+                <select className="input" value={language} onChange={(e) => setLanguage(e.target.value)}>
+                  <option value="">自动识别</option>
+                  <option value="zh">中文（zh）</option>
+                  <option value="en">英文（en）</option>
+                  <option value="ja">日文（ja）</option>
+                </select>
+              </label>
+            </div>
+          )}
+
+          {effectiveModality === 'decision' && (
+            <label className="stack-sm small">
+              输入单价（$ / 1M tokens）
+              <input
+                className="input"
+                type="number"
+                step="any"
+                min={0}
+                disabled={isFree}
+                value={isFree ? '0' : inputPrice}
+                onChange={(e) => setInputPrice(e.target.value)}
+              />
+            </label>
+          )}
+
+          {effectiveModality === 'chat' && !isSubscriptionAccount && (
+            <div className="hub-form-grid">
+              <label className="stack-sm small">
+                输入单价（$ / 1M tokens）
+                <input
+                  className="input"
+                  aria-label="输入单价"
+                  type="number"
+                  step="any"
+                  min={0}
+                  disabled={isFree}
+                  value={isFree ? '0' : inputPrice}
+                  onChange={(e) => setInputPrice(e.target.value)}
+                />
+              </label>
+              <label className="stack-sm small">
+                输出单价（$ / 1M tokens）
+                <input
+                  className="input"
+                  aria-label="输出单价"
+                  type="number"
+                  step="any"
+                  min={0}
+                  disabled={isFree}
+                  value={isFree ? '0' : outputPrice}
+                  onChange={(e) => setOutputPrice(e.target.value)}
+                />
+              </label>
+            </div>
+          )}
+
+          <div className="row" style={{ gap: 12, flexWrap: 'wrap' }}>
+            {!isSubscriptionAccount && (
+              <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
+                <input type="checkbox" checked={isFree} onChange={(e) => setIsFree(e.target.checked)} />
+                <span>免费模型（$0）</span>
+              </label>
+            )}
+            {effectiveModality === 'chat' && (
+              <>
+                <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={vision} onChange={(e) => setVision(e.target.checked)} />
+                  <span>支持看图（视觉）</span>
+                </label>
+                <label className="row tiny" style={{ gap: 5, cursor: 'pointer' }}>
+                  <input type="checkbox" checked={searchCapable} onChange={(e) => setSearchCapable(e.target.checked)} />
+                  <span>原生联网</span>
+                </label>
+              </>
+            )}
+          </div>
+
+          <Fold title="高级选项（模型唯一标识）" summary={resolvedId}>
+            <label className="stack-sm small">
+              模型 ID 标识（路由与统计用）
+              <input
+                className="input"
+                aria-label="模型唯一标识"
+                value={idTouched ? customId : resolvedId}
+                disabled={isEdit}
+                onChange={(e) => {
+                  setIdTouched(true)
+                  setCustomId(e.target.value)
+                }}
+              />
+            </label>
           </Fold>
         </div>
 
@@ -530,11 +728,11 @@ export function ModelProviderSheet({
         )}
 
         <div className="row" style={{ gap: 8, justifyContent: 'flex-end' }}>
-          <Button type="button" variant="quiet" onClick={onClose} disabled={busy}>
+          <Button type="button" variant="quiet" onClick={onClose}>
             取消
           </Button>
           <Button type="submit" variant="primary" disabled={busy}>
-            <Sparkles size={14} /> {busy ? '正在保存…' : isEdit ? '保存修改' : '保存并加入模型池'}
+            <Plus size={13} /> {busy ? '保存中…' : isEdit ? '保存修改' : '加入模型库'}
           </Button>
         </div>
       </form>

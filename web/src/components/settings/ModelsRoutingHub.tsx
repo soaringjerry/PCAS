@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { ArrowUpRight, Coins, Plus } from 'lucide-react'
 import type {
+  AccountView,
+  ModelModality,
   OpenRouterStatus,
   PoolProviderView,
   PoolStatus,
@@ -18,18 +20,31 @@ import { useShell } from '../../store/shell'
 import { useToast } from '../../store/toast'
 import { ChatGPTConnection } from '../ChatGPTConnection'
 import { OpenAIConnection } from '../OpenAIConnection'
+import { ConfirmModal } from '../Overlay'
 import { Stepper } from '../controls'
-import { Button, Progress, SaveMark, Tag, type SaveState } from '../ui'
+import { Button, Fold, Progress, SaveMark, Tag, type SaveState } from '../ui'
 import { DecisionProviderCard } from './DecisionProviderCard'
+import { EmbeddingGuardSheet } from './EmbeddingGuardSheet'
 import { ModelProviderSheet } from './ModelProviderSheet'
 import { ModelRoutingControlCard } from './ModelRoutingControlCard'
 import { OpenRouterHubCard } from './OpenRouterHubCard'
-import { SearchProviderCard } from './SearchProviderCard'
+import { ProviderAccountCard } from './ProviderAccountCard'
+import { ProviderAccountSheet } from './ProviderAccountSheet'
 import { TranscriptionProviderCard } from './TranscriptionProviderCard'
 import { UnifiedProviderRow } from './UnifiedProviderRow'
 import '../../styles/inputs.css'
 
 const money = (n: number) => (n === 0 ? '$0' : formatCost(n))
+
+type ModalityFilter = 'all' | ModelModality
+
+const MODALITY_FILTER_TABS: Array<{ key: ModalityFilter; label: string }> = [
+  { key: 'all', label: '全部' },
+  { key: 'chat', label: '对话' },
+  { key: 'embedding', label: '向量' },
+  { key: 'transcription', label: '语音' },
+  { key: 'decision', label: '快筛' },
+]
 
 function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void>] {
   const [state, setState] = useState<SaveState>('idle')
@@ -102,9 +117,17 @@ function BudgetCard() {
   )
 }
 
+interface ModelDrawerState {
+  editing: PoolProviderView | null
+  initialAccountId?: string
+  initialModality?: ModelModality
+}
+
 /**
- * Clean 2-Column DApp Card & SideSheet Hub for Models & Budget (/settings?tab=models),
- * matching the visual rhythm and drawer ergonomics of /inputs.
+ * 3-Tier Unified Multimodal Model Hub (/settings?tab=models):
+ *   Tier 1: Assignment Board (select active models for chat, vision, ASR, JEV & locked embedding)
+ *   Tier 2: Model Catalog (all configured models across all modalities)
+ *   Tier 3: Suppliers & Subscriptions (credentials, OAuth/Codex logins, quotas & aggregators)
  */
 export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPool?: boolean }) {
   void _expandPool
@@ -121,7 +144,13 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
   const [poolLoading, setPoolLoading] = useState(true)
   const [poolError, setPoolError] = useState('')
   const [busy, setBusy] = useState(false)
-  const [drawer, setDrawer] = useState<'add' | PoolProviderView | null>(null)
+  const [modelDrawer, setModelDrawer] = useState<ModelDrawerState | null>(null)
+  const [accountDrawer, setAccountDrawer] = useState<'add' | AccountView | null>(null)
+  const [deleteAccountTarget, setDeleteAccountTarget] = useState<AccountView | null>(null)
+  const [embedGuardOpen, setEmbedGuardOpen] = useState(false)
+  const [legacyASROpen, setLegacyASROpen] = useState(false)
+  const [legacyDecisionOpen, setLegacyDecisionOpen] = useState(false)
+  const [modalityFilter, setModalityFilter] = useState<ModalityFilter>('all')
   const [testingIds, setTestingIds] = useState<Record<string, boolean>>({})
   const [testResults, setTestResults] = useState<Record<string, ProviderTestResult>>({})
   const [modalitySignal, setModalitySignal] = useState(0)
@@ -244,10 +273,10 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
         const updated = await api<PoolStatus>('/v1/models/routing', next, 'PUT')
         setPool(updated)
         setSliderPct(updated.routing.budget_downgrade_pct)
-        toast.show('场景分工与调度策略已更新')
+        toast.show('模型排班与调度策略已更新')
         void refresh()
       } catch (e) {
-        toast.show(e instanceof Error ? e.message : '保存路由策略失败')
+        toast.show(e instanceof Error ? e.message : '保存排班策略失败')
       }
     },
     [refresh, toast],
@@ -273,10 +302,28 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
         delete next[p.id]
         return next
       })
-      toast.show(`已移除「${p.name}」`)
+      toast.show(`已从模型库移除「${p.name}」`)
       void refresh()
     } catch (e) {
       toast.show(e instanceof Error ? e.message : '移除模型失败')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirmDeleteAccount = async () => {
+    const acc = deleteAccountTarget
+    if (!acc) return
+    setBusy(true)
+    try {
+      await api(`/v1/models/accounts/${encodeURIComponent(acc.id)}?cascade=1`, undefined, 'DELETE')
+      setDeleteAccountTarget(null)
+      toast.show(`已移除供应商「${acc.name}」`)
+      await loadPool()
+      setModalitySignal((n) => n + 1)
+      void refresh()
+    } catch (e) {
+      toast.show(e instanceof Error ? e.message : '移除供应商失败')
     } finally {
       setBusy(false)
     }
@@ -305,11 +352,25 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
     }
   }
 
+  const catalog: PoolProviderView[] = useMemo(
+    () => (Array.isArray(pool?.catalog) && pool.catalog.length > 0 ? pool.catalog : pool?.providers ?? []),
+    [pool],
+  )
+  const accounts: AccountView[] = useMemo(() => (Array.isArray(pool?.accounts) ? pool.accounts : []), [pool])
+  const managedAccounts = useMemo(
+    () => accounts.filter((a) => !a.built_in && a.id !== 'codex' && a.id !== 'siwc' && a.id !== 'openrouter'),
+    [accounts],
+  )
+  const codexModelsCount = useMemo(
+    () => accounts.filter((a) => a.id === 'codex' || a.id === 'siwc').reduce((sum, a) => sum + a.models_count, 0),
+    [accounts],
+  )
+
   const poolById = useMemo(() => {
     const map = new Map<string, PoolProviderView>()
-    for (const p of pool?.providers ?? []) map.set(p.id, p)
+    for (const p of catalog) map.set(p.id, p)
     return map
-  }, [pool])
+  }, [catalog])
 
   const visibleAgents = useMemo(
     () =>
@@ -320,18 +381,19 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
     [state.agents, pool, poolById],
   )
   const agentIds = useMemo(() => new Set(visibleAgents.map((a) => a.id)), [visibleAgents])
-  const customProviders = useMemo(
-    () => (pool?.providers ?? []).filter((p) => p.managed && !agentIds.has(p.id)),
-    [pool, agentIds],
+  const extraCatalogModels = useMemo(
+    () => catalog.filter((p) => !agentIds.has(p.id)),
+    [catalog, agentIds],
   )
   const existingProviderIds = useMemo(
-    () => [...new Set([...visibleAgents.map((a) => a.id), ...(pool?.providers ?? []).map((p) => p.id)])],
-    [visibleAgents, pool],
+    () => [...new Set([...visibleAgents.map((a) => a.id), ...catalog.map((p) => p.id)])],
+    [visibleAgents, catalog],
   )
+  const existingAccountIds = useMemo(() => accounts.map((a) => a.id), [accounts])
 
   const usableCount =
     visibleAgents.filter((a) => a.enabled && a.available && a.channel !== 'manual').length +
-    customProviders.filter((p) => p.enabled && p.available).length
+    extraCatalogModels.filter((p) => p.enabled && p.available).length
 
   const { primaryAgents, standbyAgents } = useMemo(() => {
     if (usableCount === 0) return { primaryAgents: visibleAgents, standbyAgents: [] }
@@ -341,59 +403,124 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
   }, [usableCount, visibleAgents, poolById])
 
   const shownAgents = showStandby ? [...primaryAgents, ...standbyAgents] : primaryAgents
-  const canAddProvider = pool?.editable !== false
+  const filteredAgents = modalityFilter === 'all' || modalityFilter === 'chat' ? shownAgents : []
+  const filteredExtraModels = extraCatalogModels.filter((m) => {
+    if (modalityFilter === 'all') return true
+    return (m.modality || 'chat') === modalityFilter
+  })
+
+  const embeddingModels = useMemo(() => catalog.filter((m) => m.modality === 'embedding'), [catalog])
+  const activeEmbeddingId = pool?.active_slots?.embedding_provider || pool?.routing?.embedding_provider || ''
+  const canEdit = pool?.editable !== false
+
+  const dependentModelsForDelete = useMemo(() => {
+    if (!deleteAccountTarget) return []
+    return catalog.filter((m) => m.account_id === deleteAccountTarget.id && m.managed)
+  }, [catalog, deleteAccountTarget])
 
   return (
     <div className="stack mhub-root">
-      {/* Zone 1: Clean 2-Column Overview Cards (Daily Budget + 4-Scene Assignment) */}
-      <section className="in-channel-grid mhub-overview-grid" aria-label="预算与场景分工">
-        <BudgetCard />
-        <ModelRoutingControlCard
-          pool={pool}
-          poolLoading={poolLoading}
-          poolError={poolError}
-          sliderPct={sliderPct}
-          customTierRoles={customTierRoles}
-          onRetry={() => void loadPool()}
-          onSaveRouting={(next) => void saveRouting(next)}
-          onSliderChange={onSliderChange}
-        />
+      {/* Tier 1: Selection & Assignment Board + Budget */}
+      <section className="mhub-tier" aria-label="一级：用什么模型">
+        <div className="mhub-tier-head">
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="mhub-tier-badge">一级</span>
+            <div className="set-sub" style={{ margin: 0 }}>
+              用什么模型
+            </div>
+          </div>
+          <span className="tiny muted">选定每个场景、看图、语音、快筛与记忆向量由哪个模型负责</span>
+        </div>
+
+        <div className="mhub-overview-stack">
+          <BudgetCard />
+          <ModelRoutingControlCard
+            pool={pool}
+            poolLoading={poolLoading}
+            poolError={poolError}
+            sliderPct={sliderPct}
+            customTierRoles={customTierRoles}
+            onRetry={() => void loadPool()}
+            onSaveRouting={(next) => void saveRouting(next)}
+            onSliderChange={onSliderChange}
+            onOpenEmbeddingGuard={() => setEmbedGuardOpen(true)}
+            onOpenLegacyASR={() => setLegacyASROpen(true)}
+            onOpenLegacyDecision={() => setLegacyDecisionOpen(true)}
+          />
+        </div>
       </section>
 
-      {/* Zone 2: Clean 2-Column Dialogue Model Cards */}
-      <section className="stack-sm">
-        <div className="spread set-head-row">
+      {/* Tier 2: Model Catalog (all modalities) */}
+      <section className="mhub-tier" aria-label="二级：我的模型库">
+        <div className="mhub-tier-head">
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="mhub-tier-badge">二级</span>
             <div className="set-sub" style={{ margin: 0 }}>
-              对话模型
+              我的模型库
             </div>
             <Tag tone={usableCount > 0 ? 'success' : 'warning'}>
-              {usableCount > 0 ? `${usableCount} 个已就绪` : '待接入'}
+              {usableCount > 0 ? `${usableCount} 个已就绪` : '待添加模型'}
             </Tag>
           </div>
           <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
-            {standbyAgents.length > 0 && (
+            {standbyAgents.length > 0 && (modalityFilter === 'all' || modalityFilter === 'chat') && (
               <Button size="sm" variant="quiet" onClick={() => setShowStandby((v) => !v)}>
                 {showStandby ? '隐藏已停用备用项' : `已停用备用项 (${standbyAgents.length})`}
               </Button>
             )}
-            {canAddProvider && (
-              <Button size="sm" variant="primary" onClick={() => setDrawer('add')}>
-                <Plus size={14} /> 添加模型供应商
+            {canEdit && (
+              <Button
+                size="sm"
+                variant="primary"
+                onClick={() =>
+                  setModelDrawer({
+                    editing: null,
+                    initialModality: modalityFilter === 'all' ? 'chat' : modalityFilter,
+                  })
+                }
+              >
+                <Plus size={14} /> 添加模型
               </Button>
             )}
           </div>
         </div>
 
+        <div className="mhub-filter-row" role="group" aria-label="按模态筛选模型库">
+          {MODALITY_FILTER_TABS.map((tab) => {
+            const active = modalityFilter === tab.key
+            const count =
+              tab.key === 'all'
+                ? shownAgents.length + extraCatalogModels.length
+                : tab.key === 'chat'
+                  ? shownAgents.length + extraCatalogModels.filter((m) => (m.modality || 'chat') === 'chat').length
+                  : extraCatalogModels.filter((m) => m.modality === tab.key).length
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                className={`provider-model-chip${active ? ' on' : ''}`}
+                aria-pressed={active}
+                onClick={() => setModalityFilter(tab.key)}
+              >
+                {tab.label} ({count})
+              </button>
+            )
+          })}
+        </div>
+
         {usableCount === 0 && (
           <p className="set-next mhub-empty-banner">
-            还没有配置好的模型，秘书没法回答。点右上角「添加模型供应商」或展开下方账号完成连接。
+            还没有可用模型。先在下方「三级 · 供应商与订阅」接好账号或密钥，再点「+ 添加模型」勾选想要的模型。
           </p>
         )}
 
-        {(shownAgents.length > 0 || customProviders.length > 0) && (
+        {filteredAgents.length === 0 && filteredExtraModels.length === 0 ? (
+          <p className="small muted" style={{ margin: '4px 4px 0' }}>
+            当前分类下还没有模型，点右上角「+ 添加模型」从已接入的供应商里挑选即可。
+          </p>
+        ) : (
           <div className="in-channel-grid mhub-models-grid">
-            {shownAgents.map((agent) => {
+            {filteredAgents.map((agent) => {
               const meta = poolById.get(agent.id)
               const expanded = Boolean(expandedRestrictions[agent.id])
               return (
@@ -414,12 +541,12 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                   onTest={() =>
                     void testProvider(agent.id, meta?.name || agent.name, meta?.model || '', agent.protocol || '')
                   }
-                  onEdit={meta?.managed ? () => setDrawer(meta) : undefined}
+                  onEdit={meta?.managed ? () => setModelDrawer({ editing: meta }) : undefined}
                   onDelete={meta?.managed ? () => void deletePoolProvider(meta) : undefined}
                 />
               )
             })}
-            {customProviders.map((provider) => (
+            {filteredExtraModels.map((provider) => (
               <UnifiedProviderRow
                 key={provider.id}
                 meta={provider}
@@ -429,21 +556,50 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
                 testResult={testResults[provider.id]}
                 onToggleExpand={() => {}}
                 onTest={() => void testProvider(provider.id, provider.name, provider.model, provider.protocol)}
-                onEdit={() => setDrawer(provider)}
-                onDelete={() => void deletePoolProvider(provider)}
+                onEdit={provider.managed ? () => setModelDrawer({ editing: provider }) : undefined}
+                onDelete={provider.managed ? () => void deletePoolProvider(provider) : undefined}
               />
             ))}
           </div>
         )}
       </section>
 
-      {/* Zone 3: Clean 2-Column Account & Auxiliary Capability DApp Cards */}
-      <section className="stack-sm">
-        <div className="set-sub" style={{ margin: '0 4px' }}>
-          账号授权与专项能力
+      {/* Tier 3: Suppliers, Aggregators & Subscriptions */}
+      <section className="mhub-tier" aria-label="三级：供应商与订阅">
+        <div className="mhub-tier-head">
+          <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+            <span className="mhub-tier-badge">三级</span>
+            <div className="set-sub" style={{ margin: 0 }}>
+              供应商与订阅
+            </div>
+            <Tag tone="neutral">{accounts.length || 2} 个渠道</Tag>
+          </div>
+          {canEdit && (
+            <Button size="sm" variant="default" onClick={() => setAccountDrawer('add')}>
+              <Plus size={14} /> 添加供应商
+            </Button>
+          )}
         </div>
+        <p className="tiny muted" style={{ margin: '0 4px' }}>
+          在这里统一管理 ChatGPT 订阅、OpenRouter、官方直连、聚合中转站和本地服务；密钥只填一次，名下模型自动共享。联网搜索引擎已移至{' '}
+          <Link to="/inputs">设置 → 接入</Link>。
+        </p>
+
         <div className="in-channel-grid mhub-cap-grid">
-          <ChatGPTConnection />
+          <ChatGPTConnection
+            allowCodexCredits={Boolean(pool?.routing?.allow_codex_credits)}
+            onToggleCodexCredits={
+              pool
+                ? (allow) => void saveRouting({ ...pool.routing, allow_codex_credits: allow })
+                : undefined
+            }
+            modelsCount={codexModelsCount}
+            onAddModel={
+              canEdit
+                ? (accId) => setModelDrawer({ editing: null, initialAccountId: accId, initialModality: 'chat' })
+                : undefined
+            }
+          />
           <OpenRouterHubCard
             refreshSignal={modalitySignal}
             existingProviderIds={existingProviderIds}
@@ -455,35 +611,133 @@ export function ModelsRoutingHub({ expandPool: _expandPool = false }: { expandPo
             }}
             onModalityUpdated={() => {
               setModalitySignal((n) => n + 1)
+              void loadPool()
               void refresh()
             }}
+            onAddModel={
+              canEdit
+                ? () => setModelDrawer({ editing: null, initialAccountId: 'openrouter', initialModality: 'chat' })
+                : undefined
+            }
           />
-          <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
-          <TranscriptionProviderCard
-            refreshSignal={modalitySignal}
-            onChanged={() => {
-              setModalitySignal((n) => n + 1)
-              void refresh()
-            }}
-          />
-          <DecisionProviderCard refreshSignal={modalitySignal} onChanged={() => setModalitySignal((n) => n + 1)} />
-          <SearchProviderCard />
+          {managedAccounts.map((acc) => (
+            <ProviderAccountCard
+              key={acc.id}
+              account={acc}
+              busy={busy}
+              onAddModel={() =>
+                setModelDrawer({
+                  editing: null,
+                  initialAccountId: acc.id,
+                  initialModality: acc.kind === 'gemini' ? 'embedding' : 'chat',
+                })
+              }
+              onEdit={() => setAccountDrawer(acc)}
+              onDelete={() => setDeleteAccountTarget(acc)}
+            />
+          ))}
         </div>
+
+        <Fold title="旧版专项高级设置（兼容语音 / 快筛 / 经典 OpenAI 接口）">
+          <div className="in-channel-grid mhub-cap-grid">
+            <OpenAIConnection refreshSignal={modalitySignal} openRouterKeyAvailable={openRouterConfigured} />
+            <TranscriptionProviderCard
+              refreshSignal={modalitySignal}
+              open={legacyASROpen}
+              onOpenChange={setLegacyASROpen}
+              onChanged={() => {
+                setModalitySignal((n) => n + 1)
+                void loadPool()
+                void refresh()
+              }}
+            />
+            <DecisionProviderCard
+              refreshSignal={modalitySignal}
+              open={legacyDecisionOpen}
+              onOpenChange={setLegacyDecisionOpen}
+              onChanged={() => {
+                setModalitySignal((n) => n + 1)
+                void loadPool()
+              }}
+            />
+          </div>
+        </Fold>
       </section>
 
-      {drawer && (
+      {embedGuardOpen && pool && (
+        <EmbeddingGuardSheet
+          embeddingModels={embeddingModels}
+          activeEmbeddingId={activeEmbeddingId}
+          routing={pool.routing}
+          onSaveRouting={saveRouting}
+          onAddEmbeddingModel={() => setModelDrawer({ editing: null, initialModality: 'embedding' })}
+          onClose={() => setEmbedGuardOpen(false)}
+        />
+      )}
+
+      {modelDrawer && (
         <ModelProviderSheet
-          editing={drawer === 'add' ? null : drawer}
+          editing={modelDrawer.editing}
+          accounts={accounts}
+          initialAccountId={modelDrawer.initialAccountId}
+          initialModality={modelDrawer.initialModality}
           existingIds={existingProviderIds}
           openRouterKeyAvailable={openRouterConfigured}
+          onOpenAddAccount={() => setAccountDrawer('add')}
           onSaved={(updated) => {
             setPool(updated)
             setSliderPct(updated.routing.budget_downgrade_pct ?? 80)
             setModalitySignal((n) => n + 1)
             void refresh()
           }}
-          onClose={() => setDrawer(null)}
+          onClose={() => setModelDrawer(null)}
         />
+      )}
+
+      {accountDrawer && (
+        <ProviderAccountSheet
+          editing={accountDrawer === 'add' ? null : accountDrawer}
+          existingAccountIds={existingAccountIds}
+          existingModelIds={existingProviderIds}
+          onSaved={() => {
+            void loadPool()
+            setModalitySignal((n) => n + 1)
+          }}
+          onModelsAdded={(updated) => {
+            setPool(updated)
+            setSliderPct(updated.routing.budget_downgrade_pct ?? 80)
+            setModalitySignal((n) => n + 1)
+            void refresh()
+          }}
+          onClose={() => setAccountDrawer(null)}
+        />
+      )}
+
+      {deleteAccountTarget && (
+        <ConfirmModal
+          title={`移除供应商「${deleteAccountTarget.name}」？`}
+          confirm={dependentModelsForDelete.length > 0 ? '确认一并移除' : '确认移除'}
+          cancel="取消"
+          onConfirm={() => void confirmDeleteAccount()}
+          onClose={() => setDeleteAccountTarget(null)}
+        >
+          <div className="stack-sm">
+            <p className="small muted" style={{ margin: 0 }}>
+              {dependentModelsForDelete.length > 0
+                ? `该供应商名下还有 ${dependentModelsForDelete.length} 个模型，移除后将一并从模型库删除并清理对应的排班绑定：`
+                : '移除后将删除该供应商连接与密钥配置，不影响已有历史记忆与账单记录。'}
+            </p>
+            {dependentModelsForDelete.length > 0 && (
+              <ul className="tiny muted" style={{ margin: 0, paddingLeft: 18 }}>
+                {dependentModelsForDelete.map((m) => (
+                  <li key={m.id}>
+                    {m.name}（<code>{m.model}</code>）
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </ConfirmModal>
       )}
     </div>
   )

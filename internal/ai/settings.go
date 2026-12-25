@@ -63,6 +63,7 @@ func (c *Connection) UnmarshalJSON(data []byte) error {
 }
 
 type connectionFile struct {
+	Accounts        []ProviderAccount    `json:"accounts,omitempty"`
 	Text            *Connection          `json:"text,omitempty"`
 	Embedding       *Connection          `json:"embedding,omitempty"`
 	Transcription   *TranscriptionConfig `json:"transcription,omitempty"`
@@ -139,8 +140,19 @@ func (r *Registry) EmbeddingID() string {
 	if r == nil {
 		return ""
 	}
-	if settings, err := r.readSettings(); err == nil && settings.Embedding != nil {
-		return "openai-embedding"
+	if settings, err := r.readSettings(); err == nil {
+		if settings.Routing != nil {
+			if id := strings.TrimSpace(settings.Routing.EmbeddingProvider); id != "" && id != "auto" {
+				for _, p := range r.providersFromSettings(settings) {
+					if p.ID == id && p.Embedding && !p.Disabled {
+						return p.ID
+					}
+				}
+			}
+		}
+		if settings.Embedding != nil {
+			return "openai-embedding"
+		}
 	}
 	return r.Config.Embedding
 }

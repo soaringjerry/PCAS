@@ -100,7 +100,7 @@ func (r gatewayOntologyModels) SelectOntologyProvider() (ai.Provider, bool) {
 		}
 	}
 	for _, p := range r.reg.Providers() {
-		if p.Embedding || p.Transcription {
+		if p.Embedding || p.Transcription || p.Protocol == "openrouter_decisions" {
 			continue
 		}
 		if r.reg.Available(p.ID) {

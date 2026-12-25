@@ -87,14 +87,77 @@ export interface CalendarView {
   conflicts: CalendarConflict[]
 }
 
+export type ModelModality = 'chat' | 'embedding' | 'transcription' | 'decision'
+
+export interface AccountView {
+  id: string
+  name: string
+  kind: 'codex' | 'siwc' | 'openrouter' | 'openai_compat' | 'anthropic' | 'gemini' | 'local' | string
+  default_protocol: string
+  base_url?: string
+  local: boolean
+  default_trust_tier: 'local' | 'trusted_cloud' | 'restricted' | string
+  app_name?: string
+  site_url?: string
+  enabled: boolean
+  available: boolean
+  key_configured: boolean
+  built_in: boolean
+  managed: boolean
+  models_count: number
+  supports_discovery: boolean
+}
+
+export interface AccountsStatus {
+  editable: boolean
+  accounts: AccountView[]
+}
+
+export interface DiscoveredModel {
+  id: string
+  name: string
+  description?: string
+  modality: ModelModality | string
+  protocol?: string
+  tier?: string
+  vision?: boolean
+  reasoning?: boolean
+  search?: boolean
+  free?: boolean
+  context_length?: number
+  dimensions?: number
+  input_usd_per_million?: number
+  output_usd_per_million?: number
+  audio_usd_per_minute?: number
+  recommended?: boolean
+}
+
+export interface AccountModelsResult {
+  account_id: string
+  source: 'live' | 'catalog' | 'curated' | string
+  warning?: string
+  models: DiscoveredModel[]
+}
+
+export interface ActiveSlots {
+  vision_provider?: string
+  embedding_provider?: string
+  transcription_provider?: string
+  decision_provider?: string
+}
+
 export interface PoolProviderView {
   id: string
+  account_id?: string
+  account_name?: string
+  modality?: ModelModality | string
   name: string
   protocol: string
   base_url?: string
   model: string
   tier: string
   local: boolean
+  default_trust_tier?: string
   uncensored: boolean
   vision: boolean
   search: boolean
@@ -102,6 +165,10 @@ export interface PoolProviderView {
   output_usd_per_million: number
   input_cny_per_million?: number
   output_cny_per_million?: number
+  audio_usd_per_minute?: number
+  language?: string
+  dimensions?: number
+  embedding_query_prefix?: string
   cost_mode: string
   enabled: boolean
   available: boolean
@@ -224,6 +291,10 @@ export interface RoutingPolicy {
   deputy_provider?: string
   background_provider?: string
   private_provider?: string
+  vision_provider?: string
+  embedding_provider?: string
+  transcription_provider?: string
+  decision_provider?: string
 }
 
 export interface SelectionDecision {
@@ -241,7 +312,10 @@ export interface SelectionDecision {
 export interface PoolStatus {
   editable: boolean
   providers: PoolProviderView[]
+  catalog?: PoolProviderView[]
+  accounts?: AccountView[]
   routing: RoutingPolicy
+  active_slots?: ActiveSlots
   previews: SelectionDecision[]
 }
 

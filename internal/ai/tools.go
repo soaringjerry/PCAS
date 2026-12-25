@@ -490,7 +490,7 @@ func (rt *toolLoopRuntime) runOne(ctx context.Context, call ToolCall) (output st
 // OpenAI Chat (including Gemini, DeepSeek, OpenRouter, Ollama), OpenAI Responses,
 // and Anthropic Messages protocols.
 func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, prompt string, mode GenerationMode) (outcome Result, callErr error) {
-	if !r.providerAvailable(p) || p.Embedding || p.Transcription {
+	if !r.providerAvailable(p) || p.Embedding || p.Transcription || p.Protocol == DecisionProtocol {
 		return Result{}, memory.ErrUnavailable
 	}
 	rt := r.newToolLoopRuntime(mode)

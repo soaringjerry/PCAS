@@ -98,7 +98,15 @@ func (u *commandUnit) Available(agent string) bool { return u.store.ModelAvailab
 
 func (u *commandUnit) SaveAgent(ctx context.Context, agent workspace.Agent) error {
 	_, err := u.tx.Exec(ctx, "UPDATE workspace_agents SET document=$3 WHERE owner_id=$1 AND id=$2", u.owner(), agent.ID, kernel.JSON(agent))
-	return err
+	if err != nil {
+		return err
+	}
+	if agent.Channel != "manual" {
+		if toggler, ok := u.store.Models.(interface{ SetProviderEnabled(string, bool) error }); ok {
+			_ = toggler.SetProviderEnabled(agent.ID, agent.Enabled)
+		}
+	}
+	return nil
 }
 
 func (u *commandUnit) InitializeAgentMemories(ctx context.Context, agent string) error {

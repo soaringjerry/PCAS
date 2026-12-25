@@ -2,10 +2,7 @@ package ai
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
-	"errors"
-	"fmt"
 	"math"
 	"net/url"
 	"strings"
@@ -257,7 +254,7 @@ func (r *Registry) poolStatusFromSnapshot(settings connectionFile, policy Routin
 			Local:                p.Local,
 			DefaultTrustTier:     trustTier,
 			Uncensored:           p.Uncensored,
-			Vision:               mod == ModalityChat && (p.Vision || p.Protocol == "codex" || p.Protocol == "openai" || p.Protocol == "anthropic"),
+			Vision:               mod == ModalityChat && (p.Vision || p.Protocol == "codex" || p.Protocol == "siwc" || p.Protocol == "openai" || p.Protocol == "anthropic"),
 			Search:               mod == ModalityChat && (p.Search || p.Protocol == "codex"),
 			InputPrice:           p.InputPerMillion,
 			OutputPrice:          p.OutputPerMillion,
@@ -497,6 +494,7 @@ func (r *Registry) providersFromSettings(settings connectionFile) []Provider {
 			out = append(out, tr)
 		}
 	}
+	applyDisabledProviders(out, settings.DisabledProviders)
 	return out
 }
 
@@ -734,6 +732,7 @@ func (r *Registry) SavePoolProvider(p PoolProvider) (PoolStatus, error) {
 		}
 		settings.Pool = append(settings.Pool, p)
 	}
+	syncDisabledProviders(&settings, p.ID, p.Enabled)
 	if err := r.writeSettings(settings); err != nil {
 		return PoolStatus{}, err
 	}
@@ -857,43 +856,4 @@ type ProviderTestResult struct {
 	LatencyMS    int64  `json:"latency_ms"`
 	ReplyPreview string `json:"reply_preview,omitempty"`
 	Error        string `json:"error,omitempty"`
-}
-
-func FormatProviderTestError(err error) string {
-	if errors.Is(err, errOpenRouterGuardrail) {
-		return "被 OpenRouter 隐私/ZDR 护栏拦截（HTTP 404），请前往 OpenRouter Guardrails 放行该模型，或改用支持 ZDR 的模型（如 qwen/qwen3-asr-1.7b）"
-	}
-	if errors.Is(err, context.DeadlineExceeded) {
-		return "连接超时（超过 20 秒未响应），请检查接口地址或网络连通性"
-	}
-	if IsRateLimited(err) {
-		return "触发供应商限流（HTTP 429），密钥已通但当前额度繁忙"
-	}
-	var pe *ProviderError
-	if errors.As(err, &pe) && pe.HTTPStatus > 0 {
-		switch {
-		case pe.HTTPStatus == 401:
-			return "鉴权失败（HTTP 401），请检查 API Key 是否正确"
-		case pe.HTTPStatus == 402:
-			return "账户余额不足（HTTP 402），请先为 OpenRouter 或供应商账户充值"
-		case pe.HTTPStatus == 403:
-			return "访问被拒绝（HTTP 403），请检查密钥权限、余额或网络地域限制"
-		case pe.HTTPStatus == 404:
-			return "接口或模型不存在（HTTP 404），请检查 Base URL 和模型名"
-		case pe.HTTPStatus == 400:
-			return "请求参数被拒绝（HTTP 400），请检查协议类型与模型名是否匹配"
-		case pe.HTTPStatus >= 500:
-			return fmt.Sprintf("供应商服务端异常（HTTP %d），请稍后重试", pe.HTTPStatus)
-		default:
-			return fmt.Sprintf("供应商返回错误（HTTP %d）", pe.HTTPStatus)
-		}
-	}
-	var ce *CodexError
-	if errors.As(err, &ce) && ce.Category != "" {
-		return fmt.Sprintf("ChatGPT 订阅通道异常（%s）", ce.Category)
-	}
-	if errors.Is(err, memory.ErrUnavailable) {
-		return "该模型当前不可用，请检查配置或账号登录状态"
-	}
-	return "连接失败，请检查接口地址、网络连通性与协议类型"
 }

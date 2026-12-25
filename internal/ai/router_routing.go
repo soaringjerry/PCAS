@@ -1,9 +1,13 @@
 package ai
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
+
+	"github.com/soaringjerry/PCAS/internal/memory"
 )
 
 func inferProviderTier(p Provider) string {
@@ -58,6 +62,98 @@ func (r *Registry) RoutingPolicy() RoutingPolicy {
 		return defaultRoutingPolicy()
 	}
 	return routingPolicyFromSettings(settings)
+}
+
+// SecretaryID returns the active foreground secretary provider ID,
+// honoring Tier-1 "日常对话前台" routing before falling back to ExtractionID.
+func (r *Registry) SecretaryID() string {
+	if r == nil {
+		return ""
+	}
+	if dec := r.SelectProvider(SelectionRequest{Role: "secretary"}); dec.ProviderID != "" {
+		return dec.ProviderID
+	}
+	return r.ExtractionID()
+}
+
+// SetProviderEnabled syncs the Tier-2 agent enable/disable switch into the
+// server-side model settings file so both API routing and background workers
+// immediately skip disabled built-in or managed providers.
+func (r *Registry) SetProviderEnabled(id string, enabled bool) error {
+	if r == nil || r.SettingsPath == "" {
+		return nil
+	}
+	norm := strings.ToLower(strings.TrimSpace(id))
+	if norm == "" || norm == "manual" {
+		return nil
+	}
+	r.settingsMu.Lock()
+	defer r.settingsMu.Unlock()
+	settings, err := r.readSettings()
+	if err != nil {
+		return err
+	}
+	changed := syncDisabledProviders(&settings, norm, enabled)
+	for i := range settings.Pool {
+		if strings.EqualFold(strings.TrimSpace(settings.Pool[i].ID), norm) && settings.Pool[i].Enabled != enabled {
+			settings.Pool[i].Enabled = enabled
+			changed = true
+		}
+	}
+	if !changed {
+		return nil
+	}
+	return r.writeSettings(settings)
+}
+
+func applyDisabledProviders(out []Provider, disabled []string) {
+	if len(disabled) == 0 {
+		return
+	}
+	set := make(map[string]bool, len(disabled))
+	for _, id := range disabled {
+		if k := strings.ToLower(strings.TrimSpace(id)); k != "" {
+			set[k] = true
+		}
+	}
+	for i := range out {
+		if set[strings.ToLower(strings.TrimSpace(out[i].ID))] {
+			out[i].Disabled = true
+		}
+	}
+}
+
+func syncDisabledProviders(settings *connectionFile, id string, enabled bool) bool {
+	norm := strings.ToLower(strings.TrimSpace(id))
+	if norm == "" {
+		return false
+	}
+	var next []string
+	existed := false
+	for _, item := range settings.DisabledProviders {
+		k := strings.ToLower(strings.TrimSpace(item))
+		if k == "" {
+			continue
+		}
+		if k == norm {
+			existed = true
+			if !enabled {
+				next = append(next, k)
+			}
+			continue
+		}
+		next = append(next, k)
+	}
+	if !enabled && !existed {
+		next = append(next, norm)
+		settings.DisabledProviders = next
+		return true
+	}
+	if enabled && existed {
+		settings.DisabledProviders = next
+		return true
+	}
+	return false
 }
 
 // SelectProvider chooses the optimal available provider for req and explains why.
@@ -126,7 +222,12 @@ func (r *Registry) selectFromSnapshot(policy RoutingPolicy, providers []Provider
 		if p.ID == r.Config.JEVShadowProvider || p.Protocol == DecisionProtocol || p.Embedding || p.Transcription || p.Disabled || !r.providerAvailable(p) {
 			continue
 		}
-		if p.Protocol == "siwc" && (r.ChatGPT == nil || !r.ChatGPT.DefaultReady() || strings.TrimSpace(p.Model) == "") {
+		explicitSIWC := req.ManualProviderID == p.ID ||
+			(role == "secretary" && policy.SecretaryProvider == p.ID) ||
+			(role == "deputy" && policy.DeputyProvider == p.ID) ||
+			(role == "background" && policy.BackgroundProvider == p.ID) ||
+			(role == "private" && policy.PrivateProvider == p.ID)
+		if p.Protocol == "siwc" && (r.ChatGPT == nil || strings.TrimSpace(p.Model) == "" || (!explicitSIWC && !r.ChatGPT.DefaultReady())) {
 			continue
 		}
 		candidates = append(candidates, p)
@@ -530,4 +631,43 @@ func roleLabel(role string) string {
 	default:
 		return role
 	}
+}
+
+func FormatProviderTestError(err error) string {
+	if errors.Is(err, errOpenRouterGuardrail) {
+		return "被 OpenRouter 隐私/ZDR 护栏拦截（HTTP 404），请前往 OpenRouter Guardrails 放行该模型，或改用支持 ZDR 的模型（如 qwen/qwen3-asr-1.7b）"
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "连接超时（超过 20 秒未响应），请检查接口地址或网络连通性"
+	}
+	if IsRateLimited(err) {
+		return "触发供应商限流（HTTP 429），密钥已通但当前额度繁忙"
+	}
+	var pe *ProviderError
+	if errors.As(err, &pe) && pe.HTTPStatus > 0 {
+		switch {
+		case pe.HTTPStatus == 401:
+			return "鉴权失败（HTTP 401），请检查 API Key 是否正确"
+		case pe.HTTPStatus == 402:
+			return "账户余额不足（HTTP 402），请先为 OpenRouter 或供应商账户充值"
+		case pe.HTTPStatus == 403:
+			return "访问被拒绝（HTTP 403），请检查密钥权限、余额或网络地域限制"
+		case pe.HTTPStatus == 404:
+			return "接口或模型不存在（HTTP 404），请检查 Base URL 和模型名"
+		case pe.HTTPStatus == 400:
+			return "请求参数被拒绝（HTTP 400），请检查协议类型与模型名是否匹配"
+		case pe.HTTPStatus >= 500:
+			return fmt.Sprintf("供应商服务端异常（HTTP %d），请稍后重试", pe.HTTPStatus)
+		default:
+			return fmt.Sprintf("供应商返回错误（HTTP %d）", pe.HTTPStatus)
+		}
+	}
+	var ce *CodexError
+	if errors.As(err, &ce) && ce.Category != "" {
+		return fmt.Sprintf("ChatGPT 订阅通道异常（%s）", ce.Category)
+	}
+	if errors.Is(err, memory.ErrUnavailable) {
+		return "该模型当前不可用，请检查配置或账号登录状态"
+	}
+	return "连接失败，请检查接口地址、网络连通性与协议类型"
 }

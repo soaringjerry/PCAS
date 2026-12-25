@@ -467,7 +467,6 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	prompt.WriteString(snapshot)
 	prompt.WriteString(catalog)
 	prompt.WriteString(RenderWorkspaceRecentItems(view))
-	prompt.WriteString(shown.DynamicText)
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	var claims []contextbuilder.Claim
 	remaining := contextbuilder.JEVRunes
@@ -488,8 +487,23 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			trace.Fallback = "skipped"
 		}
 		c.noteCandidates(trace, shown.DynamicClaims, excerpts)
-		claims, remaining = c.renderPointers(g, &prompt, trace, &shown, excerpts)
+		var keptBody strings.Builder
+		claims, remaining = c.renderPointers(g, &keptBody, trace, &shown, excerpts)
+		if trace.Fallback == "" {
+			keptMemories := make([]workspace.Memory, 0, len(shown.DynamicClaims))
+			for _, dc := range shown.DynamicClaims {
+				if m, ok := shown.Sent[dc.Label]; ok {
+					keptMemories = append(keptMemories, m)
+				}
+			}
+			c.Use = contextbuilder.RefineDynamicDirectory(c.Use, keptMemories, c.Use.Supplemental)
+		}
+		prompt.WriteString(shown.DynamicMeta)
+		contextbuilder.WriteUseDynamicGroups(&prompt, c.Use)
+		prompt.WriteString(shown.DynamicHeading)
+		prompt.WriteString(keptBody.String())
 	} else {
+		prompt.WriteString(shown.DynamicText)
 		// Direct excerpts share the original-text budget with conversation windows.
 		for i, e := range excerpts {
 			g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: contextbuilder.ExcerptAlias(e, i), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"})

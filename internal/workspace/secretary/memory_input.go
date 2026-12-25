@@ -50,6 +50,12 @@ type RenderedMemories struct {
 	// DynamicText holds the L4 per-turn dynamic portion (candidate fine-grained
 	// groups, supplemental recalled memories, coverage notes).
 	DynamicText string
+	// DynamicMeta holds L4 staleness/date-status lines independent of JEV.
+	DynamicMeta string
+	// DynamicGroups holds L4 dynamic candidate groups before JEV purification.
+	DynamicGroups string
+	// DynamicHeading holds the heading preceding dynamic memory lines.
+	DynamicHeading string
 	// Sent are the memories that the turn showed, by their alias M1, M2, and so on.
 	Sent map[string]workspace.Memory
 	// Claims are the shown memories in the order of their aliases.
@@ -72,7 +78,7 @@ func RenderMemories(in Memories) RenderedMemories {
 	u, loc := in.Use, in.Location
 	g := in.gateway
 	if u.Ready || u.ProjectHandover != nil || len(u.Rules) > 0 || len(u.Deadlines) > 0 {
-		var stable, dynamic strings.Builder
+		var stable, dynamicMeta, dynamicGroups, dynamicClaims strings.Builder
 		writeTo := func(dst *strings.Builder) func(workspace.Memory) {
 			return func(m workspace.Memory) {
 				alias := ""
@@ -94,7 +100,7 @@ func RenderMemories(in Memories) RenderedMemories {
 					r.Sent[alias] = m
 					r.Claims = append(r.Claims, claim(alias, m))
 				}
-				if dst == &dynamic && in.Pointers {
+				if dst == &dynamicClaims && in.Pointers {
 					return
 				}
 				line := fmt.Sprintf("[%s / trust=%s] %s\n", alias, m.Trust, m.Text+contextbuilder.MemorySuffix(m, loc))
@@ -104,18 +110,31 @@ func RenderMemories(in Memories) RenderedMemories {
 		}
 		contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
 		stableCount := len(r.Claims)
-		contextbuilder.WriteUseDynamic(&dynamic, u, loc, writeTo(&dynamic))
+		contextbuilder.WriteUseDynamicMeta(&dynamicMeta, u)
+		if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
+			for _, m := range u.Supplemental {
+				writeTo(&dynamicClaims)(m)
+			}
+		} else {
+			contextbuilder.WriteUseDynamicGroups(&dynamicGroups, u)
+			r.DynamicHeading = "\n补充记忆：\n"
+			for _, m := range u.Supplemental {
+				writeTo(&dynamicClaims)(m)
+			}
+		}
 		r.DynamicClaims = r.Claims[stableCount:]
 		r.Dependencies = append(r.Dependencies, u.Dependencies...)
 		r.StableText = stable.String()
-		r.DynamicText = dynamic.String()
+		r.DynamicMeta = dynamicMeta.String()
+		r.DynamicGroups = dynamicGroups.String()
+		r.DynamicText = r.DynamicMeta + r.DynamicGroups + r.DynamicHeading + dynamicClaims.String()
 		r.Text = r.StableText + r.DynamicText
 		return r
 	}
-	var out strings.Builder
-	fmt.Fprintln(&out, "\n召回的记忆（引用短别名）：")
+	var head, out strings.Builder
+	fmt.Fprintln(&head, "\n召回的记忆（引用短别名）：")
 	if in.TimeRelaxed {
-		fmt.Fprintln(&out, contextbuilder.RecallTimeRelaxed)
+		fmt.Fprintln(&head, contextbuilder.RecallTimeRelaxed)
 	}
 	seen := map[string]bool{}
 	for _, m := range in.Recalled {
@@ -150,7 +169,8 @@ func RenderMemories(in Memories) RenderedMemories {
 		fmt.Fprintln(&out, "（没有）")
 	}
 	r.DynamicClaims = r.Claims
-	r.DynamicText = out.String()
+	r.DynamicHeading = head.String()
+	r.DynamicText = r.DynamicHeading + out.String()
 	r.Text = r.DynamicText
 	return r
 }

@@ -174,52 +174,22 @@ func WriteUseStable(b *strings.Builder, u UseContext, loc *time.Location, write 
 	if u.Ready {
 		residentCount := residentIndexCount(u)
 		fmt.Fprintln(b, "\n"+groupsInstructions)
-		for i, g := range orderedResidents(u.Index[:residentCount]) {
-			fmt.Fprintf(b, "G%d：%s（%s）\n", i+1, g.Name, g.Kind)
-		}
+		writeResidentDirectory(b, u.Index[:residentCount])
 	}
 }
 
 // WriteUseDynamic writes the L4 per-turn dynamic tail: recall-matched candidate
-// fine-grained groups (continuing G* numbering), supplemental recalled memories,
-// and any skipped-group coverage notice.
+// fine-grained groups, supplemental recalled memories, and any skipped-group
+// coverage notice.
 func WriteUseDynamic(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) {
-	if h := u.ProjectHandover; h != nil && h.WrittenAt != nil && h.Stale {
-		fmt.Fprintln(b, "交接时效：项目交接说明过期=true")
-	}
-	if u.Handover.Body != "" && u.Handover.Stale {
-		fmt.Fprintln(b, "交接时效：全局交接说明过期=true")
-	}
-	// Recurrence and ambiguous dates are already described by the stable kind.
-	seen := make(map[string]bool)
-	for _, d := range u.Deadlines {
-		if state := u.DeadlineStates[d.ID]; state == "expired_unknown" {
-			key := deadlineKey(d)
-			if !seen[key] {
-				fmt.Fprintf(b, "期限状态：%s %s %s\n", state, deadlineAt(d), d.Title)
-				seen[key] = true
-			}
-		}
-	}
+	WriteUseDynamicMeta(b, u)
 	if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
 		for _, m := range u.Supplemental {
 			write(m)
 		}
 		return
 	}
-	if u.Ready {
-		residentCount := residentIndexCount(u)
-		if residentCount < len(u.Index) {
-			fmt.Fprintln(b, "\n本轮候选细粒度分组（供 memoryPlan 按需选用）：")
-			for i := residentCount; i < len(u.Index); i++ {
-				g := u.Index[i]
-				fmt.Fprintf(b, "G%d：%s（%s，%d条）\n", i+1, g.Name, g.Kind, g.Count)
-			}
-		}
-	}
-	if u.Coverage != nil && len(u.Coverage.Skipped) > 0 {
-		fmt.Fprintln(b, "\n这几组没来得及看："+strings.Join(u.Coverage.Skipped, "、"))
-	}
+	WriteUseDynamicGroups(b, u)
 	fmt.Fprintln(b, "\n补充记忆：")
 	for _, m := range u.Supplemental {
 		write(m)

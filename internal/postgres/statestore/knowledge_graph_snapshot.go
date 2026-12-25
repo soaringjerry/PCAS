@@ -410,7 +410,7 @@ LEFT JOIN claim_src cs ON cs.claim_id = l.claim_id`, owner, untilTime)
 		if acc == nil {
 			n := workspace.KnowledgeGraphNode{
 				ShortID:   shortID,
-				ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+				ShortCode: memory.FormatEntityPointer(kind, shortID),
 				Key:       key,
 				Kind:      kind,
 				Name:      name,

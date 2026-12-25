@@ -60,9 +60,15 @@ func TestReaderMemoriesGetNewAliasesOnce(t *testing.T) {
 	if got := AddRead(sent, []workspace.Memory{{ID: "c", Text: "再读到的"}}, zone, false); got != "\n重读补充 [M3] 再读到的\n" {
 		t.Fatalf("%q", got)
 	}
-	index := []workspace.StatusCardRef{{Key: "self:rule"}, {Key: "entity:x"}}
+	index := []workspace.StatusCardRef{
+		{Key: "self:rule", Kind: "self", Name: "对助手的要求", ShortCode: "SF:rule"},
+		{Key: "entity:x", Kind: "topic", Name: "专题", ShortID: 78, ShortCode: "TP78"},
+	}
 	if got := PlannedGroups([]string{"G2", "G9", "G1"}, index); len(got) != 2 || got[0] != "entity:x" || got[1] != "self:rule" {
-		t.Fatalf("%v", got)
+		t.Fatalf("legacy G* PlannedGroups: %v", got)
+	}
+	if got := PlannedGroups([]string{"TP78", "E78", "SF:rule"}, index); len(got) != 3 || got[0] != "entity:x" || got[1] != "entity:x" || got[2] != "self:rule" {
+		t.Fatalf("typed permanent PlannedGroups: %v", got)
 	}
 	this := workspace.Item{Title: "虚构的任务", Notes: "说明", Goal: "目标"}
 	if HeavyTaskText("做完它", &this) != "做完它\n事项：虚构的任务\n说明\n\n目标：目标" || HeavyTaskText("你好", nil) != "你好" {

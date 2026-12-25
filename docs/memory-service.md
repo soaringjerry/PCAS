@@ -489,9 +489,10 @@ The secretary reads item snapshots, document versions, and access checks in batc
 For ordinary text turns, the secretary checks whether the selected provider can use tools to follow evidence pointers.
 Without tool support, the secretary supplies bounded excerpts directly.
 The secretary skips JEV and supplies full memory metadata and excerpts directly when fewer than three dynamic candidates total at most 1,400 characters.
-The [JEV review](../internal/contextbuilder/jev.go) considers up to 32 dynamic candidates (alternating ranked claims and up to 12 source excerpts within a 7,200-rune pre-review excerpt budget) using permanent per-owner pointer IDs (`M<n>`, `S<n>`, `E<n>` from `memory_records.short_id`).
+The [JEV review](../internal/contextbuilder/jev.go) considers up to 32 dynamic candidates (alternating ranked claims and up to 12 source excerpts within a 7,200-rune pre-review excerpt budget) using permanent per-owner pointer IDs (`M<n>` claims, `S<n>` sources, and typed entity pointers `AR<n>`/`PJ<n>`/`TP<n>`/`PE<n>`/`OR<n>`/`PL<n>`/`E<n>` plus fixed `SF:*` self pointers from `memory_records.short_id`).
 It keeps up to six summaries and opens up to two originals. Stable rules and deadlines remain available.
 The secretary shares 1,400 characters across opened original excerpts and conversation windows to bound the initial answer context.
+When JEV succeeds, L4a dynamic candidate groups (capped at 12) are purified strictly from JEV-kept memories without altering the BP2 L2b hierarchical directory tree (`Area` → active `Project` / up to 4 core `Topic` children + up to 3 cross-chapter `→` graph links). Both `memoryPlan.groups`, `archivist_browse_group`, and `archivist_investigate_graph` resolve typed permanent entity pointers cross-turn (while remaining backward compatible with `E<n>` and legacy `G<n>`).
 If `reader:plan` selects a memory shortened by the 90-character summary limit, the secretary supplies its full text under the same alias.
 The secretary requests `selfcheck` for new evidence after drafting, risky actions, or actions with missing key information.
 

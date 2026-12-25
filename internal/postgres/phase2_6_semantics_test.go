@@ -65,7 +65,7 @@ func TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := f.Corpus.Groups[295].Name
-	line := regexp.MustCompile(`G[0-9]+：` + regexp.QuoteMeta(target) + `（`)
+	line := regexp.MustCompile(`(?:AR|PJ|TP|PE|OR|PL|E|G)[0-9]+：` + regexp.QuoteMeta(target) + `（`)
 	ids := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	m.mu.Lock()
 	m.Reply = func(c phase26Call) string {

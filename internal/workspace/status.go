@@ -22,12 +22,17 @@ type StatusCard struct {
 }
 
 type StatusCardRef struct {
-	Key     string `json:"key"`
-	Kind    string `json:"kind"`
-	Name    string `json:"name"`
-	Count   int    `json:"count"`
-	BuiltAt string `json:"builtAt"`
-	Stale   bool   `json:"stale"`
+	Key       string   `json:"key"`
+	Kind      string   `json:"kind"`
+	Name      string   `json:"name"`
+	Count     int      `json:"count"`
+	BuiltAt   string   `json:"builtAt"`
+	Stale     bool     `json:"stale"`
+	ShortID   int64    `json:"shortId,omitempty"`
+	ShortCode string   `json:"shortCode,omitempty"`
+	ParentKey string   `json:"parentKey,omitempty"`
+	Links     []string `json:"links,omitempty"`
+	Active    bool     `json:"active,omitempty"`
 }
 
 type Deadline struct {

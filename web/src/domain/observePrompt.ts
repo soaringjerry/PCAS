@@ -73,9 +73,9 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
   structured: {
     layer: 'structured',
     tierTag: 'L2b',
-    label: 'L2b · 结构化记忆目录层 (图谱分组)',
+    label: 'L2b · 结构化目录层 (知识图谱层级)',
     shortLabel: '结构化目录',
-    note: '常驻结构化知识图谱分组目录（G1..Gn），供模型定位实体与专题',
+    note: '常驻知识图谱层级目录（AR/PJ/TP/SF:*，含父子归属与跨章图谱指针 →），供模型定位领域、项目与专题',
   },
   workspace: {
     layer: 'workspace',
@@ -96,7 +96,7 @@ const LAYER_META: Record<PromptLayerKey, LayerMeta> = {
     tierTag: 'L4a',
     label: 'L4a · 向量记忆召回层 (pgvector)',
     shortLabel: '向量记忆',
-    note: '结合语义相似度与记忆衰减曲线，本轮实时召回的候选分组与记忆条目（M*）',
+    note: '结合语义相似度与记忆衰减曲线，经 JEV 筛选后本轮送入的关联标签（TP/PE/OR/PL*）与记忆条目（M*）',
   },
   sources: {
     layer: 'sources',
@@ -171,10 +171,10 @@ export function promptLayerColor(layer: PromptLayerKey): string {
 const SECTION_MATCHERS: Array<{ pattern: RegExp; layer: PromptLayerKey }> = [
   { pattern: /^(身份与角色锚点|对助手的要求)/, layer: 'rules' },
   { pattern: /^(项目交接说明|交接说明（|期限和固定安排)/, layer: 'handover' },
-  { pattern: /^分组目录/, layer: 'structured' },
+  { pattern: /^(分组目录|知识图谱目录)/, layer: 'structured' },
   { pattern: /^(用户所在城市：|项目列表：|未完成任务：|想法：|当前范围里的文档|本对话的事项：|事项：|改写基准文档|当前文档：|导办台之前的讨论：|交接时效：|期限状态：)/, layer: 'workspace' },
   { pattern: /^(本对话历史：|最近对话)/, layer: 'history' },
-  { pattern: /^(本轮候选细粒度分组|这几组没来得及看：|补充记忆：|召回的记忆|相关记忆（|已召回记忆)/, layer: 'vector' },
+  { pattern: /^(本轮关联标签与实体|本轮候选细粒度分组|这几组没来得及看：|补充记忆：|召回的记忆|相关记忆（|已召回记忆)/, layer: 'vector' },
   { pattern: /^(相关原话|记忆的来源上下文：|交接说明依据|本轮工具查证到的补充资料)/, layer: 'sources' },
   { pattern: /^(此刻现场锚点|THIS：|现在：|上轮话题承接：|这句话：|本次请求：|本轮附件|用户请求：|用户说：)/, layer: 'request' },
 ]
@@ -193,7 +193,9 @@ function summarizeLayerContents(layer: PromptLayerKey, text: string, promptName?
   }
   const mHits = new Set(text.match(/\[M\d+\b/g) ?? []).size
   const sHits = new Set(text.match(/\[S\d+\b|\[source:/g) ?? []).size
-  const gHits = (text.match(/^G\d+：/gm) ?? []).length
+  const gHits =
+    (text.match(/^\s*(?:[├└]─\s*)?(?:G|AR|PJ|TP|PE|OR|PL|E)\d+：/gm) ?? []).length +
+    (text.match(/\bSF:[a-z]+：/g) ?? []).length
   const pHits = (text.match(/^P\d+：/gm) ?? []).length
   const tHits = (text.match(/^T\d+：/gm) ?? []).length
   const iHits = (text.match(/^I\d+：/gm) ?? []).length
@@ -201,7 +203,7 @@ function summarizeLayerContents(layer: PromptLayerKey, text: string, promptName?
   const rHits = (text.match(/^R\d+：/gm) ?? []).length
   const turnHits = (text.match(/^问：/gm) ?? []).length
 
-  if (gHits > 0) tags.push(`${gHits} 个记忆分组`)
+  if (gHits > 0) tags.push(layer === 'vector' ? `${gHits} 个关联标签` : `${gHits} 个目录分组`)
   if (mHits > 0) tags.push(`${mHits} 条记忆 M*`)
   if (sHits > 0) tags.push(`${sHits} 段原文 S*`)
   if (pHits > 0) tags.push(`${pHits} 个项目`)

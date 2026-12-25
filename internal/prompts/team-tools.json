@@ -39,12 +39,12 @@
       }
     },
     "archivist_browse_group": {
-      "description": "【后台查档】直接翻阅某个客观记忆分组（分组名或目录中的 G* 编号）里最新的记忆条目，可附带组内筛选关键词。",
+      "description": "【后台查档】直接翻阅某个客观记忆分组（分组永久编号如 AR*/PJ*/TP*/PE*/OR*/PL*/E*/SF:*、分组名或旧 G* 编号）里最新的记忆条目，可附带组内筛选关键词。",
       "reasonExample": "直接翻看指定分组核对最近记录",
       "parameters": {
         "type": "object",
         "properties": {
-          "group": { "type": "string", "description": "分组编号（如 G5）或分组名称（如 财务、出行、学业）。" },
+          "group": { "type": "string", "description": "分组永久编号（如 AR12、PJ45、TP78、PE120、SF:goal）或分组名称（如 财务、出行、学业）。" },
           "query": { "type": "string", "description": "可选：在组内按关键词过滤。" },
           "limit": { "type": "integer", "description": "返回条数上限（默认 12，最大 24）。" }
         },
@@ -85,8 +85,8 @@
         "type": "object",
         "properties": {
           "mode": { "type": "string", "enum": ["neighborhood", "path", "insights"], "description": "排查模式：neighborhood=单实体 1-2 跳邻域，path=两实体最短路径与语义暗桥，insights=查看图谱洞察。" },
-          "entity": { "type": "string", "description": "实体名称、别名或图谱键（neighborhood 的焦点实体；path 的起点实体；insights 可选按实体过滤）。" },
-          "target": { "type": "string", "description": "path 模式下必填：终点实体名称、别名或图谱键。" },
+          "entity": { "type": "string", "description": "实体永久编号（AR*/PJ*/TP*/PE*/OR*/PL*/E*）、名称、别名或图谱键（neighborhood 的焦点实体；path 的起点实体；insights 可选按实体过滤）。" },
+          "target": { "type": "string", "description": "path 模式下必填：终点实体永久编号（AR*/PJ*/TP*/PE*/OR*/PL*/E*）、名称、别名或图谱键。" },
           "hops": { "type": "integer", "description": "neighborhood 模式下可选：跳数 1 或 2（默认 2）。" }
         },
         "required": ["mode"]

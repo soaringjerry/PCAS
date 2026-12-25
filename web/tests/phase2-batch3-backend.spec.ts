@@ -70,7 +70,7 @@ test('V3 真实结构化记忆→秘书实际请求→去年的时间轴→当�
     execFileSync('go', ['run', path], { cwd: repo, env: { ...process.env, PCAS_B3_FIXTURE: JSON.stringify(seed) }, stdio: ['ignore', 'pipe', 'pipe'] })
   } finally { rmSync(directory, { recursive: true, force: true }) }
   await command(page, { type: 'setMemoryVisibility', id: seed.Claim, agentIds: [agent!.id, 'manual'] })
-  await fixture(page, [{ kind: 'secretary', match: gold.fixtures.query, content: JSON.stringify({ reply: gold.browser.reply, used: ['M1'], actions: [] }) }])
+  await fixture(page, [{ kind: 'secretary', match: gold.fixtures.query, content: JSON.stringify({ reply: gold.browser.reply, used: ['{{first_memory}}'], actions: [] }) }])
   await page.request.delete(`${captureURL}/b1/requests`)
   const result = await say(page, gold.fixtures.query)
   await expect(page.locator('.sec-reply').last()).toHaveText(gold.browser.reply)

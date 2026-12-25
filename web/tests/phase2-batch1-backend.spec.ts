@@ -32,7 +32,7 @@ test('P1/P8 页面原话→新对话→真实请求与来源卡片，删除后�
   const reset = await page.request.delete(`${captureURL}/b1/requests`)
   expect(reset.ok()).toBeTruthy()
   await fixture(page, [
-    { kind: 'secretary', match: '我去成都想吃什么', content: '{"reply":"春熙路火锅，见老王。","used":["S1"],"actions":[]}' },
+    { kind: 'secretary', match: '我去成都想吃什么', content: '{"reply":"春熙路火锅，见老王。","used":["{{first_source}}"],"actions":[]}' },
     { kind: 'extraction', match: '', content: '{"items":[]}' },
   ])
   const answer = await say(page, '我去成都想吃什么')
@@ -98,7 +98,7 @@ test(`P6/R8a 带换行的长资料${exactQuery ? '唯一中段查询对照' : ''
   await input(page).press('Escape')
   expect((await page.request.delete(`${captureURL}/b1/requests`)).ok()).toBeTruthy()
   await fixture(page, [
-    { kind: 'secretary', match: question, content: JSON.stringify({ reply: spec.reply, used: ['S1'], actions: [] }) },
+    { kind: 'secretary', match: question, content: JSON.stringify({ reply: spec.reply, used: ['{{first_source}}'], actions: [] }) },
     { kind: 'extraction', match: '', content: '{"items":[]}' },
   ])
   const answer = await say(page, question)

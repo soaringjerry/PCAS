@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	jevCandidates = 16
+	jevCandidates = 32
 	jevKeep       = 6
 	jevOpen       = 2
 	// JEVRunes is shared by verbatim excerpts and conversation windows.
@@ -156,7 +156,7 @@ func NewJEVTrace(query string, claims []Claim, sent map[string]workspace.Memory,
 			if tag == "" {
 				tag = "来源"
 			}
-			add(fmt.Sprintf("S%d", i+1), e.Ref, at, tag, summary)
+			add(ExcerptAlias(e, i), e.Ref, at, tag, summary)
 		}
 	}
 	return t

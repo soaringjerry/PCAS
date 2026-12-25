@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/modelcall"
-	"github.com/soaringjerry/PCAS/internal/postgres/accessstore"
 	"github.com/soaringjerry/PCAS/internal/postgres/kernel"
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/postgres/memorystore"
@@ -208,7 +207,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		vectorHit = `coalesce(` + vectorMatch + `,false) AND r.privacy_drawer IN ('public','work') AND ` + memoryread.OutsideVaultSQL("r.owner_id", "r.id")
 	}
 	querySQL := `WITH ` + vectorCandidates(dimensions, half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
- SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,r.privacy_drawer,` + vectorHit + ` AS vector_hit,
+ SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,r.privacy_drawer,coalesce(r.short_id,0) AS short_id,` + vectorHit + ` AS vector_hit,
 		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
 		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
          +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
@@ -238,7 +237,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
  )`
 	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
-         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count,p.vector_hit,p.privacy_drawer
+         coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count,p.vector_hit,p.privacy_drawer,p.short_id
  FROM picked p
  JOIN LATERAL (SELECT m.body FROM owner_memory_text m WHERE m.owner_id=$1 AND m.id=p.uid AND m.version=p.version) t ON true
         LEFT JOIN LATERAL (
@@ -299,7 +298,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count,vector_hit,privacy_drawer"
+	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count,vector_hit,privacy_drawer,short_id"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
 	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, dimensions, b.Candidates + 1, offset, tokens, scope.Team}
 	// A diagnostic clock fixes decay only. Production retains the transaction's
@@ -350,7 +349,7 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		var total int
 		var vectorMatched bool
 		var drawer string
-		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total, &vectorMatched, &drawer); err != nil {
+		if err := rows.Scan(&ref.ID, &ref.Version, &ref.Kind, &text, &score, &role, &branch, &gaps, &excerpt.Text, &excerpt.Title, &excerpt.Connector, &excerpt.ExternalID, &excerpt.ExpressedAt, &excerpt.RecordedAt, &excerpt.Readable, &total, &vectorMatched, &drawer, &excerpt.ShortID); err != nil {
 			rows.Close()
 			return err
 		}
@@ -657,116 +656,6 @@ func (s *Intake) Expand(ctx context.Context, scope memory.Scope, in memory.Expan
 		returnOutErr = memory.ErrNotFound
 	}
 	return out, returnOutErr
-}
-
-// Pick one current, readable excerpt per source, preserving retrieval rank.
-// Recheck only record metadata here: the matched text is already in Recall.
-func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, principal string, thingID *string, excerpts []memory.RecallExcerpt, historyRequests []string, maxSegments, maxCharacters int, db ...*kernel.DB) ([]memory.RecallExcerpt, error) {
-	ids := []memory.ID{}
-	for _, excerpt := range excerpts {
-		if excerpt.Kind == memory.SourceKind {
-			ids = append(ids, excerpt.ID)
-		}
-	}
-	selected := []memory.RecallExcerpt{}
-	if len(ids) == 0 {
-		return selected, nil
-	}
-	visible := "true"
-	if principal != "" && !memoryread.CanReadVault(principal, db...) {
-		visible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
-	}
-	rows, err := tx.Query(ctx, `SELECT r.id::text,r.version,`+visible+` FROM owner_memory_records r
- JOIN record_versions v ON (v.owner_id,v.record_id,v.version)=(r.owner_id,r.id,r.version)
- WHERE r.owner_id=$1 AND r.id=ANY($2::uuid[]) AND r.kind='source' AND r.state='active' AND v.state='active'
- AND `+accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4"), string(scope.OwnerID), ids, principal, thingID)
-	if err != nil {
-		return nil, err
-	}
-	current := map[memory.Ref]bool{}
-	for rows.Next() {
-		ref := memory.Ref{Kind: memory.SourceKind}
-		var allowed bool
-		if err := rows.Scan(&ref.ID, &ref.Version, &allowed); err != nil {
-			rows.Close()
-			return nil, err
-		}
-		if !allowed {
-			modelcall.CountFilteredRef(ctx, ref)
-			continue
-		}
-		current[ref] = true
-	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, err
-	}
-	history := map[string]bool{}
-	for _, requestID := range historyRequests {
-		if requestID != "" {
-			history[strings.ToLower(requestID)] = true
-		}
-	}
-	seen := map[memory.ID]bool{}
-	seenText := map[string]bool{}
-	characters := 0
-	omitted := 0
-	for _, excerpt := range excerpts {
-		if excerpt.Kind != memory.SourceKind {
-			continue
-		}
-		if seen[excerpt.ID] {
-			trimHit(ctx, excerpt.Ref, "duplicate", "source")
-			continue
-		}
-		if !current[excerpt.Ref] || !excerpt.Readable || strings.TrimSpace(excerpt.Text) == "" || kernel.OneOf(excerpt.Connector, "actions", "corrections", "memory-input") {
-			trimHit(ctx, excerpt.Ref, "source_unavailable", "source")
-			continue
-		}
-		if kernel.OneOf(excerpt.Connector, "desk", "capture", "telegram", "desk-incomplete") && history[strings.ToLower(excerpt.ExternalID)] {
-			trimHit(ctx, excerpt.Ref, "duplicate", "history")
-			continue
-		}
-		if excerpt.Connector == "desk" {
-			undone, err := DeskTurnFullyUndoneTx(ctx, tx, scope.OwnerID, excerpt.ExternalID)
-			if err != nil {
-				return nil, err
-			}
-			if undone {
-				trimHit(ctx, excerpt.Ref, "outdated", "undone")
-				continue
-			}
-		}
-		normText := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(excerpt.Text))), " ")
-		if normText != "" && seenText[normText] {
-			e := memory.ProbeFrom(ctx)
-			e.Ref, e.Actor, e.Reason, e.DuplicateContent = excerpt.Ref, "budget_trim", "duplicate", true
-			memory.GatewayFrom(ctx).Evict(e)
-			continue
-		}
-		seen[excerpt.ID] = true
-		if normText != "" {
-			seenText[normText] = true
-		}
-		count := len([]rune(excerpt.Text))
-		if len(selected) >= maxSegments || characters+count > maxCharacters {
-			trimHit(ctx, excerpt.Ref, "over_budget", "excerpt")
-			omitted++
-			continue
-		}
-		if !admitHit(ctx, excerpt.Ref, "", false) {
-			continue
-		}
-		selected = append(selected, excerpt)
-		characters += count
-	}
-	if omitted > 0 {
-		if err := kernel.StageEvent(ctx, tx, scope.OwnerID, "secretary", "overflow", "source_excerpt_budget", omitted); err != nil {
-			return nil, err
-		}
-	}
-	return selected, nil
 }
 
 // Enumerate only the alias lengths present for this owner, then probe the

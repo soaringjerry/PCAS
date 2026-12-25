@@ -38,6 +38,28 @@ func NextAlias[T any](prefix string, entries map[string]T) string {
 	return prefix + strconv.Itoa(last+1)
 }
 
+// PreferredAlias returns the permanent pointer code (e.g. M1024, S4821) when
+// shortID > 0 and unused in entries; otherwise falls back to NextAlias so
+// synthetic in-memory fixtures without database short IDs keep sequential aliases.
+func PreferredAlias[T any](prefix string, shortID int64, entries map[string]T) string {
+	if shortID > 0 {
+		code := prefix + strconv.FormatInt(shortID, 10)
+		if _, exists := entries[code]; !exists {
+			return code
+		}
+	}
+	return NextAlias(prefix, entries)
+}
+
+// ExcerptAlias returns the permanent source pointer (S<short_id>) when the
+// excerpt carries a database short ID, otherwise falls back to S<index+1>.
+func ExcerptAlias(e memory.RecallExcerpt, index int) string {
+	if e.ShortID > 0 {
+		return "S" + strconv.FormatInt(e.ShortID, 10)
+	}
+	return fmt.Sprintf("S%d", index+1)
+}
+
 func asJSON(v any) []byte { b, _ := json.Marshal(v); return b }
 func oneOf(value string, values ...string) bool {
 	for _, v := range values {

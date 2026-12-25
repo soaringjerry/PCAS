@@ -39,6 +39,8 @@ export interface PlaceGeo {
 }
 
 export interface KnowledgeTreeEntry {
+  shortId?: number
+  shortCode?: string
   key: string
   kind: 'self' | 'project' | 'organization' | 'person' | 'area' | 'topic' | 'place' | string
   name: string

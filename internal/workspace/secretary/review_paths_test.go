@@ -13,25 +13,25 @@ import (
 func TestReviewPathsSeparateCandidateBudgetFromActualReaderDecisions(t *testing.T) {
 	var claims []contextbuilder.Claim
 	sent := map[string]workspace.Memory{}
-	for n := range 18 {
+	for n := range 34 {
 		id := fmt.Sprintf("M%d", n+1)
 		m := recalled(string(memory.NewID()), "review")
 		sent[id] = m
 		claims = append(claims, claim(id, m))
 	}
 	trace := contextbuilder.NewJEVTrace("question", claims, sent, nil, nil)
-	if len(trace.Candidates) != 16 {
+	if len(trace.Candidates) != 32 {
 		t.Fatal(len(trace.Candidates))
 	}
 	trace.Decide(`{"keep":["M1"],"open":[],"reason":"included"}`)
-	// M2 is also a history dependency, M17 is needed by a role anchor
-	// and M18 is absent from all dependency slots. Only M17 can be named
+	// M2 is also a history dependency, M33 is needed by a role anchor
+	// and M34 is absent from all dependency slots. Only M33 can be named
 	// as an omitted candidate in the answer's own memory list.
-	c := Context{Dependencies: []memory.Ref{claims[0].Ref, claims[1].Ref, claims[16].Ref}}
+	c := Context{Dependencies: []memory.Ref{claims[0].Ref, claims[1].Ref, claims[32].Ref}}
 	c.notePath("history", claims[1].Ref)
-	c.notePath("anchor", claims[16].Ref)
+	c.notePath("anchor", claims[32].Ref)
 	c.noteCandidates(trace, claims, nil)
-	c.notePath("proof", claims[16].Ref)
+	c.notePath("proof", claims[32].Ref)
 	if got := c.reviewSlots(); !slices.Equal(got, []string{"", "", "budget"}) {
 		t.Fatal(got)
 	}

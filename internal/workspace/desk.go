@@ -76,6 +76,8 @@ type DeskTurnsResponse struct {
 	Turns          []SecretaryTurn `json:"turns"`
 }
 type DeskSourceItem struct {
+	ShortID       int64   `json:"shortId,omitempty"`
+	ShortCode     string  `json:"shortCode,omitempty"`
 	Kind          string  `json:"kind,omitempty"`
 	Connector     string  `json:"connector,omitempty"`
 	Label         string  `json:"label,omitempty"`

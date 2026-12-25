@@ -104,11 +104,30 @@ func (t teamToolsStore) ResolveGraphEntityKey(ctx context.Context, scope memory.
 		return q, nil
 	}
 	var entityID, entityType string
-	escQ := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 	blockedSlice := make([]string, 0, len(blocked))
 	for id := range blocked {
 		blockedSlice = append(blockedSlice, id)
 	}
+	if ptrKind, shortID, ok := memory.ParsePointer(q); ok && ptrKind == memory.EntityKind {
+		err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `
+SELECT er.id::text, ev.entity_type
+FROM owner_memory_records er
+JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+WHERE er.owner_id = $1 AND er.kind = 'entity' AND er.short_id = $2 AND er.state = 'active'
+  AND (cardinality($3::uuid[]) = 0 OR NOT (er.id = ANY($3::uuid[])))
+  AND NOT EXISTS (SELECT 1 FROM entity_merges m WHERE m.owner_id = er.owner_id AND m.merged_id = er.id AND m.undone_at IS NULL)
+LIMIT 1`, string(scope.OwnerID), shortID, blockedSlice).Scan(&entityID, &entityType)
+		})
+		if err == nil {
+			if entityType == "place" {
+				return "place:" + entityID, nil
+			}
+			return "entity:" + entityID, nil
+		}
+		return "", memory.ErrNotFound
+	}
+	escQ := strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(q)
 	err = pgx.BeginTxFunc(ctx, t.store.Pool, pgx.TxOptions{AccessMode: pgx.ReadOnly}, func(tx pgx.Tx) error {
 		return tx.QueryRow(ctx, `
 SELECT er.id::text, ev.entity_type

@@ -156,7 +156,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
   const words = q.toLowerCase()
   const narrowed = narrowedHere
     ? whole.items.filter((m) =>
-      (!words || m.text.toLowerCase().includes(words))
+      (!words || m.text.toLowerCase().includes(words) || (m.shortCode ?? '').toLowerCase() === words)
       && (!nature || m.kind === nature)
       && (!trust || trustOf(m) === trust)
       && (!drawer || (m.privacyDrawer ?? 'work') === drawer)
@@ -249,7 +249,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
         <div className="toolbar">
           <label className="search">
             <Search size={15} />
-            <input ref={searchRef} placeholder="搜记忆里的字…（按 / 快捷聚焦）" value={typed.text} onChange={(e) => type(e.target.value)} aria-label="搜索记忆" />
+            <input ref={searchRef} placeholder="搜记忆里的字或编号（如 M1024）…（按 / 快捷聚焦）" value={typed.text} onChange={(e) => type(e.target.value)} aria-label="搜索记忆" />
           </label>
           <Button icon={<History size={14} />} onClick={() => setRecalling(true)}>
             深入查找
@@ -388,6 +388,7 @@ export function MemoryTab({ onOpenSchedule }: { onOpenSchedule?: () => void }) {
                     </div>
                   )}
                   <div className="meta">
+                    {m.shortCode && <span className="obs-mono">{m.shortCode}</span>}
                     {/* Once sorted, its type stands in for the older, coarser nature. */}
                     {categoryOf(m) ? <Tag>{categoryOf(m)}</Tag> : <span>{memoryKindLabel[m.kind]}</span>}
                     {m.privacyDrawer === 'vault' && <Tag tone="danger">保险箱</Tag>}

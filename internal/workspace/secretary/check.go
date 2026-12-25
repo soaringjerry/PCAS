@@ -156,7 +156,7 @@ func addReadMarked(g *memory.ContextGateway, sent map[string]workspace.Memory, p
 		}
 		fresh := alias == ""
 		if fresh {
-			alias = contextbuilder.NextAlias("M", sent)
+			alias = contextbuilder.PreferredAlias("M", m.ShortID, sent)
 		} else if !clipped[alias] {
 			g.Evict(memory.ContextEvent{Ref: claim(alias, m).Ref, Alias: alias, Actor: "reader", Role: "reader", Reason: "duplicate", Note: "已提供完整记忆"})
 			continue

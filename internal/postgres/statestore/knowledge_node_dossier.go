@@ -170,22 +170,25 @@ ORDER BY r.updated_at DESC, r.id::text`
 		eid := strings.TrimPrefix(strings.TrimPrefix(key, "entity:"), "place:")
 		out.Node.EntityID = eid
 		var etype, ename, workItemID string
+		var shortID int64
 		var lat, lng *float64
 		var rad *int
 		var addr string
 		err := tx.QueryRow(ctx, `
-SELECT ev.entity_type, ev.name, coalesce(ev.disambiguation->>'work_item_id', ''),
+SELECT coalesce(er.short_id, 0), ev.entity_type, ev.name, coalesce(ev.disambiguation->>'work_item_id', ''),
   ep.geo_lat, ep.geo_lng, ep.geo_radius_m, coalesce(ep.address, '')
 FROM owner_memory_records er
 JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
 LEFT JOIN entity_places ep ON (ep.owner_id, ep.entity_id) = (er.owner_id, er.id)
-WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&etype, &ename, &workItemID, &lat, &lng, &rad, &addr)
+WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&shortID, &etype, &ename, &workItemID, &lat, &lng, &rad, &addr)
 		if err == pgx.ErrNoRows {
 			return out, memory.ErrNotFound
 		}
 		if err != nil {
 			return out, err
 		}
+		out.Node.ShortID = shortID
+		out.Node.ShortCode = memory.FormatPointer(memory.EntityKind, shortID)
 		// Terminal notes never enter claimIDs, node counts, or related-node queries.
 		out.SelfNotes, err = kernel.QueryDocuments[workspace.SelfNoteRef](ctx, tx, `
 SELECT jsonb_build_object('id',r.id,'kind',c.scope->>'self_kind','text',c.value,'createdAt',r.created_at)
@@ -370,6 +373,8 @@ LIMIT 20`, owner, claimIDs, key)
 			layer = "semantic"
 		}
 		out.Memories = append(out.Memories, workspace.KnowledgeMemoryItem{
+			ShortID:     m.ShortID,
+			ShortCode:   m.ShortCode,
 			ID:          m.ID,
 			Text:        m.Text,
 			Kind:        m.Kind,

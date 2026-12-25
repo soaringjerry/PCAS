@@ -293,7 +293,7 @@ func (s *Session) registerMemory(m workspace.Memory) string {
 	if alias, ok := s.memByKey[key]; ok {
 		return alias
 	}
-	alias := contextbuilder.NextAlias("M", s.cfg.Sent)
+	alias := contextbuilder.PreferredAlias("M", m.ShortID, s.cfg.Sent)
 	s.cfg.Sent[alias] = m
 	s.memByKey[key] = alias
 	if s.cfg.Dependencies != nil {
@@ -321,7 +321,7 @@ func (s *Session) registerSource(src SourceDetail) string {
 		s.cfg.Sources[alias] = item
 		return alias
 	}
-	alias := contextbuilder.NextAlias("S", s.cfg.Sources)
+	alias := contextbuilder.PreferredAlias("S", src.ShortID, s.cfg.Sources)
 	at := src.RecordedAt
 	if src.ExpressedAt != nil {
 		at = *src.ExpressedAt
@@ -329,6 +329,8 @@ func (s *Session) registerSource(src SourceDetail) string {
 	stamp := at.UTC().Format(time.RFC3339)
 	excerpt := clipRunes(contextbuilder.FoldLongURLs(hideUUIDs(src.Body)), 600)
 	s.cfg.Sources[alias] = workspace.DeskSourceItem{
+		ShortID:       src.ShortID,
+		ShortCode:     memory.FormatPointer(memory.SourceKind, src.ShortID),
 		Kind:          "source",
 		Connector:     src.Connector,
 		Label:         src.Title,

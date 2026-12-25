@@ -109,6 +109,7 @@ type Coverage struct {
 // RecallExcerpt is prompt input metadata. RecallResult keeps it off the wire.
 type RecallExcerpt struct {
 	Ref
+	ShortID     int64
 	Text        string
 	Title       string
 	Connector   string

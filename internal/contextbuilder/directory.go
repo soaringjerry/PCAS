@@ -146,13 +146,15 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 			nestedTopic[tp.Key] = true
 		}
 	}
-	sortByCountThenName := func(list []workspace.StatusCardRef) {
+	// Keep BP2 child topic ordering independent of live memory counts so
+	// background extraction increments never invalidate the static cache prefix.
+	sortStableTopics := func(list []workspace.StatusCardRef) {
 		slices.SortFunc(list, func(a, b workspace.StatusCardRef) int {
-			return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Key, b.Key))
+			return cmp.Or(cmp.Compare(a.ShortID, b.ShortID), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Key, b.Key))
 		})
 	}
 	for _, list := range childTopics {
-		sortByCountThenName(list)
+		sortStableTopics(list)
 	}
 
 	formatLinks := func(links []string) string {
@@ -161,9 +163,11 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		}
 		return " → " + strings.Join(links, ", ")
 	}
-	formatCount := func(g workspace.StatusCardRef) string {
-		if g.Count > 0 {
-			return fmt.Sprintf("（%d条）", g.Count)
+	// Omit live member counts from the BP2 resident directory; exact counts
+	// stay in L4 dynamic candidate groups so new claims never bust BP2/BP3.
+	formatKind := func(g workspace.StatusCardRef) string {
+		if g.ShortID > 0 || g.ShortCode != "" {
+			return ""
 		}
 		return fmt.Sprintf("（%s）", g.Kind)
 	}
@@ -182,7 +186,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 			branch = "└─ "
 			childIndent = indent + "   "
 		}
-		fmt.Fprintf(b, "%s%s%s：%s%s%s\n", indent, branch, aliasByKey[p.Key], p.Name, formatCount(p), formatLinks(p.Links))
+		fmt.Fprintf(b, "%s%s%s：%s%s%s\n", indent, branch, aliasByKey[p.Key], p.Name, formatKind(p), formatLinks(p.Links))
 		subProjs := childProjects[p.Key]
 		subTopics := childTopics[p.Key]
 		for idx, sp := range subProjs {
@@ -191,7 +195,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		if len(subTopics) > 0 {
 			parts := make([]string, 0, len(subTopics))
 			for _, tp := range subTopics {
-				parts = append(parts, fmt.Sprintf("%s(%s·%d条)", aliasByKey[tp.Key], tp.Name, tp.Count))
+				parts = append(parts, fmt.Sprintf("%s(%s)", aliasByKey[tp.Key], tp.Name))
 			}
 			fmt.Fprintf(b, "%s└─ 关联专题：%s\n", childIndent, strings.Join(parts, "、"))
 		}
@@ -199,7 +203,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 
 	// 1. Area chapters with nested active projects & core topics.
 	for _, a := range areas {
-		fmt.Fprintf(b, "%s：%s%s%s\n", aliasByKey[a.Key], a.Name, formatCount(a), formatLinks(a.Links))
+		fmt.Fprintf(b, "%s：%s%s%s\n", aliasByKey[a.Key], a.Name, formatKind(a), formatLinks(a.Links))
 		aProjs := childProjects[a.Key]
 		aTopics := childTopics[a.Key]
 		seen := map[string]bool{a.Key: true}
@@ -209,7 +213,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		if len(aTopics) > 0 {
 			parts := make([]string, 0, len(aTopics))
 			for _, tp := range aTopics {
-				parts = append(parts, fmt.Sprintf("%s(%s·%d条)", aliasByKey[tp.Key], tp.Name, tp.Count))
+				parts = append(parts, fmt.Sprintf("%s(%s)", aliasByKey[tp.Key], tp.Name))
 			}
 			fmt.Fprintf(b, "  └─ 核心专题：%s\n", strings.Join(parts, "、"))
 		}
@@ -232,7 +236,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		if len(areas) > 0 {
 			prefix = "  "
 		}
-		fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[p.Key], p.Name, formatCount(p), formatLinks(p.Links))
+		fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[p.Key], p.Name, formatKind(p), formatLinks(p.Links))
 		seen := map[string]bool{p.Key: true}
 		subProjs := childProjects[p.Key]
 		subTopics := childTopics[p.Key]
@@ -242,7 +246,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		if len(subTopics) > 0 {
 			parts := make([]string, 0, len(subTopics))
 			for _, tp := range subTopics {
-				parts = append(parts, fmt.Sprintf("%s(%s·%d条)", aliasByKey[tp.Key], tp.Name, tp.Count))
+				parts = append(parts, fmt.Sprintf("%s(%s)", aliasByKey[tp.Key], tp.Name))
 			}
 			fmt.Fprintf(b, "%s  └─ 关联专题：%s\n", prefix, strings.Join(parts, "、"))
 		}
@@ -282,7 +286,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 			if len(areas) > 0 || len(topProjects) > 0 {
 				prefix = "  "
 			}
-			fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[g.Key], g.Name, formatCount(g), formatLinks(g.Links))
+			fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[g.Key], g.Name, formatKind(g), formatLinks(g.Links))
 		}
 	}
 

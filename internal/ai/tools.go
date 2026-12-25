@@ -502,6 +502,7 @@ func (r *Registry) generateWithTools(ctx context.Context, p Provider, system, pr
 		CacheKey: mode.CacheKey, CachePrefixBytes: mode.CachePrefixBytes,
 		StaticPrefixBytes: mode.StaticPrefixBytes, HistoryPrefixBytes: mode.HistoryPrefixBytes,
 		HistoryTurnOffsets: mode.HistoryTurnOffsets, PromptSections: mode.PromptSections,
+		LongTTL: mode.LongTTL,
 	}
 	switch p.Protocol {
 	case "anthropic":

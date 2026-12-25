@@ -12,6 +12,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/teamtools"
 )
 
 // fakeRun is the storage and the model of one run.
@@ -32,6 +33,7 @@ type fakeRun struct {
 	savedChoice *Selection
 	settled     *float64
 	answerReq   modelcall.Request
+	checkReq    modelcall.Request
 	prepareGW   *memory.ContextGateway
 }
 
@@ -96,7 +98,8 @@ func (f *fakeRun) Answer(_ context.Context, req modelcall.Request) (*modelcall.P
 	}
 	return &modelcall.PaidResult{Output: f.answer, InvocationID: "paid-answer", Cost: 0.25}, nil
 }
-func (f *fakeRun) Selfcheck(context.Context, modelcall.Request) (*modelcall.PaidResult, error) {
+func (f *fakeRun) Selfcheck(_ context.Context, req modelcall.Request) (*modelcall.PaidResult, error) {
+	f.checkReq = req
 	f.log = append(f.log, "selfcheck")
 	if f.checkErr != nil {
 		return nil, f.checkErr
@@ -227,5 +230,38 @@ func TestDeputyConductAttachesFreshContextGatewayAndRoutesDependencies(t *testin
 	events := f.answerReq.ContextGateway.Events()
 	if len(events) != 1 || events[0].Ref != dep || events[0].Source != "context_dependency" {
 		t.Fatalf("expected initial deputy ContextVersions routed into ContextGateway, got %+v", events)
+	}
+}
+
+type stubDeputyToolStore struct{ teamtools.Store }
+
+func TestDeputySelfcheckMirrorsAnswerToolsAndFrozenWebSearch(t *testing.T) {
+	f := &fakeRun{
+		run:     workspace.Run{ID: "r-tools", MemoryTier: "medium", Brief: "虚构任务材料"},
+		answer:  "1. 虚构步骤甲\n2. 虚构步骤乙",
+		checked: "1. 虚构步骤甲（已核对）\n2. 虚构步骤乙",
+	}
+	steps := Steps{
+		Reader: f,
+		Calls:  f,
+		Tools: &teamtools.Dependencies{
+			Store:  &stubDeputyToolStore{},
+			HasWeb: func() bool { return true },
+		},
+	}
+	if err := Conduct(context.Background(), context.Background(), f, steps, func(stage string, _ error) string { return stage + "_error" }); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.answerReq.Tools) == 0 {
+		t.Fatal("expected answer call to carry deputy specialist tools")
+	}
+	if !reflect.DeepEqual(f.checkReq.Tools, f.answerReq.Tools) {
+		t.Fatalf("expected selfcheck to mirror answer tools for token-0 cache reuse: answer=%d check=%d", len(f.answerReq.Tools), len(f.checkReq.Tools))
+	}
+	if f.checkReq.Execute != nil {
+		t.Fatal("selfcheck must stay read-only passive tools (Execute == nil)")
+	}
+	if !f.checkReq.FrozenWebSearchTool || !f.answerReq.Search {
+		t.Fatalf("expected selfcheck FrozenWebSearchTool=%v to mirror answer Search=%v", f.checkReq.FrozenWebSearchTool, f.answerReq.Search)
 	}
 }

@@ -33,6 +33,13 @@ type GenerationMode struct {
 	HistoryPrefixBytes int
 	HistoryTurnOffsets []int
 	PromptSections     []PromptSectionSpan
+	// LongTTL marks interactive foreground turns whose static BP1/BP2 prefixes
+	// may use extended TTL when opted in via PCAS_ANTHROPIC_CACHE_TTL=1h.
+	LongTTL bool
+	// PassiveTools is set internally for one-shot tool_choice="none" calls
+	// (such as self-check) that keep the tool catalog at token 0 without
+	// invoking tools.
+	PassiveTools bool
 	// Tools, Execute, OnProgress, and MaxRounds enable a bounded multi-turn
 	// function-calling loop on HTTP protocols (openai, responses, anthropic).
 	ToolDirectives ToolDirectives

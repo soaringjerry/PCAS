@@ -354,77 +354,6 @@ func (p Provider) Reserve(input string) float64 {
 	return (float64(estInput)*in + float64(estOutput)*out) / 1e6
 }
 
-// cachePricingFactors returns the input-rate multiplier for cached reads and
-// cache writes. Anthropic discounts cache reads by 90% (0.10x) and charges
-// 1.25x for cache creation; OpenAI/Responses/Codex discount cached reads by 75%
-// (0.25x) with 1.0x writes.
-func (p Provider) cachePricingFactors() (readFactor, writeFactor float64) {
-	if p.Protocol == "anthropic" || (isOpenRouterURL(p.BaseURL) && strings.HasPrefix(strings.ToLower(p.Model), "anthropic/")) {
-		return 0.10, 1.25
-	}
-	return 0.25, 1.0
-}
-
-func (p Provider) account(result Result, input string, image *Image) Result {
-	if result.InputTokens < 0 {
-		result.InputTokens = 0
-	}
-	if result.OutputTokens < 0 {
-		result.OutputTokens = 0
-	}
-	if result.CachedInputTokens < 0 {
-		result.CachedInputTokens = 0
-	}
-	if result.CacheWriteTokens < 0 {
-		result.CacheWriteTokens = 0
-	}
-	if result.InputTokens == 0 {
-		result.InputTokens = len([]rune(input))
-		if image != nil {
-			result.InputTokens += len(image.DataURL())
-		}
-		result.InputEstimated = true
-	}
-	if result.OutputTokens == 0 {
-		result.OutputTokens = len([]rune(result.Text))
-		result.OutputEstimated = true
-	}
-	if result.CachedInputTokens > result.InputTokens {
-		result.CachedInputTokens = result.InputTokens
-	}
-	remaining := result.InputTokens - result.CachedInputTokens
-	if result.CacheWriteTokens > remaining {
-		result.CacheWriteTokens = remaining
-	}
-	uncached := result.InputTokens - result.CachedInputTokens - result.CacheWriteTokens
-	in, out, estimate := p.accountingRates()
-	readFactor, writeFactor := p.cachePricingFactors()
-	inputWeighted := float64(uncached)*in + float64(result.CachedInputTokens)*in*readFactor + float64(result.CacheWriteTokens)*in*writeFactor
-	savings := (float64(result.InputTokens)*in - inputWeighted) / 1e6
-	if savings < 0 {
-		savings = 0
-	}
-	result.CacheSavings = savings
-	result.Cost = (inputWeighted + float64(result.OutputTokens)*out) / 1e6
-	result.CostEstimated = estimate || in+out > 0 && (result.InputEstimated || result.OutputEstimated)
-	return result
-}
-
-func (p Provider) accountWithError(result Result, input string, image *Image, err error) Result {
-	// An upstream rate-limit rejection (HTTP 429 / quota limit) that returned
-	// zero usage was rejected before inference: do not fabricate phantom token
-	// counts or cost in model_usage.
-	if err != nil && (IsRateLimited(err) || isPreInferenceError(err)) && result.InputTokens == 0 && result.OutputTokens == 0 {
-		result.Cost = 0
-		result.CacheSavings = 0
-		result.InputEstimated = false
-		result.OutputEstimated = false
-		result.CostEstimated = false
-		return result
-	}
-	return p.account(result, input, image)
-}
-
 func isCodexAuthError(err error) bool {
 	var codexErr *CodexError
 	if !errors.As(err, &codexErr) {
@@ -559,7 +488,7 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 		} else {
 			result, err = r.ChatGPT.Generate(siwcCtx, p.Model, system, prompt)
 		}
-		return p.accountWithError(Result{Text: result.Text, InputTokens: result.InputTokens, OutputTokens: result.OutputTokens}, system+prompt, image, err), err
+		return p.accountWithError(Result{Text: result.Text, InputTokens: result.InputTokens, CachedInputTokens: result.CachedInputTokens, OutputTokens: result.OutputTokens}, system+prompt, image, err), err
 	}
 	if p.Protocol == "codex" {
 		r.prepareCodexCall()
@@ -585,15 +514,23 @@ func (r *Registry) generateProviderWithCache(ctx context.Context, p Provider, sy
 
 func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt string, image *Image, mode GenerationMode) (Result, error) {
 	isOR := isOpenRouterURL(p.BaseURL)
+	if isOR && mode.CacheKey != "" {
+		ctx = withOpenRouterSessionID(ctx, mode.CacheKey)
+	}
 	path := "/chat/completions"
 	var sysMsgContent any = system
 	var userMsgContent any = prompt
 	passiveTools := mode.Tools
 	if mode.Execute != nil {
 		passiveTools = nil
+	} else if len(passiveTools) > 0 {
+		mode.PassiveTools = true
 	}
+	geminiParts := false
 	if isOR && p.Protocol == "openai" && isOpenRouterCacheableModel(p.Model) {
 		sysMsgContent, userMsgContent, _ = p.cacheContents(system, prompt, passiveTools, mode, image)
+	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		userMsgContent, geminiParts = p.geminiImplicitUserContent(prompt, mode, image)
 	}
 	body := map[string]any{
 		"model":                 p.Model,
@@ -613,7 +550,13 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 	}
 	if p.Protocol == "responses" {
 		path = "/responses"
-		body = map[string]any{"model": p.Model, "instructions": system, "input": prompt, "max_output_tokens": p.MaxOutput, "store": false}
+		body = map[string]any{
+			"model":             p.Model,
+			"instructions":      system,
+			"input":             []any{map[string]any{"role": "user", "content": prompt}},
+			"max_output_tokens": p.MaxOutput,
+			"store":             false,
+		}
 		if len(passiveTools) > 0 {
 			body["tools"] = openAIResponsesToolDefs(passiveTools)
 			body["tool_choice"] = "none"
@@ -636,7 +579,7 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 		case "anthropic":
 			// Handled above in anthropicUserContent to preserve any cache_control split.
 		default:
-			if !(isOR && isOpenRouterCacheableModel(p.Model)) {
+			if !(isOR && isOpenRouterCacheableModel(p.Model)) && !geminiParts {
 				body["messages"] = []any{map[string]any{"role": "system", "content": sysMsgContent}, map[string]any{"role": "user", "content": visionContent(prompt, *image, false)}}
 			}
 		}
@@ -673,6 +616,7 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 			Cost                float64 `json:"cost"`
 			CacheReadInput      int     `json:"cache_read_input_tokens"`
 			CacheCreationInput  int     `json:"cache_creation_input_tokens"`
+			PromptCacheHit      int     `json:"prompt_cache_hit_tokens"`
 			PromptTokensDetails struct {
 				CachedTokens     int `json:"cached_tokens"`
 				CacheWriteTokens int `json:"cache_write_tokens"`
@@ -687,7 +631,7 @@ func (r *Registry) generateHTTP(ctx context.Context, p Provider, system, prompt 
 		return p.accountWithError(Result{}, system+prompt, image, err), err
 	}
 	inputTokens := max(result.Usage.Input, result.Usage.Prompt)
-	cachedTokens := max(result.Usage.PromptTokensDetails.CachedTokens, result.Usage.InputTokensDetails.CachedTokens)
+	cachedTokens := max(result.Usage.PromptTokensDetails.CachedTokens, result.Usage.InputTokensDetails.CachedTokens, result.Usage.PromptCacheHit)
 	cacheWriteTokens := max(result.Usage.PromptTokensDetails.CacheWriteTokens, result.Usage.InputTokensDetails.CacheWriteTokens)
 	if p.Protocol == "anthropic" {
 		cachedTokens = max(cachedTokens, result.Usage.CacheReadInput)
@@ -882,7 +826,12 @@ func (r *Registry) call(ctx context.Context, p Provider, path string, body, out 
 		if response.StatusCode == http.StatusTooManyRequests || response.StatusCode == http.StatusServiceUnavailable {
 			retryAfter = parseRetryAfter(response.Header.Get("Retry-After"), time.Now())
 		}
-		return httpProviderError(p.Protocol, key, response, retryAfter)
+		err := httpProviderError(p.Protocol, key, response, retryAfter)
+		if bodyMap, ok := body.(map[string]any); ok && bodyMap["prompt_cache_retention"] != nil && isPromptCacheRetentionRejected(err) && ctx.Err() == nil {
+			delete(bodyMap, "prompt_cache_retention")
+			return r.call(ctx, p, path, bodyMap, out)
+		}
+		return err
 	}
 	if err := json.NewDecoder(io.LimitReader(response.Body, 8<<20)).Decode(out); err != nil {
 		return &ProviderError{OutcomeUnknown: true, Cause: err}

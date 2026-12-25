@@ -53,6 +53,18 @@ func TestComposeExtendsCacheThroughMaskedTurnsBeforeRecentItems(t *testing.T) {
 			if want := strings.Index(input, boundary); want != c.CachePrefixBytes {
 				t.Fatalf("turns %d: cache ends at %d, want %d", n, c.CachePrefixBytes, want)
 			}
+			if n == 0 {
+				if c.StaticPrefixBytes != c.CachePrefixBytes || c.HistoryPrefixBytes != 0 || len(c.HistoryTurnOffsets) != 0 {
+					t.Fatalf("turns 0: unexpected split static=%d history=%d offsets=%v", c.StaticPrefixBytes, c.HistoryPrefixBytes, c.HistoryTurnOffsets)
+				}
+			} else {
+				if c.StaticPrefixBytes != 0 || c.HistoryPrefixBytes != c.CachePrefixBytes || len(c.HistoryTurnOffsets) != n || c.HistoryTurnOffsets[n-1] != c.CachePrefixBytes-c.StaticPrefixBytes {
+					t.Fatalf("turns %d: unexpected dual split static=%d history=%d offsets=%v", n, c.StaticPrefixBytes, c.HistoryPrefixBytes, c.HistoryTurnOffsets)
+				}
+			}
+			if len(c.PromptSections) == 0 || c.PromptSections[len(c.PromptSections)-1].End != len(input) {
+				t.Fatalf("turns %d: prompt sections did not cover full input (%d bytes): %+v", n, len(input), c.PromptSections)
+			}
 			got := input[:c.CachePrefixBytes]
 			if !strings.HasPrefix(got, previous) || n > 0 && len(got) <= len(previous) {
 				t.Fatalf("turns %d: cache prefix did not grow by appending turns", n)

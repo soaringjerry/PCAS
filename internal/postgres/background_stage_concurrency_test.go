@@ -221,7 +221,7 @@ func TestPhase3G1G2G3G4G5ExistingPipelineRegressions(t *testing.T) {
 		{"G3_paid_result_restart", TestPhase26G3A1PaidResultsSurviveWriteFailureAndRestart},
 		{"G4_incremental", TestPhase26G4A6A10ComparisonCoverageAndUnchangedScheduling},
 		{"G4_T4_single_memory_calls", TestPhase26G4T4OneMemoryEditRunsOnlyIts40AffectedComparisonCalls},
-		{"G5_model_semantics", TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer},
+		{"G5_model_semantics", TestSemanticGroupAndDepthPiggybackPrimaryAnswer},
 	} {
 		t.Run(tc.name, tc.run)
 	}

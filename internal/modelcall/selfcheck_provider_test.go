@@ -60,3 +60,35 @@ func TestGatewaySharesPromptCacheKeyWithSelfcheck(t *testing.T) {
 		})
 	}
 }
+
+type webSearchFixture struct {
+	*generationFixture
+}
+
+func (webSearchFixture) HasExternalWebSearch() bool { return true }
+
+func TestSelfcheckWithScoutWebSearchDoesNotAppendDuplicateWebSearchTool(t *testing.T) {
+	baseTools := []ai.ToolDef{
+		{Name: "archivist_search_memories", Description: "search"},
+		{Name: "scout_web_search", Description: "web"},
+	}
+	f := webSearchFixture{&generationFixture{provider: ai.Provider{ID: "default", Protocol: "openai"}}}
+	req := generationRequest()
+	req.Function = "secretary"
+	req.Stage = "selfcheck"
+	req.Instructions = prompts.SharedPrefix("secretary-selfcheck", "secretary")
+	req.Tools = baseTools
+	req.FrozenWebSearchTool = true
+	req.Execute = nil
+	if _, err := New(f, f, f, f).Call(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.mode.Tools) != len(baseTools) {
+		t.Fatalf("selfcheck mutated passive tool catalog: got %d tools (%+v), want %d", len(f.mode.Tools), f.mode.Tools, len(baseTools))
+	}
+	for _, tool := range f.mode.Tools {
+		if tool.Name == "web_search" {
+			t.Fatalf("unexpected duplicate web_search appended alongside scout_web_search: %+v", f.mode.Tools)
+		}
+	}
+}

@@ -116,10 +116,16 @@ func RenderWorkspaceSnapshot(v WorkspaceView) (text string, clipped []int) {
 
 // RenderWorkspaceTurns writes prior turns and their visible receipts.
 func RenderWorkspaceTurns(v WorkspaceView) string {
+	text, _ := renderTurns(v, nil)
+	return text
+}
+
+func renderTurns(v WorkspaceView, mask func(string) string) (string, []int) {
 	if len(v.History) == 0 {
-		return ""
+		return "", nil
 	}
-	var out strings.Builder
+	var history, out strings.Builder
+	var ends []int
 	fmt.Fprintln(&out, "\n本对话历史：")
 	for _, t := range v.History {
 		reply := t.Reply
@@ -128,21 +134,27 @@ func RenderWorkspaceTurns(v WorkspaceView) string {
 		}
 		fmt.Fprintf(&out, "问：%s\n答：%s\n", t.Text, reply)
 		// A turn without the owner's text shows no receipt.
-		if t.Text == "" {
-			continue
-		}
-		for _, receipt := range t.Receipts {
-			switch {
-			case receipt.Hidden:
-				fmt.Fprintln(&out, "（先前事项内容按当前权限隐藏）")
-			case receipt.Undone:
-				fmt.Fprintln(&out, "（已撤销）"+receipt.Text)
-			default:
-				fmt.Fprintln(&out, receipt.Text)
+		if t.Text != "" {
+			for _, receipt := range t.Receipts {
+				switch {
+				case receipt.Hidden:
+					fmt.Fprintln(&out, "（先前事项内容按当前权限隐藏）")
+				case receipt.Undone:
+					fmt.Fprintln(&out, "（已撤销）"+receipt.Text)
+				default:
+					fmt.Fprintln(&out, receipt.Text)
+				}
 			}
 		}
+		text := out.String()
+		if mask != nil {
+			text = mask(text)
+		}
+		history.WriteString(text)
+		ends = append(ends, history.Len())
+		out.Reset()
 	}
-	return out.String()
+	return history.String(), ends
 }
 
 // RenderWorkspaceRecentItems writes the current state of the R* items.

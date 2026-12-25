@@ -45,8 +45,17 @@ func (c Caller) Call(ctx, persist context.Context, scope memory.Scope, agent, st
 	if tools, web := modelcall.PassiveTools(ctx); len(tools) > 0 || web {
 		request.Tools, request.FrozenWebSearchTool = tools, web
 	}
-	if prefix := modelcall.CachePrefix(ctx); prefix > 0 && prefix < len(prompt) {
-		request.CachePrefixBytes = prefix
+	if bounds := modelcall.CacheBoundsFrom(ctx); bounds.CachePrefixBytes > 0 || bounds.StaticPrefixBytes > 0 {
+		if bounds.CachePrefixBytes > 0 && bounds.CachePrefixBytes < len(prompt) {
+			request.CachePrefixBytes = bounds.CachePrefixBytes
+		}
+		if bounds.StaticPrefixBytes > 0 && bounds.StaticPrefixBytes < len(prompt) {
+			request.StaticPrefixBytes = bounds.StaticPrefixBytes
+		}
+		if bounds.HistoryPrefixBytes > 0 && bounds.HistoryPrefixBytes <= len(prompt) {
+			request.HistoryPrefixBytes = bounds.HistoryPrefixBytes
+			request.HistoryTurnOffsets = bounds.HistoryTurnOffsets
+		}
 	}
 	request.Refs = uniqueRefs(usage.MemoryRefs)
 	type returned struct {

@@ -92,6 +92,38 @@ func Timed(ctx context.Context, purpose string) context.Context {
 	return ai.WithInvocationObserver(ctx, func(ms int64) { timer.AddModelTime(purpose, ms) })
 }
 
+// CacheBounds carries a parent call's prompt-cache prefix boundaries so child
+// stages (such as self-checks) keep identical block boundaries instead of
+// rewriting a throwaway cache entry over the dynamic tail.
+type CacheBounds struct {
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+}
+
+type cacheBoundsKey struct{}
+
+// WithCacheBounds attaches the parent call's prompt-cache boundaries to ctx.
+func WithCacheBounds(ctx context.Context, bounds CacheBounds) context.Context {
+	if bounds.CachePrefixBytes <= 0 && bounds.StaticPrefixBytes <= 0 && bounds.HistoryPrefixBytes <= 0 {
+		return ctx
+	}
+	bounds.HistoryTurnOffsets = append([]int(nil), bounds.HistoryTurnOffsets...)
+	return context.WithValue(ctx, cacheBoundsKey{}, bounds)
+}
+
+// CacheBoundsFrom returns any prompt-cache boundaries attached to ctx.
+func CacheBoundsFrom(ctx context.Context) CacheBounds {
+	if b, ok := ctx.Value(cacheBoundsKey{}).(CacheBounds); ok {
+		return b
+	}
+	if n := CachePrefix(ctx); n > 0 {
+		return CacheBounds{CachePrefixBytes: n}
+	}
+	return CacheBounds{}
+}
+
 type cachePrefixKey struct{}
 
 // WithCachePrefix attaches the stable user-prompt prefix byte offset to ctx so

@@ -75,12 +75,14 @@ type WeaveExistingEdge struct {
 }
 
 // WeaveClusterPayload is the complete deterministic JSON prompt sent to the AI Graph Weaver.
+// Stable entity and existing/rejected edge context precedes per-batch sources and claims so
+// consecutive cluster passes maximize prompt-cache prefix sharing.
 type WeaveClusterPayload struct {
 	Entities      []WeaveEntityInput  `json:"entities"`
-	Sources       []WeaveSourceMeta   `json:"sources,omitempty"`
-	Claims        []WeaveClaimInput   `json:"claims"`
 	ExistingEdges []WeaveExistingEdge `json:"existingEdges,omitempty"`
 	RejectedEdges []WeaveExistingEdge `json:"rejectedEdges,omitempty"`
+	Sources       []WeaveSourceMeta   `json:"sources,omitempty"`
+	Claims        []WeaveClaimInput   `json:"claims"`
 }
 
 // WeaveClusterData bundles the prompt payload alongside DB entity IDs & hashes for watermarking.

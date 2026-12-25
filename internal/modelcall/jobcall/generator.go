@@ -76,11 +76,17 @@ func (g Generator) Generate(ctx context.Context, job worker.Job, purpose string,
 	if g.Calls == nil {
 		return nil, &worker.JobError{Code: "provider_not_configured"}
 	}
+	input := modelInput
+	if input == "" {
+		input = string(record)
+	}
+	prefix := stablePrefix(purpose, input)
 	result, err := g.Calls.Call(ctx, modelcall.Request{
 		OwnerID: job.OwnerID, ExecutionID: job.ID, RootExecutionID: job.ID,
 		Function: purpose, Stage: job.Stage, Instructions: instructions,
 		Schema: g.Schema, ModeFallback: g.ModeFallback,
 		Prompt: record, ModelInput: modelInput, Refs: refs, Policy: job,
+		CachePrefixBytes: prefix, StaticPrefixBytes: prefix,
 	})
 	if errors.Is(err, modelcall.ErrVaultCloudBlocked) {
 		return nil, &worker.JobError{Code: modelcall.ErrVaultCloudBlocked.Error(), Retry: false}

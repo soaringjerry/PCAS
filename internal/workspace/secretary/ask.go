@@ -50,8 +50,12 @@ type Asking struct {
 	// Input is the model input.
 	Input string
 	// CachePrefixBytes is the byte length of the stable prefix in Input.
-	CachePrefixBytes int
-	Dependencies     []memory.Ref
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+	PromptSections     []PromptSectionSpan
+	Dependencies       []memory.Ref
 	// Text is the owner's sentence, and This is the open item or nil.
 	Text     string
 	This     *workspace.Item

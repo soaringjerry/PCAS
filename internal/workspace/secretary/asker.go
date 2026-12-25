@@ -256,6 +256,10 @@ func (m Asker) Generate(_ context.Context, state *Asking) (string, string, error
 	attachJEV(state, m.jev)
 	request.Prompt, request.ModelInput = record, state.Input
 	request.CachePrefixBytes = state.CachePrefixBytes
+	request.StaticPrefixBytes = state.StaticPrefixBytes
+	request.HistoryPrefixBytes = state.HistoryPrefixBytes
+	request.HistoryTurnOffsets = state.HistoryTurnOffsets
+	request.PromptSections = state.PromptSections
 	request.Refs = uniqueRefs(state.Dependencies)
 	request.RecallLinks = m.recallLinks(state.Use, request.Refs)
 	request.InputMarks = state.Use.InputMarks
@@ -375,7 +379,16 @@ func (m Asker) Check(ctx context.Context, timeout time.Duration, state *Asking, 
 	// self-check directive at the tail after state.Input + draft so the entire
 	// system + context prefix hits prompt cache on OpenAI, Codex, and Anthropic
 	// while keeping the "secretary-selfcheck" audit identity and context prefix.
-	checkCtx = modelcall.WithCachePrefix(checkCtx, len(state.Input))
+	cachePrefix := state.CachePrefixBytes
+	if cachePrefix <= 0 {
+		cachePrefix = len(state.Input)
+	}
+	checkCtx = modelcall.WithCacheBounds(checkCtx, modelcall.CacheBounds{
+		CachePrefixBytes:   cachePrefix,
+		StaticPrefixBytes:  state.StaticPrefixBytes,
+		HistoryPrefixBytes: state.HistoryPrefixBytes,
+		HistoryTurnOffsets: state.HistoryTurnOffsets,
+	})
 	if len(state.OfferedTools) > 0 || state.OfferedWebSearch {
 		checkCtx = modelcall.WithPassiveTools(checkCtx, state.OfferedTools, state.OfferedWebSearch)
 	}

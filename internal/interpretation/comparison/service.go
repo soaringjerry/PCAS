@@ -1,8 +1,10 @@
 package comparison
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -134,7 +136,9 @@ const EntityRuleVersion = 3
 const BatchLimit = 200
 
 // compareModelInput strips persistence-only OCC metadata (UUID refs and batch
-// fingerprint) from the saved record before sending it to the model.
+// fingerprint) and emits stable shared fields (rule, timezone, group, groups,
+// blockA, memories) before volatile trailing keys (blockB) so consecutive block
+// comparisons within a group preserve prompt-cache prefixes.
 func compareModelInput(record json.RawMessage) string {
 	if len(record) == 0 {
 		return ""
@@ -145,9 +149,37 @@ func compareModelInput(record json.RawMessage) string {
 	}
 	delete(payload, "refs")
 	delete(payload, "fingerprint")
-	stripped, err := json.Marshal(payload)
-	if err != nil {
-		return ""
+	preferred := []string{"rule", "timezone", "group", "groups", "blockA", "memories", "blockB"}
+	seen := make(map[string]bool, len(preferred))
+	keys := make([]string, 0, len(payload))
+	for _, k := range preferred {
+		if _, ok := payload[k]; ok {
+			keys = append(keys, k)
+			seen[k] = true
+		}
 	}
-	return string(stripped)
+	extra := make([]string, 0, len(payload))
+	for k := range payload {
+		if !seen[k] {
+			extra = append(extra, k)
+		}
+	}
+	sort.Strings(extra)
+	keys = append(keys, extra...)
+	var buf bytes.Buffer
+	buf.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			buf.WriteByte(',')
+		}
+		keyBytes, err := json.Marshal(k)
+		if err != nil {
+			return ""
+		}
+		buf.Write(keyBytes)
+		buf.WriteByte(':')
+		buf.Write(bytes.TrimSpace(payload[k]))
+	}
+	buf.WriteByte('}')
+	return buf.String()
 }

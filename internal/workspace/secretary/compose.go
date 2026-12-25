@@ -70,7 +70,11 @@ type Context struct {
 	Use               contextbuilder.UseContext
 	Tier              string
 	// CachePrefixBytes covers the masked static anchor, stable memory and history.
-	CachePrefixBytes int
+	CachePrefixBytes   int
+	StaticPrefixBytes  int
+	HistoryPrefixBytes int
+	HistoryTurnOffsets []int
+	PromptSections     []PromptSectionSpan
 }
 
 // ContextUnit is the storage of the reads of one turn, in its transaction.
@@ -453,20 +457,19 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			c.notePath("anchor", anchor.Refs...)
 		}
 	}
+	heading := ""
 	if shown.StableText != "" {
-		prompt.WriteString("\n" + selfmemory.OwnerArchiveBoxHeading + "\n")
-		prompt.WriteString(shown.StableText)
+		heading = "\n" + selfmemory.OwnerArchiveBoxHeading + "\n"
 	}
-	prompt.WriteString(RenderWorkspaceTurns(view))
 	// UUID masking can shorten the prefix. Measure the actual bytes sent.
-	prefix := HideIdentifiers(prompt.String())
-	c.CachePrefixBytes = len(prefix)
+	prefix := c.prefix(prompt.String(), heading, shown, view)
 	prompt.Reset()
 
 	// L4 starts with the live snapshot in the same order as its aliases.
 	prompt.WriteString(snapshot)
 	prompt.WriteString(catalog)
 	prompt.WriteString(RenderWorkspaceRecentItems(view))
+	snapshotEnd := prompt.Len()
 	c.Sources = map[string]workspace.DeskSourceItem{}
 	var claims []contextbuilder.Claim
 	remaining := contextbuilder.JEVRunes
@@ -558,8 +561,14 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		request.This = &t
 	}
 	prompt.WriteString(live)
-	prompt.WriteString(RenderRequest(request))
-	input := prefix + HideIdentifiers(prompt.String())
+	body := prompt.String()
+	snapshotText := HideIdentifiers(body[:snapshotEnd])
+	dynamic := HideIdentifiers(body[snapshotEnd:])
+	tail := HideIdentifiers(RenderRequest(request))
+	c.section("snapshot", "Workspace snapshot", len(prefix)+len(snapshotText))
+	c.section("dynamic", "Turn context", len(prefix)+len(snapshotText)+len(dynamic))
+	input := prefix + snapshotText + dynamic + tail
+	c.section("request", "Request", len(input))
 	c.Use.InputMarks = shown.written.bind(input, c.Dependencies)
 	c.Use.ReviewPaths = c.reviewSlots()
 	return input, sent, nil

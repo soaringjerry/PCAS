@@ -75,7 +75,7 @@ type handoverScheduleUnit struct {
 const fastLibraryHandoverHashSQL = `
 WITH current_sources AS MATERIALIZED (
   SELECT s.id AS source_id, s.version AS source_version
-  FROM memory_records s
+  FROM owner_memory_records s
   WHERE s.owner_id = $1 AND s.kind = 'source' AND s.state = 'active'
 ),
 claims_with_source_keys AS MATERIALIZED (

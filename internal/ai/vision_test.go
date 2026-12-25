@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,28 +86,7 @@ func TestVisionSelectionAndUnsupported(t *testing.T) {
 
 func TestVisionCodexRPC(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "fake-codex")
-	script := `#!/usr/bin/python3
-import sys,json
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m.get('method');p=m.get('params',{});out={}
- if method=='account/read': out={'account':{'type':'chatgpt'}}
- if method=='thread/start':
-  assert p['ephemeral'] and p['sandbox']=='read-only' and p['approvalPolicy']=='never'
-  out={'thread':{'id':'thread'}}
- if method=='turn/start':
-  assert p['input']==[{'type':'text','text':'read this'},{'type':'image','url':'data:image/png;base64,c3ludGhldGljIGltYWdl'}]
-  out={'turn':{'id':'turn'}}
- print(json.dumps({'id':m['id'],'result':out}),flush=True)
- if method=='turn/start':
-  print(json.dumps({'method':'item/completed','params':{'threadId':'thread','item':{'type':'agentMessage','text':'notice'}}}),flush=True)
-  print(json.dumps({'method':'turn/completed','params':{'threadId':'thread','turn':{'status':'completed'}}}),flush=True)
-`
-	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	path := writeCodexHelperBinary(t, dir, "fake-codex", "vision-rpc", nil)
 	c, err := NewCodex(path, dir)
 	if err != nil {
 		t.Fatal(err)

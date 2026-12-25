@@ -17,38 +17,8 @@ import (
 
 func codexProcessFixture(t *testing.T) (*Codex, string) {
 	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 required for process-tree fixture")
-	}
 	dir := t.TempDir()
-	child := filepath.Join(dir, "server.py")
-	script := `import os,sys,json,subprocess,pathlib
-home=pathlib.Path(os.environ['CODEX_HOME'])
-leaf=subprocess.Popen([sys.executable,'-c','import time;time.sleep(120)'])
-(home/'pids').write_text(str(os.getppid())+' '+str(os.getpid())+' '+str(leaf.pid))
-def emit(x): print(json.dumps(x),flush=True)
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m.get('method');p=m.get('params',{});result={}
- if method=='account/read': result={'account':{'type':'chatgpt'}}
- if method=='thread/start': result={'thread':{'id':'thread'}}
- if method=='turn/start': result={'turn':{'id':'turn'}}
- emit({'id':m['id'],'result':result})
- if method=='turn/start':
-  if p['input'][0]['text']=='hang': (home/'started').write_text('yes')
-  else:
-   emit({'method':'item/completed','params':{'threadId':'thread','item':{'type':'agentMessage','text':'ready'}}})
-   emit({'method':'turn/completed','params':{'threadId':'thread','turn':{'status':'completed'}}})
-`
-	if err := os.WriteFile(child, []byte(script), 0600); err != nil {
-		t.Fatal(err)
-	}
-	entry := filepath.Join(dir, "entry")
-	wrapper := "#!/usr/bin/env python3\nimport subprocess,sys\nsubprocess.Popen([sys.executable," + strconv.Quote(child) + "]).wait()\n"
-	if err := os.WriteFile(entry, []byte(wrapper), 0700); err != nil {
-		t.Fatal(err)
-	}
+	entry := writeCodexHelperBinary(t, dir, "entry", "process-wrapper", nil)
 	c, err := NewCodex(entry, dir)
 	if err != nil {
 		t.Fatal(err)

@@ -6,10 +6,8 @@ import (
 	"encoding/json"
 	"math"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -20,46 +18,10 @@ import (
 
 func secretaryRetryCodex(t *testing.T, s *Store, failures, gate int, category string) string {
 	t.Helper()
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("Python protocol helper unavailable")
-	}
 	dir := t.TempDir()
-	binary := filepath.Join(dir, "fake-codex")
-	config, _ := json.Marshal(map[string]any{"failures": failures, "gate": gate, "category": category, "dir": dir})
-	script := `#!/usr/bin/env python3
-import json,sys,pathlib,time
-config=json.loads(` + strconv.Quote(string(config)) + `)
-directory=pathlib.Path(config['dir']); calls=[]; threads={}; sequence=0
-def emit(x): print(json.dumps(x),flush=True)
-for line in sys.stdin:
- m=json.loads(line)
- if 'id' not in m: continue
- method=m.get('method'); p=m.get('params',{}); out={}
- if method=='account/read': out={'account':{'type':'chatgpt'}}
- if method=='thread/start':
-  sequence+=1; thread='thread-'+str(sequence); threads[thread]=p
-  out={'thread':{'id':thread}}
- if method=='turn/start':
-  thread=p['threadId']; turn='turn-'+str(len(calls)+1)
-  calls.append({'thread':threads[thread],'input':p['input'],'schema':p['outputSchema']})
-  (directory/'calls.json').write_text(json.dumps(calls))
-  out={'turn':{'id':turn}}
- emit({'id':m['id'],'result':out})
- if method=='turn/start':
-  if config['gate']==len(calls):
-   (directory/'started').write_text('yes')
-   while not (directory/'release').exists(): time.sleep(.01)
-  if config['failures']<0 or len(calls)<=config['failures']:
-   error={'codexErrorInfo':config['category'],'message':'model-private secret-token','additionalDetails':'private-prompt'}
-   emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'failed','error':error}}})
-  else:
-   text=json.dumps({'reply':'安排好了。','used':[],'links':[],'show':[],'remember':False,'actions':[{'op':'create_task','title':'Q5虚构事项'}],'ask':None},ensure_ascii=False)
-   emit({'method':'item/completed','params':{'threadId':thread,'item':{'type':'agentMessage','text':text}}})
-   emit({'method':'turn/completed','params':{'threadId':thread,'turn':{'id':turn,'status':'completed'}}})
-`
-	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	binary := writePostgresCodexHelper(t, dir, "fake-codex", "secretary-retry", map[string]any{
+		"failures": failures, "gate": gate, "category": category, "dir": dir,
+	})
 	c, err := ai.NewCodex(binary, filepath.Join(dir, "home"))
 	if err != nil {
 		t.Fatal(err)

@@ -1,49 +1,154 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/soaringjerry/PCAS/internal/ai"
 )
 
-func TestCodexAdapterRecordsAndReplaysExactReplyAndUsage(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("Python transport is unavailable")
-	}
-	root := t.TempDir()
-	fake := filepath.Join(root, "fictional-provider.py")
-	// A small protocol fixture. It has no model, credentials, or network client.
-	script := `#!/usr/bin/env python3
-import json,sys
+const replayTestHelperModeEnv = "PCAS_REPLAY_TEST_HELPER_MODE"
 
-def emit(v):
- print(json.dumps(v),flush=True)
-for line in sys.stdin:
- r=json.loads(line);m=r.get('method');i=r.get('id');p=r.get('params',{})
- if i is None:continue
- if m=='account/read':result={'account':{'type':'chatgpt'}}
- elif m=='thread/start':result={'thread':{'id':'fictional-thread'}}
- elif m=='turn/start':result={'turn':{'id':'fictional-turn'}}
- else:result={}
- emit({'id':i,'result':result})
- if m=='turn/start':
-  emit({'method':'thread/tokenUsage/updated','params':{'threadId':p['threadId'],'turnId':'fictional-turn','tokenUsage':{'total':{'inputTokens':123,'outputTokens':45}}}})
-  emit({'method':'item/completed','params':{'threadId':p['threadId'],'turnId':'fictional-turn','item':{'type':'agentMessage','text':'{"answer":"fictional"}'}}})
-  emit({'method':'turn/completed','params':{'threadId':p['threadId'],'turn':{'id':'fictional-turn','status':'completed'}}})
-`
-	if err := os.WriteFile(fake, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	shim, err := filepath.Abs("../../../scripts/foundation_model_replay.py")
+func writeReplayHelperScript(t *testing.T, dir, name, mode string) string {
+	t.Helper()
+	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
+	script := "#!/bin/sh\nexport " + replayTestHelperModeEnv + "='" + mode + "'\nexec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run='^TestReplayHelperProcess$' -- \"$@\"\n"
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(script), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestReplayHelperProcess(t *testing.T) {
+	mode := os.Getenv(replayTestHelperModeEnv)
+	if mode == "" {
+		return
+	}
+	// Strip test flags up to "--" so childArgs matches real binary invocation.
+	var childArgs []string
+	for i, arg := range os.Args {
+		if arg == "--" {
+			childArgs = os.Args[i+1:]
+			break
+		}
+	}
+	switch mode {
+	case "codex-shim":
+		if err := runCodexShimCLI(childArgs); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case "fictional-provider":
+		if err := runFictionalProviderHelper(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	case "compare-cli":
+		code, err := runCompareCLI(childArgs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(code)
+	case "identity-cli":
+		code, err := runIdentityCLI(childArgs)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(code)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown helper mode %q\n", mode)
+		os.Exit(1)
+	}
+}
+
+func runFictionalProviderHelper() error {
+	emit := func(v any) error {
+		b, err := compactJSON(v)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.Write(append(b, '\n'))
+		return err
+	}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 64<<10), 8<<20)
+	for scanner.Scan() {
+		var r struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+			Params map[string]any  `json:"params"`
+		}
+		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
+			return err
+		}
+		if len(r.ID) == 0 {
+			continue
+		}
+		var result any = map[string]any{}
+		switch r.Method {
+		case "account/read":
+			result = map[string]any{"account": map[string]any{"type": "chatgpt"}}
+		case "thread/start":
+			result = map[string]any{"thread": map[string]any{"id": "fictional-thread"}}
+		case "turn/start":
+			result = map[string]any{"turn": map[string]any{"id": "fictional-turn"}}
+		}
+		if err := emit(map[string]any{"id": r.ID, "result": result}); err != nil {
+			return err
+		}
+		if r.Method == "turn/start" {
+			tid, _ := r.Params["threadId"].(string)
+			if err := emit(map[string]any{
+				"method": "thread/tokenUsage/updated",
+				"params": map[string]any{
+					"threadId": tid, "turnId": "fictional-turn",
+					"tokenUsage": map[string]any{"total": map[string]any{"inputTokens": 123, "outputTokens": 45}},
+				},
+			}); err != nil {
+				return err
+			}
+			if err := emit(map[string]any{
+				"method": "item/completed",
+				"params": map[string]any{
+					"threadId": tid, "turnId": "fictional-turn",
+					"item": map[string]any{"type": "agentMessage", "text": `{"answer":"fictional"}`},
+				},
+			}); err != nil {
+				return err
+			}
+			if err := emit(map[string]any{
+				"method": "turn/completed",
+				"params": map[string]any{
+					"threadId": tid,
+					"turn":     map[string]any{"id": "fictional-turn", "status": "completed"},
+				},
+			}); err != nil {
+				return err
+			}
+		}
+	}
+	return scanner.Err()
+}
+
+func TestCodexAdapterRecordsAndReplaysExactReplyAndUsage(t *testing.T) {
+	root := t.TempDir()
+	fake := writeReplayHelperScript(t, root, "fictional-provider", "fictional-provider")
+	shim := writeReplayHelperScript(t, root, "codex-shim", "codex-shim")
 	cassette := filepath.Join(root, "codex.jsonl")
 	var results []ai.Result
 	for _, mode := range []string{"record", "replay"} {

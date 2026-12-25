@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -101,31 +100,10 @@ func TestReserveAccuracyForCJKAndOutputBounds(t *testing.T) {
 }
 
 func TestProactiveCodexQuotaGuardAndExponentialCooldown(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 required for fake Codex quota fixture")
-	}
 	dir := t.TempDir()
-	scriptPath := filepath.Join(dir, "fake-codex")
+	scriptPath := writeCodexHelperBinary(t, dir, "fake-codex", "quota-guard", nil)
 	quotaFile := filepath.Join(dir, "quota.json")
 	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
-
-	script := `#!/usr/bin/python3
-import sys, json, pathlib, os
-qfile = pathlib.Path(os.environ['CODEX_HOME']) / 'quota.json'
-for line in sys.stdin:
-    m = json.loads(line)
-    if 'id' not in m: continue
-    method = m.get('method')
-    out = {}
-    if method == 'account/read':
-        out = {'account': {'type': 'chatgpt'}}
-    elif method == 'account/rateLimits/read':
-        out = json.loads(qfile.read_text())
-    print(json.dumps({'id': m['id'], 'result': out}), flush=True)
-`
-	if err := os.WriteFile(scriptPath, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
 	writeQuota := func(primaryPct, secondaryPct float64, resetOffset time.Duration, reached string) {
 		payload := map[string]any{
 			"ordinaryUsageAllowed": reached == "",
@@ -209,34 +187,12 @@ for line in sys.stdin:
 }
 
 func TestCodexReloadSubscriptionOnChangeReusesProcessUntilAuthChanges(t *testing.T) {
-	if _, err := exec.LookPath("python3"); err != nil {
-		t.Skip("python3 required for Codex reuse fixture")
-	}
 	dir := t.TempDir()
 	authFile := filepath.Join(dir, "auth.json")
 	if err := os.WriteFile(authFile, []byte(`{"v":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	scriptPath := filepath.Join(dir, "fake-codex")
-	script := `#!/usr/bin/python3
-import sys, json, os
-pid = str(os.getpid())
-for line in sys.stdin:
-    m = json.loads(line)
-    if 'id' not in m: continue
-    method = m.get('method')
-    out = {}
-    if method == 'account/read': out = {'account': {'type': 'chatgpt'}}
-    elif method == 'thread/start': out = {'thread': {'id': 't1'}}
-    elif method == 'turn/start': out = {'turn': {'id': 'turn1'}}
-    print(json.dumps({'id': m['id'], 'result': out}), flush=True)
-    if method == 'turn/start':
-        print(json.dumps({'method': 'item/completed', 'params': {'threadId': 't1', 'item': {'type': 'agentMessage', 'text': 'pid:' + pid}}}), flush=True)
-        print(json.dumps({'method': 'turn/completed', 'params': {'threadId': 't1', 'turn': {'id': 'turn1', 'status': 'completed'}}}), flush=True)
-`
-	if err := os.WriteFile(scriptPath, []byte(script), 0700); err != nil {
-		t.Fatal(err)
-	}
+	scriptPath := writeCodexHelperBinary(t, dir, "fake-codex", "pid-reuse", nil)
 	codex, err := NewCodex(scriptPath, dir)
 	if err != nil {
 		t.Fatal(err)

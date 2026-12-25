@@ -1,4 +1,4 @@
-.PHONY: fmt fmt-check lint test test-integration build check
+.PHONY: fmt fmt-check lint test test-integration build build-ops check
 
 fmt:
 	gofmt -w cmd internal
@@ -19,4 +19,7 @@ test-integration:
 build:
 	go build -trimpath -o bin/pcas ./cmd/pcas
 
-check: fmt-check lint test build
+build-ops:
+	go build -trimpath -o bin/pcas-ops ./cmd/pcas-ops
+
+check: fmt-check lint test build build-ops

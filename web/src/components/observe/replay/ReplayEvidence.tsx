@@ -1,4 +1,6 @@
 import { useState } from 'react'
+import type { RoundToolCallItem } from '../../../api/types'
+import type { AssemblyRound } from '../assemblyRounds'
 import { delivered, formLabel } from './delivery'
 import { toolActionLabel } from '../../../domain/observeTraceLabels'
 import { boundTools, memoryTools, toolMemories, toolReturns, usable, toolBranch } from './evidence'
@@ -12,7 +14,99 @@ export type EvidenceProps = {
   bundle: Bundle
   node: ReplayNode
   frame: ReplayFrame
+  assemblyRounds?: AssemblyRound[]
   onSelect: (id: string) => void
+}
+
+const STATIC_DELIVERY_PATHS = new Set(['stable', 'handover', 'history', 'workspace', 'anchor', 'plan'])
+
+function matchOnlineToolCall(
+  node: ReplayNode,
+  bundle: Bundle,
+  assemblyRounds?: AssemblyRound[],
+): RoundToolCallItem | undefined {
+  if (!assemblyRounds?.length) return undefined
+  const roundNum = Number(node.attrs?.round)
+  if (!roundNum) return undefined
+  const round = assemblyRounds.find((r) => r.round === roundNum)
+  if (!round?.toolCalls?.length) return undefined
+  const sameRoundToolNodes = bundle.nodes.filter((n) => n.kind === 'tool' && Number(n.attrs?.round) === roundNum)
+  const idx = sameRoundToolNodes.findIndex((n) => n.id === node.id)
+  const toolName = toolContext(node, bundle).tool?.tool
+  if (idx >= 0 && round.toolCalls[idx]) {
+    if (!toolName || toolName === 'unknown' || round.toolCalls[idx].tool === toolName) {
+      return round.toolCalls[idx]
+    }
+  }
+  if (toolName && toolName !== 'unknown') {
+    const sameNameNodes = sameRoundToolNodes.filter((n) => toolContext(n, bundle).tool?.tool === toolName)
+    const nameIdx = sameNameNodes.findIndex((n) => n.id === node.id)
+    const sameNameCalls = round.toolCalls.filter((c) => c.tool === toolName)
+    if (nameIdx >= 0 && sameNameCalls[nameIdx]) return sameNameCalls[nameIdx]
+    return sameNameCalls[0]
+  }
+  return idx >= 0 ? round.toolCalls[idx] : undefined
+}
+
+function parseQueryInfo(call: RoundToolCallItem): { query?: string; url?: string; reason?: string; rawArgs?: string } {
+  let query = call.query?.trim() || undefined
+  let reason = call.reason?.trim() || undefined
+  let url: string | undefined
+  if (call.arguments?.trim()) {
+    try {
+      const parsed = JSON.parse(call.arguments) as Record<string, unknown>
+      if (!query && typeof parsed.query === 'string' && parsed.query.trim()) query = parsed.query.trim()
+      if (!query && typeof parsed.q === 'string' && parsed.q.trim()) query = parsed.q.trim()
+      if (!query && typeof parsed.topic === 'string' && parsed.topic.trim()) query = parsed.topic.trim()
+      if (!reason && typeof parsed.reason === 'string' && parsed.reason.trim()) reason = parsed.reason.trim()
+      if (typeof parsed.url === 'string' && parsed.url.trim()) url = parsed.url.trim()
+    } catch {
+      // Keep raw fallback below when arguments is not JSON.
+    }
+  }
+  const rawArgs = !query && !url && call.arguments?.trim() ? call.arguments.trim().slice(0, 320) : undefined
+  return { query, url, reason, rawArgs }
+}
+
+function extractOutputLinks(text: string | undefined): { url: string; label: string }[] {
+  if (!text) return []
+  const out: { url: string; label: string }[] = []
+  const seen = new Set<string>()
+  const add = (rawUrl: string, rawTitle?: string) => {
+    const url = rawUrl.replace(/[),.;\]"'`>]+$/, '')
+    if (!url.startsWith('http://') && !url.startsWith('https://')) return
+    if (seen.has(url)) return
+    seen.add(url)
+    let label = rawTitle?.trim() || ''
+    if (!label) {
+      try {
+        const u = new URL(url)
+        label = u.hostname.replace(/^www\./, '') + (u.pathname && u.pathname !== '/' ? u.pathname.slice(0, 36) : '')
+      } catch {
+        label = url.slice(0, 48)
+      }
+    }
+    out.push({ url, label })
+  }
+  // Prefer structured JSON results arrays if output is JSON
+  try {
+    const parsed = JSON.parse(text) as { results?: Array<{ title?: string; url?: string }>; url?: string; title?: string }
+    if (Array.isArray(parsed?.results)) {
+      for (const r of parsed.results) {
+        if (typeof r?.url === 'string') add(r.url, typeof r.title === 'string' ? r.title : undefined)
+      }
+    } else if (typeof parsed?.url === 'string') {
+      add(parsed.url, typeof parsed.title === 'string' ? parsed.title : undefined)
+    }
+  } catch {
+    // Not JSON; fall through to markdown / bare URL extraction.
+  }
+  const mdRe = /\[([^\]]{2,120})\]\((https?:\/\/[^\s)]+)\)/g
+  let m: RegExpExecArray | null
+  while ((m = mdRe.exec(text)) !== null) add(m[2], m[1])
+  const urlRe = /https?:\/\/[^\s"'<>)\]]+/g
+  while ((m = urlRe.exec(text)) !== null) add(m[0])
+  return out.slice(0, 8)
 }
 
 const origins = { plan: '召回计划', reference: '本次引用', candidate: '审阅候选', tool: '工具查证' }
@@ -170,6 +264,7 @@ function Dispatch({
   node,
   bundle,
   frame,
+  assemblyRounds,
   onSelect,
   single,
   incoming,
@@ -177,6 +272,12 @@ function Dispatch({
   const { tool, kind } = toolContext(node, bundle)
   const sources = toolMemories(bundle, node, frame)
   const bindings = boundTools(bundle).get(node)
+  const onlineCall = matchOnlineToolCall(node, bundle, assemblyRounds)
+  const queryInfo = onlineCall ? parseQueryInfo(onlineCall) : undefined
+  const outputLinks = onlineCall ? extractOutputLinks(onlineCall.output) : []
+  const hasOnlineDetail = Boolean(
+    onlineCall && (queryInfo?.query || queryInfo?.url || queryInfo?.rawArgs || onlineCall.output || onlineCall.summary),
+  )
   const info = node.attrs
   const hits = tool?.countKnown ? tool.count : !tool && info?.countKnown !== 0 ? info?.count : undefined
   const bytes = tool?.outputKnown ? tool.outputBytes : !tool && info?.outputKnown !== 0 ? info?.outputBytes : undefined
@@ -215,6 +316,60 @@ function Dispatch({
       )}
       <span>{status}</span>
       {!incoming && <ReturnPath {...{ bundle, node, frame, onSelect }} />}
+      {single && hasOnlineDetail && onlineCall && (
+        <div className="rp-tool-live">
+          {queryInfo?.query && (
+            <div className="rp-tool-kv">
+              <span>查询词</span>
+              <code>{queryInfo.query}</code>
+            </div>
+          )}
+          {queryInfo?.url && (
+            <div className="rp-tool-kv">
+              <span>目标网址</span>
+              <a href={queryInfo.url} target="_blank" rel="noopener noreferrer">
+                {queryInfo.url}
+              </a>
+            </div>
+          )}
+          {queryInfo?.reason && (
+            <div className="rp-tool-kv">
+              <span>原因</span>
+              <span>{queryInfo.reason}</span>
+            </div>
+          )}
+          {queryInfo?.rawArgs && (
+            <div className="rp-tool-kv">
+              <span>参数</span>
+              <code>{queryInfo.rawArgs}</code>
+            </div>
+          )}
+          {outputLinks.length > 0 && (
+            <div className="rp-tool-urls">
+              <strong>返回来源 · {outputLinks.length}</strong>
+              <ul>
+                {outputLinks.map((item) => (
+                  <li key={item.url}>
+                    <a href={item.url} target="_blank" rel="noopener noreferrer">
+                      {item.label} ↗
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+          {onlineCall.output && (
+            <details className="rp-meta" open={outputLinks.length === 0 && sources.length === 0}>
+              <summary>工具返回内容</summary>
+              <pre className="rp-prefix-pre">
+                {onlineCall.output.length > 1600
+                  ? onlineCall.output.slice(0, 1600) + '\n…'
+                  : onlineCall.output}
+              </pre>
+            </details>
+          )}
+        </div>
+      )}
       {sources.length ? (
         <div className="rp-evidence-results">
           <strong>
@@ -224,10 +379,12 @@ function Dispatch({
             <Source key={memory.id} bundle={bundle} memory={memory} jump={onSelect} />
           ))}
         </div>
-      ) : (
+      ) : !hasOnlineDetail ? (
         <p>{!bindings ? '未记录逐条来源。' : bindings.length ? '当前尚无已点亮的来源。' : '本次没有可展示的来源。'}</p>
+      ) : null}
+      {single && !hasOnlineDetail && (
+        <span className="rp-provenance">离线或历史回放不含工具查询词和完整返回内容。</span>
       )}
-      {single && <span className="rp-provenance">回放不含工具查询词和完整返回内容。</span>}
     </div>
   )
 }
@@ -253,14 +410,20 @@ export function RoundEvidence(props: EvidenceProps) {
       bundle.nodes.some((n) => n.lane === 'self' && n.id === s.id && frame.visibleNodes.has(n.id)),
   )
   const initial = round === 1 ? bundle.nodes.filter((n) => delivered(bundle, frame, n)) : []
+  const dynamicInitial = initial.filter((n) => {
+    if (n.memorySource === 'reference' || n.memorySource === 'plan') return false
+    if (n.reviewPath && STATIC_DELIVERY_PATHS.has(n.reviewPath)) return false
+    return true
+  })
+  const staticInitial = initial.filter((n) => !dynamicInitial.includes(n))
   const turn = bundle.rounds?.find((t) => t.round === round)
   const reason = turn?.toolsDisabledWhy
   return (
     <section className="rp-evidence" aria-label="本轮查证">
-      {initial.length > 0 && (
+      {dynamicInitial.length > 0 && (
         <div className="rp-evidence-results">
-          <strong>送入主脑 · {initial.length} 条记忆</strong>
-          {initial.map((n) => {
+          <strong>动态召回送入 · {dynamicInitial.length} 条记忆</strong>
+          {dynamicInitial.map((n) => {
             const item = delivered(bundle, frame, n)
             const detail = formLabel(item) || item?.segment?.label
             return (
@@ -271,6 +434,23 @@ export function RoundEvidence(props: EvidenceProps) {
             )
           })}
         </div>
+      )}
+      {staticInitial.length > 0 && (
+        <details className="rp-meta">
+          <summary>常驻底本引用（L1 / L2a）· {staticInitial.length} 条</summary>
+          <div className="rp-evidence-results">
+            {staticInitial.map((n) => {
+              const item = delivered(bundle, frame, n)
+              const detail = formLabel(item) || item?.segment?.label
+              return (
+                <button type="button" key={n.id} onClick={() => onSelect(n.id)}>
+                  {canvasLabel(n)}
+                  {detail ? ' · ' + detail : ''} ↗
+                </button>
+              )
+            })}
+          </div>
+        </details>
       )}
       {incoming.length > 0 && (
         <>

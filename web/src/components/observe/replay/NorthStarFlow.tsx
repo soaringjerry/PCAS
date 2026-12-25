@@ -46,6 +46,9 @@ export type NorthStarListKey =
   | 'jev'
   | 'tools'
   | 'self'
+  | 'bp1'
+  | 'bp2'
+  | 'bp3'
   | 'assembly'
   | 'answer'
   | 'data'
@@ -128,7 +131,8 @@ export function NorthStarFlow({
                 rnRounds: vm.rn.rounds,
                 finalReady: vm.finalAnswer.ready,
                 selfActive: vm.prefix.selfMode !== 'none',
-                candidatesLabel: vm.jev.candidates > 0 ? `${vm.jev.candidates} 条候选` : '直连',
+                candidatesLabel: vm.jev.candidates > 0 ? `送审 ${vm.jev.candidates} 条` : '直连',
+                deliveredLabel: vm.r1.dynamicDeliveredCount > 0 ? `送入 ${vm.r1.dynamicDeliveredCount} 条` : '无新增',
                 playing,
               }}
             />
@@ -278,8 +282,8 @@ export function NorthStarFlow({
                               >
                                 <title>{n.label}</title>
                                 <circle cx={n.x} cy={n.y} r={n.role === 'seed' ? 6.5 : 5.5} />
-                                <text x={n.x} y={n.y < 46 ? n.y - 11 : n.y + 16} className="ns-mg-label">
-                                  {n.label.length > 7 ? n.label.slice(0, 6) + '…' : n.label}
+                                <text x={n.x} y={n.role === 'seed' ? n.y - 11 : n.y + 16} className="ns-mg-label">
+                                  {n.label.length > 5 ? n.label.slice(0, 5) + '…' : n.label}
                                 </text>
                               </g>
                             ))}
@@ -371,35 +375,33 @@ export function NorthStarFlow({
                         type="button"
                         data-ns-anchor="prefix-dir"
                         className="ns-prefix-card"
-                        onClick={() => onOpenList('assembly')}
-                        title="查看结构化目录与交接摘要分段"
+                        onClick={() => onOpenList('bp2')}
+                        title="点击查看 BP2 结构化目录与交接摘要"
                       >
                         <strong>目录 · 摘要</strong>
-                        <span>
-                          {vm.prefix.directoryEntities > 0
-                            ? `${vm.prefix.directoryEntities} 个实体`
-                            : '静态底本'}
-                        </span>
+                        <span>BP2 静态底本</span>
                         <small>{formatBytesCompact(vm.prefix.directoryBytes)}</small>
                       </button>
                       <button
                         type="button"
                         data-ns-anchor="prefix-ctx"
                         className="ns-prefix-card"
-                        onClick={() => onOpenList('assembly')}
+                        onClick={() => onOpenList('bp3')}
+                        title="点击查看 BP3 本对话历史分段"
                       >
                         <strong>对话历史</strong>
-                        <span>BP3</span>
+                        <span>BP3 上下文</span>
                         <small>{formatBytesCompact(vm.prefix.contextBytes)}</small>
                       </button>
                       <button
                         type="button"
                         data-ns-anchor="prefix-prompt"
                         className="ns-prefix-card"
-                        onClick={() => onOpenList('assembly')}
+                        onClick={() => onOpenList('bp1')}
+                        title="点击查看 BP1 系统提示词与缓存状态"
                       >
                         <strong>系统提示词</strong>
-                        <span>{vm.prefix.cacheHitPct !== null ? `缓存 ${vm.prefix.cacheHitPct}%` : 'BP1'}</span>
+                        <span>{vm.prefix.cacheHitPct !== null ? `缓存 ${vm.prefix.cacheHitPct}%` : 'BP1 指令'}</span>
                         <small>{formatBytesCompact(vm.prefix.promptBytes)}</small>
                       </button>
                     </div>
@@ -448,8 +450,12 @@ export function NorthStarFlow({
                         <div>
                           <div className="ns-card-title">首轮推理</div>
                           <div className="ns-card-sub">
-                            {vm.r1.model} · 送入 {vm.r1.deliveredCount} 条记忆
+                            {vm.r1.model}
                             {vm.r1.durationMs > 0 ? ` · ${formatReplayMs(vm.r1.durationMs)}` : ''}
+                            {vm.r1.cacheHitPct !== null ? ` · 缓存 ${vm.r1.cacheHitPct}%` : ''}
+                            {vm.r1.dynamicDeliveredCount > 0
+                              ? ` · 动态召回 ${vm.r1.dynamicDeliveredCount} 条`
+                              : ' · 仅常驻上下文'}
                           </div>
                         </div>
                       </div>
@@ -498,7 +504,7 @@ export function NorthStarFlow({
                         title={`点击查看第 ${rc.round} 轮推理详情`}
                       >
                         <div className="ns-round-title-group">
-                          <span className="ns-round-pill">R{rc.round}</span>
+                          <span className="ns-round-pill">{rc.badge}</span>
                           <strong>{rc.title}</strong>
                           <span className="ns-round-status">
                             {rc.state === 'active'
@@ -509,9 +515,9 @@ export function NorthStarFlow({
                           </span>
                         </div>
                         <div className="ns-round-meta">
-                          {rc.tools.length > 0 && <span>{rc.tools.length} 次工具</span>}
+                          {rc.tools.length > 0 && <span>派出 {rc.tools.length} 次工具</span>}
                           {rc.outputBytes > 0 && <span>{formatBytesCompact(rc.outputBytes)}</span>}
-                          {rc.durationMs > 0 && <span>{formatReplayMs(rc.durationMs)}</span>}
+                          {rc.durationMs > 0 && <span>推理 {formatReplayMs(rc.durationMs)}</span>}
                           {rc.cacheHitPct !== null && <b>缓存 {rc.cacheHitPct}%</b>}
                         </div>
                       </button>
@@ -577,7 +583,12 @@ export function NorthStarFlow({
                 >
                   <CheckCircle2 size={18} />
                   <div>
-                    <strong>最终答案</strong>
+                    <strong>
+                      最终答案
+                      {vm.finalAnswer.totalDurationMs > 0 && (
+                        <small className="ns-final-dur"> · 总耗时 {formatReplayMs(vm.finalAnswer.totalDurationMs)}</small>
+                      )}
+                    </strong>
                     <span>{vm.finalAnswer.preview || vm.finalAnswer.status}</span>
                   </div>
                 </button>

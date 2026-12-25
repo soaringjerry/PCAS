@@ -37,7 +37,7 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
   expect(await flow.locator('.ns-wire path').count()).toBeGreaterThanOrEqual(10)
 
   // Every major card on the North Star flow opens a real inspector or detail drawer
-  for (const anchor of ['question', 'retrieval', 'graph', 'jev', 'prefix-dir', 'self', 'r1-infer', 'final']) {
+  for (const anchor of ['question', 'retrieval', 'graph', 'jev', 'prefix-dir', 'prefix-ctx', 'prefix-prompt', 'self', 'r1-infer', 'final']) {
     const target = flow.locator(`[data-ns-anchor="${anchor}"]`)
     const btn = (await target.evaluate((el) => el.tagName === 'BUTTON'))
       ? target
@@ -45,8 +45,25 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
     await expect(btn).toBeVisible()
     await btn.click()
     await expect(stage.locator('.rp-inspector')).toBeVisible()
+    if (anchor === 'prefix-dir') {
+      await expect(stage.locator('.rp-inspector')).toContainText('目录与摘要 · BP2')
+    } else if (anchor === 'prefix-ctx') {
+      await expect(stage.locator('.rp-inspector')).toContainText('对话历史 · BP3')
+    } else if (anchor === 'prefix-prompt') {
+      await expect(stage.locator('.rp-inspector')).toContainText('系统提示词 · BP1')
+    }
     await page.keyboard.press('Escape')
   }
+
+  // Tool cards and final answer card use clean 1px hairline borders (no thick colored left stripes)
+  const toolBorderLeft = await flow.locator('.ns-tool-card').first().evaluate((el) => getComputedStyle(el).borderLeftWidth)
+  const finalBorderLeft = await flow.locator('.ns-final-pill').evaluate((el) => getComputedStyle(el).borderLeftWidth)
+  expect(toolBorderLeft).toBe('1px')
+  expect(finalBorderLeft).toBe('1px')
+
+  // Round 1 tools are clearly distinguished from Round 2+ inference
+  await expect(flow.locator('.ns-round-card').first()).toContainText('R1 工具')
+  await expect(flow.locator('.ns-round-card').first()).toContainText('首轮派出的查证工具')
 
   // Round card header (including synthesis-only last round) opens details
   const roundHeaders = flow.locator('.ns-round-head-btn')
@@ -78,4 +95,105 @@ test('Observe v4 defaults to North Star flow, toggles cleanly to star map, and f
     return scroll ? scroll.scrollWidth - scroll.clientWidth : 0
   })
   expect(overflow).toBeLessThanOrEqual(1)
+})
+
+test('Observe v4 North Star counts alias-keyed JEV decisions, excludes static BP2 refs from recall, and shows online tool sources', async ({
+  page,
+}) => {
+  const base = roundReplay()
+  // Mirror real production replay bundles: alias-keyed JEV decisions (no refNodeId), static L1/L2a references, and 0 graph_hop
+  const liveLike = {
+    ...base,
+    rounds: base.rounds?.map((r, idx) =>
+      idx === 0
+        ? {
+            ...r,
+            tools: r.tools.map((t, ti) => (ti === 0 ? { ...t, tool: 'scout_web_search' } : t)),
+          }
+        : r,
+    ),
+    nodes: [
+      ...base.nodes,
+      { id: 'ref-l1', kind: 'claim', label: '长期规则 L1', stage: 'expand', lane: 'main', atMs: 120, memorySource: 'reference', reviewPath: 'stable' },
+      { id: 'ref-l2', kind: 'claim', label: '交接规则 L2a', stage: 'expand', lane: 'main', atMs: 130, memorySource: 'reference', reviewPath: 'handover' },
+      { id: 'S1', kind: 'source', label: '原文候选 S1', alias: 'S1', stage: 'sieve', lane: 'main', atMs: 420, memorySource: 'candidate' },
+      { id: 'M1', kind: 'claim', label: '记忆候选 M1', alias: 'M1', stage: 'sieve', lane: 'main', atMs: 430, memorySource: 'candidate' },
+      { id: 'M2', kind: 'claim', label: '筛除候选 M2', alias: 'M2', stage: 'sieve', lane: 'main', atMs: 440, memorySource: 'candidate' },
+    ],
+    jevDecisions: [
+      { nodeId: 'S1', verdict: 'open', reason: '需要查看原文' },
+      { nodeId: 'M1', verdict: 'keep', reason: '直接相关' },
+      { nodeId: 'M2', verdict: 'dropped', reason: '无关' },
+    ],
+    contextEvents: [
+      { seq: 1, stage: 'recall', source: 'vector_seed', memoryId: 'S1', target: 'l4' },
+    ],
+  }
+  const livePayload = {
+    ...payload,
+    requestMeta: {
+      ...(payload.requestMeta ?? {}),
+      roundTranscripts: [
+        {
+          round: 1,
+          toolCalls: [
+            {
+              tool: 'scout_web_search',
+              role: 'scout',
+              query: 'multimodal benchmark 2026',
+              arguments: '{"query":"multimodal benchmark 2026"}',
+              output: '{"results":[{"title":"Benchmarks 2026","url":"https://example.org/benchmarks-2026"}]}',
+            },
+          ],
+        },
+      ],
+    },
+  }
+  await mockApi(page, (p, route, url) => {
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}`) return route.fulfill({ json: usageCall })
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/trace`) {
+      return route.fulfill({
+        json: {
+          call: { ...usageCall, purpose: 'secretary' },
+          invocation: null,
+          chain: [],
+          planGroups: [],
+          turn: { id: usageCall.turnId, question: base.query.text, answer: '这是来自真实在线对话的完整回答内容。' },
+          run: null,
+          actions: [],
+        },
+      })
+    }
+    if (p === `/v1/workspace/usage/calls/${USAGE_ID}/replay`) return route.fulfill({ json: liveLike })
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/payload`) return route.fulfill({ json: livePayload })
+    if (p === `/v1/workspace/model-calls/${CALL_ID}/cache-xray`) {
+      return route.fulfill({ json: cacheReport(url.searchParams.get('compareTo')) })
+    }
+    return undefined
+  })
+
+  await page.goto(`/observe/trace/${USAGE_ID}?tab=replay`)
+  const flow = page.getByRole('region', { name: '记忆检索与多轮推理北极星视图' })
+  await expect(flow).toBeVisible()
+
+  // JEV card must reflect real alias-keyed counts (1 keep, 1 open, 1 dropped), never 0/0/0
+  const jevCard = flow.locator('[data-ns-anchor="jev"]')
+  await expect(jevCard).toContainText('审阅 3 条')
+  await expect(jevCard).toContainText('保留 1')
+  await expect(jevCard).toContainText('调原文 1')
+  await expect(jevCard).toContainText('筛除 1')
+
+  // Graph card must honestly say 0 hops when contextEvents has no graph_hop
+  await expect(flow.locator('[data-ns-anchor="graph"]')).toContainText('本轮无多跳扩展')
+
+  // Final answer preview must appear for purpose === 'secretary'
+  await expect(flow.locator('[data-ns-anchor="final"]')).toContainText('这是来自真实在线对话的完整回答内容')
+
+  // Clicking first tool card must show online query & clickable URL source from roundTranscripts
+  await flow.locator('.ns-tool-card').first().click()
+  const inspector = page.locator('.rp-inspector')
+  await expect(inspector).toBeVisible()
+  await expect(inspector).toContainText('multimodal benchmark 2026')
+  const sourceLink = inspector.locator('a[href="https://example.org/benchmarks-2026"]')
+  await expect(sourceLink).toBeVisible()
 })

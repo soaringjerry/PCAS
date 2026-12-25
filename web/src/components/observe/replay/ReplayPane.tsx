@@ -12,8 +12,11 @@ import { completeReplay } from './completeReplay'
 import { useMemoryGraph } from './useMemoryGraph'
 import { isMemory, matchLabel } from './memoryMap'
 import { ReplayCanvas, type ReplayCameraHandle } from './ReplayCanvas'
-import { NorthStarFlow } from './NorthStarFlow'
+import { NorthStarFlow, type NorthStarListKey } from './NorthStarFlow'
+import { ReplayPrefixDrawer } from './ReplayPrefixDrawer'
 import { ReplaySpectrum } from '../cache/ReplaySpectrum'
+import type { AssemblyRound } from '../assemblyRounds'
+import type { PromptSection } from '../../../domain/observePrompt'
 import { activeRoundAt, gapLabel, toolContext, verdictText } from './signal'
 import { ReplayControls } from './ReplayControls'
 import { ReplayInspector } from './ReplayInspector'
@@ -107,11 +110,15 @@ function ImportModal({
 export function ReplayPane({
   usageId,
   conversation,
+  promptSections,
+  assemblyRounds,
   onOpenCacheXRay,
   onOpenRoundInAssembly,
 }: {
   usageId: string | null
   conversation?: { question: string; answer: string } | null
+  promptSections?: PromptSection[]
+  assemblyRounds?: AssemblyRound[]
   onOpenCacheXRay?: () => void
   onOpenRoundInAssembly?: (round: number) => void
 }) {
@@ -122,9 +129,7 @@ export function ReplayPane({
   const stageRef = useRef<HTMLDivElement>(null)
   const [expanded, setExpanded] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
-  const [list, setList] = useState<
-    null | 'retrieval' | 'graph' | 'jev' | 'tools' | 'self' | 'assembly' | 'answer' | 'data'
-  >(null)
+  const [list, setList] = useState<null | NorthStarListKey>(null)
   useEffect(() => {
     if (!fullscreen) return
     const overflow = document.body.style.overflow
@@ -314,7 +319,21 @@ export function ReplayPane({
 
   const recall = bundle.nodes.filter(isMemory)
   const decisions = prepared.jev
+  const decisionVerdict = (n: (typeof bundle.nodes)[number]) =>
+    decisions.get(n.id) ??
+    bundle.jevDecisions.find((d) => d.nodeId === n.id || d.refNodeId === n.id)?.verdict
   const sieved = bundle.nodes.filter((n) => frame.jev.has(n.id) && n.drawer !== 'vault' && n.drawer !== 'private')
+  const jevCount = (verdict: 'keep' | 'open' | 'dropped') => {
+    if (bundle.jevDecisions.length > 0) {
+      let n = 0
+      for (const d of bundle.jevDecisions) {
+        const v = frame.jev.get(d.nodeId) ?? (frame.stage === 'rounds' || frame.stage === 'assemble' || frame.stage === 'sieve' ? d.verdict : undefined)
+        if (v === verdict) n++
+      }
+      return n
+    }
+    return sieved.filter((n) => decisionVerdict(n) === verdict).length
+  }
   const rounds = bundle.nodes.filter((n) => n.kind === 'round')
   const toolCount = bundle.rounds?.length
     ? bundle.rounds.reduce((sum, r) => sum + r.toolCount, 0) +
@@ -322,41 +341,69 @@ export function ReplayPane({
     : undefined
   const tools = bundle.nodes.filter((n) => n.kind === 'tool' || n.attrs?.fromTool === 1)
   const self = bundle.nodes.filter((n) => n.lane === 'self')
+  const hasContextEvents = (bundle.contextEvents?.length ?? 0) > 0
   const hopNodeIds = new Set<string>()
-  for (const e of bundle.edges) {
-    if (e.via === 'hop' && e.basis === 'recorded') hopNodeIds.add(e.to)
-  }
-  for (const ev of bundle.contextEvents ?? []) {
-    if (ev.source === 'graph_hop' && ev.memoryId) {
-      const m = bundle.nodes.find((n) => n.memoryId === ev.memoryId)
-      if (m) hopNodeIds.add(m.id)
+  const dynamicCtxIds = new Set<string>()
+  if (!hasContextEvents) {
+    for (const e of bundle.edges) {
+      if (e.via === 'hop' && e.basis === 'recorded') {
+        const target = bundle.nodes.find((n) => n.id === e.to)
+        if (target && target.memorySource !== 'plan' && target.kind !== 'entity') hopNodeIds.add(e.to)
+      }
     }
   }
-  const retrievalNodes = recall.filter((n) => n.memorySource !== 'tool' && n.lane !== 'self')
+  for (const ev of bundle.contextEvents ?? []) {
+    if (!ev.memoryId) continue
+    const m = bundle.nodes.find((n) => n.memoryId === ev.memoryId || n.id === ev.memoryId)
+    if (!m) continue
+    if (ev.source === 'graph_hop') {
+      hopNodeIds.add(m.id)
+      dynamicCtxIds.add(m.id)
+    } else if (ev.source === 'vector_seed' || ev.source === 'retrieval' || ev.source === 'jev_open') {
+      dynamicCtxIds.add(m.id)
+    }
+  }
+  const staticPaths = new Set(['stable', 'handover', 'history', 'workspace', 'anchor', 'plan', 'proof', 'heavy', 'tool'])
+  const retrievalNodes = recall.filter((n) => {
+    if (n.memorySource === 'tool' || n.memorySource === 'plan' || n.lane === 'self' || n.kind === 'entity') return false
+    if (n.drawer === 'vault' || n.drawer === 'private') return false
+    if (n.memorySource === 'candidate' || frame.jev.has(n.id) || dynamicCtxIds.has(n.id)) return true
+    if (n.reviewPath && staticPaths.has(n.reviewPath)) return false
+    if (n.memorySource === 'reference') return false
+    return n.stage === 'expand'
+  })
   const graphNodes = retrievalNodes.filter((n) => hopNodeIds.has(n.id))
-  const lists = {
+  const lists: Record<NorthStarListKey, typeof bundle.nodes> = {
     retrieval: retrievalNodes,
-    graph: graphNodes.length > 0 ? graphNodes : retrievalNodes,
+    graph: graphNodes,
     jev: sieved,
     tools: bundle.nodes.filter((n) => n.kind === 'round' || tools.includes(n)),
     self,
+    bp1: [],
+    bp2: [],
+    bp3: [],
     assembly: bundle.nodes.filter((n) => n.stage === 'assemble'),
-    answer: recall.filter((n) => delivered(bundle, frame, n)),
+    answer: recall.filter((n) => delivered(bundle, frame, n) && n.memorySource !== 'reference'),
     data: [],
   }
-  const titles = {
+  const titles: Record<NorthStarListKey, string> = {
     retrieval: '混合检索命中',
     graph: '图谱联想展开',
     jev: 'JEV 筛选',
     tools: '逐轮查证',
     self: '自我记忆',
+    bp1: '系统提示词 · BP1',
+    bp2: '目录与摘要 · BP2',
+    bp3: '对话历史 · BP3',
     assembly: '提示词组装',
     answer: '最终答案',
     data: '记录与时间',
   }
-  const count = (verdict: string) => sieved.filter((n) => decisions.get(n.id) === verdict).length
-  const kept = count('keep')
+  const kept = jevCount('keep')
+  const opened = jevCount('open')
+  const dropped = jevCount('dropped')
   const sent = recall.filter((n) => delivered(bundle, frame, n))
+  const dynamicSent = sent.filter((n) => n.memorySource !== 'reference' && !(n.reviewPath && staticPaths.has(n.reviewPath)))
   const initial = recall.filter((n) => n.memorySource !== 'tool' && frame.visibleNodes.has(n.id))
   const groups = pathSummary(initial, frame)
   const unconfirmed = initial.filter(
@@ -463,17 +510,26 @@ export function ReplayPane({
                 ))}
               </dl>
             </>
+          ) : list === 'bp1' || list === 'bp2' || list === 'bp3' ? (
+            <ReplayPrefixDrawer
+              kind={list}
+              bundle={bundle}
+              offline={Boolean(offline)}
+              promptSections={promptSections}
+              onOpenCacheXRay={onOpenCacheXRay}
+              onOpenRoundInAssembly={onOpenRoundInAssembly}
+            />
           ) : list === 'answer' ? (
             <>
               <p>
-                {bundle.summary.model} · 耗时{' '}
+                {bundle.summary.model} · 总耗时{' '}
                 {bundle.summary.durationMs ? formatReplayMs(bundle.summary.durationMs) : '未记录'}
-                {' · '}共送入 {sent.length} 条记忆
+                {dynamicSent.length > 0 ? ` · 动态召回送入 ${dynamicSent.length} 条记忆` : ' · 基于常驻上下文作答'}
               </p>
               {turn?.answer ? (
                 <p className="rp-answer-full">{turn.answer}</p>
               ) : (
-                <p>当前回放包未内联完整回复正文，可切换到上方「证据 / 原始输入输出」查看完整回答。</p>
+                <p>当前回放包未内联完整回复正文，可切换到上方「输入输出」查看完整回答。</p>
               )}
               {!offline && onOpenRoundInAssembly && (
                 <button
@@ -485,16 +541,16 @@ export function ReplayPane({
                   <em>跳转</em>
                 </button>
               )}
-              {sent.length > 0 && (
+              {dynamicSent.length > 0 && (
                 <>
-                  <p className="rp-provenance">本次确认送入主脑的记忆（点任意条目查看详情）：</p>
-                  {sent.map((n) => (
+                  <p className="rp-provenance">本轮动态召回并送入主脑的记忆（点任意条目查看详情）：</p>
+                  {dynamicSent.map((n) => (
                     <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
                       <span>
                         {n.alias && !canvasLabel(n).startsWith(n.alias) && <small>{n.alias} </small>}
                         {canvasLabel(n)}
                       </span>
-                      <em>{verdictText(decisions.get(n.id)) || '已送入'}</em>
+                      <em>{verdictText(decisionVerdict(n)) || '已送入'}</em>
                     </button>
                   ))}
                 </>
@@ -510,8 +566,8 @@ export function ReplayPane({
               {list === 'graph' && (
                 <p>
                   {graphNodes.length > 0
-                    ? `沿实体关系展开 ${graphNodes.length} 条图谱联想记录，点任意一条查看关联路径与来源。`
-                    : '本轮无额外多跳关系扩展，以下为首轮直接命中的候选记录。'}
+                    ? `沿知识图谱实体关系展开 ${graphNodes.length} 条联想记录，点任意一条查看关联路径与来源。`
+                    : '本轮未产生额外的图谱关系跳。'}
                 </p>
               )}
               {list === 'assembly' && bundle.assembly?.segments?.length ? (
@@ -536,9 +592,9 @@ export function ReplayPane({
                   <em>跳转</em>
                 </button>
               )}
-              {list === 'jev' && sieved.length > 0 && (
+              {list === 'jev' && (sieved.length > 0 || kept + opened + dropped > 0) && (
                 <p>
-                  保留 {kept} · 调原文 {count('open')} · 筛除 {count('dropped')}
+                  保留 {kept} · 调原文 {opened} · 筛除 {dropped}
                 </p>
               )}
               {list === 'jev' && (
@@ -567,7 +623,7 @@ export function ReplayPane({
                         : ''
                     : n.kind === 'tool'
                       ? toolContext(n, bundle).caption
-                      : verdictText(decisions.get(n.id))
+                      : verdictText(decisionVerdict(n))
                 return (
                   <button type="button" className={'rp-item rp-' + n.kind} key={n.id} onClick={() => select(n.id)}>
                     <span>
@@ -590,6 +646,7 @@ export function ReplayPane({
           node={selected}
           usageId={offline ? null : usageId}
           frame={frame}
+          assemblyRounds={offline ? undefined : assemblyRounds}
           onOpenRoundInAssembly={offline ? undefined : onOpenRoundInAssembly}
           onSelect={(id, scrollTop) => select(id, picked ? { ...picked, scrollTop } : undefined)}
           onBack={picked?.previous ? () => setPicked(picked.previous ?? null) : undefined}

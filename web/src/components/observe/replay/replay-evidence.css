@@ -110,6 +110,105 @@
 .rp-inspector .rp-guard > p {
   margin: 0;
 }
+.rp-inspector .rp-tool-live {
+  width: 100%;
+  display: grid;
+  gap: 8px;
+  margin-top: 4px;
+}
+.rp-inspector .rp-tool-kv {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+}
+.rp-inspector .rp-tool-kv > span:first-child {
+  color: var(--rp-soft);
+  font-size: 11px;
+}
+.rp-inspector .rp-tool-kv code {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  padding: 5px 8px;
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+  border: 1px solid var(--sep);
+  color: var(--rp-text);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.rp-inspector .rp-tool-kv a,
+.rp-inspector .rp-tool-urls a {
+  color: var(--rp-accent);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.rp-inspector .rp-tool-kv a:hover,
+.rp-inspector .rp-tool-urls a:hover {
+  text-decoration: underline;
+}
+.rp-inspector .rp-tool-urls {
+  display: grid;
+  gap: 4px;
+}
+.rp-inspector .rp-tool-urls ul {
+  list-style: none;
+  margin: 0;
+  padding: 0 0 0 10px;
+  border-left: 2px solid var(--rp-rule);
+  display: grid;
+  gap: 5px;
+}
+.rp-prefix-drawer {
+  display: grid;
+  gap: 10px;
+}
+.rp-prefix-sections {
+  display: grid;
+  gap: 8px;
+}
+.rp-prefix-sec {
+  border: 1px solid var(--sep);
+  border-radius: var(--r-sm);
+  background: var(--elevated-2);
+  padding: 6px 9px;
+}
+.rp-prefix-sec summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--label);
+}
+.rp-prefix-sec summary b {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--blue);
+  margin-right: 4px;
+}
+.rp-prefix-sec summary small {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--label-2);
+}
+.rp-prefix-pre {
+  margin: 8px 0 2px;
+  padding: 8px;
+  border-radius: 6px;
+  background: var(--elevated);
+  border: 1px solid var(--sep);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--label);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 220px;
+  overflow-y: auto;
+}
 @container (max-width: 680px) {
   .rp-stage .rp-canvas .rp-inspector:has(.rp-original, .rp-guard) {
     max-height: min(calc(90% - 10px), 58dvh);

@@ -853,7 +853,7 @@
   gap: 8px;
 }
 
-/* Tool cards: nested recess with PCAS left semantic hairline (like .obs-round-call / .obs-tree-node) */
+/* Tool cards: clean recessed PCAS hairline card (no thick colored left stripes) */
 .ns-viewport button.ns-tool-card {
   width: 100%;
   text-align: left;
@@ -862,14 +862,13 @@
   padding: 10px 12px;
   border-radius: var(--r-sm);
   border: 1px solid var(--ns-rule);
-  border-left: 2.5px solid var(--ns-rule-strong);
   background: var(--ns-recess);
   color: var(--label);
   display: flex;
   flex-direction: column;
   gap: 5px;
   cursor: pointer;
-  opacity: 0.44;
+  opacity: 0.48;
   transition: opacity 0.18s ease, border-color 0.16s ease, background-color 0.16s ease;
 }
 
@@ -888,20 +887,24 @@
 }
 
 .ns-viewport button.ns-tool-card.is-error {
-  border-left-color: var(--ns-red);
+  border-color: color-mix(in srgb, var(--ns-red) 48%, var(--ns-rule));
 }
 
-.ns-viewport button.ns-tool-card.ns-cat-vector.is-lit,
-.ns-viewport button.ns-tool-card.ns-cat-structured.is-lit {
-  border-left-color: var(--ns-green);
+.ns-viewport button.ns-tool-card.ns-cat-vector .ns-tool-cat-badge svg,
+.ns-viewport button.ns-tool-card.ns-cat-structured .ns-tool-cat-badge svg {
+  color: var(--ns-green);
 }
 
-.ns-viewport button.ns-tool-card.ns-cat-source.is-lit {
-  border-left-color: var(--ns-purple);
+.ns-viewport button.ns-tool-card.ns-cat-source .ns-tool-cat-badge svg {
+  color: var(--ns-purple);
 }
 
-.ns-viewport button.ns-tool-card.ns-cat-web.is-lit {
-  border-left-color: var(--ns-orange);
+.ns-viewport button.ns-tool-card.ns-cat-web .ns-tool-cat-badge svg {
+  color: var(--ns-orange);
+}
+
+.ns-viewport button.ns-tool-card.is-error .ns-tool-cat-badge svg {
+  color: var(--ns-red);
 }
 
 .ns-tool-card-top {
@@ -1019,22 +1022,28 @@
   background: var(--ns-surface);
   color: var(--label);
   border: 1px solid var(--ns-rule-strong);
-  border-left: 3px solid var(--green);
   box-shadow: var(--shadow-card);
-  opacity: 0.54;
+  opacity: 0.56;
   cursor: pointer;
   transition: opacity 0.22s ease, border-color 0.2s ease, background-color 0.16s ease;
 }
 
 .ns-viewport button.ns-final-pill:hover {
   background: var(--ns-surface);
-  border-color: color-mix(in srgb, var(--green) 55%, var(--ns-rule-strong));
+  border-color: color-mix(in srgb, var(--green) 48%, var(--ns-rule-strong));
 }
 
 .ns-viewport button.ns-final-pill.is-lit {
   opacity: 1;
   border-color: color-mix(in srgb, var(--green) 36%, var(--ns-rule-strong));
-  border-left-color: var(--green);
+}
+
+.ns-final-dur {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--label-2);
+  margin-left: 8px;
 }
 
 .rp-answer-full {

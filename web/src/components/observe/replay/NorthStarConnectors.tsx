@@ -10,6 +10,7 @@ export interface ConnectorState {
   finalReady: boolean
   selfActive: boolean
   candidatesLabel: string
+  deliveredLabel: string
   playing: boolean
 }
 
@@ -221,7 +222,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       id: 'lbl-needed',
       x: (jev.right + r1.left) / 2,
       y: y - 12,
-      text: '送入',
+      text: st.deliveredLabel,
       color: 'green',
       lit: litAssemble,
     })
@@ -338,7 +339,7 @@ function buildGeometry(w: number, boxes: Record<string, Box>, st: ConnectorState
       id: 'lbl-continue',
       x: (startX + first.box.cx) / 2,
       y: midY - 12,
-      text: first.rc.round === 1 ? '发起查证' : `进入 R${first.rc.round}`,
+      text: first.rc.isR1Tools ? '派出工具' : `进入 R${first.rc.round}`,
       color: 'blue',
       lit: litFirst,
     })

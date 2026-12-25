@@ -60,7 +60,8 @@ WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired
 	}
 
 	// Count each entity once per claim, even when it has several mention roles.
-	// The window keeps the entity IDs without joining the memberships back to themselves.
+	// Materialize active claims once so Postgres does not issue per-mention
+	// nested-loop probes into record_versions and memory_records.
 	var weavable bool
 	if err := tx.QueryRow(ctx, `
 WITH active_ents AS MATERIALIZED (
@@ -73,17 +74,21 @@ WITH active_ents AS MATERIALIZED (
     AND coalesce(ev.disambiguation->>'hidden_in_graph', 'false') <> 'true'
     AND m.merged_id IS NULL
 ),
+active_claims AS MATERIALIZED (
+  SELECT cr.id, cr.version, cr.updated_at
+  FROM owner_memory_records cr
+  JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
+  WHERE cr.owner_id = $1 AND cr.kind = 'claim' AND cr.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+),
 ent_claims AS (
-  SELECT cm.entity_id, cr.updated_at, count(*) OVER (PARTITION BY cr.id) AS ent_cnt
+  SELECT cm.entity_id, ac.updated_at, count(*) OVER (PARTITION BY ac.id) AS ent_cnt
   FROM (
-    SELECT DISTINCT owner_id, claim_id, claim_version, entity_id
+    SELECT DISTINCT claim_id, claim_version, entity_id
     FROM claim_mentions WHERE owner_id = $1
   ) cm
   JOIN active_ents ae ON ae.id = cm.entity_id
-  JOIN owner_memory_records cr ON (cr.owner_id, cr.id, cr.version) = (cm.owner_id, cm.claim_id, cm.claim_version)
-  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (cr.owner_id, cr.id, cr.version)
-  JOIN claims cl ON (cl.owner_id, cl.id) = (cr.owner_id, cr.id)
-  WHERE cr.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+  JOIN active_claims ac ON (ac.id, ac.version) = (cm.claim_id, cm.claim_version)
 ),
 co_ents AS (
   SELECT entity_id, max(updated_at) AS latest_claim_at

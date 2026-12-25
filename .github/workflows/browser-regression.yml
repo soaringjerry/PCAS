@@ -47,25 +47,48 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Cache web node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-${{ runner.os }}-node22-${{ hashFiles('web/package-lock.json') }}
       - name: Cache Playwright Chromium
         id: pw-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
-      - run: |
-          npm ci && npm run build
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install --with-deps chromium
+      - name: Install dependencies and build web + Go binaries
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.nm-cache.outputs.cache-hit }}" != "true" ]]; then
+            (cd web && npm ci)
           fi
-        working-directory: web
+          (
+            cd web
+            if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+              npx playwright install-deps chromium
+            else
+              npx playwright install --with-deps chromium
+            fi
+          ) &
+          pid_pw=$!
+          (cd web && npm run build) &
+          pid_web=$!
+          (
+            mkdir -p bin
+            go build -o bin/pcas ./cmd/pcas
+            go build -o bin/fixture ./internal/testsupport/golden
+            go build -o bin/b1-capture ./web/tests/support/phase2-capture
+          ) &
+          pid_go=$!
+          status=0
+          wait "$pid_pw" || status=1
+          wait "$pid_web" || status=1
+          wait "$pid_go" || status=1
+          exit "$status"
       - run: |
-          mkdir -p bin
-          go build -o bin/pcas ./cmd/pcas
-          go build -o bin/fixture ./internal/testsupport/golden
-          go build -o bin/b1-capture ./web/tests/support/phase2-capture
           bin/pcas migrate
           nohup bin/pcas serve > /tmp/pcas-browser.log 2>&1 &
           for i in $(seq 1 30); do
@@ -79,52 +102,13 @@ jobs:
       - run: python3 ../scripts/ci_test.py npx playwright test --workers=3 tests/secretary.spec.ts tests/home-schedule-and-work-pool.spec.ts tests/version-history.spec.ts tests/wave2-consciousness.spec.ts tests/secretary-attachments.spec.ts tests/fixes.spec.ts tests/notify.spec.ts tests/buttons.spec.ts tests/timezone.spec.ts tests/settings-things-ux.spec.ts tests/usability-acceptance.spec.ts tests/phase2-batch1.spec.ts tests/phase2-batch2.spec.ts tests/phase2-batch3.spec.ts tests/phase2-batch4.spec.ts tests/evidence-context.spec.ts tests/phase2_5-batch1.spec.ts tests/phase2_6-now.spec.ts tests/phase2_5-trust.spec.ts tests/studio.spec.ts tests/studio-plan-files.spec.ts tests/observation-panel.spec.ts tests/legacy-links-land-on-current-views.spec.ts tests/slash-key-focuses-the-page-input.spec.ts tests/home-projects-merge-health-and-shopkeeper.spec.ts tests/thing-case-file-opens-on-demand-without-cost.spec.ts tests/home-full-schedule-and-handover-sheet.spec.ts tests/library-directory-switches-list-and-graph.spec.ts tests/knowledge-graph-investigation-canvas.spec.ts tests/settings-training-data-include-exclude-export.spec.ts tests/inputs-channel-cards-open-their-drawers.spec.ts tests/secretary-voice-memo-fills-the-current-input.spec.ts tests/import-opens-from-library-palette-and-inputs.spec.ts tests/team-playbook-keeps-people-first-and-tier-in-advanced.spec.ts tests/situation-sheet-folds-cache-details.spec.ts tests/settings-groups-replace-overview-tiles.spec.ts tests/observe-delegation-and-payload-inspection.spec.ts tests/observe-xray-prompt-assembly-and-memory-rules.spec.ts tests/openrouter-and-voice-transcription.spec.ts tests/library-dual-cortex-persona-and-handover.spec.ts tests/persona-inline-citations-and-dapp-models.spec.ts tests/privacy-blur-drawers-and-mcp-keys.spec.ts tests/observe-v4-replay-cache-and-linear-evidence.spec.ts tests/replay-layout-and-cache-bands.spec.ts tests/cache-prefix-spectrum.spec.ts tests/replay-microscope.spec.ts tests/replay-routing.spec.ts tests/replay-memory-map.spec.ts tests/replay-source-evidence.spec.ts tests/replay-context-events.spec.ts tests/replay-north-star.spec.ts tests/model-hub-three-tier.spec.ts
         working-directory: web
 
-  browser-backend-auxiliary:
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: web/package-lock.json
-      - name: Cache Playwright Chromium
-        id: pw-cache
-        uses: actions/cache@v4
-        with:
-          path: ~/.cache/ms-playwright
-          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
-      - run: |
-          npm ci && npm run build
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install --with-deps chromium
-          fi
-        working-directory: web
-      - run: |
-          mkdir -p bin
-          go build -o bin/pcas ./cmd/pcas
-          go build -o bin/fixture ./internal/testsupport/golden
-          go build -o bin/b1-capture ./web/tests/support/phase2-capture
-      - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2-batch3-backend.spec.ts --retries=0
-      - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-about-backend.spec.ts --retries=0
-      - run: PCAS_PREBUILT_BIN_DIR="$PWD/bin" PCAS_CHATGPT_DIRECT_ENABLED=false python3 scripts/ci_test.py bash web/tests/support/real-backend.sh npx playwright test tests/phase2_5-trust-backend.spec.ts --retries=0
-
-  browser-real-backend-round:
+  # Round 1 + auxiliary real-backend specs run in 3 isolated parallel lanes
+  # (G9 sleeps 155s for timeout, G6 sleeps 60s for reminder, aux finishes in ~105s).
+  browser-real-backend-1:
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        round: [1, 2, 3]
     env:
-      PCAS_REAL_BACKEND_ROUND: ${{ matrix.round }}
+      PCAS_REAL_BACKEND_ROUND: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -136,38 +120,56 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: web/package-lock.json
+      - name: Cache web node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-${{ runner.os }}-node22-${{ hashFiles('web/package-lock.json') }}
       - name: Cache Playwright Chromium
         id: pw-cache
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
-      - run: |
-          npm ci && npm run build
-          if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
-            npx playwright install-deps chromium
-          else
-            npx playwright install --with-deps chromium
+      - name: Install dependencies and build web + Go binaries
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.nm-cache.outputs.cache-hit }}" != "true" ]]; then
+            (cd web && npm ci)
           fi
-        working-directory: web
-      - run: |
-          mkdir -p bin
-          go build -o bin/pcas ./cmd/pcas
-          go build -o bin/fixture ./internal/testsupport/golden
-          go build -o bin/b1-capture ./web/tests/support/phase2-capture
-      # Own tmpfs database, real serve + worker, and deterministic external services.
-      # G9 waits 155s for a real model timeout while G6 waits 60s for a real reminder;
-      # running G9 in its own isolated real-backend instance alongside the remaining
-      # specs cuts wall-clock runtime ~2x with identical coverage.
+          (
+            cd web
+            if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+              npx playwright install-deps chromium
+            else
+              npx playwright install --with-deps chromium
+            fi
+          ) &
+          pid_pw=$!
+          (cd web && npm run build) &
+          pid_web=$!
+          (
+            mkdir -p bin
+            go build -o bin/pcas ./cmd/pcas
+            go build -o bin/fixture ./internal/testsupport/golden
+            go build -o bin/b1-capture ./web/tests/support/phase2-capture
+          ) &
+          pid_go=$!
+          status=0
+          wait "$pid_pw" || status=1
+          wait "$pid_web" || status=1
+          wait "$pid_go" || status=1
+          exit "$status"
       - run: |
           set -euo pipefail
           (
             PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
             PCAS_GOLDEN_PORT=18097 \
             PCAS_CHATGPT_CALLBACK_PORT=14559 \
-            PCAS_REAL_BACKEND_LOG_SUBDIR=g9 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r1-g9 \
             python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
-              npx playwright test tests/golden.spec.ts --grep "G9 不丢话" --output=test-results/golden-g9 --reporter=list
+              npx playwright test tests/golden.spec.ts --grep "G9 不丢话" --output=test-results/r1-g9 --reporter=list
           ) &
           pid_g9=$!
 
@@ -175,48 +177,204 @@ jobs:
             PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
             PCAS_GOLDEN_PORT=18098 \
             PCAS_CHATGPT_CALLBACK_PORT=14560 \
-            PCAS_REAL_BACKEND_LOG_SUBDIR=main \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r1-main \
             PCAS_GOLDEN_GREP_INVERT="G9 不丢话" \
-            PCAS_GOLDEN_OUTPUT_DIR=test-results/golden-main \
-            PCAS_GOLDEN_JSON_NAME=test-results/golden-main.json \
+            PCAS_GOLDEN_OUTPUT_DIR=test-results/r1-main \
+            PCAS_GOLDEN_JSON_NAME=test-results/r1-main.json \
             python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
 
             PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
             PCAS_GOLDEN_PORT=18098 \
             PCAS_CHATGPT_CALLBACK_PORT=14560 \
-            PCAS_REAL_BACKEND_LOG_SUBDIR=batch2 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r1-batch2 \
             python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
-              npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/phase2-batch2
+              npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/r1-batch2
 
-            if [[ "${{ matrix.round }}" == "1" ]]; then
-              PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
-              PCAS_GOLDEN_PORT=18098 \
-              PCAS_CHATGPT_CALLBACK_PORT=14560 \
-              PCAS_REAL_BACKEND_LOG_SUBDIR=batch4 \
-              PCAS_IMPORT_CHUNK_SIZE=1 \
-              python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
-                npx playwright test tests/phase2-batch4-backend.spec.ts --retries=0
-            fi
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18098 \
+            PCAS_CHATGPT_CALLBACK_PORT=14560 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r1-batch4 \
+            PCAS_IMPORT_CHUNK_SIZE=1 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2-batch4-backend.spec.ts --output=test-results/r1-batch4 --retries=0
           ) &
           pid_main=$!
+
+          (
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_CHATGPT_DIRECT_ENABLED=false \
+            PCAS_GOLDEN_PORT=18099 \
+            PCAS_CHATGPT_CALLBACK_PORT=14561 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=aux-batch3 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2-batch3-backend.spec.ts --output=test-results/aux-batch3 --retries=0
+
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_CHATGPT_DIRECT_ENABLED=false \
+            PCAS_GOLDEN_PORT=18099 \
+            PCAS_CHATGPT_CALLBACK_PORT=14561 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=aux-about \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2_5-about-backend.spec.ts --output=test-results/aux-about --retries=0
+
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_CHATGPT_DIRECT_ENABLED=false \
+            PCAS_GOLDEN_PORT=18099 \
+            PCAS_CHATGPT_CALLBACK_PORT=14561 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=aux-trust \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2_5-trust-backend.spec.ts --output=test-results/aux-trust --retries=0
+          ) &
+          pid_aux=$!
 
           status=0
           wait "$pid_g9" || status=1
           wait "$pid_main" || status=1
+          wait "$pid_aux" || status=1
           exit "$status"
 
-  # Keep one stable check; unsuccessful or skipped rounds must fail this gate.
+  # Rounds 2 and 3 spend most of their runtime sleeping on G9 (155s) and G6 (60s);
+  # running all 4 isolated lanes on one 4-vCPU runner halves runner usage with identical coverage.
+  browser-real-backend-2-3:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Cache web node_modules
+        id: nm-cache
+        uses: actions/cache@v4
+        with:
+          path: web/node_modules
+          key: web-node-modules-${{ runner.os }}-node22-${{ hashFiles('web/package-lock.json') }}
+      - name: Cache Playwright Chromium
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('web/package-lock.json') }}
+      - name: Install dependencies and build web + Go binaries
+        run: |
+          set -euo pipefail
+          if [[ "${{ steps.nm-cache.outputs.cache-hit }}" != "true" ]]; then
+            (cd web && npm ci)
+          fi
+          (
+            cd web
+            if [[ "${{ steps.pw-cache.outputs.cache-hit }}" == "true" ]]; then
+              npx playwright install-deps chromium
+            else
+              npx playwright install --with-deps chromium
+            fi
+          ) &
+          pid_pw=$!
+          (cd web && npm run build) &
+          pid_web=$!
+          (
+            mkdir -p bin
+            go build -o bin/pcas ./cmd/pcas
+            go build -o bin/fixture ./internal/testsupport/golden
+            go build -o bin/b1-capture ./web/tests/support/phase2-capture
+          ) &
+          pid_go=$!
+          status=0
+          wait "$pid_pw" || status=1
+          wait "$pid_web" || status=1
+          wait "$pid_go" || status=1
+          exit "$status"
+      - run: |
+          set -euo pipefail
+          (
+            PCAS_REAL_BACKEND_ROUND=2 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18097 \
+            PCAS_CHATGPT_CALLBACK_PORT=14559 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r2-g9 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/golden.spec.ts --grep "G9 不丢话" --output=test-results/r2-g9 --reporter=list
+          ) &
+          pid_r2_g9=$!
+
+          (
+            PCAS_REAL_BACKEND_ROUND=2 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18098 \
+            PCAS_CHATGPT_CALLBACK_PORT=14560 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r2-main \
+            PCAS_GOLDEN_GREP_INVERT="G9 不丢话" \
+            PCAS_GOLDEN_OUTPUT_DIR=test-results/r2-main \
+            PCAS_GOLDEN_JSON_NAME=test-results/r2-main.json \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
+
+            PCAS_REAL_BACKEND_ROUND=2 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18098 \
+            PCAS_CHATGPT_CALLBACK_PORT=14560 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r2-batch2 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/r2-batch2
+          ) &
+          pid_r2_main=$!
+
+          (
+            PCAS_REAL_BACKEND_ROUND=3 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18099 \
+            PCAS_CHATGPT_CALLBACK_PORT=14561 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r3-g9 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/golden.spec.ts --grep "G9 不丢话" --output=test-results/r3-g9 --reporter=list
+          ) &
+          pid_r3_g9=$!
+
+          (
+            PCAS_REAL_BACKEND_ROUND=3 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18100 \
+            PCAS_CHATGPT_CALLBACK_PORT=14562 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r3-main \
+            PCAS_GOLDEN_GREP_INVERT="G9 不丢话" \
+            PCAS_GOLDEN_OUTPUT_DIR=test-results/r3-main \
+            PCAS_GOLDEN_JSON_NAME=test-results/r3-main.json \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh
+
+            PCAS_REAL_BACKEND_ROUND=3 \
+            PCAS_PREBUILT_BIN_DIR="$PWD/bin" \
+            PCAS_GOLDEN_PORT=18100 \
+            PCAS_CHATGPT_CALLBACK_PORT=14562 \
+            PCAS_REAL_BACKEND_LOG_SUBDIR=r3-batch2 \
+            python3 scripts/ci_test.py bash web/tests/support/real-backend.sh \
+              npx playwright test tests/phase2-batch2-backend.spec.ts --output=test-results/r3-batch2
+          ) &
+          pid_r3_main=$!
+
+          status=0
+          wait "$pid_r2_g9" || status=1
+          wait "$pid_r2_main" || status=1
+          wait "$pid_r3_g9" || status=1
+          wait "$pid_r3_main" || status=1
+          exit "$status"
+
+  # Keep one stable check; unsuccessful or skipped jobs must fail this gate.
   browser-real-backend:
-    needs: [browser-real-backend-round, browser-backend-auxiliary]
+    needs: [browser-real-backend-1, browser-real-backend-2-3]
     if: ${{ always() }}
     runs-on: ubuntu-latest
     steps:
       - name: Require every real-backend job to succeed
         env:
-          ROUND_RESULT: ${{ needs.browser-real-backend-round.result }}
-          AUX_RESULT: ${{ needs.browser-backend-auxiliary.result }}
+          R1_RESULT: ${{ needs.browser-real-backend-1.result }}
+          R23_RESULT: ${{ needs.browser-real-backend-2-3.result }}
         run: |
-          if [[ "$ROUND_RESULT" != success || "$AUX_RESULT" != success ]]; then
-            echo "Real-backend checks did not all succeed: round=$ROUND_RESULT aux=$AUX_RESULT"
+          if [[ "$R1_RESULT" != success || "$R23_RESULT" != success ]]; then
+            echo "Real-backend checks did not all succeed: r1=$R1_RESULT r23=$R23_RESULT"
             exit 1
           fi

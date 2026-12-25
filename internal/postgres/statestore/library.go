@@ -83,10 +83,16 @@ func (s *State) ListDeadlines(ctx context.Context, scope memory.Scope, q workspa
 
 func (s *State) AssistantRequirementsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.AssistantRequirementList, error) {
 	out := workspace.AssistantRequirementList{Items: []workspace.AssistantRequirement{}}
-	rows, err := tx.Query(ctx, `SELECT m.claim_id::text,c.value #>> '{}',coalesce(a.unrestricted,false),a.scope
- FROM status_current_members m JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version)
- LEFT JOIN assistant_requirements a ON(a.owner_id,a.claim_id,a.claim_version)=(m.owner_id,m.claim_id,m.claim_version)
- WHERE m.owner_id=$1 AND m.key='self:rule' ORDER BY m.claim_id`, string(scope.OwnerID))
+	rows, err := tx.Query(ctx, `SELECT r.id::text,c.value #>> '{}',coalesce(a.unrestricted,false),a.scope
+ FROM claim_revisions c
+ JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
+ JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)
+ JOIN record_versions rv ON(rv.owner_id,rv.record_id,rv.version)=(r.owner_id,r.id,r.version)
+ LEFT JOIN assistant_requirements a ON(a.owner_id,a.claim_id,a.claim_version)=(r.owner_id,r.id,r.version)
+ WHERE c.owner_id=$1 AND c.category='rule'
+   AND r.state='active' AND rv.state='active' AND cl.retired=''
+   AND claim_source_is_current(r.owner_id,r.id,r.version,now())
+ ORDER BY r.id`, string(scope.OwnerID))
 	if err != nil {
 		return out, err
 	}

@@ -28,6 +28,7 @@ type PersonaQuery struct {
 	SubKinds  []string
 	Limit     int
 	statsOnly bool
+	CheckOnly bool
 }
 
 func (s *State) LoadPersonaDataset(ctx context.Context, owner memory.ID, now time.Time) (persona.Dataset, string, error) {
@@ -157,6 +158,32 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 	visible := "true"
 	if q.AgentID != "" && !memoryread.CanReadVault(q.AgentID, q.DB) {
 		visible = memoryread.OutsideVaultSQL("$1", "r.id") + " AND " + memoryread.OutsideVaultSQL("$1", "r.sid")
+	}
+	if q.CheckOnly {
+		rows, err := tx.Query(ctx, selection+`
+ SELECT `+visible+`,r.id::text,r.version,r.kind,r.total
+ FROM selected r
+ WHERE $9::text IS NULL OR true
+ ORDER BY r.pos,r.ts DESC,r.id`, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r persona.ObservationRecord
+			var total int
+			var allowed bool
+			if err = rows.Scan(&allowed, &r.Ref.ID, &r.Ref.Version, &r.Ref.Kind, &total); err != nil {
+				return err
+			}
+			ds.Omitted = max(0, total-q.Limit)
+			if !allowed {
+				modelcall.CountFiltered(ctx, 1)
+				continue
+			}
+			ds.Records = append(ds.Records, r)
+		}
+		return rows.Err()
 	}
 	rows, err := tx.Query(ctx, selection+`
  SELECT `+visible+`,r.id::text,r.version,r.kind,r.connector,r.ts,r.total,

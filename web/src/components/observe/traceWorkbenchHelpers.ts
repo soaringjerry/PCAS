@@ -34,6 +34,7 @@ export function countHits(haystack: string, needle: string): number {
 
 export function chainStepTitle(c: UsageTraceChainCall): string {
   if (c.function === 'query_embedding' || c.function === 'embedding') return '检索向量化'
+  if (c.stage === 'reader:jev' || c.stage === 'reader:jev:canary' || c.stage === 'reader:jev:shadow') return '证据快筛'
   if (c.stage === 'select_groups') return '筛选记忆分组'
   if (c.stage.startsWith('read_group')) return '深读记忆分组'
   if (c.function === 'specialist' || c.stage.startsWith('specialist:')) {

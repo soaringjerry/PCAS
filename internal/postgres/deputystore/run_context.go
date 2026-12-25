@@ -93,7 +93,7 @@ func (s *Deputy) PrepareRunContext(ctx context.Context, scope memory.Scope, c wo
 	}); err != nil {
 		return ctx, err
 	}
-	request := memory.RecallRequest{Team: &memory.TeamRecall{Text: query, Plan: plan, ThingID: &thingID, ProjectID: &projectID, RankFusion: ready}, Query: query, Mode: memory.Continue, Budget: memory.Budget{Candidates: 100, Tokens: 10000, Edges: 30, Hops: 1}}
+	request := memory.RecallRequest{Team: &memory.TeamRecall{Text: query, Plan: plan, ThingID: &thingID, ProjectID: &projectID, RankFusion: ready, SkipEvidence: true}, Query: query, Mode: memory.Continue, Budget: memory.Budget{Candidates: 100, Tokens: 10000, Edges: 30, Hops: 1}}
 	if projectID != "" {
 		request.Context.Objects = []memory.ID{memory.ID(projectID)}
 	}

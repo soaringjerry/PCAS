@@ -2,6 +2,7 @@ package intakestore
 
 import (
 	"context"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -71,14 +72,49 @@ func RefreshSmokeChangesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, c
 // requestID 是这一轮的请求 id，也是它的原话资料的 external_id。
 // 没有这一轮，或这一轮没有任何动作记录，返回 false。
 func DeskTurnFullyUndoneTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, requestID string) (bool, error) {
-	var undone bool
-	err := tx.QueryRow(ctx, `SELECT EXISTS(
-	 SELECT 1 FROM desk_turns t
+	m, err := DeskTurnsFullyUndoneTx(ctx, tx, ownerID, []string{requestID})
+	if err != nil {
+		return false, err
+	}
+	return m[strings.ToLower(requestID)], nil
+}
+
+// DeskTurnsFullyUndoneTx checks a batch of desk request IDs in one query,
+// returning lowercased request IDs whose desk actions were all undone.
+func DeskTurnsFullyUndoneTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, requestIDs []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	if len(requestIDs) == 0 {
+		return out, nil
+	}
+	seen := map[string]bool{}
+	valid := make([]string, 0, len(requestIDs))
+	for _, id := range requestIDs {
+		low := strings.ToLower(strings.TrimSpace(id))
+		if low != "" && !seen[low] && memory.ID(low).Valid() {
+			seen[low] = true
+			valid = append(valid, low)
+		}
+	}
+	if len(valid) == 0 {
+		return out, nil
+	}
+	rows, err := tx.Query(ctx, `SELECT lower(t.request_id::text)
+	 FROM desk_turns t
 	 JOIN action_log a ON (a.owner_id,a.turn_id)=(t.owner_id,t.id)
-	 WHERE t.owner_id=$1 AND lower(t.request_id::text)=lower($2) AND a.source='desk'
-	 GROUP BY t.id HAVING bool_and(a.undone_at IS NOT NULL)
-	)`, string(ownerID), requestID).Scan(&undone)
-	return undone, err
+	 WHERE t.owner_id=$1 AND t.request_id=ANY($2::uuid[]) AND a.source='desk'
+	 GROUP BY t.id,t.request_id HAVING bool_and(a.undone_at IS NOT NULL)`, string(ownerID), valid)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out[id] = true
+	}
+	return out, rows.Err()
 }
 
 func DeskTurnRememberedTx(ctx context.Context, tx pgx.Tx, ownerID memory.ID, requestID string) (bool, error) {

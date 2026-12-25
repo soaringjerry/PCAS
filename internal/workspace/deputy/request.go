@@ -274,7 +274,7 @@ func Request(ctx context.Context, u RequestUnit, c workspace.Command, prepared *
 		}
 		tokens = tokens[len(tokens)-queryTerms:]
 	}
-	request := memory.RecallRequest{Team: &memory.TeamRecall{Text: query, Plan: plan, ThingID: &item.ID, ProjectID: &projectID, RankFusion: use.Ready}, Query: query, Mode: memory.Remember, Context: memory.WorkingContext{Objects: []memory.ID{}}}
+	request := memory.RecallRequest{Team: &memory.TeamRecall{Text: query, Plan: plan, ThingID: &item.ID, ProjectID: &projectID, RankFusion: use.Ready, SkipEvidence: true}, Query: query, Mode: memory.Remember, Context: memory.WorkingContext{Objects: []memory.ID{}}}
 	if projectID != "" {
 		request.Context.Objects = append(request.Context.Objects, memory.ID(projectID))
 	}

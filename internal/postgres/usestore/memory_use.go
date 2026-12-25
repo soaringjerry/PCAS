@@ -75,16 +75,19 @@ func (s *Use) StartUseContextTx(ctx context.Context, tx pgx.Tx, scope memory.Sco
 
 // Access, exclusions and destination scope are checked in one set, not per memory.
 func (s *Use) UseMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
-	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, false)
+	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, false, nil)
 }
 
 // RetiredMemoriesTx reads the retired head revision with the same grant,
 // destination and trust policy as a current memory.
 func (s *Use) RetiredMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
-	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, true)
+	return s.agentMemoriesTx(ctx, tx, scope, agent, thing, ids, true, nil)
 }
 
-func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string, retired bool) ([]workspace.Memory, error) {
+func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, agent workspace.Agent, thing *string, ids []string, retired bool, preloaded map[string]workspace.Memory) ([]workspace.Memory, error) {
+	if len(ids) == 0 {
+		return []workspace.Memory{}, nil
+	}
 	claims, err := kernel.QueryDocuments[memory.Ref](ctx, tx, `SELECT jsonb_build_object('id',c.claim_id,'kind','claim','version',c.version) FROM claim_revisions c JOIN owner_memory_records r ON(r.owner_id,r.id,r.version)=(c.owner_id,c.claim_id,c.version)
  WHERE c.owner_id=$1 AND c.claim_id=ANY($2::uuid[]) AND `+accessstore.TeamClaimVisibleSQL("c", "$4", "$3"), string(scope.OwnerID), ids, thing, agent.ID)
 	if err != nil {
@@ -109,9 +112,31 @@ func (s *Use) agentMemoriesTx(ctx context.Context, tx pgx.Tx, scope memory.Scope
 		}
 		allowed = visible
 	}
-	ms, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, !retired, memoryread.MemoryReadOptions{UseCurrent: !retired, IDs: allowed, Query: workspace.MemoryQuery{Retired: retired}})
-	if err != nil {
-		return nil, err
+	var ms []workspace.Memory
+	if !retired && len(preloaded) > 0 {
+		missing := make([]string, 0, len(allowed))
+		reused := make([]workspace.Memory, 0, len(allowed))
+		for _, id := range allowed {
+			if m, ok := preloaded[id]; ok {
+				reused = append(reused, m)
+			} else {
+				missing = append(missing, id)
+			}
+		}
+		if len(missing) > 0 {
+			fetched, err := s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, true, memoryread.MemoryReadOptions{UseCurrent: true, IDs: missing})
+			if err != nil {
+				return nil, err
+			}
+			ms = append(reused, fetched...)
+		} else {
+			ms = reused
+		}
+	} else {
+		ms, err = s.ReadMemoriesTx(ctx, tx, memory.Scope{OwnerID: scope.OwnerID, PrincipalID: agent.ID}, !retired, memoryread.MemoryReadOptions{UseCurrent: !retired, IDs: allowed, Query: workspace.MemoryQuery{Retired: retired}})
+		if err != nil {
+			return nil, err
+		}
 	}
 	pol, polConfigured, err := memoryread.ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
 	if err != nil {
@@ -210,47 +235,101 @@ type useUnit struct {
 	store *Use
 	tx    pgx.Tx
 	scope memory.Scope
+	cache *UseCache
 }
 
 func (u useUnit) owner() string { return string(u.scope.OwnerID) }
 
 func (u useUnit) VisibleGroups(ctx context.Context, agent workspace.Agent, thing *string) ([]workspace.StatusCardRef, error) {
+	if u.cache != nil && u.cache.hasGroups {
+		return append([]workspace.StatusCardRef(nil), u.cache.visibleGroups...), nil
+	}
+	if _, err := u.tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+		return nil, err
+	}
 	// An unrestricted directory entry can still consist entirely of
 	// restricted claims. Do not expose their membership or counts.
-	visible := "TRUE"
+	claimVisible := "TRUE"
+	entityVisible := "TRUE"
 	if !memoryread.CanReadVault(agent.ID, u.store.DB) {
-		visible = memoryread.OutsideVaultSQL("m.owner_id", "m.claim_id")
+		claimVisible = memoryread.OutsideVaultSQL("r.owner_id", "r.id")
 		// The secretary gateway checks the entity itself with its version
 		// and records any blocked proposal before rendering the directory.
 		if memory.GatewayFrom(ctx) == nil {
-			visible += " AND " + memoryread.OutsideVaultSQL("m.owner_id", "m.entity_id")
+			entityVisible = memoryread.OutsideVaultSQL("er.owner_id", "er.id")
 		}
 	}
-	groups, err := kernel.QueryDocuments[workspace.StatusCardRef](ctx, u.tx, `WITH members AS MATERIALIZED(SELECT * FROM status_current_members WHERE owner_id=$1),
+	groups, err := kernel.QueryDocuments[workspace.StatusCardRef](ctx, u.tx, `WITH target_project AS MATERIALIZED (
+  SELECT CASE WHEN $4::uuid IS NULL THEN '' ELSE coalesce((SELECT CASE WHEN w.kind='project' THEN w.id::text ELSE w.project_id::text END FROM work_items w WHERE w.owner_id=$1 AND w.id=$4),'') END AS project_id
+ ),
+ base_claims AS MATERIALIZED (
+  SELECT r.owner_id, r.id AS claim_id, r.version AS claim_version, c.category, c.subject_id
+  FROM owner_memory_records r
+  JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+  JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
+  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
+  CROSS JOIN target_project tp
+  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
+    AND `+claimVisible+`
+    AND ($2 OR c.acquisition <> 'inferred')
+    AND EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id = r.owner_id AND g.record_id = r.id AND g.principal_id = $3)
+    AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id = r.owner_id AND ex.thing_id = $4::uuid AND ex.memory_id = r.id)
+    AND ($4::uuid IS NULL OR coalesce(c.scope->>'project_id', '') = '' OR c.scope->>'project_id' = tp.project_id)
+    AND (rv.actor <> 'ai'
+      OR NOT EXISTS (SELECT 1 FROM claim_source_keys k WHERE k.owner_id = r.owner_id AND k.claim_id = r.id)
+      OR EXISTS (
+        SELECT 1 FROM evidence e
+        JOIN owner_memory_records s ON (s.owner_id, s.id) = (e.owner_id, e.source_id)
+        LEFT JOIN record_versions sv ON (sv.owner_id, sv.record_id, sv.version) = (s.owner_id, s.id, s.version)
+        WHERE e.owner_id = r.owner_id AND e.target_id = r.id AND e.target_version = r.version
+          AND e.stance = 'supports' AND s.state = 'active'
+          AND e.source_version = CASE
+            WHEN sv.state = 'active' AND sv.recorded_at <= now() THEN s.version
+            ELSE (SELECT max(v.version) FROM record_versions v WHERE v.owner_id = e.owner_id AND v.record_id = e.source_id AND v.state = 'active' AND v.recorded_at <= now())
+          END
+      ))
+ ),
+ entity_counts AS (
+  SELECT em.owner_id, em.entity_id, count(*) AS cnt
+  FROM (
+    SELECT b.owner_id, b.claim_id, b.claim_version, cm.entity_id
+    FROM base_claims b
+    JOIN claim_mentions cm ON (cm.owner_id, cm.claim_id, cm.claim_version) = (b.owner_id, b.claim_id, b.claim_version)
+    UNION
+    SELECT b.owner_id, b.claim_id, b.claim_version, b.subject_id
+    FROM base_claims b
+    WHERE b.subject_id IS NOT NULL
+  ) em
+  GROUP BY em.owner_id, em.entity_id
+ ),
  grouped AS (
-  SELECT m.owner_id, m.key, m.kind, m.name, m.entity_id, count(*) AS cnt
-  FROM members m JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(m.owner_id,m.claim_id,m.claim_version)
-  WHERE m.owner_id=$1 AND `+visible+` AND ($2 OR c.acquisition!='inferred')
-  AND EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=m.owner_id AND g.record_id=m.claim_id AND g.principal_id=$3)
-  AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=m.owner_id AND ex.thing_id=$4::uuid AND ex.memory_id=m.claim_id)
-  AND ($4::uuid IS NULL OR coalesce(c.scope->>'project_id','')='' OR c.scope->>'project_id'=coalesce((SELECT CASE WHEN w.kind='project' THEN w.id::text ELSE w.project_id::text END FROM work_items w WHERE w.owner_id=$1 AND w.id=$4),''))
-  GROUP BY m.owner_id, m.key, m.kind, m.name, m.entity_id
+  SELECT ec.owner_id, 'entity:'||ec.entity_id::text AS key, ev.entity_type AS kind, ev.name, ec.entity_id,
+         coalesce(er.short_id, 0) AS short_id, ev.disambiguation->>'work_item_id' AS work_item_id, ec.cnt
+  FROM entity_counts ec
+  JOIN owner_memory_records er ON (er.owner_id, er.id) = (ec.owner_id, ec.entity_id) AND er.state = 'active'
+  JOIN entity_versions ev ON (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
+  WHERE ev.entity_type IN ('project', 'topic', 'area', 'person') AND `+entityVisible+`
+  UNION ALL
+  SELECT b.owner_id, 'self:'||b.category, 'self',
+    CASE b.category WHEN 'identity' THEN U&'\8EAB\4EFD' WHEN 'taste' THEN U&'\53E3\5473' WHEN 'rule' THEN U&'\5BF9\52A9\624B\7684\8981\6C42' ELSE U&'\76EE\6807' END,
+    NULL::uuid, 0::bigint, NULL::text, count(*)
+  FROM base_claims b
+  WHERE b.category IN ('identity', 'taste', 'rule', 'goal')
+  GROUP BY b.owner_id, b.category
  )
  SELECT jsonb_build_object(
   'key', g.key,
   'kind', g.kind,
   'name', g.name,
   'count', g.cnt,
-  'shortId', coalesce(er.short_id, 0),
+  'shortId', g.short_id,
   'active', CASE WHEN g.kind = 'project' THEN EXISTS(
     SELECT 1 FROM work_items pw
     WHERE pw.owner_id = g.owner_id AND pw.kind = 'project' AND pw.status <> 'done'
-      AND (pw.id::text = coalesce(ev.disambiguation->>'work_item_id', '') OR lower(trim(pw.title)) = lower(trim(g.name)))
+      AND (pw.id::text = coalesce(g.work_item_id, '') OR lower(trim(pw.title)) = lower(trim(g.name)))
   ) ELSE false END
  )
  FROM grouped g
- LEFT JOIN owner_memory_records er ON g.entity_id IS NOT NULL AND (er.owner_id, er.id) = (g.owner_id, g.entity_id)
- LEFT JOIN entity_versions ev ON er.id IS NOT NULL AND (ev.owner_id, ev.entity_id, ev.version) = (er.owner_id, er.id, er.version)
  ORDER BY g.kind, g.name, g.key`, u.owner(), agent.IncludeInferred, agent.ID, thing)
 	if err != nil {
 		return nil, err
@@ -266,6 +345,86 @@ func (u useUnit) VisibleGroups(ctx context.Context, agent workspace.Agent, thing
 		return nil, err
 	}
 	return groups, nil
+}
+
+// CountVisibleMemories counts how many distinct claim IDs would pass UseMemoriesTx
+// without hydrating source excerpts, statuses, or entity mentions.
+func (u useUnit) CountVisibleMemories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	pol, polConfigured, err := memoryread.ReadMemoryPolicyTx(ctx, u.tx, u.scope.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	// When per-group or per-connector sensitivity rules are active for a restricted
+	// agent, delegate to the full filter so rule semantics stay in one place.
+	if polConfigured {
+		tier := pol.ResolveModelTrustTier(agent.ID, agent.Channel, agent.Channel == "local")
+		if !pol.CanReadSensitive(tier) && pol.HasSensitivityRules() {
+			ms, err := u.store.UseMemoriesTx(ctx, u.tx, u.scope, agent, thing, ids)
+			return len(ms), err
+		}
+	}
+	if _, err := u.tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+		return 0, err
+	}
+	type row struct {
+		ID, Acquisition, Confirmation string
+		Version                       int
+	}
+	rows, err := u.tx.Query(ctx, `WITH applicable AS (
+  SELECT claim_id, version FROM applicable_claim_versions($1, now(), now()) WHERE claim_id = ANY($2::uuid[])
+ )
+ SELECT r.id::text, c.version, c.acquisition, c.confirmation
+ FROM owner_memory_records r
+ JOIN applicable av ON av.claim_id = r.id
+ JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, av.version)
+ JOIN claims cl ON (cl.owner_id, cl.id) = (r.owner_id, r.id)
+ WHERE r.owner_id = $1 AND r.state = 'active' AND cl.retired = ''
+   AND c.version = r.version
+   AND `+accessstore.TeamClaimVisibleSQL("c", "$4", "$3"), string(u.scope.OwnerID), ids, thing, agent.ID)
+	if err != nil {
+		return 0, err
+	}
+	var candidates []row
+	candidateIDs := make([]string, 0, len(ids))
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.ID, &r.Version, &r.Acquisition, &r.Confirmation); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		candidates = append(candidates, r)
+		candidateIDs = append(candidateIDs, r.ID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+	if len(candidates) == 0 {
+		return 0, nil
+	}
+	vault, err := memoryread.VaultIDsTx(ctx, u.tx, u.store.DB, u.scope.OwnerID, agent.ID, candidateIDs)
+	if err != nil {
+		return 0, err
+	}
+	count := 0
+	for _, r := range candidates {
+		if vault[memory.ID(r.ID)] {
+			modelcall.CountFilteredRef(ctx, memory.Ref{ID: memory.ID(r.ID), Kind: memory.ClaimKind, Version: r.Version})
+			continue
+		}
+		if !agent.IncludeInferred && r.Acquisition == "inferred" {
+			continue
+		}
+		if polConfigured && !pol.TrustAllowedForChat(r.Acquisition, r.Confirmation) {
+			continue
+		}
+		count++
+	}
+	return count, nil
 }
 
 func (u useUnit) Studio(ctx context.Context) (bool, error) {
@@ -285,15 +444,27 @@ func (u useUnit) ProjectGroups(ctx context.Context, project string) ([]string, e
 }
 
 func (u useUnit) Requirements(ctx context.Context) (workspace.AssistantRequirementList, error) {
+	if u.cache != nil && u.cache.hasRequirements {
+		items := append([]workspace.AssistantRequirement(nil), u.cache.requirements.Items...)
+		return workspace.AssistantRequirementList{Items: items}, nil
+	}
 	return u.store.AssistantRequirementsTx(ctx, u.tx, u.scope)
 }
 
 func (u useUnit) Deadlines(ctx context.Context) (workspace.DeadlineList, error) {
+	if u.cache != nil && u.cache.hasDeadlines {
+		items := append([]workspace.LibraryDeadline(nil), u.cache.deadlines.Items...)
+		return workspace.DeadlineList{Items: items}, nil
+	}
 	return u.store.LibraryDeadlinesTx(ctx, u.tx, u.scope, workspace.DeadlineQuery{})
 }
 
 func (u useUnit) Memories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) ([]workspace.Memory, error) {
-	return u.store.UseMemoriesTx(ctx, u.tx, u.scope, agent, thing, ids)
+	var preloaded map[string]workspace.Memory
+	if u.cache != nil {
+		preloaded = u.cache.Preloaded
+	}
+	return u.store.agentMemoriesTx(ctx, u.tx, u.scope, agent, thing, ids, false, preloaded)
 }
 
 // Repeated is evidence from distinct conversations or sources, not the number

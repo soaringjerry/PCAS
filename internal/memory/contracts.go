@@ -79,13 +79,14 @@ type WorkingContext struct {
 
 // TeamRecall contains trusted prompt hints, never accepted from the public API.
 type TeamRecall struct {
-	RankFusion bool
-	TraceLinks bool
-	Text       string
-	Plan       QueryPlan
-	ThingID    *string
-	ProjectID  *string // nil means no project restriction; empty means unassigned
-	Candidates int
+	RankFusion   bool
+	TraceLinks   bool
+	SkipEvidence bool
+	Text         string
+	Plan         QueryPlan
+	ThingID      *string
+	ProjectID    *string // nil means no project restriction; empty means unassigned
+	Candidates   int
 }
 
 type RecallRequest struct {

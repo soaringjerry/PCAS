@@ -28,6 +28,7 @@ type interactiveRecallKey struct{}
 // WithInteractiveRecall opts the live secretary into a short query-vector
 // deadline. Team scope alone also covers queued work and offline evaluations.
 func WithInteractiveRecall(ctx context.Context) context.Context {
+	ctx = retrieval.WithInteractiveEmbedTimeout(ctx, QueryEmbeddingTimeout)
 	return context.WithValue(ctx, interactiveRecallKey{}, true)
 }
 
@@ -199,42 +200,12 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			return err
 		}
 	}
-	const vectorTerm = `+coalesce(vs.similarity,0)`
 	const vectorMatch = `vs.similarity>0.50`
 	trace := scope.Team && in.Team != nil && (in.Team.TraceLinks || memory.GatewayFrom(ctx) != nil)
 	vectorHit := "false"
 	if trace && dimensions > 0 {
 		vectorHit = `coalesce(` + vectorMatch + `,false) AND r.privacy_drawer IN ('public','work') AND ` + memoryread.OutsideVaultSQL("r.owner_id", "r.id")
 	}
-	querySQL := `WITH ` + vectorCandidates(dimensions, half) + `ranking_clock AS (SELECT coalesce($18::timestamptz,now()) AS at), applicable AS MATERIALIZED (SELECT claim_id,version FROM applicable_claim_versions($1,coalesce($9,now()),coalesce($10,now())) WHERE $6!='history'), linked AS (SELECT m.member_id FROM episode_members m JOIN owner_memory_records e ON(e.owner_id,e.id,e.version)=(m.owner_id,m.episode_id,m.episode_version) JOIN episodes ep ON(ep.owner_id,ep.id,ep.version)=(e.owner_id,e.id,e.version) WHERE m.owner_id=$1 AND e.state='active' AND (m.episode_id=ANY($8::uuid[]) OR ($6='history' AND $4!='' AND position(lower($4) in lower(ep.title))>0)) AND ($2 OR ($17 AND e.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=e.owner_id AND g.record_id=e.id AND g.principal_id=$3))), hits AS (
- SELECT t.id::text AS id,t.id AS uid,t.version,r.kind,r.privacy_drawer,coalesce(r.short_id,0) AS short_id,` + vectorHit + ` AS vector_hit,
-		 (CASE WHEN $4='' THEN 0 WHEN position(lower($4) in lb.body)>0 THEN 5 ELSE 0 END
-		 +CASE WHEN $5='' THEN 0 ELSE coalesce(ts_rank_cd(rs.search_vector,to_tsquery('simple',$5)),0) END
-         +(SELECT count(*) FROM unnest(words.patterns) pattern WHERE lb.body LIKE pattern)::float
- ` + vectorTerm + `
-		 +CASE WHEN t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[]))) THEN 10 ELSE 0 END
-		 +CASE WHEN $6='continue' THEN coalesce(CASE WHEN a.pinned THEN 1 ELSE exp(-0.693147*greatest(0,extract(epoch from(now()-a.last_effective_use_at)))/(a.half_life_seconds*a.stability)) END,0)*0.2 ELSE 0 END) AS score,
-         coalesce(src.connector,'') AS connector,coalesce(src.external_id,'') AS external_id,
-         rv.expressed_at,rv.recorded_at,t.id=ANY($8::uuid[]) AS explicit
-		 FROM owner_memory_text t JOIN owner_memory_records r ON (r.owner_id,r.id)=(t.owner_id,t.id)
-		 LEFT JOIN vector_scores vs ON (vs.id,vs.version)=(t.id,t.version)
- LEFT JOIN applicable av ON av.claim_id=t.id
-		 CROSS JOIN LATERAL (SELECT lower(t.body) AS body OFFSET 0) lb
-		 CROSS JOIN (SELECT coalesce((SELECT array_agg('%'||replace(replace(replace(lower(token),'\','\\'),'%','\%'),'_','\_')||'%') FROM unnest($16::text[]) token WHERE length(token)>1),'{}'::text[]) AS patterns) words
-		 JOIN record_versions rv ON (rv.owner_id,rv.record_id,rv.version)=(t.owner_id,t.id,t.version)
-		 LEFT JOIN record_search rs ON (rs.owner_id,rs.record_id,rs.record_version)=(t.owner_id,t.id,t.version)
-
-		 LEFT JOIN LATERAL (SELECT x.pinned,x.last_effective_use_at,x.half_life_seconds,x.stability FROM activity x WHERE x.owner_id=t.owner_id AND x.record_id=t.id OFFSET 0) a ON true
- LEFT JOIN LATERAL (SELECT x.connector,x.external_id FROM sources x WHERE x.owner_id=t.owner_id AND x.id=t.id OFFSET 0) src ON true
-		 WHERE t.owner_id=$1 AND r.state='active' AND rv.state='active' AND ($2 OR ($17 AND r.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=t.owner_id AND g.record_id=t.id AND g.principal_id=$3))
-		 AND (NOT $17 OR r.kind!='source' OR t.version=r.version)
-		 AND ($6='history' OR (r.kind='claim' AND t.version=av.version) OR (r.kind!='claim' AND t.version=(SELECT max(v.version) FROM record_versions v WHERE v.owner_id=t.owner_id AND v.record_id=t.id AND v.recorded_at<=coalesce($10,now()))))
-		 AND ($9::timestamptz IS NULL OR (rv.valid_from IS NULL OR rv.valid_from<=$9) AND (rv.valid_to IS NULL OR rv.valid_to>$9))
-		 AND ($10::timestamptz IS NULL OR rv.recorded_at<=$10)
-		 AND ($4='' OR lb.body LIKE ANY(words.patterns) OR position(lower($4) in lb.body)>0 OR ($5!='' AND (coalesce(rs.search_vector,to_tsvector('simple',$7)) @@ to_tsquery('simple',$5)))
-		 OR t.id IN (SELECT member_id FROM linked) OR t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))
- OR ` + vectorMatch + `)
- )`
 	detailSQL := ` SELECT p.id,p.version,p.kind,coalesce(hit.body,t.body) AS body,p.score,coalesce(sc.role,'') AS role,coalesce(sc.branch,'') AS branch,coalesce(sc.gaps,'[]') AS gaps,
          coalesce(hit.excerpt,sv.body,'') AS excerpt,coalesce(sv.title,'') AS title,p.connector,p.external_id,p.expressed_at,p.recorded_at,p.explicit,
          coalesce(btrim(sv.body)!='' AND (sv.media_type LIKE 'text/%' OR sv.representation IN ('ocr','transcript','extracted','vision')),false) AS readable,p.total_count,p.vector_hit,p.privacy_drawer,p.short_id
@@ -257,7 +228,6 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
         ) hit ON true
  LEFT JOIN source_versions sv ON (sv.owner_id,sv.source_id,sv.version)=($1,p.uid,p.version)
  LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=($1,p.uid,p.version)`
-	querySQL = strings.Replace(querySQL, "WHERE t.owner_id=$1 AND r.state=", "WHERE t.owner_id=$1 AND (r.kind<>'claim' OR "+memoryread.CurrentMemorySQL("r.owner_id", "r.id")+") AND r.state=", 1)
 	// Only explicit effective-use events activate the prior. Legacy activity
 	// timestamps populated from expression time carry no retrieval weight.
 	pol, polConfigured, err := memoryread.ReadMemoryPolicyTx(ctx, tx, scope.OwnerID)
@@ -266,39 +236,20 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	}
 	effectiveHalfLifeSQL := `a.half_life_seconds*a.stability`
 	if polConfigured {
-		semSec := pol.Decay.SemanticHalfLifeDays * 86400
-		epiSec := pol.Decay.EpisodicHalfLifeDays * 86400
-		refSec := pol.Decay.ReferenceHalfLifeDays * 86400
-		capVal := pol.Decay.ReinforcementCap
-		effectiveHalfLifeSQL = fmt.Sprintf(
-			`(CASE WHEN a.half_life_seconds IS NOT NULL AND abs(a.half_life_seconds-2592000)>60 THEN a.half_life_seconds ELSE COALESCE((SELECT CASE coalesce(to_jsonb(cr)->>'memory_layer','semantic') WHEN 'episodic' THEN %.0f WHEN 'reference' THEN %.0f ELSE %.0f END FROM claim_revisions cr WHERE cr.owner_id=t.owner_id AND cr.claim_id=t.id AND cr.version=t.version), coalesce(a.half_life_seconds,2592000)) END)*least(coalesce(a.stability,1),%.2f)`,
-			epiSec, refSec, semSec, capVal,
+		effectiveHalfLifeSQL = fmtHalfLifeSQL(
+			pol.Decay.EpisodicHalfLifeDays*86400,
+			pol.Decay.ReferenceHalfLifeDays*86400,
+			pol.Decay.SemanticHalfLifeDays*86400,
+			pol.Decay.ReinforcementCap,
 		)
 	}
 	activityTerm := `CASE WHEN a.pinned THEN 1 WHEN EXISTS(SELECT 1 FROM use_events ue WHERE ue.owner_id=t.owner_id AND ue.record_id=t.id AND ue.kind IN ('user_mention','confirmation','adoption')) THEN coalesce(exp(-0.693147*greatest(0,extract(epoch from((SELECT at FROM ranking_clock)-a.last_effective_use_at)))/nullif(` + effectiveHalfLifeSQL + `,0)),0) ELSE 0 END`
 	if enabled, ok := ctx.Value(ActivityRankingKey{}).(bool); ok && !enabled {
 		activityTerm = "0::float"
 	}
-	querySQL = strings.Replace(querySQL, `+CASE WHEN $6='continue' THEN coalesce(CASE WHEN a.pinned THEN 1 ELSE exp(-0.693147*greatest(0,extract(epoch from(now()-a.last_effective_use_at)))/(a.half_life_seconds*a.stability)) END,0)*0.2 ELSE 0 END`, "+0.2*("+activityTerm+")", 1)
-	if scope.Team && in.Team != nil && in.Team.RankFusion {
-		// Keep independently ranked lexical and vector evidence on the scoped row set.
-		querySQL = strings.Replace(querySQL, vectorTerm, "", 1)
-		objectMatch := `t.id=ANY($8::uuid[]) OR t.id IN (SELECT claim_id FROM claim_revisions WHERE owner_id=$1 AND (subject_id=ANY($8::uuid[]) OR scope->>'project_id'=ANY($8::text[])))`
-		querySQL = strings.Replace(querySQL, `+CASE WHEN `+objectMatch+` THEN 10 ELSE 0 END`, "", 1)
-		querySQL = strings.Replace(querySQL, `t.id=ANY($8::uuid[]) AS explicit`, `(`+objectMatch+`) AS explicit`, 1)
-		querySQL = strings.Replace(querySQL, "+0.2*("+activityTerm+")", "", 1)
-
-		querySQL = strings.Replace(querySQL, ") AS score,", ") AS lexical_score, "+strings.TrimPrefix(vectorTerm, "+")+" AS vector_score, "+activityTerm+" AS activity_score,", 1)
-		querySQL = strings.Replace(querySQL, "hits AS (", "scored AS (", 1)
-		querySQL += `, hits AS (SELECT *, CASE WHEN lexical_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY lexical_score DESC,uid,version)) ELSE 0 END + CASE WHEN vector_score>0 THEN 1.0/(60+row_number() OVER (ORDER BY vector_score DESC,uid,version)) ELSE 0 END + 0.002*activity_score AS score FROM scored)`
-	}
-	if len(structured) > 0 {
-		querySQL = strings.Replace(querySQL, "AND ($4='' OR lb.body", "AND (t.id=ANY($19::uuid[]) OR $4='' OR lb.body", 1)
-	}
 	// Team source excerpts have their own candidate/token allowance. They must
 	// not displace the existing claim and graph budgets. Public recall retains
 	// its original ordering and pagination across all record kinds.
-	const hitColumns = "id,version,kind,body,score,role,branch,gaps,excerpt,title,connector,external_id,expressed_at,recorded_at,readable,total_count,vector_hit,privacy_drawer,short_id"
 	hitOrder := "CASE WHEN $6='history' THEN recorded_at END,explicit DESC,score DESC,id::uuid,version"
 	args := []any{string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, query, fts, string(in.Mode), "", in.Context.Objects, in.Context.ValidAt, in.Context.KnownAt, kernel.NullString(string(vector)), model, dimensions, b.Candidates + 1, offset, tokens, scope.Team}
 	// A diagnostic clock fixes decay only. Production retains the transaction's
@@ -319,12 +270,19 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		at := "coalesce(expressed_at,CASE WHEN connector IN ('desk','capture','telegram','desk-incomplete') THEN recorded_at END)"
 		hitOrder = fmt.Sprintf("CASE WHEN kind='source' THEN coalesce(%s >= $%d AND %s < $%d,false) ELSE false END DESC,", at, slot, at, slot+1) + hitOrder
 	}
-	if scope.Team {
-		querySQL += ", ranked AS (SELECT *,row_number() OVER (PARTITION BY kind='source' ORDER BY " + hitOrder + ") AS rank,count(*) OVER(PARTITION BY kind='source') AS total_count FROM hits), picked AS (SELECT * FROM ranked WHERE rank>$15 AND rank<=$15+$14)"
-	} else {
-		querySQL += ", picked AS (SELECT *,count(*) OVER() AS total_count FROM hits ORDER BY " + hitOrder + " LIMIT $14 OFFSET $15)"
-	}
-	querySQL += " SELECT " + hitColumns + " FROM (" + detailSQL + ") shown ORDER BY " + hitOrder
+	querySQL := buildRecallSQL(recallQuerySpec{
+		query:         query,
+		dimensions:    dimensions,
+		half:          half,
+		vectorHit:     vectorHit,
+		activityTerm:  activityTerm,
+		rankFusion:    scope.Team && in.Team != nil && in.Team.RankFusion,
+		hasStructured: len(structured) > 0,
+		hasRefFilters: len(in.Context.Objects) > 0 || len(structured) > 0 || in.Mode == memory.History,
+		team:          scope.Team,
+		hitOrder:      hitOrder,
+		detailSQL:     detailSQL,
+	})
 
 	// Compiling this statement costs the database far more than running it.
 	if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
@@ -427,16 +385,13 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	if err != nil {
 		return err
 	}
+	visibleRelationRefs := make([]memory.Ref, 0, len(relations))
 	for _, relation := range relations {
 		if vault[relation.ID] {
 			modelcall.CountFilteredRef(ctx, relation.Ref)
 			continue
 		}
-		ev, err := EvidenceTx(ctx, tx, scope, relation.Ref)
-		if err != nil {
-			return err
-		}
-		out.Evidence = append(out.Evidence, ev...)
+		visibleRelationRefs = append(visibleRelationRefs, relation.Ref)
 	}
 	// On populated team accounts, direct vector/lexical recall often fills
 	// b.Candidates completely. Reserve a small additive allowance for graph-hop
@@ -446,8 +401,13 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 	if scope.Team && b.Hops > 0 && b.Candidates >= 8 {
 		graphCap = b.Candidates + min(6, b.Edges)
 	}
+	visibleRelated := memoryread.FilterVaultRefs(ctx, related, vault)
+	relatedBodies, err := batchRecallBodiesTx(ctx, tx, scope.OwnerID, visibleRelated)
+	if err != nil {
+		return err
+	}
 	full := false
-	for _, ref := range memoryread.FilterVaultRefs(ctx, related, vault) {
+	for _, ref := range visibleRelated {
 		if !admitGraphHit(ctx, ref, parents[ref], relations) {
 			continue
 		}
@@ -461,14 +421,10 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 			trimHit(ctx, ref, "over_budget", "graph")
 			continue
 		}
-		var body string
-		err := tx.QueryRow(ctx, "SELECT body FROM owner_memory_text WHERE owner_id=$1 AND id=$2 AND version=$3", string(scope.OwnerID), string(ref.ID), ref.Version).Scan(&body)
-		if errors.Is(err, pgx.ErrNoRows) {
+		body, ok := relatedBodies[recallRefKey{ref.ID, ref.Version}]
+		if !ok {
 			trimHit(ctx, ref, "outdated", "graph")
 			continue
-		}
-		if err != nil {
-			return err
 		}
 		if len(out.Summary)+len(body) > b.Tokens*3 {
 			full = true
@@ -483,12 +439,19 @@ func (s *Intake) RecallTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, in
 		out.Summary += fmt.Sprintf("[%s@%d] %s\n", ref.ID, ref.Version, body)
 	}
 	out.Memories = append(out.Memories, teamSources...)
-	for _, ref := range out.Memories {
-		evidence, err := EvidenceTx(ctx, tx, scope, ref)
+	if !(scope.Team && in.Team != nil && in.Team.SkipEvidence) {
+		evidenceTargets := make([]memory.Ref, 0, len(visibleRelationRefs)+len(out.Memories))
+		evidenceTargets = append(evidenceTargets, visibleRelationRefs...)
+		evidenceTargets = append(evidenceTargets, out.Memories...)
+		evidenceByTarget, err := batchEvidenceTx(ctx, tx, scope, evidenceTargets)
 		if err != nil {
 			return err
 		}
-		out.Evidence = append(out.Evidence, evidence...)
+		for _, ref := range evidenceTargets {
+			if ev := evidenceByTarget[recallRefKey{ref.ID, ref.Version}]; len(ev) > 0 {
+				out.Evidence = append(out.Evidence, ev...)
+			}
+		}
 	}
 	pending, err := tx.Query(ctx, `SELECT DISTINCT j.record_id::text FROM memory_jobs j JOIN owner_memory_records pending ON (pending.owner_id,pending.id)=(j.owner_id,j.record_id) WHERE j.owner_id=$1 AND j.state!='done' AND ($2 OR ($4 AND pending.kind='source') OR EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=j.owner_id AND g.record_id=j.record_id AND g.principal_id=$3)) ORDER BY 1 LIMIT 100`, string(scope.OwnerID), scope.IsOwner, scope.PrincipalID, scope.Team)
 	if err != nil {

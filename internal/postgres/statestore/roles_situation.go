@@ -458,9 +458,9 @@ func (a EvidenceAccess) ReadContextAnchorTx(ctx context.Context, tx pgx.Tx, role
 		if roleKey != "secretary" && roleKey != "deputy" {
 			return nil
 		}
-		q := PersonaQuery{}
+		q := PersonaQuery{CheckOnly: true}
 		if a.Reader != nil {
-			q = PersonaQuery{DB: a.DB, AgentID: a.Agent.ID, Agent: &a.Agent, Thing: a.Thing}
+			q = PersonaQuery{DB: a.DB, AgentID: a.Agent.ID, Agent: &a.Agent, Thing: a.Thing, CheckOnly: true}
 		}
 		row, err := ReadPersonaTx(ctx, sp, ownerID, f, q)
 		if err != nil || !row.Ready || row.Stale || row.Mirror == nil {

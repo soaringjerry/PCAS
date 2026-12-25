@@ -93,15 +93,27 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	if err != nil {
 		return err
 	}
+	var unrestrictedReqIDs, scopedReqIDs []string
 	ids := []string{}
 	for _, r := range requirements.Items {
-		ids = append(ids, r.MemoryID)
+		if r.Unrestricted {
+			unrestrictedReqIDs = append(unrestrictedReqIDs, r.MemoryID)
+			ids = append(ids, r.MemoryID)
+		} else {
+			scopedReqIDs = append(scopedReqIDs, r.MemoryID)
+		}
 	}
 	for _, d := range deadlines.Items {
 		ids = append(ids, d.MemoryID)
 	}
 	for _, m := range ranked {
 		ids = append(ids, m.ID)
+	}
+	scopedCounter, hasScopedCounter := u.(interface {
+		CountVisibleMemories(ctx context.Context, agent workspace.Agent, thing *string, ids []string) (int, error)
+	})
+	if !hasScopedCounter {
+		ids = append(ids, scopedReqIDs...)
 	}
 	ms, err := u.Memories(ctx, agent, thing, ids)
 	if err != nil {
@@ -111,13 +123,15 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 	for _, m := range ms {
 		byID[m.ID] = m
 	}
-	repeatedIDs, err := u.Repeated(ctx, ids)
-	if err != nil {
-		return err
-	}
 	repeated := map[string]bool{}
-	for _, id := range repeatedIDs {
-		repeated[id] = true
+	if len(unrestrictedReqIDs) > 1 {
+		repeatedIDs, err := u.Repeated(ctx, unrestrictedReqIDs)
+		if err != nil {
+			return err
+		}
+		for _, id := range repeatedIDs {
+			repeated[id] = true
+		}
 	}
 	sort.SliceStable(requirements.Items, func(i, j int) bool {
 		a, b := byID[requirements.Items[i].MemoryID], byID[requirements.Items[j].MemoryID]
@@ -139,16 +153,23 @@ func FinishUse(ctx context.Context, u UseUnit, agent workspace.Agent, thing *str
 		seen[m.ID] = true
 	}
 	used, omitted, scoped := 0, 0, 0
+	if hasScopedCounter && len(scopedReqIDs) > 0 {
+		scoped, err = scopedCounter.CountVisibleMemories(ctx, agent, thing, scopedReqIDs)
+		if err != nil {
+			return err
+		}
+	}
 	for _, r := range requirements.Items {
-		m, ok := byID[r.MemoryID]
-		if !ok {
+		if !r.Unrestricted {
+			if !hasScopedCounter {
+				if _, ok := byID[r.MemoryID]; ok {
+					scoped++
+				}
+			}
 			continue
 		}
-		if !r.Unrestricted {
-			// Handing every scoped requirement to the model each turn (335 on
-			// the live library, 42,000 characters) buried the user's sentence
-			// and had old one-off requests carried out.
-			scoped++
+		m, ok := byID[r.MemoryID]
+		if !ok {
 			continue
 		}
 		if !stable(m, "常驻要求") {

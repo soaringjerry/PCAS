@@ -123,7 +123,8 @@ func TeamTools(db Store) *teamtools.Dependencies {
 
 // Secretary returns the service that answers the owner's sentences.
 func Secretary(db Store) secretary.Service {
-	return secretary.Service{Store: db.DeskStore(), Calls: Gateway(db), Stages: Stages(db), Reader: Reader(db), Recall: Recall(db).Recall, ReadAttachment: Attachments(db).Read, Tools: TeamTools(db)}
+	recaller := Recall(db)
+	return secretary.Service{Store: db.DeskStore(), Calls: Gateway(db), Stages: Stages(db), Reader: Reader(db), Recall: recaller.Recall, PrefetchEmbed: recaller.PrefetchEmbed, ReadAttachment: Attachments(db).Read, Tools: TeamTools(db)}
 }
 
 // DeputySteps are the steps of a deputy run that a domain service makes.

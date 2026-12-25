@@ -38,25 +38,39 @@ func ClaimStatusesTx(ctx context.Context, tx pgx.Tx, owner memory.ID, ids []stri
 	if len(ids) == 0 {
 		return out, nil
 	}
+	if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+		return nil, err
+	}
 	query := `WITH merged_counts AS MATERIALIZED (
  SELECT (to_jsonb(merged)->>'retired_by')::uuid AS kept,count(*) AS n
  FROM claims merged JOIN owner_memory_records mr ON(mr.owner_id,mr.id)=(merged.owner_id,merged.id)
  WHERE merged.owner_id=$1 AND to_jsonb(merged)->>'retired'='duplicate' AND (to_jsonb(merged)->>'retired_by')::uuid=ANY($2::uuid[]) AND mr.state='active'
- GROUP BY (to_jsonb(merged)->>'retired_by')::uuid)
+ GROUP BY (to_jsonb(merged)->>'retired_by')::uuid),
+ keeper_ids AS MATERIALIZED (
+ SELECT DISTINCT (to_jsonb(cl)->>'retired_by')::uuid AS keeper_id
+ FROM claims cl
+ WHERE cl.owner_id=$1 AND cl.id=ANY($2::uuid[]) AND (to_jsonb(cl)->>'retired_by')::uuid IS NOT NULL),
+ current_keepers AS MATERIALIZED (
+ SELECT keeper.id
+ FROM keeper_ids ki
+ JOIN claims keeper ON keeper.owner_id=$1 AND keeper.id=ki.keeper_id
+ JOIN owner_memory_records kr ON (kr.owner_id,kr.id)=(keeper.owner_id,keeper.id)
+ WHERE kr.state='active' AND coalesce(to_jsonb(keeper)->>'retired','')=''
+ AND EXISTS(SELECT 1 FROM applicable_claim_versions($1,now(),now()) kv WHERE kv.claim_id=keeper.id AND kv.version=kr.version))
  SELECT cl.id::text,coalesce(to_jsonb(cl)->>'retired',''),coalesce(to_jsonb(cl)->>'retired_by',''),
  coalesce(merged_counts.n,0),
  NOT ` + HumanMemorySQL("c") + `,
  (SELECT count(DISTINCT coalesce(nullif(sc.conversation_key,''),t.conversation_id::text,e.source_id::text))
  FROM evidence e LEFT JOIN source_contexts sc ON(sc.owner_id,sc.source_id,sc.source_version)=(e.owner_id,e.source_id,e.source_version)
  JOIN sources src ON(src.owner_id,src.id)=(e.owner_id,e.source_id)
- LEFT JOIN desk_turns t ON t.owner_id=src.owner_id AND t.request_id::text=lower(src.external_id) AND src.connector IN ('desk','capture','desk-incomplete')
+ LEFT JOIN desk_turns t ON t.owner_id=src.owner_id AND src.connector IN ('desk','capture','desk-incomplete')
+ AND t.request_id=CASE WHEN src.external_id ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN src.external_id::uuid END
  WHERE (e.owner_id,e.target_id,e.target_version)=(cl.owner_id,cl.id,c.version) AND e.stance='supports'),
- EXISTS(SELECT 1 FROM claims keeper JOIN owner_memory_records kr ON(kr.owner_id,kr.id)=(keeper.owner_id,keeper.id)
- WHERE keeper.owner_id=cl.owner_id AND keeper.id=(to_jsonb(cl)->>'retired_by')::uuid AND kr.state='active' AND coalesce(to_jsonb(keeper)->>'retired','')=''
- AND EXISTS(SELECT 1 FROM applicable_claim_versions(cl.owner_id,now(),now()) kv WHERE kv.claim_id=keeper.id AND kv.version=kr.version))
+ ck.id IS NOT NULL
  FROM claims cl JOIN owner_memory_records r ON(r.owner_id,r.id)=(cl.owner_id,cl.id)
  JOIN claim_revisions c ON(c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
  LEFT JOIN merged_counts ON merged_counts.kept=cl.id
+ LEFT JOIN current_keepers ck ON ck.id=(to_jsonb(cl)->>'retired_by')::uuid
  WHERE cl.owner_id=$1 AND cl.id=ANY($2::uuid[])`
 	// Use the 037 index on (owner_id,retired,compared) rather than scanning all
 	// current claims every time an old answer checks a few dependencies. Older

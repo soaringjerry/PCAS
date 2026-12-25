@@ -18,15 +18,21 @@ import (
 // email/connector channel is one entry, and a standalone document stands on
 // its own. Records the system writes about its own actions stay out.
 func SourceGroupsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) ([]workspace.Source, error) {
+	if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+		return nil, err
+	}
 	// An import is counted from its archive's listing, in one pass; only the
 	// material outside archives, which stays small, is read row by row.
-	rows, err := tx.Query(ctx, `WITH bad AS (SELECT DISTINCT record_id FROM memory_jobs WHERE owner_id=$1 AND state IN ('failed','blocked')),
+	rows, err := tx.Query(ctx, `WITH bad AS MATERIALIZED (SELECT DISTINCT record_id FROM memory_jobs WHERE owner_id=$1 AND state IN ('failed','blocked')),
+ pending AS (SELECT DISTINCT record_id FROM memory_jobs WHERE owner_id=$1 AND state IN ('queued','leased')),
  member AS (SELECT DISTINCT source_id FROM archive_entries WHERE owner_id=$1),
  root AS (SELECT DISTINCT archive_id FROM archive_entries WHERE owner_id=$1),
  imports AS (
   SELECT 'import:'||ae.archive_id::text AS key,'import' AS connector,count(*) AS items,max(r.updated_at) AS at,'' AS title,
-   bool_or(ae.source_id IN (SELECT record_id FROM bad)) AS blocked,false AS pending,ae.archive_id
-  FROM archive_entries ae JOIN owner_memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
+   bool_or(b.record_id IS NOT NULL) AS blocked,false AS pending,ae.archive_id
+  FROM archive_entries ae
+  JOIN owner_memory_records r ON (r.owner_id,r.id)=(ae.owner_id,ae.source_id)
+  LEFT JOIN bad b ON b.record_id=ae.source_id
   WHERE ae.owner_id=$1 AND r.state='active' AND r.version=ae.source_version GROUP BY ae.archive_id),
  rest AS (
   SELECT CASE
@@ -35,15 +41,21 @@ func SourceGroupsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) ([]works
     WHEN s.connector LIKE 'connection:%' THEN s.connector
     ELSE s.id::text END AS key,
    s.connector,s.id,r.updated_at,v.title
-  FROM sources s JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
+  FROM sources s
+  JOIN owner_memory_records r ON (r.owner_id,r.id)=(s.owner_id,s.id)
   JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version)
+  LEFT JOIN member m ON m.source_id=s.id
+  LEFT JOIN root rt ON rt.archive_id=s.id
   WHERE s.owner_id=$1 AND r.state='active' AND s.connector NOT IN ('actions','corrections','gmail-attachment')
-   AND s.id NOT IN (SELECT source_id FROM member) AND s.id NOT IN (SELECT archive_id FROM root)),
+   AND m.source_id IS NULL AND rt.archive_id IS NULL),
  others AS (
   SELECT k.key,min(k.connector) AS connector,count(*) AS items,max(k.updated_at) AS at,min(k.title) AS title,
-   bool_or(k.id IN (SELECT record_id FROM bad)) AS blocked,
-   bool_or(EXISTS(SELECT 1 FROM memory_jobs j WHERE j.owner_id=$1 AND j.record_id=k.id AND j.state IN ('queued','leased'))) AS pending,NULL::uuid AS archive_id
-  FROM rest k GROUP BY k.key)
+   bool_or(b.record_id IS NOT NULL) AS blocked,
+   bool_or(p.record_id IS NOT NULL) AS pending,NULL::uuid AS archive_id
+  FROM rest k
+  LEFT JOIN bad b ON b.record_id=k.id
+  LEFT JOIN pending p ON p.record_id=k.id
+  GROUP BY k.key)
 SELECT g.key,g.connector,g.items,g.at,g.title,g.blocked,g.pending,
  CASE
   WHEN g.archive_id IS NOT NULL THEN coalesce((SELECT v.title FROM owner_memory_records r JOIN source_versions v ON (v.owner_id,v.source_id,v.version)=(r.owner_id,r.id,r.version) WHERE r.owner_id=$1 AND r.id=g.archive_id),'')

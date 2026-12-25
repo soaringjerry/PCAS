@@ -35,6 +35,9 @@ type inputUnit struct {
 	versions map[string][]int
 
 	ranked        []workspace.Memory
+	hydrated      map[string]workspace.Memory
+	hydratedAgent string
+	useCache      *usestore.UseCache
 	question      string
 	readable      map[memory.Ref]bool
 	readableThing string
@@ -362,11 +365,43 @@ func (u *inputUnit) StartUse(ctx context.Context) (contextbuilder.UseContext, er
 }
 
 func (u *inputUnit) Memories(ctx context.Context, agent string, ids []string) ([]workspace.Memory, error) {
-	return u.store.ReadMemoriesTx(ctx, u.tx, memory.Scope{OwnerID: u.scope.OwnerID, PrincipalID: agent}, true, memoryread.MemoryReadOptions{IDs: ids, UseCurrent: true})
+	ms, err := u.store.ReadMemoriesTx(ctx, u.tx, memory.Scope{OwnerID: u.scope.OwnerID, PrincipalID: agent}, true, memoryread.MemoryReadOptions{IDs: ids, UseCurrent: true})
+	if err != nil {
+		return nil, err
+	}
+	if u.hydratedAgent != agent {
+		u.hydratedAgent = agent
+		u.hydrated = make(map[string]workspace.Memory, len(ms))
+	} else if u.hydrated == nil {
+		u.hydrated = make(map[string]workspace.Memory, len(ms))
+	}
+	for _, m := range ms {
+		u.hydrated[m.ID] = m
+	}
+	return ms, nil
+}
+
+func (u *inputUnit) PrefetchStaticUse(ctx context.Context, agent workspace.Agent, thing *string, installed bool) error {
+	if !installed {
+		return nil
+	}
+	cache, err := u.store.PrefetchStaticUseTx(ctx, u.tx, u.scope, agent, thing)
+	if err != nil {
+		return err
+	}
+	u.useCache = cache
+	return nil
 }
 
 func (u *inputUnit) FinishUse(ctx context.Context, agent workspace.Agent, thing *string, text string, ranked []workspace.Memory, use *contextbuilder.UseContext) error {
-	if err := u.store.FinishUseContextTx(ctx, u.tx, u.scope, agent, thing, text, ranked, use); err != nil {
+	cache := u.useCache
+	if u.hydratedAgent == agent.ID && len(u.hydrated) > 0 {
+		if cache == nil {
+			cache = &usestore.UseCache{}
+		}
+		cache.Preloaded = u.hydrated
+	}
+	if err := u.store.FinishUseContextCachedTx(ctx, u.tx, u.scope, agent, thing, text, ranked, use, cache); err != nil {
 		return err
 	}
 	// Only the fallback memory view calls Readable. Wait for its first

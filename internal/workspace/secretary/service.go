@@ -47,12 +47,13 @@ type Steps struct {
 
 // Service answers the owner's sentences.
 type Service struct {
-	Store  TurnStore
-	Calls  *modelcall.Gateway
-	Stages StageCalls
-	Reader Reader
-	Tools  *teamtools.Dependencies
-	Recall Recall
+	Store         TurnStore
+	Calls         *modelcall.Gateway
+	Stages        StageCalls
+	Reader        Reader
+	Tools         *teamtools.Dependencies
+	Recall        Recall
+	PrefetchEmbed EmbedPrefetch
 	// ReadAttachment parses an attachment of a request.
 	ReadAttachment attachment.Read
 }
@@ -64,8 +65,10 @@ func (s Service) DeskTurn(ctx context.Context, scope memory.Scope, request works
 	// must use one set of admissions owned by this invocation.
 	gateway := memory.NewContextGateway()
 	ctx = memory.WithContextGateway(ctx, gateway)
+	ctx = withEmbedPrefetch(ctx, s.PrefetchEmbed)
 	return s.Store.Turn(ctx, scope, request, Steps{ReadAttachment: s.ReadAttachment, Conduct: func(ctx context.Context, unit Unit) (Conducted, error) {
 		ctx = memory.WithContextGateway(ctx, gateway)
+		ctx = withEmbedPrefetch(ctx, s.PrefetchEmbed)
 		if unit.Request != nil {
 			unit.Request = memory.WithContextGateway(unit.Request, gateway)
 		}

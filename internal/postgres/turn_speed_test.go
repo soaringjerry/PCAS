@@ -59,7 +59,7 @@ func p2QueryKind(sql string) string {
 		kind = "artifact permissions"
 	case strings.HasPrefix(sql, "SELECT r.id::text,c.version,c.nature"):
 		kind = "memory list"
-	case strings.Contains(sql, "FILTER (WHERE coalesce((to_jsonb(cl)"):
+	case strings.Contains(sql, "FILTER (WHERE coalesce((to_jsonb(cl)") || strings.Contains(sql, "FILTER (WHERE cl.organized >="):
 		kind = "organize counts"
 	case strings.HasPrefix(sql, "SELECT count(*) FROM owner_memory_records r JOIN claim_revisions"):
 		kind = "memory total"

@@ -124,10 +124,8 @@ func (s *Workspace) SnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.Scop
 	if out.Memories, err = s.ReadMemoriesTx(ctx, tx, scope, false, memoryread.MemoryReadOptions{Limit: 200}); err != nil {
 		return out, err
 	}
-	where, args := memoryread.MemoryWhere(scope, false, memoryread.MemoryReadOptions{})
 	out.Organize.Version = organize.RuleVersion
-	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE coalesce((to_jsonb(cl)->>'organized')::int,0) >= `+kernel.OrganizeRequiredSQL("coalesce(to_jsonb(c)->>'category','')", "$5")+`),count(*)`+memoryread.MemoryJoins+` JOIN claims cl ON(cl.owner_id,cl.id)=(r.owner_id,r.id)`+where,
-		append(args, organize.RuleVersion)...).Scan(&out.Organize.Done, &out.Organize.Total); err != nil {
+	if err := countOrganizeTx(ctx, tx, scope, organize.RuleVersion, &out.Organize.Done, &out.Organize.Total); err != nil {
 		return out, err
 	}
 	// Both counts use exactly the same visible current rows. Every revision has

@@ -22,15 +22,33 @@ type statusNoRepairKey struct{}
 func (s *State) HandoverTx(ctx context.Context, tx pgx.Tx, scope memory.Scope) (workspace.Handover, error) {
 	out := workspace.Handover{}
 	var built *time.Time
-	err := tx.QueryRow(ctx, `SELECT h.body,h.built_at,h.stale OR h.rule<$2 OR h.input_hash IS DISTINCT FROM library_handover_hash(h.owner_id)
- FROM handovers h WHERE h.owner_id=$1`, string(scope.OwnerID), HandoverVersion).Scan(&out.Body, &built, &out.Stale)
+	var stale bool
+	var rule int
+	var inputHash string
+	err := tx.QueryRow(ctx, `SELECT h.body,h.built_at,h.stale,h.rule,h.input_hash
+ FROM handovers h WHERE h.owner_id=$1`, string(scope.OwnerID)).Scan(&out.Body, &built, &stale, &rule, &inputHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return out, nil
+	}
+	if err != nil {
+		return out, err
 	}
 	if built != nil {
 		out.BuiltAt = built.UTC().Format(time.RFC3339Nano)
 	}
-	return out, err
+	if stale || rule < HandoverVersion {
+		out.Stale = true
+		return out, nil
+	}
+	if _, err := tx.Exec(ctx, "SET LOCAL jit = off"); err != nil {
+		return out, err
+	}
+	var currentHash string
+	if err := tx.QueryRow(ctx, exactLibraryHandoverHashSQL, string(scope.OwnerID)).Scan(&currentHash); err != nil {
+		return out, err
+	}
+	out.Stale = inputHash != currentHash
+	return out, nil
 }
 
 // The members view is costly; these reads work it out once instead of once per card or item.

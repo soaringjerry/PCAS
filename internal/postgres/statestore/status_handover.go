@@ -73,21 +73,36 @@ type handoverScheduleUnit struct {
 // library_handover_hash($1) using set-based CTEs instead of per-row
 // claim_source_is_current() probes (3.3x fewer buffer hits under load).
 const fastLibraryHandoverHashSQL = `
-WITH current_sources AS MATERIALIZED (
+WITH current_sources AS (
   SELECT s.id AS source_id, s.version AS source_version
   FROM owner_memory_records s
   WHERE s.owner_id = $1 AND s.kind = 'source' AND s.state = 'active'
-),
-claims_with_source_keys AS MATERIALIZED (
+),` + libraryHandoverHashBodySQL
+
+// exactLibraryHandoverHashSQL preserves max(active source version <= now())
+// semantics even when a source's latest revision was withdrawn.
+const exactLibraryHandoverHashSQL = `
+WITH current_sources AS (
+  SELECT s.id AS source_id,
+    CASE WHEN rv.state='active' AND rv.recorded_at<=now() THEN s.version
+         ELSE (SELECT max(v.version) FROM record_versions v WHERE v.owner_id=s.owner_id AND v.record_id=s.id AND v.state='active' AND v.recorded_at<=now())
+    END AS source_version
+  FROM owner_memory_records s
+  LEFT JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (s.owner_id, s.id, s.version)
+  WHERE s.owner_id = $1 AND s.kind = 'source' AND s.state = 'active'
+),` + libraryHandoverHashBodySQL
+
+const libraryHandoverHashBodySQL = `
+claims_with_source_keys AS (
   SELECT DISTINCT claim_id FROM claim_source_keys WHERE owner_id = $1
 ),
-current_ai_claims AS MATERIALIZED (
+current_ai_claims AS (
   SELECT DISTINCT e.target_id, e.target_version
   FROM evidence e
   JOIN current_sources cs ON (cs.source_id, cs.source_version) = (e.source_id, e.source_version)
   WHERE e.owner_id = $1 AND e.stance = 'supports'
 ),
-base_claims AS MATERIALIZED (
+base_claims AS (
   SELECT r.id AS claim_id, r.version AS claim_version, rv.actor, rv.state AS rv_state, rv.expressed_at,
          c.category, c.value, c.scope, c.acquisition, c.durable, c.memory_layer
   FROM owner_memory_records r
@@ -96,7 +111,7 @@ base_claims AS MATERIALIZED (
   JOIN claim_revisions c ON (c.owner_id, c.claim_id, c.version) = (r.owner_id, r.id, r.version)
   WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND cl.retired = ''
 ),
-support_counts AS MATERIALIZED (
+support_counts AS (
   SELECT e.target_id, e.target_version,
          count(DISTINCT coalesce(nullif(sc.conversation_key, ''), e.source_id::text)) AS cnt
   FROM evidence e

@@ -70,7 +70,7 @@ func (s *Store) Execute(ctx context.Context, scope memory.Scope, in workspace.Co
 
 // DeskTurn conducts one turn of the owner with the secretary.
 func (s *Store) DeskTurn(ctx context.Context, scope memory.Scope, request workspace.DeskTurnRequest) (workspace.DeskTurnResponse, error) {
-	return secretary.Service{Store: s.DeskStore(), Calls: s.Gateway(), Stages: s.stageCalls(), Reader: s.memoryReader(), Recall: s.Recall, ReadAttachment: s.attachmentReader().Read}.DeskTurn(ctx, scope, request)
+	return secretary.Service{Store: s.DeskStore(), Calls: s.Gateway(), Stages: s.stageCalls(), Reader: s.memoryReader(), Recall: s.Recall, PrefetchEmbed: s.recaller().PrefetchEmbed, ReadAttachment: s.attachmentReader().Read}.DeskTurn(ctx, scope, request)
 }
 
 // RunAgents runs the deputy's queued work until ctx ends.

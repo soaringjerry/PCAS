@@ -4,10 +4,69 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/modelcall"
 )
+
+type interactiveEmbedTimeoutKey struct{}
+type queryEmbedPrefetchKey struct{}
+
+// WithInteractiveEmbedTimeout propagates the interactive soft-timeout budget
+// to PrefetchEmbed without coupling internal/retrieval to storage packages.
+func WithInteractiveEmbedTimeout(ctx context.Context, d time.Duration) context.Context {
+	if d <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, interactiveEmbedTimeoutKey{}, d)
+}
+
+type queryEmbedFuture struct {
+	owner  memory.ID
+	query  string
+	done   chan struct{}
+	values []float32
+	model  string
+	gap    string
+	err    error
+}
+
+// PrefetchEmbed starts query embedding in the background so static database
+// context preparation can run concurrently with the embedding network RTT.
+func (r Recaller) PrefetchEmbed(ctx context.Context, scope memory.Scope, query string) (context.Context, func()) {
+	query = strings.TrimSpace(query)
+	if query == "" || r.Providers == nil || r.Calls == nil || !scope.Valid() {
+		return ctx, func() {}
+	}
+	child, cancel := context.WithCancel(ctx)
+	f := &queryEmbedFuture{owner: scope.OwnerID, query: query, done: make(chan struct{})}
+	go func() {
+		defer close(f.done)
+		embedCtx := child
+		var timeoutCancel context.CancelFunc
+		if scope.Team {
+			if d, _ := child.Value(interactiveEmbedTimeoutKey{}).(time.Duration); d > 0 {
+				if deadline, ok := child.Deadline(); !ok || time.Until(deadline) > d {
+					embedCtx, timeoutCancel = context.WithTimeout(child, d)
+					embedCtx = modelcall.WithSoftTimeoutFallback(embedCtx, "lexical_recall_fallback")
+				}
+			}
+		}
+		if timeoutCancel != nil {
+			defer timeoutCancel()
+		}
+		f.values, f.model, f.gap, f.err = r.embedDirect(embedCtx, scope, query)
+		if f.err == nil && len(f.values) == 0 && embedCtx.Err() != nil && child.Err() == nil {
+			f.err = embedCtx.Err()
+		}
+	}()
+	return context.WithValue(ctx, queryEmbedPrefetchKey{}, f), func() {
+		cancel()
+		<-f.done
+	}
+}
 
 // QueryEmbed returns the vector of a query. gap is not empty when there is no
 // vector: it is the sentence that the recall reports in its coverage, and the
@@ -38,6 +97,18 @@ func (r Recaller) Recall(ctx context.Context, scope memory.Scope, in memory.Reca
 // the query text and the vector are not saved. A call whose record could not
 // be written ends the recall.
 func (r Recaller) Embed(ctx context.Context, scope memory.Scope, query string) ([]float32, string, string, error) {
+	if f, ok := ctx.Value(queryEmbedPrefetchKey{}).(*queryEmbedFuture); ok && f.owner == scope.OwnerID && f.query == query {
+		select {
+		case <-f.done:
+			return f.values, f.model, f.gap, f.err
+		case <-ctx.Done():
+			return nil, "", "", ctx.Err()
+		}
+	}
+	return r.embedDirect(ctx, scope, query)
+}
+
+func (r Recaller) embedDirect(ctx context.Context, scope memory.Scope, query string) ([]float32, string, string, error) {
 	provider, ok, err := selectedEmbedding(ctx, r.Store, scope.OwnerID, r.Providers)
 	if err != nil {
 		return nil, "", "", err

@@ -66,6 +66,16 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 			history[strings.ToLower(requestID)] = true
 		}
 	}
+	deskReqIDs := make([]string, 0)
+	for _, excerpt := range excerpts {
+		if excerpt.Kind == memory.SourceKind && excerpt.Connector == "desk" && !history[strings.ToLower(excerpt.ExternalID)] {
+			deskReqIDs = append(deskReqIDs, excerpt.ExternalID)
+		}
+	}
+	undoneDesk, err := DeskTurnsFullyUndoneTx(ctx, tx, scope.OwnerID, deskReqIDs)
+	if err != nil {
+		return nil, err
+	}
 	seen := map[memory.ID]bool{}
 	seenText := map[string]bool{}
 	characters := 0
@@ -89,15 +99,9 @@ func TeamSourceExcerptsTx(ctx context.Context, tx pgx.Tx, scope memory.Scope, pr
 			trimHit(ctx, excerpt.Ref, "duplicate", "history")
 			continue
 		}
-		if excerpt.Connector == "desk" {
-			undone, err := DeskTurnFullyUndoneTx(ctx, tx, scope.OwnerID, excerpt.ExternalID)
-			if err != nil {
-				return nil, err
-			}
-			if undone {
-				trimHit(ctx, excerpt.Ref, "outdated", "undone")
-				continue
-			}
+		if excerpt.Connector == "desk" && undoneDesk[strings.ToLower(excerpt.ExternalID)] {
+			trimHit(ctx, excerpt.Ref, "outdated", "undone")
+			continue
 		}
 		normText := strings.Join(strings.Fields(strings.ToLower(strings.TrimSpace(excerpt.Text))), " ")
 		if normText != "" && seenText[normText] {

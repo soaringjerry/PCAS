@@ -284,6 +284,9 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	g := memory.GatewayFrom(ctx)
 	loc := c.Settings.Location()
 	c.Plan = memory.PlanQuery(req.Text, business, loc)
+	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
+	recallCtx, finishPrefetch := startEmbedPrefetch(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, recallQuery)
+	defer finishPrefetch()
 	var projectID *string
 	if req.ThingID != nil {
 		item, err := u.Item(ctx, *req.ThingID)
@@ -342,14 +345,20 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	if err != nil {
 		return "", nil, err
 	}
+	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
+	if err != nil {
+		return "", nil, err
+	}
+	if err := prefetchStaticUse(ctx, u, c.Agent, req.ThingID, c.Use.Installed); err != nil {
+		return "", nil, err
+	}
 	budget := memory.Budget{Candidates: 15, Tokens: 4000, Edges: 15, Hops: 1}
 	teamCandidates := 20
 	if c.Use.Ready {
 		budget.Candidates, budget.Tokens = 24, 6000
 		teamCandidates = 24
 	}
-	recallQuery := buildRecallQueryAt(req.Text, c.History, business)
-	recalled, err := recall(ctx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: teamCandidates, RankFusion: c.Use.Ready, TraceLinks: true}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
+	recalled, err := recall(recallCtx, memory.Scope{OwnerID: u.Owner(), PrincipalID: c.Agent.ID, Team: true}, memory.RecallRequest{Team: &memory.TeamRecall{Text: req.Text, Plan: c.Plan, ThingID: req.ThingID, ProjectID: projectID, Candidates: teamCandidates, RankFusion: c.Use.Ready, TraceLinks: true, SkipEvidence: true}, Query: recallQuery, Mode: "remember", Context: memory.WorkingContext{Objects: []memory.ID{}}, Budget: budget})
 	if err != nil {
 		return "", nil, err
 	}
@@ -392,10 +401,6 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 		}
 	}
 	skipReview := req.SmokeID != "" || strings.TrimSpace(req.Text) == ""
-	historyRequests, err := u.HistoryRequests(ctx, c.ConversationID)
-	if err != nil {
-		return "", nil, err
-	}
 	contextbuilder.OrderExcerpts(recalled.Excerpts, c.Plan)
 	segments := sourceSegments
 	characters := sourceCharacters

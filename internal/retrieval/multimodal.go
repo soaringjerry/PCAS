@@ -166,17 +166,10 @@ func (s ShadowService) ProcessOne(ctx context.Context) error {
 			if job.Name != "" {
 				return err
 			}
-			// Pre-submission throttling never sent a batch; return to queued so it runs after cooldown.
-			var rateLimited *modelcall.RateLimitError
-			if errors.As(err, &rateLimited) || errors.Is(err, ai.ErrInteractiveBusy) {
-				result.State = "queued"
-				result.Vectors = nil
-				code = ""
-			} else {
-				result.State = "failed"
-				result.Vectors = nil
-				code = modelcall.ErrRateLimited.Error()
-			}
+			// No batch was created before throttling or upstream HTTP 429; return to queued so it runs after cooldown.
+			result.State = "queued"
+			result.Vectors = nil
+			code = ""
 		} else if job.Name != "" && result.State == "" {
 			return err
 		} else {

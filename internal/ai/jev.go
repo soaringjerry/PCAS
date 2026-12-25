@@ -20,7 +20,7 @@ func (r *Registry) validateJEV() error {
 func (r *Registry) JEVProvider() (Provider, bool) {
 	if r != nil && r.Config.JEVShadowProvider != "" {
 		for _, p := range r.Config.Providers {
-			if p.ID == r.Config.JEVShadowProvider && p.ID != "auto" && p.ID != r.Config.Extraction && p.Local && p.Protocol == "openai" && !p.Embedding && !p.Transcription && p.CostMode == "free" && p.InputPerMillion == 0 && p.OutputPerMillion == 0 {
+			if p.ID == r.Config.JEVShadowProvider && p.ID != "auto" && p.ID != r.Config.Extraction && p.Local && (p.BaseURL == "" || p.IsLocalOrLAN()) && p.Protocol == "openai" && !p.Embedding && !p.Transcription && p.CostMode == "free" && p.InputPerMillion == 0 && p.OutputPerMillion == 0 {
 				return p, true
 			}
 		}

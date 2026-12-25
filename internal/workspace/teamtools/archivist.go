@@ -537,7 +537,11 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 				if centerID.Valid() {
 					if notes, nErr := reader.SearchSelfMemories(ctx, s.cfg.Scope, selfmemory.Query{EntityID: centerID, Limit: 4}); nErr == nil && len(notes) > 0 {
 						leaf := make([]map[string]any, 0, len(notes))
+						diaryRefs := make([]memory.Ref, 0, len(notes))
 						for i, n := range notes {
+							if n.ID.Valid() && n.Version > 0 {
+								diaryRefs = append(diaryRefs, memory.Ref{ID: n.ID, Version: n.Version, Kind: memory.ClaimKind})
+							}
 							row := map[string]any{
 								"alias": fmt.Sprintf("SELF%d", i+1),
 								"kind":  string(n.Kind),
@@ -548,6 +552,9 @@ func (s *Session) execArchivistInvestigateGraph(ctx context.Context, rawArgs jso
 								row["lesson"] = clipRunes(hideUUIDs(n.Lesson), 140)
 							}
 							leaf = append(leaf, row)
+						}
+						if len(diaryRefs) > 0 {
+							trace.DiaryRefs = append(trace.DiaryRefs, diaryRefs...)
 						}
 						resp["selfNotes"] = leaf
 					}

@@ -12,24 +12,30 @@ import (
 // appended to the conversation. Dispatch ordinals are assigned by the tool
 // loop, including calls running concurrently in a single round.
 func (g *Gateway) guardProbe(r Request, provider ai.Provider, execute ai.ToolExecutor) ai.ToolExecutor {
-	ledger := r.ContextGateway
-	if ledger == nil || execute == nil {
-		return execute
+	if execute == nil {
+		return nil
 	}
+	ledger := r.ContextGateway
 	return func(ctx context.Context, call ai.ToolCall) (string, ai.ToolTrace) {
-		ctx = memory.WithContextGateway(ctx, ledger)
+		if ledger != nil {
+			ctx = memory.WithContextGateway(ctx, ledger)
+		}
 		output, tr := execute(ctx, call)
 		e := memory.ProbeFrom(ctx)
 		if tr.Role != "" {
 			e.Role = tr.Role
 		}
 		if tr.Error != "" || output == "" {
-			ledger.CloseProbe(e, nil)
+			if ledger != nil {
+				ledger.CloseProbe(e, nil)
+			}
 			return output, tr
 		}
 		refs := slices.Concat(tr.MemoryRefs, tr.DiaryRefs)
 		denied := func() (string, ai.ToolTrace) {
-			ledger.CloseProbe(e, nil)
+			if ledger != nil {
+				ledger.CloseProbe(e, nil)
+			}
 			return `{"error":"access denied"}`, ai.ToolTrace{Tool: call.Name, Role: tr.Role, Error: "access_denied"}
 		}
 		// A model can be re-routed after admission. Re-check the actual
@@ -47,6 +53,9 @@ func (g *Gateway) guardProbe(r Request, provider ai.Provider, execute ai.ToolExe
 				}
 				return denied()
 			}
+		}
+		if ledger == nil {
+			return output, tr
 		}
 		e.Source, e.Note, e.Layer = "agent_probe", tr.Reason, "L4b"
 		for _, ref := range tr.MemoryRefs {

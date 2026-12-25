@@ -632,17 +632,18 @@ func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, r
 	}
 
 	// 1-hop terminal leaf lookup on shared graph entities discussed in this turn/project.
-	leafNotes, err := a.oneHopSelfEntityNotesTx(ctx, tx, owner, projectID, projectName, f)
+	leafNotes, leaves, err := a.oneHopSelfEntityNotesTx(ctx, tx, owner, projectID, projectName, f)
 	if err != nil {
 		return err
 	}
 	out.SelfMoodTail = selfmemory.FormatSelfTailWithNotes(card, leafNotes)
+	out.SelfLeaves = leaves
 	return nil
 }
 
-func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, owner, projectID, projectName string, f GraphSensitivityFilter) ([]string, error) {
+func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, owner, projectID, projectName string, f GraphSensitivityFilter) ([]string, []roles.SelfLeaf, error) {
 	if !memory.ID(projectID).Valid() && strings.TrimSpace(a.FocusQuery) == "" && len(a.RecalledClaims) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	entityIDs := []string{}
 	seenEntity := map[string]bool{}
@@ -719,9 +720,9 @@ func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, 
 		}
 	}
 	if len(entityIDs) == 0 && !memory.ID(projectID).Valid() {
-		return nil, nil
+		return nil, nil, nil
 	}
-	rows, err := tx.Query(ctx, `SELECT c.scope->>'self_kind', left(c.value #>> '{}', 220), left(coalesce(c.scope->>'lesson',''), 140),
+	rows, err := tx.Query(ctx, `SELECT r.id::text, r.version, c.scope->>'self_kind', left(c.value #>> '{}', 220), left(coalesce(c.scope->>'lesson',''), 140),
 		coalesce((
 			SELECT string_agg(DISTINCT ev.name, ' / ' ORDER BY ev.name)
 			FROM claim_mentions m
@@ -729,7 +730,23 @@ func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, 
 			JOIN entity_versions ev ON (ev.owner_id,ev.entity_id,ev.version)=(er.owner_id,er.id,er.version)
 			WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version)
 			  AND (cardinality($2::uuid[])=0 OR m.entity_id=ANY($2::uuid[]))
-		), '')
+		), ''),
+		coalesce((
+			SELECT er.id::text
+			FROM claim_mentions m
+			JOIN owner_memory_records er ON (er.owner_id,er.id)=(m.owner_id,m.entity_id) AND er.state='active'
+			WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version)
+			  AND (cardinality($2::uuid[])=0 OR m.entity_id=ANY($2::uuid[]))
+			ORDER BY er.id LIMIT 1
+		), ''),
+		coalesce((
+			SELECT er.version
+			FROM claim_mentions m
+			JOIN owner_memory_records er ON (er.owner_id,er.id)=(m.owner_id,m.entity_id) AND er.state='active'
+			WHERE (m.owner_id,m.claim_id,m.claim_version)=(r.owner_id,r.id,r.version)
+			  AND (cardinality($2::uuid[])=0 OR m.entity_id=ANY($2::uuid[]))
+			ORDER BY er.id LIMIT 1
+		), 0)
 	FROM self_memory_records r
 	JOIN claim_revisions c ON (c.owner_id,c.claim_id,c.version)=(r.owner_id,r.id,r.version)
 	JOIN claims cl ON (cl.owner_id,cl.id)=(r.owner_id,r.id)
@@ -744,13 +761,15 @@ func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, 
 	  )
 	ORDER BY r.created_at DESC, r.id DESC LIMIT 3`, owner, entityIDs, projectID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var notes []string
+	var leaves []roles.SelfLeaf
 	for rows.Next() {
-		var kind, body, lesson, names string
-		if err := rows.Scan(&kind, &body, &lesson, &names); err != nil {
+		var id, kind, body, lesson, names, parentID string
+		var version, parentVer int
+		if err := rows.Scan(&id, &version, &kind, &body, &lesson, &names, &parentID, &parentVer); err != nil {
 			continue
 		}
 		line := strings.TrimSpace(body)
@@ -763,8 +782,15 @@ func (a EvidenceAccess) oneHopSelfEntityNotesTx(ctx context.Context, tx pgx.Tx, 
 			line = "[" + kind + "] " + line
 		}
 		notes = append(notes, line)
+		if memory.ID(id).Valid() && version > 0 {
+			leaf := roles.SelfLeaf{Ref: memory.Ref{ID: memory.ID(id), Version: version, Kind: memory.ClaimKind}}
+			if memory.ID(parentID).Valid() && parentVer > 0 {
+				leaf.ParentRef = memory.Ref{ID: memory.ID(parentID), Version: parentVer, Kind: memory.EntityKind}
+			}
+			leaves = append(leaves, leaf)
+		}
 	}
-	return notes, rows.Err()
+	return notes, leaves, rows.Err()
 }
 
 // ReadContextAnchorRaw fetches owner situational pins, latest geofence place, and

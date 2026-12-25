@@ -157,8 +157,9 @@ func (t teamToolsStore) ReadTurnForAgent(ctx context.Context, scope memory.Scope
 				return memory.ErrForbidden
 			}
 		}
-		vis := accessstore.TeamSourceVisibleSQL("$1", "r.id", "$3", "$4")
-		return tx.QueryRow(ctx, `SELECT dt.question, dt.answer, dt.created_at
+		vis := t.sourceVisibleSQL(agent.ID, "$3", "$4")
+		var deps []memory.Ref
+		if err := tx.QueryRow(ctx, `SELECT dt.question, dt.answer, dt.created_at, dt.dependencies
  FROM desk_turns dt
  WHERE dt.owner_id=$1 AND dt.request_id=$2::uuid
    AND (dt.question<>'' OR dt.answer<>'')
@@ -166,7 +167,19 @@ func (t teamToolsStore) ReadTurnForAgent(ctx context.Context, scope memory.Scope
      OR EXISTS(SELECT 1 FROM owner_memory_records r JOIN sources s ON (s.owner_id,s.id)=(r.owner_id,r.id)
        WHERE r.owner_id=$1 AND r.state='active' AND lower(s.external_id)=dt.request_id::text
          AND s.connector IN ('desk','capture','desk-incomplete') AND `+vis+`))`,
-			string(scope.OwnerID), requestID, agent.ID, thing).Scan(&q, &a, &at)
+			string(scope.OwnerID), requestID, agent.ID, thing).Scan(&q, &a, &at, &deps); err != nil {
+			return err
+		}
+		if len(deps) > 0 {
+			vault, err := memoryread.VaultRefsTx(ctx, tx, t.store.DB, scope.OwnerID, agent.ID, deps)
+			if err != nil {
+				return err
+			}
+			if len(memoryread.FilterVaultRefs(ctx, deps, vault)) != len(deps) {
+				return memory.ErrForbidden
+			}
+		}
+		return nil
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", "", time.Time{}, memory.ErrNotFound

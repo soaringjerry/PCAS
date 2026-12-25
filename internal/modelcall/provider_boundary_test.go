@@ -36,21 +36,38 @@ func concreteProviderType(t types.Type) (string, bool) {
 	if t == nil {
 		return "", false
 	}
-	ptr, ok := t.(*types.Pointer)
-	if !ok {
+	t = types.Unalias(t)
+	if ptr, ok := t.(*types.Pointer); ok {
+		elem := types.Unalias(ptr.Elem())
+		if named, ok := elem.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil {
+			pkg := named.Obj().Pkg().Path()
+			name := named.Obj().Name()
+			if pkg == aiPkg && (name == "Registry" || name == "Codex") {
+				return "internal/ai:(*" + name + ")", true
+			}
+			if pkg == siwcPkg && name == "Manager" {
+				return "internal/ai/siwc:(*Manager)", true
+			}
+		}
+		if st, ok := elem.Underlying().(*types.Struct); ok {
+			for i := 0; i < st.NumFields(); i++ {
+				if f := st.Field(i); f.Embedded() {
+					if key, ok := concreteProviderType(f.Type()); ok {
+						return key, true
+					}
+				}
+			}
+		}
 		return "", false
 	}
-	named, ok := ptr.Elem().(*types.Named)
-	if !ok || named.Obj() == nil || named.Obj().Pkg() == nil {
-		return "", false
-	}
-	pkg := named.Obj().Pkg().Path()
-	name := named.Obj().Name()
-	if pkg == aiPkg && (name == "Registry" || name == "Codex") {
-		return "internal/ai:(*" + name + ")", true
-	}
-	if pkg == siwcPkg && name == "Manager" {
-		return "internal/ai/siwc:(*Manager)", true
+	if st, ok := t.Underlying().(*types.Struct); ok {
+		for i := 0; i < st.NumFields(); i++ {
+			if f := st.Field(i); f.Embedded() {
+				if key, ok := concreteProviderType(f.Type()); ok {
+					return key, true
+				}
+			}
+		}
 	}
 	return "", false
 }
@@ -154,7 +171,9 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		"internal/ai:(*Registry).SaveSearchConfig":          true,
 		"internal/ai:(*Registry).SaveTranscriptionConfig":   true,
 		"internal/ai:(*Registry).SearchStatus":              true,
+		"internal/ai:(*Registry).SecretaryID":               true,
 		"internal/ai:(*Registry).SelectProvider":            true,
+		"internal/ai:(*Registry).SetProviderEnabled":        true,
 		"internal/ai:(*Registry).TranscriptionID":           true,
 		"internal/ai:(*Registry).TranscriptionStatus":       true,
 		"internal/ai:(*Registry).UpsertSearchProvider":      true,
@@ -193,14 +212,17 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		"internal/ai/siwc:(*Manager).Verify": {"cmd/pcas/chatgpt.go": true},
 	}
 
-	// Packages permitted to issue raw outbound net/http requests (non-AI channels).
-	httpOutboundAllowedPkg := func(importPath string) bool {
+	// Packages/files permitted to issue raw outbound net/http or net/tls dial requests.
+	httpOutboundAllowed := func(importPath, relFile string) bool {
+		if relFile == "internal/mcp/stdio.go" {
+			return true
+		}
 		for _, prefix := range []string{
 			"/internal/ai",
 			"/internal/connectors",
 			"/internal/telegram",
 			"/internal/notify",
-			"/internal/mcp",
+			"/internal/testsupport",
 			"/cmd/pcas-eval",
 			"/cmd/pcas-ops",
 		} {
@@ -211,30 +233,53 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		return false
 	}
 
-	outboundHTTPSymbols := map[string]bool{
-		"net/http:Get":                   true,
-		"net/http:Post":                  true,
-		"net/http:PostForm":              true,
-		"net/http:Head":                  true,
-		"net/http:NewRequest":            true,
-		"net/http:NewRequestWithContext": true,
-		"net/http:(*Client).Do":          true,
-		"net/http:(*Client).Get":         true,
-		"net/http:(*Client).Post":        true,
-		"net/http:(*Client).PostForm":    true,
-		"net/http:(*Client).Head":        true,
+	outboundNetworkSymbols := map[string]bool{
+		"net/http:Get":                      true,
+		"net/http:Post":                     true,
+		"net/http:PostForm":                 true,
+		"net/http:Head":                     true,
+		"net/http:NewRequest":               true,
+		"net/http:NewRequestWithContext":    true,
+		"net/http:(*Client).Do":             true,
+		"net/http:(*Client).Get":            true,
+		"net/http:(*Client).Post":           true,
+		"net/http:(*Client).PostForm":       true,
+		"net/http:(*Client).Head":           true,
+		"net/http:(*Transport).RoundTrip":   true,
+		"net/http:(RoundTripper).RoundTrip": true,
+		"net:Dial":                          true,
+		"net:DialTimeout":                   true,
+		"net:(*Dialer).Dial":                true,
+		"net:(*Dialer).DialContext":         true,
+		"crypto/tls:Dial":                   true,
+		"crypto/tls:DialWithDialer":         true,
+		"crypto/tls:(*Dialer).DialContext":  true,
 	}
 
-	gatewayProviderMethods := map[string]bool{
-		"PollEmbeddingBatch":      true,
-		"SubmitEmbeddingBatch":    true,
-		"EmbedMultimodal":         true,
-		"GenerateProvider":        true,
-		"EmbedProviderUsage":      true,
-		"TranscribeProviderUsage": true,
-		"Vision":                  true,
-		"CallDecision":            true,
-		"WebSearchProvider":       true,
+	// Gateway-internal coordination/routing interface methods permitted inside
+	// internal/modelcall without consuming a network-call entrypoint slot.
+	gatewayInternalAllowed := map[string]bool{
+		"Available":             true,
+		"AcquireBackgroundGate": true,
+		"BeginInteractiveCall":  true,
+		"CheckGeneration":       true,
+		"DecisionProvider":      true,
+		"EndJob":                true,
+		"ExtractionID":          true,
+		"Get":                   true,
+		"HasExternalWebSearch":  true,
+		"IsProviderCoolingDown": true,
+		"JEVCanaryPercent":      true,
+		"JEVProvider":           true,
+		"PrepareBackgroundCall": true,
+		"RecordCallSuccess":     true,
+		"RecordRateLimit":       true,
+		"SearchTargets":         true,
+	}
+
+	// Exact files allowed to type-assert a concrete provider pointer.
+	concreteTypeAssertAllowed := map[string]bool{
+		"internal/modelcall/gateway.go": true,
 	}
 
 	root, err := filepath.Abs("../..")
@@ -268,6 +313,56 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 			packages = append(packages, p)
 		}
 	}
+	// Share one cached importer across provider inspection and package type-checking
+	// so go/types package/type identities match for types.Implements checks.
+	sharedFset := token.NewFileSet()
+	baseImporter := importer.ForCompiler(sharedFset, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) })
+	pkgCache := map[string]*types.Package{}
+	var sharedImporter types.Importer
+	sharedImporter = importerFunc(func(path string) (*types.Package, error) {
+		if pkg, ok := pkgCache[path]; ok {
+			return pkg, nil
+		}
+		pkg, err := baseImporter.Import(path)
+		if err == nil {
+			pkgCache[path] = pkg
+		}
+		return pkg, err
+	})
+	type concreteProvider struct {
+		key string
+		typ types.Type
+		ms  *types.MethodSet
+	}
+	var providerTypes []concreteProvider
+	for _, spec := range []struct{ pkgPath, typeName, key string }{
+		{aiPkg, "Registry", "internal/ai:(*Registry)"},
+		{aiPkg, "Codex", "internal/ai:(*Codex)"},
+		{siwcPkg, "Manager", "internal/ai/siwc:(*Manager)"},
+	} {
+		imported, err := sharedImporter.Import(spec.pkgPath)
+		if err != nil {
+			t.Fatalf("import %s: %v", spec.pkgPath, err)
+		}
+		obj := imported.Scope().Lookup(spec.typeName)
+		if obj == nil {
+			t.Fatalf("missing type %s.%s", spec.pkgPath, spec.typeName)
+		}
+		ptr := types.NewPointer(obj.Type())
+		providerTypes = append(providerTypes, concreteProvider{key: spec.key, typ: ptr, ms: types.NewMethodSet(ptr)})
+	}
+	matchingProviderSymbols := func(iface *types.Interface, methodName string) []string {
+		var syms []string
+		for _, pt := range providerTypes {
+			if types.Implements(pt.typ, iface) {
+				if sel := pt.ms.Lookup(nil, methodName); sel != nil {
+					syms = append(syms, pt.key+"."+methodName)
+				}
+			}
+		}
+		return syms
+	}
+
 	journalWrite := regexp.MustCompile(`(?i)\b(?:INSERT\s+INTO|UPDATE|DELETE\s+FROM)\s+"?model_calls"?\b`)
 	for _, p := range packages {
 		if strings.HasSuffix(p.ImportPath, "/internal/ai") || strings.Contains(p.ImportPath, "/internal/ai/") {
@@ -299,19 +394,19 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 			}
 			files = append(files, f)
 		}
-		info := &types.Info{Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
-		config := types.Config{Importer: importer.ForCompiler(fs, "gc", func(path string) (io.ReadCloser, error) { return os.Open(exports[path]) })}
+		info := &types.Info{Defs: map[*ast.Ident]types.Object{}, Uses: map[*ast.Ident]types.Object{}, Types: map[ast.Expr]types.TypeAndValue{}}
+		config := types.Config{Importer: sharedImporter}
 		if _, err := config.Check(p.ImportPath, fs, files, info); err != nil {
 			t.Fatal(err)
 		}
 
 		isGatewayPkg := p.ImportPath == "github.com/soaringjerry/PCAS/internal/modelcall"
-		allowHTTP := httpOutboundAllowedPkg(p.ImportPath)
 
 		checkInterfaceLeak := func(relFile string, dstType types.Type, srcExpr ast.Expr) {
 			if isGatewayPkg || relFile == "internal/app/gateway.go" || dstType == nil || srcExpr == nil {
 				return
 			}
+			dstType = types.Unalias(dstType)
 			if named, ok := dstType.(*types.Named); ok && named.Obj() != nil && named.Obj().Pkg() != nil && named.Obj().Pkg().Path() == "github.com/soaringjerry/PCAS/internal/modelcall" {
 				return
 			}
@@ -339,111 +434,180 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		for _, file := range files {
 			relFile, _ := filepath.Rel(root, fs.Position(file.Pos()).Filename)
 			relFile = filepath.ToSlash(relFile)
+			allowNetwork := httpOutboundAllowed(p.ImportPath, relFile)
 			for _, decl := range file.Decls {
 				scope := "package"
+				var funcStack []*types.Signature
 				if fn, ok := decl.(*ast.FuncDecl); ok {
 					scope = fn.Name.Name
+					if obj, ok := info.Defs[fn.Name].(*types.Func); ok {
+						if sig, ok := obj.Type().(*types.Signature); ok {
+							funcStack = append(funcStack, sig)
+						}
+					}
 				}
-				ast.Inspect(decl, func(node ast.Node) bool {
-					switch n := node.(type) {
-					case *ast.AssignStmt:
-						if len(n.Lhs) == len(n.Rhs) {
-							for i := range n.Lhs {
-								if lhsTV, ok := info.Types[n.Lhs[i]]; ok {
-									checkInterfaceLeak(relFile, lhsTV.Type, n.Rhs[i])
+				var walk func(ast.Node)
+				walk = func(rootNode ast.Node) {
+					ast.Inspect(rootNode, func(node ast.Node) bool {
+						if node == nil {
+							return false
+						}
+						if lit, ok := node.(*ast.FuncLit); ok && node != rootNode {
+							if tv, ok := info.Types[lit.Type]; ok {
+								if sig, ok := tv.Type.(*types.Signature); ok {
+									funcStack = append(funcStack, sig)
+									walk(lit.Body)
+									funcStack = funcStack[:len(funcStack)-1]
+									return false
 								}
 							}
 						}
-					case *ast.ValueSpec:
-						var targetType types.Type
-						if n.Type != nil {
-							targetType = info.Types[n.Type].Type
-						}
-						for _, val := range n.Values {
-							checkInterfaceLeak(relFile, targetType, val)
-						}
-					case *ast.CompositeLit:
-						st, ok := info.Types[n].Type.Underlying().(*types.Struct)
-						if ok {
-							for idx, elt := range n.Elts {
-								if kv, isKV := elt.(*ast.KeyValueExpr); isKV {
-									if keyIdent, ok := kv.Key.(*ast.Ident); ok {
-										for fi := 0; fi < st.NumFields(); fi++ {
-											if st.Field(fi).Name() == keyIdent.Name {
-												checkInterfaceLeak(relFile, st.Field(fi).Type(), kv.Value)
-												break
+						switch n := node.(type) {
+						case *ast.ReturnStmt:
+							if len(funcStack) > 0 {
+								results := funcStack[len(funcStack)-1].Results()
+								for i, expr := range n.Results {
+									if i < results.Len() {
+										checkInterfaceLeak(relFile, results.At(i).Type(), expr)
+									}
+								}
+							}
+						case *ast.TypeAssertExpr:
+							if n.Type != nil {
+								dstTV, ok := info.Types[n.Type]
+								if ok && dstTV.Type != nil {
+									dst := types.Unalias(dstTV.Type)
+									if key, isConcrete := concreteProviderType(dst); isConcrete && !concreteTypeAssertAllowed[relFile] {
+										t.Errorf("unapproved concrete provider type assertion %s at %s:%d", key, relFile, fs.Position(n.Pos()).Line)
+									}
+									if iface, isIface := dst.Underlying().(*types.Interface); isIface && iface.NumMethods() > 0 && !isGatewayPkg {
+										for i := 0; i < iface.NumMethods(); i++ {
+											m := iface.Method(i)
+											for _, sym := range matchingProviderSymbols(iface, m.Name()) {
+												if !pureAIAllowed[sym] {
+													t.Errorf("type assertion exposes unapproved provider method %s at %s:%d", sym, relFile, fs.Position(n.Pos()).Line)
+												}
 											}
 										}
 									}
-								} else if idx < st.NumFields() {
-									checkInterfaceLeak(relFile, st.Field(idx).Type(), elt)
 								}
 							}
-						}
-					case *ast.CallExpr:
-						if funTV, ok := info.Types[n.Fun]; ok {
-							if sig, ok := funTV.Type.Underlying().(*types.Signature); ok {
-								params := sig.Params()
-								for i, arg := range n.Args {
-									var paramType types.Type
-									if sig.Variadic() && i >= params.Len()-1 {
-										if slice, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
-											paramType = slice.Elem()
+						case *ast.AssignStmt:
+							if len(n.Lhs) == len(n.Rhs) {
+								for i := range n.Lhs {
+									if lhsTV, ok := info.Types[n.Lhs[i]]; ok {
+										checkInterfaceLeak(relFile, lhsTV.Type, n.Rhs[i])
+									}
+								}
+							}
+						case *ast.ValueSpec:
+							var targetType types.Type
+							if n.Type != nil {
+								targetType = info.Types[n.Type].Type
+							}
+							for _, val := range n.Values {
+								checkInterfaceLeak(relFile, targetType, val)
+							}
+						case *ast.CompositeLit:
+							st, ok := info.Types[n].Type.Underlying().(*types.Struct)
+							if ok {
+								for idx, elt := range n.Elts {
+									if kv, isKV := elt.(*ast.KeyValueExpr); isKV {
+										if keyIdent, ok := kv.Key.(*ast.Ident); ok {
+											for fi := 0; fi < st.NumFields(); fi++ {
+												if st.Field(fi).Name() == keyIdent.Name {
+													checkInterfaceLeak(relFile, st.Field(fi).Type(), kv.Value)
+													break
+												}
+											}
 										}
-									} else if i < params.Len() {
-										paramType = params.At(i).Type()
-									}
-									checkInterfaceLeak(relFile, paramType, arg)
-								}
-							}
-						}
-						if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
-							if method, ok := info.Uses[sel.Sel].(*types.Func); ok && method.Pkg() != nil {
-								pkgPath := method.Pkg().Path()
-								if strings.HasPrefix(pkgPath, "github.com/jackc/pgx/") && (method.Name() == "Exec" || method.Name() == "Query" || method.Name() == "QueryRow") && len(n.Args) > 1 {
-									value := info.Types[n.Args[1]].Value
-									if value != nil && value.Kind() == constant.String && journalWrite.MatchString(constant.StringVal(value)) && !strings.HasPrefix(relFile, "internal/postgres/callstore/") {
-										t.Errorf("call journal mutation outside its storage owner: %s:%s", relFile, scope)
+									} else if idx < st.NumFields() {
+										checkInterfaceLeak(relFile, st.Field(idx).Type(), elt)
 									}
 								}
 							}
-						}
-					case *ast.Ident:
-						fn, ok := info.Uses[n].(*types.Func)
-						if !ok || fn.Pkg() == nil {
-							return true
-						}
-						pkgPath := fn.Pkg().Path()
-						// Guard raw outbound HTTP calls in business packages.
-						if !allowHTTP && pkgPath == "net/http" && outboundHTTPSymbols[canonicalSymbol(fn)] {
-							t.Errorf("unapproved outbound %s outside network/connector packages: %s:%s", canonicalSymbol(fn), relFile, scope)
-							return true
-						}
-						// Enforce exact declared provider entrypoints inside modelcall.
-						if isGatewayPkg && pkgPath == "github.com/soaringjerry/PCAS/internal/modelcall" && gatewayProviderMethods[fn.Name()] {
-							key := relFile + ":" + scope + ":" + fn.Name()
-							if allowedGatewayEntries[key] == 0 {
-								t.Errorf("unapproved gateway provider entry: %s", key)
-							} else {
-								allowedGatewayEntries[key]--
+						case *ast.CallExpr:
+							if funTV, ok := info.Types[n.Fun]; ok {
+								if funTV.IsType() && len(n.Args) == 1 {
+									checkInterfaceLeak(relFile, funTV.Type, n.Args[0])
+								} else if sig, ok := funTV.Type.Underlying().(*types.Signature); ok {
+									params := sig.Params()
+									for i, arg := range n.Args {
+										var paramType types.Type
+										if sig.Variadic() && i >= params.Len()-1 {
+											if slice, ok := params.At(params.Len() - 1).Type().(*types.Slice); ok {
+												paramType = slice.Elem()
+											}
+										} else if i < params.Len() {
+											paramType = params.At(i).Type()
+										}
+										checkInterfaceLeak(relFile, paramType, arg)
+									}
+								}
 							}
-							return true
+							if sel, ok := n.Fun.(*ast.SelectorExpr); ok {
+								if isGatewayPkg {
+									if recvTV, ok := info.Types[sel.X]; ok && recvTV.Type != nil {
+										if iface, isIface := types.Unalias(recvTV.Type).Underlying().(*types.Interface); isIface && iface.NumMethods() > 0 {
+											syms := matchingProviderSymbols(iface, sel.Sel.Name)
+											if len(syms) > 0 && !gatewayInternalAllowed[sel.Sel.Name] {
+												allPure := true
+												for _, sym := range syms {
+													if !pureAIAllowed[sym] {
+														allPure = false
+														break
+													}
+												}
+												if !allPure {
+													key := relFile + ":" + scope + ":" + sel.Sel.Name
+													if allowedGatewayEntries[key] == 0 {
+														t.Errorf("unapproved gateway provider entry: %s (%v)", key, syms)
+													} else {
+														allowedGatewayEntries[key]--
+													}
+												}
+											}
+										}
+									}
+								}
+								if method, ok := info.Uses[sel.Sel].(*types.Func); ok && method.Pkg() != nil {
+									pkgPath := method.Pkg().Path()
+									if strings.HasPrefix(pkgPath, "github.com/jackc/pgx/") && (method.Name() == "Exec" || method.Name() == "Query" || method.Name() == "QueryRow") && len(n.Args) > 1 {
+										value := info.Types[n.Args[1]].Value
+										if value != nil && value.Kind() == constant.String && journalWrite.MatchString(constant.StringVal(value)) && !strings.HasPrefix(relFile, "internal/postgres/callstore/") {
+											t.Errorf("call journal mutation outside its storage owner: %s:%s", relFile, scope)
+										}
+									}
+								}
+							}
+						case *ast.Ident:
+							fn, ok := info.Uses[n].(*types.Func)
+							if !ok || fn.Pkg() == nil {
+								return true
+							}
+							pkgPath := fn.Pkg().Path()
+							// Guard raw outbound HTTP / TCP / TLS dial calls in business packages.
+							if !allowNetwork && (pkgPath == "net/http" || pkgPath == "net" || pkgPath == "crypto/tls") && outboundNetworkSymbols[canonicalSymbol(fn)] {
+								t.Errorf("unapproved outbound %s outside network/connector packages: %s:%s", canonicalSymbol(fn), relFile, scope)
+								return true
+							}
+							// Default-deny every symbol defined in internal/ai or internal/ai/siwc.
+							if pkgPath != aiPkg && pkgPath != siwcPkg {
+								return true
+							}
+							sym := canonicalSymbol(fn)
+							if pureAIAllowed[sym] {
+								return true
+							}
+							if filesMap := scopedMetaAllowed[sym]; filesMap != nil && filesMap[relFile] {
+								return true
+							}
+							t.Errorf("unapproved internal/ai symbol (route via internal/modelcall or declare allowlist): %s:%s -> %s", relFile, scope, sym)
 						}
-						// Default-deny every symbol defined in internal/ai or internal/ai/siwc.
-						if pkgPath != aiPkg && pkgPath != siwcPkg {
-							return true
-						}
-						sym := canonicalSymbol(fn)
-						if pureAIAllowed[sym] {
-							return true
-						}
-						if filesMap := scopedMetaAllowed[sym]; filesMap != nil && filesMap[relFile] {
-							return true
-						}
-						t.Errorf("unapproved internal/ai symbol (route via internal/modelcall or declare allowlist): %s:%s -> %s", relFile, scope, sym)
-					}
-					return true
-				})
+						return true
+					})
+				}
+				walk(decl)
 			}
 		}
 	}
@@ -453,3 +617,7 @@ func TestProductionProviderCallsUseDeclaredMigrationBoundaries(t *testing.T) {
 		}
 	}
 }
+
+type importerFunc func(path string) (*types.Package, error)
+
+func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }

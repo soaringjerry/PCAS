@@ -11,6 +11,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/contextbuilder"
 	"github.com/soaringjerry/PCAS/internal/memory"
 	"github.com/soaringjerry/PCAS/internal/workspace"
+	"github.com/soaringjerry/PCAS/internal/workspace/roles"
 )
 
 func composeGateway(t *testing.T, g *memory.ContextGateway, u *reviewUnit, judge EvidenceJudge) (string, Context) {
@@ -235,5 +236,27 @@ func TestDeskTurnOwnsSeparateGatewayEvenWithSharedCaller(t *testing.T) {
 	}
 	if len(store.turns) != 2 || slices.Contains(store.turns, nil) || slices.Contains(store.turns, outer) || store.turns[0] == store.turns[1] {
 		t.Fatal(store.turns)
+	}
+}
+
+func TestAnchorSelfLeavesFlowThroughContextGatewayAsTerminalLeaves(t *testing.T) {
+	g := memory.NewContextGateway()
+	entityRef := memory.Ref{ID: memory.NewID(), Kind: memory.EntityKind, Version: 1}
+	leafRef := memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind, Version: 1}
+	otherRef := memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind, Version: 1}
+
+	if !routeAnchor(g, roles.ContextAnchor{SelfLeaves: []roles.SelfLeaf{{Ref: leafRef, ParentRef: entityRef}}}) {
+		t.Fatal("expected anchor with valid 1-hop self leaf to route cleanly")
+	}
+	if g.CanExpand(leafRef) {
+		t.Fatal("1-hop system_self leaf must not allow further graph expansion")
+	}
+	if g.Admit(memory.ContextEvent{Ref: otherRef, ParentRef: leafRef, Source: "graph_hop", Layer: "L4a"}) {
+		t.Fatal("2-hop expansion from a system_self leaf must be blocked")
+	}
+	events := g.Events()
+	if len(events) != 2 || events[0].Source != "self_leaf" || events[0].Drawer != "system_self" || events[0].ParentRef != entityRef ||
+		events[1].Action != "block" || events[1].Reason != "parent_denied" {
+		t.Fatalf("unexpected self-leaf ledger events: %+v", events)
 	}
 }

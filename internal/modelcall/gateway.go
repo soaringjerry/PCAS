@@ -319,8 +319,14 @@ func (g *Gateway) resolveProvider(ctx context.Context, request *Request) (ai.Pro
 	if !request.RequireLocal && request.Stage == "reader:jev" && request.Instructions.Name() == "jev-sieve" {
 		if registry, ok := g.providers.(decisionProviders); ok {
 			if p, active := registry.DecisionProvider(); active && !p.Disabled {
-				request.Routing = &RoutingDecision{RoleKey: request.Stage, ProviderID: p.ID, AutoRouted: true}
-				return p, nil
+				cooling := false
+				if checker, ok := g.providers.(interface{ IsProviderCoolingDown(string) bool }); ok {
+					cooling = checker.IsProviderCoolingDown(p.ID)
+				}
+				if !cooling {
+					request.Routing = &RoutingDecision{RoleKey: request.Stage, ProviderID: p.ID, AutoRouted: true}
+					return p, nil
+				}
 			}
 		}
 	}

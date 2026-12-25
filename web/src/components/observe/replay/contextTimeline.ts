@@ -162,12 +162,16 @@ export function applyContextTimeline(b: Bundle) {
   for (const e of b.contextEvents) {
     let n = e.drawer === 'vault' ? (blocks.includes(e) ? lock : undefined) : memories.get(e.memoryId)
     if (e.source === 'self_leaf' || e.drawer === 'system_self') {
-      const reads = b.nodes.filter(
-        (node) => node.lane === 'self' && node.attrs?.fromTool === 1 && node.attrs.round === e.round,
-      )
-      n =
-        reads.find((node) => e.toolIndex && node.attrs?.toolIndex === e.toolIndex) ??
-        (reads.length === 1 ? reads[0] : undefined)
+      if (!e.toolIndex) {
+        n = b.nodes.find((node) => node.lane === 'self' && node.stage === 'guard')
+      } else {
+        const reads = b.nodes.filter(
+          (node) => node.lane === 'self' && node.attrs?.fromTool === 1 && node.attrs.round === e.round,
+        )
+        n =
+          reads.find((node) => e.toolIndex && node.attrs?.toolIndex === e.toolIndex) ??
+          (reads.length === 1 ? reads[0] : undefined)
+      }
     }
     if (!n) continue
     const round = e.round ? b.nodes.find((x) => x.kind === 'round' && x.attrs?.round === e.round) : undefined
@@ -182,7 +186,8 @@ export function applyContextTimeline(b: Bundle) {
     const anchor = e.parentId && e.source === 'retrieval' && e.layer === 'L4b' ? opened.get(e.parentId) : undefined
     const time = anchor ?? reviews.get(decisions.get(n.id) ?? n.id)
     let key: ReplayStageKey = 'expand'
-    if (
+    if (n.lane === 'self' && !e.toolIndex) key = 'guard'
+    else if (
       n.lane === 'self' ||
       n.memorySource === 'tool' ||
       (e.round && e.round > 1) ||

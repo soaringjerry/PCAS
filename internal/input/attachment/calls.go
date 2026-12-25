@@ -80,8 +80,11 @@ func (a modelCalls) Transcribe(ctx context.Context, audio io.Reader, title strin
 	}
 	text, usage, call, err := a.reader.Calls.CallTranscription(ctx, request, audio, title, seconds)
 	if err == nil {
-		paid := &modelcall.PaidResult{Output: text, Reservation: call.Reservation, Provider: provider.ID, Model: provider.Model, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, InputEstimated: true, OutputEstimated: true, Cost: usage.Cost, CostEstimated: usage.CostEstimated}
+		paid := &modelcall.PaidResult{Output: text, Reservation: call.Reservation, Provider: provider.ID, Model: provider.Model, InputTokens: usage.InputTokens, OutputTokens: usage.OutputTokens, InputEstimated: usage.InputEstimated, OutputEstimated: usage.OutputEstimated, Cost: usage.Cost, CostEstimated: usage.CostEstimated}
 		return text, a.receipts.Save(ctx, "transcript", paid)
+	}
+	if deferred := deferAttachmentThrottle(a.job, err); deferred != nil {
+		return "", deferred
 	}
 	// A submitted call is recorded with its usage. Other errors come from
 	// the reservation or the accounting write and keep their own meaning.
@@ -90,6 +93,32 @@ func (a modelCalls) Transcribe(ctx context.Context, audio io.Reader, title strin
 		return "", memory.ErrUnavailable
 	}
 	return "", err
+}
+
+func deferAttachmentThrottle(job *worker.Job, err error) error {
+	if job == nil || err == nil {
+		return nil
+	}
+	if errors.Is(err, ai.ErrInteractiveBusy) {
+		return &worker.JobError{Code: ai.ErrInteractiveBusy.Error(), Until: time.Now().Add(10 * time.Second), NoAttempt: true}
+	}
+	var rateLimited *modelcall.RateLimitError
+	if errors.As(err, &rateLimited) {
+		until := rateLimited.Until
+		if until.IsZero() {
+			until = time.Now().Add(time.Minute)
+		}
+		return &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
+	}
+	var failure *modelcall.Failure
+	if errors.As(err, &failure) && failure.Code == modelcall.ErrRateLimited.Error() {
+		until := failure.RetryUntil
+		if until.IsZero() {
+			until = time.Now().Add(time.Minute)
+		}
+		return &worker.JobError{Code: modelcall.ErrRateLimited.Error(), Until: until, NoAttempt: true}
+	}
+	return nil
 }
 
 func (a modelCalls) SavedReading(ctx context.Context, component string) (string, bool, error) {
@@ -127,6 +156,9 @@ func (a modelCalls) ReadImage(ctx context.Context, component string, image ai.Im
 	var persistence *modelcall.PersistenceError
 	if errors.As(err, &persistence) {
 		return "", err
+	}
+	if deferred := deferAttachmentThrottle(a.job, err); deferred != nil {
+		return "", deferred
 	}
 	// The gateway recorded a submitted call and its usage. A reservation
 	// that failed submitted nothing.

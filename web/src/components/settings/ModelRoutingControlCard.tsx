@@ -75,8 +75,10 @@ export function ModelRoutingControlCard({
 
   const activeEmbeddingId = pool.active_slots?.embedding_provider || pool.routing.embedding_provider || ''
   const activeEmbedding = embeddingModels.find((m) => m.id === activeEmbeddingId)
-  const activeASRId = pool.routing.transcription_provider || pool.active_slots?.transcription_provider || ''
+  const activeASRVal = pool.routing.transcription_provider || ''
+  const activeASRModel = asrModels.find((m) => m.id === pool.active_slots?.transcription_provider)
   const activeDecisionVal = pool.routing.decision_provider || 'auto'
+  const activeDecisionModel = decisionModels.find((m) => m.id === pool.active_slots?.decision_provider)
   const activeVisionVal = pool.routing.vision_provider || 'auto'
   const activeVisionModel = chatCandidates.find((p) => p.id === pool.active_slots?.vision_provider)
 
@@ -119,7 +121,11 @@ export function ModelRoutingControlCard({
                   <span className="mhub-scene-label">
                     <span>{CHAT_ROLE_LABELS[role]}</span>
                     {curVal === 'auto' && preview?.provider_name && (
-                      <span className="mhub-scene-hint">{preview.provider_name}</span>
+                      <span className="mhub-scene-hint">
+                        {role === 'private' && !preview.local
+                          ? `无本地 · 回落 ${preview.provider_name}`
+                          : preview.provider_name}
+                      </span>
                     )}
                   </span>
                   <select
@@ -153,7 +159,7 @@ export function ModelRoutingControlCard({
             <label className="mhub-scene-slot">
               <span className="mhub-scene-label">
                 <span className="row" style={{ gap: 4 }}>
-                  <Eye size={12} aria-hidden /> 看图 / 视觉
+                  <Eye size={12} aria-hidden /> 图片 / 扫描件识图
                 </span>
                 {activeVisionVal === 'auto' && activeVisionModel && (
                   <span className="mhub-scene-hint">{activeVisionModel.name}</span>
@@ -161,13 +167,13 @@ export function ModelRoutingControlCard({
               </span>
               <select
                 className="input mhub-scene-select"
-                aria-label="看图视觉模型选择"
+                aria-label="图片与扫描件识图模型选择"
                 value={activeVisionVal}
                 onChange={(e) =>
                   onSaveRouting({ ...pool.routing, vision_provider: e.target.value === 'auto' ? '' : e.target.value })
                 }
               >
-                <option value="auto">跟随主力对话模型（自动）</option>
+                <option value="auto">自动（跟随后台整理）</option>
                 {visionCandidates.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.model}
@@ -182,14 +188,17 @@ export function ModelRoutingControlCard({
                 <span className="row" style={{ gap: 4 }}>
                   <Mic size={12} aria-hidden /> 语音识别
                 </span>
+                {!activeASRVal && activeASRModel && (
+                  <span className="mhub-scene-hint">{activeASRModel.name}</span>
+                )}
               </span>
               <select
                 className="input mhub-scene-select"
                 aria-label="语音识别模型选择"
-                value={pool.routing.transcription_provider || (activeASRId ? activeASRId : '')}
+                value={activeASRVal}
                 onChange={(e) => onSaveRouting({ ...pool.routing, transcription_provider: e.target.value })}
               >
-                <option value="">{asrModels.length > 0 ? '自动选用已启用语音模型' : '未配置（去模型库添加语音模型）'}</option>
+                <option value="">{asrModels.length > 0 ? '自动（选用已启用语音模型）' : '未配置（去模型库添加语音模型）'}</option>
                 {asrModels.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name} · {p.model}
@@ -204,6 +213,9 @@ export function ModelRoutingControlCard({
                 <span className="row" style={{ gap: 4 }}>
                   <Sparkles size={12} aria-hidden /> 证据快筛
                 </span>
+                {activeDecisionVal === 'auto' && activeDecisionModel && (
+                  <span className="mhub-scene-hint">{activeDecisionModel.name}</span>
+                )}
               </span>
               <select
                 className="input mhub-scene-select"
@@ -213,7 +225,7 @@ export function ModelRoutingControlCard({
                   onSaveRouting({ ...pool.routing, decision_provider: e.target.value === 'auto' ? '' : e.target.value })
                 }
               >
-                <option value="auto">自动（已配 OpenRouter 默认启用）</option>
+                <option value="auto">{decisionModels.length > 0 ? '自动（选用已启用快筛模型）' : '自动（未配置快筛模型）'}</option>
                 <option value="off">已停用</option>
                 {decisionModels.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -282,18 +294,6 @@ export function ModelRoutingControlCard({
                 <div>
                   <strong className="small">后台优先免费 / 订阅 / 本地通道</strong>
                   <div className="tiny muted">抽取、夜间私房日记、好奇心逛街优先走订阅、免费或本地模型，不消耗按量旗舰。</div>
-                </div>
-              </div>
-
-              <div className="hub-switch-row">
-                <Switch
-                  label="订阅窗口用满后允许后台使用 ChatGPT 积分"
-                  checked={Boolean(pool.routing.allow_codex_credits)}
-                  onChange={(v) => onSaveRouting({ ...pool.routing, allow_codex_credits: v })}
-                />
-                <div>
-                  <strong className="small">额度用满后允许后台使用 ChatGPT 积分</strong>
-                  <div className="tiny muted">当 5 小时/7 天订阅窗口达到上限且账户仍有可用积分（未触发消费限额）时，允许后台任务继续消耗积分运行（也可在下方 ChatGPT 订阅卡片直接切换）。</div>
                 </div>
               </div>
 

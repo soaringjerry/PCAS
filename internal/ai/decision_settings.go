@@ -91,24 +91,34 @@ func (r *Registry) DecisionProvider() (Provider, bool) {
 	if err != nil {
 		return Provider{}, false
 	}
+	providers := r.providersFromSettings(settings)
+	pinned := ""
 	if settings.Routing != nil {
-		switch id := strings.TrimSpace(settings.Routing.DecisionProvider); id {
+		pinned = strings.TrimSpace(settings.Routing.DecisionProvider)
+		switch pinned {
 		case "off":
 			return Provider{}, false
 		case "", "auto", decisionID:
 		default:
-			for _, p := range r.providersFromSettings(settings) {
-				if p.ID == id && p.Protocol == DecisionProtocol && !p.Disabled && r.providerAvailable(p) {
+			for _, p := range providers {
+				if p.ID == pinned && p.Protocol == DecisionProtocol && !p.Disabled && r.providerAvailable(p) {
 					return p, true
 				}
 			}
 		}
 	}
 	p, status := decisionFromSettings(settings)
-	if !status.Available {
-		return Provider{}, false
+	if status.Available {
+		return p, true
 	}
-	return p, true
+	if pinned != decisionID {
+		for _, cand := range providers {
+			if cand.Protocol == DecisionProtocol && !cand.Disabled && r.providerAvailable(cand) {
+				return cand, true
+			}
+		}
+	}
+	return Provider{}, false
 }
 
 func (r *Registry) DecisionStatus() (DecisionStatus, error) {

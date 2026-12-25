@@ -374,7 +374,7 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
           json: { ok: true, provider_id: id, provider_name: 'OpenRouter Decisions', model: decisionModel, protocol: 'openrouter_decisions', latency_ms: 221, reply_preview: '展开原文 98.0%' },
         })
       }
-      if (id === 'transcription-api') {
+      if (id === 'transcription-api' || id.includes('asr')) {
         return route.fulfill({
           json: { ok: true, provider_id: id, provider_name: transcription.name, model: transcription.model, protocol: 'openai', latency_ms: 312, reply_preview: '静音测试音频已正常识别（空文本）' },
         })
@@ -439,25 +439,17 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   await page.getByRole('button', { name: '检查密钥与余额' }).click()
   await expect(page.getByText(/密钥有效（pcas-prod）.*累计已用 \$7\.25.*今日 \$0\.35.*剩余额度 \$42\.75/)).toBeVisible()
 
-  // 3. One-click enable Qwen-Audio-3.1-ASR Flash inheriting OpenRouter master key, and browse live 3-modality catalog.
-  await page.getByRole('button', { name: '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别' }).click()
-  await expect.poll(() => requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')).toMatchObject({
-    body: {
-      provider: 'openrouter',
-      base_url: 'https://openrouter.ai/api/v1',
-      model: 'qwen/qwen-audio-3.1-asr-flash',
-      audio_usd_per_minute: 0.0015,
-      enabled: true,
-    },
-  })
-  const asrReq = requests.find((r) => r.path === '/v1/models/transcription' && r.method === 'PUT')
-  expect((asrReq?.body as Record<string, unknown>)?.api_key ?? '').toBe('')
+  // 3. OpenRouter Tier-3 drawer has zero legacy direct-overwrite buttons; browsing catalog adds chat & embedding cleanly into Tier 2.
+  await expect(page.getByRole('button', { name: '一键启用 Qwen-Audio-3.1-ASR Flash 语音识别' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '一键启用 Qwen3 Embedding 8B 向量' })).toHaveCount(0)
 
   await page.getByRole('button', { name: '浏览并一键添加全部模型' }).click()
   await expect(page.getByText('Claude Sonnet 4.6')).toBeVisible()
-  await page.getByRole('button', { name: '加入模型池' }).first().click()
+  await page.getByRole('button', { name: '加入模型库' }).first().click()
   await expect.poll(() => requests.find((r) => r.path === '/v1/models/pool' && r.method === 'POST')).toMatchObject({
     body: {
+      account_id: 'openrouter',
+      modality: 'chat',
       base_url: 'https://openrouter.ai/api/v1',
       api_key: '',
       model: 'anthropic/claude-sonnet-4.6',
@@ -466,18 +458,40 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
     },
   })
 
+  await page.getByRole('button', { name: '语音识别 (ASR)' }).click()
+  await expect(page.getByText('Qwen Audio 3.1 ASR Flash')).toBeVisible()
+  await page.getByRole('button', { name: '加入模型库' }).click()
+  await expect.poll(() =>
+    requests.find((r) => r.path === '/v1/models/pool' && r.method === 'POST' && (r.body as Record<string, unknown>)?.modality === 'transcription'),
+  ).toMatchObject({
+    body: {
+      account_id: 'openrouter',
+      modality: 'transcription',
+      base_url: 'https://openrouter.ai/api/v1',
+      api_key: '',
+      model: 'qwen/qwen-audio-3.1-asr-flash',
+      audio_usd_per_minute: 0.0015,
+    },
+  })
+
   await page.getByRole('button', { name: '向量模型' }).click()
   await page.getByRole('button', { name: '仅看免费' }).click()
   await expect(page.getByText('Nemotron 3.5 Embed 8B Free')).toBeVisible()
-  await page.getByRole('button', { name: '设为向量模型' }).click()
-  await expect.poll(() => requests.find((r) => r.path === '/v1/models/openai/embedding' && r.method === 'POST')).toMatchObject({
+  await page.getByRole('button', { name: '加入模型库' }).click()
+  await expect.poll(() =>
+    requests.find((r) => r.path === '/v1/models/pool' && r.method === 'POST' && (r.body as Record<string, unknown>)?.modality === 'embedding'),
+  ).toMatchObject({
     body: {
+      account_id: 'openrouter',
+      modality: 'embedding',
       base_url: 'https://openrouter.ai/api/v1',
       api_key: '',
       model: 'nvidia/nemotron-3.5-embed-8b:free',
       input_usd_per_million: 0,
     },
   })
+  // Never bypass Tier-1 EmbeddingGuardSheet via the legacy embedding overwrite route.
+  expect(requests.filter((r) => r.path === '/v1/models/openai/embedding')).toHaveLength(0)
   await page.keyboard.press('Escape')
 
   await expect(page.locator('.agent-row.custom-provider-row').filter({ hasText: 'Claude Sonnet 4.6' })).toContainText('$3/$15 /1M')
@@ -501,15 +515,15 @@ test('OpenRouter hub configures master key, 1-click enables Qwen-Audio-3.1-ASR F
   expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/models/pool', body: { id: 'openrouter-decision', model: free, input_usd_per_million: 0 } })
 
   await page.getByRole('group', { name: '按模态筛选模型库' }).getByRole('button', { name: /^语音/ }).click()
-  const asrRow = page.locator('.custom-provider-row').filter({ hasText: 'Qwen-Audio-3.1-ASR Flash' })
-  await asrRow.getByRole('button', { name: /测试 OpenRouter/ }).click()
+  const asrRow = page.locator('.custom-provider-row').filter({ hasText: 'Qwen Audio 3.1 ASR Flash' })
+  await asrRow.getByRole('button', { name: /测试 OR/ }).click()
   await expect(asrRow.getByText(/连通正常 · 312ms · 静音测试音频已正常识别/)).toBeVisible()
-  await asrRow.getByRole('button', { name: /编辑 OpenRouter/ }).click()
+  await asrRow.getByRole('button', { name: /编辑 OR/ }).click()
   const asrEdit = page.getByRole('dialog')
   await asrEdit.getByLabel('语音识别语言').selectOption('zh')
   await asrEdit.getByRole('button', { name: '保存修改' }).click()
   await expect(asrEdit).toHaveCount(0)
-  expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/models/pool', body: { id: 'transcription-api', language: 'zh' } })
+  expect(requests.at(-1)).toMatchObject({ method: 'POST', path: '/v1/models/pool', body: { id: 'or-qwen-qwen-audio-3-1-asr-flash', language: 'zh' } })
 
   // 5. Mobile 390px layout stays within viewport width with zero errors.
   await page.setViewportSize({ width: 390, height: 844 })

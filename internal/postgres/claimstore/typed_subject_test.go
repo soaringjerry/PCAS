@@ -99,7 +99,7 @@ func TestSourceEntityFollowsActiveMergesToKeeper(t *testing.T) {
 	}
 	defer tx.Rollback(context.Background())
 	_, err = tx.Exec(ctx, `
-CREATE TEMP TABLE memory_records(owner_id uuid,id uuid,version int,state text,created_at timestamptz,memory_origin text);
+CREATE TEMP TABLE memory_records(owner_id uuid,id uuid,version int,state text,created_at timestamptz,memory_origin text,kind text NOT NULL DEFAULT 'entity');
 CREATE TEMP VIEW owner_memory_records AS SELECT * FROM memory_records WHERE memory_origin <> 'system_self';
 CREATE TEMP TABLE entity_versions(owner_id uuid,entity_id uuid,version int,entity_type text,name text,disambiguation jsonb);
 CREATE TEMP TABLE entity_merges(owner_id uuid,merged_id uuid,kept_id uuid,undone_at timestamptz);`)
@@ -108,7 +108,7 @@ CREATE TEMP TABLE entity_merges(owner_id uuid,merged_id uuid,kept_id uuid,undone
 	}
 	owner, source, old, mid, keeper := memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID(), memory.NewID()
 	u := rememberUnit{tx: tx, scope: memory.Scope{OwnerID: owner}}
-	if _, err = tx.Exec(ctx, `WITH original AS (INSERT INTO memory_records VALUES ($1,$2,1,'active',now(),'owner') RETURNING *)
+	if _, err = tx.Exec(ctx, `WITH original AS (INSERT INTO memory_records(owner_id,id,version,state,created_at,memory_origin,kind) VALUES ($1,$2,1,'active',now(),'owner','entity') RETURNING *)
 INSERT INTO entity_versions SELECT owner_id,id,version,'unknown','Acme',jsonb_build_object('source_id',$3::text) FROM original`, owner, old, string(source)); err != nil {
 		t.Fatal(err)
 	}

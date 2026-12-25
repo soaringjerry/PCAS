@@ -1,8 +1,10 @@
 import {
+  failedCallReasonKeys,
   functionLabel,
   isEmbeddingFunction,
   isEventDeferred,
   isEventProblem,
+  isRedundantStageFailure,
   type ActivityEvent,
   type DayActivity,
 } from './observe'
@@ -187,12 +189,13 @@ export function buildHourlyBackgroundBands({
       }
     }
   } else {
+    const failedCallKeys = failedCallReasonKeys(events)
     for (const [h, evs] of eventsByHour.entries()) {
       const b = getBucket(h)
       for (const ev of evs) {
         if (ev.costKnown && ev.cost !== null) b.cost += ev.cost
         b.cacheSavings += ev.evidence.cacheSavings ?? 0
-        if (isEventProblem(ev)) b.failures++
+        if (isEventProblem(ev) && !isRedundantStageFailure(ev, failedCallKeys)) b.failures++
         if (isEventDeferred(ev)) b.deferrals++
         if (ev.kind === 'call' || ev.kind === 'usage' || ev.kind === 'action') {
           b.workCount++

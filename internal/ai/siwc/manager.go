@@ -22,13 +22,28 @@ import (
 const requestedScopes = "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct"
 const resource = "https://api.openai.com/v1"
 
+const (
+	defaultMetadataTimeout = 15 * time.Second
+	defaultCatalogTTL      = 5 * time.Minute
+)
+
+type cachedCatalog struct {
+	clientID  string
+	session   string
+	models    []Model
+	fetchedAt time.Time
+}
+
 type Manager struct {
 	dir, issuer, api, bind string
 	port                   int
 	http                   *http.Client
+	metaTimeout            time.Duration
+	catalogTTL             time.Duration
 	mu                     sync.Mutex
 	pending                *attempt
 	loginError             string
+	catalog                cachedCatalog
 }
 type attempt struct {
 	state, nonce, verifier, redirect, client, subject string
@@ -85,7 +100,13 @@ func New(dir, bind string, port int) (*Manager, error) {
 	if err := os.Chmod(dir, 0700); err != nil {
 		return nil, err
 	}
-	m := &Manager{dir: dir, bind: bind, port: port, issuer: "https://auth.openai.com", api: resource, http: &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	m := &Manager{
+		dir: dir, bind: bind, port: port,
+		issuer: "https://auth.openai.com", api: resource,
+		http:        &http.Client{Timeout: 3 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},
+		metaTimeout: defaultMetadataTimeout,
+		catalogTTL:  defaultCatalogTTL,
+	}
 	err = m.locked(context.Background(), func(d *diskState) error {
 		if d.HostID == "" {
 			d.HostID = "urn:uuid:" + string(memory.NewID())
@@ -391,9 +412,24 @@ type pastedResponse struct {
 func (p *pastedResponse) Header() http.Header         { return p.header }
 func (p *pastedResponse) Write(b []byte) (int, error) { return len(b), nil }
 func (p *pastedResponse) WriteHeader(status int)      { p.status = status }
+func (m *Manager) withMetaTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	d := m.metaTimeout
+	if d <= 0 {
+		d = defaultMetadataTimeout
+	}
+	return context.WithTimeout(ctx, d)
+}
+
+func (m *Manager) invalidateCatalog() {
+	m.mu.Lock()
+	m.catalog = cachedCatalog{}
+	m.mu.Unlock()
+}
+
 func (m *Manager) Close() {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.catalog = cachedCatalog{}
 	if m.pending != nil {
 		m.pending.cancel()
 		_ = m.pending.server.Close()
@@ -404,6 +440,7 @@ func (m *Manager) Close() {
 // Select makes client the active account. A non-empty model becomes its model;
 // manual says the owner typed it in rather than picking it from the catalog.
 func (m *Manager) Select(ctx context.Context, client, model string, manual, resume bool) error {
+	m.invalidateCatalog()
 	return m.locked(ctx, func(d *diskState) error {
 		a := d.account(client)
 		if a == nil {
@@ -483,7 +520,7 @@ func (m *Manager) Refresh(ctx context.Context) error { _, err := m.access(ctx, t
 // Logout stops further requests under the cross-process lock, attempts remote
 // revocation, then clears tokens while retaining the client/identity mapping.
 func (m *Manager) Logout(ctx context.Context, client string) (bool, error) {
-	m.Close() // Cancel pending callbacks before another credential write can win.
+	m.Close() // Cancel pending callbacks and drop cached catalog before credential writes.
 	confirmed := false
 	err := m.locked(ctx, func(d *diskState) error {
 		if client == "" {

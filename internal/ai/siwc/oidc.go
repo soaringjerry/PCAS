@@ -167,8 +167,27 @@ func requestID(resp *http.Response) string {
 	}
 	return resp.Header.Get("openai-request-id")
 }
+
+// PreInferenceError wraps an error that happened before any inference request
+// reached /responses (token refresh, catalog lookup, or local model validation),
+// so callers do not fabricate estimated inference usage or cost.
+type PreInferenceError struct{ Err error }
+
+func (e *PreInferenceError) Error() string      { return e.Err.Error() }
+func (e *PreInferenceError) Unwrap() error      { return e.Err }
+func (e *PreInferenceError) PreInference() bool { return true }
+
+func preInference(err error) error {
+	if err == nil {
+		return nil
+	}
+	return &PreInferenceError{Err: err}
+}
+
 func (m *Manager) getJSON(ctx context.Context, endpoint, token string, out any) error {
-	req, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
+	metaCtx, cancel := m.withMetaTimeout(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(metaCtx, "GET", endpoint, nil)
 	if err != nil {
 		return err
 	}
@@ -201,7 +220,9 @@ type tokenResponse struct {
 
 func (m *Manager) exchange(ctx context.Context, endpoint string, form url.Values) (tokenResponse, error) {
 	var t tokenResponse
-	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, strings.NewReader(form.Encode()))
+	metaCtx, cancel := m.withMetaTimeout(ctx)
+	defer cancel()
+	req, err := http.NewRequestWithContext(metaCtx, "POST", endpoint, strings.NewReader(form.Encode()))
 	if err != nil {
 		return t, err
 	}

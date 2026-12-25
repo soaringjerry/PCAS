@@ -74,6 +74,13 @@ func IsRateLimited(err error) bool {
 	return false
 }
 
+// isPreInferenceError reports whether err failed before any inference request
+// reached the provider (for example SIWC token refresh or /models lookup).
+func isPreInferenceError(err error) bool {
+	var pe interface{ PreInference() bool }
+	return errors.As(err, &pe) && pe.PreInference()
+}
+
 // RetryAfterDuration extracts an upstream-requested retry delay if present.
 func RetryAfterDuration(err error) time.Duration {
 	var providerErr *ProviderError

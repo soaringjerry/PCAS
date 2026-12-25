@@ -149,6 +149,27 @@ export function isEventProblem(e: ActivityEvent): boolean {
   return e.outcome === 'failed' || e.outcome === 'failure' || e.outcome === 'unknown'
 }
 
+/**
+ * Indexes active failed/unknown model calls by (executionId, reason) so a
+ * companion background stage echo (e.g. model_call_failed on the same job)
+ * is not counted or rendered as a second independent failure card.
+ */
+export function failedCallReasonKeys(events: ActivityEvent[]): Set<string> {
+  const keys = new Set<string>()
+  for (const ev of events) {
+    if (ev.kind !== 'call' || !isEventProblem(ev) || !ev.reason) continue
+    const exec = ev.executionId || ev.rootExecutionId
+    if (exec) keys.add(`${exec}\0${ev.reason}`)
+  }
+  return keys
+}
+
+export function isRedundantStageFailure(ev: ActivityEvent, failedCallKeys: Set<string>): boolean {
+  if (ev.kind !== 'stage' || !isEventProblem(ev) || !ev.reason) return false
+  const exec = ev.executionId || ev.rootExecutionId
+  return Boolean(exec && failedCallKeys.has(`${exec}\0${ev.reason}`))
+}
+
 export function isEventDeferred(e: ActivityEvent): boolean {
   return e.outcome === 'deferred' || e.outcome === 'waiting' || isTransientScheduleYield(e)
 }

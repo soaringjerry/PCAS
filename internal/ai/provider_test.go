@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -251,5 +252,13 @@ func TestEmbeddingFailureRetainsEstimatedUsage(t *testing.T) {
 	_, got, err := r.EmbedProviderUsage(context.Background(), p, []string{"虚构甲", "fictional beta"})
 	if err == nil || got.InputTokens != 17 || !got.InputEstimated || !got.CostEstimated || got.Cost <= 0 {
 		t.Fatal(got, err)
+	}
+}
+
+func TestPreInferenceErrorDoesNotFabricateUsageOrCost(t *testing.T) {
+	p := Provider{ID: "chatgpt-direct", Protocol: "siwc", Model: "gpt-6.3-astra", MaxOutput: 4096}
+	got := p.accountWithError(Result{}, "虚构长提示词输入", nil, &siwc.PreInferenceError{Err: errors.New("ChatGPT service unreachable")})
+	if got.InputTokens != 0 || got.OutputTokens != 0 || got.Cost != 0 || got.InputEstimated || got.OutputEstimated || got.CostEstimated {
+		t.Fatalf("pre-inference failure must not fabricate usage or cost, got %+v", got)
 	}
 }

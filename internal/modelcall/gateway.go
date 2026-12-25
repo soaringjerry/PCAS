@@ -703,10 +703,12 @@ func finishAccounting(ctx context.Context, accounting Accounting, journal Journa
 	failed := func(err error) error {
 		return errors.Join(err, journal.AccountingState(ctx, request, saved, "failed"))
 	}
-	// An unavailable adapter or zero-usage rate-limit rejection made no billed
+	// An unavailable adapter, zero-usage rate-limit rejection, or pre-inference
+	// failure (such as a failed catalog lookup before /responses) made no billed
 	// inference. All other attempts retain returned or partial usage.
 	skipRecord := saved.CallErrorCode == "provider_unavailable" ||
-		(saved.CallErrorCode == ErrRateLimited.Error() && saved.InputTokens == 0 && saved.OutputTokens == 0)
+		((saved.CallErrorCode == ErrRateLimited.Error() || saved.CallErrorCode == "model_call_failed") &&
+			saved.InputTokens == 0 && saved.OutputTokens == 0 && !saved.InputEstimated && !saved.OutputEstimated && saved.Cost == 0)
 	if !skipRecord {
 		if err := accounting.Record(ctx, request, saved); err != nil {
 			return failed(err)

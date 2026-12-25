@@ -181,14 +181,13 @@ func addReadMarked(g *memory.ContextGateway, sent map[string]workspace.Memory, p
 }
 
 // PlannedGroups returns the keys of the groups that the answer names by
-// their alias G1, G2, and so on.
+// their permanent typed pointer (AR*/PJ*/TP*/PE*/OR*/PL*/E*/SF:*), raw key,
+// or legacy positional alias G1, G2, and so on.
 func PlannedGroups(aliases []string, index []workspace.StatusCardRef) []string {
 	keys := []string{}
 	for _, alias := range aliases {
-		for i, g := range index {
-			if alias == fmt.Sprintf("G%d", i+1) {
-				keys = append(keys, g.Key)
-			}
+		if g, ok := contextbuilder.MatchDirectoryAlias(alias, index); ok {
+			keys = append(keys, g.Key)
 		}
 	}
 	return keys

@@ -47,7 +47,7 @@ ORDER BY count(DISTINCT r.id) DESC, ev.name`, owner)
 		}
 		entry := workspace.KnowledgeTreeEntry{
 			ShortID:   shortID,
-			ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+			ShortCode: memory.FormatEntityPointer("place", shortID),
 			Key:       "place:" + eid,
 			Kind:      "place",
 			Name:      name,
@@ -113,7 +113,7 @@ ORDER BY count(DISTINCT h.claim_id) DESC, ev.name`, owner)
 		}
 		entry := workspace.KnowledgeTreeEntry{
 			ShortID:   shortID,
-			ShortCode: memory.FormatPointer(memory.EntityKind, shortID),
+			ShortCode: memory.FormatEntityPointer("organization", shortID),
 			Key:       "entity:" + eid,
 			Kind:      "organization",
 			Name:      name,

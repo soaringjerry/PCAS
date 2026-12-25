@@ -1,6 +1,7 @@
 package usestore
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -11,6 +12,170 @@ import (
 	"github.com/soaringjerry/PCAS/internal/postgres/memoryread"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
+
+const maxDirectoryLinksPerGroup = 3
+
+// enrichDirectoryRelations attaches deterministic hierarchical parents
+// (belongs_to / part_of) and up to 3 concise cross-chapter graph neighbor
+// pointers (e.g. "TP78(AI)") from active entity_relations where both endpoints
+// are visible non-vault directory entries.
+func (u useUnit) enrichDirectoryRelations(ctx context.Context, agent workspace.Agent, groups []workspace.StatusCardRef) error {
+	if len(groups) < 2 {
+		return nil
+	}
+	var hasTable bool
+	if err := u.tx.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname=current_schema() AND c.relname='entity_relations')`).Scan(&hasTable); err != nil || !hasTable {
+		return err
+	}
+	idxByEntityID := make(map[string]int, len(groups))
+	entityIDs := make([]string, 0, len(groups))
+	for i, g := range groups {
+		if id, ok := strings.CutPrefix(g.Key, "entity:"); ok && memory.ID(id).Valid() {
+			idxByEntityID[id] = i
+			entityIDs = append(entityIDs, id)
+		}
+	}
+	if len(entityIDs) < 2 {
+		return nil
+	}
+	vaultGuard := "TRUE"
+	if !memoryread.CanReadVault(agent.ID, u.store.DB) {
+		vaultGuard = memoryread.OutsideVaultSQL("rel.owner_id", "rel.from_entity_id") + " AND " + memoryread.OutsideVaultSQL("rel.owner_id", "rel.to_entity_id")
+	}
+	rows, err := u.tx.Query(ctx, `SELECT rel.from_entity_id::text, rel.to_entity_id::text, rel.relation_type
+ FROM entity_relations rel
+ WHERE rel.owner_id = $1 AND rel.undone_at IS NULL
+   AND rel.relation_type <> 'hypothesized_link'
+   AND rel.from_entity_id = ANY($2::uuid[])
+   AND rel.to_entity_id = ANY($2::uuid[])
+   AND `+vaultGuard+`
+ ORDER BY rel.confidence DESC, rel.relation_type, rel.from_entity_id, rel.to_entity_id`, u.owner(), entityIDs)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+
+	type edge struct{ from, to, relType string }
+	var edges []edge
+	for rows.Next() {
+		var e edge
+		if err := rows.Scan(&e.from, &e.to, &e.relType); err != nil {
+			return err
+		}
+		if e.from != e.to {
+			edges = append(edges, e)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(edges) == 0 {
+		return nil
+	}
+
+	// Pass 1: assign hierarchical ParentKey from belongs_to / part_of.
+	// Prefer area parents over project parents so projects & topics nest cleanly under chapters.
+	parentRank := func(childKind, parentKind string, parentActive bool) int {
+		switch childKind {
+		case "project":
+			if parentKind == "area" {
+				return 3
+			}
+			if parentKind == "project" && parentActive {
+				return 2
+			}
+			if parentKind == "project" {
+				return 1
+			}
+		case "topic":
+			if parentKind == "area" {
+				return 3
+			}
+			if parentKind == "project" && parentActive {
+				return 2
+			}
+		}
+		return 0
+	}
+	bestParentRank := make(map[string]int)
+	parentIDByChild := make(map[string]string)
+	wouldCycle := func(childID, parentID string) bool {
+		cur := parentID
+		for hops := 0; hops < 8 && cur != ""; hops++ {
+			if cur == childID {
+				return true
+			}
+			cur = parentIDByChild[cur]
+		}
+		return false
+	}
+	for _, e := range edges {
+		if e.relType != "belongs_to" && e.relType != "part_of" {
+			continue
+		}
+		ci, cok := idxByEntityID[e.from]
+		pi, pok := idxByEntityID[e.to]
+		if !cok || !pok {
+			continue
+		}
+		rank := parentRank(groups[ci].Kind, groups[pi].Kind, groups[pi].Active)
+		if rank == 0 || rank <= bestParentRank[e.from] || wouldCycle(e.from, e.to) {
+			continue
+		}
+		bestParentRank[e.from] = rank
+		parentIDByChild[e.from] = e.to
+		groups[ci].ParentKey = groups[pi].Key
+	}
+
+	// Pass 2: collect up to 3 cross-chapter neighbor pointers per entity,
+	// excluding direct parent-child links already shown by indentation.
+	neighbors := map[int][]int{}
+	seenPair := map[[2]int]bool{}
+	addNeighbor := func(srcIdx, dstIdx int) {
+		if srcIdx == dstIdx {
+			return
+		}
+		if groups[srcIdx].ParentKey == groups[dstIdx].Key || groups[dstIdx].ParentKey == groups[srcIdx].Key {
+			return
+		}
+		if groups[dstIdx].ShortCode == "" {
+			return
+		}
+		pair := [2]int{srcIdx, dstIdx}
+		if seenPair[pair] {
+			return
+		}
+		seenPair[pair] = true
+		neighbors[srcIdx] = append(neighbors[srcIdx], dstIdx)
+	}
+	for _, e := range edges {
+		fi, fok := idxByEntityID[e.from]
+		ti, tok := idxByEntityID[e.to]
+		if !fok || !tok {
+			continue
+		}
+		addNeighbor(fi, ti)
+		if e.relType == "related_to" || e.relType == "uses" || e.relType == "depends_on" || e.relType == "works_on" {
+			addNeighbor(ti, fi)
+		}
+	}
+	for srcIdx, dstList := range neighbors {
+		slices.SortFunc(dstList, func(a, b int) int {
+			return cmp.Or(
+				cmp.Compare(groups[b].Count, groups[a].Count),
+				cmp.Compare(groups[a].ShortID, groups[b].ShortID),
+				cmp.Compare(groups[a].Key, groups[b].Key),
+			)
+		})
+		limit := min(len(dstList), maxDirectoryLinksPerGroup)
+		links := make([]string, 0, limit)
+		for _, di := range dstList[:limit] {
+			links = append(links, groups[di].ShortCode+"("+groups[di].Name+")")
+		}
+		groups[srcIdx].Links = links
+	}
+	return nil
+}
 
 // A directory proposal is not a receipt for the underlying entity. Resolve
 // versions in the same transaction as the names and preserve directory order.
@@ -116,11 +281,30 @@ func (s *Use) observeDirectory(ctx context.Context, tx pgx.Tx, owner memory.ID, 
 		check(item.Key)
 	}
 	if len(denied) > 0 {
+		deniedPrefixes := map[string]bool{}
+		for _, item := range u.Index {
+			if denied[item.Key] && item.ShortCode != "" {
+				deniedPrefixes[item.ShortCode+"("] = true
+			}
+		}
 		u.Groups = slices.DeleteFunc(u.Groups, func(key string) bool { return denied[key] })
 		before := u.ResidentIndexCount
 		dst := u.Index[:0]
 		for i, item := range u.Index {
 			if !denied[item.Key] {
+				if denied[item.ParentKey] {
+					item.ParentKey = ""
+				}
+				if len(item.Links) > 0 && len(deniedPrefixes) > 0 {
+					item.Links = slices.DeleteFunc(slices.Clone(item.Links), func(l string) bool {
+						for pfx := range deniedPrefixes {
+							if strings.HasPrefix(l, pfx) {
+								return true
+							}
+						}
+						return false
+					})
+				}
 				dst = append(dst, item)
 			} else if i < before {
 				u.ResidentIndexCount--

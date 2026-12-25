@@ -1,0 +1,1 @@
+永久编号：AR=领域 PJ=项目 TP=专题 PE=人物 OR=机构 PL=地点 E=其他 SF=自我（可直接传给 memoryPlan.groups、archivist_browse_group 与 archivist_investigate_graph；→ 为图谱跨章关联）：

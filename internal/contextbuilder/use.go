@@ -19,7 +19,7 @@ const globalRequirementRunes = 6000
 // recall-matched fine-grained candidates in L4.
 const (
 	flatDirectoryThreshold    = 30
-	maxDynamicDirectoryGroups = 20
+	maxDynamicDirectoryGroups = 12
 )
 
 // unrestrictedScope is the scope that the model reads for a requirement that
@@ -224,22 +224,51 @@ func orderedResidents(groups []workspace.StatusCardRef) []workspace.StatusCardRe
 }
 
 // PartitionDirectory splits the visible group directory into a stable L2
-// resident prefix (self, area, project, and active project group) and a bounded
-// L4 dynamic tail of recall-matched fine-grained groups (person, topic, place,
-// organization). Libraries at or below flatDirectoryThreshold stay fully
-// resident so small workspaces keep every group visible.
+// resident prefix (areas, self dimensions, active workspace projects, plus up
+// to 4 core child topics per area) and a bounded L4 dynamic tail of
+// recall-matched fine-grained groups (topics, people, inactive historical
+// projects, places, organizations). Libraries at or below
+// flatDirectoryThreshold stay fully resident so small workspaces keep every
+// group visible.
 func PartitionDirectory(index []workspace.StatusCardRef, proposed []string, projectGroup string) ([]workspace.StatusCardRef, int) {
 	if len(index) <= flatDirectoryThreshold {
 		return orderedResidents(index), len(index)
 	}
+	hasActiveProjects := slices.ContainsFunc(index, func(g workspace.StatusCardRef) bool {
+		return g.Kind == "project" && g.Active
+	})
 	resident := make([]workspace.StatusCardRef, 0, len(index))
 	byKey := make(map[string]workspace.StatusCardRef, len(index))
 	inResident := make(map[string]bool, len(index))
+	residentAreas := make(map[string]bool)
 	for _, g := range index {
 		byKey[g.Key] = g
-		if oneOf(g.Kind, "self", "area", "project") || (projectGroup != "" && g.Key == projectGroup) {
+		isResidentProject := g.Kind == "project" && (!hasActiveProjects || g.Active)
+		if oneOf(g.Kind, "self", "area") || isResidentProject || (projectGroup != "" && g.Key == projectGroup) {
 			resident = append(resident, g)
 			inResident[g.Key] = true
+			if g.Kind == "area" {
+				residentAreas[g.Key] = true
+			}
+		}
+	}
+	// Promote up to maxCoreTopicsPerArea high-signal child topics under each
+	// resident area so L2b gives a concise 2-level overview of core themes.
+	if len(residentAreas) > 0 {
+		topicsByArea := map[string][]workspace.StatusCardRef{}
+		for _, g := range index {
+			if g.Kind == "topic" && !inResident[g.Key] && g.Count >= minCoreTopicCount && residentAreas[g.ParentKey] {
+				topicsByArea[g.ParentKey] = append(topicsByArea[g.ParentKey], g)
+			}
+		}
+		for _, list := range topicsByArea {
+			slices.SortFunc(list, func(a, b workspace.StatusCardRef) int {
+				return cmp.Or(cmp.Compare(b.Count, a.Count), cmp.Compare(a.Name, b.Name), cmp.Compare(a.Key, b.Key))
+			})
+			for i := 0; i < len(list) && i < maxCoreTopicsPerArea; i++ {
+				resident = append(resident, list[i])
+				inResident[list[i].Key] = true
+			}
 		}
 	}
 	dynamic := make([]workspace.StatusCardRef, 0, maxDynamicDirectoryGroups)

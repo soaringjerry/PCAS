@@ -367,3 +367,40 @@ func TestEvidenceReviewUsesExpandedSourceExcerptBudgetForJEV(t *testing.T) {
 		t.Fatalf("expected skipped-review source budget (%d, %d), got (%d, %d)", sourceSegments, sourceCharacters, uSmoke.sourceSegments, uSmoke.sourceCharLimit)
 	}
 }
+
+func TestEvidenceReviewPurifiesDynamicDirectoryAfterJEV(t *testing.T) {
+	u := reviewFixture()
+	keptMem := recalled("m-ai", "多模型架构对比结论")
+	keptMem.ShortID = 1001
+	keptMem.Groups = []workspace.MemoryGroup{{EntityID: "tp-ai", Name: "AI"}}
+	noiseMem := recalled("m-noise", "一条毫不相干的旧娱乐记录")
+	noiseMem.ShortID = 1002
+	noiseMem.Groups = []workspace.MemoryGroup{{EntityID: "tp-noise", Name: "无关娱乐"}}
+	u.memories = []workspace.Memory{keptMem, noiseMem}
+	u.use = contextbuilder.UseContext{
+		Ready:              true,
+		Installed:          true,
+		ResidentIndexCount: 1,
+		Index: []workspace.StatusCardRef{
+			{Key: "entity:ar-tech", Kind: "area", Name: "技术", Count: 80, ShortID: 12, ShortCode: "AR12"},
+			{Key: "entity:tp-ai", Kind: "topic", Name: "AI", Count: 50, ShortID: 78, ShortCode: "TP78"},
+			{Key: "entity:tp-noise", Kind: "topic", Name: "无关娱乐", Count: 1, ShortID: 87, ShortCode: "TP87"},
+		},
+		Supplemental: []workspace.Memory{keptMem, noiseMem},
+	}
+	f := &fakeAsk{answer: `{"keep":["M1001"],"open":[],"reason":"仅保留 AI 架构记忆"}`}
+	a := asker(f)
+	input, c, _ := u.compose(t, workspace.DeskTurnRequest{Text: "比较几个主流 AI 模型"}, a.judgeEvidence)
+	if !strings.Contains(input, "AR12：技术") {
+		t.Fatalf("missing resident area AR12 in prompt:\n%s", input)
+	}
+	if !strings.Contains(input, "TP78：AI（topic，50条）") {
+		t.Fatalf("missing kept topic TP78 in refined L4a:\n%s", input)
+	}
+	if strings.Contains(input, "TP87") || strings.Contains(input, "无关娱乐") {
+		t.Fatalf("JEV-dropped noise topic TP87 leaked into prompt:\n%s", input)
+	}
+	if len(c.Use.Index) != 2 || c.Use.Index[1].ShortCode != "TP78" {
+		t.Fatalf("expected c.Use.Index to keep only AR12 + TP78, got %+v", c.Use.Index)
+	}
+}

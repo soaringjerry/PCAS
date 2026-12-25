@@ -139,6 +139,10 @@ With a shared OpenRouter key, the gateway defaults to `typesafe/jev-1.14` throug
 To bound the initial context, the secretary validates the selected pointers, keeps up to six summaries, and opens at most two originals within the shared 1,400-rune verbatim budget.
 If the review fails, the secretary retains candidate summaries without opening originals.
 
+The session-stable L2b directory uses permanent typed entity pointers (`AR<n>` area, `PJ<n>` graph project, `TP<n>` topic, `PE<n>` person, `OR<n>` organization, `PL<n>` place, `E<n>` other/unknown, plus fixed `SF:identity`/`SF:taste`/`SF:goal`/`SF:rule`) rather than positional `G<n>` numbers.
+Active `entity_relations` organize L2b into a deterministic 2-level tree (Areas → indented active workspace projects and up to 4 core child topics per area, with up to 3 non-vault cross-chapter `→` neighbor pointers per node), while inactive historical projects stay outside BP2 and are recalled on demand.
+After JEV finishes, the L4a dynamic tag list is refined strictly from JEV-kept memories (up to 12 groups) so tags belonging only to dropped noise memories do not enter the main prompt.
+
 For ordinary text turns without tool support, the secretary supplies bounded excerpts directly.
 The secretary also skips review when fewer than three dynamic candidates total at most 1,400 characters.
 See [Execution and Evidence](memory-service.md#3-execution-and-evidence) for the shared excerpt budget.

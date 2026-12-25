@@ -166,6 +166,7 @@ ORDER BY r.updated_at DESC, r.id::text`
 			selfName = slug
 		}
 		out.Node.Name = selfName
+		out.Node.ShortCode = memory.FormatSelfPointer(key)
 	} else {
 		eid := strings.TrimPrefix(strings.TrimPrefix(key, "entity:"), "place:")
 		out.Node.EntityID = eid
@@ -188,7 +189,6 @@ WHERE er.owner_id = $1 AND er.id = $2::uuid`, owner, eid).Scan(&shortID, &etype,
 			return out, err
 		}
 		out.Node.ShortID = shortID
-		out.Node.ShortCode = memory.FormatPointer(memory.EntityKind, shortID)
 		// Terminal notes never enter claimIDs, node counts, or related-node queries.
 		out.SelfNotes, err = kernel.QueryDocuments[workspace.SelfNoteRef](ctx, tx, `
 SELECT jsonb_build_object('id',r.id,'kind',c.scope->>'self_kind','text',c.value,'createdAt',r.created_at)
@@ -221,6 +221,7 @@ ORDER BY r.created_at DESC,r.id LIMIT $3`, owner, eid, limit)
 			}
 		}
 		out.Node.Name = ename
+		out.Node.ShortCode = memory.FormatEntityPointer(out.Node.Kind, shortID)
 		if workItemID == "" && etype == "project" {
 			_ = tx.QueryRow(ctx, `SELECT id::text FROM work_items WHERE owner_id = $1 AND kind = 'project' AND lower(trim(title)) = lower(trim($2)) LIMIT 1`, owner, ename).Scan(&workItemID)
 		}

@@ -149,12 +149,23 @@ func (s *Session) execArchivistBrowseGroup(ctx context.Context, rawArgs json.Raw
 	trace := ai.ToolTrace{Role: "archivist", Tool: "archivist_browse_group", Query: strings.TrimSpace(args.Group)}
 	groupKey, groupName, ok := s.resolveGroup(args.Group)
 	if !ok {
+		if selfKey, isSelf := memory.ParseSelfPointer(args.Group); isSelf {
+			groupKey, groupName, ok = selfKey, strings.TrimPrefix(selfKey, "self:"), true
+		} else if ptrKind, _, isPtr := memory.ParsePointer(args.Group); isPtr && ptrKind == memory.EntityKind {
+			if inv, hasGraph := s.cfg.Deps.Store.(GraphInvestigator); hasGraph {
+				if resolvedKey, err := inv.ResolveGraphEntityKey(ctx, s.cfg.Scope, s.cfg.Agent, strings.TrimSpace(args.Group)); err == nil && resolvedKey != "" {
+					groupKey, groupName, ok = resolvedKey, strings.ToUpper(strings.TrimSpace(args.Group)), true
+				}
+			}
+		}
+	}
+	if !ok {
 		available := make([]string, 0, min(len(s.cfg.Index), 30))
 		for i, g := range s.cfg.Index {
 			if i >= 30 {
 				break
 			}
-			available = append(available, fmt.Sprintf("G%d:%s(%d条)", i+1, g.Name, g.Count))
+			available = append(available, fmt.Sprintf("%s:%s(%d条)", contextbuilder.DirectoryAlias(g, i), g.Name, g.Count))
 		}
 		trace.Error = "group_not_found"
 		trace.ErrorDetail = "未找到指定记忆分组：" + clipRunes(strings.TrimSpace(args.Group), 60)

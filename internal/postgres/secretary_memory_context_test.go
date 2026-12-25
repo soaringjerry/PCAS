@@ -466,7 +466,7 @@ func TestNamedGroupsPiggybackAnswerAndUseLiveDirectory(t *testing.T) {
 			t.Error("piggyback choice made an extra selector call")
 		}
 		aliases := []string{}
-		for _, m := range regexp.MustCompile(`(?m)^(G[0-9]+)：虚构接力项目[0-9]+`).FindAllStringSubmatch(phase25B4Prompt(input), -1) {
+		for _, m := range regexp.MustCompile(`(?m)^\s*(?:[├└]─\s*)?((?:AR|PJ|TP|PE|OR|PL|E|G)[0-9]+)：虚构接力项目[0-9]+`).FindAllStringSubmatch(phase25B4Prompt(input), -1) {
 			aliases = append(aliases, m[1])
 		}
 		if len(aliases) != 7 {

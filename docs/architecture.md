@@ -284,6 +284,30 @@ Recall shares up to 120 nearest vectors across record ranking, source matching a
 Other dimensions use exact distance. Owner, model and record access checks still apply.
 The [service reference](memory-service.md#embedding-backfill) describes batch submission, cutover and rollback.
 
+### Permanent Typed Pointers & Hierarchical L2b Directory
+
+Migration `087_permanent_short_pointer_ids.sql` assigns an immutable, per-owner monotonic `short_id` on `memory_records` for `claim`, `source`, and `entity` records.
+[`internal/memory/pointer.go`](../internal/memory/pointer.go) formats every record category with a distinct prefix so different knowledge-graph types never share one ambiguous letter:
+
+| Prefix | Record / Entity Type | Notes |
+|---|---|---|
+| `M<n>` | Memory (`claim`) | Immutable claim pointer across prompts, Observe, and `archivist_read_evidence`. |
+| `S<n>` | Source (`source`) | Immutable source/excerpt pointer across prompts, Observe, and `archivist_read_evidence`. |
+| `AR<n>` | Area (`entity_type='area'`) | Top-level chapter in L2b. |
+| `PJ<n>` | Graph Project (`entity_type='project'`) | Distinct from workspace `P<n>` items. |
+| `TP<n>` | Topic / Tag (`entity_type='topic'`) | Replaces positional `G<n>` drift. |
+| `PE<n>` | Person (`entity_type='person'`) | Graph person entity. |
+| `OR<n>` | Organization (`entity_type='organization'`) | Graph organization entity. |
+| `PL<n>` | Place (`entity_type='place'`) | Graph place entity. |
+| `E<n>` | Thing / Unknown (`thing`/`unknown`) | Generic entity fallback. |
+| `SF:identity` / `SF:taste` / `SF:goal` / `SF:rule` | Self dimensions (`self:*`) | Fixed non-drifting self-category keys. |
+
+Because `short_id` is globally unique per `(owner_id, kind='entity')`, `ParsePointer` maps every entity prefix (`AR`/`PJ`/`TP`/`PE`/`OR`/`PL`/`E`) to `(EntityKind, short_id)`. Reclassifying an entity (for example from `E318` to `OR318`) preserves its numeric ID and never invalidates prior pointers. `PlannedGroups`, `archivist_browse_group`, `archivist_investigate_graph`, and the group reader accept typed permanent pointers, `SF:*`, and legacy `G<n>` aliases.
+
+[`usestore.VisibleGroups`](../internal/postgres/usestore/memory_use.go) enriches visible non-vault directory entries with active workspace-project status and active `entity_relations` (`belongs_to`/`part_of` parents plus up to 3 cross-chapter neighbor pointers `→ TP<n>(Name)`).
+[`contextbuilder.PartitionDirectory`](../internal/contextbuilder/use.go) and [`directory.go`](../internal/contextbuilder/directory.go) render BP2 L2b as a byte-stable 2-level tree (top-level `AR*` chapters with indented active `PJ*` projects, up to 4 core `TP*` child topics per area, cross-chapter `→` links, and one compact `SF:*` line), moving inactive one-off historical projects out of resident BP2.
+When JEV runs, [`RefineDynamicDirectory`](../internal/contextbuilder/directory.go) purifies the L4a dynamic tag list strictly against JEV-kept memories (capped at 12 groups) without mutating the BP2 prefix, preventing tags from JEV-dropped noise memories from leaking into the prompt.
+
 ## 6 Prompt Registry and Input Evidence
 
 Store production instructions and templates in `internal/prompts` using `go:embed`.

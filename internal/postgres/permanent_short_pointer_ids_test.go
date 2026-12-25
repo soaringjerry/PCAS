@@ -117,14 +117,33 @@ func TestPermanentShortPointerIDsAssignedImmutableAndResolvedAcrossTools(t *test
 		t.Fatalf("cross-turn read %s failed: trace=%+v out=%s", claimCode, trMem, outMem)
 	}
 
-	// 6. Verify ResolveGraphEntityKey resolves E<short_id> directly.
+	// 6. Verify ResolveGraphEntityKey resolves both generic E<n> and typed prefixes (TP/PJ/OR/AR/PE/PL<n>),
+	//    and cross-turn archivist_browse_group resolves permanent typed pointers even with an empty Index.
 	inv, ok := ts.(teamtools.GraphInvestigator)
 	if !ok {
 		t.Fatal("teamToolsStore must implement GraphInvestigator")
 	}
-	resolvedKey, err := inv.ResolveGraphEntityKey(f.ctx, f.scope, ownerAgent, entityCode)
-	if err != nil || resolvedKey != "entity:"+string(entityID) {
-		t.Fatalf("ResolveGraphEntityKey(%s) = (%q, %v), want %q", entityCode, resolvedKey, err, "entity:"+string(entityID))
+	for _, code := range []string{
+		entityCode,
+		memory.FormatEntityPointer("topic", entitySID),
+		memory.FormatEntityPointer("project", entitySID),
+		memory.FormatEntityPointer("organization", entitySID),
+		memory.FormatEntityPointer("area", entitySID),
+		memory.FormatEntityPointer("person", entitySID),
+		memory.FormatEntityPointer("place", entitySID),
+	} {
+		resolvedKey, err := inv.ResolveGraphEntityKey(f.ctx, f.scope, ownerAgent, code)
+		if err != nil || resolvedKey != "entity:"+string(entityID) {
+			t.Fatalf("ResolveGraphEntityKey(%s) = (%q, %v), want %q", code, resolvedKey, err, "entity:"+string(entityID))
+		}
+	}
+	browseCode := memory.FormatEntityPointer("topic", entitySID)
+	outBrowse, trBrowse := sess.Execute(f.ctx, ai.ToolCall{
+		Name:      "archivist_browse_group",
+		Arguments: json.RawMessage(`{"group":"` + browseCode + `"}`),
+	})
+	if trBrowse.Error != "" || !strings.Contains(outBrowse, "FLT-902") {
+		t.Fatalf("cross-turn archivist_browse_group(%s) failed: trace=%+v out=%s", browseCode, trBrowse, outBrowse)
 	}
 
 	// 7. Verify vault isolation still blocks cross-turn M<n> / S<n> resolution for cloud agents.

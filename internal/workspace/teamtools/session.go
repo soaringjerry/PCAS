@@ -369,11 +369,8 @@ func (s *Session) resolveGroup(raw string) (key, name string, ok bool) {
 	if raw == "" {
 		return "", "", false
 	}
-	upper := strings.ToUpper(raw)
-	for i, g := range s.cfg.Index {
-		if upper == fmt.Sprintf("G%d", i+1) || raw == g.Key {
-			return g.Key, g.Name, true
-		}
+	if g, matched := contextbuilder.MatchDirectoryAlias(raw, s.cfg.Index); matched {
+		return g.Key, g.Name, true
 	}
 	lower := strings.ToLower(raw)
 	for _, g := range s.cfg.Index {

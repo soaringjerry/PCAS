@@ -84,10 +84,11 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 	defer cancel()
 	var catalog strings.Builder
 	fmt.Fprintf(&catalog, "这件事：%s\n交接说明：%s\n分组目录（只选这些编号，上限12）：\n", text, u.Handover.Body)
-	aliasToKey := make(map[string]string, len(u.Index))
+	aliasToKey := make(map[string]string, len(u.Index)*2)
 	for i, g := range u.Index {
-		alias := fmt.Sprintf("G%d", i+1)
-		aliasToKey[alias] = g.Key
+		alias := contextbuilder.DirectoryAlias(g, i)
+		aliasToKey[strings.ToUpper(alias)] = g.Key
+		aliasToKey[fmt.Sprintf("G%d", i+1)] = g.Key
 		fmt.Fprintf(&catalog, "%s：%s（%s，%d条）\n", alias, g.Name, g.Kind, g.Count)
 	}
 	contextbuilder.WriteProjectHandover(&catalog, u.ProjectHandover)
@@ -106,7 +107,9 @@ func (s Service) Read(ctx, persist context.Context, task Task, u contextbuilder.
 			var p groups
 			err = decodeJSONObject(choice.Text, &p)
 			for _, g := range p.Groups {
-				if key, ok := aliasToKey[strings.TrimSpace(g)]; ok {
+				if matched, ok := contextbuilder.MatchDirectoryAlias(g, u.Index); ok {
+					requested = append(requested, matched.Key)
+				} else if key, ok := aliasToKey[strings.ToUpper(strings.TrimSpace(g))]; ok {
 					requested = append(requested, key)
 				} else {
 					requested = append(requested, g)

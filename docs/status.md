@@ -42,7 +42,7 @@ It requires a channel name and a stream marker for this inference. An explicit c
 To reduce incidental matches, [search and inventory scans](../internal/postgres/team_tools_store.go) ignore single ASCII characters.
 In a query with several usable terms, a match shorter than four bytes needs another matching term.
 
-To limit the initial context, the [JEV evidence sieve](memory-architecture.md#6-context-for-work) screens up to 32 permanent pointer candidates (`M<n>`, `S<n>`), pulling up to 12 source excerpts (7,200 runes) for candidate summary review.
+To limit the initial context, the [JEV evidence sieve](memory-architecture.md#6-context-for-work) screens up to 32 permanent pointer candidates (`M<n>`, `S<n>`), pulling up to 12 source excerpts (7,200 runes) for candidate summary review. The L2b directory uses permanent typed entity pointers (`AR`/`PJ`/`TP`/`PE`/`OR`/`PL`/`E` + `SF:*`) in a 2-level hierarchy with cross-chapter graph links, and L4a dynamic tags are purified from JEV-kept memories.
 A successful review keeps up to six summaries and opens up to two originals.
 If the review fails, the secretary keeps the candidate summaries.
 With a shared OpenRouter key, `reader:jev` defaults to `typesafe/jev-1.14` through the [OpenRouter System One Decisions API](memory-service.md#openrouter-decisions) (`POST /api/alpha/decisions`).

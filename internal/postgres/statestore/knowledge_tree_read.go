@@ -208,7 +208,9 @@ ORDER BY count(*) DESC, m.name`, owner)
 			return out, err
 		}
 		if e.ShortID > 0 {
-			e.ShortCode = memory.FormatPointer(memory.EntityKind, e.ShortID)
+			e.ShortCode = memory.FormatEntityPointer(e.Kind, e.ShortID)
+		} else if e.Kind == "self" {
+			e.ShortCode = memory.FormatSelfPointer(e.Key)
 		}
 		if latest != nil {
 			e.LatestAt = latest.UTC().Format(time.RFC3339)

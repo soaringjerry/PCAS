@@ -246,3 +246,81 @@ func TestDirectoryWithOnlyRecallCandidatesStaysOutsidePrefix(t *testing.T) {
 		t.Fatal("candidate was made resident or lost its alias")
 	}
 }
+
+func TestStructuredDirectoryTreeTypedPointersActiveProjectsAndJEVPurification(t *testing.T) {
+	index := []workspace.StatusCardRef{
+		{Key: "entity:ar-tech", Kind: "area", Name: "技术", Count: 180, ShortID: 12, ShortCode: "AR12"},
+		{Key: "entity:pj-active", Kind: "project", Name: "核心系统", Count: 90, ShortID: 45, ShortCode: "PJ45", ParentKey: "entity:ar-tech", Active: true, Links: []string{"TP78(AI)", "OR19(Acme)"}},
+		{Key: "entity:pj-stale", Kind: "project", Name: "一次性历史事项", Count: 4, ShortID: 46, ShortCode: "PJ46", ParentKey: "entity:ar-tech", Active: false},
+		{Key: "entity:tp-ai", Kind: "topic", Name: "AI", Count: 193, ShortID: 78, ShortCode: "TP78", ParentKey: "entity:ar-tech"},
+		{Key: "entity:tp-noise", Kind: "topic", Name: "无关噪声标签", Count: 1, ShortID: 87, ShortCode: "TP87"},
+		{Key: "entity:pe-collab", Kind: "person", Name: "协作伙伴", Count: 12, ShortID: 89, ShortCode: "PE89"},
+		{Key: "self:goal", Kind: "self", Name: "目标", Count: 8, ShortCode: "SF:goal"},
+		{Key: "self:identity", Kind: "self", Name: "身份", Count: 5, ShortCode: "SF:identity"},
+	}
+	for i := 0; i < flatDirectoryThreshold; i++ {
+		index = append(index, workspace.StatusCardRef{
+			Key:       "entity:filler-" + string(rune('a'+(i%26))) + string(rune('0'+(i/26))),
+			Kind:      "topic",
+			Name:      "长尾专题",
+			Count:     2,
+			ShortID:   int64(200 + i),
+			ShortCode: memory.FormatEntityPointer("topic", int64(200+i)),
+		})
+	}
+	// Propose both relevant person PE89 and noise TP87 (plus stale project PJ46).
+	partitioned, residentCount := PartitionDirectory(index, []string{"entity:pe-collab", "entity:tp-noise", "entity:pj-stale"}, "")
+	u := UseContext{
+		Ready:              true,
+		Installed:          true,
+		Index:              partitioned,
+		ResidentIndexCount: residentCount,
+	}
+	var stable strings.Builder
+	WriteUseStable(&stable, u, zone, func(workspace.Memory) {})
+	stableText := stable.String()
+	for _, want := range []string{
+		"AR12：技术（180条）",
+		"├─ PJ45：核心系统（90条） → TP78(AI), OR19(Acme)",
+		"└─ 核心专题：TP78(AI·193条)",
+		"SF:goal：目标（self）",
+		"SF:identity：身份（self）",
+	} {
+		if !strings.Contains(stableText, want) {
+			t.Fatalf("missing %q in structured L2b directory:\n%s", want, stableText)
+		}
+	}
+	if strings.Contains(stableText, "PJ46") || strings.Contains(stableText, "TP87") {
+		t.Fatalf("inactive project or noise topic leaked into resident BP2:\n%s", stableText)
+	}
+
+	// RefineDynamicDirectory purifies L4a after JEV drops the noise memory.
+	keptMem := workspace.Memory{ID: "m-kept", Groups: []workspace.MemoryGroup{{EntityID: "pe-collab"}}}
+	droppedMem := workspace.Memory{ID: "m-drop", Groups: []workspace.MemoryGroup{{EntityID: "tp-noise"}, {EntityID: "pj-stale"}}}
+	refined := RefineDynamicDirectory(u, []workspace.Memory{keptMem}, []workspace.Memory{keptMem, droppedMem})
+	if refined.ResidentIndexCount != u.ResidentIndexCount {
+		t.Fatalf("RefineDynamicDirectory mutated BP2 resident count: got %d want %d", refined.ResidentIndexCount, u.ResidentIndexCount)
+	}
+	var dyn strings.Builder
+	WriteUseDynamicGroups(&dyn, refined)
+	dynText := dyn.String()
+	if !strings.Contains(dynText, "PE89：协作伙伴（person，12条）") {
+		t.Fatalf("kept group missing from refined L4a:\n%s", dynText)
+	}
+	if strings.Contains(dynText, "TP87") || strings.Contains(dynText, "PJ46") {
+		t.Fatalf("JEV-dropped noise groups leaked into refined L4a:\n%s", dynText)
+	}
+
+	// Verify MatchDirectoryAlias resolves typed pointers, reclassified E* fallback, SF:*, and legacy G*.
+	for _, tc := range []struct{ raw, wantKey string }{
+		{"AR12", "entity:ar-tech"},
+		{"pj45", "entity:pj-active"},
+		{"E78", "entity:tp-ai"},
+		{"SF:goal", "self:goal"},
+		{"[PE89]", "entity:pe-collab"},
+	} {
+		if got, ok := MatchDirectoryAlias(tc.raw, refined.Index); !ok || got.Key != tc.wantKey {
+			t.Errorf("MatchDirectoryAlias(%q) = (%q, %v), want %q", tc.raw, got.Key, ok, tc.wantKey)
+		}
+	}
+}

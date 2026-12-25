@@ -63,16 +63,17 @@ func (c *Connection) UnmarshalJSON(data []byte) error {
 }
 
 type connectionFile struct {
-	Accounts        []ProviderAccount    `json:"accounts,omitempty"`
-	Text            *Connection          `json:"text,omitempty"`
-	Embedding       *Connection          `json:"embedding,omitempty"`
-	Transcription   *TranscriptionConfig `json:"transcription,omitempty"`
-	OpenRouter      *OpenRouterConfig    `json:"openrouter,omitempty"`
-	Pool            []PoolProvider       `json:"pool,omitempty"`
-	Routing         *RoutingPolicy       `json:"routing,omitempty"`
-	Search          *SearchConfig        `json:"search,omitempty"`
-	SearchProviders []SearchConfig       `json:"search_providers,omitempty"`
-	Decision        *DecisionSettings    `json:"decision,omitempty"`
+	Accounts          []ProviderAccount    `json:"accounts,omitempty"`
+	Text              *Connection          `json:"text,omitempty"`
+	Embedding         *Connection          `json:"embedding,omitempty"`
+	Transcription     *TranscriptionConfig `json:"transcription,omitempty"`
+	OpenRouter        *OpenRouterConfig    `json:"openrouter,omitempty"`
+	Pool              []PoolProvider       `json:"pool,omitempty"`
+	DisabledProviders []string             `json:"disabled_providers,omitempty"`
+	Routing           *RoutingPolicy       `json:"routing,omitempty"`
+	Search            *SearchConfig        `json:"search,omitempty"`
+	SearchProviders   []SearchConfig       `json:"search_providers,omitempty"`
+	Decision          *DecisionSettings    `json:"decision,omitempty"`
 }
 
 type ConnectionStatus struct {

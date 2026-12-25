@@ -576,3 +576,56 @@ func TestEditBuiltInChatGPTAndSIWCModelsDirectlyViaPool(t *testing.T) {
 		t.Fatalf("expected ErrInvalid when siwc manager is disabled, got %v", err)
 	}
 }
+
+func TestSetProviderEnabledAndSecretaryIDSkipDisabledBuiltIn(t *testing.T) {
+	r := newTestSettingsRegistry(t, &Codex{})
+	r.Config.Providers = []Provider{
+		{ID: "chatgpt", Name: "ChatGPT 订阅", Protocol: "codex", Model: "gpt-6.1-sol", InputPerMillion: 9, OutputPerMillion: 36, Vision: true, Search: true, CostMode: "subscription"},
+	}
+	r.Config.Extraction = "chatgpt"
+	if _, err := r.SavePoolProvider(PoolProvider{
+		ID:          "gemini-4-neon",
+		Name:        "Google Gemini",
+		Protocol:    "openai",
+		BaseURL:     "https://generativelanguage.googleapis.com/v1beta/openai",
+		APIKey:      "gem-fake-key",
+		Model:       "gemini-4-neon",
+		InputPrice:  3,
+		OutputPrice: 15,
+		Enabled:     true,
+	}); err != nil {
+		t.Fatalf("SavePoolProvider gemini: %v", err)
+	}
+	if _, err := r.SaveRoutingPolicy(RoutingPolicy{
+		AutoEnabled:           true,
+		BudgetDowngradePct:    80,
+		PreferLocalBackground: true,
+		SecretaryProvider:     "gemini-4-neon",
+	}); err != nil {
+		t.Fatalf("SaveRoutingPolicy: %v", err)
+	}
+	if got := r.SecretaryID(); got != "gemini-4-neon" {
+		t.Fatalf("SecretaryID = %q, want gemini-4-neon", got)
+	}
+
+	// Disabling built-in chatgpt via Tier-2 switch must remove it from routing & ExtractionID.
+	if err := r.SetProviderEnabled("chatgpt", false); err != nil {
+		t.Fatalf("SetProviderEnabled false: %v", err)
+	}
+	if r.Available("chatgpt") {
+		t.Fatalf("disabled chatgpt should not report Available")
+	}
+	if got := r.ExtractionID(); got != "gemini-4-neon" {
+		t.Fatalf("ExtractionID after disabling chatgpt = %q, want gemini-4-neon", got)
+	}
+	if got := r.SecretaryID(); got != "gemini-4-neon" {
+		t.Fatalf("SecretaryID after disabling chatgpt = %q, want gemini-4-neon", got)
+	}
+	// Re-enabling built-in chatgpt restores availability.
+	if err := r.SetProviderEnabled("chatgpt", true); err != nil {
+		t.Fatalf("SetProviderEnabled true: %v", err)
+	}
+	if !r.Available("chatgpt") {
+		t.Fatalf("re-enabled chatgpt should report Available")
+	}
+}

@@ -68,7 +68,33 @@ func (u *inputUnit) DefaultAgent() (string, bool) {
 	if u.store.Models == nil {
 		return "", false
 	}
-	return u.store.Models.ExtractionID(), true
+	agents, err := kernel.QueryDocuments[workspace.Agent](context.Background(), u.tx, "SELECT document FROM workspace_agents WHERE owner_id=$1 ORDER BY id", u.owner())
+	enabled := map[string]bool{}
+	var fallbackEnabled string
+	if err == nil {
+		for _, a := range agents {
+			if a.Enabled && a.Channel != "manual" && u.store.ModelAvailable(a.ID) {
+				enabled[a.ID] = true
+				if fallbackEnabled == "" {
+					fallbackEnabled = a.ID
+				}
+			}
+		}
+	}
+	// Prefer the Tier-1 "日常对话前台" route when it is enabled and available.
+	if sec, ok := u.store.Models.(interface{ SecretaryID() string }); ok {
+		if id := sec.SecretaryID(); id != "" && enabled[id] {
+			return id, true
+		}
+	}
+	ext := u.store.Models.ExtractionID()
+	if ext != "" && enabled[ext] {
+		return ext, true
+	}
+	if fallbackEnabled != "" {
+		return fallbackEnabled, true
+	}
+	return ext, true
 }
 
 func (u *inputUnit) Agent(ctx context.Context, id string) (workspace.Agent, error) {

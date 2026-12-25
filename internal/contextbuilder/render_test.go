@@ -280,15 +280,29 @@ func TestStructuredDirectoryTreeTypedPointersActiveProjectsAndJEVPurification(t 
 	WriteUseStable(&stable, u, zone, func(workspace.Memory) {})
 	stableText := stable.String()
 	for _, want := range []string{
-		"AR12：技术（180条）",
-		"├─ PJ45：核心系统（90条） → TP78(AI), OR19(Acme)",
-		"└─ 核心专题：TP78(AI·193条)",
+		"AR12：技术\n",
+		"├─ PJ45：核心系统 → TP78(AI), OR19(Acme)\n",
+		"└─ 核心专题：TP78(AI)\n",
 		"SF:goal：目标（self）",
 		"SF:identity：身份（self）",
 	} {
 		if !strings.Contains(stableText, want) {
 			t.Fatalf("missing %q in structured L2b directory:\n%s", want, stableText)
 		}
+	}
+	if strings.Contains(stableText, "180条") || strings.Contains(stableText, "90条") || strings.Contains(stableText, "193条") {
+		t.Fatalf("live memory counts leaked into BP2 resident directory:\n%s", stableText)
+	}
+	// Mutating live counts on resident groups must not alter BP2 bytes.
+	mutated := u
+	mutated.Index = append([]workspace.StatusCardRef(nil), u.Index...)
+	for i := range mutated.Index[:mutated.ResidentIndexCount] {
+		mutated.Index[i].Count += 17
+	}
+	var afterCountChange strings.Builder
+	WriteUseStable(&afterCountChange, mutated, zone, func(workspace.Memory) {})
+	if afterCountChange.String() != stableText {
+		t.Fatalf("BP2 resident directory changed after count update:\nbefore:\n%s\nafter:\n%s", stableText, afterCountChange.String())
 	}
 	if strings.Contains(stableText, "PJ46") || strings.Contains(stableText, "TP87") {
 		t.Fatalf("inactive project or noise topic leaked into resident BP2:\n%s", stableText)

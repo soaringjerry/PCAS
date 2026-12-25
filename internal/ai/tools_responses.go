@@ -29,6 +29,9 @@ func openAIResponsesToolDefs(defs []ToolDef) []any {
 func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	isOR := isOpenRouterURL(p.BaseURL)
+	if isOR && cache.CacheKey != "" {
+		ctx = withOpenRouterSessionID(ctx, cache.CacheKey)
+	}
 	inputItems := []any{
 		map[string]any{"role": "user", "content": prompt},
 	}
@@ -40,6 +43,7 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 	tools := openAIResponsesToolDefs(rt.defs)
 
 	synthesisRetry := false
+	retentionAllowed := true
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
 		roundStart := time.Now()
@@ -52,6 +56,10 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			"store":             false,
 		}
 		p.setPromptCacheKey(body, cache.CacheKey)
+		if !retentionAllowed {
+			delete(body, "prompt_cache_retention")
+		}
+		hadRetention := body["prompt_cache_retention"] != nil
 		if len(tools) > 0 {
 			// Keep the tool catalog attached on non-tool finalization turns to
 			// preserve the token-0 prompt-cache prefix; forbid tool use via tool_choice.
@@ -68,6 +76,9 @@ func (r *Registry) generateResponsesWithTools(ctx context.Context, p Provider, s
 			total.Searches = rt.searches
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
+		}
+		if hadRetention && body["prompt_cache_retention"] == nil {
+			retentionAllowed = false
 		}
 		usage := Result{InputTokens: resp.Usage.Input, OutputTokens: resp.Usage.Output, CachedInputTokens: resp.Usage.InputTokensDetails.CachedTokens, CacheWriteTokens: resp.Usage.InputTokensDetails.CacheWriteTokens}
 		if isOR && resp.Usage.Cost > 0 && !math.IsNaN(resp.Usage.Cost) && !math.IsInf(resp.Usage.Cost, 0) {

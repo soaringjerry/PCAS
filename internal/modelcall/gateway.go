@@ -505,6 +505,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 			HistoryPrefixBytes: request.HistoryPrefixBytes,
 			HistoryTurnOffsets: request.HistoryTurnOffsets,
 			PromptSections:     request.PromptSections,
+			LongTTL:            !isBackground && !request.IsSelfcheck() && (request.Function == "secretary" || request.Function == "deputy"),
 			Tools:              request.Tools,
 			Execute:            g.guardProbe(request, provider, request.Execute),
 			OnProgress:         progressFn,
@@ -542,7 +543,7 @@ func (g *Gateway) Call(ctx context.Context, request Request) (*PaidResult, error
 				if searchProv, ok := g.providers.(interface{ HasExternalWebSearch() bool }); ok && searchProv.HasExternalWebSearch() {
 					hasWeb := false
 					for _, t := range mode.Tools {
-						if t.Name == "web_search" {
+						if t.Name == "web_search" || t.Name == "scout_web_search" {
 							hasWeb = true
 							break
 						}

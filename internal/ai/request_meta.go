@@ -94,6 +94,9 @@ func (r *Registry) CacheMetadata(ctx context.Context, p Provider, system, prompt
 		if !rt.shouldStopOfferingTools(ctx, 0) {
 			defs = rt.defs
 		}
+	} else if m.Execute == nil && len(m.Tools) > 0 {
+		defs = m.Tools
+		m.PassiveTools = true
 	}
 	var tools []any
 	switch p.Protocol {

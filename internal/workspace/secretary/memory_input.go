@@ -47,6 +47,7 @@ type RenderedMemories struct {
 	// StableText holds the L1/L2 prefix-cache-friendly portion (rules,
 	// handovers, merged deadlines, resident directory).
 	StableText string
+	stableEnds contextbuilder.StableEnds
 	// DynamicText holds the L4 per-turn dynamic portion (candidate fine-grained
 	// groups, supplemental recalled memories, coverage notes).
 	DynamicText string
@@ -108,7 +109,7 @@ func RenderMemories(in Memories) RenderedMemories {
 				r.written.add(claim(alias, m).Ref, "other", line)
 			}
 		}
-		contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
+		r.stableEnds = contextbuilder.WriteUseStable(&stable, u, loc, writeTo(&stable))
 		stableCount := len(r.Claims)
 		contextbuilder.WriteUseDynamicMeta(&dynamicMeta, u)
 		if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {

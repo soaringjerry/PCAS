@@ -34,11 +34,11 @@ func TestSavedRunRetainsAnswerAndSelfcheckByteBoundaries(t *testing.T) {
 		t.Fatal(err)
 	}
 	answer := AnswerRequest("owner", "token", Snapshot{Run: saved, RawPrompt: saved.Brief})
-	if answer.CachePrefixBytes != len(prefix) || !strings.HasPrefix(answer.ModelInput, prefix) {
-		t.Fatalf("answer prefix has %d bytes, want %d", answer.CachePrefixBytes, len(prefix))
+	if answer.CachePrefixBytes != len(prefix) || answer.StaticPrefixBytes != len(prefix) || !strings.HasPrefix(answer.ModelInput, prefix) {
+		t.Fatalf("answer prefix has %d/%d bytes, want %d", answer.CachePrefixBytes, answer.StaticPrefixBytes, len(prefix))
 	}
 	check := SelfcheckRequest("owner", "token", saved, "初稿")
-	if check.CachePrefixBytes != len(run.Brief) || !strings.HasPrefix(check.ModelInput, run.Brief) {
-		t.Fatal("self-check did not reuse the full brief")
+	if check.CachePrefixBytes != len(prefix) || check.StaticPrefixBytes != len(prefix) || !strings.HasPrefix(check.ModelInput, run.Brief) {
+		t.Fatalf("self-check did not preserve static prefix %d (got %d/%d) over full brief", len(prefix), check.CachePrefixBytes, check.StaticPrefixBytes)
 	}
 }

@@ -55,7 +55,7 @@ func AnswerRequest(owner memory.ID, token string, snapshot Snapshot) modelcall.R
 		OwnerID: owner, ExecutionID: memory.ID(run.ID), RootExecutionID: memory.ID(run.ID), Function: "deputy", Stage: "answer",
 		ProviderID: run.AgentID, Instructions: instruction, Schema: schema, Search: true, ModeFallback: true, ContextBuilderVersion: "deputy-answer-v1",
 		Prompt: asJSON(snapshot), ModelInput: snapshot.RawPrompt, Refs: run.ContextVersions,
-		CachePrefixBytes: run.CachePrefixBytes,
+		CachePrefixBytes: run.CachePrefixBytes, StaticPrefixBytes: run.CachePrefixBytes,
 		Policy: modelcall.InteractivePolicy{Kind: "deputy", Token: token, Origin: run.CreatedAt, AgentID: run.AgentID, ThingID: run.ThingID, BudgetOwner: "deputy_run",
 			Usage: modelcall.Usage{Purpose: "deputy", RunID: run.ID, Tier: run.MemoryTier, Plan: asJSON(groups{run.MemoryGroups})}},
 	}
@@ -68,13 +68,17 @@ func AnswerRequest(owner memory.ID, token string, snapshot Snapshot) modelcall.R
 func SelfcheckRequest(owner memory.ID, token string, run workspace.Run, draft string) modelcall.Request {
 	baseInstruction, _ := Instructions(run.Kind)
 	input := SelfcheckPrompt(run.Brief, draft)
+	prefix := run.CachePrefixBytes
+	if prefix <= 0 {
+		prefix = len(run.Brief)
+	}
 	return modelcall.Request{
 		OwnerID: owner, ExecutionID: memory.ID(run.ID), RootExecutionID: memory.ID(run.ID),
 		Function: "deputy", Stage: "selfcheck", ProviderID: run.AgentID,
 		Instructions: prompts.SharedPrefix("deputy-selfcheck", baseInstruction.Name()), ContextBuilderVersion: "deputy-selfcheck-v1",
 		Prompt: asJSON(map[string]string{"rawPrompt": input}), ModelInput: input,
-		CachePrefixBytes: len(run.Brief),
-		Refs:             run.ContextVersions,
+		CachePrefixBytes: prefix, StaticPrefixBytes: run.CachePrefixBytes,
+		Refs: run.ContextVersions,
 		Policy: modelcall.InteractivePolicy{
 			Kind: "deputy", Token: token, Origin: run.CreatedAt,
 			AgentID: run.AgentID, ThingID: run.ThingID,

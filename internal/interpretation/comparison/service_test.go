@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -195,5 +196,14 @@ func TestRejudgeStageMustNameTheJobsRecordAndTheCurrentRule(t *testing.T) {
 		if err := service(f).Process(context.Background(), job); !errors.Is(err, memory.ErrInvalid) || len(f.log) != 0 {
 			t.Error("accepted", job.Stage, err, f.log)
 		}
+	}
+}
+
+func TestCompareModelInputKeepsSharedPrefixBeforeBlockB(t *testing.T) {
+	a := compareModelInput(json.RawMessage(`{"blockB":1,"refs":[{"id":"a"}],"fingerprint":"fp1","memories":[{"n":1},{"n":2}],"blockA":0,"group":{"key":"k","name":"n"},"rule":2}`))
+	b := compareModelInput(json.RawMessage(`{"blockB":2,"refs":[{"id":"b"}],"fingerprint":"fp2","memories":[{"n":1},{"n":3}],"blockA":0,"group":{"key":"k","name":"n"},"rule":2}`))
+	wantPrefix := `{"rule":2,"group":{"key":"k","name":"n"},"blockA":0,"memories":[{"n":1},`
+	if !strings.HasPrefix(a, wantPrefix) || !strings.HasPrefix(b, wantPrefix) {
+		t.Fatalf("expected shared stable prefix %q\ngot a=%s\ngot b=%s", wantPrefix, a, b)
 	}
 }

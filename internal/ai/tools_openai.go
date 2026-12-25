@@ -31,12 +31,17 @@ func openAIChatToolDefs(defs []ToolDef) []any {
 func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	isOR := isOpenRouterURL(p.BaseURL)
+	if isOR && cache.CacheKey != "" {
+		ctx = withOpenRouterSessionID(ctx, cache.CacheKey)
+	}
 	var sysMsg any = system
 	var userMsg any = prompt
 	cacheable := isOR && isOpenRouterCacheableModel(p.Model)
 	var breakpoint toolCacheBreakpoint
 	if cacheable {
 		sysMsg, userMsg, cacheable = p.cacheContents(system, prompt, rt.defs, cache, nil)
+	} else if p.Protocol == "openai" && isGoogleGeminiOpenAIURL(p.BaseURL) {
+		userMsg, _ = p.geminiImplicitUserContent(prompt, cache, nil)
 	}
 	messages := []any{
 		map[string]any{"role": "system", "content": sysMsg},
@@ -50,6 +55,7 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 	tools := openAIChatToolDefs(rt.defs)
 
 	synthesisRetry := false
+	retentionAllowed := true
 	lastRound := rt.maxRounds
 	for round := 0; round <= lastRound; round++ {
 		roundStart := time.Now()
@@ -61,6 +67,10 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			"stream":                false,
 		}
 		p.setPromptCacheKey(body, cache.CacheKey)
+		if !retentionAllowed {
+			delete(body, "prompt_cache_retention")
+		}
+		hadRetention := body["prompt_cache_retention"] != nil
 		if len(tools) > 0 {
 			// Keep the tool catalog in the request on non-tool finalization turns
 			// so token-0 prompt-cache prefixes stay intact; disable calls via tool_choice.
@@ -80,7 +90,10 @@ func (r *Registry) generateOpenAIChatWithTools(ctx context.Context, p Provider, 
 			total.ToolTraces = rt.traces
 			return p.accountWithError(total, system+prompt, nil, err), err
 		}
-		usage := Result{InputTokens: max(resp.Usage.Input, resp.Usage.Prompt), OutputTokens: max(resp.Usage.Output, resp.Usage.Completion), CachedInputTokens: max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens), CacheWriteTokens: max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)}
+		if hadRetention && body["prompt_cache_retention"] == nil {
+			retentionAllowed = false
+		}
+		usage := Result{InputTokens: max(resp.Usage.Input, resp.Usage.Prompt), OutputTokens: max(resp.Usage.Output, resp.Usage.Completion), CachedInputTokens: max(resp.Usage.PromptTokensDetails.CachedTokens, resp.Usage.InputTokensDetails.CachedTokens, resp.Usage.PromptCacheHit), CacheWriteTokens: max(resp.Usage.PromptTokensDetails.CacheWriteTokens, resp.Usage.InputTokensDetails.CacheWriteTokens)}
 		if isOR && resp.Usage.Cost > 0 && !math.IsNaN(resp.Usage.Cost) && !math.IsInf(resp.Usage.Cost, 0) {
 			usage.Cost = resp.Usage.Cost
 			orCostRounds++

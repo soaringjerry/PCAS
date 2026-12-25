@@ -147,12 +147,17 @@ func WriteUse(b *strings.Builder, u UseContext, loc *time.Location, write func(w
 	WriteUseDynamic(b, u, loc, write)
 }
 
+// StableEnds marks byte offsets inside the stable memory block so callers can
+// record exact BP2 section spans without scanning rendered text.
+type StableEnds struct{ Rules, Handover, Deadlines int }
+
 // WriteUseStable writes the L1/L2 prefix-cache-friendly portion of memory use:
 // unrestricted assistant rules, project/global handovers (with conflict
 // precedence), entity-merged deadlines, and the resident top-level directory.
-func WriteUseStable(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) {
+func WriteUseStable(b *strings.Builder, u UseContext, loc *time.Location, write func(workspace.Memory)) (ends StableEnds) {
 	if !u.Ready && len(u.Rules) == 0 && len(u.Deadlines) == 0 {
 		WriteProjectHandover(b, u.ProjectHandover)
+		ends.Handover, ends.Deadlines = b.Len(), b.Len()
 		return
 	}
 	// L1 Static Prefix: long-standing assistant rules come first so they stay
@@ -163,19 +168,23 @@ func WriteUseStable(b *strings.Builder, u UseContext, loc *time.Location, write 
 		fmt.Fprintln(b, u.RequirementScopes[m.ID])
 		write(m)
 	}
+	ends.Rules = b.Len()
 	// L2 Session-Stable Layer: project handover, global handover (with explicit
 	// precedence over stale prose), deduplicated deadlines, and resident directory.
 	WriteProjectHandover(b, u.ProjectHandover)
 	if u.Handover.Body != "" {
 		fmt.Fprintf(b, "\n交接说明（写于 %s；重写期间照常参考上一份；若与下方带时间戳的结构化记录冲突，以最新 M*/P*/T* 为准）：\n%s\n", u.Handover.BuiltAt, u.Handover.Body)
 	}
+	ends.Handover = b.Len()
 	fmt.Fprintln(b, "\n"+datesInstructions)
 	writeMergedDeadlines(b, u, write)
+	ends.Deadlines = b.Len()
 	if u.Ready {
 		residentCount := residentIndexCount(u)
 		fmt.Fprintln(b, "\n"+groupsInstructions)
 		writeResidentDirectory(b, u.Index[:residentCount])
 	}
+	return
 }
 
 // WriteUseDynamic writes the L4 per-turn dynamic tail: recall-matched candidate

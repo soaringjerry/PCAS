@@ -28,6 +28,9 @@ func anthropicToolDefs(defs []ToolDef) []any {
 func (r *Registry) generateAnthropicWithTools(ctx context.Context, p Provider, system, prompt string, cache GenerationMode, rt *toolLoopRuntime) (outcome Result, callErr error) {
 	defer measureInvocation(ctx, &outcome)()
 	isOR := isOpenRouterURL(p.BaseURL)
+	if isOR && cache.CacheKey != "" {
+		ctx = withOpenRouterSessionID(ctx, cache.CacheKey)
+	}
 	sysField, userField, _ := p.cacheContents(system, prompt, rt.defs, cache, nil)
 	var breakpoint toolCacheBreakpoint
 	messages := []any{

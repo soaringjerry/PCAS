@@ -38,7 +38,7 @@ func composeCacheSample(t *testing.T, c Context, use contextbuilder.UseContext, 
 func TestSecretaryPrefixIgnoresLiveChanges(t *testing.T) {
 	now := time.Date(2026, 1, 1, 8, 0, 0, 0, time.UTC)
 	stamp := now.Format(time.RFC3339)
-	for _, change := range []string{"clock", "global", "project", "count", "deadline", "task", "update"} {
+	for _, change := range []string{"clock", "global", "project", "count", "structured_count", "deadline", "task", "update"} {
 		t.Run(change, func(t *testing.T) {
 			c := Context{History: []workspace.SecretaryTurn{{Text: "上次", Reply: "收到"}}}
 			use := contextbuilder.UseContext{
@@ -47,6 +47,14 @@ func TestSecretaryPrefixIgnoresLiveChanges(t *testing.T) {
 				Index:           []workspace.StatusCardRef{{Key: "project", Kind: "project", Name: "示例", Count: 3}},
 				Deadlines:       []workspace.Deadline{{ID: "d", Title: "提交报告", At: &stamp, Kind: "deadline"}},
 				DeadlineStates:  map[string]string{"d": "upcoming"},
+			}
+			if change == "structured_count" {
+				use.Index = []workspace.StatusCardRef{
+					{Key: "entity:ar1", Kind: "area", Name: "工作", Count: 42, ShortID: 1, ShortCode: "AR1"},
+					{Key: "entity:pj2", Kind: "project", Name: "示例项目", Count: 18, ShortID: 2, ShortCode: "PJ2", ParentKey: "entity:ar1", Active: true, Links: []string{"TP3(后端)", "TP4(架构)"}},
+					{Key: "entity:tp3", Kind: "topic", Name: "后端", Count: 10, ShortID: 3, ShortCode: "TP3", ParentKey: "entity:ar1"},
+					{Key: "entity:tp4", Kind: "topic", Name: "架构", Count: 9, ShortID: 4, ShortCode: "TP4", ParentKey: "entity:ar1"},
+				}
 			}
 			if change == "update" {
 				c.Tasks = []workspace.Item{{Title: "示例任务", Status: "todo"}}
@@ -59,6 +67,10 @@ func TestSecretaryPrefixIgnoresLiveChanges(t *testing.T) {
 				use.ProjectHandover.Stale = true
 			case "count":
 				use.Index[0].Count++
+			case "structured_count":
+				use.Index[0].Count += 5
+				use.Index[1].Count += 3
+				use.Index[3].Count += 10
 			case "deadline":
 				use.DeadlineStates["d"] = "expired_unknown"
 			case "update":

@@ -160,16 +160,27 @@ func (u useUnit) enrichDirectoryRelations(ctx context.Context, agent workspace.A
 		}
 	}
 	for srcIdx, dstList := range neighbors {
+		if len(dstList) > maxDirectoryLinksPerGroup {
+			slices.SortFunc(dstList, func(a, b int) int {
+				return cmp.Or(
+					cmp.Compare(groups[b].Count, groups[a].Count),
+					cmp.Compare(groups[a].ShortID, groups[b].ShortID),
+					cmp.Compare(groups[a].Key, groups[b].Key),
+				)
+			})
+			dstList = dstList[:maxDirectoryLinksPerGroup]
+		}
+		// Keep rendered cross-chapter neighbor order independent of live memory
+		// counts so extraction increments do not shuffle BP2 directory text.
 		slices.SortFunc(dstList, func(a, b int) int {
 			return cmp.Or(
-				cmp.Compare(groups[b].Count, groups[a].Count),
 				cmp.Compare(groups[a].ShortID, groups[b].ShortID),
+				cmp.Compare(groups[a].Name, groups[b].Name),
 				cmp.Compare(groups[a].Key, groups[b].Key),
 			)
 		})
-		limit := min(len(dstList), maxDirectoryLinksPerGroup)
-		links := make([]string, 0, limit)
-		for _, di := range dstList[:limit] {
+		links := make([]string, 0, len(dstList))
+		for _, di := range dstList {
 			links = append(links, groups[di].ShortCode+"("+groups[di].Name+")")
 		}
 		groups[srcIdx].Links = links

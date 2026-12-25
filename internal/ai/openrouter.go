@@ -173,6 +173,9 @@ func (r *Registry) applyOpenRouterHeaders(req *http.Request, baseURL string) {
 	req.Header.Set("HTTP-Referer", siteURL)
 	req.Header.Set("X-Title", appName)
 	req.Header.Set("X-OpenRouter-Title", appName)
+	if sid := openRouterSessionID(req.Context()); sid != "" {
+		req.Header.Set("x-session-id", sid)
+	}
 }
 
 func (r *Registry) httpClient() *http.Client {

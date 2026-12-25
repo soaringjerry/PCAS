@@ -13,7 +13,7 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
 
-func TestPhase26B6ModelAddsOneCanonicalNovelDomain(t *testing.T) {
+func TestModelAddsOneCanonicalNovelDomain(t *testing.T) {
 	f := phase26LoadFixture(t)
 	m := phase26NewModel(t, f)
 	name := "Fictitious novel glaze research"
@@ -56,7 +56,7 @@ func TestPhase26B6ModelAddsOneCanonicalNovelDomain(t *testing.T) {
 	t.Log("two 40-memory batches reuse one model-selected canonical novel domain, with no extra semantic model call")
 }
 
-func TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
+func TestSemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
 	f := phase26LoadFixture(t)
 	m := phase26NewModel(t, f)
 	phase26Exec(t, f, `INSERT INTO record_grants(owner_id,record_id,principal_id) SELECT owner_id,id,'phase26' FROM memory_records WHERE owner_id=$1 ON CONFLICT DO NOTHING`, f.Scope.OwnerID)
@@ -65,12 +65,15 @@ func TestPhase26C3SemanticGroupAndDepthPiggybackPrimaryAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := f.Corpus.Groups[295].Name
-	line := regexp.MustCompile(`(?:AR|PJ|TP|PE|OR|PL|E|G)[0-9]+：` + regexp.QuoteMeta(target) + `（`)
+	line := regexp.MustCompile(`((?:AR|PJ|TP|PE|OR|PL|E|G)[0-9]+)(?:：` + regexp.QuoteMeta(target) + `(?:（| →|\r?\n|$)|\(` + regexp.QuoteMeta(target) + `\))`)
 	ids := regexp.MustCompile(`[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 	m.mu.Lock()
 	m.Reply = func(c phase26Call) string {
 		if strings.Contains(c.System, "唯一前台声音") {
-			alias := strings.TrimSuffix(strings.TrimSuffix(line.FindString(c.Prompt), "（"), "："+target)
+			var alias string
+			if match := line.FindStringSubmatch(c.Prompt); len(match) > 1 {
+				alias = match[1]
+			}
 			b, _ := json.Marshal(map[string]any{"reply": "Fictitious semantic answer.", "actions": []any{}, "used": []string{}, "memoryPlan": map[string]any{"depth": "heavy", "groups": []string{alias}}})
 			return string(b)
 		}

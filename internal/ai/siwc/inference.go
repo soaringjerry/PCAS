@@ -22,8 +22,8 @@ type Model struct {
 	Visibility string `json:"visibility"`
 }
 type Result struct {
-	Text                      string
-	InputTokens, OutputTokens int
+	Text                                         string
+	InputTokens, CachedInputTokens, OutputTokens int
 }
 
 func (m *Manager) models(ctx context.Context, a Account) ([]Model, error) {
@@ -213,8 +213,11 @@ func consumeStream(resp *http.Response, onDelta func(string)) (Result, error) {
 			Response struct {
 				Error struct{ Code, Param string } `json:"error"`
 				Usage struct {
-					Input  int `json:"input_tokens"`
-					Output int `json:"output_tokens"`
+					Input              int `json:"input_tokens"`
+					Output             int `json:"output_tokens"`
+					InputTokensDetails struct {
+						CachedTokens int `json:"cached_tokens"`
+					} `json:"input_tokens_details"`
 				} `json:"usage"`
 				Output []struct {
 					Content []struct{ Type, Text string } `json:"content"`
@@ -254,7 +257,9 @@ func consumeStream(resp *http.Response, onDelta func(string)) (Result, error) {
 			if final.Len() > 0 {
 				result.Text = final.String()
 			}
-			result.InputTokens, result.OutputTokens = event.Response.Usage.Input, event.Response.Usage.Output
+			result.InputTokens = event.Response.Usage.Input
+			result.CachedInputTokens = event.Response.Usage.InputTokensDetails.CachedTokens
+			result.OutputTokens = event.Response.Usage.Output
 			if strings.TrimSpace(result.Text) == "" {
 				return false, fmt.Errorf("ChatGPT completed without text")
 			}

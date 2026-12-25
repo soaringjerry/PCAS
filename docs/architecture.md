@@ -268,9 +268,12 @@ Automatic scheduling cannot supply this authorization.
 
 The secretary measures section boundaries in bytes after masking identifiers.
 The static boundary precedes conversation history. The history boundary includes each retained turn and its visible receipts.
-Anthropic can cache the system, static context, retained history and latest tool result.
-OpenRouter Gemini uses one static marker. Official OpenAI requests use implicit caching and an owner-scoped routing key.
-Multi-round tool loops keep the tool catalog attached on non-tool finalization and synthesis-retry rounds and set `tool_choice` to `"none"` (or `{"type":"none"}` on Anthropic) so the token-0 prefix stays cacheable while `toolsOffered` still records `false`.
+Anthropic can cache the system, static context, retained history and latest tool result (with opt-in `PCAS_ANTHROPIC_CACHE_TTL=1h` on interactive static BP1/BP2 layers while keeping BP3/BP4 at 5 minutes).
+OpenRouter Gemini uses one static marker, direct Google Gemini OpenAI-compat splits static and per-turn parts without `cache_control`, and OpenRouter requests carry an opaque `x-session-id` header for provider sticky routing.
+Official OpenAI requests use implicit caching, an owner-scoped `prompt_cache_key`, and `prompt_cache_retention: "24h"` on supported GPT-5/4.1 models with automatic 400 fallback.
+Multi-round tool loops and passive `selfcheck` turns (both Secretary and Deputy) keep the identical tool catalog attached with `tool_choice` set to `"none"` (or `{"type":"none"}` on Anthropic, skipping throwaway user-block `cache_control` writes) so the token-0 prefix stays cacheable while `toolsOffered` still records `false`.
+BP2 resident L2b directory entries omit live member counts and sort core topics and cross-chapter links deterministically so background extractions do not invalidate BP2/BP3.
+Background batch jobs (`organize`, `compare`, `graph_weave`) place shared reference fields first and pass explicit static prefix breakpoints via `jobcall`.
 The call journal stores effective tool hashes, section ranges, cache markers and per-round usage in request metadata version 2.
 A marker records a request. Only provider usage confirms a cache hit.
 

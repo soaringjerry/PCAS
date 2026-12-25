@@ -15,6 +15,7 @@ type openAIChatUsage struct {
 	Input               int     `json:"input_tokens"`
 	Output              int     `json:"output_tokens"`
 	Cost                float64 `json:"cost"`
+	PromptCacheHit      int     `json:"prompt_cache_hit_tokens"`
 	PromptTokensDetails struct {
 		CachedTokens     int `json:"cached_tokens"`
 		CacheWriteTokens int `json:"cache_write_tokens"`
@@ -259,6 +260,7 @@ func mergeOpenAIChatUsage(dst *openAIChatUsage, src openAIChatUsage) {
 		dst.Output = max(dst.Output, src.Output)
 		dst.Completion = max(dst.Completion, src.Completion)
 	}
+	dst.PromptCacheHit = max(dst.PromptCacheHit, src.PromptCacheHit)
 	dst.PromptTokensDetails.CachedTokens = max(dst.PromptTokensDetails.CachedTokens, src.PromptTokensDetails.CachedTokens)
 	dst.PromptTokensDetails.CacheWriteTokens = max(dst.PromptTokensDetails.CacheWriteTokens, src.PromptTokensDetails.CacheWriteTokens)
 	dst.InputTokensDetails.CachedTokens = max(dst.InputTokensDetails.CachedTokens, src.InputTokensDetails.CachedTokens)
@@ -640,7 +642,7 @@ func (r *Registry) generateHTTPStreamingResult(ctx context.Context, p Provider, 
 		return p.accountWithError(Result{}, system+prompt, image, err), err
 	}
 	inTok := max(streamUsage.Input, streamUsage.Prompt)
-	cachedTok := max(streamUsage.PromptTokensDetails.CachedTokens, streamUsage.InputTokensDetails.CachedTokens)
+	cachedTok := max(streamUsage.PromptTokensDetails.CachedTokens, streamUsage.InputTokensDetails.CachedTokens, streamUsage.PromptCacheHit)
 	cacheWriteTok := max(streamUsage.PromptTokensDetails.CacheWriteTokens, streamUsage.InputTokensDetails.CacheWriteTokens)
 	if p.Protocol == "anthropic" {
 		cachedTok = max(cachedTok, cacheRead)
@@ -675,6 +677,7 @@ func (r *Registry) generateHTTPStreaming(ctx context.Context, p Provider, path s
 		usage.Output = resp.Usage.Output
 		usage.Cost = resp.Usage.Cost
 		usage.InputTokensDetails.CachedTokens = resp.Usage.InputTokensDetails.CachedTokens
+		usage.InputTokensDetails.CacheWriteTokens = resp.Usage.InputTokensDetails.CacheWriteTokens
 		if resp.IncompleteDetails != nil {
 			finishReason = strings.TrimSpace(resp.IncompleteDetails.Reason)
 		}

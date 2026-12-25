@@ -111,6 +111,11 @@ func (r *Registry) callStreamingJSON(
 	wantOpts := path == "/chat/completions"
 	reqBody := cloneStreamBody(body, wantOpts)
 	resp, key, err := r.doProviderRequest(ctx, p, path, reqBody, true)
+	if err != nil && body["prompt_cache_retention"] != nil && isPromptCacheRetentionRejected(err) && ctx.Err() == nil {
+		delete(body, "prompt_cache_retention")
+		reqBody = cloneStreamBody(body, wantOpts)
+		resp, key, err = r.doProviderRequest(ctx, p, path, reqBody, true)
+	}
 	if err != nil && wantOpts && isStreamOptionsRejected(err) && ctx.Err() == nil {
 		reqBody = cloneStreamBody(body, false)
 		resp, key, err = r.doProviderRequest(ctx, p, path, reqBody, true)

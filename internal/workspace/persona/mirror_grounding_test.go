@@ -175,3 +175,49 @@ func TestMirrorTracksInlineEvidenceInProse(t *testing.T) {
 		}
 	}
 }
+
+func TestMirrorCoercesStringRecentArcListsWhileKeepingValidationStrict(t *testing.T) {
+	aliases := map[string]memory.Ref{"E1": ref(1), "E2": ref(2), "E3": ref(3)}
+	raw := mirrorJSON(t, groundedMirror())
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatal(err)
+	}
+	arc := payload["recentArc"].(map[string]any)
+	arc["rising"] = "胶片摄影；深夜写作 [e3]"
+	arc["cooling"] = "- 短视频浏览\n- 无关社交"
+	coercedBytes, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, used, ok := ParseMirrorOutput(string(coercedBytes), aliases)
+	if !ok {
+		t.Fatalf("expected string rising/cooling fallback to parse cleanly: %s", string(coercedBytes))
+	}
+	if !slices.Equal(got.RecentArc.Rising, []string{"胶片摄影", "深夜写作 [E3]"}) ||
+		!slices.Equal(got.RecentArc.Cooling, []string{"短视频浏览", "无关社交"}) ||
+		!slices.Equal(used, []memory.Ref{ref(1), ref(2), ref(3)}) {
+		t.Fatalf("unexpected coerced recentArc: %+v used=%v", got.RecentArc, used)
+	}
+
+	// Non-string / overlong / ungrounded / invalid-citation cases must still be rejected.
+	for _, mutate := range []func(map[string]any){
+		func(a map[string]any) { a["rising"] = 123 },
+		func(a map[string]any) { a["rising"] = strings.Repeat("字", 121) },
+		func(a map[string]any) { a["rising"] = "胶片摄影 [E999]" },
+		func(a map[string]any) {
+			a["rising"] = "无依据话题"
+			a["cooling"] = ""
+			a["currentMoodAndMomentum"] = ""
+			a["evidence"] = []string{}
+		},
+	} {
+		var bad map[string]any
+		_ = json.Unmarshal([]byte(raw), &bad)
+		mutate(bad["recentArc"].(map[string]any))
+		b, _ := json.Marshal(bad)
+		if _, _, ok := ParseMirrorOutput(string(b), aliases); ok {
+			t.Fatalf("accepted invalid coerced recentArc: %s", string(b))
+		}
+	}
+}

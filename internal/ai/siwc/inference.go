@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
 )
@@ -37,7 +39,36 @@ func (m *Manager) models(ctx context.Context, a Account) ([]Model, error) {
 			out = append(out, model)
 		}
 	}
+	m.storeCatalog(a, out)
 	return out, nil
+}
+func (m *Manager) storeCatalog(a Account, models []Model) {
+	if a.ClientID == "" || a.Session == "" {
+		return
+	}
+	m.mu.Lock()
+	m.catalog = cachedCatalog{
+		clientID:  a.ClientID,
+		session:   a.Session,
+		models:    slices.Clone(models),
+		fetchedAt: time.Now(),
+	}
+	m.mu.Unlock()
+}
+func (m *Manager) cachedModels(ctx context.Context, a Account) ([]Model, error) {
+	ttl := m.catalogTTL
+	if ttl <= 0 {
+		ttl = defaultCatalogTTL
+	}
+	m.mu.Lock()
+	if m.catalog.clientID == a.ClientID && m.catalog.session == a.Session &&
+		len(m.catalog.models) > 0 && time.Since(m.catalog.fetchedAt) < ttl {
+		hit := slices.Clone(m.catalog.models)
+		m.mu.Unlock()
+		return hit, nil
+	}
+	m.mu.Unlock()
+	return m.models(ctx, a)
 }
 func (m *Manager) Models(ctx context.Context) ([]Model, error) {
 	a, err := m.access(ctx, false)
@@ -76,7 +107,7 @@ func (m *Manager) Vision(ctx context.Context, model, instruction, dataURL string
 func (m *Manager) generate(ctx context.Context, model, instructions, prompt, dataURL string) (Result, error) {
 	a, err := m.access(ctx, false)
 	if err != nil {
-		return Result{}, err
+		return Result{}, preInference(err)
 	}
 	if model == "" {
 		model = a.Model
@@ -84,9 +115,9 @@ func (m *Manager) generate(ctx context.Context, model, instructions, prompt, dat
 	// A model the owner typed in is sent as is: the catalog may not list every
 	// model the account can run, and the provider rejects one it cannot.
 	if !(a.ModelManual && model != "" && model == a.Model) {
-		models, err := m.models(ctx, a)
+		models, err := m.cachedModels(ctx, a)
 		if err != nil {
-			return Result{}, err
+			return Result{}, preInference(err)
 		}
 		if model == "" && len(models) > 0 {
 			model = models[0].Slug
@@ -98,7 +129,7 @@ func (m *Manager) generate(ctx context.Context, model, instructions, prompt, dat
 			}
 		}
 		if !found {
-			return Result{}, &ProviderError{Status: 400, Code: "subscription_sharing_unsupported_capability", Param: "model"}
+			return Result{}, preInference(&ProviderError{Status: 400, Code: "subscription_sharing_unsupported_capability", Param: "model"})
 		}
 	}
 	var content any = prompt
@@ -323,6 +354,7 @@ func (m *Manager) Import(ctx context.Context, path string) error {
 	if !seen[imported.Active] {
 		return fmt.Errorf("invalid transfer active registration")
 	}
+	m.invalidateCatalog()
 	return m.locked(ctx, func(d *diskState) error {
 		for _, a := range imported.Accounts {
 			old := d.account(a.ClientID)

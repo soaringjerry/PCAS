@@ -414,7 +414,7 @@ func (p Provider) accountWithError(result Result, input string, image *Image, er
 	// An upstream rate-limit rejection (HTTP 429 / quota limit) that returned
 	// zero usage was rejected before inference: do not fabricate phantom token
 	// counts or cost in model_usage.
-	if err != nil && IsRateLimited(err) && result.InputTokens == 0 && result.OutputTokens == 0 {
+	if err != nil && (IsRateLimited(err) || isPreInferenceError(err)) && result.InputTokens == 0 && result.OutputTokens == 0 {
 		result.Cost = 0
 		result.CacheSavings = 0
 		result.InputEstimated = false

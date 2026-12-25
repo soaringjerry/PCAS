@@ -135,3 +135,63 @@ func TestDayActivityHourlyAggregationHourFilterDSTAndOwnerIsolation(t *testing.T
 		t.Fatalf("other owner saw events: %+v", otherResp)
 	}
 }
+
+func TestDayActivityDeduplicatesStageFailureEchoOfFailedCall(t *testing.T) {
+	s, scope, ctx := testStore(t), owner(), context.Background()
+	workspaceCommand(t, s, scope, workspace.Command{
+		Type:  "updateSettings",
+		Patch: kernel.JSON(map[string]string{"timezone": "UTC"}),
+	})
+	day := time.Date(2026, 11, 2, 0, 30, 0, 0, time.UTC)
+	failedJobID := string(memory.NewID())
+	personaJobID := string(memory.NewID())
+
+	// 1. A failed model call + companion stage failure with the same job_id & reason
+	//    must count as 1 failure (not 2) in both day summary and hourly buckets.
+	if _, err := s.Pool.Exec(ctx,
+		`INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,input_manifest,outcome,error_code,accounting_state,recovery_state,created_at,started_at,finished_at)
+		 VALUES
+		 ($1,gen_random_uuid(),$2,$2,1,1,'graph_weave','memory.graph_weave','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'failed','model_call_failed','settled','active',$4,$4,$5),
+		 ($1,gen_random_uuid(),$3,$3,1,1,'persona','memory.persona','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'returned','','settled','active',$4,$4,$5)`,
+		string(scope.OwnerID), failedJobID, personaJobID, day, day.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Pool.Exec(ctx,
+		`INSERT INTO background_stage_events(owner_id,job_id,stage,outcome,reason,count,at) VALUES
+		 ($1,$2,'memory.graph_weave','failure','model_call_failed',1,$4),
+		 ($1,$3,'memory.persona','failure','persona_output_invalid',1,$4)`,
+		string(scope.OwnerID), failedJobID, personaJobID, day.Add(3*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+
+	raw, err := s.DayActivity(ctx, scope, "2026-11-02", 50, 0)
+	if err != nil {
+		t.Fatalf("DayActivity: %v", err)
+	}
+	var resp struct {
+		Summary struct {
+			Failures int `json:"failures"`
+		} `json:"summary"`
+		Hourly []dayActivityHourlyRow `json:"hourly"`
+	}
+	if err := json.Unmarshal(raw, &resp); err != nil {
+		t.Fatal(err)
+	}
+	// Expected failures = 1 (graph_weave call failure; stage echo deduped) + 1 (persona stage failure after returned call) = 2.
+	if resp.Summary.Failures != 2 {
+		t.Fatalf("expected 2 deduplicated failures in summary, got %d (hourly=%+v)", resp.Summary.Failures, resp.Hourly)
+	}
+	totalHourlyFailures := 0
+	for _, row := range resp.Hourly {
+		totalHourlyFailures += row.Failures
+		if row.Kind == "stage" && row.Function == "memory.graph_weave" && row.Failures != 0 {
+			t.Fatalf("expected graph_weave stage echo failures=0, got %+v", row)
+		}
+		if row.Kind == "stage" && row.Function == "memory.persona" && row.Failures != 1 {
+			t.Fatalf("expected persona stage failure=1, got %+v", row)
+		}
+	}
+	if totalHourlyFailures != 2 {
+		t.Fatalf("expected 2 total hourly failures, got %d (%+v)", totalHourlyFailures, resp.Hourly)
+	}
+}

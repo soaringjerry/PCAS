@@ -116,7 +116,14 @@ const activityDaySQL = `WITH calls AS (
         count(*) FILTER(WHERE
           (outcome IN ('failed','failure','unknown')
             AND NOT (kind='call' AND coalesce(evidence->>'recoveryState','')='replaced')
-            AND NOT (kind='stage' AND reason='schedule_background_write_busy'))
+            AND NOT (kind='stage' AND reason='schedule_background_write_busy')
+            AND NOT (kind='stage' AND execution_id IS NOT NULL AND EXISTS(
+              SELECT 1 FROM calls fc
+              WHERE fc.execution_id::text = events.execution_id
+                AND fc.error_code = events.reason
+                AND ((fc.outcome IN ('failed','unknown') AND fc.recovery_state <> 'replaced')
+                  OR fc.recovery_state IN ('exhausted','budget_exhausted'))
+            )))
           OR (kind='call' AND coalesce(evidence->>'recoveryState','') IN ('exhausted','budget_exhausted')))::int AS failures,
         count(*) FILTER(WHERE outcome IN ('deferred','waiting') OR (kind='stage' AND reason='schedule_background_write_busy'))::int AS deferrals
  FROM events
@@ -132,7 +139,14 @@ SELECT jsonb_build_object(
    'failures',(SELECT count(*) FROM events WHERE
      (outcome IN ('failed','failure','unknown')
        AND NOT (kind='call' AND coalesce(evidence->>'recoveryState','')='replaced')
-       AND NOT (kind='stage' AND reason='schedule_background_write_busy'))
+       AND NOT (kind='stage' AND reason='schedule_background_write_busy')
+       AND NOT (kind='stage' AND execution_id IS NOT NULL AND EXISTS(
+         SELECT 1 FROM calls fc
+         WHERE fc.execution_id::text = events.execution_id
+           AND fc.error_code = events.reason
+           AND ((fc.outcome IN ('failed','unknown') AND fc.recovery_state <> 'replaced')
+             OR fc.recovery_state IN ('exhausted','budget_exhausted'))
+       )))
      OR (kind='call' AND coalesce(evidence->>'recoveryState','') IN ('exhausted','budget_exhausted'))),
    'deferrals',(SELECT count(*) FROM events WHERE outcome IN ('deferred','waiting') OR (kind='stage' AND reason='schedule_background_write_busy')),
    'overflows',(SELECT count(*) FROM events WHERE outcome='overflow')),

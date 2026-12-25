@@ -3,10 +3,12 @@ import { useNavigate } from 'react-router'
 import { ArrowLeft, ChevronLeft, ChevronRight, RotateCw } from 'lucide-react'
 import { civilDate, formatCivil } from '../../domain/time'
 import {
+  failedCallReasonKeys,
   functionLabel,
   isEventDeferred,
   isEventOverflow,
   isEventProblem,
+  isRedundantStageFailure,
   shiftCivilDate,
   type ActivityEvent,
 } from '../../domain/observe'
@@ -147,8 +149,9 @@ export function ObserveTodayView({
     let failures = 0
     let deferrals = 0
     let overflows = 0
+    const failedCallKeys = failedCallReasonKeys(events)
     for (const e of events) {
-      if (isEventProblem(e)) failures++
+      if (isEventProblem(e) && !isRedundantStageFailure(e, failedCallKeys)) failures++
       if (isEventDeferred(e)) deferrals++
       if (isEventOverflow(e)) overflows++
     }

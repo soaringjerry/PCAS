@@ -59,6 +59,55 @@ type RecentArcInsight struct {
 	Evidence               []string `json:"evidence"`
 }
 
+// flexStringList decodes either a JSON string array or a single prose string
+// (emitted occasionally when ModeFallback omits native output_schema) into a
+// non-nil slice of trimmed phrases. Nulls are still rejected by unambiguous().
+type flexStringList []string
+
+func (l *flexStringList) UnmarshalJSON(data []byte) error {
+	var list []string
+	if err := json.Unmarshal(data, &list); err == nil {
+		if list == nil {
+			list = []string{}
+		}
+		*l = list
+		return nil
+	}
+	var single string
+	if err := json.Unmarshal(data, &single); err != nil {
+		return err
+	}
+	parts := strings.FieldsFunc(single, func(r rune) bool {
+		return r == '\n' || r == '；' || r == ';'
+	})
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(p), "-•·* "))
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	*l = out
+	return nil
+}
+
+type rawRecentArcInsight struct {
+	Rising                 flexStringList `json:"rising"`
+	Cooling                flexStringList `json:"cooling"`
+	CurrentMoodAndMomentum string         `json:"currentMoodAndMomentum"`
+	Evidence               []string       `json:"evidence"`
+}
+
+type rawPersonaMirror struct {
+	Headline             string              `json:"headline"`
+	CoreMotifs           []MirrorInsight     `json:"coreMotifs"`
+	PersonaVsCore        DualFacetInsight    `json:"personaVsCore"`
+	StatedVsRevealed     []ContrastInsight   `json:"statedVsRevealed"`
+	RelationalGravity    RelationalInsight   `json:"relationalGravity"`
+	RecentArc            rawRecentArcInsight `json:"recentArc"`
+	WorkingAdviceForTeam []string            `json:"workingAdviceForTeam"`
+}
+
 // encoding/json otherwise accepts null strings and merges duplicate
 // properties, which could silently replace an insight or its provenance.
 func unambiguous(d *json.Decoder, depth int) bool {
@@ -122,9 +171,27 @@ func ParseMirrorOutput(raw string, validAliases map[string]memory.Ref) (PersonaM
 	if !json.Valid([]byte(raw)) || !unambiguous(json.NewDecoder(strings.NewReader(raw)), 0) {
 		return PersonaMirror{}, nil, false
 	}
+	var rawMirror rawPersonaMirror
 	d := json.NewDecoder(strings.NewReader(raw))
 	d.DisallowUnknownFields()
-	if d.Decode(&m) != nil || !bounded(m.Headline, 240) ||
+	if d.Decode(&rawMirror) != nil {
+		return PersonaMirror{}, nil, false
+	}
+	m = PersonaMirror{
+		Headline:          rawMirror.Headline,
+		CoreMotifs:        rawMirror.CoreMotifs,
+		PersonaVsCore:     rawMirror.PersonaVsCore,
+		StatedVsRevealed:  rawMirror.StatedVsRevealed,
+		RelationalGravity: rawMirror.RelationalGravity,
+		RecentArc: RecentArcInsight{
+			Rising:                 []string(rawMirror.RecentArc.Rising),
+			Cooling:                []string(rawMirror.RecentArc.Cooling),
+			CurrentMoodAndMomentum: rawMirror.RecentArc.CurrentMoodAndMomentum,
+			Evidence:               rawMirror.RecentArc.Evidence,
+		},
+		WorkingAdviceForTeam: rawMirror.WorkingAdviceForTeam,
+	}
+	if !bounded(m.Headline, 240) ||
 		len(m.WorkingAdviceForTeam) < 1 || len(m.WorkingAdviceForTeam) > 6 || !fields(240, m.WorkingAdviceForTeam...) {
 		return PersonaMirror{}, nil, false
 	}

@@ -3,6 +3,7 @@ import type { DeliveryOrder } from './team'
 import {
   canOfferUndo,
   failedCall,
+  failedCallReasonKeys,
   replacementLabel,
   formatCallDiagnostic,
   eventDiagnostic,
@@ -12,6 +13,7 @@ import {
   isEmbeddingFunction,
   isEventDeferred,
   isEventProblem,
+  isRedundantStageFailure,
   reasonLabel,
   tidyDecisionLabel,
   type ActivityEvent,
@@ -389,7 +391,9 @@ export function buildObserveStories({
   //     so Gmail sync + extraction + organize + compare reads as ONE calm story card while keeping every row inspectable.
   //     Problems/unknown calls stand out as their own issue cards so nothing important is buried!
   const bgNormal: ActivityEvent[] = []
+  const failedCallKeys = failedCallReasonKeys(events)
   for (const ev of remainingBackground) {
+    if (isRedundantStageFailure(ev, failedCallKeys)) continue
     if (isEventProblem(ev)) {
       stories.push({
         id: `issue:${evKey(ev)}`,

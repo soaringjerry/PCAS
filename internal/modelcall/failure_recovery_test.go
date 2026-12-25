@@ -166,3 +166,25 @@ func TestBackgroundProactiveRateLimitDefersBeforePrepareOrReserve(t *testing.T) 
 		t.Fatalf("expected interactive call to execute and record success: calls=%d ok=%d", fix.calls, fix.recordedOK)
 	}
 }
+
+func TestPreInferenceZeroUsageFailureSettlesToZeroWithoutFakeUsageRow(t *testing.T) {
+	base := &generationFixture{
+		provider:        ai.Provider{ID: "default", Protocol: "siwc", Model: "gpt-6.3-astra", MaxOutput: 4096},
+		generationError: errors.New("ChatGPT service unreachable"),
+	}
+	fix := &rateLimitTestFixture{generationFixture: base}
+	req := generationRequest()
+	req.Policy = worker.Job{ID: req.ExecutionID, OwnerID: req.OwnerID, Stage: "memory.graph_weave"}
+
+	_, err := New(fix, fix, fix, fix).Call(context.Background(), req)
+	var failed *Failure
+	if !errors.As(err, &failed) || failed.Code != "model_call_failed" {
+		t.Fatalf("expected model_call_failed Failure, got %v", err)
+	}
+	if fix.records != 0 {
+		t.Fatalf("zero-usage pre-inference failure must not write fake model_usage row, got records=%d", fix.records)
+	}
+	if fix.settlements != 1 || fix.settledCost != 0 {
+		t.Fatalf("zero-usage pre-inference failure must settle reservation to 0, got settlements=%d cost=%g", fix.settlements, fix.settledCost)
+	}
+}

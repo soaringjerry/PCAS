@@ -696,7 +696,8 @@ func (r *Registry) runWebSearch(ctx context.Context, cfg SearchConfig, query str
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, &ProviderError{HTTPStatus: resp.StatusCode}
+		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"), time.Now())
+		return nil, &ProviderError{HTTPStatus: resp.StatusCode, RetryAfter: retryAfter}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
 	if err != nil {

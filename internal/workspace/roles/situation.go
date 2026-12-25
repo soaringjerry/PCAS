@@ -14,6 +14,12 @@ import (
 	"github.com/soaringjerry/PCAS/internal/workspace/skins"
 )
 
+// SelfLeaf records a 1-hop terminal system_self memory and its anchor entity.
+type SelfLeaf struct {
+	Ref       memory.Ref
+	ParentRef memory.Ref
+}
+
 // ContextAnchor carries the versioned evidence separately from display cards.
 type ContextAnchor struct {
 	Worldline               *skins.ResolvedWorldline
@@ -28,6 +34,7 @@ type ContextAnchor struct {
 	// not part of either formatted prompt or the serialized anchor.
 	PersonaRefs []memory.Ref `json:"-"`
 	DynamicRefs []memory.Ref `json:"-"`
+	SelfLeaves  []SelfLeaf   `json:"-"`
 }
 
 // SituationPin holds the owner's explicit overrides for "我是谁 / 我在哪 / 我在干什么".

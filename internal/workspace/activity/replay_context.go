@@ -2,6 +2,7 @@ package activity
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
@@ -64,6 +65,7 @@ func (b *ObserveReplayBundle) contextBarriers(meta replayMetadata, in *ReplayInp
 		b.ownerQuery = in.Query
 	}
 	blocked := 0
+	anchorSelfLeaves := map[memory.Ref]bool{}
 	sensitive := false
 	protected := map[memory.Ref]string{}
 	for _, e := range in.ContextEvents {
@@ -75,6 +77,9 @@ func (b *ObserveReplayBundle) contextBarriers(meta replayMetadata, in *ReplayInp
 			protected[e.Ref] = e.Drawer
 			if e.Source == "self_leaf" || e.Drawer == "system_self" {
 				protected[e.Ref] = "system_self"
+				if e.Action == "admit" && e.ToolIndex == 0 {
+					anchorSelfLeaves[e.Ref] = true
+				}
 			}
 		}
 	}
@@ -108,6 +113,16 @@ func (b *ObserveReplayBundle) contextBarriers(meta replayMetadata, in *ReplayInp
 	}
 	if blocked > 0 {
 		b.PrivacyBlocks = append(b.PrivacyBlocks, ReplayPrivacyBlock{ID: "guard-vault", Drawer: "vault", StageID: "guard", Reason: "vault", Count: blocked, RecordedCount: blocked})
+	}
+	if len(anchorSelfLeaves) > 0 && !slices.ContainsFunc(b.SelfNotes, func(n ReplaySelfNote) bool { return n.StageID == "guard" }) {
+		b.SelfNotes = append(b.SelfNotes, ReplaySelfNote{
+			ID:        fmt.Sprintf("self-%d", len(b.SelfNotes)+1),
+			StageID:   "guard",
+			Kind:      "system_self",
+			Source:    "related",
+			Hits:      len(anchorSelfLeaves),
+			HitsKnown: true,
+		})
 	}
 	return sensitive
 }

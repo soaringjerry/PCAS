@@ -16,31 +16,37 @@ import (
 	"unicode"
 )
 
-// A domain or adapter package outside internal/app and internal/postgres reaches
-// storage through its own interfaces, so it cannot depend on the PostgreSQL
-// adapter or its driver.
-var domainPackages = []string{
-	"./internal/workspace/...",
-	"./internal/currentstate/...",
-	"./internal/interpretation/...",
-	"./internal/input/...",
-	"./internal/contextbuilder/...",
-	"./internal/retrieval",
-	"./internal/modelcall/...",
-	"./internal/prompts",
-	"./internal/connectors/...",
-	"./internal/notify",
-	"./internal/httpapi",
-	"./internal/telegram",
-	"./internal/worker",
-	"./internal/memory",
-	"./internal/ai/...",
-	"./internal/blob",
-	"./internal/config",
+// discoverDomainPackages returns every package under internal/ outside
+// internal/app, internal/postgres, and internal/testsupport so no newly added
+// domain or adapter package (such as mcp or diagnostics) can silently skip
+// PostgreSQL isolation checks.
+func discoverDomainPackages(t *testing.T) []string {
+	t.Helper()
+	command := exec.Command("go", "list", "./internal/...")
+	command.Dir = "../.."
+	output, err := command.Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var pkgs []string
+	for _, pkg := range strings.Fields(string(output)) {
+		rel := strings.TrimPrefix(pkg, "github.com/soaringjerry/PCAS/")
+		if rel == "internal/app" || strings.HasPrefix(rel, "internal/app/") ||
+			rel == "internal/postgres" || strings.HasPrefix(rel, "internal/postgres/") ||
+			rel == "internal/testsupport" || strings.HasPrefix(rel, "internal/testsupport/") {
+			continue
+		}
+		pkgs = append(pkgs, "./"+rel)
+	}
+	sort.Strings(pkgs)
+	if len(pkgs) == 0 {
+		t.Fatal("no domain packages discovered under ./internal/...")
+	}
+	return pkgs
 }
 
 func TestDomainPackagesDoNotDependOnThePostgreSQLAdapter(t *testing.T) {
-	for _, pattern := range domainPackages {
+	for _, pattern := range discoverDomainPackages(t) {
 		command := exec.Command("go", "list", "-deps", pattern)
 		command.Dir = "../.."
 		output, err := command.Output()
@@ -142,8 +148,23 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 			}
 			rel, _ := filepath.Rel("../postgres", file)
 			rel = filepath.ToSlash(rel)
+			modelcallAliases := map[string]bool{"modelcall": true}
+			aiAliases := map[string]bool{"ai": true}
+			memoryAliases := map[string]bool{"memory": true}
 			for _, imp := range parsed.Imports {
 				impPath, _ := strconv.Unquote(imp.Path.Value)
+				localName := filepath.Base(impPath)
+				if imp.Name != nil && imp.Name.Name != "_" && imp.Name.Name != "." {
+					localName = imp.Name.Name
+				}
+				switch {
+				case impPath == "github.com/soaringjerry/PCAS/internal/modelcall":
+					modelcallAliases[localName] = true
+				case impPath == "github.com/soaringjerry/PCAS/internal/ai" || strings.HasPrefix(impPath, "github.com/soaringjerry/PCAS/internal/ai/"):
+					aiAliases[localName] = true
+				case impPath == "github.com/soaringjerry/PCAS/internal/memory":
+					memoryAliases[localName] = true
+				}
 				if (impPath == "github.com/soaringjerry/PCAS/internal/ai" || strings.HasPrefix(impPath, "github.com/soaringjerry/PCAS/internal/ai/")) &&
 					!allowedAIStorageFiles[pkgName] && !allowedAIStorageFiles[rel] {
 					t.Errorf("%s: storage imports %s outside declared pure-data/callstore owners", file, impPath)
@@ -156,10 +177,10 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 				}
 				// The gateway type and its constructor: a storage package
 				// neither holds nor builds a gateway.
-				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "modelcall" && (selector.Sel.Name == "Gateway" || selector.Sel.Name == "New") {
+				if pkg, ok := selector.X.(*ast.Ident); ok && modelcallAliases[pkg.Name] && (selector.Sel.Name == "Gateway" || selector.Sel.Name == "New") {
 					t.Errorf("%s: storage refers to modelcall.%s", set.Position(selector.Pos()), selector.Sel.Name)
 				}
-				if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "ai" && selector.Sel.Name == "Registry" && pkgName != "callstore" {
+				if pkg, ok := selector.X.(*ast.Ident); ok && aiAliases[pkg.Name] && selector.Sel.Name == "Registry" && pkgName != "callstore" {
 					t.Errorf("%s: storage refers to ai.Registry outside callstore", set.Position(selector.Pos()))
 				}
 				return true
@@ -172,10 +193,13 @@ func TestStoragePackagesDoNotMakeModelCalls(t *testing.T) {
 				if selector, ok := call.Fun.(*ast.SelectorExpr); ok {
 					name := selector.Sel.Name
 					isMemoryProbeFrom := false
-					if pkg, ok := selector.X.(*ast.Ident); ok && pkg.Name == "memory" && name == "ProbeFrom" {
+					if pkg, ok := selector.X.(*ast.Ident); ok && memoryAliases[pkg.Name] && name == "ProbeFrom" {
 						isMemoryProbeFrom = true
 					}
-					if !isMemoryProbeFrom && (name == "Call" || strings.HasPrefix(name, "Call") && (strings.Contains(name, "Embedding") || strings.Contains(name, "Vision") || strings.Contains(name, "Transcription") || strings.Contains(name, "WebSearch") || strings.Contains(name, "Multimodal") || strings.Contains(name, "Decision")) || strings.HasPrefix(name, "Probe")) {
+					if !isMemoryProbeFrom && (name == "Call" ||
+						strings.HasPrefix(name, "Call") && (strings.Contains(name, "Embedding") || strings.Contains(name, "Vision") || strings.Contains(name, "Transcription") || strings.Contains(name, "WebSearch") || strings.Contains(name, "Multimodal") || strings.Contains(name, "Decision")) ||
+						strings.HasPrefix(name, "Probe") ||
+						name == "GenerateProvider" || name == "EmbedProviderUsage" || name == "TranscribeProviderUsage" || name == "WebSearchProvider") {
 						t.Errorf("%s: storage calls %s, a method that submits a model call", set.Position(call.Pos()), name)
 					}
 				}

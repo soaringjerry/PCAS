@@ -119,7 +119,7 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 		return DirectCall{}, ErrNotAvailable
 	}
 	isBackground := request.IsBackground()
-	if request.Operation != "web_search" {
+	if isBackground || request.Operation != "web_search" {
 		if coordinator, ok := g.providers.(callCoordinator); ok {
 			if isBackground {
 				release, err := coordinator.AcquireBackgroundGate(ctx)
@@ -132,7 +132,7 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 			}
 		}
 	}
-	if isBackground && request.Operation != "web_search" {
+	if isBackground {
 		if rl, ok := g.providers.(rateLimitedProviders); ok {
 			cooldownUntil, err := rl.PrepareBackgroundCall(ctx, request.Provider)
 			if err != nil {
@@ -152,7 +152,7 @@ func (g *Gateway) recorded(ctx context.Context, request DirectRequest, capable b
 	if replacement != "" {
 		usage = ReplacementUsage(usage)
 	}
-	if callErr != nil && ai.IsRateLimited(callErr) {
+	if callErr != nil && ai.IsRateLimited(callErr) && usage.InputTokens == 0 && usage.OutputTokens == 0 {
 		usage.Cost = 0
 	}
 	if callErr == nil && replacement == "" {

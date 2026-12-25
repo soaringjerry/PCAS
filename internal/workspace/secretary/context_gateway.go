@@ -154,6 +154,20 @@ func routeAnchor(g *memory.ContextGateway, a roles.ContextAnchor) bool {
 			}
 		}
 	}
+	for _, leaf := range a.SelfLeaves {
+		if !leaf.Ref.ID.Valid() || leaf.Ref.Version < 1 {
+			continue
+		}
+		// 1-hop system_self leaves are terminal: record them explicitly in the
+		// working-memory ledger so the 1-hop barrier and Observe v4 replay see them.
+		g.Admit(memory.ContextEvent{
+			Ref:       leaf.Ref,
+			ParentRef: leaf.ParentRef,
+			Source:    "self_leaf",
+			Drawer:    "system_self",
+			Note:      "自我记忆一跳叶子",
+		})
+	}
 	return true
 }
 

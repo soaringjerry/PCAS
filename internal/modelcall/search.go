@@ -78,6 +78,7 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 	if len(targets) == 0 {
 		return nil, memory.ErrUnavailable
 	}
+	var coolingFallback []ai.SearchTarget
 	if cooldowns, ok := g.providers.(interface{ IsProviderCoolingDown(string) bool }); ok {
 		var healthy, cooling []ai.SearchTarget
 		for _, target := range targets {
@@ -88,7 +89,10 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 			}
 		}
 		if len(healthy) > 0 {
-			targets = append(healthy, cooling...)
+			targets = healthy
+			if request.Function != "curiosity" {
+				coolingFallback = cooling
+			}
 		} else if request.Function == "curiosity" {
 			return nil, &RateLimitError{Until: time.Now().Add(time.Minute)}
 		}
@@ -118,7 +122,20 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 		return hits, nil
 	}
 	if len(targets) == 1 {
-		return invoke(ctx, targets[0])
+		hits, err := invoke(ctx, targets[0])
+		if err == nil || len(coolingFallback) == 0 {
+			return hits, err
+		}
+		var failure *Failure
+		if !errors.As(err, &failure) {
+			return nil, err
+		}
+		for _, fallback := range coolingFallback {
+			if fbHits, fbErr := invoke(ctx, fallback); fbErr == nil {
+				return fbHits, nil
+			}
+		}
+		return nil, err
 	}
 
 	// Merge the first two providers in configuration order. After the first
@@ -188,6 +205,11 @@ func (g *Gateway) search(ctx context.Context, request DirectRequest, id, query s
 		}
 	}
 	if !success {
+		for _, fallback := range coolingFallback {
+			if fbHits, fbErr := invoke(ctx, fallback); fbErr == nil {
+				return fbHits, nil
+			}
+		}
 		return nil, firstErr
 	}
 	return merged, nil

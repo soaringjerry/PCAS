@@ -114,7 +114,9 @@ type End struct {
 // earlier attempt saved and never repeats a paid call. persist is the context
 // of the records; work ends earlier, so that the last write has time.
 func Conduct(persist, work context.Context, s Session, steps Steps, errorType func(stage string, err error) string) error {
-	ctx := persist
+	gateway := memory.NewContextGateway()
+	ctx := memory.WithContextGateway(persist, gateway)
+	work = modelcall.WithPrivacyTracking(memory.WithContextGateway(work, gateway))
 	run := s.Run()
 	var u contextbuilder.UseContext
 	var agent workspace.Agent
@@ -124,6 +126,9 @@ func Conduct(persist, work context.Context, s Session, steps Steps, errorType fu
 		u.Ready, u.Coverage = s.SavedContext()
 	}
 	if saved == nil {
+		for _, ref := range run.ContextVersions {
+			gateway.Admit(memory.ContextEvent{Ref: ref, Source: "context_dependency", Note: "副手任务上下文依据"})
+		}
 		s.Preparing()
 		prepared, preparedAgent, prepareErr := s.Prepare(work)
 		u, agent, useErr = prepared, preparedAgent, prepareErr
@@ -159,6 +164,7 @@ func Conduct(persist, work context.Context, s Session, steps Steps, errorType fu
 	generationErr := verifyErr
 	var mainPaid *modelcall.PaidResult
 	request := AnswerRequest(s.Owner(), s.Token(), Snapshot{Run: *run, RawPrompt: run.Brief, Coverage: u.Coverage, MemoryReady: u.Ready})
+	request.ContextGateway = gateway
 	var toolSession *teamtools.Session
 	var toolFindings string
 	if saved == nil && verifyErr == nil && steps.Tools != nil && steps.Tools.Store != nil && run.Kind != "revise" && agent.ID != "" {

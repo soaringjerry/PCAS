@@ -31,6 +31,8 @@ type fakeRun struct {
 	end         *End
 	savedChoice *Selection
 	settled     *float64
+	answerReq   modelcall.Request
+	prepareGW   *memory.ContextGateway
 }
 
 func (f *fakeRun) Owner() memory.ID    { return "owner" }
@@ -42,7 +44,8 @@ func (f *fakeRun) InputSaved() bool    { return f.inputSaved }
 func (f *fakeRun) SavedContext() (bool, *contextbuilder.Coverage) {
 	return true, &contextbuilder.Coverage{}
 }
-func (f *fakeRun) Prepare(context.Context) (contextbuilder.UseContext, workspace.Agent, error) {
+func (f *fakeRun) Prepare(ctx context.Context) (contextbuilder.UseContext, workspace.Agent, error) {
+	f.prepareGW = memory.GatewayFrom(ctx)
 	f.log = append(f.log, "prepare")
 	return contextbuilder.UseContext{Ready: f.ready, Coverage: &contextbuilder.Coverage{}}, workspace.Agent{ID: "a"}, nil
 }
@@ -84,7 +87,8 @@ func (f *fakeRun) Finish(_ context.Context, end End) error {
 // answer's time as its budget, so an instant answer would leave it none.
 const answerTime = 50 * time.Millisecond
 
-func (f *fakeRun) Answer(context.Context, modelcall.Request) (*modelcall.PaidResult, error) {
+func (f *fakeRun) Answer(_ context.Context, req modelcall.Request) (*modelcall.PaidResult, error) {
+	f.answerReq = req
 	time.Sleep(answerTime)
 	f.log = append(f.log, "answer")
 	if f.answerErr != nil {
@@ -205,5 +209,23 @@ func TestRevisionIsWrittenFromItsPaidAnswerAndAnAccountingFailureEndsTheRun(t *t
 	f = &fakeRun{run: workspace.Run{ID: "r1", MemoryTier: "light"}, answerErr: failure}
 	if err := conduct(f); !errors.Is(err, failure) || f.end != nil {
 		t.Fatal(err, f.log)
+	}
+}
+
+func TestDeputyConductAttachesFreshContextGatewayAndRoutesDependencies(t *testing.T) {
+	dep := memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind, Version: 1}
+	f := &fakeRun{
+		run:    workspace.Run{ID: "r-gw", MemoryTier: "light", ContextVersions: []memory.Ref{dep}},
+		answer: "虚构交付正文",
+	}
+	if err := conduct(f); err != nil {
+		t.Fatal(err)
+	}
+	if f.prepareGW == nil || f.answerReq.ContextGateway == nil || f.prepareGW != f.answerReq.ContextGateway {
+		t.Fatalf("expected Conduct to share one fresh ContextGateway across Prepare and Answer: prepare=%v answer=%v", f.prepareGW, f.answerReq.ContextGateway)
+	}
+	events := f.answerReq.ContextGateway.Events()
+	if len(events) != 1 || events[0].Ref != dep || events[0].Source != "context_dependency" {
+		t.Fatalf("expected initial deputy ContextVersions routed into ContextGateway, got %+v", events)
 	}
 }

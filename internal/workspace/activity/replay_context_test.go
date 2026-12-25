@@ -35,3 +35,19 @@ func TestContextReplayRejectsBrokenOrderWithoutDroppingLegacyData(t *testing.T) 
 		t.Fatal("invalid journal damaged fallback")
 	}
 }
+
+func TestReplayBundleProjectsAnchorSelfLeafContextEventsIntoGuardSelfNotes(t *testing.T) {
+	leafRef := memory.Ref{ID: memory.NewID(), Kind: memory.ClaimKind, Version: 1}
+	entityRef := memory.Ref{ID: memory.NewID(), Kind: memory.EntityKind, Version: 1}
+	in := ReplayInput{
+		ID:    "self-leaf-anchor",
+		Query: "hello",
+		ContextEvents: []memory.ContextEvent{
+			{Seq: 1, Action: "admit", Ref: leafRef, ParentRef: entityRef, Source: "self_leaf", Drawer: "system_self", Round: 1, ToolIndex: 0},
+		},
+	}
+	b := BuildReplayBundle(in)
+	if len(b.SelfNotes) != 1 || b.SelfNotes[0].StageID != "guard" || b.SelfNotes[0].Source != "related" || b.SelfNotes[0].Hits != 1 {
+		t.Fatalf("expected 1 guard self-leaf note from anchor ContextEvent, got %+v", b.SelfNotes)
+	}
+}

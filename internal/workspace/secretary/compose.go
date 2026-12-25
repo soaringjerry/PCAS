@@ -505,10 +505,13 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 	} else {
 		prompt.WriteString(shown.DynamicText)
 		// Direct excerpts share the original-text budget with conversation windows.
+		admittedExcerpts := make([]memory.RecallExcerpt, 0, len(excerpts))
 		for i, e := range excerpts {
-			g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: contextbuilder.ExcerptAlias(e, i), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"})
+			if g.Admit(memory.ContextEvent{Ref: e.Ref, Alias: contextbuilder.ExcerptAlias(e, i), Source: "retrieval", Layer: "L4b", Note: "无需快筛，直接引用"}) {
+				admittedExcerpts = append(admittedExcerpts, e)
+			}
 		}
-		excerptText, excerptRefs := renderExcerpts(excerpts, loc, c.Sources, &shown.written)
+		excerptText, excerptRefs := renderExcerpts(admittedExcerpts, loc, c.Sources, &shown.written)
 		prompt.WriteString(excerptText)
 		c.Dependencies = append(c.Dependencies, excerptRefs...)
 		c.notePath("direct", excerptRefs...)
@@ -516,7 +519,9 @@ func Compose(ctx context.Context, u InputUnit, req workspace.DeskTurnRequest, c 
 			remaining -= utf8.RuneCountInString(src.Text)
 		}
 		for _, claim := range shown.DynamicClaims {
-			g.Admit(memory.ContextEvent{Ref: claim.Ref, Alias: claim.Label, Source: "retrieval", Layer: "L4a", Note: "无需快筛，直接引用"})
+			if !g.Admit(memory.ContextEvent{Ref: claim.Ref, Alias: claim.Label, Source: "retrieval", Layer: "L4a", Note: "无需快筛，直接引用"}) {
+				continue
+			}
 			c.notePath("direct", claim.Ref)
 			if c.Judge == nil || len(sent[claim.Label].Sources) > 0 {
 				claims = append(claims, claim)

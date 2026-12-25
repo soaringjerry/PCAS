@@ -51,6 +51,7 @@ func (s *Use) DeputyUseContext(ctx context.Context, scope memory.Scope, run *wor
 		if err != nil {
 			return err
 		}
+		memory.GatewayFrom(ctx).SetVaultAllowed(memoryread.CanReadVault(agent.ID, s.DB))
 		u, err = s.StartUseContextTx(ctx, tx, scope)
 		if err != nil {
 			return err

@@ -537,6 +537,11 @@ func (s *Session) synthesizeWithArchivistModel(ctx context.Context, question, re
 			usedRefs = append(usedRefs, memory.Ref{ID: memory.ID(src.src.ID), Version: src.src.Version, Kind: memory.SourceKind})
 		}
 	}
+	for _, sh := range scanHeaders {
+		if memory.ID(sh.src.ID).Valid() && sh.src.Version > 0 {
+			usedRefs = append(usedRefs, memory.Ref{ID: memory.ID(sh.src.ID), Version: sh.src.Version, Kind: memory.SourceKind})
+		}
+	}
 	policy.AgentID = s.cfg.Agent.ID
 	policy.Usage = modelcall.Usage{
 		Purpose:    "specialist",

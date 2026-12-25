@@ -38,7 +38,6 @@ function baseState(): State {
         note: 'ChatGPT 订阅',
         enabled: true,
         available: true,
-        memoryKinds: ['fact', 'preference'],
         includeInferred: false,
       },
       {
@@ -49,7 +48,6 @@ function baseState(): State {
         note: 'ChatGPT · 套餐授权',
         enabled: true,
         available: true,
-        memoryKinds: ['fact', 'preference'],
         includeInferred: false,
       },
     ],

@@ -36,7 +36,7 @@ func TestObserveToolLinksFollowOnlyOneAuthorizedDispatch(t *testing.T) {
 	parent, child, _, recall := observeRecallFixture(t, s, scope)
 	request := admittedInteractiveRequest(t, s, scope, "model")
 	session := teamtools.NewSession(teamtools.SessionConfig{
-		Scope: scope, Agent: workspace.Agent{ID: "model", MemoryKinds: []string{"plan"}},
+		Scope: scope, Agent: workspace.Agent{ID: "model"},
 		Deps: teamtools.Dependencies{Store: s.TeamToolsStore(), Recall: recall},
 	})
 	request.Tools = []ai.ToolDef{{Name: "archivist_search_memories"}}

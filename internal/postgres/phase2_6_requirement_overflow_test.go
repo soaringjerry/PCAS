@@ -29,7 +29,7 @@ func TestPhase26C2C6GlobalRequirementsOverflowIsVisibleAndPrioritized(t *testing
 		if err != nil {
 			return err
 		}
-		if err := f.Store.FinishUseContextTx(f.Context, tx, f.Scope, workspace.Agent{ID: "phase26", MemoryKinds: []string{"fact", "preference", "decision", "intention", "plan"}}, nil, "Fictitious unrelated context", nil, &u); err != nil {
+		if err := f.Store.FinishUseContextTx(f.Context, tx, f.Scope, workspace.Agent{ID: "phase26"}, nil, "Fictitious unrelated context", nil, &u); err != nil {
 			return err
 		}
 		seen := map[memory.ID]bool{}

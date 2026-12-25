@@ -610,11 +610,6 @@ func (a EvidenceAccess) worldlineAndSelfTailTx(ctx context.Context, tx pgx.Tx, r
 		out.Worldline = &w
 	}
 
-	// Zero-memory restricted agents never receive self-memory tail notes.
-	if a.Reader != nil && a.Agent.MemoryInitialized && len(a.Agent.MemoryKinds) == 0 {
-		return nil
-	}
-
 	var card selfmemory.StateCard
 	if hasSettings && moodTailEnabled && roleKey == "secretary" {
 		sErr := tx.QueryRow(ctx, `SELECT mood, concerns, active_opinions, recent_spark, bucket_summary, bucket_frozen_at FROM self_state_cards WHERE owner_id=$1`, owner).

@@ -38,7 +38,7 @@ async function backend(page: Page, timelineItems: Item[] = items) {
     version: 1, revision: 1, budgetUsage: 0,
     settings: { dailyBudget: 10, autoAccept: false, wakeIdeas: false, followUps: false, dailyReviewAt: '09:00', timezone: 'Asia/Shanghai' },
     tasks: [], ideas: [], projects: [], memories: [], candidates: [], docs: [], runs: [], samples: [], sources: [], jobs: [], activity: [], notices: [], excludedMemories: {},
-    agents: [{ id: 'model', name: '验收假模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['plan'], includeInferred: false }],
+    agents: [{ id: 'model', name: '验收假模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }],
   }
   const turn = {
     id: 'b3-turn', text: gold.fixtures.query, reply: gold.browser.reply,

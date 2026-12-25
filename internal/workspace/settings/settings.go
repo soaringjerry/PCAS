@@ -80,18 +80,11 @@ func Apply(current workspace.Settings, patch json.RawMessage) (next workspace.Se
 // once, and the caller sets MemoryInitialized after it.
 func ApplyAgent(current workspace.Agent, patch json.RawMessage) (next workspace.Agent, initialize bool, err error) {
 	next = current
-	if err := itemcommand.Patch(&next, patch, "enabled", "memoryKinds", "includeInferred", "note", "name"); err != nil {
+	if err := itemcommand.Patch(&next, patch, "enabled", "includeInferred", "note", "name"); err != nil {
 		return current, false, err
 	}
 	if strings.TrimSpace(next.Name) == "" || len(next.Name) > 1<<20 {
 		return current, false, memory.ErrInvalid
-	}
-	for _, kind := range next.MemoryKinds {
-		switch kind {
-		case "fact", "preference", "decision", "intention", "plan":
-		default:
-			return current, false, memory.ErrInvalid
-		}
 	}
 	return next, next.Enabled && !next.MemoryInitialized, nil
 }
@@ -102,13 +95,10 @@ func Defaults(timezone string) workspace.Settings {
 	return workspace.Settings{WakeIdeas: true, FollowUps: true, DailyReviewAt: "09:00", DailyBudget: 10, Timezone: timezone}
 }
 
-// defaultKinds are the kinds of memory that a new agent reads.
-var defaultKinds = []string{"fact", "preference", "decision", "intention", "plan"}
-
 // Agents are the agents of a new owner: the manual handoff, and one agent
 // for each configured text model with a note on its channel.
 func Agents(models []memory.ModelInfo) []workspace.Agent {
-	agents := []workspace.Agent{{ID: "manual", Name: "手动交接", Channel: "manual", Enabled: true, MemoryKinds: append([]string{}, defaultKinds...), Note: "复制上下文到任意 AI，再粘贴结果"}}
+	agents := []workspace.Agent{{ID: "manual", Name: "手动交接", Channel: "manual", Enabled: true, Note: "复制上下文到任意 AI，再粘贴结果"}}
 	for _, p := range models {
 		if p.Embedding || p.Transcription || p.Protocol == "openrouter_decisions" {
 			continue
@@ -120,7 +110,7 @@ func Agents(models []memory.ModelInfo) []workspace.Agent {
 		case "siwc":
 			note = "消耗你的 ChatGPT 套餐 · 官方直接授权"
 		}
-		agents = append(agents, workspace.Agent{ID: p.ID, Name: p.Name, Channel: "api", Note: note, Enabled: true, MemoryKinds: append([]string{}, defaultKinds...)})
+		agents = append(agents, workspace.Agent{ID: p.ID, Name: p.Name, Channel: "api", Note: note, Enabled: true})
 	}
 	return agents
 }

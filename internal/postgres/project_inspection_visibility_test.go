@@ -54,7 +54,7 @@ func TestProjectInspectionChecksDocumentsAndHandoverBeyondOpenTaskLimit(t *testi
 			if err = tx.Commit(ctx); err != nil {
 				t.Fatal(err)
 			}
-			view, err := s.TeamToolsStore().InspectProjectForAgent(ctx, scope, workspace.Agent{ID: "model", MemoryKinds: []string{"fact"}}, proj.ID)
+			view, err := s.TeamToolsStore().InspectProjectForAgent(ctx, scope, workspace.Agent{ID: "model"}, proj.ID)
 			if err != nil || len(view.Tasks) != 25 || len(view.Docs) != 1 || view.Docs[0].Title != proj.ID || view.Handover != nil {
 				t.Fatal(view, err)
 			}

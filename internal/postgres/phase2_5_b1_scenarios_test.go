@@ -31,7 +31,7 @@ func TestPhase25B1_X02_DependentAnswerAndAgentRunRemainCurrent(t *testing.T) {
 	refs := []memory.Ref{f.claim(t, "虚构规则 AcceptanceTitle 青色标题。"), f.claim(t, "虚构规则 AcceptanceTitle 先列结论。"), f.claim(t, "虚构规则 AcceptanceTitle 三张插图。")}
 	project := f.project(t, "虚构季度汇报", "active")
 	agentID := "phase25-b1-fake"
-	routing, err := json.Marshal(workspace.Agent{ID: agentID, Name: "虚构副手", Channel: agentID, Enabled: true, MemoryInitialized: true, MemoryKinds: []string{"fact", "preference", "plan", "decision", "intention"}})
+	routing, err := json.Marshal(workspace.Agent{ID: agentID, Name: "虚构副手", Channel: agentID, Enabled: true, MemoryInitialized: true})
 	if err != nil {
 		t.Fatal(err)
 	}

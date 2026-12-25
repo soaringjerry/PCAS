@@ -619,8 +619,8 @@ func TestGraphV2SensitivityFirewallAndBackgroundEraseScrub(t *testing.T) {
 
 	// 3. GraphInvestigator (archivist_investigate_graph) enforces agent trust circle: cloud blocked, local allowed.
 	inv := s.TeamToolsStore().(teamtools.GraphInvestigator)
-	cloudAgent := workspace.Agent{ID: "cloud-sec", Channel: "api", MemoryKinds: []string{"fact"}}
-	localAgent := workspace.Agent{ID: "local-llm", Channel: "local", MemoryKinds: []string{"fact"}}
+	cloudAgent := workspace.Agent{ID: "cloud-sec", Channel: "api"}
+	localAgent := workspace.Agent{ID: "local-llm", Channel: "local"}
 	// Grant both agents all fixture claims so the sensitivity policy alone distinguishes them.
 	for _, id := range []memory.ID{pubClaim, privClaim, finClaim} {
 		if _, err := s.Pool.Exec(ctx, `INSERT INTO record_grants VALUES($1,$2,$3),($1,$2,$4)`, scope.OwnerID, id, cloudAgent.ID, localAgent.ID); err != nil {

@@ -698,7 +698,6 @@ var teamStructuredSQL = `WITH candidates AS (
  JOIN workspace_agents agent ON agent.owner_id=$1 AND agent.id=$6
  WHERE r.state='active' AND v.state='active'
  AND EXISTS(SELECT 1 FROM record_grants g WHERE g.owner_id=$1 AND g.record_id=c.claim_id AND g.principal_id=$6)
- AND agent.document->'memoryKinds' ? c.nature
  AND ` + memoryread.CurrentMemorySQL("r.owner_id", "r.id") + `
  AND (coalesce((agent.document->>'includeInferred')::boolean,false) OR ` + memoryread.HumanMemorySQL("c") + `)
  AND NOT EXISTS(SELECT 1 FROM context_exclusions ex WHERE ex.owner_id=$1 AND ex.thing_id=$7::uuid AND ex.memory_id=c.claim_id)

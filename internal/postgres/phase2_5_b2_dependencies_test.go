@@ -18,7 +18,7 @@ func (f *phase25B234Fixture) seedAnswer(t *testing.T, refs ...memory.Ref) string
 	if _, err := f.store.Snapshot(f.ctx, f.scope); err != nil {
 		t.Fatal(err)
 	}
-	agent, err := json.Marshal(workspace.Agent{ID: "fictitious-agent", Name: "虚构副手", Enabled: true, MemoryInitialized: true, IncludeInferred: true, MemoryKinds: []string{"fact", "preference", "plan", "decision", "intention"}})
+	agent, err := json.Marshal(workspace.Agent{ID: "fictitious-agent", Name: "虚构副手", Enabled: true, MemoryInitialized: true, IncludeInferred: true})
 	if err != nil {
 		t.Fatal(err)
 	}

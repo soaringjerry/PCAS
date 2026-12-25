@@ -20,7 +20,7 @@ function emptyState(): State {
     activity: [],
     excludedMemories: {},
     agents: [
-      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', channel: 'api', protocol: 'codex', enabled: true, available: true, default: true, note: '', inputPrice: 0, outputPrice: 0, maxOutput: 0, memoryKinds: ['fact', 'preference', 'goal'], includeInferred: false },
+      { id: 'chatgpt', name: 'ChatGPT · Codex 登录', channel: 'api', protocol: 'codex', enabled: true, available: true, default: true, note: '', inputPrice: 0, outputPrice: 0, maxOutput: 0, includeInferred: false },
     ],
     settings: { dailyBudget: 20, autoAccept: false, followUps: true, wakeIdeas: true, dailyReviewAt: '21:00', timezone: 'UTC' },
     samples: [],

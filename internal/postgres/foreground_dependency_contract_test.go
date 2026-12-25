@@ -33,7 +33,7 @@ func TestHeavyReaderPagesAllMembersAndDisclosesSkippedGroups(t *testing.T) {
 	m.mu.Unlock()
 	key := "entity:" + string(f.Entities[0])
 	u := usestore.UseContext{Location: time.UTC, Ready: true, Selected: true, RequiredGroups: []string{key}, Coverage: &usestore.UseCoverage{}, Index: []workspace.StatusCardRef{{Key: key, Name: f.Corpus.Groups[0].Name, Kind: "person", Count: 1200}}}
-	agent := workspace.Agent{ID: "phase26", MemoryKinds: []string{"fact", "preference", "decision", "intention", "plan"}}
+	agent := workspace.Agent{ID: "phase26"}
 	start := time.Now()
 	execution := admittedInteractiveRequest(t, f.Store, f.Scope, agent.ID)
 	readCtx := modelcall.WithExecution(f.Context, execution)

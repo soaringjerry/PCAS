@@ -100,7 +100,7 @@ func Verify(ctx context.Context, u Unit, run workspace.Run, item *workspace.Item
 		if !ok || !recheck && !Usable(claim.Retired, claim.KeeperCurrent) {
 			return memory.ErrConflict
 		}
-		if claim.Version != ref.Version || !slices.Contains(agent.MemoryKinds, claim.Nature) || !agent.IncludeInferred && (claim.Acquisition == "inferred" || claim.AI) {
+		if claim.Version != ref.Version || !agent.IncludeInferred && (claim.Acquisition == "inferred" || claim.AI) {
 			return memory.ErrConflict
 		}
 		if item != nil {

@@ -33,7 +33,7 @@ async function isolatedAPI(page: Page, mode: 'real' | 'boundary' = 'real') {
     projects: Array.from({ length: 30 }, (_, i) => ({ id: i ? `fictitious-project-${i}` : project, itemKind: 'project', name: i ? `虚构项目${i}` : '虚构青湾项目00', title: i ? `虚构项目${i}` : '虚构青湾项目00', status: 'active', goal: '完成虚构青湾展览', progress: '旧progress不该显示', nextSteps: ['旧nextSteps不该显示'], projectHandover: i ? null : handover, checklist: [], triggers: [], dependsOn: [], sources: [], history: [], createdAt: '2026-09-22T12:00:00Z', updatedAt: stamp })),
     docs: [{ id: document, thingId: project, title: '虚构方案 00-00', body: body2, by: 'user', version: 2, basedOn: null, createdAt: stamp, updatedAt: stamp }],
     ideas: [], memories: [], memoryTotal: 5000, candidates: [], runs: [], samples: [], sources: [], jobs: [], notices: [], activity: [], excludedMemories: {},
-    agents: [{ id: 'phase3', name: '虚构验收模型', channel: 'api', enabled: true, available: true, default: true, note: '', memoryKinds: ['fact'], includeInferred: false, inputPrice: 0, outputPrice: 0, maxOutput: 8192 }],
+    agents: [{ id: 'phase3', name: '虚构验收模型', channel: 'api', enabled: true, available: true, default: true, note: '', includeInferred: false, inputPrice: 0, outputPrice: 0, maxOutput: 8192 }],
   }
   await page.route('**/*', async route => {
     const url = new URL(route.request().url())

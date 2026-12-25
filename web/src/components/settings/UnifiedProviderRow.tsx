@@ -7,11 +7,9 @@ import {
   type PoolProviderView,
   type ProviderTestResult,
 } from '../../domain/inputs'
-import { memoryKindLabel } from '../../domain/labels'
 import { resolveModelTrustTier, type MemoryPolicy, type ModelTrustTier } from '../../domain/memoryPolicy'
-import type { Agent, MemoryKind } from '../../domain/types'
+import type { Agent } from '../../domain/types'
 import { useStore } from '../../store/context'
-import { Chip } from '../controls'
 import { SideSheet } from '../Overlay'
 import { Button, SaveMark, Switch, Tag, type SaveState } from '../ui'
 import { MODALITY_LABELS } from './accountPresets'
@@ -23,8 +21,6 @@ const TRUST_CHOICES: Array<{ key: ModelTrustTier; label: string; desc: string }>
   { key: 'trusted_cloud', label: '云端主力', desc: '常规主力，可读公开、工作与私人抽屉' },
   { key: 'restricted', label: '受限外部', desc: '严禁发送敏感红线分组与敏感通道原文' },
 ]
-
-const ALL_MEMORY_KINDS = Object.keys(memoryKindLabel) as MemoryKind[]
 
 function useSaving(): [SaveState, (work: () => Promise<boolean>) => Promise<void>] {
   const [state, setState] = useState<SaveState>('idle')
@@ -125,17 +121,11 @@ export function UnifiedProviderRow({
     return run(() => dispatch({ type: 'updateAgent', id: agent.id, patch }))
   }
 
-  const kinds = agent ? ALL_MEMORY_KINDS.filter((k) => agent.memoryKinds.includes(k)) : []
-  const scopeText = agent
-    ? kinds.length
-      ? `能看 ${kinds.map((k) => memoryKindLabel[k]).join('、')}${agent.includeInferred ? '，含未确认推测' : ''}`
-      : '不给它看记忆'
-    : '跟随全局默认记忆权限'
-
   const effectiveTrust: ModelTrustTier | null =
     policy && !isManual
       ? resolveModelTrustTier(policy, id, meta?.local ? 'local' : (agent?.channel ?? 'api'))
       : null
+  const activeTrustInfo = TRUST_CHOICES.find((tc) => tc.key === effectiveTrust)
 
   const channelBadge = meta?.local
     ? '本地'
@@ -230,7 +220,7 @@ export function UnifiedProviderRow({
               <FlaskConical size={12} /> {testing ? '测试中…' : '测试连通'}
             </Button>
           )}
-          {agent && (
+          {agent && !isManual && (
             <Button
               size="sm"
               variant="quiet"
@@ -238,7 +228,7 @@ export function UnifiedProviderRow({
               aria-expanded={expanded}
               onClick={onToggleExpand}
             >
-              <Shield size={12} /> 权限与限制
+              <Shield size={12} /> 隐私等级
             </Button>
           )}
           {onEdit && (
@@ -254,16 +244,22 @@ export function UnifiedProviderRow({
         </div>
       </article>
 
-      {agent && expanded && (
-        <SideSheet title={`${displayName} · 记忆与权限`} onClose={onToggleExpand}>
+      {agent && !isManual && expanded && (
+        <SideSheet title={`${displayName} · 隐私等级`} onClose={onToggleExpand}>
           <div className="stack">
             <div className="companion-note">
-              <strong>当前范围：</strong>
-              {scopeText}
+              {activeTrustInfo ? (
+                <>
+                  <strong>当前隐私等级：{activeTrustInfo.label}</strong>
+                  <div className="tiny muted" style={{ marginTop: 4 }}>{activeTrustInfo.desc}</div>
+                </>
+              ) : (
+                <strong>隐私红线跟随全局设置</strong>
+              )}
               {meta?.base_url ? <div className="tiny muted" style={{ marginTop: 4 }}>接口：{meta.base_url}</div> : null}
             </div>
 
-            {!isManual && onChangeTrustTier && policy && (
+            {onChangeTrustTier && policy && (
               <div className="stack-sm">
                 <div className="small">
                   <strong>隐私红线信任等级</strong>
@@ -286,67 +282,15 @@ export function UnifiedProviderRow({
                     )
                   })}
                 </div>
+                <p className="tiny muted" style={{ margin: 0 }}>
+                  记忆是否发送给模型由「记忆抽屉隐私等级 + 全局敏感红线」统一控制。
+                </p>
               </div>
             )}
 
-            <div className="stack-sm">
-              <div className="spread" style={{ gap: 8, flexWrap: 'wrap' }}>
-                <strong className="small">允许读取的记忆分类</strong>
-                <div className="row" style={{ gap: 6 }}>
-                  <button
-                    type="button"
-                    className="act-btn tiny"
-                    disabled={!agent.enabled || mark === 'saving' || kinds.length === ALL_MEMORY_KINDS.length}
-                    onClick={() => void updateAgent({ memoryKinds: [...ALL_MEMORY_KINDS] })}
-                  >
-                    全选
-                  </button>
-                  <button
-                    type="button"
-                    className="act-btn tiny"
-                    disabled={!agent.enabled || mark === 'saving' || kinds.length === 0}
-                    onClick={() => void updateAgent({ memoryKinds: [] })}
-                  >
-                    全禁
-                  </button>
-                </div>
-              </div>
-              <div className="row" style={{ gap: 6, flexWrap: 'wrap' }} role="group" aria-label={`${displayName} 可读取的记忆类型`}>
-                {ALL_MEMORY_KINDS.map((kind) => {
-                  const on = agent.memoryKinds.includes(kind)
-                  return (
-                    <Chip
-                      key={kind}
-                      on={on}
-                      disabled={!agent.enabled || mark === 'saving'}
-                      onToggle={() =>
-                        void updateAgent({
-                          memoryKinds: on ? agent.memoryKinds.filter((k) => k !== kind) : [...agent.memoryKinds, kind],
-                        })
-                      }
-                    >
-                      {memoryKindLabel[kind]}
-                    </Chip>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="spread">
-              <span className="small muted">
-                {agent.includeInferred ? '允许参考未确认的 AI 推测与旁证' : '仅使用已确认的客观记忆'}
-              </span>
-              <Switch
-                label={`${displayName} 包含推测`}
-                checked={agent.includeInferred}
-                disabled={!agent.enabled || mark === 'saving'}
-                onChange={(v) => void updateAgent({ includeInferred: v })}
-              />
-            </div>
-
             <div className="row">
               <Link className="btn btn-quiet btn-sm" to="/observe?tab=memory" onClick={onToggleExpand}>
-                去观察面板调整全局记忆规则 →
+                去观察面板调整隐私防火墙与记忆规则 →
               </Link>
             </div>
           </div>

@@ -60,7 +60,7 @@ test('V3 真实结构化记忆→秘书实际请求→去年的时间轴→当�
   await command(page, { type: 'updateSettings', patch: { timezone: 'Asia/Shanghai' } })
   const agent = (await snapshot(page)).agents.find(a => a.default && a.available && a.enabled)
   expect(agent).toBeDefined()
-  await command(page, { type: 'updateAgent', id: agent!.id, patch: { memoryKinds: ['fact', 'preference', 'intention', 'plan', 'decision'], includeInferred: false } })
+  await command(page, { type: 'updateAgent', id: agent!.id, patch: { includeInferred: false } })
   const year = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Shanghai', year: 'numeric' }).format(new Date())) - 1
   const seed = { Owner: owner, Self: crypto.randomUUID(), Place: crypto.randomUUID(), Wang: crypto.randomUUID(), Source: crypto.randomUUID(), Chunk: crypto.randomUUID(), Claim: crypto.randomUUID(), Said: `${year}-03-12T15:30:00Z`, EventFrom: `${year}-11-01T00:00:00+08:00`, EventTo: `${year}-12-01T00:00:00+08:00`, Raw: gold.browser.sourceText, Text: '独立验收：准备吃火锅、见老王' }
   const directory = mkdtempSync(join(tmpdir(), 'pcas-b3-browser-'))

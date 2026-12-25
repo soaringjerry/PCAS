@@ -101,7 +101,6 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 	claimRef := commitEntityAndClaimWithSource(t, f, res1.Ref, vendorID, "AcmeShop", true, "AcmeShop 订单 ORD-10001 已发货")
 	ownerAgent := workspace.Agent{
 		ID:              "secretary",
-		MemoryKinds:     []string{"fact", "preference", "decision", "goal", "relationship", "event", "constraint"},
 		IncludeInferred: true,
 	}
 	f.exec(t, `INSERT INTO record_grants(owner_id,record_id,principal_id) VALUES($1,$2,$3) ON CONFLICT DO NOTHING`, f.scope.OwnerID, claimRef.ID, ownerAgent.ID)
@@ -132,8 +131,7 @@ func TestTeamToolsStoreReadsEvidenceSourcesAndEnforcesAccessIsolation(t *testing
 
 	// 6. Access isolation: an agent without a record_grants row for the claim cannot follow pointers or search Gmail!
 	restricted := workspace.Agent{
-		ID:          "restricted-agent",
-		MemoryKinds: []string{"fact"},
+		ID: "restricted-agent",
 	}
 	hiddenEv, err := ts.ClaimEvidenceSources(f.ctx, f.scope, restricted, nil, string(claimRef.ID), claimRef.Version)
 	if err != nil {
@@ -254,7 +252,7 @@ func TestTeamToolsStoreInspectProjectForAgentReadsTasksAndDocs(t *testing.T) {
 		t.Fatalf("seed workspace owner: %v", err)
 	}
 	ts := f.store.TeamToolsStore()
-	ownerAgent := workspace.Agent{ID: "secretary", MemoryKinds: []string{"fact"}}
+	ownerAgent := workspace.Agent{ID: "secretary"}
 
 	// 1. Seed a project with open + done tasks and project/task documents (using real work_documents schema).
 	now := time.Now().UTC().Truncate(time.Second)

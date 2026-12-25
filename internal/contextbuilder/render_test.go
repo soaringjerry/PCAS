@@ -26,13 +26,15 @@ func TestMemorySuffixNamesWhenItWasSaidTheEventAndThePeople(t *testing.T) {
 	}
 }
 
-func TestAnAgentIsGivenOnlyTheMemoriesOfItsKinds(t *testing.T) {
-	agent := workspace.Agent{MemoryKinds: []string{"fact", "preference"}}
+func TestAnAgentIsGivenOnlyAllowedMemories(t *testing.T) {
+	agent := workspace.Agent{}
 	if !MemoryAllowed(workspace.Memory{Kind: "fact", Trust: "confirmed"}, agent) {
 		t.Fatal("a fact")
 	}
+	if !MemoryAllowed(workspace.Memory{Kind: "decision", Trust: "confirmed"}, agent) {
+		t.Fatal("any non-retired non-inferred kind is allowed")
+	}
 	for name, m := range map[string]workspace.Memory{
-		"another kind":       {Kind: "decision"},
 		"a retired memory":   {Kind: "fact", Retired: "duplicate"},
 		"an inferred memory": {Kind: "fact", Trust: "inferred"},
 		"an inferred source": {Kind: "fact", Acquisition: "inferred"},

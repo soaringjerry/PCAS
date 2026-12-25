@@ -120,7 +120,7 @@ func TestObserveDirectoryRecordsVersionAndClaimWithoutAdmittingEntity(t *testing
 	if err != nil {
 		t.Fatal(err)
 	}
-	agent := workspace.Agent{ID: "model", MemoryKinds: []string{"plan"}}
+	agent := workspace.Agent{ID: "model"}
 	ranked := []workspace.Memory{{ID: string(ref.ID), Version: ref.Version, Mentions: []workspace.MemoryMention{{EntityID: string(person)}}}}
 	if err = s.FinishUseContextTx(ctx, tx, scope, agent, nil, "Test", ranked, &u); err != nil {
 		t.Fatal(err)

@@ -13,7 +13,7 @@ function workspace(candidates: Candidate[] = []): State {
     settings: { timezone: 'UTC', city: '原城市', dailyBudget: 37, autoAccept: false, wakeIdeas: true, followUps: true, dailyReviewAt: '08:40' },
     tasks: [{ id: 'task-original', title: '原任务：长标题与原说明必须保留', notes: '原说明', status: 'todo', dependsOn: [], checklist: [], triggers: [], sources: [source], history: [], createdAt: at, updatedAt: at }],
     ideas: [], projects: [], memories: [], candidates,
-    agents: [{ id: 'agent-limited', name: '独立验收模型', enabled: false, available: true, default: true, channel: 'api', note: '', inputPrice: 3, outputPrice: 7, maxOutput: 100, memoryKinds: ['fact', 'plan'], includeInferred: false }],
+    agents: [{ id: 'agent-limited', name: '独立验收模型', enabled: false, available: true, default: true, channel: 'api', note: '', inputPrice: 3, outputPrice: 7, maxOutput: 100, includeInferred: false }],
     docs: [], runs: [], samples: [], sources: [{ id: source.sourceId, name: source.label, kind: 'file', single: true, status: 'manual', note: '不随忽略候选删除', itemCount: 1 }], jobs: [], activity: [], excludedMemories: {},
   }
 }
@@ -148,7 +148,7 @@ for (const width of [1440, 390]) {
       await page.keyboard.press('Escape')
       await expect(content).toBeHidden()
     }
-    await page.getByRole('button', { name: '权限与限制' }).first().click()
+    await page.getByRole('button', { name: '隐私等级' }).first().click()
     await expect(page.getByRole('link', { name: /去观察面板调整/ })).toHaveAttribute('href', '/observe?tab=memory')
     await page.keyboard.press('Escape')
     await assertNoOverflow(page, width)
@@ -296,35 +296,27 @@ test('accepted candidate without a matching server target cannot navigate to a g
 })
 
 
-for (const permission of [
- { field:'enabled', name:/启用 独立验收模型/, path:'/settings?tab=models' },
- { field:'includeInferred', name:/推测/, path:'/observe?tab=memory' },
-] as const) {
- test(`explicit ${permission.field} changes only that model field`,async({page})=>{
-  const initial=workspace()
-  // Edit permissions for an enabled model; the separate fold test keeps disabled defaults untouched.
-  if(permission.field==='includeInferred') initial.agents[0].enabled=true
-  const backend=await mock(page,initial),before=structuredClone(backend.state)
-  await page.route((url)=>url.pathname==='/v1/workspace/memories',(route)=>route.fulfill({json:{items:[],total:0,next:''}}))
-  await page.route((url)=>url.pathname==='/v1/workspace/memory-policy',(route)=>route.fulfill({json:{policy:{decay:{semanticHalfLifeDays:180,episodicHalfLifeDays:30,referenceHalfLifeDays:7,reinforcementCap:8,reinforcementStep:1.1,groupOverrides:[]},trust:{chatMode:'balanced',autoActionMode:'strict',noiseCleanupLevel:'standard'},sensitivity:{sensitiveGroups:[],sensitiveConnectors:[],allowTrustedCloudSensitive:false,blockSensitiveWebSearch:true,modelTrustTiers:{}}},heat:{total:0,hot:0,fading:0,dormant:0,pinned:0},layers:{semantic:0,episodic:0,reference:0},trust:{stated:0,tentative:0,reported:0,inferred:0},samples:[],sampleScale:1,groups:[],connectors:[],excludedThings:0,excludedMemories:0}}))
-  await page.goto(permission.path)
-  if(permission.field==='includeInferred') await page.getByRole('button',{name:/高级：单模型细粒度覆写/}).click()
-  const control=page.getByRole('switch',{name:permission.name})
-  await expect(control).toHaveAttribute('aria-checked','false')
-  expect(backend.writes).toEqual([])
-  await control.click()
-  await expect.poll(()=>backend.commands.length).toBe(1)
-  const command=backend.commands[0]
-  expect(command).toMatchObject({type:'updateAgent',id:'agent-limited',patch:{[permission.field]:true}})
-  if(command.type!=='updateAgent') throw new Error('wrong model command')
-  expect(Object.keys(command.patch)).toEqual([permission.field])
-  expect(backend.state.agents).toEqual([{...before.agents[0],[permission.field]:true}])
-  expect(backend.state.settings).toEqual(before.settings)
-  expect(backend.state.budgetUsage).toBe(before.budgetUsage)
-  expect(backend.writes).toEqual([{path:'/v1/workspace/commands',method:'POST'}])
-  expect(backend.errors).toEqual([])
- })
-}
+test('explicit enabled changes only that model field', async ({ page }) => {
+ const initial = workspace()
+ const backend = await mock(page, initial), before = structuredClone(backend.state)
+ await page.route((url) => url.pathname === '/v1/workspace/memories', (route) => route.fulfill({ json: { items: [], total: 0, next: '' } }))
+ await page.route((url) => url.pathname === '/v1/workspace/memory-policy', (route) => route.fulfill({ json: { policy: { decay: { semanticHalfLifeDays: 180, episodicHalfLifeDays: 30, referenceHalfLifeDays: 7, reinforcementCap: 8, reinforcementStep: 1.1, groupOverrides: [] }, trust: { chatMode: 'balanced', autoActionMode: 'strict', noiseCleanupLevel: 'standard' }, sensitivity: { sensitiveGroups: [], sensitiveConnectors: [], allowTrustedCloudSensitive: false, blockSensitiveWebSearch: true, modelTrustTiers: {} } }, heat: { total: 0, hot: 0, fading: 0, dormant: 0, pinned: 0 }, layers: { semantic: 0, episodic: 0, reference: 0 }, trust: { stated: 0, tentative: 0, reported: 0, inferred: 0 }, samples: [], sampleScale: 1, groups: [], connectors: [], excludedThings: 0, excludedMemories: 0 } }))
+ await page.goto('/settings?tab=models')
+ const control = page.getByRole('switch', { name: /启用 独立验收模型/ })
+ await expect(control).toHaveAttribute('aria-checked', 'false')
+ expect(backend.writes).toEqual([])
+ await control.click()
+ await expect.poll(() => backend.commands.length).toBe(1)
+ const command = backend.commands[0]
+ expect(command).toMatchObject({ type: 'updateAgent', id: 'agent-limited', patch: { enabled: true } })
+ if (command.type !== 'updateAgent') throw new Error('wrong model command')
+ expect(Object.keys(command.patch)).toEqual(['enabled'])
+ expect(backend.state.agents).toEqual([{ ...before.agents[0], enabled: true }])
+ expect(backend.state.settings).toEqual(before.settings)
+ expect(backend.state.budgetUsage).toBe(before.budgetUsage)
+ expect(backend.writes).toEqual([{ path: '/v1/workspace/commands', method: 'POST' }])
+ expect(backend.errors).toEqual([])
+})
 
 
 test('mounted saved title and notes show secretary updates while full reload agrees', async ({ page },info) => {

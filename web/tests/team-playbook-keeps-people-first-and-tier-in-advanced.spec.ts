@@ -38,7 +38,6 @@ function baseState(): State {
         default: true,
         enabled: true,
         available: true,
-        memoryKinds: ['fact'],
         includeInferred: false,
       },
     ],

@@ -9,7 +9,7 @@ async function mock(page: Page, failUpload = false) {
   const uploads: string[] = []
   const errors: string[] = []
   const task = { id: 'task', title: '交物业费 800 元', notes: '', status: 'todo', due: '2027-10-15T00:00:00Z', dependsOn: [], checklist: [], triggers: [], sources: [], history: [], createdAt: at, updatedAt: at }
-  const state = { version: 1, revision: 1, budgetUsage: 0, notices: [], settings: { timezone: 'Asia/Shanghai', city: '上海', dailyBudget: 10, autoAccept: false, wakeIdeas: true, followUps: true, dailyReviewAt: '09:00' }, tasks: [task], ideas: [], projects: [], agents: [{ id: 'fake', name: '模拟秘书', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }], memories: [], candidates: [], docs: [], runs: [], samples: [], sources: [], jobs: [], activity: [], excludedMemories: {} }
+  const state = { version: 1, revision: 1, budgetUsage: 0, notices: [], settings: { timezone: 'Asia/Shanghai', city: '上海', dailyBudget: 10, autoAccept: false, wakeIdeas: true, followUps: true, dailyReviewAt: '09:00' }, tasks: [task], ideas: [], projects: [], agents: [{ id: 'fake', name: '模拟秘书', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }], memories: [], candidates: [], docs: [], runs: [], samples: [], sources: [], jobs: [], activity: [], excludedMemories: {} }
   page.on('pageerror', (error) => errors.push(error.message))
   await page.route('**/v1/**', (route) => route.fulfill({ status: 500, json: { error: 'unexpected_mock_request' } }))
   // The hall's own reads (phase 3.5): no dates and nothing under 在推进.

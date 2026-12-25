@@ -93,8 +93,8 @@ func PersonaRecordsTx(ctx context.Context, tx pgx.Tx, owner memory.ID, f GraphSe
 		claimVis = accessstore.TeamClaimVisibleSQL("cr", "$10", "$11")
 		args = append(args, q.AgentID, q.Thing)
 		if q.Agent != nil {
-			claimVis += " AND cr.nature=ANY($12::text[]) AND ($13 OR " + memoryread.HumanMemorySQL("cr") + ")"
-			args = append(args, q.Agent.MemoryKinds, q.Agent.IncludeInferred)
+			claimVis += " AND ($12 OR " + memoryread.HumanMemorySQL("cr") + ")"
+			args = append(args, q.Agent.IncludeInferred)
 		}
 	}
 	selection := `WITH ` + blocked + `,

@@ -458,9 +458,3 @@
   font-weight: 600;
   box-shadow: var(--shadow-xs);
 }
-
-.obs-agent-cov {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-}

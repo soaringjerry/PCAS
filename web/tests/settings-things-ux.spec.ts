@@ -9,7 +9,7 @@ type Command = Action & { requestId: string; expectedRevision: number }
 const at = '2026-09-30T02:00:00Z'
 
 function agent(over: Partial<Agent>): Agent {
-  return { id: 'api', name: 'gpt-fake', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 2, outputPrice: 8, maxOutput: 100, memoryKinds: ['fact', 'preference'], includeInferred: false, ...over }
+  return { id: 'api', name: 'gpt-fake', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 2, outputPrice: 8, maxOutput: 100, includeInferred: false, ...over }
 }
 function task(over: Partial<Task>): Task {
   return { id: 'task', title: '交房租', notes: '', status: 'todo', dependsOn: [], checklist: [], triggers: [], sources: [], history: [], createdAt: at, updatedAt: at, ...over }
@@ -24,7 +24,7 @@ function workspace(over: Partial<State> = {}): State {
   return {
     version: 1, revision: 1, budgetUsage: 3.4, notices: [],
     settings: { timezone: 'Asia/Shanghai', city: '上海', dailyBudget: 10, autoAccept: false, wakeIdeas: true, followUps: true, dailyReviewAt: '09:00' },
-    tasks: [task({})], ideas: [], projects: [], agents: [agent({}), agent({ id: 'manual', name: '手动转交', channel: 'manual', default: false, memoryKinds: [] })],
+    tasks: [task({})], ideas: [], projects: [], agents: [agent({}), agent({ id: 'manual', name: '手动转交', channel: 'manual', default: false })],
     memories: [], candidates: [], docs: [], runs: [], samples: [], sources: [], jobs: [], activity: [], excludedMemories: {},
     ...over,
   }
@@ -192,7 +192,6 @@ async function mock(page: Page, state = workspace(), options: Partial<Pick<Mock,
               protocol: String(body.protocol || 'openai'),
               enabled: true,
               available: true,
-              memoryKinds: ['fact', 'preference'],
               includeInferred: false,
             },
           ],
@@ -401,40 +400,34 @@ test('the budget and the daily count save where they are changed', async ({ page
   expect(m.commands).toHaveLength(2)
 })
 
-test('a model card keeps its switch in sight, opens its permission drawer cleanly, and links to the observation panel', async ({ page }) => {
+test('a model card keeps its switch in sight, opens its privacy tier drawer cleanly, and links to the observation panel', async ({ page }) => {
   const m = await mock(page)
   await page.route((url) => url.pathname === '/v1/workspace/memories', (route) => route.fulfill({ json: { items: [], total: 0, next: '' } }))
   await page.goto('/settings?tab=models')
   const row = page.locator('.agent-row').filter({ hasText: 'gpt-fake' })
   await expect(row).toContainText('已就绪')
   await expect(row.getByRole('switch', { name: '包含推测' })).toHaveCount(0)
-  await row.getByRole('button', { name: '权限与限制' }).click()
+  await row.getByRole('button', { name: '隐私等级' }).click()
   const permSheet = page.getByRole('dialog')
-  await expect(permSheet).toContainText('能看 事实、偏好')
+  await expect(permSheet).toContainText('隐私红线信任等级')
+  await expect(permSheet).not.toContainText('允许读取的记忆分类')
+  await expect(permSheet.getByRole('switch', { name: /包含推测/ })).toHaveCount(0)
   const adjustLink = permSheet.getByRole('link', { name: /去观察面板调整/ })
   await expect(adjustLink).toHaveAttribute('href', '/observe?tab=memory')
   expect(m.commands).toEqual([])
   await adjustLink.click()
   await expect(page).toHaveURL(/\/observe\?tab=memory/)
-  // Observe v3 folds per-model fine-grained overrides under an on-demand section.
-  const advancedFold = page.getByText('高级：单模型细粒度覆写 & 单条记忆权重微调')
+  const advancedFold = page.getByText('高级：单条记忆半衰期与强化上限微调')
   await expect(advancedFold).toBeVisible()
   await advancedFold.click()
-  const kinds = page.getByRole('group', { name: 'gpt-fake 可读取的记忆类型' })
-  await expect(kinds.getByRole('button', { pressed: true })).toHaveText(['事实', '偏好'])
-  await expect(page.getByRole('switch', { name: 'gpt-fake 包含推测' })).toHaveAttribute('aria-checked', 'false')
-  await kinds.getByRole('button', { name: '决定' }).click()
-  await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { memoryKinds: ['fact', 'preference', 'decision'] } })
-  expect(Object.keys((m.commands.at(-1) as Extract<Command, { type: 'updateAgent' }>).patch)).toEqual(['memoryKinds'])
+  await expect(page.getByRole('group', { name: 'gpt-fake 可读取的记忆类型' })).toHaveCount(0)
+  await expect(page.getByRole('switch', { name: 'gpt-fake 包含推测' })).toHaveCount(0)
   await page.goto('/settings?tab=models')
-  await row.getByRole('button', { name: '权限与限制' }).click()
-  await expect(page.getByRole('dialog')).toContainText('能看 事实、偏好、决定')
-  await page.keyboard.press('Escape')
   await row.getByRole('switch', { name: '启用 gpt-fake' }).click()
   await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { enabled: false } })
   await expect(row).toContainText('已停用')
   expect(m.state.agents[0].includeInferred).toBe(false)
-  expect(m.commands).toHaveLength(2)
+  expect(m.commands).toHaveLength(1)
 })
 
 test('Tier-3 supplier drawer saves credentials cleanly and keeps retired routing forms gone', async ({ page }) => {

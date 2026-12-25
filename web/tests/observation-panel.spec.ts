@@ -20,7 +20,6 @@ function makeAgent(over: Partial<Agent> = {}): Agent {
     inputPrice: 2,
     outputPrice: 8,
     maxOutput: 100,
-    memoryKinds: ['fact', 'preference'],
     includeInferred: false,
     ...over,
   }
@@ -891,12 +890,12 @@ test('background health separates deferrals from failures, keeps normal overflow
   expect(m.errors).toEqual([])
 })
 
-test('memory and access tab debounces server-side memory search, paginates, and saves activity and agent access settings', async ({ page }) => {
+test('memory and access tab debounces server-side memory search, paginates, and saves activity settings without retired per-model overrides', async ({ page }) => {
   const m = await setupObserveMock(page)
   await page.goto('/observe?tab=memory')
 
-  // Legacy per-model and single-memory controls live calmly inside the collapsed advanced geek fold.
-  await page.getByRole('button', { name: /高级：单模型细粒度覆写/ }).click()
+  // Single-memory activity tuning lives calmly inside the collapsed advanced fold.
+  await page.getByRole('button', { name: /高级：单条记忆半衰期与强化上限微调/ }).click()
 
   // Pagination loads beyond the initial slice.
   await expect(page.getByRole('option', { name: /喜欢无糖乌龙茶/ })).toBeVisible()
@@ -921,9 +920,9 @@ test('memory and access tab debounces server-side memory search, paginates, and 
   })
   await expect(page.getByRole('status')).toContainText('已保存')
 
-  // Agent memory-access toggle dispatches updateAgent.
-  await page.getByRole('switch', { name: 'gpt-fake 包含推测' }).click()
-  await expect.poll(() => m.commands.at(-1)).toMatchObject({ type: 'updateAgent', id: 'api', patch: { includeInferred: true } })
+  // Obsolete per-model kind/inferred overrides are gone.
+  await expect(page.getByRole('switch', { name: 'gpt-fake 包含推测' })).toHaveCount(0)
+  await expect(page.getByRole('group', { name: 'gpt-fake 可读取的记忆类型' })).toHaveCount(0)
 
   // Responsive check on mobile width: no horizontal overflow.
   await page.setViewportSize({ width: 390, height: 844 })

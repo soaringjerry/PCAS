@@ -154,7 +154,7 @@ for (const width of [1440, 390]) {
     }
     state.tasks = [task]
     state.projects = [{ id: 'project', name: '出行项目', goal: '', status: 'active', progress: '', nextSteps: [], updatedAt: now }]
-    state.agents = [{ id: 'model', name: '模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }]
+    state.agents = [{ id: 'model', name: '模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }]
     const backend = await mock(page, state)
     const receipt = '已建：今天 23:00 跨时区回信 · 22:45 提醒'
     const turns: DeskTurn[] = []
@@ -222,7 +222,7 @@ for (const scenario of [
   test(`zoned calendar formatting handles ${scenario.name}`, async ({ page }) => {
     await page.clock.install({ time: new Date(scenario.now) })
     const state = workspace(scenario.zone)
-    state.agents = [{ id: 'model', name: '模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }]
+    state.agents = [{ id: 'model', name: '模型', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }]
     await mock(page, state)
     await page.route('**/v1/desk/turn', route => route.fulfill({ json: {
       conversationId: route.request().postDataJSON().conversationId, state,

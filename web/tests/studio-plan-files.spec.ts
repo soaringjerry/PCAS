@@ -37,7 +37,7 @@ function workspace(): State {
     ],
     ideas: [],
     projects: [{ id: 'project', name: '画册', goal: '十一月前印出第一批画册', status: 'active', updatedAt: at }],
-    agents: [{ id: 'model', name: 'GPT', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, memoryKinds: ['fact'], includeInferred: false }],
+    agents: [{ id: 'model', name: 'GPT', enabled: true, available: true, default: true, channel: 'api', note: '', inputPrice: 0, outputPrice: 0, maxOutput: 100, includeInferred: false }],
     docs: [], runs: [], memories: [], candidates: [], samples: [], sources: [], jobs: [], activity: [], excludedMemories: {},
   }
 }

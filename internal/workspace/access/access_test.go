@@ -49,7 +49,7 @@ var (
 
 func newStore() *store {
 	return &store{
-		agent:    workspace.Agent{ID: "agent", Enabled: true, MemoryKinds: []string{"fact"}},
+		agent:    workspace.Agent{ID: "agent", Enabled: true},
 		claims:   map[string]Claim{string(fact): {Version: 2, Nature: "fact", Acquisition: "direct"}},
 		sources:  map[string]int{string(source): 1},
 		excluded: map[string][]string{},
@@ -88,7 +88,6 @@ func TestARunMadeFromWhatChangedOrIsNoLongerReadableIsAConflict(t *testing.T) {
 		"memory changed": {func(s *store) { s.claims[string(fact)] = Claim{Version: 3, Nature: "fact"} }, nil},
 		"source changed": {func(s *store) { s.sources[string(source)] = 2 }, nil},
 		"source hidden":  {func(s *store) { delete(s.sources, string(source)) }, nil},
-		"kind not read":  {func(s *store) { s.agent.MemoryKinds = []string{"rule"} }, nil},
 		"inferred":       {func(s *store) { s.claims[string(fact)] = Claim{Version: 2, Nature: "fact", Acquisition: "inferred"} }, nil},
 		"from the AI":    {func(s *store) { s.claims[string(fact)] = Claim{Version: 2, Nature: "fact", AI: true} }, nil},
 		"superseded":     {func(s *store) { s.claims[string(fact)] = Claim{Version: 2, Nature: "fact", Retired: "superseded"} }, nil},

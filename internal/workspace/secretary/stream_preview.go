@@ -232,6 +232,9 @@ func extractPartialJSONReply(src string) string {
 	}
 
 done:
+	if len(bubbles) >= 2 {
+		return strings.Join(bubbles, "\n\n")
+	}
 	if strings.TrimSpace(replyText) != "" {
 		return replyText
 	}

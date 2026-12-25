@@ -38,7 +38,56 @@ func SeedOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (memo
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock(hashtextextended(current_database() || ':' || current_schema() || ':background-anchor:' || $1::text,0))", string(owner)); err != nil {
 		return anchor, err
 	}
-	for _, name := range organize.Areas {
+	mergeAvailable, err := memoryread.EntityMergeSchemaTx(ctx, tx)
+	if err != nil {
+		return anchor, err
+	}
+	notMergedSQL := ""
+	if mergeAvailable {
+		notMergedSQL = " AND NOT EXISTS(SELECT 1 FROM entity_merges m WHERE m.owner_id=r.owner_id AND m.merged_id=r.id AND m.undone_at IS NULL)"
+	}
+
+	// Fast batch check for already-seeded area entities via aliases_lookup_idx
+	// so steady-state scheduler ticks hold :background-anchor for ~2ms instead
+	// of issuing dozens of sequential entity lookups.
+	areaNames := make([]string, len(organize.Areas))
+	for i, name := range organize.Areas {
+		areaNames[i] = strings.ToLower(strings.TrimSpace(name))
+	}
+	existingAreas := map[string]memory.Ref{}
+	areaRows, err := tx.Query(ctx, `SELECT DISTINCT ON (lower(a.alias)) lower(a.alias), r.id::text, r.version
+		FROM aliases a
+		JOIN entity_versions e ON (e.owner_id, e.entity_id) = (a.owner_id, a.entity_id)
+		JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (e.owner_id, e.entity_id, e.version)
+		WHERE a.owner_id=$1 AND lower(a.alias)=ANY($2::text[]) AND e.entity_type='area'
+		  AND r.kind='entity' AND r.state='active'`+notMergedSQL+`
+		ORDER BY lower(a.alias), r.created_at, r.id`, string(owner), areaNames)
+	if err != nil {
+		return anchor, err
+	}
+	for areaRows.Next() {
+		var alias string
+		var id memory.ID
+		var version int
+		if err := areaRows.Scan(&alias, &id, &version); err != nil {
+			areaRows.Close()
+			return anchor, err
+		}
+		existingAreas[alias] = memory.Ref{ID: id, Version: version, Kind: memory.EntityKind}
+	}
+	if err := areaRows.Err(); err != nil {
+		areaRows.Close()
+		return anchor, err
+	}
+	areaRows.Close()
+
+	for i, name := range organize.Areas {
+		if ref, ok := existingAreas[areaNames[i]]; ok {
+			if anchor.ID == "" {
+				anchor = ref
+			}
+			continue
+		}
 		id, err := claimstore.EntityTx(ctx, tx, owner, "area", name)
 		if err != nil {
 			return anchor, err
@@ -50,7 +99,22 @@ func SeedOrganizeGroupsTx(ctx context.Context, tx pgx.Tx, owner memory.ID) (memo
 			}
 		}
 	}
-	rows, err := tx.Query(ctx, "SELECT id::text,title FROM work_items WHERE owner_id=$1 AND kind='project' AND status<>'done' ORDER BY created_at,id", string(owner))
+
+	// Only touch active projects that do not yet have an active, unmerged
+	// project entity carrying work_item_id for their current title.
+	rows, err := tx.Query(ctx, `SELECT w.id::text, w.title
+		FROM work_items w
+		WHERE w.owner_id=$1 AND w.kind='project' AND w.status<>'done'
+		  AND NOT EXISTS (
+		    SELECT 1
+		    FROM aliases a
+		    JOIN entity_versions e ON (e.owner_id, e.entity_id) = (a.owner_id, a.entity_id)
+		    JOIN owner_memory_records r ON (r.owner_id, r.id, r.version) = (e.owner_id, e.entity_id, e.version)
+		    WHERE a.owner_id=w.owner_id AND lower(a.alias)=lower(btrim(w.title, $2))
+		      AND e.entity_type='project' AND r.kind='entity' AND r.state='active'
+		      AND (e.disambiguation ? 'work_item_id')`+notMergedSQL+`
+		  )
+		ORDER BY w.created_at, w.id`, string(owner), claimstore.EntityWhitespace)
 	if err != nil {
 		return anchor, err
 	}

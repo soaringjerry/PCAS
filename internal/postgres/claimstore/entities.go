@@ -29,11 +29,37 @@ func EntityTx(ctx context.Context, tx pgx.Tx, owner memory.ID, kind, name string
 		return "", err
 	}
 	var id string
-	err := tx.QueryRow(ctx, `SELECT e.entity_id::text FROM entity_versions e
-		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=(e.owner_id,e.entity_id,e.version)
-		WHERE e.owner_id=$1 AND e.entity_type=$2 AND r.state='active'
-		AND ($2='self' OR EXISTS(SELECT 1 FROM aliases a WHERE a.owner_id=e.owner_id AND a.entity_id=e.entity_id
-		  AND lower(btrim(a.alias,$4))=lower($3))) ORDER BY r.created_at,r.id LIMIT 1`, string(owner), kind, name, EntityWhitespace).Scan(&id)
+	var err error
+	// Split self vs named lookup and materialize the entity_versions/aliases
+	// match before joining owner_memory_records. A single query with
+	// `($2='self' OR EXISTS(...))` loses selectivity once pgx switches to a
+	// generic prepared plan (after 5 executions), causing PostgreSQL to
+	// Parallel Seq Scan + disk-sort all memory_records rows for LIMIT 1.
+	if kind == "self" {
+		err = tx.QueryRow(ctx, `WITH matched AS MATERIALIZED (
+			SELECT e.entity_id, e.version
+			FROM entity_versions e
+			WHERE e.owner_id=$1 AND e.entity_type='self'
+		)
+		SELECT m.entity_id::text
+		FROM matched m
+		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=($1,m.entity_id,m.version)
+		WHERE r.kind='entity' AND r.state='active'
+		ORDER BY r.created_at,r.id LIMIT 1`, string(owner)).Scan(&id)
+	} else {
+		err = tx.QueryRow(ctx, `WITH matched AS MATERIALIZED (
+			SELECT e.entity_id, e.version
+			FROM entity_versions e
+			WHERE e.owner_id=$1 AND e.entity_type=$2
+			  AND EXISTS(SELECT 1 FROM aliases a WHERE a.owner_id=e.owner_id AND a.entity_id=e.entity_id
+			    AND lower(btrim(a.alias,$4))=lower($3))
+		)
+		SELECT m.entity_id::text
+		FROM matched m
+		JOIN owner_memory_records r ON (r.owner_id,r.id,r.version)=($1,m.entity_id,m.version)
+		WHERE r.kind='entity' AND r.state='active'
+		ORDER BY r.created_at,r.id LIMIT 1`, string(owner), kind, name, EntityWhitespace).Scan(&id)
+	}
 	if err == nil {
 		return memoryread.ResolveMergedEntityTx(ctx, tx, owner, memory.ID(id))
 	}

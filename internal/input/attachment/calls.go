@@ -77,6 +77,13 @@ func (a modelCalls) Transcribe(ctx context.Context, audio io.Reader, title strin
 	request.RootExecutionID = request.ExecutionID
 	if a.job != nil {
 		request.RootExecutionID, request.CausationID = a.job.ID, a.job.ID
+	} else if parent, ok := modelcall.Execution(ctx); ok && parent.RootExecutionID != "" {
+		request.RootExecutionID = parent.RootExecutionID
+		if parent.ExecutionID != "" {
+			request.CausationID = parent.ExecutionID
+		} else {
+			request.CausationID = parent.RootExecutionID
+		}
 	}
 	text, usage, call, err := a.reader.Calls.CallTranscription(ctx, request, audio, title, seconds)
 	if err == nil {
@@ -142,6 +149,13 @@ func (a modelCalls) ReadImage(ctx context.Context, component string, image ai.Im
 	request.RootExecutionID = request.ExecutionID
 	if a.job != nil {
 		request.RootExecutionID, request.CausationID, request.UsageJob = a.job.ID, a.job.ID, a.job.ID
+	} else if parent, ok := modelcall.Execution(ctx); ok && parent.RootExecutionID != "" {
+		request.RootExecutionID = parent.RootExecutionID
+		if parent.ExecutionID != "" {
+			request.CausationID = parent.ExecutionID
+		} else {
+			request.CausationID = parent.RootExecutionID
+		}
 	}
 	work, cancel := context.WithTimeout(ctx, 45*time.Second)
 	result, call, err := a.reader.Calls.CallVision(work, request, image)

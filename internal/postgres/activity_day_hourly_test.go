@@ -145,22 +145,27 @@ func TestDayActivityDeduplicatesStageFailureEchoOfFailedCall(t *testing.T) {
 	day := time.Date(2026, 11, 2, 0, 30, 0, 0, time.UTC)
 	failedJobID := string(memory.NewID())
 	personaJobID := string(memory.NewID())
+	embedJobID := string(memory.NewID())
+	embedCallExecID := string(memory.NewID())
 
 	// 1. A failed model call + companion stage failure with the same job_id & reason
+	//    (whether matched via execution_id or root_execution_id, as in source.embed)
 	//    must count as 1 failure (not 2) in both day summary and hourly buckets.
 	if _, err := s.Pool.Exec(ctx,
 		`INSERT INTO model_calls(owner_id,id,execution_id,root_execution_id,attempt_number,attempt_limit,function_name,stage,provider_id,model,input_manifest,outcome,error_code,accounting_state,recovery_state,created_at,started_at,finished_at)
 		 VALUES
-		 ($1,gen_random_uuid(),$2,$2,1,1,'graph_weave','memory.graph_weave','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'failed','model_call_failed','settled','active',$4,$4,$5),
-		 ($1,gen_random_uuid(),$3,$3,1,1,'persona','memory.persona','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'returned','','settled','active',$4,$4,$5)`,
-		string(scope.OwnerID), failedJobID, personaJobID, day, day.Add(3*time.Minute)); err != nil {
+		 ($1,gen_random_uuid(),$2,$2,1,1,'graph_weave','memory.graph_weave','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'failed','model_call_failed','settled','active',$6,$6,$7),
+		 ($1,gen_random_uuid(),$3,$3,1,1,'persona','memory.persona','chatgpt-direct','gpt-6.3-astra','{}'::jsonb,'returned','','settled','active',$6,$6,$7),
+		 ($1,gen_random_uuid(),$5,$4,1,1,'embedding','source.embed','openai-embedding','text-embedding-3-small','{}'::jsonb,'failed','vault_cloud_blocked','not_reserved','active',$6,$6,$7)`,
+		string(scope.OwnerID), failedJobID, personaJobID, embedJobID, embedCallExecID, day, day.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Pool.Exec(ctx,
 		`INSERT INTO background_stage_events(owner_id,job_id,stage,outcome,reason,count,at) VALUES
-		 ($1,$2,'memory.graph_weave','failure','model_call_failed',1,$4),
-		 ($1,$3,'memory.persona','failure','persona_output_invalid',1,$4)`,
-		string(scope.OwnerID), failedJobID, personaJobID, day.Add(3*time.Minute)); err != nil {
+		 ($1,$2,'memory.graph_weave','failure','model_call_failed',1,$5),
+		 ($1,$3,'memory.persona','failure','persona_output_invalid',1,$5),
+		 ($1,$4,'source.embed','failure','vault_cloud_blocked',1,$5)`,
+		string(scope.OwnerID), failedJobID, personaJobID, embedJobID, day.Add(3*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 
@@ -177,21 +182,21 @@ func TestDayActivityDeduplicatesStageFailureEchoOfFailedCall(t *testing.T) {
 	if err := json.Unmarshal(raw, &resp); err != nil {
 		t.Fatal(err)
 	}
-	// Expected failures = 1 (graph_weave call failure; stage echo deduped) + 1 (persona stage failure after returned call) = 2.
-	if resp.Summary.Failures != 2 {
-		t.Fatalf("expected 2 deduplicated failures in summary, got %d (hourly=%+v)", resp.Summary.Failures, resp.Hourly)
+	// Expected failures = 1 (graph_weave call) + 1 (persona stage) + 1 (embedding call; source.embed stage echo deduped via root_execution_id) = 3.
+	if resp.Summary.Failures != 3 {
+		t.Fatalf("expected 3 deduplicated failures in summary, got %d (hourly=%+v)", resp.Summary.Failures, resp.Hourly)
 	}
 	totalHourlyFailures := 0
 	for _, row := range resp.Hourly {
 		totalHourlyFailures += row.Failures
-		if row.Kind == "stage" && row.Function == "memory.graph_weave" && row.Failures != 0 {
-			t.Fatalf("expected graph_weave stage echo failures=0, got %+v", row)
+		if row.Kind == "stage" && (row.Function == "memory.graph_weave" || row.Function == "source.embed") && row.Failures != 0 {
+			t.Fatalf("expected %s stage echo failures=0, got %+v", row.Function, row)
 		}
 		if row.Kind == "stage" && row.Function == "memory.persona" && row.Failures != 1 {
 			t.Fatalf("expected persona stage failure=1, got %+v", row)
 		}
 	}
-	if totalHourlyFailures != 2 {
-		t.Fatalf("expected 2 total hourly failures, got %d (%+v)", totalHourlyFailures, resp.Hourly)
+	if totalHourlyFailures != 3 {
+		t.Fatalf("expected 3 total hourly failures, got %d (%+v)", totalHourlyFailures, resp.Hourly)
 	}
 }

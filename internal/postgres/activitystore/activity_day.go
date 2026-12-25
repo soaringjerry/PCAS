@@ -120,7 +120,7 @@ const activityDaySQL = `WITH calls AS (
             AND NOT (kind='stage' AND reason='schedule_background_write_busy')
             AND NOT (kind='stage' AND execution_id IS NOT NULL AND EXISTS(
               SELECT 1 FROM calls fc
-              WHERE fc.execution_id::text = events.execution_id
+              WHERE (fc.execution_id::text = events.execution_id OR fc.root_execution_id::text = events.execution_id)
                 AND fc.error_code = events.reason
                 AND ((fc.outcome IN ('failed','unknown') AND fc.recovery_state <> 'replaced')
                   OR fc.recovery_state IN ('exhausted','budget_exhausted'))
@@ -143,7 +143,7 @@ SELECT jsonb_build_object(
        AND NOT (kind='stage' AND reason='schedule_background_write_busy')
        AND NOT (kind='stage' AND execution_id IS NOT NULL AND EXISTS(
          SELECT 1 FROM calls fc
-         WHERE fc.execution_id::text = events.execution_id
+         WHERE (fc.execution_id::text = events.execution_id OR fc.root_execution_id::text = events.execution_id)
            AND fc.error_code = events.reason
            AND ((fc.outcome IN ('failed','unknown') AND fc.recovery_state <> 'replaced')
              OR fc.recovery_state IN ('exhausted','budget_exhausted'))

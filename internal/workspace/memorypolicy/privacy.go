@@ -58,6 +58,27 @@ var vaultPattern = regexp.MustCompile(`(?i)` +
 	`|\bbearer\s+[a-z0-9._~+/-]{16,}\b` +
 	`|\b(?:(?:medical|clinical)\s+diagnos(?:is|es)|diagnosed\s+with)\b|医学诊断|病理诊断|诊断报告|诊断书|确诊`)
 
+// Standard automated legal footers on corporate/carrier emails routinely include
+// "This email ... is strictly confidential". Downgrade only that boilerplate
+// phrase on email connectors so real secrets in the same message still lock.
+var emailConfidentialityDisclaimer = regexp.MustCompile(`(?i)(?:` +
+	`(?:this (?:e-?mail|message|communication|transmission|correspondence|notice)|(?:the )?(?:information(?: contained)?|contents?) (?:in|of) this (?:e-?mail|message|communication|transmission))` +
+	`[^.\n]{0,180}\bstrictly confidential\b` +
+	`|\bstrictly confidential\b[^.\n]{0,180}(?:intended (?:solely|only) for|privileged|recipient|unauthori[sz]ed|prohibited)` +
+	`)`)
+var strictlyConfidentialWord = regexp.MustCompile(`(?i)\bstrictly confidential\b`)
+
+func stripEmailConfidentialityDisclaimer(connector, text string) string {
+	switch strings.ToLower(strings.TrimSpace(connector)) {
+	case "gmail", "google_gmail", "email", "email-import":
+	default:
+		return text
+	}
+	return emailConfidentialityDisclaimer.ReplaceAllStringFunc(text, func(span string) string {
+		return strictlyConfidentialWord.ReplaceAllString(span, "confidential")
+	})
+}
+
 var credentialAssignment = regexp.MustCompile(`(?i)(?:\b(?:password|passphrase|passwd|api[-_ ]?key|private[-_ ]?key|client[-_ ]?secret|access[-_ ]?token|secret[-_ ]?key)\b|密码|密钥|口令)` +
 	`[ \t]*([:=：是为]|\bis\b)[ \t]*([^\s"'\x60,;，；。！？()（）]{4,})`)
 var credentialPlaceholder = regexp.MustCompile(`(?i)^(?:required|reset|forgot|none|empty|hidden|redacted|click|here|link|n/a|[*•x.\-]+)$`)
@@ -164,8 +185,9 @@ func ScoreSensitivity(in SensitivityInput) (score float64, drawer string, reason
 	// Keep URL and UUID digits out of all number checks. A line break
 	// prevents a label on one side from matching a value on the other.
 	numbers := numberMetadata.ReplaceAllString(text, "\n")
+	vaultText := stripEmailConfidentialityDisclaimer(in.Connector, text)
 	switch {
-	case vaultPattern.MatchString(text) || hasCredentialValue(text) ||
+	case vaultPattern.MatchString(vaultText) || hasCredentialValue(text) ||
 		sensitiveNumber.MatchString(numbers) || hasLabeledSensitiveID(numbers) || hasPaymentCardNumber(numbers):
 		return .96, DrawerVault, "secret"
 	case privatePattern.MatchString(text):

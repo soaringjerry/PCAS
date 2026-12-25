@@ -76,6 +76,8 @@ func JobProblem(code string) string {
 		return "管家草稿格式不符合要求"
 	case "persona_output_invalid", "graph_weave_output_invalid", "graph_detective_output_invalid", "date_tidy_output_invalid", "topic_project_output_invalid":
 		return "模型的输出格式不符合要求"
+	case "vault_cloud_blocked":
+		return "已由保险库隐私保护拦截（禁止发往云端）"
 	}
 	return "没做完"
 }
@@ -102,6 +104,8 @@ func Job(id, stage, state, code, source string, created, next time.Time) workspa
 			j.Recovery = "可以直接重试"
 		} else if code == "provider_recovery_exhausted" || code == "provider_recovery_budget_exhausted" {
 			j.Recovery = "通道恢复后可直接点重试，不需要的话也可点忽略"
+		} else if code == "vault_cloud_blocked" {
+			j.Recovery = "仅允许本地模型处理；可在资料库调整隐私抽屉、配置本地模型，或直接忽略报错"
 		}
 	}
 	return j

@@ -33,29 +33,45 @@ import (
 const disposablePostgresImage = "pgvector/pgvector:0.8.2-pg16-bookworm"
 
 func TestMain(m *testing.M) {
+	if exportDir := os.Getenv("PCAS_EXPORT_FIXTURE_DIR"); exportDir != "" {
+		err := exportCITemplates(exportDir)
+		cleanupTestTemplates()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "export CI fixture templates: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	code := m.Run()
 	cleanupTestTemplates()
 	os.Exit(code)
 }
 
 type phase26TemplateMeta struct {
-	Scope    memory.Scope
-	Claims   []memory.ID
-	Entities []memory.ID
-	Sources  []memory.Ref
+	Scope    memory.Scope `json:"scope"`
+	Claims   []memory.ID  `json:"claims"`
+	Entities []memory.ID  `json:"entities"`
+	Sources  []memory.Ref `json:"sources"`
 }
 
 type phase3TemplateMeta struct {
-	FileRefs map[string][]memory.Ref
-	BlobDir  string
+	FileRefs map[string][]memory.Ref `json:"file_refs"`
+	BlobDir  string                  `json:"-"`
+}
+
+type exportedFixtureMeta struct {
+	Phase26 phase26TemplateMeta `json:"phase26"`
+	Phase3  phase3TemplateMeta  `json:"phase3"`
 }
 
 type disposablePGCluster struct {
 	mu      sync.Mutex
 	cloneMu sync.Mutex
 
+	external      bool
 	containerName string
 	addr          string
+	baseDSN       string
 	admin         *Store
 
 	migratedTpl string
@@ -72,6 +88,7 @@ type storeTemplateEntry struct {
 	cloneMu     sync.Mutex
 	initialized bool
 	canCreateDB bool
+	external    bool
 	admin       *Store
 	baseDSN     string
 	tplName     string
@@ -94,7 +111,7 @@ func cleanupTestTemplates() {
 	for _, e := range entries {
 		e.mu.Lock()
 		if e.admin != nil {
-			if e.tplName != "" {
+			if e.tplName != "" && !e.external {
 				ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 				_, _ = e.admin.Pool.Exec(ctx, "DROP DATABASE IF EXISTS "+pgx.Identifier{e.tplName}.Sanitize()+" WITH (FORCE)")
 				cancel()
@@ -122,6 +139,79 @@ func runLocalDocker(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+func dumpContainerDatabase(ctx context.Context, containerName, dbName, dstPath string) error {
+	cmd := exec.CommandContext(ctx, "docker", "--host=unix:///var/run/docker.sock",
+		"exec", containerName, "pg_dump", "-Fc", "-U", "postgres", dbName)
+	for _, e := range os.Environ() {
+		key, _, _ := strings.Cut(e, "=")
+		switch key {
+		case "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH":
+			continue
+		}
+		cmd.Env = append(cmd.Env, e)
+	}
+	f, err := os.Create(dstPath)
+	if err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd.Stdout = f
+	cmd.Stderr = &stderr
+	runErr := cmd.Run()
+	closeErr := f.Close()
+	if runErr != nil {
+		return fmt.Errorf("pg_dump %s: %w: %s", dbName, runErr, strings.TrimSpace(stderr.String()))
+	}
+	return closeErr
+}
+
+func exportCITemplates(exportDir string) error {
+	if err := os.MkdirAll(exportDir, 0o755); err != nil {
+		return err
+	}
+	sharedDisposablePG.mu.Lock()
+	err := sharedDisposablePG.ensurePhase3Locked()
+	containerName := sharedDisposablePG.containerName
+	p26Meta := sharedDisposablePG.phase26Meta
+	p3Meta := sharedDisposablePG.phase3Meta
+	sharedDisposablePG.mu.Unlock()
+	if err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+
+	for _, item := range []struct {
+		db, file string
+	}{
+		{"pcas_tpl_migrated", "migrated.dump"},
+		{"pcas_tpl_phase26", "phase26.dump"},
+		{"pcas_tpl_phase3", "phase3.dump"},
+	} {
+		if err := dumpContainerDatabase(ctx, containerName, item.db, filepath.Join(exportDir, item.file)); err != nil {
+			return err
+		}
+	}
+
+	blobsDst := filepath.Join(exportDir, "phase3-blobs")
+	if err := os.MkdirAll(blobsDst, 0o755); err != nil {
+		return err
+	}
+	if err := copyDirContents(p3Meta.BlobDir, blobsDst); err != nil {
+		return fmt.Errorf("copy phase3 blobs: %w", err)
+	}
+
+	raw, err := json.Marshal(exportedFixtureMeta{
+		Phase26: *p26Meta,
+		Phase3:  phase3TemplateMeta{FileRefs: p3Meta.FileRefs},
+	})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(exportDir, "meta.json"), raw, 0o644)
+}
+
 func shortTestDBID() string {
 	return strings.ReplaceAll(string(memory.NewID()), "-", "")[:16]
 }
@@ -141,10 +231,28 @@ func dsnWithDatabase(baseDSN, dbName string) (string, error) {
 func cloneTemplateDatabase(ctx context.Context, admin *Store, cloneMu *sync.Mutex, tplName, dbName string) error {
 	cloneMu.Lock()
 	defer cloneMu.Unlock()
+
+	conn, err := admin.Pool.Acquire(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Release()
+
+	// Serialize CREATE DATABASE ... TEMPLATE across sibling test processes sharing
+	// a CI Postgres container so PostgreSQL never sees concurrent template readers.
+	lockKey := "pcas_tpl:" + tplName
+	if _, err := conn.Exec(ctx, "SELECT pg_advisory_lock(hashtextextended($1, 0))", lockKey); err != nil {
+		return err
+	}
+	defer func() {
+		unlockCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_, _ = conn.Exec(unlockCtx, "SELECT pg_advisory_unlock(hashtextextended($1, 0))", lockKey)
+	}()
+
 	sql := "CREATE DATABASE " + pgx.Identifier{dbName}.Sanitize() + " TEMPLATE " + pgx.Identifier{tplName}.Sanitize()
-	var err error
 	for attempt := 0; attempt < 20; attempt++ {
-		if _, err = admin.Pool.Exec(ctx, sql); err == nil {
+		if _, err = conn.Exec(ctx, sql); err == nil {
 			return nil
 		}
 		var pgErr *pgconn.PgError
@@ -175,17 +283,19 @@ func (c *disposablePGCluster) cleanup() {
 		c.admin.Close()
 		c.admin = nil
 	}
-	if c.phase3Meta != nil && c.phase3Meta.BlobDir != "" {
+	if !c.external && c.phase3Meta != nil && c.phase3Meta.BlobDir != "" {
 		_ = os.RemoveAll(c.phase3Meta.BlobDir)
 		c.phase3Meta.BlobDir = ""
 	}
-	if c.containerName != "" {
+	if !c.external && c.containerName != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer cancel()
 		_, _ = runLocalDocker(ctx, "rm", "--force", "--volumes", c.containerName)
 		c.containerName = ""
 	}
+	c.external = false
 	c.addr = ""
+	c.baseDSN = ""
 	c.migratedTpl = ""
 	c.phase26Tpl = ""
 	c.phase26Meta = nil
@@ -193,9 +303,51 @@ func (c *disposablePGCluster) cleanup() {
 	c.phase3Meta = nil
 }
 
+func (c *disposablePGCluster) tryInitExternalCITemplatesLocked() (bool, error) {
+	ciDSN := os.Getenv("PCAS_CI_TEMPLATE_DSN")
+	ciDir := os.Getenv("PCAS_CI_FIXTURE_DIR")
+	if ciDSN == "" || ciDir == "" {
+		return false, nil
+	}
+	u, err := url.Parse(ciDSN)
+	if err != nil {
+		return false, fmt.Errorf("parse PCAS_CI_TEMPLATE_DSN: %w", err)
+	}
+	raw, err := os.ReadFile(filepath.Join(ciDir, "meta.json"))
+	if err != nil {
+		return false, fmt.Errorf("read CI fixture meta: %w", err)
+	}
+	var exported exportedFixtureMeta
+	if err := json.Unmarshal(raw, &exported); err != nil {
+		return false, fmt.Errorf("decode CI fixture meta: %w", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	admin, err := Open(ctx, ciDSN, stagelimits.Hourly())
+	if err != nil {
+		return false, fmt.Errorf("open CI template server: %w", err)
+	}
+	c.external = true
+	c.addr = u.Host
+	c.baseDSN = ciDSN
+	c.admin = admin
+	c.migratedTpl = "pcas_tpl_migrated"
+	c.phase26Tpl = "pcas_tpl_phase26"
+	c.phase26Meta = &exported.Phase26
+	c.phase3Tpl = "pcas_tpl_phase3"
+	c.phase3Meta = &phase3TemplateMeta{
+		FileRefs: exported.Phase3.FileRefs,
+		BlobDir:  filepath.Join(ciDir, "phase3-blobs"),
+	}
+	return true, nil
+}
+
 func (c *disposablePGCluster) ensureMigratedLocked() error {
 	if c.migratedTpl != "" {
 		return nil
+	}
+	if ok, err := c.tryInitExternalCITemplatesLocked(); ok || err != nil {
+		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -232,6 +384,7 @@ func (c *disposablePGCluster) ensureMigratedLocked() error {
 	c.addr = address
 
 	adminDSN := "postgres://postgres:fictitious-test-password@" + address + "/postgres?sslmode=disable"
+	c.baseDSN = adminDSN
 	deadline := time.Now().Add(30 * time.Second)
 	var admin *Store
 	for time.Now().Before(deadline) {
@@ -258,7 +411,10 @@ func (c *disposablePGCluster) ensureMigratedLocked() error {
 	if _, err := admin.Pool.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{tplName}.Sanitize()); err != nil {
 		return fmt.Errorf("create migrated template db: %w", err)
 	}
-	tplDSN := "postgres://postgres:fictitious-test-password@" + address + "/" + tplName + "?sslmode=disable"
+	tplDSN, err := dsnWithDatabase(c.baseDSN, tplName)
+	if err != nil {
+		return err
+	}
 	tplStore, err := Open(ctx, tplDSN, stagelimits.Hourly())
 	if err != nil {
 		return fmt.Errorf("open migrated template db: %w", err)
@@ -279,6 +435,9 @@ func (c *disposablePGCluster) ensurePhase26Locked() error {
 	if err := c.ensureMigratedLocked(); err != nil {
 		return err
 	}
+	if c.phase26Tpl != "" {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
@@ -286,7 +445,10 @@ func (c *disposablePGCluster) ensurePhase26Locked() error {
 	if err := cloneTemplateDatabase(ctx, c.admin, &c.cloneMu, c.migratedTpl, tplName); err != nil {
 		return fmt.Errorf("clone migrated template for phase26: %w", err)
 	}
-	tplDSN := "postgres://postgres:fictitious-test-password@" + c.addr + "/" + tplName + "?sslmode=disable"
+	tplDSN, err := dsnWithDatabase(c.baseDSN, tplName)
+	if err != nil {
+		return err
+	}
 	s, err := Open(ctx, tplDSN, stagelimits.Hourly())
 	if err != nil {
 		return fmt.Errorf("open phase26 template db: %w", err)
@@ -309,6 +471,9 @@ func (c *disposablePGCluster) ensurePhase3Locked() error {
 	if err := c.ensurePhase26Locked(); err != nil {
 		return err
 	}
+	if c.phase3Tpl != "" {
+		return nil
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
@@ -321,7 +486,12 @@ func (c *disposablePGCluster) ensurePhase3Locked() error {
 		dropDatabaseBestEffort(c.admin, tplName)
 		return fmt.Errorf("create phase3 blob template dir: %w", err)
 	}
-	tplDSN := "postgres://postgres:fictitious-test-password@" + c.addr + "/" + tplName + "?sslmode=disable"
+	tplDSN, err := dsnWithDatabase(c.baseDSN, tplName)
+	if err != nil {
+		_ = os.RemoveAll(blobDir)
+		dropDatabaseBestEffort(c.admin, tplName)
+		return err
+	}
 	s, err := Open(ctx, tplDSN, stagelimits.Hourly())
 	if err != nil {
 		_ = os.RemoveAll(blobDir)
@@ -353,7 +523,10 @@ func (c *disposablePGCluster) cloneDatabase(t *testing.T, tplName string, timeou
 	t.Cleanup(func() {
 		dropDatabaseBestEffort(admin, dbName)
 	})
-	dsn := "postgres://postgres:fictitious-test-password@" + c.addr + "/" + dbName + "?sslmode=disable"
+	dsn, err := dsnWithDatabase(c.baseDSN, dbName)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return dsn, ctx
 }
 
@@ -682,6 +855,21 @@ func testStoreFromTemplate(t *testing.T, dsn string) (*Store, bool) {
 	u, err := url.Parse(dsn)
 	if err != nil {
 		return nil, false
+	}
+
+	// If CI pre-restored pcas_tpl_migrated on the job's disposable Postgres
+	// container, reuse it directly so sibling test processes skip running
+	// migrations altogether.
+	if ciDSN := os.Getenv("PCAS_CI_TEMPLATE_DSN"); ciDSN != "" && os.Getenv("PCAS_CI_FIXTURE_DIR") != "" {
+		if ciU, err := url.Parse(ciDSN); err == nil && ciU.Host == u.Host {
+			clonedDSN, ctx := NewDisposableTestDatabase(t, 30*time.Minute)
+			store, err := Open(ctx, clonedDSN, stagelimits.Hourly())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(store.Close)
+			return store, true
+		}
 	}
 
 	// If a test redirected PCAS_TEST_DATABASE_URL to the shared disposable cluster

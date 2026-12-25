@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,24 +45,36 @@ type codexWindowLimit struct {
 	ResetsAt           int64   `json:"resetsAt"`
 }
 
+type codexCreditsLimit struct {
+	HasCredits bool            `json:"hasCredits"`
+	Unlimited  bool            `json:"unlimited"`
+	Balance    json.RawMessage `json:"balance"`
+}
+
 type codexRateLimitsPayload struct {
 	OrdinaryUsageAllowed *bool `json:"ordinaryUsageAllowed"`
 	RateLimits           *struct {
-		Primary              *codexWindowLimit `json:"primary"`
-		Secondary            *codexWindowLimit `json:"secondary"`
-		RateLimitReachedType string            `json:"rateLimitReachedType"`
+		Primary              *codexWindowLimit  `json:"primary"`
+		Secondary            *codexWindowLimit  `json:"secondary"`
+		Credits              *codexCreditsLimit `json:"credits"`
+		SpendControlReached  bool               `json:"spendControlReached"`
+		RateLimitReachedType string             `json:"rateLimitReachedType"`
 	} `json:"rateLimits"`
 }
 
 type codexQuotaSnapshot struct {
-	checkedAt          time.Time
-	valid              bool
-	primaryUsedPct     float64
-	primaryResetsAt    time.Time
-	secondaryUsedPct   float64
-	secondaryResetsAt  time.Time
-	rateLimitReached   bool
-	ordinaryDisallowed bool
+	checkedAt           time.Time
+	valid               bool
+	primaryUsedPct      float64
+	primaryResetsAt     time.Time
+	secondaryUsedPct    float64
+	secondaryResetsAt   time.Time
+	hasCredits          bool
+	creditsUnlimited    bool
+	creditsBalance      float64
+	spendControlReached bool
+	rateLimitReached    bool
+	ordinaryDisallowed  bool
 }
 
 type providerLimitState struct {
@@ -128,15 +142,33 @@ func (l *rateLimiter) jitter() time.Duration {
 	return time.Duration(rand.IntN(l.jitterMaxSec)+1) * time.Second
 }
 
+func parseCreditsBalance(raw json.RawMessage) float64 {
+	if len(raw) == 0 {
+		return 0
+	}
+	var num float64
+	if json.Unmarshal(raw, &num) == nil && num > 0 {
+		return num
+	}
+	var str string
+	if json.Unmarshal(raw, &str) == nil {
+		if v, err := strconv.ParseFloat(strings.TrimSpace(str), 64); err == nil && v > 0 {
+			return v
+		}
+	}
+	return 0
+}
+
 func parseCodexRateLimits(raw json.RawMessage, now time.Time) (codexQuotaSnapshot, bool) {
 	var p codexRateLimitsPayload
 	if len(raw) == 0 || json.Unmarshal(raw, &p) != nil || p.RateLimits == nil {
 		return codexQuotaSnapshot{}, false
 	}
 	snap := codexQuotaSnapshot{
-		checkedAt:        now,
-		valid:            true,
-		rateLimitReached: p.RateLimits.RateLimitReachedType != "",
+		checkedAt:           now,
+		valid:               true,
+		spendControlReached: p.RateLimits.SpendControlReached,
+		rateLimitReached:    p.RateLimits.RateLimitReachedType != "",
 	}
 	if p.OrdinaryUsageAllowed != nil && !*p.OrdinaryUsageAllowed {
 		snap.ordinaryDisallowed = true
@@ -153,15 +185,33 @@ func parseCodexRateLimits(raw json.RawMessage, now time.Time) (codexQuotaSnapsho
 			snap.secondaryResetsAt = time.Unix(p.RateLimits.Secondary.ResetsAt, 0)
 		}
 	}
+	if p.RateLimits.Credits != nil {
+		snap.hasCredits = p.RateLimits.Credits.HasCredits
+		snap.creditsUnlimited = p.RateLimits.Credits.Unlimited
+		snap.creditsBalance = parseCreditsBalance(p.RateLimits.Credits.Balance)
+	}
 	return snap, true
 }
 
-func (s codexQuotaSnapshot) shouldPauseBackground(now time.Time) (time.Time, bool) {
+func (s codexQuotaSnapshot) hasAvailableCredits() bool {
+	if s.spendControlReached {
+		return false
+	}
+	return s.creditsUnlimited || (s.hasCredits && s.creditsBalance > 0)
+}
+
+func (s codexQuotaSnapshot) shouldPauseBackground(now time.Time, allowCredits bool) (time.Time, bool) {
 	if !s.valid {
+		return time.Time{}, false
+	}
+	if allowCredits && s.hasAvailableCredits() {
 		return time.Time{}, false
 	}
 	var resetAt time.Time
 	paused := false
+	if s.spendControlReached {
+		paused = true
+	}
 	if s.primaryUsedPct >= codexBgPrimaryPausePct {
 		paused = true
 		if s.primaryResetsAt.After(now) {
@@ -201,8 +251,11 @@ func (s codexQuotaSnapshot) shouldPauseBackground(now time.Time) (time.Time, boo
 	return until, true
 }
 
-func (s codexQuotaSnapshot) recommendedSpacing() time.Duration {
+func (s codexQuotaSnapshot) recommendedSpacing(allowCredits bool) time.Duration {
 	if !s.valid {
+		return baseSubscriptionBgSpacing
+	}
+	if allowCredits && s.hasAvailableCredits() && (s.primaryUsedPct >= codexBgPrimaryPausePct || s.secondaryUsedPct >= codexBgSecondaryPausePct) {
 		return baseSubscriptionBgSpacing
 	}
 	if s.primaryUsedPct >= codexBgPrimaryVerySlowPct || s.secondaryUsedPct >= codexBgSecondaryHighPct {
@@ -212,6 +265,47 @@ func (s codexQuotaSnapshot) recommendedSpacing() time.Duration {
 		return mediumQuotaBgSpacing
 	}
 	return baseSubscriptionBgSpacing
+}
+
+func (r *Registry) allowCodexCredits() bool {
+	if r == nil {
+		return false
+	}
+	settings, err := r.readSettings()
+	if err != nil {
+		return false
+	}
+	return routingPolicyFromSettings(settings).AllowCodexCredits
+}
+
+func (r *Registry) clearCodexCooldowns(providers []Provider) {
+	if r == nil {
+		return
+	}
+	lim := r.getRateLimiter()
+	codexIDs := []string{}
+	for _, p := range providers {
+		if p.Protocol == "codex" {
+			codexIDs = append(codexIDs, p.ID)
+		}
+	}
+	if len(codexIDs) == 0 {
+		return
+	}
+	lim.mu.Lock()
+	for _, id := range codexIDs {
+		if st := lim.providers[id]; st != nil {
+			st.cooldownUntil = time.Time{}
+			st.consecutive429 = 0
+		}
+	}
+	lim.codexQuota = codexQuotaSnapshot{}
+	lim.mu.Unlock()
+	lim.updateShared(func(s sharedLimits) {
+		for _, id := range codexIDs {
+			delete(s.Cooldowns, id)
+		}
+	})
 }
 
 func (r *Registry) refreshCodexQuota(ctx context.Context, force bool) codexQuotaSnapshot {
@@ -254,6 +348,13 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 	now := lim.now()
 
 	state, _ := lim.readShared()
+	if p.Protocol == "codex" && r.allowCodexCredits() && !state.Cooldowns[p.ID].After(now) {
+		lim.mu.Lock()
+		if st := lim.providers[p.ID]; st != nil && st.consecutive429 == 0 {
+			st.cooldownUntil = time.Time{}
+		}
+		lim.mu.Unlock()
+	}
 	if until := lim.cooldown(p.ID, state); until.After(now) {
 		return until, nil
 	}
@@ -273,8 +374,9 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 		if r.ReloadSubscriptionOnChange && r.Codex != nil {
 			r.Codex.RefreshAuthIfChanged()
 		}
+		allowCredits := r.allowCodexCredits()
 		snap := r.refreshCodexQuota(ctx, false)
-		if until, pause := snap.shouldPauseBackground(lim.now()); pause {
+		if until, pause := snap.shouldPauseBackground(lim.now(), allowCredits); pause {
 			until = until.Add(lim.jitter())
 			lim.mu.Lock()
 			st := lim.stateLocked(p.ID)
@@ -291,10 +393,13 @@ func (r *Registry) PrepareBackgroundCall(ctx context.Context, p Provider) (time.
 				"provider", p.ID,
 				"primary_used_pct", snap.primaryUsedPct,
 				"secondary_used_pct", snap.secondaryUsedPct,
+				"has_credits", snap.hasCredits,
+				"credits_balance", snap.creditsBalance,
+				"allow_codex_credits", allowCredits,
 				"resume_at", until.UTC().Format(time.RFC3339))
 			return until, nil
 		}
-		spacing = snap.recommendedSpacing()
+		spacing = snap.recommendedSpacing(allowCredits)
 	case "siwc":
 		spacing = baseSubscriptionBgSpacing
 	default:
@@ -391,7 +496,7 @@ func (r *Registry) RecordRateLimit(ctx context.Context, p Provider, callErr erro
 
 	if p.Protocol == "codex" && r.Codex != nil && ctx.Err() == nil {
 		snap := r.refreshCodexQuota(ctx, true)
-		if quotaUntil, pause := snap.shouldPauseBackground(lim.now()); pause && quotaUntil.After(until) {
+		if quotaUntil, pause := snap.shouldPauseBackground(lim.now(), r.allowCodexCredits()); pause && quotaUntil.After(until) {
 			until = quotaUntil.Add(lim.jitter())
 		}
 	}

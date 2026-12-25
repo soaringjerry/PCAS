@@ -116,6 +116,7 @@ type RoutingPolicy struct {
 	AutoEnabled           bool   `json:"auto_enabled"`
 	BudgetDowngradePct    int    `json:"budget_downgrade_pct"` // 0 disables budget downgrade; default 80
 	PreferLocalBackground bool   `json:"prefer_local_background"`
+	AllowCodexCredits     bool   `json:"allow_codex_credits,omitempty"`
 	SecretaryProvider     string `json:"secretary_provider,omitempty"`
 	DeputyProvider        string `json:"deputy_provider,omitempty"`
 	BackgroundProvider    string `json:"background_provider,omitempty"`
@@ -529,6 +530,9 @@ func (r *Registry) SaveRoutingPolicy(pol RoutingPolicy) (PoolStatus, error) {
 	settings.Routing = &polCopy
 	if err := r.writeSettings(settings); err != nil {
 		return PoolStatus{}, err
+	}
+	if polCopy.AllowCodexCredits {
+		r.clearCodexCooldowns(providers)
 	}
 	return r.poolStatusFromSnapshot(settings, routingPolicyFromSettings(settings), providers), nil
 }

@@ -158,6 +158,18 @@ export function ModelRoutingControlCard({
                 </div>
               </div>
 
+              <div className="hub-switch-row">
+                <Switch
+                  label="订阅窗口用满后允许后台使用 ChatGPT 积分"
+                  checked={Boolean(pool.routing.allow_codex_credits)}
+                  onChange={(v) => onSaveRouting({ ...pool.routing, allow_codex_credits: v })}
+                />
+                <div>
+                  <strong className="small">额度用满后允许后台使用 ChatGPT 积分</strong>
+                  <div className="tiny muted">当 5 小时/7 天订阅窗口达到上限且账户仍有可用积分（未触发消费限额）时，允许后台任务继续消耗积分运行。</div>
+                </div>
+              </div>
+
               <div className="hub-slider-row">
                 <div className="spread" style={{ flexWrap: 'wrap', gap: 8 }}>
                   <label htmlFor="budget-downgrade-slider" className="small">

@@ -219,6 +219,7 @@ export interface RoutingPolicy {
   auto_enabled: boolean
   budget_downgrade_pct: number
   prefer_local_background: boolean
+  allow_codex_credits?: boolean
   secretary_provider?: string
   deputy_provider?: string
   background_provider?: string

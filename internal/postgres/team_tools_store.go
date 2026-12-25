@@ -117,6 +117,7 @@ func (t teamToolsStore) GroupMemoriesForAgent(ctx context.Context, scope memory.
  JOIN record_versions rv ON (rv.owner_id, rv.record_id, rv.version) = (r.owner_id, r.id, r.version)
  WHERE r.owner_id = $1 AND r.kind = 'claim' AND r.state = 'active' AND rv.state = 'active' AND cl.retired = ''
    AND claim_source_is_current(r.owner_id, r.id, r.version, now())
+   AND EXISTS (SELECT 1 FROM record_grants g WHERE g.owner_id = r.owner_id AND g.record_id = r.id AND g.principal_id = $3)
    AND (
      c.subject_id = $2::uuid
      OR EXISTS (
@@ -126,7 +127,7 @@ func (t teamToolsStore) GroupMemoriesForAgent(ctx context.Context, scope memory.
      )
    )
  ORDER BY coalesce(rv.expressed_at, rv.recorded_at) DESC, r.id DESC
- LIMIT 200`, string(scope.OwnerID), rawEntityID)
+ LIMIT 200`, string(scope.OwnerID), rawEntityID, agent.ID)
 		}
 		return e
 	})

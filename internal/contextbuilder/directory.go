@@ -7,8 +7,11 @@ import (
 	"strings"
 
 	"github.com/soaringjerry/PCAS/internal/memory"
+	"github.com/soaringjerry/PCAS/internal/prompts"
 	"github.com/soaringjerry/PCAS/internal/workspace"
 )
+
+var groupsLegendInstructions = prompts.Must("context-groups-legend").Text()
 
 const (
 	maxCoreTopicsPerArea = 4
@@ -100,7 +103,7 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		return
 	}
 
-	b.WriteString("永久编号：AR=领域 PJ=项目 TP=专题 PE=人物 OR=机构 PL=地点 E=其他 SF=自我（可直接传给 memoryPlan.groups、archivist_browse_group 与 archivist_investigate_graph；→ 为图谱跨章关联）：\n")
+	fmt.Fprintln(b, groupsLegendInstructions)
 
 	byKey := make(map[string]workspace.StatusCardRef, len(ordered))
 	aliasByKey := make(map[string]string, len(ordered))
@@ -165,12 +168,14 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		return fmt.Sprintf("（%s）", g.Kind)
 	}
 
+	renderedProject := map[string]bool{}
 	var writeProjectBranch func(p workspace.StatusCardRef, indent string, isLast bool, seen map[string]bool)
 	writeProjectBranch = func(p workspace.StatusCardRef, indent string, isLast bool, seen map[string]bool) {
 		if seen[p.Key] {
 			return
 		}
 		seen[p.Key] = true
+		renderedProject[p.Key] = true
 		branch := "├─ "
 		childIndent := indent + "│  "
 		if isLast {
@@ -210,36 +215,53 @@ func writeResidentDirectory(b *strings.Builder, resident []workspace.StatusCardR
 		}
 	}
 
-	// 2. Unparented resident projects (e.g., active workspace projects without an area edge yet).
+	// 2. Unparented resident projects (plus any cyclic fallback so no resident
+	//    project can ever be silently dropped).
 	var topProjects []workspace.StatusCardRef
 	for _, p := range projects {
 		if !nestedProject[p.Key] {
 			topProjects = append(topProjects, p)
 		}
 	}
-	if len(topProjects) > 0 {
-		if len(areas) > 0 {
-			b.WriteString("独立项目：\n")
+	renderTopProject := func(p workspace.StatusCardRef) {
+		if renderedProject[p.Key] {
+			return
 		}
-		for _, p := range topProjects {
-			prefix := ""
-			if len(areas) > 0 {
-				prefix = "  "
+		renderedProject[p.Key] = true
+		prefix := ""
+		if len(areas) > 0 {
+			prefix = "  "
+		}
+		fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[p.Key], p.Name, formatCount(p), formatLinks(p.Links))
+		seen := map[string]bool{p.Key: true}
+		subProjs := childProjects[p.Key]
+		subTopics := childTopics[p.Key]
+		for idx, sp := range subProjs {
+			writeProjectBranch(sp, prefix+"  ", idx == len(subProjs)-1 && len(subTopics) == 0, seen)
+		}
+		if len(subTopics) > 0 {
+			parts := make([]string, 0, len(subTopics))
+			for _, tp := range subTopics {
+				parts = append(parts, fmt.Sprintf("%s(%s·%d条)", aliasByKey[tp.Key], tp.Name, tp.Count))
 			}
-			fmt.Fprintf(b, "%s%s：%s%s%s\n", prefix, aliasByKey[p.Key], p.Name, formatCount(p), formatLinks(p.Links))
-			seen := map[string]bool{p.Key: true}
-			subProjs := childProjects[p.Key]
-			subTopics := childTopics[p.Key]
-			for idx, sp := range subProjs {
-				writeProjectBranch(sp, prefix+"  ", idx == len(subProjs)-1 && len(subTopics) == 0, seen)
-			}
-			if len(subTopics) > 0 {
-				parts := make([]string, 0, len(subTopics))
-				for _, tp := range subTopics {
-					parts = append(parts, fmt.Sprintf("%s(%s·%d条)", aliasByKey[tp.Key], tp.Name, tp.Count))
-				}
-				fmt.Fprintf(b, "%s  └─ 关联专题：%s\n", prefix, strings.Join(parts, "、"))
-			}
+			fmt.Fprintf(b, "%s  └─ 关联专题：%s\n", prefix, strings.Join(parts, "、"))
+		}
+	}
+	hasStandaloneHeading := false
+	ensureStandaloneHeading := func() {
+		if !hasStandaloneHeading && len(areas) > 0 {
+			b.WriteString("独立项目：\n")
+			hasStandaloneHeading = true
+		}
+	}
+	for _, p := range topProjects {
+		ensureStandaloneHeading()
+		renderTopProject(p)
+	}
+	for _, p := range projects {
+		if !renderedProject[p.Key] {
+			ensureStandaloneHeading()
+			renderTopProject(p)
 		}
 	}
 

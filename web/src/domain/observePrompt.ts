@@ -193,8 +193,13 @@ function summarizeLayerContents(layer: PromptLayerKey, text: string, promptName?
   }
   const mHits = new Set(text.match(/\[M\d+\b/g) ?? []).size
   const sHits = new Set(text.match(/\[S\d+\b|\[source:/g) ?? []).size
+  const inlineTopics = (text.match(/(?:核心专题|关联专题)：[^\n]+/g) ?? []).reduce(
+    (sum, line) => sum + (line.match(/\b(?:TP|E)\d+\(/g) ?? []).length,
+    0,
+  )
   const gHits =
-    (text.match(/^\s*(?:[├└]─\s*)?(?:G|AR|PJ|TP|PE|OR|PL|E)\d+：/gm) ?? []).length +
+    (text.match(/^\s*(?:[│├└─\s]+)?(?:G|AR|PJ|TP|PE|OR|PL|E)\d+：/gm) ?? []).length +
+    inlineTopics +
     (text.match(/\bSF:[a-z]+：/g) ?? []).length
   const pHits = (text.match(/^P\d+：/gm) ?? []).length
   const tHits = (text.match(/^T\d+：/gm) ?? []).length

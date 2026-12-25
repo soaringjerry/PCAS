@@ -128,9 +128,12 @@ func TestPhase25B4_X4_9_DefaultDeputyFiveReadersOneFailure(t *testing.T) {
 			for _, g := range groups {
 				phase25B4MustContain(t, p, g.name)
 				for _, line := range strings.Split(p, "\n") {
-					if alias, rest, ok := strings.Cut(line, "："); ok && strings.HasPrefix(alias, "G") && strings.HasPrefix(rest, g.name+"（") {
-						selected = append(selected, alias)
-						break
+					if alias, rest, ok := strings.Cut(line, "："); ok && strings.HasPrefix(rest, g.name+"（") {
+						alias = strings.TrimSpace(alias)
+						if ptrKind, _, isPtr := memory.ParsePointer(alias); (isPtr && ptrKind == memory.EntityKind) || strings.HasPrefix(alias, "G") {
+							selected = append(selected, alias)
+							break
+						}
 					}
 				}
 			}

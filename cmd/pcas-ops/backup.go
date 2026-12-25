@@ -19,9 +19,25 @@ import (
 )
 
 func extractGitArchive(ctx context.Context, runner cmdRunner, repoDir, sha, dstDir string) error {
-	if err := os.MkdirAll(dstDir, 0755); err != nil {
+	parent := filepath.Dir(dstDir)
+	if err := os.MkdirAll(parent, 0755); err != nil {
 		return err
 	}
+	tmpDir, err := os.MkdirTemp(parent, ".extract-*")
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpDir, 0755); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return err
+	}
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.RemoveAll(tmpDir)
+		}
+	}()
+
 	pr, pw := io.Pipe()
 	errCh := make(chan error, 1)
 	go func() {
@@ -29,13 +45,26 @@ func extractGitArchive(ctx context.Context, runner cmdRunner, repoDir, sha, dstD
 		_ = pw.CloseWithError(err)
 		errCh <- err
 	}()
-	extractErr := untarStream(pr, dstDir)
+	extractErr := untarStream(pr, tmpDir)
+	if extractErr == nil {
+		// archive/tar stops at the two 512-byte EOF zero blocks without reading
+		// git archive's remaining 10 KiB record padding; drain before closing pr
+		// so the writer does not hit io.ErrClosedPipe.
+		_, _ = io.Copy(io.Discard, pr)
+	}
 	_ = pr.Close()
 	archiveErr := <-errCh
 	if extractErr != nil {
 		return extractErr
 	}
-	return archiveErr
+	if archiveErr != nil {
+		return archiveErr
+	}
+	if err := os.Rename(tmpDir, dstDir); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func untarStream(r io.Reader, dstDir string) error {

@@ -387,3 +387,67 @@ func makeInspect(id, image, ownerID, token, volSrc, modelsSrc string) containerI
 	}
 	return c
 }
+
+func TestExtractGitArchiveDrainsTrailingTarBlockPadding(t *testing.T) {
+	// git archive --format=tar pads archives out to 10 KiB blocks after the two
+	// 512-byte EOF zero blocks. archive/tar stops at EOF, so extractGitArchive
+	// must drain the remaining bytes before closing the pipe reader.
+	var payload bytes.Buffer
+	tw := tar.NewWriter(&payload)
+	body := []byte("hello permanent pointers\n")
+	if err := tw.WriteHeader(&tar.Header{
+		Name:     "docs/note.txt",
+		Mode:     0644,
+		Size:     int64(len(body)),
+		Typeflag: tar.TypeReg,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write(body); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	padding := make([]byte, 8192)
+	runner := &stubRunner{
+		onRun: func(_ string, _ []string, _ io.Reader, stdout, _ io.Writer, _ string, _ ...string) error {
+			if _, err := stdout.Write(payload.Bytes()); err != nil {
+				return err
+			}
+			// Simulate git archive flushing trailing 10 KiB record padding in a
+			// separate write after tar.Reader has already returned io.EOF.
+			time.Sleep(10 * time.Millisecond)
+			_, err := stdout.Write(padding)
+			return err
+		},
+	}
+
+	dst := filepath.Join(t.TempDir(), "source")
+	if err := extractGitArchive(context.Background(), runner, "/unused", "e78a4507", dst); err != nil {
+		t.Fatalf("extractGitArchive failed on padded tar stream: %v", err)
+	}
+	got, err := os.ReadFile(filepath.Join(dst, "docs", "note.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(body) {
+		t.Fatalf("got %q, want %q", got, body)
+	}
+}
+
+func TestExtractGitArchiveLeavesNoPartialDirOnFailure(t *testing.T) {
+	runner := &stubRunner{
+		onRun: func(_ string, _ []string, _ io.Reader, stdout, _ io.Writer, _ string, _ ...string) error {
+			_, _ = stdout.Write([]byte("not-a-valid-tar-stream"))
+			return errors.New("git archive exited 128")
+		},
+	}
+	dst := filepath.Join(t.TempDir(), "source")
+	if err := extractGitArchive(context.Background(), runner, "/unused", "e78a4507", dst); err == nil {
+		t.Fatal("expected error for invalid tar stream")
+	}
+	if _, err := os.Stat(dst); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("expected failed extraction to leave no partial destination dir, stat err=%v", err)
+	}
+}

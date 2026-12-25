@@ -115,24 +115,27 @@ jobs:
           path: bin
       - run: chmod +x bin/pcas bin/postgres.test
       # The test database lives for one job. It does not need to survive a
-      # crash, so it does not wait for disk durability or background autovacuum.
+      # crash, so it does not wait for disk durability. Keep autovacuum enabled
+      # so auto-analyze updates stats for tables populated during a test.
       - run: |
           docker exec ${{ job.services.postgres.id }} psql -U pcas -d pcas_test -v ON_ERROR_STOP=1 \
             -c "ALTER SYSTEM SET fsync=off" \
             -c "ALTER SYSTEM SET synchronous_commit=off" \
             -c "ALTER SYSTEM SET full_page_writes=off" \
-            -c "ALTER SYSTEM SET autovacuum=off" \
-            -c "ALTER SYSTEM SET max_wal_size='256MB'" \
-            -c "ALTER SYSTEM SET checkpoint_timeout='30s'" \
+            -c "ALTER SYSTEM SET max_wal_size='512MB'" \
             -c "ALTER SYSTEM SET work_mem='32MB'" \
             -c "SELECT pg_reload_conf()"
       # Restore prebuilt migrated/phase26/phase3 template databases once per runner.
+      # Only ANALYZE the populated scale templates (phase26, phase3); analyzing the
+      # empty migrated template sets reltuples=0 and causes quadratic nested-loop plans.
       - run: |
           docker cp bin/fixtures ${{ job.services.postgres.id }}:/tmp/fixtures
           docker exec ${{ job.services.postgres.id }} bash -euo pipefail -c '
             for name in migrated phase26 phase3; do
               createdb -U pcas "pcas_tpl_${name}"
               pg_restore -U pcas -d "pcas_tpl_${name}" --no-owner --no-privileges --exit-on-error "/tmp/fixtures/${name}.dump"
+            done
+            for name in phase26 phase3; do
               psql -U pcas -d "pcas_tpl_${name}" -v ON_ERROR_STOP=1 -c "ANALYZE" >/dev/null
             done
             rm -rf /tmp/fixtures

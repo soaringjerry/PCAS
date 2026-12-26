@@ -47,12 +47,15 @@ type Source struct {
 	AttachmentMissing bool                       `json:"attachment_missing"`
 	HasAttachment     bool                       `json:"has_attachment"`
 	Revision
-	Connector       string `json:"connector"`
-	ExternalID      string `json:"external_id"`
-	ExternalVersion string `json:"external_version"`
-	Title           string `json:"title"`
-	Text            string `json:"text"`
-	MediaType       string `json:"media_type"`
+	Connector        string   `json:"connector"`
+	ExternalID       string   `json:"external_id"`
+	ExternalVersion  string   `json:"external_version"`
+	Title            string   `json:"title"`
+	Text             string   `json:"text"`
+	MediaType        string   `json:"media_type"`
+	PrivacyDrawer    string   `json:"privacy_drawer,omitempty"`
+	PrivacyManual    bool     `json:"privacy_manual,omitempty"`
+	SensitivityScore *float64 `json:"sensitivity_score,omitempty"`
 }
 
 type Chunk struct {

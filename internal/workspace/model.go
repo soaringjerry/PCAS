@@ -444,6 +444,8 @@ type Job struct {
 	Status    string `json:"status"`
 	Detail    string `json:"detail"`
 	Recovery  string `json:"recovery,omitempty"`
+	RecordID  string `json:"recordId,omitempty"`
+	ErrorCode string `json:"errorCode,omitempty"`
 	CreatedAt string `json:"createdAt"`
 	NextRunAt string `json:"nextRunAt,omitempty"`
 }

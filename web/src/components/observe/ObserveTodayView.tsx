@@ -23,6 +23,8 @@ import {
 import { useStore } from '../../store/context'
 import { useDayActivity, useRecentOrders, useTidyDecisions } from '../../store/observe'
 import { useToast } from '../../store/toast'
+import type { Job } from '../../domain/types'
+import { SourceSheet } from '../SourceSheet'
 import { Button } from '../ui'
 import { ObserveActivityTab } from './ObserveActivityTab'
 import { ObserveTidyTab } from './ObserveTidyTab'
@@ -106,6 +108,7 @@ export function ObserveTodayView({
   const [orderRole, setOrderRole] = useState('')
   const [busyJobId, setBusyJobId] = useState<string | null>(null)
   const [batchBusy, setBatchBusy] = useState<'retry' | 'dismiss' | null>(null)
+  const [inspectSourceId, setInspectSourceId] = useState<string | null>(null)
   const [undoingId, setUndoingId] = useState<string | null>(null)
 
   const showingRaw = rawMode || Boolean(tracedExecId) || hourFilter !== null
@@ -263,6 +266,17 @@ export function ObserveTodayView({
     }
   }
 
+  const handleReleaseVaultJob = async (job: Job) => {
+    if (!job.recordId) return
+    setBusyJobId(job.id)
+    const ok = await dispatch({ type: 'setMemoryPrivacyDrawer', id: job.recordId, drawer: 'private' })
+    setBusyJobId(null)
+    if (ok) {
+      toast.show('已移出保险箱至「私人」抽屉并重新排队处理')
+      reloadAll()
+    }
+  }
+
   const handleDismissJob = async (jobId: string) => {
     setBusyJobId(jobId)
     const ok = await dispatch({ type: 'dismissJob', id: jobId })
@@ -274,12 +288,14 @@ export function ObserveTodayView({
   }
 
   const handleRetryAllFailed = async () => {
+    const retryable = failedJobs.filter((j) => j.errorCode !== 'vault_cloud_blocked')
+    if (retryable.length === 0) return
     setBatchBusy('retry')
-    for (const j of failedJobs) {
+    for (const j of retryable) {
       await dispatch({ type: 'retryJob', id: j.id })
     }
     setBatchBusy(null)
-    toast.show(`已将 ${failedJobs.length} 项失败任务重新排队`)
+    toast.show(`已将 ${retryable.length} 项失败任务重新排队`)
     reloadAll()
   }
 
@@ -425,9 +441,20 @@ export function ObserveTodayView({
               busyJobId={busyJobId}
               batchBusy={batchBusy}
               handleRetryJob={handleRetryJob}
+              handleReleaseVaultJob={handleReleaseVaultJob}
+              onInspectSource={setInspectSourceId}
               handleDismissJob={handleDismissJob}
               handleRetryAllFailed={handleRetryAllFailed}
               handleDismissAllFailed={handleDismissAllFailed}
+            />
+          )}
+          {inspectSourceId && (
+            <SourceSheet
+              id={inspectSourceId}
+              onClose={() => {
+                setInspectSourceId(null)
+                reloadAll()
+              }}
             />
           )}
 

@@ -320,6 +320,8 @@ export interface Job {
   progress?: number
   detail: string
   recovery?: string
+  recordId?: ID
+  errorCode?: string
   createdAt: string
   nextRunAt?: string
 }

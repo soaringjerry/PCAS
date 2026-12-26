@@ -74,6 +74,7 @@ The web observation panel at `/observe` (3 plain-language views: `今天`, `花�
 `GET /v1/workspace/usage/calls/{id}/trace` adds the execution chain and related actions.
 Inline attachment `vision` and `transcription` calls executed during a secretary turn inherit the turn's `root_execution_id`, so they appear directly in the execution chain and Trace Workbench waterfall.
 Check-only `smokeId` calls and deputy runs stay visible with `evidence.smoke: true` in day activity and `invocation.smoke: true` in call traces; `/observe` marks them with a `测试` tag and `测试 · ` title prefix.
+`GET /v1/memory/sources/{id}` returns `privacy_drawer`, `privacy_manual`, and `sensitivity_score`, and failed `vault_cloud_blocked` jobs in `/v1/workspace` carry `recordId` and `errorCode` so `SourceSheet` and `/observe` can release a source out of `vault` and requeue it cleanly.
 Both views show current previews for active claims, sources, chunks, episodes, summaries, and entities. They keep the logged reference versions.
 Chunks link to their parent source version. Episodes link to one member source version and use its title if the episode title is blank.
 The Trace Workbench groups identity and role information with stable rules. It shows live location and focus with the request.

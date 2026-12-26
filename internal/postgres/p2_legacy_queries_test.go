@@ -727,7 +727,7 @@ func (s *Store) p2LegacySnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.
 	if out.Sources, err = memorystore.SourceGroupsTx(ctx, tx, scope); err != nil {
 		return out, err
 	}
-	rows, err := tx.Query(ctx, `SELECT j.id::text,j.stage,j.state,j.error_code,j.created_at,j.available_at,
+	rows, err := tx.Query(ctx, `SELECT j.id::text,j.record_id::text,j.stage,j.state,j.error_code,j.created_at,j.available_at,
 		coalesce((SELECT v.title FROM source_versions v WHERE (v.owner_id,v.source_id,v.version)=(j.owner_id,j.record_id,j.record_version)),'')
 		FROM memory_jobs j WHERE j.owner_id=$1 ORDER BY j.created_at DESC LIMIT 500`, string(scope.OwnerID))
 	if err != nil {
@@ -736,10 +736,13 @@ func (s *Store) p2LegacySnapshotTx(ctx context.Context, tx pgx.Tx, scope memory.
 	for rows.Next() {
 		var j workspace.Job
 		var at, next time.Time
-		var stage, state, code, source string
-		if err = rows.Scan(&j.ID, &stage, &state, &code, &at, &next, &source); err != nil {
+		var recordID, stage, state, code, source string
+		if err = rows.Scan(&j.ID, &recordID, &stage, &state, &code, &at, &next, &source); err != nil {
 			rows.Close()
 			return out, err
+		}
+		if state == "blocked" || state == "failed" {
+			j.RecordID, j.ErrorCode = recordID, code
 		}
 		j.Title = activity.JobTitle(stage)
 		j.Trigger = "资料处理"
